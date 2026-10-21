@@ -633,7 +633,7 @@ llmConfiguration:
       assumeRoleArn: ${AWS_IAM_ROLE_ARN:-""}
       assumeRoleExternalId: "${AWS_IAM_ROLE_EXTERNAL_ID:-}"
       assumeRoleSessionName: "${AWS_IAM_ROLE_SESSION_NAME:-OpenMetadataSession}"
-    modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+    modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-5-5"}
     maxTokens: ${LLM_BEDROCK_MAX_TOKENS:-4096}
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
