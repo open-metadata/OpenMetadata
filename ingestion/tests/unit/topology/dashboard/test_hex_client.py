@@ -12,8 +12,15 @@
 Test Hex API Client functionality
 """
 
+import logging
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
+
+import pytest
+from pydantic import ValidationError
+from requests import HTTPError
+from requests.exceptions import Timeout
 
 from metadata.generated.schema.entity.services.connections.dashboard.hexConnection import (
     HexConnection,
@@ -162,28 +169,23 @@ class TestHexApiClient(TestCase):
         self.assertEqual(len(projects), 0)
 
     def test_get_projects_api_error(self):
-        """Test handling API errors when fetching projects"""
+        """A failed listing raises rather than reading as a workspace without projects"""
         self.client.client.get = MagicMock(side_effect=APIError({"message": "Server error"}))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with pytest.raises(APIError):
+            self.client.get_projects()
 
     def test_get_projects_network_error(self):
-        """Test handling network errors when fetching projects"""
         self.client.client.get = MagicMock(side_effect=ConnectionError("Network unreachable"))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with pytest.raises(ConnectionError):
+            self.client.get_projects()
 
     def test_get_projects_invalid_json_response(self):
-        """Test handling invalid JSON response"""
         self.client.client.get = MagicMock(return_value="Invalid JSON")
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with pytest.raises(ValidationError):
+            self.client.get_projects()
 
     def test_get_projects_missing_values_key(self):
         """Test handling response without 'values' key"""
@@ -241,22 +243,17 @@ class TestHexApiClient(TestCase):
             self.assertEqual(url, "https://eu.hex.tech/ws-uuid/hex/proj_789")
 
     def test_rate_limiting_handling(self):
-        """Test handling rate limiting (429 error)"""
+        """A 429 left after the client's retries fails the listing"""
         self.client.client.get = MagicMock(side_effect=APIError({"message": "Too Many Requests"}))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with pytest.raises(APIError):
+            self.client.get_projects()
 
     def test_timeout_error(self):
-        """Test handling timeout errors"""
-        from requests.exceptions import Timeout
-
         self.client.client.get = MagicMock(side_effect=Timeout("Request timed out"))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with pytest.raises(Timeout):
+            self.client.get_projects()
 
     def test_complex_project_model_parsing(self):
         """Test parsing complex project response"""
@@ -316,7 +313,7 @@ class TestHexApiClient(TestCase):
         self.assertEqual(projects[0].id, "proj_1")
 
     def test_partial_project_data(self):
-        """Test handling projects with partial/missing data"""
+        """A project without an id or title fails its page, and so the listing"""
         partial_response = {
             "values": [
                 {"id": "proj_1", "title": "Complete Project", "description": "Test"},
@@ -329,11 +326,8 @@ class TestHexApiClient(TestCase):
 
         self.client.client.get = MagicMock(return_value=partial_response)
 
-        projects = self.client.get_projects()
-
-        # Should handle partial data gracefully
-        # The actual count depends on how the model validation works
-        self.assertGreaterEqual(len(projects), 0)
+        with pytest.raises(ValidationError):
+            self.client.get_projects()
 
     @patch("metadata.ingestion.source.dashboard.hex.client.clean_uri")
     def test_clean_uri_called(self, mock_clean_uri):
@@ -420,8 +414,8 @@ class TestHexApiClientIntegration(TestCase):
             # Verify pagination calls
             self.assertEqual(mock_client.get.call_count, 6)
 
-    def test_error_recovery_during_pagination(self):
-        """Test error recovery during multi-page fetching"""
+    def test_a_failed_page_fails_the_whole_listing(self):
+        """The first page's projects alone would leave every later project to be marked deleted"""
         config = HexConnection(
             type="Hex",
             hostPort="https://app.hex.tech",
@@ -432,7 +426,6 @@ class TestHexApiClientIntegration(TestCase):
             mock_client = MagicMock()
             mock_rest.return_value = mock_client
 
-            # First page succeeds, second page fails
             page1 = {
                 "values": [{"id": f"proj_{i}", "title": f"Dashboard {i}"} for i in range(50)],
                 "pagination": {"after": "cursor_2"},
@@ -441,10 +434,97 @@ class TestHexApiClientIntegration(TestCase):
             mock_client.get = MagicMock(side_effect=[page1, APIError({"message": "Server error"})])
 
             client = HexApiClient(config)
-            projects = client.get_projects()
+            with pytest.raises(APIError):
+                client.get_projects()
 
-            # Should return projects from first page even if second fails
-            self.assertEqual(len(projects), 50)
+
+def _client(get=None, post=None) -> HexApiClient:
+    """The real client in front of a fake Hex API"""
+    client = HexApiClient.__new__(HexApiClient)
+    client.config = SimpleNamespace(hostPort="https://app.hex.tech")
+    client.client = SimpleNamespace(get=get, post=post)
+    return client
+
+
+def _page(ids, after=None):
+    return {"values": [{"id": i, "title": i} for i in ids], "pagination": {"after": after} if after else None}
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [_page(["a"], "c1"), _page(["b"], "c1")],
+        [_page(["a"], "c1"), _page(["b"], "c2"), _page(["c"], "c1")],
+    ],
+    ids=["same-cursor-twice", "cursor-cycle"],
+)
+def test_a_repeated_cursor_fails_the_listing(pages):
+    responses = iter(pages)
+    calls = []
+
+    def get(path, data=None):
+        calls.append(dict(data))
+        return next(responses)
+
+    with pytest.raises(RuntimeError, match="cursor of an earlier page"):
+        _client(get=get).get_projects()
+    assert len(calls) == len(pages)
+
+
+def test_a_listing_follows_distinct_cursors_to_the_end():
+    responses = iter([_page(["a"], "c1"), _page(["b"], "c2"), _page(["c"])])
+
+    projects = _client(get=lambda path, data=None: next(responses)).get_projects()
+
+    assert [project.id for project in projects] == ["a", "b", "c"]
+
+
+def test_a_transient_workspace_failure_is_asked_again():
+    """One failed /users/me used to drop the URL of every dashboard, chart and data model of the run"""
+    answers = iter([APIError({"message": "Internal Server Error"}), {"org": {"id": "ws-uuid"}}])
+
+    def get(path, data=None):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client = _client(get=get)
+
+    assert client.get_project_url(Project(id="a", title="A")) is None
+    assert client.get_project_url(Project(id="b", title="B")) == "https://app.hex.tech/ws-uuid/hex/b"
+
+
+def test_a_denied_workspace_is_not_asked_again():
+    calls = []
+
+    def get(path, data=None):
+        calls.append(path)
+        raise HTTPError(response=SimpleNamespace(status_code=403))
+
+    client = _client(get=get)
+
+    assert client.get_project_url(Project(id="a", title="A")) is None
+    assert client.get_project_url(Project(id="b", title="B")) is None
+    assert calls == ["/users/me"]
+
+
+def test_a_denied_export_is_reported_once(caplog):
+    def post(path, json=None):
+        raise HTTPError(response=SimpleNamespace(status_code=403))
+
+    client = _client(post=post)
+    client.client.get = MagicMock(return_value={"values": [], "pagination": None})
+
+    with caplog.at_level(logging.WARNING):
+        for project_id in ("proj_1", "proj_2"):
+            assert client.get_component_ids(project_id) == []
+            client.get_project_cells(project_id)
+
+    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "proj_1" in warnings[0].getMessage()
+    assert "403" in warnings[0].getMessage()
 
 
 if __name__ == "__main__":

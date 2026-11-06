@@ -315,18 +315,15 @@ class TestComponentsAsCharts:
         assert [chart.name.root for chart in charts] == ["comp_1"]
         assert source.chart_source_state == {f"{SERVICE}.comp_1"}
 
-    def test_a_failed_listing_page_keeps_the_charts_of_unlisted_components(self, make_source):
+    def test_charts_of_unlisted_components_are_kept(self, make_source):
+        """A component the project imports but the listing doesn't return keeps its chart"""
         source = make_source()
         listing = source.client.client.get
-        pages = iter([{"values": [PROJECT, DRAFT], "pagination": {"after": "page_2"}}, ConnectionError("down")])
 
         def get(path, data=None):
-            if path != "/projects":
-                return listing(path, data)
-            page = next(pages)
-            if isinstance(page, Exception):
-                raise page
-            return page
+            if path == "/projects":
+                return {"values": [PROJECT, DRAFT], "pagination": None}
+            return listing(path, data)
 
         source.client.client.get = get
         source.metadata.dashboard.charts = EntityReferenceList(
