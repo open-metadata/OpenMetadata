@@ -552,3 +552,69 @@ def test_failed_delete_by_name_names_the_entity_type():
     results = list(delete_entity_by_name(metadata, entity_type=Table, entity_names=["svc.db.sch.t1"]))
 
     assert results[0].left.error == "Error deleting Table: lookup failed"
+
+
+def _stale_deletion(entity_source_state, source_listing):
+    """Run a stale deletion through the real client; return what it yielded and the bodies it sent."""
+    metadata = MagicMock()
+    metadata.get_suffix.return_value = "/dashboards"
+    metadata.client.delete.return_value = {
+        "status": "success",
+        "numberOfRowsProcessed": 1,
+        "numberOfRowsPassed": 1,
+        "numberOfRowsFailed": 0,
+    }
+    metadata.delete_stale_entities = lambda **kwargs: OpenMetadata.delete_stale_entities(metadata, **kwargs)
+    yielded = list(
+        delete_entity_from_source(
+            metadata=metadata,
+            entity_type=MockEntity,
+            entity_source_state=entity_source_state,
+            params={"service": "powerbi"},
+            source_listing=source_listing,
+        )
+    )
+    return yielded, [sent.kwargs["json"] for sent in metadata.client.delete.call_args_list]
+
+
+class TestFailedListing:
+    """
+    A fetch that failed leaves live entities out of the seen-set, empty or not, and the server
+    soft-deletes whatever a non-empty seen-set leaves out: a failed listing deletes nothing.
+    """
+
+    @pytest.mark.parametrize(
+        "entity_source_state",
+        [set(), {"powerbi.report-1"}],
+        ids=["empty-seen-set", "partial-seen-set"],
+    )
+    def test_a_failed_listing_sends_no_stale_deletion(self, entity_source_state):
+        yielded, sent = _stale_deletion(entity_source_state, SourceListing(listed=2, has_failed=True))
+
+        assert yielded == []
+        assert sent == []
+
+    def test_the_same_seen_set_is_sent_when_no_fetch_failed(self):
+        yielded, sent = _stale_deletion({"powerbi.report-1"}, SourceListing(listed=2))
+
+        assert [type(either.right) for either in yielded] == [Barrier]
+        assert [body["seenFqns"] for body in sent] == [["powerbi.report-1"]]
+
+    def test_a_failed_listing_never_reaches_the_legacy_fallback(self):
+        """Against a server without deleteStale the legacy diff would delete every unseen entity."""
+        metadata = MagicMock()
+        metadata.delete_stale_entities.return_value = None
+        metadata.list_all_entities.return_value = [_entity("powerbi.report-1"), _entity("powerbi.report-2")]
+
+        yielded = list(
+            delete_entity_from_source(
+                metadata=metadata,
+                entity_type=MockEntity,
+                entity_source_state={"powerbi.report-1"},
+                params={"service": "powerbi"},
+                source_listing=SourceListing(has_failed=True),
+            )
+        )
+
+        assert yielded == []
+        assert metadata.list_all_entities.call_count == 0

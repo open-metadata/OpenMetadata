@@ -336,6 +336,7 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         # Per instance, unlike the class-level seen-sets, so each run starts unconfirmed.
         self.dashboard_listing = SourceListing()
         self.datamodel_listing = SourceListing()
+        self.chart_listing = SourceListing()
         self._connection = create_connection(self.service_connection)
         self.client = self._connection.client if self._connection else get_connection(self.service_connection)
         self.connection_obj = self.client
@@ -603,6 +604,7 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
                 entity_source_state=self.chart_source_state,
                 recursive=self.source_config.markDeletedCharts,
                 params={"service": self.context.get().dashboard_service},
+                source_listing=self.chart_listing,
             )
 
     def get_owner_ref(  # pylint: disable=unused-argument, useless-return
