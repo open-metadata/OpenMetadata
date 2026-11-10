@@ -64,7 +64,7 @@ public class RdfPropertyMapper {
   private static final Set<String> STRUCTURED_PROPERTIES =
       Set.of("lifeCycle", "customProperties", "extension", "certification");
 
-  // Properties that never belong in the graph, for four reasons:
+  // Properties that never belong in the graph, for five reasons:
   //   1. Audit/helper data with no place in the graph: changeDescription, votes.
   //   2. Embedded time-series data with no structured RDF equivalent, belonging in the time-series
   //      store rather than the knowledge graph: testCaseResult. A testCase carries its latest
@@ -79,6 +79,9 @@ public class RdfPropertyMapper {
   //      ADR:2026-10-30-the-rdf-projection-never-carries-stored-secrets
   //   4. Per-user UI state with no metadata meaning: isFirstTimeUser only decides whether the
   //      first-login welcome screen shows.
+  //   5. A business process's document, draft and publicationStatus: derived on every read from
+  //      rows a draft save changes without touching the graph, so a stored copy goes stale and
+  //      would show a viewer the draft's saver and step count.
   //
   // These must not be fetched at all — see isIndexableEntityField.
   static final Set<String> CREDENTIAL_PROPERTIES =
@@ -91,7 +94,13 @@ public class RdfPropertyMapper {
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
               Stream.of(
-                  "changeDescription", "votes", "testCaseResult", "isFirstTimeUser", "document"),
+                  "changeDescription",
+                  "votes",
+                  "testCaseResult",
+                  "isFirstTimeUser",
+                  "document",
+                  "draft",
+                  "publicationStatus"),
               CREDENTIAL_PROPERTIES.stream())
           .collect(Collectors.toUnmodifiableSet());
 

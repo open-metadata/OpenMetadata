@@ -4098,9 +4098,9 @@ om:subClasses a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "subClasses" .
 
-om:publicationStatus a rdf:Property ;
+om:processCategory a rdf:Property ;
     om:projectionStatus om:Stored ;
-    rdfs:label "publicationStatus" .
+    rdfs:label "processCategory" .
 
 om:changeSummary a rdf:Property ;
     om:projectionStatus om:Stored ;

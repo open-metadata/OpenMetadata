@@ -957,6 +957,15 @@ class RdfPropertyMapperTest {
     }
 
     @Test
+    @DisplayName("State a read derives is neither loaded for the graph nor emitted into it")
+    void testDerivedBusinessProcessStateIsNeverEmitted() {
+      for (String field : List.of("document", "draft", "publicationStatus")) {
+        assertFalse(RdfPropertyMapper.isIndexableEntityField(field), field);
+        assertTrue(RdfPropertyMapper.isIgnoredEntityField(field), field);
+      }
+    }
+
+    @Test
     @DisplayName("mapEntityToRdf should surface mapping failures")
     void testMapEntityToRdfSurfacesMappingFailures() {
       propertyMapper =
