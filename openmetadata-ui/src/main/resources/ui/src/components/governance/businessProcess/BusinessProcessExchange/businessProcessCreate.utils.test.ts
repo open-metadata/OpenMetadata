@@ -20,11 +20,15 @@ import {
   patchBusinessProcessLinks,
   putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
+import { TeamType } from '../../../../generated/entity/teams/team';
+import { getTeamByName } from '../../../../rest/teamsAPI';
+import { getUserByName } from '../../../../rest/userAPI';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import {
   copyDisplayName,
   createBusinessProcessDraft,
   duplicateBusinessProcess,
+  importAsNewDraft,
   isProcessName,
   newBusinessProcessXml,
   randomProcessName,
@@ -249,5 +253,53 @@ describe('duplicateBusinessProcess', () => {
     });
 
     expect(failed.map((f) => f.entity.id)).toEqual(['bad']);
+  });
+});
+
+describe('importAsNewDraft owner', () => {
+  const imported = (owner: string) => ({
+    processId: 'Process_import',
+    owner,
+    xml: SOURCE_XML,
+    assets: [],
+    summary: { elements: 1, flows: 0, links: 0 },
+  });
+  const importer = { id: 'me', type: 'user' };
+  const ownersCreatedWith = async (owner: string) => {
+    await importAsNewDraft(imported(owner) as never, importer, 'Imported');
+
+    return (createBusinessProcess as jest.Mock).mock.calls[0][0].owners;
+  };
+
+  it('owns the draft with a Group team the file names, beside the importer', async () => {
+    (getTeamByName as jest.Mock).mockResolvedValue({
+      id: 'team-1',
+      teamType: TeamType.Group,
+    });
+
+    expect(await ownersCreatedWith('finance')).toEqual([
+      { id: 'team-1', type: 'team' },
+      importer,
+    ]);
+  });
+
+  it('leaves out a team the server would refuse as an owner and still creates the draft', async () => {
+    (getTeamByName as jest.Mock).mockResolvedValue({
+      id: 'team-2',
+      teamType: TeamType.Department,
+    });
+    (getUserByName as jest.Mock).mockRejectedValue(new Error('404'));
+
+    expect(await ownersCreatedWith('sales')).toEqual([importer]);
+  });
+
+  it('falls back to a user of that name', async () => {
+    (getTeamByName as jest.Mock).mockRejectedValue(new Error('404'));
+    (getUserByName as jest.Mock).mockResolvedValue({ id: 'u9' });
+
+    expect(await ownersCreatedWith('ann')).toEqual([
+      { id: 'u9', type: 'user' },
+      importer,
+    ]);
   });
 });

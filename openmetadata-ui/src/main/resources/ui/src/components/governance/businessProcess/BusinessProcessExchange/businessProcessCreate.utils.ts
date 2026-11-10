@@ -30,6 +30,7 @@ import {
   putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
 import { getDomainByName } from '../../../../rest/domainAPI';
+import { TeamType } from '../../../../generated/entity/teams/team';
 import { getTeamByName } from '../../../../rest/teamsAPI';
 import { getUserByName } from '../../../../rest/userAPI';
 import {
@@ -216,22 +217,22 @@ const resolveDomain = async (name?: string) => {
   }
 };
 
+/** The server accepts a user or a Group team as an owner, so a team of any other type resolves to nothing. */
 const resolveOwner = async (
   name?: string
 ): Promise<EntityReference | undefined> => {
   if (!name) {
     return undefined;
   }
-  try {
-    const team = await getTeamByName(name);
-
+  const team = await getTeamByName(name).catch(() => undefined);
+  if (team?.teamType === TeamType.Group) {
     return { id: team.id, type: 'team' };
-  } catch {
-    return getUserByName(name).then(
-      (user) => ({ id: user.id, type: 'user' }),
-      () => undefined
-    );
   }
+
+  return getUserByName(name).then(
+    (user) => ({ id: user.id, type: 'user' }),
+    () => undefined
+  );
 };
 
 export interface ImportOutcome extends LinkOutcome {
