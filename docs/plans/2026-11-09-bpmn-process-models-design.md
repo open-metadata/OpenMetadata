@@ -97,6 +97,7 @@ Each row was read at the baseline commit.
 | An update's writes commit in one transaction, with deadlock retry | `EntityRepository.java:11174` (`flushUpdate`) | A document row commits or rolls back with its entity |
 | `If-Match` takes the weak ETag `W/"<version>"`, and a store with an expected version is one compare-and-set statement | `EntityETag.java:103`, `EntityRepository.java:6930`, `EntityDAO.java:206` | The document endpoint reuses both |
 | Same-user edits within 10 minutes merge into one version, but only for a PATCH without `If-Match` | `EntityRepository.java:13057` | Every document write gets its own version |
+| Every entity has its own table, which a native migration creates for MySQL and PostgreSQL. Tag `2.1.0-rc1-release` already contains the 2.1.0 folder, and an applied migration is never edited | `DEVELOPER.md:568`, `bootstrap/sql/migrations/native/1.8.0/mysql/schemaChanges.sql:8`, `.claude/rules/migrations.md:13` | Phase 2 adds `process_model_entity` in a new version folder after 2.1.0 |
 | `entity_relationship` rows carry a `json` payload. Since 1.13.0 their key is `(fromId, toId, relation, relationType)`, and `relationType` defaults to `''` | `v001__create_db_connection_info.sql`, `bootstrap/sql/migrations/native/1.13.0/mysql/schemaChanges.sql:383` | One row per linked entity holds all of its element ids |
 | `Relationship` already has `uses` (ordinal 7) and `assignedTo` (ordinal 25) | `type/entityRelationship.json` | No new ordinal |
 | Feeds, announcements, and tasks need an allowlist entry | `Entity.java:932` (`supportsFeed`) | Add `processModel` |
@@ -294,9 +295,11 @@ size. Six of the 15 reference files declare ISO-8859-1, so text normalized to UT
 match the upload, and its hash would no longer identify it. Base64 adds a third, so the largest allowed
 document becomes a row of about 2.7 MiB.
 
-`entity_extension` holds the rows with no migration. Table sample data already lives there under its
-own key. The version and custom-property readers select rows by their own prefixes, so they never load
-a document. A hard delete already removes every row of the entity, and a soft delete keeps them.
+`entity_extension` holds the document rows, so documents need no table of their own. Table sample data
+already lives there under its own key. The version and custom-property readers select rows by their own
+prefixes, so they never load a document. A hard delete already removes every row of the entity, and a
+soft delete keeps them. The entity itself gets the `process_model_entity` table that every entity has,
+which phase 2 creates.
 
 A document write that changes the SHA-256 bumps the entity version. Writes require `If-Match`, and the
 updater never merges an optimistic write into an earlier version, so each document write gets its own
@@ -504,7 +507,7 @@ reader never calls that converter, so those flags don't apply to it.
 | Phase | Ships | Done when |
 |---|---|---|
 | 1. Reader | `BpmnDocumentReader` with the Woodstox settings above, the graph types in JSON Schema, and tests on the 15 MIWG models and the 11 hostile documents from `payloads.py` | Every reference model parses with the node and flow counts in Appendix A. Each hostile document fails with its named error and makes no network request. A read of C.8.0 is timed |
-| 2. Entity and API | Schema, repository, resource, document rows in `entity_extension`, the document, graph, and links endpoints, the permission checks, the search index, and the feed entry | `ProcessModelIT` covers create without a document, document `PUT` and `GET` with the download headers, 428 without `If-Match`, 412 on a stale one, two writes with the same ETag where exactly one commits, the retried no-op, 409 for orphaned links, reads by version, a hard delete that removes the document rows, and a link hidden from a user who can't view its table. `relationship_readers.py` finds no new reader |
+| 2. Entity and API | Schema, repository, resource, the `process_model_entity` table in a new native migration folder after 2.1.0 for MySQL and PostgreSQL, document rows in `entity_extension`, the document, graph, and links endpoints, the permission checks, the search index, and the feed entry | `ProcessModelIT` covers create without a document, document `PUT` and `GET` with the download headers, 428 without `If-Match`, 412 on a stale one, two writes with the same ETag where exactly one commits, the retried no-op, 409 for orphaned links, reads by version, a hard delete that removes the document rows, and a link hidden from a user who can't view its table. `relationship_readers.py` finds no new reader |
 | 3. MCP reads | `get_process_model`, `include: ["processes"]`, and the create-flow entry | Tool tests assert the outline of a reference model, a fit under the 25,000 minimum cap, `hiddenLinks`, and a `focus` on a hidden entity |
 | 4. UI read | **Processes** under **Govern**, the process page with the lazy viewer, the empty state, the element panel, overlays, upload, and the list on asset pages | A Playwright test uploads a file, links a data store to a table, and finds the process on the table page |
 | 5. Modeler, if decision 1 accepts the watermark | The bpmn-js modeler, `If-Match` conflict handling, the **Problems** panel, and auto-layout | `Modeler.saveXML` keeps what Appendix A.2 reports for bpmn.io. A Playwright test draws, saves, and reopens a process, and a conflicting save shows a reload prompt |
