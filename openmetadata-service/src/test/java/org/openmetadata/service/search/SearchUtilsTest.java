@@ -709,6 +709,8 @@ class SearchUtilsTest {
         "metric_search_index | metric",
         "metric_group_search_index | metricGroup",
         "metricGroup | metricGroup",
+        "process_model_search_index | processModel",
+        "processModel | processModel",
         "user_search_index | user",
         "team_search_index | team",
         "context_file_search_index | contextFile",

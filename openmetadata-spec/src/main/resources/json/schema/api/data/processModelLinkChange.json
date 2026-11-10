@@ -1,0 +1,27 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/processModelLinkChange.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProcessModelLinkChange",
+  "description": "Links to add to and remove from the elements of a process model. Adding a link that exists or removing one that does not changes nothing.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.ProcessModelLinkChange",
+  "properties": {
+    "add": {
+      "description": "Links to add. Each needs `elementId` and the entity's `id` and `type`.",
+      "type": "array",
+      "items": {
+        "$ref": "../../entity/data/processModel.json#/definitions/elementLink"
+      },
+      "default": []
+    },
+    "remove": {
+      "description": "Links to remove. The element does not have to be in the current document.",
+      "type": "array",
+      "items": {
+        "$ref": "../../entity/data/processModel.json#/definitions/elementLink"
+      },
+      "default": []
+    }
+  },
+  "additionalProperties": false
+}

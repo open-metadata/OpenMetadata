@@ -48,6 +48,7 @@ import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
+import org.openmetadata.schema.entity.data.ProcessModel;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.QueryCostRecord;
 import org.openmetadata.schema.entity.data.RelationshipType;
@@ -124,6 +125,7 @@ import org.openmetadata.service.search.indexes.MlModelServiceIndex;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.PipelineIndex;
 import org.openmetadata.service.search.indexes.PipelineServiceIndex;
+import org.openmetadata.service.search.indexes.ProcessModelIndex;
 import org.openmetadata.service.search.indexes.PromptTemplateIndex;
 import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.QueryIndex;
@@ -437,6 +439,8 @@ class SearchIndexFactoryTest {
         Arguments.of(Entity.METRIC, (Supplier<Object>) Metric::new, MetricIndex.class),
         Arguments.of(
             Entity.METRIC_GROUP, (Supplier<Object>) MetricGroup::new, MetricGroupIndex.class),
+        Arguments.of(
+            Entity.PROCESS_MODEL, (Supplier<Object>) ProcessModel::new, ProcessModelIndex.class),
         Arguments.of(Entity.FOLDER, (Supplier<Object>) Folder::new, FolderIndex.class),
         Arguments.of(Entity.GLOSSARY, (Supplier<Object>) Glossary::new, GlossaryIndex.class),
         Arguments.of(

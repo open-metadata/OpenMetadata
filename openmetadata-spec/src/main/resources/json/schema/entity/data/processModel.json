@@ -1,0 +1,228 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/data/processModel.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProcessModel",
+  "description": "A Process Model is a BPMN 2.0 business process diagram. The uploaded document is stored as bytes and its elements (tasks, data objects, lanes) link to data assets, teams and users.",
+  "$comment": "@om-entity-type",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.entity.data.ProcessModel",
+  "javaInterfaces": [
+    "org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>"
+  ],
+  "definitions": {
+    "documentSummary": {
+      "description": "What the server read from a BPMN document when it was stored.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.ProcessModelDocumentSummary",
+      "properties": {
+        "sha256": {
+          "description": "Lowercase hex SHA-256 of the stored bytes. It is the document's strong ETag.",
+          "type": "string"
+        },
+        "sizeBytes": {
+          "description": "Size of the stored document in bytes.",
+          "type": "integer"
+        },
+        "encoding": {
+          "description": "XML encoding declared by the document.",
+          "type": "string"
+        },
+        "exporter": {
+          "description": "Tool that exported the document, from the `exporter` attribute of `definitions`.",
+          "type": "string"
+        },
+        "exporterVersion": {
+          "type": "string",
+          "description": "Version of the exporting tool."
+        },
+        "hasDiagram": {
+          "description": "True when the document carries BPMN diagram interchange (BPMNDI) shapes.",
+          "type": "boolean"
+        },
+        "readerVersion": {
+          "description": "Version of the reader that produced this summary.",
+          "type": "integer"
+        },
+        "warningCount": {
+          "description": "Number of reader warnings.",
+          "type": "integer"
+        },
+        "warnings": {
+          "description": "The first 20 reader warnings, each at most 300 characters.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "sha256",
+        "sizeBytes"
+      ],
+      "additionalProperties": false
+    },
+    "elementLink": {
+      "description": "A link from one BPMN element to a data asset, team, user or process model.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.ProcessModelElementLink",
+      "properties": {
+        "elementId": {
+          "description": "Id of the BPMN element in the document.",
+          "type": "string"
+        },
+        "entity": {
+          "description": "The linked entity.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "dangling": {
+          "description": "True when the element is no longer in the current document.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "elementId",
+        "entity"
+      ],
+      "additionalProperties": false
+    },
+    "processStep": {
+      "description": "A step of a process that touches a linked entity.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.ProcessModelStep",
+      "properties": {
+        "id": {
+          "description": "Id of the BPMN element.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the BPMN element.",
+          "type": "string"
+        },
+        "access": {
+          "description": "How the step uses the entity.",
+          "type": "string",
+          "enum": [
+            "reads",
+            "writes",
+            "runs",
+            "calls",
+            "performs"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "access"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Unique identifier that identifies this Process Model instance.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "name": {
+      "description": "Name that identifies this Process Model uniquely.",
+      "$ref": "../../type/basic.json#/definitions/entityName"
+    },
+    "fullyQualifiedName": {
+      "description": "A unique name that identifies a Process Model. Process Models do not nest, so this is the bare name.",
+      "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+    },
+    "displayName": {
+      "description": "Display Name that identifies this Process Model.",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description of the Process Model.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "version": {
+      "description": "Metadata version of the entity.",
+      "$ref": "../../type/entityHistory.json#/definitions/entityVersion"
+    },
+    "updatedAt": {
+      "description": "Last update time corresponding to the new version of the entity in Unix epoch time milliseconds.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "updatedBy": {
+      "description": "User who made the update.",
+      "type": "string"
+    },
+    "impersonatedBy": {
+      "description": "Bot user that performed the action on behalf of the actual user.",
+      "$ref": "../../type/basic.json#/definitions/impersonatedBy"
+    },
+    "href": {
+      "description": "Link to the resource corresponding to this entity.",
+      "$ref": "../../type/basic.json#/definitions/href"
+    },
+    "owners": {
+      "description": "Owners of this Process Model.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "followers": {
+      "description": "Followers of this Process Model.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "tags": {
+      "description": "Tags for this Process Model.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/tagLabel.json"
+      },
+      "default": []
+    },
+    "changeDescription": {
+      "description": "Change that lead to this version of the entity.",
+      "$ref": "../../type/entityHistory.json#/definitions/changeDescription"
+    },
+    "incrementalChangeDescription": {
+      "description": "Change that lead to this version of the entity.",
+      "$ref": "../../type/entityHistory.json#/definitions/changeDescription"
+    },
+    "deleted": {
+      "description": "When `true` indicates the entity has been soft deleted.",
+      "type": "boolean",
+      "default": false
+    },
+    "domains": {
+      "description": "Domains the Process Model belongs to.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "dataProducts": {
+      "description": "List of data products this entity is part of.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "votes": {
+      "description": "Votes on the entity.",
+      "$ref": "../../type/votes.json"
+    },
+    "extension": {
+      "description": "Entity extension data with custom attributes added to the entity.",
+      "$ref": "../../type/basic.json#/definitions/entityExtension"
+    },
+    "certification": {
+      "$ref": "../../type/assetCertification.json"
+    },
+    "entityStatus": {
+      "description": "Status of the Process Model.",
+      "$ref": "../../type/status.json"
+    },
+    "provider": {
+      "$ref": "../../type/basic.json#/definitions/providerType"
+    },
+    "document": {
+      "description": "Summary of the current BPMN 2.0 document. Server-set and read-only: it is projected from the stored document and a value sent by a client is ignored.",
+      "readOnly": true,
+      "$ref": "#/definitions/documentSummary"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "additionalProperties": false
+}

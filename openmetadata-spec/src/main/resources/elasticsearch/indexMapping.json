@@ -308,6 +308,15 @@
     ],
     "childAliases": []
   },
+  "processModel": {
+    "indexName": "process_model_search_index",
+    "indexMappingFile": "/elasticsearch/%s/process_model_index_mapping.json",
+    "alias": "processModel",
+    "parentAliases": [
+      "all"
+    ],
+    "childAliases": []
+  },
   "glossary": {
     "indexName": "glossary_search_index",
     "indexMappingFile": "/elasticsearch/%s/glossary_index_mapping.json",

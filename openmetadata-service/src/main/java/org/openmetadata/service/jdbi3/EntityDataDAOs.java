@@ -48,6 +48,7 @@ import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.ProcessModel;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Report;
 import org.openmetadata.schema.entity.data.StoredProcedure;
@@ -81,6 +82,9 @@ public interface EntityDataDAOs {
 
   @CreateSqlObject
   MetricGroupDAO metricGroupDAO();
+
+  @CreateSqlObject
+  ProcessModelDAO processModelDAO();
 
   @CreateSqlObject
   ChartDAO chartDAO();
@@ -214,6 +218,23 @@ public interface EntityDataDAOs {
     @Override
     default Class<MessagingService> getEntityClass() {
       return MessagingService.class;
+    }
+  }
+
+  interface ProcessModelDAO extends EntityDAO<ProcessModel> {
+    @Override
+    default String getTableName() {
+      return "process_model_entity";
+    }
+
+    @Override
+    default Class<ProcessModel> getEntityClass() {
+      return ProcessModel.class;
+    }
+
+    @Override
+    default String getNameHashColumn() {
+      return "fqnHash";
     }
   }
 

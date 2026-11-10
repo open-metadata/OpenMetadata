@@ -38,6 +38,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.ProcessModel;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.entity.data.StoredProcedure;
@@ -125,6 +126,7 @@ class EntityTypeNameTest {
         Arguments.of(new McpServerIndex(new McpServer().withId(id())), Entity.MCP_SERVER),
         Arguments.of(
             new PromptTemplateIndex(new PromptTemplate().withId(id())), Entity.PROMPT_TEMPLATE),
+        Arguments.of(new ProcessModelIndex(new ProcessModel().withId(id())), Entity.PROCESS_MODEL),
 
         // TaggableIndex + LineageIndex
         Arguments.of(new DomainIndex(new Domain().withId(id())), Entity.DOMAIN),

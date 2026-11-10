@@ -14,7 +14,7 @@ hand-edit; run `make generate-entity-index` (or `make generate-reference-docs`).
 - **REST resource** is joined from `extends EntityResource<Entity, …>`; `—` means no dedicated
   `EntityResource` was found (the entity may be exposed via a shared or non-`EntityResource` route).
 
-**91 entities** · 66 with a dedicated `EntityResource`.
+**92 entities** · 67 with a dedicated `EntityResource`.
 
 ## entity/(root)
 
@@ -103,6 +103,7 @@ hand-edit; run `make generate-entity-index` (or `make generate-reference-docs`).
 | Page | `openmetadata-spec/src/main/resources/json/schema/entity/data/page.json` | `org.openmetadata.schema.entity.data.Page` | `metadata.generated.schema.entity.data.page` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/page.ts` | `org.openmetadata.service.resources.knowledge.KnowledgePageResource` |
 | PageHierarchy | `openmetadata-spec/src/main/resources/json/schema/entity/data/pageHierarchy.json` | `org.openmetadata.schema.entity.data.PageHierarchy` | `metadata.generated.schema.entity.data.pageHierarchy` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/pageHierarchy.ts` | — |
 | Pipeline | `openmetadata-spec/src/main/resources/json/schema/entity/data/pipeline.json` | `org.openmetadata.schema.entity.data.Pipeline` | `metadata.generated.schema.entity.data.pipeline` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/pipeline.ts` | `org.openmetadata.service.resources.pipelines.PipelineResource` |
+| ProcessModel | `openmetadata-spec/src/main/resources/json/schema/entity/data/processModel.json` | `org.openmetadata.schema.entity.data.ProcessModel` | `metadata.generated.schema.entity.data.processModel` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/processModel.ts` | `org.openmetadata.service.resources.processmodels.ProcessModelResource` |
 | Query | `openmetadata-spec/src/main/resources/json/schema/entity/data/query.json` | `org.openmetadata.schema.entity.data.Query` | `metadata.generated.schema.entity.data.query` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/query.ts` | `org.openmetadata.service.resources.query.QueryResource` |
 | QueryCostRecord | `openmetadata-spec/src/main/resources/json/schema/entity/data/queryCostRecord.json` | `org.openmetadata.schema.entity.data.QueryCostRecord` | `metadata.generated.schema.entity.data.queryCostRecord` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/queryCostRecord.ts` | — |
 | RelationshipType | `openmetadata-spec/src/main/resources/json/schema/entity/data/relationshipType.json` | `org.openmetadata.schema.entity.data.RelationshipType` | `metadata.generated.schema.entity.data.relationshipType` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/data/relationshipType.ts` | `org.openmetadata.service.resources.ontology.RelationshipTypeResource` |

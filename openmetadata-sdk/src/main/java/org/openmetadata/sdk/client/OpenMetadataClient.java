@@ -46,6 +46,7 @@ import org.openmetadata.sdk.services.feed.TaskFormSchemaService;
 import org.openmetadata.sdk.services.glossary.GlossaryService;
 import org.openmetadata.sdk.services.glossary.GlossaryTermService;
 import org.openmetadata.sdk.services.governance.AIGovernancePolicyService;
+import org.openmetadata.sdk.services.governance.ProcessModelService;
 import org.openmetadata.sdk.services.governance.WorkflowDefinitionService;
 import org.openmetadata.sdk.services.importexport.ImportExportAPI;
 import org.openmetadata.sdk.services.ingestion.IngestionPipelineService;
@@ -228,6 +229,7 @@ public class OpenMetadataClient {
   // Governance
   private final AIGovernancePolicyService aiGovernancePolicies;
   private final WorkflowDefinitionService workflowDefinitions;
+  private final ProcessModelService processModels;
 
   // AI
   private final AIApplicationService aiApplications;
@@ -370,6 +372,7 @@ public class OpenMetadataClient {
     // Initialize governance services
     this.aiGovernancePolicies = new AIGovernancePolicyService(httpClient);
     this.workflowDefinitions = new WorkflowDefinitionService(httpClient);
+    this.processModels = new ProcessModelService(httpClient);
 
     // Initialize AI services
     this.aiApplications = new AIApplicationService(httpClient);
@@ -737,6 +740,10 @@ public class OpenMetadataClient {
 
   public WorkflowDefinitionService workflowDefinitions() {
     return workflowDefinitions;
+  }
+
+  public ProcessModelService processModels() {
+    return processModels;
   }
 
   // AI Service Getters

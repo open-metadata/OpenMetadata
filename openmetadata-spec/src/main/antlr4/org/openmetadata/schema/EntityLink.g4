@@ -103,6 +103,7 @@ ENTITY_TYPE
     | 'llmService'
     | 'metric'
     | 'metricGroup'
+    | 'processModel'
     | 'report'
     | 'query'
     | 'directory'

@@ -90,7 +90,8 @@ public class RdfPropertyMapper {
           "authenticationMechanism");
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
-              Stream.of("changeDescription", "votes", "testCaseResult", "isFirstTimeUser"),
+              Stream.of(
+                  "changeDescription", "votes", "testCaseResult", "isFirstTimeUser", "document"),
               CREDENTIAL_PROPERTIES.stream())
           .collect(Collectors.toUnmodifiableSet());
 
