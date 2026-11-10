@@ -276,7 +276,7 @@ test.describe(
         'Used in business processes'
       );
       await expect(usage).toContainText(published.entity.displayName);
-      await expect(usage).toContainText('Orders DB');
+      await expect(usage).toContainText('Store order · Writes');
       await expect(
         page.getByTestId(`process-usage-${duplicated.entityResponseData.id}`)
       ).toHaveCount(0);
