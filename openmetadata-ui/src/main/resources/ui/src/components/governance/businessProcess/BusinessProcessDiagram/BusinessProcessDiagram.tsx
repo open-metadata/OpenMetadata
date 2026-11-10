@@ -14,10 +14,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { useCallback, useState } from 'react';
-import { ElementLink } from '../../../../generated/api/data/businessProcessLinks';
 import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
-import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import {
+  BusinessProcessLinks,
+  ElementLink,
+} from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import { patchBusinessProcess } from '../../../../rest/businessProcessAPI';
 import {

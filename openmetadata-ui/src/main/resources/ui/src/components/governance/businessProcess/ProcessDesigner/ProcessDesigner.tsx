@@ -74,6 +74,7 @@ import { defaultElementName } from '../ProcessCanvas/ProcessCanvas.utils';
 import ProcessPropertiesPanel from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
 import FileDropTarget from './FileDropTarget';
+import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import {
   countFlows,
   countLinksByElement,
@@ -82,7 +83,6 @@ import {
   metaMirror,
   processCounts,
 } from './ProcessDesigner.utils';
-import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import ProcessDesignerHeader from './ProcessDesignerHeader';
 import { countIssues } from './ProcessIssues.utils';
 import ProcessStatusBar from './ProcessStatusBar';

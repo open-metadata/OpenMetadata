@@ -19,6 +19,7 @@ import {
   ProcessCategory,
 } from '../../../../generated/api/data/createBusinessProcess';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
+import { TeamType } from '../../../../generated/entity/teams/team';
 import {
   createBusinessProcess,
   deleteBusinessProcess,
@@ -29,7 +30,6 @@ import {
   putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
 import { getDomainByName } from '../../../../rest/domainAPI';
-import { TeamType } from '../../../../generated/entity/teams/team';
 import { getTeamByName } from '../../../../rest/teamsAPI';
 import { getUserByName } from '../../../../rest/userAPI';
 import {

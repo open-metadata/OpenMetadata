@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { TeamType } from '../../../../generated/entity/teams/team';
 import {
   createBusinessProcess,
   deleteBusinessProcess,
@@ -20,7 +21,6 @@ import {
   patchBusinessProcessLinks,
   putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
-import { TeamType } from '../../../../generated/entity/teams/team';
 import { getTeamByName } from '../../../../rest/teamsAPI';
 import { getUserByName } from '../../../../rest/userAPI';
 import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
