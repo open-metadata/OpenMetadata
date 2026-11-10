@@ -12,8 +12,8 @@
  */
 
 import { renderToStaticMarkup } from 'react-dom/server';
-import BpmnSvg from '../../../openmetadata-ui/src/main/resources/ui/src/components/governance/processModel/ProcessCanvas/BpmnSvg';
-import { parseBpmnXml } from '../../../openmetadata-ui/src/main/resources/ui/src/components/governance/processModel/ProcessCanvas/bpmnParse.utils';
+import BpmnSvg from '../../../openmetadata-ui/src/main/resources/ui/src/components/governance/businessProcess/ProcessCanvas/BpmnSvg';
+import { parseBpmnXml } from '../../../openmetadata-ui/src/main/resources/ui/src/components/governance/businessProcess/ProcessCanvas/bpmnParse.utils';
 
 export interface GalleryRender {
   error?: string;
