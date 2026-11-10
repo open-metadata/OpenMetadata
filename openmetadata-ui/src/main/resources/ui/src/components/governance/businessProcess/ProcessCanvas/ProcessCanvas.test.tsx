@@ -247,10 +247,9 @@ describe('ProcessCanvas edit mode', () => {
       />
     );
 
-    const node = focusedNode('taskA');
-    fireEvent.keyDown(node, { key: 'ArrowRight' });
-    fireEvent.keyDown(node, { key: 'ArrowUp', shiftKey: true });
-    fireEvent.keyDown(node, { key: 'Delete' });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    fireEvent.keyDown(document.body, { key: 'ArrowUp', shiftKey: true });
+    fireEvent.keyDown(focusedNode('taskA'), { key: 'Delete' });
 
     expect((edit.onNudge as jest.Mock).mock.calls).toEqual([
       ['taskA', 10, 0],

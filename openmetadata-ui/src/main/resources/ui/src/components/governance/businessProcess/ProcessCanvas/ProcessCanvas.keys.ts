@@ -41,8 +41,12 @@ const historyAction = (event: KeyboardEvent): KeyAction | undefined => {
   return { type: key === 'y' || event.shiftKey ? 'redo' : 'undo' };
 };
 
-const isOnCanvas = (target: HTMLElement, host?: HTMLElement | null) =>
+const isInCanvas = (target: HTMLElement, host?: HTMLElement | null) =>
   Boolean(host?.contains(target) && target.closest(CANVAS_TARGETS));
+
+/** After a rename or a click on empty space the browser leaves focus on the body, where nudging still applies. */
+const isOnCanvas = (target: HTMLElement, host?: HTMLElement | null) =>
+  target === document.body || isInCanvas(target, host);
 
 const nudgeAction = (event: KeyboardEvent, id: string): KeyAction => {
   const step = event.shiftKey ? NUDGE_STEP_LARGE : NUDGE_STEP;
@@ -71,28 +75,32 @@ const activateAction = (
   return event.key === 'Enter' ? { type: 'rename', id } : { type: 'none' };
 };
 
-const canvasAction = (
+const activationAction = (
   event: KeyboardEvent,
   target: HTMLElement,
-  { selectedId, isShapeSelected, isConnecting }: KeyScope
+  { selectedId, isConnecting }: KeyScope
 ): KeyAction | undefined => {
-  if (event.key === 'Escape') {
-    return { type: 'escape' };
+  const focusedId =
+    target.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+  if (isConnecting && focusedId) {
+    return { type: 'connect', id: focusedId };
   }
-  if (event.key === 'Enter' || event.key === ' ') {
-    const focusedId =
-      target.closest<HTMLElement>('.react-flow__node')?.dataset.id;
-    if (isConnecting && focusedId) {
-      return { type: 'connect', id: focusedId };
-    }
 
-    return activateAction(event, focusedId, selectedId);
-  }
+  return activateAction(event, focusedId, selectedId);
+};
+
+const selectionAction = (
+  event: KeyboardEvent,
+  target: HTMLElement,
+  { host, selectedId, isShapeSelected }: KeyScope
+): KeyAction | undefined => {
   if (!selectedId) {
     return undefined;
   }
   if (DELETE_KEYS.includes(event.key)) {
-    return { type: 'delete', id: selectedId };
+    return isInCanvas(target, host)
+      ? { type: 'delete', id: selectedId }
+      : undefined;
   }
 
   return isShapeSelected && event.key.startsWith('Arrow')
@@ -100,7 +108,21 @@ const canvasAction = (
     : undefined;
 };
 
-/** What a key press means: nothing while typing; with focus off the canvas only undo and redo apply. */
+const canvasAction = (
+  event: KeyboardEvent,
+  target: HTMLElement,
+  scope: KeyScope
+): KeyAction | undefined => {
+  if (event.key === 'Escape') {
+    return { type: 'escape' };
+  }
+
+  return event.key === 'Enter' || event.key === ' '
+    ? activationAction(event, target, scope)
+    : selectionAction(event, target, scope);
+};
+
+/** What a key press means: nothing while typing; off the canvas only undo and redo; Delete needs focus in it. */
 export const keyActionOf = (
   event: KeyboardEvent,
   scope: KeyScope
