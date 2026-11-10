@@ -11,10 +11,10 @@
  *  limitations under the License.
  */
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
-import { Edge, Node } from 'reactflow';
-import ProcessCanvas from './ProcessCanvas';
+import { Connection, Edge, Node } from 'reactflow';
+import ProcessCanvas, { ProcessCanvasEdit } from './ProcessCanvas';
 import { COLLABORATION_XML } from './ProcessCanvas.mock';
 
 interface CapturedProps {
@@ -23,6 +23,11 @@ interface CapturedProps {
   onNodeClick: (e: unknown, n: Node) => void;
   onEdgeClick: (e: unknown, e2: Edge) => void;
   onPaneClick: () => void;
+  onConnect: (c: Connection) => void;
+  onNodeDoubleClick: (e: unknown, n: Node) => void;
+  onNodeDragStop: (e: unknown, n: Node, all: Node[]) => void;
+  onNodesChange?: unknown;
+  nodesDraggable: boolean;
   nodeTypes: Record<string, unknown>;
   children: ReactNode;
 }
@@ -140,5 +145,122 @@ describe('ProcessCanvas', () => {
     expect(screen.getByTestId('process-canvas')).toContainElement(
       screen.getByTestId('workflow-controls')
     );
+  });
+});
+
+describe('ProcessCanvas edit mode', () => {
+  const makeEdit = (): ProcessCanvasEdit => ({
+    canRedo: false,
+    canUndo: true,
+    onAdd: jest.fn(),
+    onConnect: jest.fn(),
+    onMove: jest.fn(),
+    onRedo: jest.fn(),
+    onRename: jest.fn(),
+    onUndo: jest.fn(),
+  });
+
+  it('stays a plain viewer without the edit prop', () => {
+    render(<ProcessCanvas xml={COLLABORATION_XML} />);
+
+    expect(mockProps.nodesDraggable).toBe(false);
+    expect(mockProps.onNodesChange).toBeUndefined();
+    expect(mockProps.nodes.every((n) => !n.draggable)).toBe(true);
+    expect(screen.queryByTestId('process-palette')).toBeNull();
+  });
+
+  it('makes every node draggable and offers the palette', () => {
+    render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
+
+    expect(mockProps.nodesDraggable).toBe(true);
+    expect(mockProps.nodes.every((n) => n.draggable && n.data.isEditable)).toBe(
+      true
+    );
+    expect(screen.getByTestId('process-palette')).toBeInTheDocument();
+  });
+
+  it('reports a connection between two nodes and ignores an incomplete one', () => {
+    const edit = makeEdit();
+    render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);
+
+    act(() => {
+      mockProps.onConnect({ source: 'startA', target: 'taskA' } as Connection);
+      mockProps.onConnect({ source: 'startA', target: null } as Connection);
+    });
+
+    expect(edit.onConnect).toHaveBeenCalledTimes(1);
+    expect(edit.onConnect).toHaveBeenCalledWith('startA', 'taskA');
+  });
+
+  it('reports the absolute bounds of a dragged child and nothing for a drag that went nowhere', () => {
+    const edit = makeEdit();
+    render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);
+    const inner = mockProps.nodes.find((n) => n.id === 'innerTask') as Node;
+
+    act(() => {
+      mockProps.onNodeDragStop({}, inner, [
+        {
+          ...inner,
+          position: { x: 90, y: 60 },
+          positionAbsolute: { x: 230, y: 190 },
+        },
+      ]);
+      mockProps.onNodeDragStop({}, inner, [
+        { ...inner, positionAbsolute: { x: 220, y: 180 } },
+      ]);
+    });
+
+    expect(edit.onMove).toHaveBeenCalledTimes(1);
+    expect(edit.onMove).toHaveBeenCalledWith([
+      { id: 'innerTask', bounds: { x: 230, y: 190, width: 100, height: 80 } },
+    ]);
+  });
+
+  it('adds a palette element at the view center inside the container under it', () => {
+    const edit = makeEdit();
+    render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);
+
+    fireEvent.click(screen.getByTestId('palette-task'));
+
+    expect(edit.onAdd).toHaveBeenCalledWith('task', { x: 0, y: 0 }, 'poolA');
+  });
+
+  it('adds a lane to the selected pool', () => {
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        selectedElementId="poolB"
+        xml={COLLABORATION_XML}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('palette-lane'));
+
+    expect(edit.onAdd).toHaveBeenCalledWith('lane', { x: 0, y: 0 }, 'poolB');
+  });
+
+  it('renames an element on double click from its current name', () => {
+    const edit = makeEdit();
+    render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);
+
+    act(() => mockProps.onNodeDoubleClick({}, { id: 'taskA' } as Node));
+    const input = screen.getByTestId('process-rename-input');
+
+    expect(input).toHaveValue('Review');
+
+    fireEvent.change(input, { target: { value: ' Approve ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(edit.onRename).toHaveBeenCalledWith('taskA', 'Approve');
+    expect(screen.queryByTestId('process-rename')).toBeNull();
+  });
+
+  it('does not rename in view mode', () => {
+    render(<ProcessCanvas xml={COLLABORATION_XML} />);
+
+    act(() => mockProps.onNodeDoubleClick({}, { id: 'taskA' } as Node));
+
+    expect(screen.queryByTestId('process-rename')).toBeNull();
   });
 });

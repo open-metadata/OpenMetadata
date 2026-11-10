@@ -30,15 +30,15 @@ import {
   ShapeKind,
   SHAPE_KINDS,
   SUB_PROCESS_KINDS,
-  TASK_KINDS,
 } from './bpmn.types';
+import { ACTIVITY_KINDS } from './bpmnEdit.constants';
 import { layoutModel, unionBounds } from './bpmnLayout.utils';
 
 /* eslint-disable sonarjs/no-clear-text-protocols -- XML namespace identifiers, never fetched */
-const MODEL_NS = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
-const BPMNDI_NS = 'http://www.omg.org/spec/BPMN/20100524/DI';
-const DC_NS = 'http://www.omg.org/spec/DD/20100524/DC';
-const DI_NS = 'http://www.omg.org/spec/DD/20100524/DI';
+export const MODEL_NS = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
+export const BPMNDI_NS = 'http://www.omg.org/spec/BPMN/20100524/DI';
+export const DC_NS = 'http://www.omg.org/spec/DD/20100524/DC';
+export const DI_NS = 'http://www.omg.org/spec/DD/20100524/DI';
 /* eslint-enable sonarjs/no-clear-text-protocols */
 const DOCUMENTATION_LIMIT = 8000;
 
@@ -46,25 +46,22 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type ShapeDraft = Omit<Mutable<ShapeInfo>, 'laneIds'> & { laneIds: string[] };
 
 const SHAPE_KIND_SET: ReadonlySet<string> = new Set(SHAPE_KINDS);
-const ACTIVITY_KINDS: ReadonlySet<string> = new Set([
-  ...TASK_KINDS,
-  'callActivity',
-  ...SUB_PROCESS_KINDS,
-]);
 const EVENT_DEFINITION_SET: ReadonlySet<string> = new Set(EVENT_DEFINITIONS);
 
-const localPart = (qname: string | null | undefined): string | undefined => {
+export const localPart = (
+  qname: string | null | undefined
+): string | undefined => {
   const value = qname?.trim();
 
   return value ? value.slice(value.indexOf(':') + 1) : undefined;
 };
 
-const childrenIn = (el: Element, ns: string, name?: string): Element[] =>
+export const childrenIn = (el: Element, ns: string, name?: string): Element[] =>
   Array.from(el.children).filter(
     (c) => c.namespaceURI === ns && (name === undefined || c.localName === name)
   );
 
-const modelChildren = (el: Element, name?: string) =>
+export const modelChildren = (el: Element, name?: string) =>
   childrenIn(el, MODEL_NS, name);
 
 const childText = (
@@ -374,7 +371,7 @@ const numberAttr = (el: Element, name: string): number => {
   return raw === null || raw.trim() === '' ? Number.NaN : Number(raw);
 };
 
-const boundsOf = (el: Element | undefined): Bounds | undefined => {
+export const boundsOf = (el: Element | undefined): Bounds | undefined => {
   if (!el) {
     return undefined;
   }

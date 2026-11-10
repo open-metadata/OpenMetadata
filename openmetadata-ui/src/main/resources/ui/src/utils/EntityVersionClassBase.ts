@@ -104,6 +104,15 @@ class EntityVersionClassBase {
       lazy(() => import('../components/Metric/MetricVersion/MetricVersion')),
       TAB_CONTENT_FALLBACK
     ),
+    [EntityType.PROCESS_MODEL]: withVersionFallback(
+      lazy(
+        () =>
+          import(
+            '../components/governance/processModel/ProcessModelVersion/ProcessModelVersion'
+          )
+      ),
+      TAB_CONTENT_FALLBACK
+    ),
     [EntityType.CHART]: withVersionFallback(
       lazy(
         () => import('../components/Chart/ChartVersion/ChartVersion.component')

@@ -18,6 +18,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Download01,
+  Edit01,
   UploadCloud01,
 } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -41,6 +42,7 @@ import withSuspenseFallback, {
 import CreatePlaceholder from '../../../common/EmptyPlaceholder/CreatePlaceholder';
 import Loader from '../../../common/Loader/Loader';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
+import ProcessDiagramEditor from '../ProcessDiagramEditor/ProcessDiagramEditor';
 import ProcessElementPanel from '../ProcessElementPanel/ProcessElementPanel';
 import {
   BPMN_ACCEPTED_FILE_TYPES,
@@ -65,6 +67,7 @@ const ProcessModelDiagram = ({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>();
+  const [isEditing, setIsEditing] = useState(false);
   const { id, name, fullyQualifiedName = name } = processModel;
   const sha256 = processModel.document?.sha256;
   const linksKey = useMemo(() => ['processModelLinks', id], [id]);
@@ -99,14 +102,25 @@ const ProcessModelDiagram = ({
     [links]
   );
 
-  const upload = useMutation({
-    mutationFn: async (file: File) =>
-      putProcessModelDocument(id, await file.text(), sha256),
-    onSuccess: () => {
-      setSelectedId(undefined);
-      queryClient.invalidateQueries({ queryKey: [PROCESS_MODEL_QUERY_ROOT] });
-      queryClient.invalidateQueries({ queryKey: linksKey });
+  const refresh = useCallback(() => {
+    setSelectedId(undefined);
+    queryClient.invalidateQueries({ queryKey: [PROCESS_MODEL_QUERY_ROOT] });
+    queryClient.invalidateQueries({ queryKey: linksKey });
+  }, [linksKey, queryClient]);
+
+  const closeEditor = useCallback(
+    (shouldRefresh: boolean) => {
+      setIsEditing(false);
+      if (shouldRefresh) {
+        refresh();
+      }
     },
+    [refresh]
+  );
+
+  const upload = useMutation({
+    mutationFn: (file: File) => putProcessModelDocument(id, file, sha256),
+    onSuccess: refresh,
     onError: (error: AxiosError) => {
       if (PRECONDITION_STATUSES.includes(error.response?.status ?? 0)) {
         showErrorToast(t('message.process-model-document-changed'));
@@ -141,6 +155,18 @@ const ProcessModelDiagram = ({
     [id, linksKey, queryClient]
   );
 
+  if (isEditing) {
+    return (
+      <ProcessDiagramEditor
+        id={id}
+        name={name}
+        sha256={sha256}
+        xml={xml}
+        onClose={closeEditor}
+      />
+    );
+  }
+
   if (!sha256) {
     return (
       <div
@@ -150,15 +176,24 @@ const ProcessModelDiagram = ({
           description={t('message.process-model-no-document')}
           footer={
             canEdit ? (
-              <FileUploadDropZone
-                accept={BPMN_ACCEPTED_FILE_TYPES.join(',')}
-                allowsMultiple={false}
-                clickToUploadLabel={t('label.upload')}
-                data-testid="process-model-dropzone"
-                input-data-testid="process-model-upload-input"
-                orDragAndDropLabel={t('label.or-drag-and-drop')}
-                onDropFiles={handleSelectFile}
-              />
+              <Box align="center" direction="col" gap={3}>
+                <FileUploadDropZone
+                  accept={BPMN_ACCEPTED_FILE_TYPES.join(',')}
+                  allowsMultiple={false}
+                  clickToUploadLabel={t('label.upload')}
+                  data-testid="process-model-dropzone"
+                  input-data-testid="process-model-upload-input"
+                  orDragAndDropLabel={t('label.or-drag-and-drop')}
+                  onDropFiles={handleSelectFile}
+                />
+                <Button
+                  color="secondary"
+                  data-testid="process-model-draw"
+                  size="sm"
+                  onPress={() => setIsEditing(true)}>
+                  {t('label.draw')}
+                </Button>
+              </Box>
             ) : undefined
           }
           title={t('label.no-entity', { entity: t('label.process') })}
@@ -174,6 +209,16 @@ const ProcessModelDiagram = ({
   return (
     <Box direction="col" gap={3}>
       <Box gap={2} justify="end">
+        {canEdit && (
+          <Button
+            color="secondary"
+            data-testid="process-model-edit"
+            iconLeading={Edit01}
+            size="sm"
+            onPress={() => setIsEditing(true)}>
+            {t('label.edit')}
+          </Button>
+        )}
         {canEdit && (
           <FileTrigger
             acceptedFileTypes={BPMN_ACCEPTED_FILE_TYPES}

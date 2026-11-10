@@ -20,6 +20,7 @@ import { ProcessModelLinks } from '../generated/api/data/processModelLinks';
 import { ProcessModelUsageList } from '../generated/api/data/processModelUsageList';
 import { ProcessModel } from '../generated/entity/data/processModel';
 import { EntityReference } from '../generated/entity/type';
+import { EntityHistory } from '../generated/type/entityHistory';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
 import type { QueryVote } from '../interface/entity/vote.interface';
@@ -36,6 +37,22 @@ export const getProcessModelByFqn = async (
   const response = await APIClient.get<ProcessModel>(
     `${BASE_URL}/name/${getEncodedFqn(fqn)}`,
     { params: { ...params, include: params?.include ?? Include.All } }
+  );
+
+  return response.data;
+};
+
+export const getProcessModelVersions = async (id: string) => {
+  const response = await APIClient.get<EntityHistory>(
+    `${BASE_URL}/${id}/versions`
+  );
+
+  return response.data;
+};
+
+export const getProcessModelVersion = async (id: string, version?: string) => {
+  const response = await APIClient.get<ProcessModel>(
+    `${BASE_URL}/${id}/versions/${version}`
   );
 
   return response.data;
@@ -112,22 +129,25 @@ export const getProcessModelDocument = async (id: string, version?: string) => {
   return response.data;
 };
 
-/** `sha256` is the current document's hash: 428 when missing once a document exists, 412 when stale. */
+/**
+ * `body` is the editor's UTF-8 string, or the uploaded `File` itself so the stored bytes and their
+ * SHA-256 are the file's. `sha256` is the current document's hash: 428 when missing once a document
+ * exists, 412 when stale.
+ */
 export const putProcessModelDocument = async (
   id: string,
-  xml: string,
+  body: string | Blob,
   sha256?: string
 ) => {
-  const response = await APIClient.put<string, AxiosResponse<ProcessModel>>(
-    `${BASE_URL}/${id}/document`,
-    xml,
-    {
-      headers: {
-        'Content-Type': BPMN_CONTENT_TYPE,
-        ...(sha256 && { 'If-Match': `"${sha256}"` }),
-      },
-    }
-  );
+  const response = await APIClient.put<
+    string | Blob,
+    AxiosResponse<ProcessModel>
+  >(`${BASE_URL}/${id}/document`, body, {
+    headers: {
+      'Content-Type': BPMN_CONTENT_TYPE,
+      ...(sha256 && { 'If-Match': `"${sha256}"` }),
+    },
+  });
 
   return response.data;
 };

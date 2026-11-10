@@ -38,6 +38,7 @@ import type { File } from '../../generated/entity/data/file';
 import type { Metric } from '../../generated/entity/data/metric';
 import type { Mlmodel } from '../../generated/entity/data/mlmodel';
 import type { Pipeline } from '../../generated/entity/data/pipeline';
+import type { ProcessModel } from '../../generated/entity/data/processModel';
 import type { SearchIndex } from '../../generated/entity/data/searchIndex';
 import type { Spreadsheet } from '../../generated/entity/data/spreadsheet';
 import type { StoredProcedure } from '../../generated/entity/data/storedProcedure';
@@ -91,6 +92,11 @@ import {
   getPipelineVersions,
 } from '../../rest/pipelineAPI';
 import {
+  getProcessModelByFqn,
+  getProcessModelVersion,
+  getProcessModelVersions,
+} from '../../rest/processModelAPI';
+import {
   getSearchIndexDetailsByFQN,
   getSearchIndexVersion,
   getSearchIndexVersions,
@@ -138,6 +144,7 @@ export type VersionData =
   | DashboardDataModel
   | APIEndpoint
   | Metric
+  | ProcessModel
   | Directory
   | File
   | Spreadsheet
@@ -310,6 +317,11 @@ const EntityVersionPage: FunctionComponent = () => {
         setEntityId(id ?? '');
         setVersionList(await getMetricVersions(id ?? ''));
       },
+      [EntityType.PROCESS_MODEL]: async () => {
+        const { id } = await getProcessModelByFqn(decodedEntityFQN);
+        setEntityId(id);
+        setVersionList(await getProcessModelVersions(id));
+      },
       [EntityType.CHART]: async () => {
         const { id } = await getChartByFqn(decodedEntityFQN, {
           include: Include.All,
@@ -372,6 +384,9 @@ const EntityVersionPage: FunctionComponent = () => {
         },
         [EntityType.METRIC]: async () => {
           setCurrentVersionData(await getMetricVersion(id, version));
+        },
+        [EntityType.PROCESS_MODEL]: async () => {
+          setCurrentVersionData(await getProcessModelVersion(id, version));
         },
         [EntityType.CHART]: async () => {
           setCurrentVersionData(await getChartVersion(id, version));
@@ -492,6 +507,10 @@ const EntityVersionPage: FunctionComponent = () => {
     const MetricVersion = entityVersionClassBase.getEntityVersionComponent(
       EntityType.METRIC
     );
+    const ProcessModelVersion =
+      entityVersionClassBase.getEntityVersionComponent(
+        EntityType.PROCESS_MODEL
+      );
     const ChartVersion = entityVersionClassBase.getEntityVersionComponent(
       EntityType.CHART
     );
@@ -735,6 +754,23 @@ const EntityVersionPage: FunctionComponent = () => {
                 isVersionLoading={isVersionLoading}
                 owners={owners}
                 slashedMetricName={slashedEntityName}
+                tier={tier as TagLabel}
+                version={version}
+                versionHandler={versionHandler}
+                versionList={versionList}
+              />
+            )
+          : null,
+      [EntityType.PROCESS_MODEL]: () =>
+        ProcessModelVersion
+          ? wrapSuspense(
+              <ProcessModelVersion
+                backHandler={backHandler}
+                currentVersionData={currentVersionData as ProcessModel}
+                domains={domains}
+                isVersionLoading={isVersionLoading}
+                owners={owners}
+                slashedName={slashedEntityName}
                 tier={tier as TagLabel}
                 version={version}
                 versionHandler={versionHandler}

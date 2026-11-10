@@ -19,10 +19,41 @@ import { redirectToHomePage } from '../../utils/common';
 import { test } from '../fixtures/pages';
 
 const processModel = new ProcessModelClass();
+const drawn = new ProcessModelClass();
+const vendored = new ProcessModelClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
   `<dc:Bounds x="${x}" y="${y}" width="${width}" height="${height}"/>`;
+
+const VENDOR_META = '<vendor:meta id="V1" key="a"/>';
+
+const VENDOR_PROCESS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:vendor="urn:vendor" id="Defs_1" targetNamespace="urn:t">
+  <bpmn:process id="Process_1">
+    <bpmn:startEvent id="Start_1"/>
+    <bpmn:task id="Task_1" name="Work"><bpmn:extensionElements>${VENDOR_META}</bpmn:extensionElements></bpmn:task>
+    <vendor:unknown id="U1">keep me</vendor:unknown>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_1">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Process_1">
+      <bpmndi:BPMNShape id="Start_1_di" bpmnElement="Start_1">${bounds(
+        100,
+        100,
+        36,
+        36
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_1_di" bpmnElement="Task_1">${bounds(
+        200,
+        78,
+        100,
+        80
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1"><di:waypoint x="136" y="118"/><di:waypoint x="200" y="118"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>`;
 
 const ORDER_PROCESS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -78,6 +109,8 @@ test.describe(
 
         await Promise.all([
           processModel.create(apiContext),
+          drawn.create(apiContext),
+          vendored.create(apiContext),
           table.create(apiContext),
         ]);
         await afterAction();
@@ -91,6 +124,8 @@ test.describe(
 
         await Promise.all([
           processModel.delete(apiContext),
+          drawn.delete(apiContext),
+          vendored.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -160,6 +195,124 @@ test.describe(
       await expect(
         page.getByTestId(`process-usage-${processModel.entityResponseData.id}`)
       ).toContainText(processName);
+    });
+
+    test('draw a process on an empty process model, connect, rename, save and see it after a reload', async ({
+      page,
+    }) => {
+      const task = page.locator('[data-testid^="bpmn-node-Task_"]');
+      const start = page.locator('[data-testid^="bpmn-node-StartEvent_"]');
+      const nodeOf = (svg: typeof task) =>
+        svg.locator('xpath=ancestor::div[contains(@class,"react-flow__node")]');
+
+      await drawn.visitEntityPage(page);
+      await page.getByRole('button', { name: 'Draw' }).click();
+      await page.getByTestId('palette-startEvent').click();
+      await page.getByTestId('palette-task').click();
+
+      const box = await task.boundingBox();
+      if (!box) {
+        throw new Error('The task has no box on the canvas');
+      }
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(
+        box.x + box.width / 2 + 250,
+        box.y + box.height / 2,
+        {
+          steps: 10,
+        }
+      );
+      await page.mouse.up();
+
+      await nodeOf(start)
+        .locator('.react-flow__handle.source')
+        .dragTo(nodeOf(task).locator('.react-flow__handle.target'));
+      await expect(
+        page.locator('[data-testid^="bpmn-edge-SequenceFlow_"]')
+      ).toHaveCount(1);
+
+      await task.dblclick();
+      await page.getByTestId('process-rename-input').fill('Review order');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('process-canvas')).toContainText(
+        'Review order'
+      );
+
+      const saved = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(
+              `/api/v1/processModels/${drawn.entityResponseData.id}/document`
+            ) && response.request().method() === 'PUT'
+      );
+      await page.getByTestId('process-model-save').click();
+      expect((await saved).status()).toBe(200);
+
+      await page.reload();
+
+      await expect(page.getByTestId('process-canvas')).toContainText(
+        'Review order'
+      );
+      await expect(task).toHaveCount(1);
+    });
+
+    test('move one shape of an uploaded file, save, and download a document that keeps its extension elements', async ({
+      page,
+    }) => {
+      await vendored.visitEntityPage(page);
+      await page
+        .getByTestId('process-model-dropzone')
+        .locator('input[type="file"]')
+        .setInputFiles({
+          name: 'vendor.bpmn',
+          mimeType: 'application/xml',
+          buffer: Buffer.from(VENDOR_PROCESS_BPMN),
+        });
+      await expect(page.getByTestId('bpmn-node-Task_1')).toBeVisible();
+
+      await page.getByTestId('process-model-edit').click();
+      const box = await page.getByTestId('bpmn-node-Task_1').boundingBox();
+      if (!box) {
+        throw new Error('The task has no box on the canvas');
+      }
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(
+        box.x + box.width / 2,
+        box.y + box.height / 2 + 120,
+        {
+          steps: 10,
+        }
+      );
+      await page.mouse.up();
+
+      const saved = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(
+              `/api/v1/processModels/${vendored.entityResponseData.id}/document`
+            ) && response.request().method() === 'PUT'
+      );
+      await page.getByTestId('process-model-save').click();
+      expect((await saved).status()).toBe(200);
+
+      const download = page.waitForEvent('download');
+      await page.getByTestId('process-model-download').click();
+      const stream = await (await download).createReadStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.from(chunk));
+      }
+      const xml = Buffer.concat(chunks).toString('utf8');
+
+      expect(xml).toContain(VENDOR_META);
+      expect(xml).toContain('<vendor:unknown id="U1">keep me</vendor:unknown>');
+      expect(xml).not.toContain(
+        '<dc:Bounds x="200" y="78" width="100" height="80"/>'
+      );
     });
   }
 );

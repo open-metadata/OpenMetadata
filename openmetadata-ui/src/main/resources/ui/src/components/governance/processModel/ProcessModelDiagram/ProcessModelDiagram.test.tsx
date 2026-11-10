@@ -10,11 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   getProcessModelDocument,
   getProcessModelLinks,
+  putProcessModelDocument,
 } from '../../../../rest/processModelAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { COLLABORATION_XML } from '../ProcessCanvas/ProcessCanvas.mock';
@@ -30,6 +31,23 @@ jest.mock('../ProcessCanvas/ProcessCanvas', () => ({
   __esModule: true,
   default: ({ linkedElementIds }: { linkedElementIds: string[] }) => (
     <div data-testid="canvas">{linkedElementIds.join(',')}</div>
+  ),
+}));
+
+jest.mock('../ProcessDiagramEditor/ProcessDiagramEditor', () => ({
+  __esModule: true,
+  default: ({
+    xml,
+    sha256,
+    onClose,
+  }: {
+    xml?: string;
+    sha256?: string;
+    onClose: (refresh: boolean) => void;
+  }) => (
+    <button data-testid="editor" onClick={() => onClose(false)}>
+      {sha256 ?? 'blank'}:{xml ?? 'blank'}
+    </button>
   ),
 }));
 
@@ -98,5 +116,57 @@ describe('ProcessModelDiagram', () => {
     expect(getProcessModelDocument).toHaveBeenCalledWith('pm-1');
     expect(screen.getByTestId('process-model-upload')).toBeInTheDocument();
     expect(screen.getByTestId('process-model-download')).toBeInTheDocument();
+  });
+
+  it('opens the editor on a blank diagram from Draw and returns to the empty state on close', () => {
+    renderDiagram({ canEdit: true, withDocument: false });
+
+    fireEvent.click(screen.getByRole('button', { name: 'label.draw' }));
+
+    expect(screen.getByTestId('editor')).toHaveTextContent('blank:blank');
+
+    fireEvent.click(screen.getByTestId('editor'));
+
+    expect(screen.getByTestId('process-model-empty')).toBeInTheDocument();
+  });
+
+  it('opens the editor on the current document and hash from Edit', async () => {
+    (getProcessModelDocument as jest.Mock).mockResolvedValue('<doc/>');
+    renderDiagram({ canEdit: true, withDocument: true });
+
+    fireEvent.click(await screen.findByTestId('process-model-edit'));
+
+    expect(screen.getByTestId('editor')).toHaveTextContent('abc:<doc/>');
+  });
+
+  it('offers a viewer neither Edit nor Draw', async () => {
+    (getProcessModelDocument as jest.Mock).mockResolvedValue('<doc/>');
+    renderDiagram({ canEdit: false, withDocument: true });
+
+    await screen.findByTestId('canvas');
+
+    expect(screen.queryByTestId('process-model-edit')).toBeNull();
+  });
+
+  it('uploads the chosen file itself, not its text, so the stored bytes are the file bytes', async () => {
+    (putProcessModelDocument as jest.Mock).mockResolvedValue({});
+    renderDiagram({ canEdit: true, withDocument: false });
+    const file = new File(['<definitions/>'], 'orders.bpmn', {
+      type: 'application/xml',
+    });
+    const input = screen
+      .getByTestId('process-model-dropzone')
+      .querySelector('input[type="file"]') as HTMLInputElement;
+
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(putProcessModelDocument).toHaveBeenCalled());
+
+    const [id, body, sha256] = (putProcessModelDocument as jest.Mock).mock
+      .calls[0];
+
+    expect(id).toBe('pm-1');
+    expect(body).toBe(file);
+    expect(sha256).toBeUndefined();
   });
 });

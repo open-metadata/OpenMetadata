@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Edge, Node } from 'reactflow';
+import { Edge, Node, XYPosition } from 'reactflow';
 import {
   Bounds,
   BpmnDiagram,
@@ -21,6 +21,7 @@ import {
   EdgeInfo,
   Point,
   ShapeInfo,
+  ShapeMove,
   SUB_PROCESS_KINDS,
 } from './bpmn.types';
 
@@ -28,6 +29,9 @@ export interface ShapeNodeData {
   info: ShapeInfo;
   shape: DiShape;
   isLinked: boolean;
+  isEditable?: boolean;
+  /** called when a resize of this node ends */
+  onResize?: (move: ShapeMove) => void;
 }
 
 export interface FlowEdgeData {
@@ -50,9 +54,9 @@ export const isContainerShape = (info: ShapeInfo, shape: DiShape): boolean =>
   info.kind === 'lane' ||
   isOpenActivity(info, shape);
 
-const area = (b: Bounds) => b.width * b.height;
+export const area = (b: Bounds) => b.width * b.height;
 
-const containsCenter = (outer: Bounds, inner: Bounds): boolean => {
+export const containsCenter = (outer: Bounds, inner: Bounds): boolean => {
   const cx = inner.x + inner.width / 2;
   const cy = inner.y + inner.height / 2;
 
@@ -83,6 +87,20 @@ export const paintOrder = (
     ...items.filter((i) => !isContainerShape(i.info, i.shape)),
   ];
 };
+
+/** The smallest pool, lane or open activity around a point. */
+export const containerAt = (
+  model: BpmnModel,
+  diagram: BpmnDiagram,
+  point: Point
+): string | undefined =>
+  paintOrder(model, diagram)
+    .filter(
+      (i) =>
+        isContainerShape(i.info, i.shape) &&
+        containsCenter(i.shape.bounds, { ...point, width: 0, height: 0 })
+    )
+    .sort((a, b) => area(a.shape.bounds) - area(b.shape.bounds))[0]?.info.id;
 
 export interface DrawableEdge {
   info: EdgeInfo;
@@ -183,4 +201,22 @@ export const toFlowGraph = (
   );
 
   return { nodes, edges };
+};
+
+/** Absolute diagram position of a node whose `position` is relative to its parent chain. */
+export const absolutePosition = (
+  node: Node,
+  nodes: readonly Node[]
+): XYPosition => {
+  const parent = nodes.find((n) => n.id === node.parentNode);
+
+  return (
+    node.positionAbsolute ??
+    (parent
+      ? {
+          x: node.position.x + absolutePosition(parent, nodes).x,
+          y: node.position.y + absolutePosition(parent, nodes).y,
+        }
+      : node.position)
+  );
 };

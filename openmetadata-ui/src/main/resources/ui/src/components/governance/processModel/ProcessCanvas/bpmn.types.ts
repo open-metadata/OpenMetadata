@@ -115,6 +115,12 @@ export interface Bounds {
   readonly height: number;
 }
 
+export interface ShapeMove {
+  readonly id: string;
+  /** absolute bounds in diagram coordinates */
+  readonly bounds: Bounds;
+}
+
 export interface EventInfo {
   readonly definition: EventDefinitionKind;
   /** false draws the dashed ring of a non-interrupting event */

@@ -15,6 +15,8 @@ import {
   getProcessModelDocument,
   getProcessModelLinks,
   getProcessModelsLinkedTo,
+  getProcessModelVersion,
+  getProcessModelVersions,
   patchProcessModelLinks,
   putProcessModelDocument,
 } from './processModelAPI';
@@ -50,6 +52,33 @@ describe('processModelAPI', () => {
       '/processModels/pm-1/document',
       '<definitions/>',
       { headers: { 'Content-Type': 'application/xml', 'If-Match': '"abc123"' } }
+    );
+  });
+
+  it('puts an uploaded file as the body itself so its bytes are what the server hashes', async () => {
+    (APIClient.put as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
+    const file = new File(['<definitions/>'], 'orders.bpmn', {
+      type: 'application/xml',
+    });
+
+    await putProcessModelDocument('pm-1', file, 'abc123');
+
+    expect((APIClient.put as jest.Mock).mock.calls[0][1]).toBe(file);
+  });
+
+  it('reads the version list and one version', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
+
+    await getProcessModelVersions('pm-1');
+    await getProcessModelVersion('pm-1', '0.2');
+
+    expect(APIClient.get).toHaveBeenNthCalledWith(
+      1,
+      '/processModels/pm-1/versions'
+    );
+    expect(APIClient.get).toHaveBeenNthCalledWith(
+      2,
+      '/processModels/pm-1/versions/0.2'
     );
   });
 
