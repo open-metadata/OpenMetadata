@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ImportedProcess } from '../../../../components/governance/businessProcess/BusinessProcessExchange/bpmnImport.utils';
@@ -50,7 +50,9 @@ export const useBusinessProcessActions = (onChanged: () => Promise<void>) => {
   const [isCreating, setIsCreating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [toDelete, setToDelete] = useState<BusinessProcessSearchSource>();
-  const [importedPath, setImportedPath] = useState<string>();
+  // A ref, not state: the dialog calls finishImport in the same turn importFile
+  // resolves, before a re-render could hand it the new path.
+  const importedPath = useRef<string>();
   const importer = { id: currentUser?.id ?? '', type: 'user' };
 
   const fail = (error: unknown) => showErrorToast(error as AxiosError);
@@ -79,7 +81,7 @@ export const useBusinessProcessActions = (onChanged: () => Promise<void>) => {
       importer,
       t('label.untitled-business-process')
     );
-    setImportedPath(pathOf(businessProcess));
+    importedPath.current = pathOf(businessProcess);
 
     return unresolved.length + refused.length > 0
       ? { unresolved, refused }
@@ -87,8 +89,8 @@ export const useBusinessProcessActions = (onChanged: () => Promise<void>) => {
   };
 
   const finishImport = () => {
-    if (importedPath) {
-      navigate(importedPath);
+    if (importedPath.current) {
+      navigate(importedPath.current);
     }
   };
 
