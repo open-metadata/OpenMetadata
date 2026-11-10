@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "用文件内容替换图表。您可以撤销。",
     "business-process-import-too-large": "此文件超过 5 MB。",
     "business-process-layout-included": "包含布局",
+    "business-process-links-changed-by-someone-else": "在您加载后，其他人更改了此流程的链接。请重新加载以在发布前查看其链接。",
     "business-process-links-not-copied": "无法复制这些关联：{{links}}",
     "business-process-list-subtitle": "以 BPMN 图表绘制并关联所用数据的业务流程。",
     "business-process-no-document": "上传 BPMN 2.0 文件即可查看流程图，并将其元素链接到您的数据。",

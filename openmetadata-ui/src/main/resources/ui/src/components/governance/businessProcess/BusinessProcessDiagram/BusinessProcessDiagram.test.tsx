@@ -49,7 +49,7 @@ interface DesignerProps {
   canEdit: boolean;
   initialDraft?: { draft: { sha256: string } };
   xml?: string;
-  links?: { links: unknown[] };
+  links?: { links: unknown[]; linksRevision?: number };
   onChangeLinks: (change: unknown) => Promise<void>;
   onUpdateMeta: (update: Record<string, string>) => Promise<void>;
   renderActions: (state: {
@@ -224,6 +224,7 @@ describe('BusinessProcessDiagram', () => {
       hiddenLinks: 0,
       linkTargets: [],
       links: [],
+      linksRevision: 7,
     });
     renderDiagram({ canEdit: true });
     const file = new File(
@@ -258,6 +259,11 @@ describe('BusinessProcessDiagram', () => {
       expect(patchBusinessProcessLinks).toHaveBeenCalledWith('pm-1', {
         add: [{ elementId: 'Task_1', entity: { id: 't-9', type: 'table' } }],
       })
+    );
+    await waitFor(() =>
+      expect(designer.links).toEqual(
+        expect.objectContaining({ linksRevision: 7 })
+      )
     );
   });
 

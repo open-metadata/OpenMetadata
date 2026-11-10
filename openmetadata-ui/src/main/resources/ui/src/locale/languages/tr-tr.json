@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "Diyagramı bir dosyanın içeriğiyle değiştirir. Geri alabilirsiniz.",
     "business-process-import-too-large": "Bu dosya 5 MB'tan büyük.",
     "business-process-layout-included": "yerleşim dahil",
+    "business-process-links-changed-by-someone-else": "Siz yükledikten sonra başka biri bu sürecin bağlantılarını değiştirdi. Yayımlamadan önce onun bağlantılarını incelemek için yeniden yükleyin.",
     "business-process-links-not-copied": "Bu bağlantılar kopyalanamadı: {{links}}",
     "business-process-list-subtitle": "BPMN diyagramları olarak çizilmiş, kullandıkları verilere bağlı iş süreçleri.",
     "business-process-no-document": "Diyagramı görmek ve öğelerini verilerinize bağlamak için bir BPMN 2.0 dosyası yükleyin.",

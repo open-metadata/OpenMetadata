@@ -26,6 +26,7 @@ import {
 } from '../../../../generated/api/data/businessProcessDraft';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import {
+  getBusinessProcessDraft,
   publishBusinessProcess,
   putBusinessProcessDraft,
   putBusinessProcessDraftOnExit,
@@ -42,6 +43,7 @@ import ProcessDesigner from './ProcessDesigner';
 import { DraftState } from './useDraftAutosave';
 
 jest.mock('../../../../rest/businessProcessAPI', () => ({
+  getBusinessProcessDraft: jest.fn(),
   publishBusinessProcess: jest.fn(),
   putBusinessProcessDraft: jest.fn(),
   putBusinessProcessDraftOnExit: jest.fn(),
@@ -536,11 +538,101 @@ describe('ProcessDesigner', () => {
 
       await waitFor(() => expect(onPublished).toHaveBeenCalled());
 
-      expect(publishBusinessProcess).toHaveBeenCalledWith('pm-1', 'abc');
+      expect(publishBusinessProcess).toHaveBeenCalledWith(
+        'pm-1',
+        'abc',
+        undefined
+      );
       expect(showSuccessToast).toHaveBeenCalledWith('message.bpmn-published');
       expect(screen.getByTestId('process-status-badge')).toHaveTextContent(
         'label.published-version'
       );
+    });
+
+    it('publishes with the links revision of the links it shows, the newest after a link change', async () => {
+      (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess);
+      const linksAt = (linksRevision: number) => ({
+        hiddenLinks: 0,
+        linkTargets: [],
+        links: [],
+        linksRevision,
+      });
+      const { rerender } = renderDesigner({ links: linksAt(4) });
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+
+      expect(publishBusinessProcess).toHaveBeenLastCalledWith('pm-1', 'abc', 4);
+
+      rerender(
+        <MemoryRouter>
+          <ProcessDesigner
+            canEdit
+            canPublish
+            businessProcess={businessProcess}
+            flags={{
+              canEditAll: true,
+              canEditDomains: true,
+              canEditOwners: true,
+            }}
+            initialDraft={saved('abc')}
+            links={linksAt(5)}
+            xml={XML}
+            onChangeLinks={onChangeLinks}
+            onPublished={onPublished}
+            onReload={onReload}
+            onUpdateMeta={onUpdateMeta}
+          />
+        </MemoryRouter>
+      );
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await waitFor(() =>
+        expect(publishBusinessProcess).toHaveBeenCalledTimes(2)
+      );
+
+      expect(publishBusinessProcess).toHaveBeenLastCalledWith('pm-1', 'abc', 5);
+    });
+
+    it('says the links changed and offers only a reload when a publish is refused for the links', async () => {
+      (publishBusinessProcess as jest.Mock).mockRejectedValue({
+        response: { status: 412 },
+      });
+      (getBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('abc'));
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toHaveTextContent(
+        'message.business-process-links-changed-by-someone-else'
+      );
+      expect(screen.queryByTestId('business-process-download-mine')).toBeNull();
+      expect(showErrorToast).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('business-process-reload'));
+
+      expect(onReload).toHaveBeenCalled();
+    });
+
+    it('offers the user their own version when a publish is refused because someone saved over the draft', async () => {
+      (publishBusinessProcess as jest.Mock).mockRejectedValue({
+        response: { status: 412 },
+      });
+      (getBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('theirs'));
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toHaveTextContent('message.business-process-saved-by-someone-else');
+      expect(
+        screen.getByTestId('business-process-download-mine')
+      ).toBeInTheDocument();
     });
 
     it('saves a pending edit before it publishes that draft', async () => {
@@ -552,7 +644,11 @@ describe('ProcessDesigner', () => {
       fireEvent.click(screen.getByTestId('business-process-publish'));
       await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
 
-      expect(publishBusinessProcess).toHaveBeenCalledWith('pm-1', 'next');
+      expect(publishBusinessProcess).toHaveBeenCalledWith(
+        'pm-1',
+        'next',
+        undefined
+      );
     });
 
     it('shows Publish as unavailable with the reason to someone who may not publish', async () => {

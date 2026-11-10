@@ -13,6 +13,7 @@
 import { Button } from '@openmetadata/ui-core-components';
 import { Upload01 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
+import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
 import { ImportedProcess } from './bpmnImport.utils';
 import {
   linkImportedAssets,
@@ -30,8 +31,8 @@ interface BusinessProcessImportActionProps {
   displayName: string;
   /** puts the imported document on the canvas as one undoable step; resolves true once the draft holds it */
   replaceXml: (xml: string) => Promise<boolean>;
-  /** called after the imported links were added, so the designer can reload them */
-  onLinked: () => void;
+  /** called with the draft's links after each request that added imported links */
+  onLinked: (links: BusinessProcessLinks) => void;
   onOpenChange: (isOpen: boolean) => void;
 }
 
@@ -56,9 +57,9 @@ const BusinessProcessImportAction = ({
     }
     const outcome = await linkImportedAssets(
       businessProcessId,
-      imported.assets
+      imported.assets,
+      onLinked
     );
-    onLinked();
 
     return outcome.unresolved.length + outcome.refused.length > 0
       ? outcome

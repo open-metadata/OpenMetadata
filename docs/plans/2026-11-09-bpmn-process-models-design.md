@@ -219,10 +219,10 @@ name, lane, documentation, properties, condition or ends differ. Moving it is no
 | `DELETE`, `PUT /restore` | As for every entity | Soft delete and restore, or a hard delete that removes every row of the process |
 | `GET /{id}/draft` | `EditAll` | The draft with its issues and its XML, decoded by its declared encoding. A published process with no saved draft answers with its published document |
 | `PUT /{id}/draft` | `EditAll` | Saves the body as the draft. Takes `application/xml`, `text/xml` or `application/octet-stream`. Any other type is 415. More than 5 MiB is 413 |
-| `PUT /{id}/publish` | Admin, owner or domain owner. Ownership is set with `EditOwners` and `EditDomains`, which `EditAll` includes, so an editor can become an owner and then publish. To keep publishing to designated owners, deny both operations on `businessProcess` to editors | Publishes the draft and its staged links |
+| `PUT /{id}/publish` | Admin, owner or domain owner. Ownership is set with `EditOwners` and `EditDomains`, which `EditAll` includes, so an editor can become an owner and then publish. To keep publishing to designated owners, deny both operations on `businessProcess` to editors | Publishes the draft and its staged links. `?linksRevision=N`, when sent, must be the draft's links revision, else 412 (ADR:2026-11-10-a-business-process-publish-names-the-links-revision-its-caller-saw) |
 | `GET /{id}/document[?version=]` | `ViewBasic` | The published bytes, or those of an entity version. 404 when none |
-| `GET /{id}/links[?scope=published\|draft]` | `ViewBasic`, or `EditAll` for `draft` | The links the caller may view, and counts of the others |
-| `PATCH /{id}/links` | `EditAll`, and `EditLineage` on each entity named | Adds and removes links in the draft. One change names at most 1000 links, adds and removes together, else 400. The change runs under the entity row lock with a row write per linked entity, so the cap keeps one request short. The UI sends a larger edit as several changes |
+| `GET /{id}/links[?scope=published\|draft]` | `ViewBasic`, or `EditAll` for `draft` | The links the caller may view, and counts of the others. The draft's links carry its `linksRevision`, read before the rows |
+| `PATCH /{id}/links` | `EditAll`, and `EditLineage` on each entity named | Adds and removes links in the draft and returns them with the draft's `linksRevision`, one higher when the change changed a link. One change names at most 1000 links, adds and removes together, else 400. The change runs under the entity row lock with a row write per linked entity, so the cap keeps one request short. The UI sends a larger edit as several changes |
 | `GET /linkedTo/{entityType}/{id}?limit=25` | `ViewBasic` on the entity | The published processes that use the entity and that the caller may view |
 
 The `id` of the draft, document and links paths is a UUID template, so `GET /name/draft` still reads a
@@ -248,19 +248,21 @@ same lock.
    its sha256. Missing or `*` is 428 and another value is 412. `If-Match` on a process with neither is
    412.
 5. A document the reader rejects is 400 with the reader's error codes.
-6. It writes the draft rows, keeps `linksChanged`, refreshes the search document, and returns the
+6. It writes the draft rows, keeps `linksChanged` and `linksRevision`, refreshes the search document, and returns the
    draft with its validation issues. The entity keeps its version and no change event is recorded.
 
 `PUT /{id}/publish` checks the publisher, then under the lock:
 
 1. A process with no draft and no published document is 400.
 2. `If-Match` must name the draft's sha256, with the same 428 and 412 rules.
-3. A draft that is already public is a 200 that writes nothing.
-4. The draft is validated with its staged links. Any error is 400 listing up to 20.
-5. It writes the content row and the `currentDocument` summary with `revision` one higher and the
+3. A `linksRevision` parameter, when sent, must equal the draft's, else 412 with a message that names
+   the links. The designer always sends the revision of the links it shows.
+4. A draft that is already public is a 200 that writes nothing.
+5. The draft is validated with its staged links. Any error is 400 listing up to 20.
+6. It writes the content row and the `currentDocument` summary with `revision` one higher and the
    graph diff, copies each link row's draft set to its published set with fresh steps, deletes rows
    empty on both sides, and clears `linksChanged`.
-6. It stores one new entity version through the updater, not `updateIfCurrent`, so `ApprovalGate`
+7. It stores one new entity version through the updater, not `updateIfCurrent`, so `ApprovalGate`
    never holds a publish whose rows are already written. The change event records the new `document`.
 
 A links-only publish is a new revision whose `changes` are all zero. The UI shows a revision as v1, v2
@@ -368,7 +370,8 @@ One `USES` row covers every element of one process that links to the same entity
 `{"draft": [...], "elementIds": [...], "steps": [...], "stepCount": n}`: the staged element ids, the
 published element ids, and the published steps that use the entity, at most 25, with their total
 (ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller). A link edit changes
-only `draft`. A publish copies it to `elementIds`.
+only `draft`, and one that changes a row counts the draft's `linksRevision` one higher. A publish
+copies `draft` to `elementIds` and leaves the revision as it is.
 
 Steps come from the graph, not from more links. A step with a `dataInputAssociation` from a linked
 data element `reads` the entity, and one with a `dataOutputAssociation` `writes` it. A linked task

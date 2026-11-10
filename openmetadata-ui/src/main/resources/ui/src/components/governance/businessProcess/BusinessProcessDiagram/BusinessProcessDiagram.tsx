@@ -165,9 +165,7 @@ const BusinessProcessDiagram = ({
               isOpen={isImportOpen}
               processId={name}
               replaceXml={replaceXml}
-              onLinked={() =>
-                queryClient.invalidateQueries({ queryKey: linksKey })
-              }
+              onLinked={(stored) => queryClient.setQueryData(linksKey, stored)}
               onOpenChange={(open) => {
                 setIsImportOpen(open);
                 if (!open) {

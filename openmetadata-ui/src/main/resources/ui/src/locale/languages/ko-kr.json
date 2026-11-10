@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "다이어그램을 파일 내용으로 바꿉니다. 실행 취소할 수 있습니다.",
     "business-process-import-too-large": "이 파일은 5MB보다 큽니다.",
     "business-process-layout-included": "레이아웃 포함",
+    "business-process-links-changed-by-someone-else": "불러온 후에 다른 사용자가 이 프로세스의 링크를 변경했습니다. 게시하기 전에 다시 불러와 해당 링크를 검토하세요.",
     "business-process-links-not-copied": "다음 링크를 복사하지 못했습니다: {{links}}",
     "business-process-list-subtitle": "BPMN 다이어그램으로 그려지고 사용하는 데이터에 연결된 비즈니스 프로세스입니다.",
     "business-process-no-document": "BPMN 2.0 파일을 업로드하면 다이어그램을 보고 요소를 데이터에 연결할 수 있습니다.",

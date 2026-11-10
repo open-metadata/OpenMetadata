@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "แทนที่แผนภาพด้วยเนื้อหาของไฟล์ คุณสามารถเลิกทำได้",
     "business-process-import-too-large": "ไฟล์นี้มีขนาดเกิน 5 MB",
     "business-process-layout-included": "มีการจัดวางรวมอยู่",
+    "business-process-links-changed-by-someone-else": "มีผู้อื่นเปลี่ยนลิงก์ของกระบวนการนี้หลังจากที่คุณโหลด โหลดใหม่เพื่อตรวจสอบลิงก์ของเขาก่อนเผยแพร่",
     "business-process-links-not-copied": "ไม่สามารถคัดลอกลิงก์เหล่านี้ได้: {{links}}",
     "business-process-list-subtitle": "กระบวนการทางธุรกิจที่วาดเป็นแผนภาพ BPMN และเชื่อมโยงกับข้อมูลที่ใช้",
     "business-process-no-document": "อัปโหลดไฟล์ BPMN 2.0 เพื่อดูแผนภาพและเชื่อมโยงองค์ประกอบกับข้อมูลของคุณ",

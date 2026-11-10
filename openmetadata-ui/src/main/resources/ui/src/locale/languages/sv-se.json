@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "Ersätter diagrammet med innehållet i en fil. Du kan ångra det.",
     "business-process-import-too-large": "Filen är större än 5 MB.",
     "business-process-layout-included": "layout ingår",
+    "business-process-links-changed-by-someone-else": "Någon annan ändrade länkarna i den här processen efter att du läste in dem. Ladda om för att granska deras länkar innan du publicerar.",
     "business-process-links-not-copied": "De här länkarna kunde inte kopieras: {{links}}",
     "business-process-list-subtitle": "Affärsprocesser ritade som BPMN-diagram och länkade till de data de använder.",
     "business-process-no-document": "Ladda upp en BPMN 2.0-fil för att se diagrammet och länka dess element till dina data.",

@@ -207,12 +207,22 @@ export const putBusinessProcessDraftOnExit = (
     method: 'PUT',
   });
 
-/** `sha256` is the draft being published: 412 when the draft moved on, 400 with the issues when it has errors. */
-export const publishBusinessProcess = async (id: string, sha256: string) => {
+/**
+ * `sha256` is the draft being published and `linksRevision` the revision of the draft links the caller
+ * shows: 412 when either moved on, 400 with the issues when the draft has errors.
+ */
+export const publishBusinessProcess = async (
+  id: string,
+  sha256: string,
+  linksRevision?: number
+) => {
   const response = await APIClient.put<
     undefined,
     AxiosResponse<BusinessProcess>
-  >(`${BASE_URL}/${id}/publish`, undefined, { headers: ifMatch(sha256) });
+  >(`${BASE_URL}/${id}/publish`, undefined, {
+    headers: ifMatch(sha256),
+    params: { linksRevision },
+  });
 
   return response.data;
 };

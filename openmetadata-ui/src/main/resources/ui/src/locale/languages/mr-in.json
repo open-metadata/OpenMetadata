@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "आकृती फाइलच्या मजकुराने बदलते. तुम्ही हे पूर्ववत करू शकता.",
     "business-process-import-too-large": "ही फाइल 5 MB पेक्षा मोठी आहे.",
     "business-process-layout-included": "मांडणी समाविष्ट",
+    "business-process-links-changed-by-someone-else": "तुम्ही लिंक लोड केल्यानंतर दुसऱ्या कोणीतरी या प्रक्रियेच्या लिंक बदलल्या आहेत. प्रकाशित करण्यापूर्वी त्यांच्या लिंक तपासण्यासाठी पुन्हा लोड करा.",
     "business-process-links-not-copied": "हे दुवे कॉपी करता आले नाहीत: {{links}}",
     "business-process-list-subtitle": "BPMN आकृत्या म्हणून काढलेल्या आणि वापरल्या जाणाऱ्या डेटाशी जोडलेल्या व्यवसाय प्रक्रिया.",
     "business-process-no-document": "आकृती पाहण्यासाठी आणि तिचे घटक तुमच्या डेटाशी जोडण्यासाठी BPMN 2.0 फाइल अपलोड करा.",

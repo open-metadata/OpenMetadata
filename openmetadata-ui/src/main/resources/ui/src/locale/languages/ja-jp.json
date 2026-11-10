@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "図をファイルの内容で置き換えます。元に戻せます。",
     "business-process-import-too-large": "このファイルは 5 MB を超えています。",
     "business-process-layout-included": "レイアウトを含む",
+    "business-process-links-changed-by-someone-else": "読み込んだ後に、他のユーザーがこのプロセスのリンクを変更しました。公開する前に再読み込みして、そのリンクを確認してください。",
     "business-process-links-not-copied": "次のリンクをコピーできませんでした：{{links}}",
     "business-process-list-subtitle": "BPMN 図として描かれ、使用するデータにリンクされたビジネスプロセス。",
     "business-process-no-document": "BPMN 2.0 ファイルをアップロードすると、図が表示され、要素をデータにリンクできます。",

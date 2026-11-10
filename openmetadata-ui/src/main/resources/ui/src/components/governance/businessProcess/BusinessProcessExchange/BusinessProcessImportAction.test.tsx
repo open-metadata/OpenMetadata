@@ -60,7 +60,10 @@ describe('BusinessProcessImportAction', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (getEntityByFqnUtil as jest.Mock).mockResolvedValue({ id: 'table-1' });
-    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({});
+    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({
+      links: [],
+      linksRevision: 3,
+    });
   });
 
   it('sends the link PATCH only after the draft holds the imported diagram', async () => {
@@ -100,7 +103,9 @@ describe('BusinessProcessImportAction', () => {
         ],
       })
     );
-    await waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(onLinked).toHaveBeenCalledWith({ links: [], linksRevision: 3 })
+    );
   });
 
   it('adds no links when the save of the imported diagram failed', async () => {

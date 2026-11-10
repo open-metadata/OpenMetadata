@@ -63,6 +63,7 @@ import org.openmetadata.service.businessprocess.ElementLinks.Scope;
 import org.openmetadata.service.config.web.ContentTypeOptionsHeaderFactory;
 import org.openmetadata.service.config.web.CspHeaderFactory;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.BusinessProcessLifecycle.DraftLinks;
 import org.openmetadata.service.jdbi3.BusinessProcessLifecycle.Publication;
 import org.openmetadata.service.jdbi3.BusinessProcessRepository;
 import org.openmetadata.service.jdbi3.BusinessProcessRepository.PublishedDocument;
@@ -699,7 +700,8 @@ public class BusinessProcessResource
           "Makes the draft and its links what viewers, agents and asset pages see, as one new "
               + "version of the business process. Only an admin, an owner of the business process, "
               + "a member of a team that owns it, or an owner of one of its domains can publish. "
-              + "`If-Match` carries the sha256 of the draft. A draft with validation errors is "
+              + "`If-Match` carries the sha256 of the draft. `linksRevision`, when sent, is the "
+              + "revision of the draft's links the caller saw. A draft with validation errors is "
               + "refused, and a draft that is already public changes nothing.",
       responses = {
         @ApiResponse(
@@ -711,7 +713,10 @@ public class BusinessProcessResource
                     schema = @Schema(implementation = BusinessProcess.class))),
         @ApiResponse(responseCode = "400", description = "The draft has validation errors"),
         @ApiResponse(responseCode = "403", description = "The caller may not publish"),
-        @ApiResponse(responseCode = "412", description = "`If-Match` names another draft"),
+        @ApiResponse(
+            responseCode = "412",
+            description =
+                "`If-Match` names another draft, or the draft's links changed after `linksRevision`"),
         @ApiResponse(responseCode = "428", description = "`If-Match` is missing")
       })
   public Response publish(
@@ -721,7 +726,14 @@ public class BusinessProcessResource
           @PathParam("id")
           UUID id,
       @Parameter(description = "sha256 of the draft to publish") @HeaderParam(HttpHeaders.IF_MATCH)
-          String ifMatch) {
+          String ifMatch,
+      @Parameter(
+              description =
+                  "The `linksRevision` of the draft's links the caller saw. When it is sent and the "
+                      + "links have changed since, nothing is published and the answer is 412.")
+          @Min(value = 0, message = "must be greater than or equal to 0")
+          @QueryParam("linksRevision")
+          Integer linksRevision) {
     ResourceContext<BusinessProcess> process = getResourceContextById(id);
     authorizer.authorize(
         securityContext, new OperationContext(entityType, MetadataOperation.VIEW_BASIC), process);
@@ -731,6 +743,7 @@ public class BusinessProcessResource
             uriInfo,
             id,
             sha256(ifMatch),
+            linksRevision,
             userName(securityContext),
             ImpersonationContext.getImpersonatedBy());
     return repository.getLifecycle().publish(publication).toResponse();
@@ -787,7 +800,8 @@ public class BusinessProcessResource
       summary = "Get the links of a business process",
       description =
           "Links from the elements of the diagram to catalog entities. A link to an entity the "
-              + "caller may not view is only counted against its element.",
+              + "caller may not view is only counted against its element. The links of the draft "
+              + "carry the `linksRevision` a publish can name.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -818,7 +832,10 @@ public class BusinessProcessResource
         securityContext,
         id,
         scope == Scope.DRAFT ? MetadataOperation.EDIT_ALL : MetadataOperation.VIEW_BASIC);
-    return shown(securityContext, repository.getLifecycle().links(id, scope));
+    if (scope == Scope.PUBLISHED) {
+      return shown(securityContext, repository.getLifecycle().links(id, scope));
+    }
+    return shown(securityContext, repository.getLifecycle().draftLinks(id));
   }
 
   @PATCH
@@ -827,10 +844,11 @@ public class BusinessProcessResource
       operationId = "changeBusinessProcessLinks",
       summary = "Add and remove links in the draft of a business process",
       description =
-          "Changes the links of the draft and returns them. Needs EditAll on the business "
-              + "process and EditLineage on every entity named. A change adds and removes at most "
-              + "1000 links in total; send a larger edit as several changes. The links become "
-              + "public with the next publish.",
+          "Changes the links of the draft and returns them with the draft's `linksRevision`, "
+              + "which counts one more for a change that changes a link. Needs EditAll on the "
+              + "business process and EditLineage on every entity named. A change adds and removes "
+              + "at most 1000 links in total; send a larger edit as several changes. The links "
+              + "become public with the next publish.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -923,6 +941,10 @@ public class BusinessProcessResource
   private void authorize(SecurityContext securityContext, UUID id, MetadataOperation operation) {
     authorizer.authorize(
         securityContext, new OperationContext(entityType, operation), getResourceContextById(id));
+  }
+
+  private BusinessProcessLinks shown(SecurityContext securityContext, DraftLinks draft) {
+    return shown(securityContext, draft.links()).withLinksRevision(draft.revision());
   }
 
   private BusinessProcessLinks shown(

@@ -77,6 +77,11 @@
       "items": {
         "$ref": "#/definitions/restrictedLinks"
       }
+    },
+    "linksRevision": {
+      "description": "The draft's links revision these links belong to, which a publish names to make public only the links its caller saw. Present for the draft's links only.",
+      "type": "integer",
+      "minimum": 0
     }
   },
   "required": [

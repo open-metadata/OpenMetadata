@@ -83,15 +83,15 @@ describe('businessProcessAPI', () => {
     );
   });
 
-  it('publishes the draft with its hash as a quoted If-Match', async () => {
+  it('publishes the draft with its hash as a quoted If-Match and the links revision it shows', async () => {
     (APIClient.put as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
 
-    await publishBusinessProcess('pm-1', 'abc123');
+    await publishBusinessProcess('pm-1', 'abc123', 3);
 
     expect(APIClient.put).toHaveBeenCalledWith(
       '/businessProcesses/pm-1/publish',
       undefined,
-      { headers: { 'If-Match': '"abc123"' } }
+      { headers: { 'If-Match': '"abc123"' }, params: { linksRevision: 3 } }
     );
   });
 

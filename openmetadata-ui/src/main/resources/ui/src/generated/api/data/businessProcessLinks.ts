@@ -25,6 +25,11 @@ export interface BusinessProcessLinks {
      */
     links: ElementLink[];
     /**
+     * The draft's links revision these links belong to, which a publish names to make public
+     * only the links its caller saw. Present for the draft's links only.
+     */
+    linksRevision?: number;
+    /**
      * Every BPMN element kind that can carry links, with the entity types it may link to.
      */
     linkTargets: LinkTarget[];

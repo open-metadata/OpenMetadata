@@ -37,6 +37,11 @@ export interface DraftSummary {
      */
     linksChanged?: boolean;
     /**
+     * Counts the changes to the draft's links. Every link edit that changes a link adds one,
+     * and nothing resets it, so a publish can name the links its caller saw.
+     */
+    linksRevision?: number;
+    /**
      * When the draft was last saved.
      */
     savedAt: number;

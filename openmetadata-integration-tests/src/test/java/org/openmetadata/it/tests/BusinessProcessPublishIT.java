@@ -19,6 +19,7 @@ import static org.openmetadata.it.tests.BusinessProcessFixtures.processes;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.published;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.setting;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.sha256;
+import static org.openmetadata.it.tests.BusinessProcessFixtures.shown;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.statusOf;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.team;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.user;
@@ -43,12 +44,15 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.tests.BusinessProcessFixtures.Principal;
+import org.openmetadata.it.tests.BusinessProcessFixtures.Shown;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.BusinessProcessLinks;
 import org.openmetadata.schema.api.data.CreateBusinessProcess;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.data.BusinessProcess;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.BusinessProcessDocumentChanges;
@@ -68,6 +72,7 @@ import org.openmetadata.service.Entity;
 public class BusinessProcessPublishIT {
   private static final String DOCUMENT = "document";
   private static final String DESCRIPTION = "/description";
+  private static final String ORDERS = "orders";
 
   /** A start and an end event, drawn by a modeler that names itself. */
   private static final String DRAWN =
@@ -205,6 +210,80 @@ public class BusinessProcessPublishIT {
         () -> processes().publish(id, sha256(ORDER_WITH_SHIPPING)),
         "a publish that names another draft");
     assertEquals(BusinessProcessPublicationStatus.DRAFT, statusOf(id));
+  }
+
+  @Test
+  void aLinkStagedAfterThePublisherReadTheLinks_isNotPublishedUntilTheyReadThemAgain(
+      TestNamespace ns) {
+    Principal editor = user(ns);
+    UUID id = createOwnedBy(ns, "unseenLink", editor.reference()).getId();
+    editor.processes().saveDraft(id, bytes(ORDER), null);
+    EntityReference table = tableOwnedBy(ns, editor);
+    int seen = processes().getDraftLinks(id).getLinksRevision();
+    assertEquals(seen, processes().getDraft(id).getDraft().getLinksRevision());
+
+    editor.processes().changeLinks(id, adding(link(ORDERS, table)));
+    OpenMetadataException refused =
+        assertRejected(
+            Response.Status.PRECONDITION_FAILED,
+            () -> processes().publish(id, sha256(ORDER), seen),
+            "a publish that names the links revision from before the editor's link");
+
+    assertEquals(
+        ("The links of the draft changed after linksRevision %d; they are at revision %d. "
+                + "Read the draft's links again before publishing them")
+            .formatted(seen, seen + 1),
+        refused.getMessage());
+    assertEquals(BusinessProcessPublicationStatus.DRAFT, statusOf(id));
+    assertEquals(List.of(), shown(processes().getLinks(id)));
+
+    BusinessProcessLinks reread = processes().getDraftLinks(id);
+    processes().publish(id, sha256(ORDER), reread.getLinksRevision());
+
+    assertEquals(List.of(Shown.of(ORDERS, table.getId())), shown(reread));
+    assertEquals(List.of(Shown.of(ORDERS, table.getId())), shown(processes().getLinks(id)));
+    assertEquals(seen + 1, processes().getDraftLinks(id).getLinksRevision());
+    assertRejected(
+        Response.Status.PRECONDITION_FAILED,
+        () -> processes().publish(id, sha256(ORDER), seen),
+        "a revision from before the publish does not match again after it");
+  }
+
+  @Test
+  void thePublishersOwnLinkEdit_givesTheRevisionTheirPublishNames(TestNamespace ns) {
+    UUID id = published(ns, "ownLink", ORDER).getId();
+    EntityReference table = ShortStackFactory.table(ns).getEntityReference();
+
+    BusinessProcessLinks staged = processes().changeLinks(id, adding(link(ORDERS, table)));
+    BusinessProcessLinks repeated = processes().changeLinks(id, adding(link(ORDERS, table)));
+    int saved =
+        processes()
+            .saveDraft(id, bytes(ORDER_WITH_SHIPPING), sha256(ORDER))
+            .getDraft()
+            .getLinksRevision();
+
+    assertEquals(1, staged.getLinksRevision());
+    assertEquals(1, repeated.getLinksRevision());
+    assertEquals(1, saved);
+    assertEquals(1, processes().get(id.toString(), "draft").getDraft().getLinksRevision());
+    assertNull(processes().getLinks(id).getLinksRevision());
+
+    processes().publish(id, sha256(ORDER_WITH_SHIPPING), staged.getLinksRevision());
+
+    assertEquals(List.of(Shown.of(ORDERS, table.getId())), shown(processes().getLinks(id)));
+  }
+
+  @Test
+  void aPublishThatNamesNoLinksRevision_publishesTheStagedLinksAsBefore(TestNamespace ns) {
+    Principal editor = user(ns);
+    UUID id = createOwnedBy(ns, "noRevision", editor.reference()).getId();
+    editor.processes().saveDraft(id, bytes(ORDER), null);
+    EntityReference table = tableOwnedBy(ns, editor);
+    editor.processes().changeLinks(id, adding(link(ORDERS, table)));
+
+    processes().publish(id, sha256(ORDER));
+
+    assertEquals(List.of(Shown.of(ORDERS, table.getId())), shown(processes().getLinks(id)));
   }
 
   @Test
@@ -371,6 +450,15 @@ public class BusinessProcessPublishIT {
         headers.firstValue("Content-Disposition"));
     assertEquals(List.of("nosniff"), headers.allValues("X-Content-Type-Options"));
     assertEquals(List.of("sandbox"), headers.allValues("Content-Security-Policy"));
+  }
+
+  /** A table that {@code owner} owns, so they may link to it. */
+  private static EntityReference tableOwnedBy(TestNamespace ns, Principal owner) {
+    Table table = ShortStackFactory.table(ns);
+    return SdkClients.adminClient()
+        .tables()
+        .update(table.getId().toString(), table.withOwners(List.of(owner.reference())))
+        .getEntityReference();
   }
 
   private static BusinessProcessIssue issue(Code code, String elementId, String message) {

@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "نمودار را با محتوای یک فایل جایگزین می‌کند. می‌توانید آن را برگردانید.",
     "business-process-import-too-large": "اندازهٔ این فایل بیش از ۵ مگابایت است.",
     "business-process-layout-included": "چیدمان شامل است",
+    "business-process-links-changed-by-someone-else": "شخص دیگری پس از بارگذاری پیوندهای این فرایند، آن‌ها را تغییر داده است. پیش از انتشار، دوباره بارگذاری کنید تا پیوندهای او را بررسی کنید.",
     "business-process-links-not-copied": "این پیوندها کپی نشدند: {{links}}",
     "business-process-list-subtitle": "فرایندهای کسب‌وکار که به‌صورت نمودار BPMN کشیده شده‌اند و به داده‌های مورد استفاده‌شان پیوند دارند.",
     "business-process-no-document": "یک فایل BPMN 2.0 بارگذاری کنید تا نمودار را ببینید و عناصر آن را به داده‌های خود پیوند دهید.",

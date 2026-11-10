@@ -10,16 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Box,
-  Button,
-  Dialog,
-  Modal,
-  ModalOverlay,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Box } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import { lazy, ReactNode, useCallback, useMemo, useState } from 'react';
+import { lazy, ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
@@ -28,7 +21,10 @@ import { BusinessProcessLinkChange } from '../../../../generated/api/data/busine
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import { useXmlHistory } from '../../../../hooks/useXmlHistory';
-import { publishBusinessProcess } from '../../../../rest/businessProcessAPI';
+import {
+  getBusinessProcessDraft,
+  publishBusinessProcess,
+} from '../../../../rest/businessProcessAPI';
 import { declareUtf8 } from '../../../../utils/BpmnDocumentUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
@@ -82,6 +78,7 @@ import {
   metaMirror,
   processCounts,
 } from './ProcessDesigner.utils';
+import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import ProcessDesignerHeader from './ProcessDesignerHeader';
 import { countIssues } from './ProcessIssues.utils';
 import ProcessStatusBar from './ProcessStatusBar';
@@ -134,6 +131,20 @@ const refusalOf = (xml: string, args: { sourceId: string; targetId: string }) =>
     args
   );
 
+/** A publish is refused with 412 for either; the draft it named still being the draft means the links moved on. */
+const publishConflictOf = async (
+  id: string,
+  sha256: string
+): Promise<Conflict> => {
+  try {
+    return (await getBusinessProcessDraft(id)).draft.sha256 === sha256
+      ? 'links'
+      : 'draft';
+  } catch {
+    return 'draft';
+  }
+};
+
 const ProcessDesigner = ({
   businessProcess,
   xml: initialXml,
@@ -158,7 +169,7 @@ const ProcessDesigner = ({
   const [opened] = useState(xml);
   const [selectedId, setSelectedId] = useState<string>();
   const [routing, setRouting] = useState<Routing>('orthogonal');
-  const [isConflict, setIsConflict] = useState(false);
+  const [conflict, setConflict] = useState<Conflict>();
   const [isIssueListOpen, setIsIssueListOpen] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const { adopt, draft, draftRef, isDirty, isSaving, saveNow } =
@@ -168,7 +179,7 @@ const ProcessDesigner = ({
       initialXml: initialDraft ? opened : '',
       initial: initialDraft,
       enabled: canEdit,
-      onConflict: () => setIsConflict(true),
+      onConflict: () => setConflict('draft'),
     });
 
   const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
@@ -177,6 +188,9 @@ const ProcessDesigner = ({
   const activeId = element ? selectedId : undefined;
   const flowCount = countFlows(model);
   const linkCounts = useMemo(() => countLinksByElement(links), [links]);
+  // a publish names the links revision of the links on screen, which a link change may have just replaced
+  const linksRef = useRef(links);
+  linksRef.current = links;
   const counts = useMemo(() => processCounts(model, links), [model, links]);
 
   const apply = useCallback(
@@ -342,24 +356,13 @@ const ProcessDesigner = ({
     }
   };
 
-  const handlePublish = async () => {
-    setIsPublishing(true);
+  const publishSaved = async (saved: DraftState) => {
     try {
-      if (!(await saveNow())) {
-        return;
-      }
-      const saved = draftRef.current;
-      const errors = countIssues(
-        saved?.issues.filter(({ severity }) => severity === Severity.Error) ??
-          []
-      ).errors;
-      if (!saved || errors > 0) {
-        setIsIssueListOpen(true);
-        showWarningToast(t('message.bpmn-publish-blocked', { value: errors }));
-
-        return;
-      }
-      const published = await publishBusinessProcess(id, saved.draft.sha256);
+      const published = await publishBusinessProcess(
+        id,
+        saved.draft.sha256,
+        linksRef.current?.linksRevision
+      );
       adopt({
         draft: published.draft ?? saved.draft,
         issues: saved.issues,
@@ -378,10 +381,31 @@ const ProcessDesigner = ({
           (error as AxiosError).response?.status ?? 0
         )
       ) {
-        setIsConflict(true);
+        setConflict(await publishConflictOf(id, saved.draft.sha256));
       } else {
         showErrorToast(error as AxiosError);
       }
+    }
+  };
+
+  const handlePublish = async () => {
+    setIsPublishing(true);
+    try {
+      if (!(await saveNow())) {
+        return;
+      }
+      const saved = draftRef.current;
+      const errors = countIssues(
+        saved?.issues.filter(({ severity }) => severity === Severity.Error) ??
+          []
+      ).errors;
+      if (!saved || errors > 0) {
+        setIsIssueListOpen(true);
+        showWarningToast(t('message.bpmn-publish-blocked', { value: errors }));
+
+        return;
+      }
+      await publishSaved(saved);
     } finally {
       setIsPublishing(false);
     }
@@ -454,39 +478,15 @@ const ProcessDesigner = ({
           onSelectIssue={handleSelectIssue}
         />
       </Box>
-      {isConflict && (
-        <ModalOverlay
-          isOpen
-          onOpenChange={(open) => !open && setIsConflict(false)}>
-          <Modal>
-            <Dialog
-              showCloseButton
-              data-testid="business-process-conflict-dialog"
-              onClose={() => setIsConflict(false)}>
-              <Dialog.Content>
-                <Typography as="p" size="text-sm">
-                  {t('message.business-process-saved-by-someone-else')}
-                </Typography>
-              </Dialog.Content>
-              <Dialog.Footer>
-                <Button
-                  color="secondary"
-                  data-testid="business-process-download-mine"
-                  onPress={() =>
-                    downloadFile(xml, `${name}.bpmn`, BPMN_MEDIA_TYPE)
-                  }>
-                  {t('label.download-my-version')}
-                </Button>
-                <Button
-                  color="primary"
-                  data-testid="business-process-reload"
-                  onPress={onReload}>
-                  {t('label.reload')}
-                </Button>
-              </Dialog.Footer>
-            </Dialog>
-          </Modal>
-        </ModalOverlay>
+      {conflict && (
+        <ProcessConflictDialog
+          conflict={conflict}
+          onClose={() => setConflict(undefined)}
+          onDownloadMine={() =>
+            downloadFile(xml, `${name}.bpmn`, BPMN_MEDIA_TYPE)
+          }
+          onReload={onReload}
+        />
       )}
     </>
   );

@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "يستبدل المخطط بمحتوى ملف. يمكنك التراجع.",
     "business-process-import-too-large": "هذا الملف أكبر من 5 ميغابايت.",
     "business-process-layout-included": "التخطيط مضمن",
+    "business-process-links-changed-by-someone-else": "غيّر شخص آخر روابط هذه العملية بعد أن حمّلتها. أعد التحميل لمراجعة روابطه قبل النشر.",
     "business-process-links-not-copied": "تعذر نسخ هذه الروابط: {{links}}",
     "business-process-list-subtitle": "عمليات أعمال مرسومة كمخططات BPMN ومرتبطة بالبيانات التي تستخدمها.",
     "business-process-no-document": "ارفع ملف BPMN 2.0 لعرض المخطط وربط عناصره ببياناتك.",

@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "Substitui o diagrama pelo conteúdo de um arquivo. Você pode desfazer.",
     "business-process-import-too-large": "Este arquivo é maior que 5 MB.",
     "business-process-layout-included": "layout incluído",
+    "business-process-links-changed-by-someone-else": "Outra pessoa alterou os vínculos deste processo depois que você os carregou. Recarregue para revisar os vínculos dela antes de publicar.",
     "business-process-links-not-copied": "Estes vínculos não puderam ser copiados: {{links}}",
     "business-process-list-subtitle": "Processos de negócio desenhados como diagramas BPMN e vinculados aos dados que usam.",
     "business-process-no-document": "Envie um arquivo BPMN 2.0 para ver o diagrama e vincular seus elementos aos seus dados.",

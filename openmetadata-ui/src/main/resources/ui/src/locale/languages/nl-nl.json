@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "Vervangt het diagram door de inhoud van een bestand. Je kunt dit ongedaan maken.",
     "business-process-import-too-large": "Dit bestand is groter dan 5 MB.",
     "business-process-layout-included": "indeling inbegrepen",
+    "business-process-links-changed-by-someone-else": "Iemand anders heeft de koppelingen van dit proces gewijzigd nadat je ze hebt geladen. Laad opnieuw om hun koppelingen te bekijken voordat je publiceert.",
     "business-process-links-not-copied": "Deze koppelingen konden niet worden gekopieerd: {{links}}",
     "business-process-list-subtitle": "Bedrijfsprocessen getekend als BPMN-diagrammen, gekoppeld aan de gegevens die ze gebruiken.",
     "business-process-no-document": "Upload een BPMN 2.0-bestand om het diagram te zien en de elementen aan je data te koppelen.",

@@ -56,6 +56,21 @@ public class BusinessProcessService extends EntityServiceBase<BusinessProcess> {
         ifMatch(draftSha256).build());
   }
 
+  /**
+   * Publishes as {@link #publish(UUID, String)} does, provided the draft's links are still at
+   * {@code linksRevision}, the revision the caller read them at; otherwise nothing is published and
+   * the server answers 412.
+   */
+  public BusinessProcess publish(UUID id, String draftSha256, int linksRevision)
+      throws OpenMetadataException {
+    return httpClient.execute(
+        HttpMethod.PUT,
+        path(id, "publish"),
+        null,
+        BusinessProcess.class,
+        ifMatch(draftSha256).queryParam("linksRevision", String.valueOf(linksRevision)).build());
+  }
+
   /** The published links the caller may see. */
   public BusinessProcessLinks getLinks(UUID id) throws OpenMetadataException {
     return httpClient.execute(HttpMethod.GET, path(id, "links"), null, BusinessProcessLinks.class);

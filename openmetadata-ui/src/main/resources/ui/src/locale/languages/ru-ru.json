@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "Заменяет диаграмму содержимым файла. Это можно отменить.",
     "business-process-import-too-large": "Файл больше 5 МБ.",
     "business-process-layout-included": "раскладка включена",
+    "business-process-links-changed-by-someone-else": "Кто-то другой изменил связи этого процесса после того, как вы их загрузили. Перезагрузите, чтобы проверить его связи перед публикацией.",
     "business-process-links-not-copied": "Не удалось скопировать эти связи: {{links}}",
     "business-process-list-subtitle": "Бизнес-процессы в виде диаграмм BPMN, связанные с используемыми данными.",
     "business-process-no-document": "Загрузите файл BPMN 2.0, чтобы увидеть диаграмму и связать её элементы с вашими данными.",

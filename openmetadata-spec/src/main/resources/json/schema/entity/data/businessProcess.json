@@ -185,6 +185,12 @@
           "description": "True when links changed since the last publish.",
           "type": "boolean",
           "default": false
+        },
+        "linksRevision": {
+          "description": "Counts the changes to the draft's links. Every link edit that changes a link adds one, and nothing resets it, so a publish can name the links its caller saw.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
         }
       },
       "required": [

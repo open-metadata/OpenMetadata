@@ -64,9 +64,20 @@ public final class BusinessProcessLifecycle {
     this.store = store;
   }
 
-  /** Who publishes, and the draft they saw. */
+  /**
+   * Who publishes, and the draft they saw: its sha256 and, when they name it, the revision of the
+   * links they saw.
+   */
   public record Publication(
-      UriInfo uriInfo, UUID id, String ifMatch, String publishedBy, String impersonatedBy) {}
+      UriInfo uriInfo,
+      UUID id,
+      String ifMatch,
+      Integer linksRevision,
+      String publishedBy,
+      String impersonatedBy) {}
+
+  /** The links of the draft, with the revision of the draft's links they belong to. */
+  public record DraftLinks(List<BusinessProcessElementLink> links, int revision) {}
 
   /**
    * What a business process holds, read under its lock. {@code draft} is the draft a writer works
@@ -129,6 +140,16 @@ public final class BusinessProcessLifecycle {
         .withDraft(draft)
         .withPublicationStatus(BusinessProcessDocuments.status(published, draft))
         .withIssues(BpmnValidator.issues(graph, links(store.linkRows(id), graph, Scope.DRAFT)));
+  }
+
+  /**
+   * The links of the draft, whoever may view the linked entity. The revision is read before the
+   * rows: a link edit that lands in between leaves the caller a revision older than the links it
+   * sees, so a publish that names it is refused instead of making public a link nobody showed it.
+   */
+  public DraftLinks draftLinks(UUID id) {
+    int revision = linksRevision(store.draftSummary(id));
+    return new DraftLinks(links(id, Scope.DRAFT), revision);
   }
 
   /** The links of one scope, whoever may view the linked entity. */
@@ -200,7 +221,8 @@ public final class BusinessProcessLifecycle {
         state.draft() != null && Boolean.TRUE.equals(state.draft().getLinksChanged());
     BusinessProcessDraftSummary draft =
         BusinessProcessDocuments.draft(upload, parsed, savedBy, System.currentTimeMillis())
-            .withLinksChanged(linksChanged);
+            .withLinksChanged(linksChanged)
+            .withLinksRevision(linksRevision(state.draft()));
     store.saveDraft(state.id(), draft, upload.bytes());
     refreshSearch(state.process());
     return draft;
@@ -208,17 +230,16 @@ public final class BusinessProcessLifecycle {
 
   /**
    * Adds and removes links in the draft and returns every link the draft then has. A link that is
-   * already there, or already gone, changes nothing. What is public stays until the next publish,
-   * so the entity keeps its version and no change event is recorded.
+   * already there, or already gone, changes nothing, and a change that changes no link leaves the
+   * links revision as it was. What is public stays until the next publish, so the entity keeps its
+   * version and no change event is recorded.
    */
-  public List<BusinessProcessElementLink> changeLinks(
-      UUID id, BusinessProcessLinkChange change, String editedBy) {
+  public DraftLinks changeLinks(UUID id, BusinessProcessLinkChange change, String editedBy) {
     ElementLinks.requireWithinLimit(listOrEmpty(change.getAdd()), listOrEmpty(change.getRemove()));
     return repository.executeInTransaction(() -> changeLinks(locked(id), change, editedBy));
   }
 
-  private List<BusinessProcessElementLink> changeLinks(
-      State state, BusinessProcessLinkChange change, String editedBy) {
+  private DraftLinks changeLinks(State state, BusinessProcessLinkChange change, String editedBy) {
     byte[] draft = draftBytes(state);
     BpmnGraph graph = graph(draft);
     List<Key> adds = keys(change.getAdd());
@@ -226,12 +247,13 @@ public final class BusinessProcessLifecycle {
     requireEntities(adds);
     Map<Target, Row> rows = new HashMap<>(store.linkRows(state.id()));
     Map<Target, Row> staged = ElementLinks.stage(rows, adds, keys(change.getRemove()));
+    BusinessProcessDraftSummary edited = state.draft();
     if (!staged.isEmpty()) {
       staged.forEach((target, row) -> store.saveLinkRow(state.id(), target, row));
       rows.putAll(staged);
-      storeLinkEdit(state, draft, rows.values(), editedBy);
+      edited = storeLinkEdit(state, draft, rows.values(), editedBy);
     }
-    return links(rows, graph, Scope.DRAFT);
+    return new DraftLinks(links(rows, graph, Scope.DRAFT), linksRevision(edited));
   }
 
   private static List<Key> keys(List<BusinessProcessElementLink> links) {
@@ -253,22 +275,26 @@ public final class BusinessProcessLifecycle {
   }
 
   /**
-   * A link edit is an edit of the draft: it names its editor, and says whether the draft's links
-   * now differ from the published ones. A draft that so far was the published document is saved.
+   * A link edit is an edit of the draft: it names its editor, counts one more links revision, and
+   * says whether the draft's links now differ from the published ones. A draft that so far was the
+   * published document is saved.
    */
-  private void storeLinkEdit(State state, byte[] draft, Collection<Row> rows, String editedBy) {
+  private BusinessProcessDraftSummary storeLinkEdit(
+      State state, byte[] draft, Collection<Row> rows, String editedBy) {
     BusinessProcessDraftSummary edited =
         state
             .draft()
             .withSavedBy(editedBy)
             .withSavedAt(System.currentTimeMillis())
-            .withLinksChanged(rows.stream().anyMatch(Row::hasUnpublishedEdit));
+            .withLinksChanged(rows.stream().anyMatch(Row::hasUnpublishedEdit))
+            .withLinksRevision(linksRevision(state.draft()) + 1);
     if (state.isDraftSaved()) {
       store.saveDraftSummary(state.id(), edited);
     } else {
       store.saveDraft(state.id(), edited, draft);
     }
     refreshSearch(state.process());
+    return edited;
   }
 
   /**
@@ -282,6 +308,7 @@ public final class BusinessProcessLifecycle {
   private PutResponse<BusinessProcess> publish(State state, Publication publication) {
     requireDraft(state);
     requireMatch(state.draft(), publication.ifMatch());
+    requireLinksRevision(state.draft(), publication.linksRevision());
     // Hydrated before anything is written: the version this publish stores is diffed against it.
     BusinessProcess original =
         repository.setFieldsInternal(state.process(), repository.getPutFields());
@@ -385,6 +412,24 @@ public final class BusinessProcessLifecycle {
               ? "The business process has no draft, so If-Match cannot match"
               : "If-Match does not match the draft's sha256 '%s'".formatted(draft.getSha256()));
     }
+  }
+
+  /**
+   * A publish that names a links revision makes public only the links its caller saw: once
+   * another link edit counted a newer revision, it is refused.
+   */
+  private static void requireLinksRevision(BusinessProcessDraftSummary draft, Integer seen) {
+    int current = linksRevision(draft);
+    if (seen != null && seen != current) {
+      throw new PreconditionFailedException(
+          ("The links of the draft changed after linksRevision %d; they are at revision %d. "
+                  + "Read the draft's links again before publishing them")
+              .formatted(seen, current));
+    }
+  }
+
+  private static int linksRevision(BusinessProcessDraftSummary draft) {
+    return draft == null || draft.getLinksRevision() == null ? 0 : draft.getLinksRevision();
   }
 
   /** The search document carries the draft's state, which no entity update refreshes. */

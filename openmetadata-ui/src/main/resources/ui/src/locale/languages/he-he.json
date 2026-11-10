@@ -4542,6 +4542,7 @@
     "business-process-import-replace-description": "מחליף את התרשים בתוכן הקובץ. אפשר לבטל.",
     "business-process-import-too-large": "הקובץ גדול מ-5MB.",
     "business-process-layout-included": "הפריסה כלולה",
+    "business-process-links-changed-by-someone-else": "מישהו אחר שינה את הקישורים של התהליך הזה אחרי שטענתם אותם. טענו מחדש כדי לבדוק את הקישורים שלו לפני הפרסום.",
     "business-process-links-not-copied": "לא ניתן היה להעתיק את הקישורים האלה: {{links}}",
     "business-process-list-subtitle": "תהליכים עסקיים המשורטטים כתרשימי BPMN ומקושרים לנתונים שבהם הם משתמשים.",
     "business-process-no-document": "העלו קובץ BPMN 2.0 כדי לראות את התרשים ולקשר את רכיביו לנתונים שלכם.",

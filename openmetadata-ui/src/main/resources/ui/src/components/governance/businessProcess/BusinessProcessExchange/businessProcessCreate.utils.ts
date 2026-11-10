@@ -12,7 +12,10 @@
  */
 
 import { AxiosError } from 'axios';
-import { ElementLink } from '../../../../generated/api/data/businessProcessLinks';
+import {
+  BusinessProcessLinks,
+  ElementLink,
+} from '../../../../generated/api/data/businessProcessLinks';
 import {
   CreateBusinessProcess,
   EntityReference,
@@ -177,23 +180,26 @@ const resolveAsset = async (asset: ImportedAsset) => {
 };
 
 /**
- * Links imported assets to a draft that already holds the document. A change that fails as a whole is
- * retried one link at a time to learn which ones the server refuses.
+ * Links imported assets to a draft that already holds the document, handing each response to `onStored`.
+ * A change that fails as a whole is retried one link at a time to learn which ones the server refuses.
  */
 export const linkImportedAssets = async (
   id: string,
-  assets: ImportedAsset[]
+  assets: ImportedAsset[],
+  onStored?: (links: BusinessProcessLinks) => void
 ): Promise<LinkOutcome> => {
   const resolved = await Promise.all(assets.map(resolveAsset));
   const unresolved = assets.filter((_, i) => !resolved[i]);
   const found = resolved.flatMap((r) => r ?? []);
-  const patch = (items: typeof found) =>
-    patchBusinessProcessLinks(id, {
+  const patch = async (items: typeof found) => {
+    const stored = await patchBusinessProcessLinks(id, {
       add: items.map(({ asset, id: entityId }) => ({
         elementId: asset.elementId,
         entity: { id: entityId, type: asset.type },
       })),
     });
+    onStored?.(stored);
+  };
   const refused: ImportedAsset[] = [];
   if (found.length > 0) {
     await patch(found).catch(async () => {
