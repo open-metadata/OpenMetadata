@@ -2,6 +2,8 @@ package org.openmetadata.service.security;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -21,6 +23,8 @@ import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
  * Decides which of many entity references the caller may {@link MetadataOperation#VIEW_BASIC}, for
@@ -42,11 +46,14 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
  * reads them - a deployment with no tag conditions never pays for them.
  *
  * <p><b>Failure is closed.</b> Denied references and references whose check throws are both
- * treated as not viewable. Admins are not exempted here; callers that know the subject skip the
- * filter for them.
+ * treated as not viewable. Only {@link #hiddenIds} exempts admins; the other methods check whoever
+ * they are given, and callers that know the subject skip them for an admin.
  */
 @Slf4j
 public class ViewPermissionFilter {
+  private static final List<MetadataOperation> VIEW_BASIC_ONLY =
+      List.of(MetadataOperation.VIEW_BASIC);
+
   private final Authorizer authorizer;
 
   public ViewPermissionFilter(Authorizer authorizer) {
@@ -71,6 +78,36 @@ public class ViewPermissionFilter {
                 new OperationContext(reference.getType(), operation),
                 resource);
     return viewableIds(check, references);
+  }
+
+  /**
+   * Ids of the {@code references} the caller may not view, checked in one batch per target type
+   * where a row-dependent rule could refuse a view. A type whose every entity the caller may view,
+   * as for an admin, is not checked. Never throws.
+   */
+  public Set<UUID> hiddenIds(
+      SecurityContext securityContext, Collection<EntityReference> references) {
+    SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
+    Map<String, Boolean> typeMayDiffer = new HashMap<>();
+    List<EntityReference> toCheck =
+        references.stream()
+            .filter(
+                ref ->
+                    ref.getType() != null
+                        && ref.getId() != null
+                        && typeMayDiffer.computeIfAbsent(
+                            ref.getType(),
+                            type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY)))
+            .toList();
+    Set<UUID> hidden = new HashSet<>();
+    if (!toCheck.isEmpty()) {
+      Set<UUID> viewable = viewableIds(securityContext, toCheck);
+      toCheck.stream()
+          .map(EntityReference::getId)
+          .filter(id -> !viewable.contains(id))
+          .forEach(hidden::add);
+    }
+    return hidden;
   }
 
   /** Whether the caller may view one reference. Never throws; anything but a clear allow denies. */

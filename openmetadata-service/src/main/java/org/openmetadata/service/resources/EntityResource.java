@@ -160,8 +160,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected final Map<String, MetadataOperation> fieldsToViewOperations = new HashMap<>();
   protected final ViewPermissionFilter viewPermissionFilter;
 
-  private static final List<MetadataOperation> VIEW_BASIC_ONLY = List.of(VIEW_BASIC);
-
   /** Pages a filtered listing reads to fill one page, the first included. */
   private static final int MAX_FILTERED_PAGE_READS = 5;
 
@@ -337,37 +335,17 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     }
   }
 
-  /**
-   * Ids of the references in {@code lists} of {@code entities} the caller may not view, checked in
-   * one batch per target type where a row-dependent rule could refuse a view.
-   */
+  /** Ids of the references in {@code lists} of {@code entities} the caller may not view. */
   private Set<UUID> hiddenReferences(
       SecurityContext securityContext, List<ReferenceListField<T>> lists, List<T> entities) {
-    SubjectContext subject = getSubjectContext(securityContext);
-    Map<String, Boolean> typeMayDiffer = new HashMap<>();
-    List<EntityReference> toCheck =
+    return viewPermissionFilter.hiddenIds(
+        securityContext,
         entities.stream()
             .flatMap(
                 entity ->
                     lists.stream()
                         .flatMap(list -> listOrEmpty(list.getter().apply(entity)).stream()))
-            .filter(
-                ref ->
-                    ref.getType() != null
-                        && ref.getId() != null
-                        && typeMayDiffer.computeIfAbsent(
-                            ref.getType(),
-                            type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY)))
-            .toList();
-    Set<UUID> hidden = new HashSet<>();
-    if (!toCheck.isEmpty()) {
-      Set<UUID> viewable = viewPermissionFilter.viewableIds(securityContext, toCheck);
-      toCheck.stream()
-          .map(EntityReference::getId)
-          .filter(id -> !viewable.contains(id))
-          .forEach(hidden::add);
-    }
-    return hidden;
+            .toList());
   }
 
   /**

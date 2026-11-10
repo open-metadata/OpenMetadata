@@ -54,7 +54,18 @@ public final class RdfRelationshipScope {
   public static boolean isProjectedEdge(final EntityRelationshipObject row) {
     return isProjectedEndpoint(row.getFromEntity())
         && isProjectedEndpoint(row.getToEntity())
-        && !EXCLUDED_RELATIONS.contains(row.getRelation());
+        && !EXCLUDED_RELATIONS.contains(row.getRelation())
+        && !isProcessModelLink(row.getFromEntity(), Relationship.values()[row.getRelation()]);
+  }
+
+  /**
+   * A process model's link to the entity one of its diagram elements reads, writes, runs or is
+   * performed by. The graph maps every {@code uses} to {@code prov:used}, which is false for a
+   * write, so neither path projects these rows.
+   */
+  public static boolean isProcessModelLink(
+      final String fromEntity, final Relationship relationship) {
+    return Entity.PROCESS_MODEL.equals(fromEntity) && relationship == Relationship.USES;
   }
 
   /** Term-to-term relations are written by the typed glossary hooks, not as generic edges. */

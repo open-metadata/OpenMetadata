@@ -139,6 +139,24 @@ class RdfRestorePlannerTest {
   }
 
   @Test
+  void aProcessModelLinkIsNotRestoredAsAnEdgeWhileOtherUsesRowsAre() {
+    final Endpoint dashboard = endpoint(Entity.DASHBOARD);
+    final Endpoint mlModel = endpoint(Entity.MLMODEL);
+    final Endpoint processModel = endpoint(Entity.PROCESS_MODEL);
+    final Endpoint owner = endpoint(Entity.USER);
+    row(mlModel, Relationship.USES, dashboard);
+    row(processModel, Relationship.USES, dashboard);
+    row(owner, Relationship.OWNS, processModel);
+
+    assertEquals(
+        Set.of(edge(mlModel, Relationship.USES, dashboard)),
+        edges(planner.plan(List.of(dashboard))));
+    assertEquals(
+        Set.of(edge(owner, Relationship.OWNS, processModel)),
+        edges(planner.plan(List.of(processModel))));
+  }
+
+  @Test
   void restoredTagReprojectsTheLiveEntitiesItLabels() {
     final Endpoint tag = endpoint(Entity.TAG);
     final Endpoint labelledTable = endpoint(Entity.TABLE);

@@ -117,7 +117,11 @@ class RdfUpdaterTest {
     "glossaryTerm,glossaryTerm,CONTAINS,true",
     "table,glossaryTerm,RELATED_TO,true",
     "dashboard,aiChart,CONTAINS,false",
-    "aiChart,dashboard,CONTAINS,false"
+    "aiChart,dashboard,CONTAINS,false",
+    "processModel,table,USES,false",
+    "processModel,processModel,USES,false",
+    "user,processModel,OWNS,true",
+    "mlmodel,dashboard,USES,true"
   })
   void genericRelationshipHooksPreserveTypedOwnershipAndExcludedEntities(
       final String from, final String to, final Relationship type, final boolean expected) {
