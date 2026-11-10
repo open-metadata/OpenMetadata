@@ -33,10 +33,9 @@ jest.mock('../../../../rest/searchAPI', () => ({ searchQuery: jest.fn() }));
 jest.mock('../../../../rest/businessProcessAPI', () => ({
   deleteBusinessProcess: jest.fn(),
 }));
+const mockPermissions = { businessProcess: { Create: true, ViewAll: true } };
 jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
-  usePermissionProvider: () => ({
-    permissions: { businessProcess: { Create: true, ViewAll: true } },
-  }),
+  usePermissionProvider: () => ({ permissions: mockPermissions }),
 }));
 jest.mock('../../../../hooks/useApplicationStore', () => ({
   useApplicationStore: () => ({ currentUser: { id: 'me', name: 'me' } }),
@@ -120,6 +119,9 @@ const ROWS = [
   },
 ];
 
+const searchBox = () =>
+  within(screen.getByTestId('business-process-search')).getByRole('textbox');
+
 const renderPage = () =>
   renderWithQueryClient(
     <MemoryRouter>
@@ -129,6 +131,7 @@ const renderPage = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPermissions.businessProcess.Create = true;
   (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
     pageSize === 1 ? response([], 3) : response(ROWS, 3)
   );
@@ -226,6 +229,66 @@ describe('BusinessProcessListPage', () => {
 
     expect(
       await screen.findByTestId('business-process-empty')
+    ).toBeInTheDocument();
+  });
+
+  it('offers to clear the search and tab when nothing matches, and the rows come back', async () => {
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    (searchQuery as jest.Mock).mockImplementation(async (params) =>
+      params.pageSize === 1 || JSON.stringify(params).includes('zzz')
+        ? response([], 0)
+        : response(ROWS, 3)
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('business-process-tab-drafts'));
+    });
+    fireEvent.change(searchBox(), {
+      target: { value: 'zzz' },
+    });
+
+    const empty = await screen.findByTestId('business-process-no-results');
+
+    expect(screen.queryByTestId('business-process-empty')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(within(empty).getByRole('button'));
+    });
+
+    expect(
+      await screen.findByTestId('business-process-row-orders')
+    ).toBeInTheDocument();
+    expect(searchBox()).toHaveValue('');
+    expect(screen.queryByTestId('business-process-no-results')).toBeNull();
+  });
+
+  it('tells a viewer who may not create that nothing exists yet, with no create actions', async () => {
+    mockPermissions.businessProcess.Create = false;
+    (searchQuery as jest.Mock).mockResolvedValue(response([], 0));
+    renderPage();
+
+    const empty = await screen.findByTestId('business-process-empty');
+
+    expect(
+      within(empty).getByText('message.business-process-empty-title')
+    ).toBeInTheDocument();
+    expect(within(empty).queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('permission-error-placeholder')).toBeNull();
+  });
+
+  it('opens the import dialog from the first-run state', async () => {
+    (searchQuery as jest.Mock).mockResolvedValue(response([], 0));
+    renderPage();
+
+    const empty = await screen.findByTestId('business-process-empty');
+    fireEvent.click(
+      within(empty).getByRole('button', { name: 'label.import-bpmn' })
+    );
+
+    expect(await screen.findByTestId('import-dialog')).toBeInTheDocument();
+    expect(
+      within(empty).getByRole('button', { name: 'label.new-business-process' })
     ).toBeInTheDocument();
   });
 });

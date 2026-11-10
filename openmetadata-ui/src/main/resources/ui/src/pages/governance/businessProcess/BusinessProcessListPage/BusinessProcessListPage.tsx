@@ -93,6 +93,11 @@ const BusinessProcessListPage = () => {
     setText(value);
     setPage(1);
   }, []);
+  const clearFilters = useCallback(() => {
+    setText('');
+    setTab(BusinessProcessTab.ALL);
+    setPage(1);
+  }, []);
   const { searchInputProps } = useListSearchInput({
     searchQuery: text,
     onSearchChange,
@@ -168,6 +173,7 @@ const BusinessProcessListPage = () => {
           <BusinessProcessListEmpty
             canCreate={canCreate}
             isFirstRun={isFirstRun}
+            onClearFilters={clearFilters}
             onCreate={actions.create}
             onImport={() => setIsImporting(true)}
           />

@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Button, Typography } from '@openmetadata/ui-core-components';
-import { BusinessProcess } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
+import CreatePlaceholder from '../../../../components/common/EmptyPlaceholder/CreatePlaceholder';
+import NoDataPlaceholder from '../../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
+import NoFilteredResultsPlaceholder from '../../../../components/common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
 
 interface BusinessProcessListEmptyProps {
   /** nothing exists yet, as opposed to nothing matching the tab and search */
@@ -20,6 +21,7 @@ interface BusinessProcessListEmptyProps {
   canCreate: boolean;
   onImport: () => void;
   onCreate: () => void;
+  onClearFilters: () => void;
 }
 
 const BusinessProcessListEmpty = ({
@@ -27,38 +29,59 @@ const BusinessProcessListEmpty = ({
   canCreate,
   onImport,
   onCreate,
+  onClearFilters,
 }: BusinessProcessListEmptyProps) => {
   const { t } = useTranslation();
-  const kind = isFirstRun ? 'empty' : 'no-match';
+
+  const placeholder = () => {
+    if (!isFirstRun) {
+      return (
+        <NoFilteredResultsPlaceholder
+          description={t('message.business-process-no-match-description')}
+          title={t('message.business-process-no-match-title')}
+          onClearFilters={onClearFilters}
+        />
+      );
+    }
+    // Not an access error: the viewer can read the list, and it is empty.
+    if (!canCreate) {
+      return (
+        <NoDataPlaceholder title={t('message.business-process-empty-title')} />
+      );
+    }
+
+    return (
+      <CreatePlaceholder
+        actions={[
+          {
+            key: 'import',
+            label: t('label.import-bpmn'),
+            color: 'secondary',
+            size: 'md',
+            onPress: onImport,
+          },
+          {
+            key: 'create',
+            label: t('label.new-business-process'),
+            color: 'primary',
+            size: 'md',
+            onPress: onCreate,
+          },
+        ]}
+        description={t('message.business-process-empty-description')}
+        title={t('message.business-process-empty-title')}
+      />
+    );
+  };
 
   return (
-    <Box
-      align="center"
-      className="tw:min-h-70 tw:py-12"
+    <div
+      className="tw:relative tw:min-h-70 tw:flex-1"
       data-testid={
         isFirstRun ? 'business-process-empty' : 'business-process-no-results'
-      }
-      direction="col"
-      gap={2}
-      justify="center">
-      <BusinessProcess className="tw:size-8 tw:text-quaternary" />
-      <Typography size="text-md" weight="semibold">
-        {t(`message.business-process-${kind}-title`)}
-      </Typography>
-      <Typography color="secondary" size="text-sm">
-        {t(`message.business-process-${kind}-description`)}
-      </Typography>
-      {isFirstRun && canCreate && (
-        <Box className="tw:mt-3" gap={3}>
-          <Button color="secondary" size="md" onPress={onImport}>
-            {t('label.import-bpmn')}
-          </Button>
-          <Button color="primary" size="md" onPress={onCreate}>
-            {t('label.new-business-process')}
-          </Button>
-        </Box>
-      )}
-    </Box>
+      }>
+      {placeholder()}
+    </div>
   );
 };
 
