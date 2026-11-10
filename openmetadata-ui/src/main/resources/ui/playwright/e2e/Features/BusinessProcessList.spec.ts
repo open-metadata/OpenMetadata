@@ -174,7 +174,7 @@ test.describe(
 
       await expect(page.getByTestId('process-canvas')).toBeVisible();
       rememberCreated(page);
-      await expect(page.getByText('Task 1')).toBeVisible();
+      await expect(page.getByTestId('process-canvas')).toContainText('Task 1');
     });
 
     test('create a business process from a template', async ({ page }) => {
