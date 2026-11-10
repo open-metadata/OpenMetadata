@@ -54,9 +54,10 @@ const propertyOf = (details: ElementDetails, name: string) =>
 
 const CommonFields = ({
   canEdit,
+  details,
   element,
   onEdit,
-}: Omit<ElementFieldsProps, 'details' | 'model'>) => {
+}: Omit<ElementFieldsProps, 'model'>) => {
   const { t } = useTranslation();
   const { id } = element;
   const family = familyOf(element);
@@ -67,7 +68,7 @@ const CommonFields = ({
         inputDataTestId="process-element-name-input"
         isReadOnly={!canEdit}
         label={t('label.name')}
-        value={element.name ?? ''}
+        value={details.name}
         onChange={(value) => onEdit({ type: 'name', id, value })}
       />
       {family.length > 0 && (
@@ -90,7 +91,7 @@ const CommonFields = ({
         isReadOnly={!canEdit}
         label={t('label.documentation')}
         rows={3}
-        value={element.documentation ?? ''}
+        value={details.documentation}
         onChange={(value) => onEdit({ type: 'documentation', id, value })}
       />
     </>

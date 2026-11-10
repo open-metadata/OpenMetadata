@@ -23,11 +23,17 @@ export interface ElementDetails {
   scriptFormat: string;
   messageName: string;
   condition: string;
+  /** the element's name, or an annotation's text, as stored */
+  name: string;
+  documentation: string;
 }
 
 const textOf = (el: Element | undefined) => el?.textContent ?? '';
 
-/** The editable values the properties panel shows for an element, read from the document. */
+/**
+ * The editable values the properties panel shows for an element, read from the document. The parsed
+ * model trims and cuts text for display, so a field that showed it would drop what the user just typed.
+ */
 export const readDetails = (doc: Document, id: string): ElementDetails => {
   const el = find(doc, id);
   const extension = el && modelChildren(el, 'extensionElements')[0];
@@ -56,5 +62,10 @@ export const readDetails = (doc: Document, id: string): ElementDetails => {
     messageName:
       (messageRef && find(doc, messageRef)?.getAttribute('name')) || '',
     condition: textOf(definition('conditionExpression')),
+    name:
+      el?.localName === 'textAnnotation'
+        ? textOf(definition('text'))
+        : el?.getAttribute('name') ?? '',
+    documentation: textOf(definition('documentation')),
   };
 };

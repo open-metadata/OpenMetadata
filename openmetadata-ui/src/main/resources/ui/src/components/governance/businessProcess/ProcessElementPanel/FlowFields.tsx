@@ -60,7 +60,7 @@ const FlowFields = ({
         inputDataTestId="process-flow-label"
         isReadOnly={!canEdit}
         label={t('label.label')}
-        value={element.name ?? ''}
+        value={details.name}
         onChange={(value) => onEdit({ type: 'name', id, value })}
       />
       {isFromGateway && (
