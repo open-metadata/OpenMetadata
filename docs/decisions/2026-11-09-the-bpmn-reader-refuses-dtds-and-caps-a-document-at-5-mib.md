@@ -1,9 +1,9 @@
 # The BPMN reader refuses DTDs and external entities and caps a document at 5 MiB
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (limit wording, name and id length)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (limit wording, name and id length) · v3 2026-11-10 (a publish replaces a document the reader refuses)
 - **Deciders:** Harsha. The 5 MiB cap comes from the Business Process Designer spec v0.1 (NFR-4), which Harsha set as the target. The other caps are defaults chosen during design review and implementation. Harsha did not set them.
-- **Guard:** `BpmnDocumentReaderTest.hostileDocumentsAreRejectedWithoutAnyConnection`, `BpmnDocumentReaderTest.malformedXmlIsRejectedByName`, `BpmnDocumentReaderTest.largestReferenceModelParsesQuickly`, `BusinessProcessDraftIT.aDraftOfFiveMebibytes_isStoredAndOneByteMoreIsRefused`, `BusinessProcessDraftIT.aDocumentWithADoctype_400`
+- **Guard:** `BpmnDocumentReaderTest.hostileDocumentsAreRejectedWithoutAnyConnection`, `BpmnDocumentReaderTest.malformedXmlIsRejectedByName`, `BpmnDocumentReaderTest.largestReferenceModelParsesQuickly`, `BusinessProcessDraftIT.aDraftOfFiveMebibytes_isStoredAndOneByteMoreIsRefused`, `BusinessProcessDraftIT.aDocumentWithADoctype_400`, `BusinessProcessPublishIT.aCorrectedDraft_isPublishedOverADocumentTheReaderNoLongerReads`
 - **Related:** `docs/plans/2026-11-09-bpmn-process-models-design.md` (Appendix A.3, A.5), ADR:2026-11-03-input-parsing-is-bounded, ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash
 
 ## Context
@@ -73,3 +73,12 @@ warning is cut to `BusinessProcessDocuments.MAX_TEXT_CHARS`.
 This tightens the reader, so `VERSION` is 3. A stored document with an id over 256 characters is
 rejected by the new reader and its draft and outline become unreadable. No such document exists
 outside development databases, because the feature is unreleased.
+
+## Amendment (v3, 2026-11-10): a publish replaces a document the reader refuses
+A publish read the document it replaces to count what changed, and refused with 400 when the reader
+rejected it. So a document published before a rule tightened could never be replaced: every later
+publish of a corrected draft failed. A publish now reads that document only for the diff. When the
+reader refuses it, the new summary has no `changes`, and the version history shows no counts for
+that revision, because the server cannot say what changed. Saving the corrected draft never reads
+the old document. Until that publish, the old document's published links and its outline stay
+unreadable, as v2 says.

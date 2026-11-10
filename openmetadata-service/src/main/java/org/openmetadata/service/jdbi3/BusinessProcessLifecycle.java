@@ -348,10 +348,19 @@ public final class BusinessProcessLifecycle {
         publication.uriInfo(), original, publication.publishedBy(), publication.impersonatedBy());
   }
 
-  private BpmnGraph publishedGraph(State state) {
-    return state.published() == null
-        ? BpmnGraph.EMPTY
-        : graph(store.content(state.id(), state.published().getSha256()));
+  /**
+   * The graph of the document a publish replaces, which it is diffed against. A document an older
+   * reader accepted and this one refuses has none, so a corrected draft can still replace it.
+   */
+  private Optional<BpmnGraph> publishedGraph(State state) {
+    if (state.published() == null) {
+      return Optional.of(BpmnGraph.EMPTY);
+    }
+    return switch (BpmnDocumentReader.read(
+        store.content(state.id(), state.published().getSha256()))) {
+      case Parsed parsed -> Optional.of(parsed.graph());
+      case Rejected rejected -> Optional.empty();
+    };
   }
 
   private static void requireNoErrors(List<String> errors) {

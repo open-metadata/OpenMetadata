@@ -35,7 +35,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -63,8 +65,10 @@ import org.openmetadata.schema.type.BusinessProcessIssue.Severity;
 import org.openmetadata.schema.type.BusinessProcessPublicationStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityExtensionDAO;
 
 /** Publishing a draft: what becomes public, the version it leaves, and who may do it. */
 @Execution(ExecutionMode.CONCURRENT)
@@ -127,6 +131,52 @@ public class BusinessProcessPublishIT {
     assertArrayEquals(bytes(ORDER_WITH_SHIPPING), processes().getDocument(id, 0.3));
     assertArrayEquals(bytes(ORDER_WITH_SHIPPING), processes().getDocument(id));
     assertNotFound(() -> processes().getDocument(id, 0.1), "version 0.1 had no document");
+  }
+
+  /**
+   * A document published under reader version 2, whose id of 257 characters the reader now
+   * refuses, stays the published document until the next publish. A corrected draft is published
+   * over it, and what changed against it is not counted, because the server cannot read it.
+   */
+  @Test
+  void aCorrectedDraft_isPublishedOverADocumentTheReaderNoLongerReads(TestNamespace ns) {
+    UUID id = published(ns, "unreadable", ORDER).getId();
+    String unreadable =
+        ORDER.replace(
+            "<endEvent id=\"end\"/>",
+            "<task id=\"" + "t".repeat(257) + "\"/><endEvent id=\"end\"/>");
+    storeAsPublished(id, unreadable);
+    processes().saveDraft(id, bytes(ORDER_WITH_SHIPPING), sha256(ORDER));
+
+    BusinessProcess republished = processes().publish(id, sha256(ORDER_WITH_SHIPPING));
+
+    assertEquals(sha256(ORDER_WITH_SHIPPING), republished.getDocument().getSha256());
+    assertEquals(2, republished.getDocument().getRevision());
+    assertNull(republished.getDocument().getChanges());
+    assertArrayEquals(bytes(ORDER_WITH_SHIPPING), processes().getDocument(id));
+    assertEquals(BusinessProcessPublicationStatus.PUBLISHED, statusOf(id));
+  }
+
+  /** Writes the rows a publish of {@code xml} under an older reader left behind. */
+  private static void storeAsPublished(UUID id, String xml) {
+    EntityExtensionDAO extensions = Entity.getCollectionDAO().entityExtensionDAO();
+    BusinessProcessDocumentSummary summary =
+        JsonUtils.readValue(
+                extensions.getExtension(id, "businessProcess.currentDocument"),
+                BusinessProcessDocumentSummary.class)
+            .withSha256(sha256(xml))
+            .withSizeBytes(bytes(xml).length)
+            .withReaderVersion(2);
+    extensions.insert(
+        id,
+        "businessProcess.document." + sha256(xml),
+        "businessProcessDocument",
+        JsonUtils.pojoToJson(Map.of("base64", Base64.getEncoder().encodeToString(bytes(xml)))));
+    extensions.insert(
+        id,
+        "businessProcess.currentDocument",
+        "businessProcessCurrentDocument",
+        JsonUtils.pojoToJson(summary));
   }
 
   @Test

@@ -4,6 +4,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
+import java.util.Optional;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.type.BusinessProcessDocumentSummary;
 import org.openmetadata.schema.type.BusinessProcessDraftSummary;
@@ -30,13 +31,14 @@ public final class BusinessProcessDocuments {
   /**
    * The summary stored with a published document and copied into every version of the entity. Text
    * the document's author controls is cut, so one attribute cannot bloat each of those version
-   * rows. {@code previous} is the document this one replaces, and {@code previousGraph} its graph.
+   * rows. {@code previous} is the document this one replaces, and {@code previousGraph} its graph,
+   * absent when the reader cannot read it: what changed is then left out rather than guessed.
    */
   public static BusinessProcessDocumentSummary published(
       Upload upload,
       Parsed parsed,
       BusinessProcessDocumentSummary previous,
-      BpmnGraph previousGraph) {
+      Optional<BpmnGraph> previousGraph) {
     Facts facts = parsed.facts();
     return new BusinessProcessDocumentSummary()
         .withSha256(upload.sha256())
@@ -54,7 +56,8 @@ public final class BusinessProcessDocuments {
                 .toList())
         .withRevision(nextRevision(previous))
         .withStepCount(parsed.graph().stepCount())
-        .withChanges(BpmnGraphDiff.changes(previousGraph, parsed.graph()));
+        .withChanges(
+            previousGraph.map(graph -> BpmnGraphDiff.changes(graph, parsed.graph())).orElse(null));
   }
 
   private static int nextRevision(BusinessProcessDocumentSummary previous) {

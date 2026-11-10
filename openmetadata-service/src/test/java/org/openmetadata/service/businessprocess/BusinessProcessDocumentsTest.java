@@ -3,6 +3,7 @@ package org.openmetadata.service.businessprocess;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.businessprocess.BpmnTestDocuments.bytes;
 import static org.openmetadata.service.businessprocess.BpmnTestDocuments.process;
@@ -11,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -65,7 +67,8 @@ class BusinessProcessDocumentsTest {
     Upload upload = Upload.of(bytes(ONE_TASK));
 
     BusinessProcessDocumentSummary summary =
-        BusinessProcessDocuments.published(upload, parsed(upload), null, BpmnGraph.EMPTY);
+        BusinessProcessDocuments.published(
+            upload, parsed(upload), null, Optional.of(BpmnGraph.EMPTY));
 
     assertEquals(upload.sha256(), summary.getSha256());
     assertEquals(64, summary.getSha256().length());
@@ -89,10 +92,12 @@ class BusinessProcessDocumentsTest {
     Upload first = Upload.of(bytes(ONE_TASK));
     Upload second = Upload.of(bytes(TWO_TASKS));
     BusinessProcessDocumentSummary previous =
-        BusinessProcessDocuments.published(first, parsed(first), null, BpmnGraph.EMPTY);
+        BusinessProcessDocuments.published(
+            first, parsed(first), null, Optional.of(BpmnGraph.EMPTY));
 
     BusinessProcessDocumentSummary summary =
-        BusinessProcessDocuments.published(second, parsed(second), previous, parsed(first).graph());
+        BusinessProcessDocuments.published(
+            second, parsed(second), previous, Optional.of(parsed(first).graph()));
 
     assertEquals(2, summary.getRevision());
     assertEquals(3, summary.getStepCount());
@@ -105,6 +110,22 @@ class BusinessProcessDocumentsTest {
             .withFlowsRemoved(0)
             .withFlowsChanged(0),
         summary.getChanges());
+  }
+
+  @Test
+  void aSummaryReplacingADocumentTheReaderCannotReadCountsUpAndSaysNothingOfChanges() {
+    Upload first = Upload.of(bytes(ONE_TASK));
+    Upload second = Upload.of(bytes(TWO_TASKS));
+    BusinessProcessDocumentSummary previous =
+        BusinessProcessDocuments.published(
+            first, parsed(first), null, Optional.of(BpmnGraph.EMPTY));
+
+    BusinessProcessDocumentSummary summary =
+        BusinessProcessDocuments.published(second, parsed(second), previous, Optional.empty());
+
+    assertEquals(2, summary.getRevision());
+    assertEquals(3, summary.getStepCount());
+    assertNull(summary.getChanges());
   }
 
   @Test

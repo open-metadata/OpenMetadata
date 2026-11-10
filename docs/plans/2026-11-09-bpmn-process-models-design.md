@@ -203,7 +203,9 @@ model as a check.
 `readerVersion`, `warningCount`, `warnings`, `revision` and `stepCount`. Its `changes` counts
 `elementsAdded`, `elementsRemoved`, `elementsChanged`, `flowsAdded`, `flowsRemoved` and
 `flowsChanged` against the previous published graph. An element or flow is changed when its kind,
-name, lane, documentation, properties, condition or ends differ. Moving it is not a change.
+name, lane, documentation, properties, condition or ends differ. Moving it is not a change. When the
+current reader refuses the previous published document, `changes` is absent and the publish goes
+ahead (ADR:2026-11-09-the-bpmn-reader-refuses-dtds-and-caps-a-document-at-5-mib).
 `stepCount` counts events, activities and gateways.
 
 ### Endpoints
@@ -260,7 +262,7 @@ same lock.
 4. A draft that is already public is a 200 that writes nothing.
 5. The draft is validated with its staged links. Any error is 400 listing up to 20.
 6. It writes the content row and the `currentDocument` summary with `revision` one higher and the
-   graph diff, copies each link row's draft set to its published set with fresh steps, deletes rows
+   graph diff, or no diff when the reader refuses the document it replaces, copies each link row's draft set to its published set with fresh steps, deletes rows
    empty on both sides, and clears `linksChanged`.
 7. It stores one new entity version through the updater, not `updateIfCurrent`, so `ApprovalGate`
    never holds a publish whose rows are already written. The change event records the new `document`.
