@@ -1,9 +1,9 @@
 # A business process's publicationStatus is derived from its draft and published document, and reading the draft needs EditAll
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (what a viewer sees)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (what a viewer sees) · v3 2026-11-10 (every channel that carries the entity)
 - **Deciders:** Harsha. The three statuses come from the Business Process Designer spec v0.1 (section 4, AC-12.2, AC-12.3), which Harsha set as the target. Deriving the status and gating draft reads on EditAll are defaults that follow the two ontology records below. Harsha did not make those calls.
-- **Guard:** `BusinessProcessPublishIT.publicationStatus_followsTheDraftAndItsLinks`, `BusinessProcessPublishIT.publishingAnUnchangedDraft_changesNothing`, `BusinessProcessDraftIT.aViewer_readsWhatWasPublishedAndNotTheDraft`, `BusinessProcessDraftIT.draftSavesAndLinkEdits_recordNoChangeEventAndThePublishRecordsOne`, `BusinessProcessListIT.thePublishedFilter_listsAndCountsWhatHasAPublishedDocument`, `BusinessProcessResourceIT.patch_clientCannotSetDraftOrPublicationStatus`
+- **Guard:** `BusinessProcessPublishIT.publicationStatus_followsTheDraftAndItsLinks`, `BusinessProcessPublishIT.publishingAnUnchangedDraft_changesNothing`, `BusinessProcessDraftIT.aViewer_readsWhatWasPublishedAndNotTheDraft`, `BusinessProcessDraftIT.draftSavesAndLinkEdits_recordNoChangeEventAndThePublishRecordsOne`, `BusinessProcessListIT.thePublishedFilter_listsAndCountsWhatHasAPublishedDocument`, `BusinessProcessResourceIT.patch_clientCannotSetDraftOrPublicationStatus`, `BusinessProcessDraftIT.noStoredChangeEvent_carriesTheDraftSummary`, `McpBusinessProcessIT.entityDetails_leaveTheDraftSummaryOutForACallerWithoutEditAll`, `ChangeEventMaskingTest.theDraftSummaryOfABusinessProcessLeavesItsEvent`, `JsonLdTranslatorTest.leavesTheDraftSummaryOfABusinessProcessOutOfTheDocument`
 - **Related:** ADR:2026-10-21-ontology-definition-status-is-derived-from-releases, ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights, ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash, ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller
 
 ## Context
@@ -56,3 +56,24 @@ status, steps and last update to everyone who can view:
 
 The search document carries no other draft field. `RdfPropertyMapper` keeps `draft` and
 `publicationStatus` out of the graph, so a SPARQL reader sees none of this either.
+
+## Amendment (v3, 2026-11-10): every channel that carries the entity
+v2 held for the REST reads only. `get_entity_details` read the entity with every field and returned
+the draft summary to any viewer, and the publish response put it on the stored change event, which
+`GET /v1/events`, every alert and the audit log return without asking for `EditAll`.
+
+- `BusinessProcessAccess.withDraftForEditors` is the one rule. `GET /{id}`, `GET /name/{fqn}`, the
+  list, and every MCP tool that answers with an entity (`get_entity_details`, `patch_entity`,
+  `create_entity`, through `CommonUtils.withVisibleEvidence`) apply it.
+- `draftSummary` is marked `"mask": true`, so no stored change event and no entity version carries
+  it, whichever write made the event
+  (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history). A draft save and a
+  link edit record no event, and the entity row never stores the field.
+- The RDF graph and the JSON-LD export of `GET /v1/rdf/entity/businessProcess/{id}` leave out
+  `document`, `draft` and `publicationStatus`.
+
+A viewer reads the summary through none of these. It reaches a caller in one place: the answer to
+that caller's own draft save, link edit or publish, because the designer reads it there. A draft
+save and a link edit need `EditAll`. A publish needs an admin, an owner or a domain owner, who may
+lack `EditAll` and still gets the summary of the draft they published. The derived facts listed in
+v2 stay visible to every viewer.

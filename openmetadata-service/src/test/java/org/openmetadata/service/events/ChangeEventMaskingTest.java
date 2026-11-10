@@ -25,12 +25,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.entity.data.BusinessProcess;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.type.BusinessProcessDraftSummary;
+import org.openmetadata.schema.type.BusinessProcessPublicationStatus;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -45,6 +48,34 @@ class ChangeEventMaskingTest {
     // The map is keyed by the lower-cased entity type.
     EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(
         Entity.INGESTION_PIPELINE.toLowerCase(Locale.ROOT), IngestionPipeline.class);
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(
+        Entity.BUSINESS_PROCESS.toLowerCase(Locale.ROOT), BusinessProcess.class);
+  }
+
+  @Test
+  void theDraftSummaryOfABusinessProcessLeavesItsEvent() {
+    final BusinessProcess process =
+        new BusinessProcess()
+            .withId(UUID.randomUUID())
+            .withName("order")
+            .withDraft(
+                new BusinessProcessDraftSummary()
+                    .withSha256("b")
+                    .withSizeBytes(2)
+                    .withSavedAt(1L)
+                    .withSavedBy("draft-saver"))
+            .withPublicationStatus(BusinessProcessPublicationStatus.UNPUBLISHED_CHANGES);
+    final String event =
+        JsonUtils.pojoToJson(
+            new ChangeEvent()
+                .withId(UUID.randomUUID())
+                .withEventType(EventType.ENTITY_UPDATED)
+                .withEntityType(Entity.BUSINESS_PROCESS)
+                .withEntity(JsonUtils.pojoToJson(process)));
+
+    final JsonNode entity = storedEntity(ChangeEventMasking.masked(event));
+    assertFalse(entity.has("draft"), entity.toString());
+    assertEquals("UnpublishedChanges", entity.path("publicationStatus").asText());
   }
 
   @Test

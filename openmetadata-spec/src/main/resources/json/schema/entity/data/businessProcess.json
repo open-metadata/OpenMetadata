@@ -159,6 +159,7 @@
       "description": "The working draft that the designer saves. Its content is read through GET .../draft, which needs EditAll.",
       "type": "object",
       "javaType": "org.openmetadata.schema.type.BusinessProcessDraftSummary",
+      "mask": true,
       "properties": {
         "sha256": {
           "description": "Lowercase hex SHA-256 of the draft bytes. It is the draft's strong ETag.",

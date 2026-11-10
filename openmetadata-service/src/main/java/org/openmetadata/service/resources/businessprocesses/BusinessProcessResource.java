@@ -174,7 +174,11 @@ public class BusinessProcessResource
     ResultList<BusinessProcess> processes =
         super.listInternal(
             uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
-    processes.getData().forEach(process -> withDraftForEditors(securityContext, process));
+    processes
+        .getData()
+        .forEach(
+            process ->
+                BusinessProcessAccess.withDraftForEditors(authorizer, securityContext, process));
     return processes;
   }
 
@@ -220,7 +224,8 @@ public class BusinessProcessResource
               schema = @Schema(type = "string", example = "owners:non-deleted,followers:all"))
           @QueryParam("includeRelations")
           String includeRelations) {
-    return withDraftForEditors(
+    return BusinessProcessAccess.withDraftForEditors(
+        authorizer,
         securityContext,
         getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations));
   }
@@ -269,7 +274,8 @@ public class BusinessProcessResource
               schema = @Schema(type = "string", example = "owners:non-deleted,followers:all"))
           @QueryParam("includeRelations")
           String includeRelations) {
-    return withDraftForEditors(
+    return BusinessProcessAccess.withDraftForEditors(
+        authorizer,
         securityContext,
         getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include, includeRelations));
   }
@@ -919,23 +925,6 @@ public class BusinessProcessResource
             securityContext,
             usages.stream().map(BusinessProcessUsage::getBusinessProcess).toList());
     return ElementLinks.shownUsages(usages, hidden, limit);
-  }
-
-  /**
-   * The draft summary names who saved it and how many steps it has, which a viewer is not shown
-   * (ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall).
-   * It is left out, not refused, so a viewer can still ask for it among other fields.
-   */
-  private BusinessProcess withDraftForEditors(
-      SecurityContext securityContext, BusinessProcess process) {
-    boolean mayReadDraft =
-        process.getDraft() == null
-            || viewPermissionFilter.isPermitted(
-                securityContext,
-                entityType,
-                List.of(MetadataOperation.EDIT_ALL),
-                getResourceContextById(process.getId()));
-    return mayReadDraft ? process : process.withDraft(null);
   }
 
   private void authorize(SecurityContext securityContext, UUID id, MetadataOperation operation) {

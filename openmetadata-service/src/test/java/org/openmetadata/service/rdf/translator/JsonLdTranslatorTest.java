@@ -30,9 +30,12 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.ModelType;
+import org.openmetadata.schema.entity.data.BusinessProcess;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.type.BusinessProcessDraftSummary;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfUtils;
 
 class JsonLdTranslatorTest {
@@ -79,6 +82,27 @@ class JsonLdTranslatorTest {
             .toJsonLd(service);
 
     assertFalse(document.toString().contains("stored-secret"), document.toString());
+  }
+
+  @Test
+  void leavesTheDraftSummaryOfABusinessProcessOutOfTheDocument() {
+    BusinessProcess process =
+        new BusinessProcess()
+            .withId(UUID.randomUUID())
+            .withName("order")
+            .withFullyQualifiedName("order")
+            .withDraft(
+                new BusinessProcessDraftSummary()
+                    .withSha256("b")
+                    .withSizeBytes(2)
+                    .withSavedAt(1L)
+                    .withSavedBy("draft-saver"));
+
+    JsonNode document =
+        new JsonLdTranslator(new ObjectMapper(), BASE_URI, ignored -> Entity.BUSINESS_PROCESS)
+            .toJsonLd(process);
+
+    assertFalse(document.toString().contains("draft-saver"), document.toString());
   }
 
   @Test

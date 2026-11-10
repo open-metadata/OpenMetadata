@@ -142,6 +142,20 @@ class McpBusinessProcessIT extends McpTestBase {
   }
 
   @Test
+  void entityDetails_leaveTheDraftSummaryOutForACallerWithoutEditAll() throws Exception {
+    Map<String, Object> request =
+        Map.of("entityType", Entity.BUSINESS_PROCESS, "fqn", process.getName());
+
+    JsonNode asAdmin = call("get_entity_details", request, authToken);
+    JsonNode asRestricted = call("get_entity_details", request, restrictedToken);
+
+    assertThat(asAdmin.path("draft").path("sha256").asText())
+        .isEqualTo(DigestUtils.sha256Hex(LATER_DRAFT));
+    assertThat(asRestricted.has("draft")).as(asRestricted.toString()).isFalse();
+    assertThat(asRestricted.path("publicationStatus").asText()).isEqualTo("UnpublishedChanges");
+  }
+
+  @Test
   void bpmn_returnsThePublishedXmlNotTheDraft() throws Exception {
     JsonNode bpmn =
         call("get_business_process", Map.of("fqn", process.getName(), "format", "bpmn"), authToken);

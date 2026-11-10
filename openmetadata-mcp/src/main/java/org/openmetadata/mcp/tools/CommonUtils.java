@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.BusinessProcess;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -22,6 +23,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.resources.businessprocesses.BusinessProcessAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
 import org.openmetadata.service.resources.feeds.AnnouncementVisibility;
@@ -59,15 +61,21 @@ public class CommonUtils {
   /**
    * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
-   * ContextMemoryEvidenceAccess}); a metric's or metric group's relations keep only the entities
-   * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
-   * is. Applied where a tool answers with the entity, not on reads it only checks.
+   * ContextMemoryEvidenceAccess}); a business process keeps its draft summary only for a caller
+   * with EditAll, as in its REST reads ({@link BusinessProcessAccess#withDraftForEditors}); a
+   * metric's or metric group's relations keep only the entities the caller may view ({@link
+   * MetricRelationVisibility}); every other entity type is returned as is. Applied where a tool
+   * answers with the entity, not on reads it only checks.
    */
   public static EntityInterface<?> withVisibleEvidence(
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
-    return entity instanceof ContextMemory memory
-        ? ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext)
-        : MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    if (entity instanceof ContextMemory memory) {
+      return ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
+    }
+    if (entity instanceof BusinessProcess process) {
+      return BusinessProcessAccess.withDraftForEditors(authorizer, securityContext, process);
+    }
+    return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
   }
 
   /**

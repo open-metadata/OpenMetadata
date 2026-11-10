@@ -172,7 +172,7 @@ commits that shipped it.
 | Entity metadata: name, display name, description, owners, domains, tags, `processCategory` | `business_process_entity`, one row per process | Create, `PUT` and `PATCH` on the entity | Every endpoint, search |
 | The published document, byte for byte | `entity_extension` row `businessProcess.document.<sha256>`, one per distinct document | Publish | `GET .../document`, MCP, the designer for viewers |
 | The published summary (`document`) | `entity_extension` row `businessProcess.currentDocument` | Publish | Every read that asks for `document` or `publicationStatus` |
-| The draft summary (`draft`) | `entity_extension` row `businessProcess.draft` | Draft save, link edit, publish | Status, list, search. The `draft` field itself needs `EditAll` and is left out for any other caller. Search shows everyone the published step count |
+| The draft summary (`draft`) | `entity_extension` row `businessProcess.draft` | Draft save, link edit, publish | Status, list, search. The `draft` field itself needs `EditAll`: REST reads and MCP tools leave it out for any other caller, and no stored change event, version, RDF triple or JSON-LD document carries it. A draft save, a link edit and a publish answer their own caller with it. Search shows everyone the published step count |
 | The draft bytes | `entity_extension` row `businessProcess.draftDocument` | Draft save | `GET .../draft`, link edits, publish |
 | Links | One `entity_relationship` row per linked entity, `businessProcess --USES--> entity` | `PATCH .../links`, publish | `GET .../links`, `linkedTo`, the asset widget, MCP |
 | The graph | Nowhere. `BpmnDocumentReader` derives it from the bytes when a request needs it | None | Validation, link checks, steps, the publish diff, MCP |
@@ -538,7 +538,8 @@ This outline is illustrative. It is not from the corpus.
   refreshes it. The list page reads it. It holds no linked-entity names, because MCP search returns
   any source field an agent asks for. The proposal's `stepNames`, `laneNames` and
   `documentationText` fields were not built.
-- **RDF.** `document` is excluded from the projection, and `om:BusinessProcess` is a class in
+- **RDF.** `document`, `draft` and `publicationStatus` are excluded from a business process's
+  projection and its JSON-LD export, and `om:BusinessProcess` is a class in
   `openmetadata.ttl`. Link rows are excluded from both projection paths
   (`RdfRelationshipScope.isBusinessProcessLink`), because RDF maps `uses` to `prov:used`, which is
   false for a write. The proposal projected them.

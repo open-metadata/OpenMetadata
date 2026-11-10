@@ -18,6 +18,7 @@ import static org.openmetadata.it.tests.BusinessProcessFixtures.link;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.process;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.processes;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.published;
+import static org.openmetadata.it.tests.BusinessProcessFixtures.setting;
 import static org.openmetadata.it.tests.BusinessProcessFixtures.sha256;
 import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 import static org.openmetadata.it.util.ApiAssertions.assertForbidden;
@@ -45,11 +46,13 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.BusinessProcessDraft;
+import org.openmetadata.schema.api.data.CreateBusinessProcess;
 import org.openmetadata.schema.entity.data.BusinessProcess;
 import org.openmetadata.schema.type.BusinessProcessDraftSummary;
 import org.openmetadata.schema.type.BusinessProcessPublicationStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -323,6 +326,61 @@ public class BusinessProcessDraftIT {
     assertEquals(List.of("entityCreated 0.1", "entityUpdated 0.2"), eventsUntil("0.2", id, since));
   }
 
+  /**
+   * Alerts, the audit log and {@code GET /v1/events} read the stored events, and none of them asks
+   * for EditAll, so no event carries the draft summary, whichever write recorded it. The writer's
+   * own answer keeps it, because the designer reads it there.
+   */
+  @Test
+  void noStoredChangeEvent_carriesTheDraftSummary(TestNamespace ns) {
+    long since = System.currentTimeMillis();
+    BusinessProcess process = create(ns, "eventDraft");
+    UUID id = process.getId();
+    EntityReference table = ShortStackFactory.table(ns).getEntityReference();
+
+    processes().saveDraft(id, bytes(ORDER), null);
+    processes().changeLinks(id, adding(link("orders", table)));
+    BusinessProcess published = processes().publish(id, sha256(ORDER));
+    processes().saveDraft(id, bytes(ORDER_WITH_SHIPPING), sha256(ORDER));
+    BusinessProcess patched = processes().patch(id, setting("/description", "Takes orders"));
+    BusinessProcess put = putDescription(process.getName(), "Takes and ships orders");
+
+    assertEquals(sha256(ORDER), published.getDraft().getSha256());
+    assertEquals("Takes and ships orders", put.getDescription());
+    List<JsonNode> recorded = eventsCountedUntil(4, id, since);
+    assertEquals(
+        List.of("entityCreated", "entityUpdated", "entityUpdated", "entityUpdated"),
+        recorded.stream().map(event -> event.path("eventType").asText()).sorted().toList());
+    recorded.forEach(
+        event ->
+            assertFalse(
+                JsonUtils.readTree(event.path("entity").asText()).has("draft"),
+                event.path("eventType").asText() + " " + event.path("currentVersion").asText()));
+    assertEquals(
+        sha256(ORDER_WITH_SHIPPING),
+        processes().get(id.toString(), "draft").getDraft().getSha256());
+    assertEquals("Takes orders", patched.getDescription());
+  }
+
+  private static BusinessProcess putDescription(String name, String description) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/businessProcesses",
+            new CreateBusinessProcess().withName(name).withDescription(description),
+            BusinessProcess.class);
+  }
+
+  /** The stored events about one business process, once there are {@code count} of them. */
+  private static List<JsonNode> eventsCountedUntil(int count, UUID id, long since) {
+    return Awaitility.await(count + " change events")
+        .pollInterval(Duration.ofMillis(250))
+        .atMost(Duration.ofSeconds(30))
+        .until(
+            () -> eventsAbout(id, since, SdkClients.botClient()), events -> events.size() >= count);
+  }
+
   private static BusinessProcessDraft saveAs(String contentType, UUID id, byte[] document) {
     return SdkClients.adminClient()
         .getHttpClient()
@@ -349,29 +407,34 @@ public class BusinessProcessDraftIT {
   }
 
   private static List<String> events(UUID id, long since) {
+    return eventsAbout(id, since, SdkClients.adminClient()).stream()
+        .map(
+            event -> event.path("eventType").asText() + " " + event.path("currentVersion").asText())
+        .sorted()
+        .toList();
+  }
+
+  private static List<JsonNode> eventsAbout(UUID id, long since, OpenMetadataClient reader) {
     String window =
         ("/v1/events?entityCreated=%1$s&entityUpdated=%1$s&entityDeleted=%1$s"
                 + "&entityRestored=%1$s&limit=1000&timestamp=%2$d")
             .formatted(Entity.BUSINESS_PROCESS, since);
-    List<String> events = new ArrayList<>();
+    List<JsonNode> events = new ArrayList<>();
     String after = null;
     do {
       String cursor = after == null ? "" : "&after=" + URLEncoder.encode(after, UTF_8);
-      JsonNode page = eventsPage(window + cursor);
+      JsonNode page =
+          JsonUtils.readTree(
+              reader.getHttpClient().executeForString(HttpMethod.GET, window + cursor, null));
       page.path("data").forEach(event -> addEventAbout(id, event, events));
       after = page.path("paging").path("after").textValue();
     } while (after != null);
-    return events.stream().sorted().toList();
+    return events;
   }
 
-  private static JsonNode eventsPage(String path) {
-    return JsonUtils.readTree(
-        SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null));
-  }
-
-  private static void addEventAbout(UUID id, JsonNode event, List<String> events) {
+  private static void addEventAbout(UUID id, JsonNode event, List<JsonNode> events) {
     if (id.toString().equals(event.path("entityId").asText())) {
-      events.add(event.path("eventType").asText() + " " + event.path("currentVersion").asText());
+      events.add(event);
     }
   }
 }
