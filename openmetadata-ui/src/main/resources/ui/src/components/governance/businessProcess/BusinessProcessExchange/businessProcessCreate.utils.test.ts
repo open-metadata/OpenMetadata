@@ -239,15 +239,15 @@ describe('duplicateBusinessProcess', () => {
     expect(getBusinessProcessLinks).toHaveBeenCalledWith('src', 'published');
   });
 
-  it('copies more than 1000 links in requests of at most 1000 and reports a refused request whole, never retrying link by link', async () => {
+  it('copies more than 1000 links in requests of at most 1000 and reports only the link the server refuses', async () => {
     (getBusinessProcessLinks as jest.Mock).mockResolvedValue({
       links: Array.from({ length: 2500 }, (_, i) => link(`Task_${i}`, `t${i}`)),
       hiddenLinks: 0,
     });
     (patchBusinessProcessLinks as jest.Mock).mockImplementation(
-      async (_id, { add }) => {
-        if (add[0].entity.id === 't1000') {
-          throw new Error('refused');
+      async (_id, { add }: { add: { entity: { id: string } }[] }) => {
+        if (add.some(({ entity }) => entity.id === 't1000')) {
+          throw { response: { status: 403 } };
         }
 
         return { links: [] };
@@ -260,13 +260,11 @@ describe('duplicateBusinessProcess', () => {
     });
 
     expect(
-      (patchBusinessProcessLinks as jest.Mock).mock.calls.map(
-        ([, { add }]) => add.length
-      )
+      (patchBusinessProcessLinks as jest.Mock).mock.calls
+        .slice(0, 3)
+        .map(([, { add }]) => add.length)
     ).toEqual([1000, 1000, 500]);
-    expect(failed).toHaveLength(1000);
-    expect(failed[0]).toEqual(link('Task_1000', 't1000'));
-    expect(failed.at(-1)).toEqual(link('Task_1999', 't1999'));
+    expect(failed).toEqual([link('Task_1000', 't1000')]);
   });
 });
 

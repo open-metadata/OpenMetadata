@@ -666,14 +666,14 @@ describe('ProcessDesigner', () => {
       expect(canvasEdit?.canRedo).toBe(false);
     });
 
-    it('sends an import of more than 1000 links in parts and reloads the links when a later part fails', async () => {
+    it('sends an import of more than 1000 links in parts and reloads the links when a later part fails as a whole', async () => {
       const many = Array.from({ length: 1500 }, (_, i) => ({
         elementId: 'Task_9',
         entity: { id: `t-${i}`, type: 'table' },
       }));
       (patchBusinessProcessLinks as jest.Mock)
         .mockResolvedValueOnce(linksAt(2, many.slice(0, 1000)))
-        .mockRejectedValueOnce({ response: { status: 403 } });
+        .mockRejectedValueOnce({ response: { status: 409 } });
       onReloadLinks.mockResolvedValue(linksAt(2, many.slice(0, 1000)));
       const actions = renderWithReplace(linksAt(1));
       await screen.findByTestId('canvas-xml');

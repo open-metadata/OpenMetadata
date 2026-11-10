@@ -220,9 +220,10 @@ export const refusedAssets = (
 };
 
 /**
- * Links imported assets to a draft that already holds the document, as many per
- * request as the server takes. The server takes or refuses a request whole, so every
- * asset of a refused request is reported as refused.
+ * Links imported assets to a draft that already holds the document, as many per request as the
+ * server takes. A request the server refuses for a link is halved until the refused links are
+ * found, within a request budget; past it, or when a request fails as a whole, every asset of the
+ * requests left is reported as refused.
  */
 export const linkImportedAssets = async (
   id: string,
