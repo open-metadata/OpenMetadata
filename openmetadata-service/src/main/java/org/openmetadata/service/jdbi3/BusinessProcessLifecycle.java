@@ -335,7 +335,8 @@ public final class BusinessProcessLifecycle {
         BusinessProcessDocuments.published(
             upload, parsed, state.published(), publishedGraph(state)),
         upload.bytes());
-    rows.forEach((target, row) -> publishLinks(state.id(), target, row, parsed.graph()));
+    ElementLinks.published(rows, parsed.graph())
+        .forEach((target, row) -> store.saveLinkRow(state.id(), target, row));
     if (Boolean.TRUE.equals(state.draft().getLinksChanged())) {
       store.saveDraftSummary(state.id(), state.draft().withLinksChanged(false));
     }
@@ -360,13 +361,6 @@ public final class BusinessProcessLifecycle {
               .formatted(
                   errors.size(),
                   errors.stream().limit(MAX_LISTED_ERRORS).collect(Collectors.joining("; "))));
-    }
-  }
-
-  private void publishLinks(UUID id, Target target, Row row, BpmnGraph graph) {
-    Row published = row.published(graph);
-    if (!published.equals(row)) {
-      store.saveLinkRow(id, target, published);
     }
   }
 

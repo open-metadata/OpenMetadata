@@ -115,9 +115,9 @@ public final class ElementLinks {
       return new Row(draftElementIds.stream().sorted().toList(), elementIds, steps, stepCount);
     }
 
-    /** The row after a publish of {@code graph}: the draft set becomes public. */
-    public Row published(BpmnGraph graph) {
-      Steps used = graph.index().steps(draft);
+    /** The row after a publish of the indexed graph: the draft set becomes public. */
+    public Row published(BpmnGraph.Index index) {
+      Steps used = index.steps(draft);
       return new Row(
           draft, draft, used.steps().stream().map(ElementLinks::step).toList(), used.total());
     }
@@ -135,6 +135,23 @@ public final class ElementLinks {
     public boolean holdsNothing() {
       return draft.isEmpty() && elementIds.isEmpty();
     }
+  }
+
+  /**
+   * The rows a publish of {@code graph} changes, as they then are. The graph is indexed once for
+   * all of them: a draft can link thousands of entities to a diagram of thousands of elements.
+   */
+  public static Map<Target, Row> published(Map<Target, Row> rows, BpmnGraph graph) {
+    BpmnGraph.Index index = graph.index();
+    Map<Target, Row> changed = new HashMap<>();
+    rows.forEach(
+        (target, row) -> {
+          Row published = row.published(index);
+          if (!published.equals(row)) {
+            changed.put(target, published);
+          }
+        });
+    return changed;
   }
 
   /** Every element kind that can carry links, with the entity types it links to, sorted. */

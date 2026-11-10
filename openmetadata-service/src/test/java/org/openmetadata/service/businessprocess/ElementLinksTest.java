@@ -9,6 +9,7 @@ import static org.openmetadata.service.businessprocess.BpmnTestDocuments.graph;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,7 +98,7 @@ class ElementLinksTest {
     BpmnGraph graph = graph(STORE_READ_BY_TWO_TASKS);
 
     Row staged = Row.EMPTY.staged(Set.of("store"));
-    Row published = staged.published(graph);
+    Row published = staged.published(graph.index());
 
     assertEquals(new Row(List.of("store"), List.of(), List.of(), 0), staged);
     assertTrue(staged.hasUnpublishedEdit());
@@ -128,7 +129,7 @@ class ElementLinksTest {
 
     assertTrue(removed.hasUnpublishedEdit());
     assertFalse(removed.holdsNothing());
-    assertTrue(removed.published(graph(STORE_READ_BY_TWO_TASKS)).holdsNothing());
+    assertTrue(removed.published(graph(STORE_READ_BY_TWO_TASKS).index()).holdsNothing());
   }
 
   @Test
@@ -187,9 +188,42 @@ class ElementLinksTest {
             SCALE_BUDGET,
             () ->
                 new Row(adds.stream().map(Key::elementId).toList(), List.of(), List.of(), 0)
-                    .published(graph));
+                    .published(graph.index()));
     assertEquals(tasks, published.stepCount());
     assertEquals(BpmnGraph.MAX_STEPS, published.steps().size());
+  }
+
+  @Test
+  void publishingManyRowsOfALargeDraftTakesTimeInProportionToTheirNumber() {
+    int tasks = 45_000;
+    int linkedEntities = 2_000;
+    StringBuilder body = new StringBuilder();
+    IntStream.range(0, tasks).forEach(i -> body.append("<task id=\"t" + i + "\"/>"));
+    BpmnGraph graph = graph(body.toString());
+    Map<Target, Row> rows = new HashMap<>();
+    IntStream.range(0, linkedEntities)
+        .forEach(i -> rows.put(pipeline(i), Row.EMPTY.staged(List.of("t" + i))));
+
+    Map<Target, Row> published =
+        assertTimeoutPreemptively(SCALE_BUDGET, () -> ElementLinks.published(rows, graph));
+
+    assertEquals(linkedEntities, published.size());
+    assertEquals(
+        new Row(
+            List.of("t7"),
+            List.of("t7"),
+            List.of(
+                new BusinessProcessStep()
+                    .withId("t7")
+                    .withName("t7")
+                    .withAccess(BusinessProcessStep.Access.RUNS)),
+            1),
+        published.get(pipeline(7)));
+    assertEquals(Map.of(), ElementLinks.published(published, graph));
+  }
+
+  private static Target pipeline(int index) {
+    return new Target(new UUID(0, index), "pipeline");
   }
 
   @Test
