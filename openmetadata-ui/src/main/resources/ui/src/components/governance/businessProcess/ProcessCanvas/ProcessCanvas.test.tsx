@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { ReactNode } from 'react';
 import { Connection, Edge, Node } from 'reactflow';
 import ProcessCanvas, { ProcessCanvasEdit } from './ProcessCanvas';
@@ -462,6 +468,82 @@ describe('ProcessCanvas edit mode', () => {
 
     expect(edit.onRename).toHaveBeenCalledWith('taskA', 'Approve');
     expect(screen.queryByTestId('process-rename')).toBeNull();
+  });
+
+  describe('focus after a keyboard Delete', () => {
+    const deleteFocused = (ids: string[], deleted: string) => {
+      const edit = makeEdit();
+      const onSelectElement = jest.fn();
+      const canvas = (selectedElementId: string | undefined, xml: string) => (
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId={selectedElementId}
+          xml={xml}
+          onSelectElement={onSelectElement}
+        />
+      );
+      const { rerender } = render(canvas(deleted, COLLABORATION_XML));
+      const nodes = Object.fromEntries(ids.map((id) => [id, nodeOnCanvas(id)]));
+      nodes[deleted].focus();
+      // React Flow unmounts the node once the model loses it
+      (edit.onDelete as jest.Mock).mockImplementation(() => {
+        nodes[deleted].remove();
+        rerender(
+          canvas(
+            undefined,
+            COLLABORATION_XML.replace(
+              '</semantic:definitions>',
+              '<!-- deleted --></semantic:definitions>'
+            )
+          )
+        );
+      });
+      pressOnFocused('Delete');
+
+      return {
+        edit,
+        nodes,
+        select: (id: string) => rerender(canvas(id, COLLABORATION_XML)),
+        onSelectElement,
+      };
+    };
+
+    it('moves focus to the next element, and the arrow keys act on it once it is selected', async () => {
+      const { edit, nodes, select, onSelectElement } = deleteFocused(
+        ['taskA', 'innerTask', 'taskB'],
+        'innerTask'
+      );
+
+      await waitFor(() => expect(document.activeElement).toBe(nodes.taskB));
+
+      pressOnFocused('ArrowDown');
+
+      expect(edit.onNudge).not.toHaveBeenCalled();
+
+      pressOnFocused('Enter');
+
+      expect(onSelectElement).toHaveBeenCalledWith('taskB');
+
+      select('taskB');
+      pressOnFocused('ArrowDown');
+
+      expect(edit.onNudge).toHaveBeenCalledTimes(1);
+      expect(edit.onNudge).toHaveBeenCalledWith('taskB', 0, 10);
+    });
+
+    it('moves focus to the previous element when the deleted one was last', async () => {
+      const { nodes } = deleteFocused(['taskA', 'innerTask', 'taskB'], 'taskB');
+
+      await waitFor(() => expect(document.activeElement).toBe(nodes.innerTask));
+    });
+
+    it('falls back to a canvas control when no element is left', async () => {
+      deleteFocused(['taskA'], 'taskA');
+
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByTestId('canvas-undo'))
+      );
+    });
   });
 
   it('ignores canvas shortcuts typed in the rename field and logs no React Aria warning', () => {

@@ -13,6 +13,11 @@
 
 import { RefObject, useEffect, useRef } from 'react';
 import { BpmnModel } from './bpmn.types';
+import {
+  focusAfterDelete,
+  FocusSnapshot,
+  snapshotBeforeDelete,
+} from './ProcessCanvas.focus';
 import { KeyAction, keyActionOf } from './ProcessCanvas.keys';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
 
@@ -63,12 +68,31 @@ export const useCanvasKeys = (props: CanvasKeys) => {
   const latest = useRef(props);
   latest.current = props;
   const isEditing = Boolean(props.edit);
+  const pendingFocus = useRef<FocusSnapshot>();
+
+  // The deleted element unmounts with the model change and focus falls to <body>; move it after the re-render.
+  useEffect(() => {
+    const snapshot = pendingFocus.current;
+    if (!snapshot) {
+      return undefined;
+    }
+    pendingFocus.current = undefined;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        focusAfterDelete(latest.current.hostRef.current, snapshot);
+      }
+    });
+
+    return undefined;
+  }, [props.model]);
 
   useEffect(() => {
     if (!isEditing) {
       return;
     }
     const listener = (event: KeyboardEvent) => {
+      pendingFocus.current = undefined;
       const { hostRef, isConnecting, model, selectedElementId } =
         latest.current;
       const action = keyActionOf(event, {
@@ -80,6 +104,12 @@ export const useCanvasKeys = (props: CanvasKeys) => {
         ),
       });
       if (action) {
+        if (action.type === 'delete') {
+          pendingFocus.current = snapshotBeforeDelete(
+            hostRef.current,
+            action.id
+          );
+        }
         if (action.type !== 'escape') {
           event.preventDefault();
         }
