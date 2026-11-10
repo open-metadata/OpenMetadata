@@ -22,24 +22,17 @@ import {
 
 let mockCapturedRequest: InternalAxiosRequestConfig | undefined;
 
-// Use a real axios instance wired like the app's shared client: a request
-// interceptor that mirrors AuthProvider (forces application/json-patch+json on
-// every PATCH) plus a stub adapter that short-circuits the network and captures
-// the fully-resolved request — after both the interceptor and transformRequest
-// have run. This exercises the real interceptor → transform ordering instead of
-// hand-invoking transformRequest, so a regression that reintroduces the 415
-// (e.g. interceptor ordering) fails here.
+// A real axios instance with AuthProvider's PATCH content-type interceptor and a stub adapter that
+// captures the request after the interceptor and transformRequest ran, so a regression that
+// reintroduces the 415 fails here.
 jest.mock('./axiosClient', () => {
   const axios = jest.requireActual('axios');
+  const { withJsonPatchContentType } = jest.requireActual(
+    '../hoc/withJsonPatchContentType'
+  );
   const client = axios.create();
 
-  client.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-    if (config.method === 'patch' && config.headers) {
-      config.headers['Content-type'] = 'application/json-patch+json';
-    }
-
-    return config;
-  });
+  client.interceptors.request.use(withJsonPatchContentType);
 
   client.defaults.adapter = (config: InternalAxiosRequestConfig) => {
     mockCapturedRequest = config;
@@ -89,7 +82,7 @@ describe('tasksAPI comments', () => {
       expect(result).toEqual({ id: 't1' });
     });
 
-    it('overrides the forced json-patch content type with application/json', async () => {
+    it('sends application/json instead of the json-patch default', async () => {
       await editTaskComment('t1', 'c1', 'edited');
 
       const contentType = (mockCapturedRequest?.headers as AxiosHeaders).get(

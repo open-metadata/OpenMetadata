@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AxiosHeaders, AxiosResponse } from 'axios';
+import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
+import { APPLICATION_JSON_CONTENT_TYPE_HEADER } from '../constants/constants';
 import { SORT_ORDER } from '../enums/common.enum';
 import {
   CreateTask,
@@ -376,22 +377,7 @@ export const editTaskComment = async (
   >(
     `${BASE_URL}/${taskId}/comments/${commentId}`,
     { message },
-    {
-      // This endpoint consumes application/json, but the shared client's request
-      // interceptor forces application/json-patch+json on every PATCH. transformRequest
-      // runs after the interceptors, so reset the content type here or the server 415s.
-      transformRequest: [
-        (payload, headers) => {
-          (headers as AxiosHeaders).set(
-            'Content-Type',
-            'application/json',
-            true
-          );
-
-          return JSON.stringify(payload);
-        },
-      ],
-    }
+    APPLICATION_JSON_CONTENT_TYPE_HEADER
   );
 
   return response.data;
