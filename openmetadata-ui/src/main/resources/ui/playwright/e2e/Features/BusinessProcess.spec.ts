@@ -24,6 +24,7 @@ const designed = new BusinessProcessClass();
 const vendored = new BusinessProcessClass();
 const publishable = new BusinessProcessClass();
 const autosaved = new BusinessProcessClass();
+const described = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -159,16 +160,21 @@ test.describe(
           vendored.create(apiContext),
           publishable.create(apiContext),
           autosaved.create(apiContext),
+          described.create(apiContext),
           table.create(apiContext),
         ]);
-        const seeded = await apiContext.put(
-          `/api/v1/businessProcesses/${publishable.entityResponseData.id}/draft`,
-          {
-            headers: { 'Content-Type': 'application/xml' },
-            data: PUBLISHABLE_BPMN,
-          }
+        const seeded = await Promise.all(
+          [publishable, described].map((process) =>
+            apiContext.put(
+              `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
+              {
+                headers: { 'Content-Type': 'application/xml' },
+                data: PUBLISHABLE_BPMN,
+              }
+            )
+          )
         );
-        expect(seeded.ok()).toBeTruthy();
+        expect(seeded.every((response) => response.ok())).toBeTruthy();
         await afterAction();
       }
     );
@@ -185,6 +191,7 @@ test.describe(
           vendored.delete(apiContext),
           publishable.delete(apiContext),
           autosaved.delete(apiContext),
+          described.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -436,6 +443,33 @@ test.describe(
       await expect(page.getByTestId('process-element-performer')).toHaveValue(
         'Finance'
       );
+    });
+
+    test('edit the description in the process panel and see it after a reload', async ({
+      page,
+    }) => {
+      await described.visitEntityPage(page);
+      const description = page
+        .getByTestId('process-description')
+        .getByRole('textbox');
+      await description.fill('Settles approved invoices');
+
+      const patched = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .endsWith(
+              `/api/v1/businessProcesses/${described.entityResponseData.id}`
+            ) && response.request().method() === 'PATCH'
+      );
+      await description.blur();
+      expect((await patched).status()).toBe(200);
+
+      await page.reload();
+
+      await expect(
+        page.getByTestId('process-description').getByRole('textbox')
+      ).toHaveValue('Settles approved invoices');
     });
 
     test('publish, then a viewer without EditAll sees the published diagram and not a later draft edit', async ({

@@ -17,19 +17,17 @@ export const JSON_PATCH_MEDIA_TYPE = 'application/json-patch+json';
 /**
  * Entity PATCH endpoints take an RFC 6902 document, so a PATCH defaults to that media type. A
  * caller that names its own Content-Type keeps it: some PATCH endpoints take a plain JSON body and
- * answer 415 to a json-patch one.
+ * answer 415 to a json-patch one. axios puts a Content-Type key with no value on every request,
+ * so a caller named one only when it has a value.
  */
 export const withJsonPatchContentType = (
   config: InternalAxiosRequestConfig
 ): InternalAxiosRequestConfig => {
-  if (config.method?.toLowerCase() === 'patch' && config.headers) {
-    const named = Object.keys(config.headers).some(
-      (key) => key.toLowerCase() === 'content-type'
-    );
-
-    if (!named) {
-      config.headers['Content-type'] = JSON_PATCH_MEDIA_TYPE;
-    }
+  if (
+    config.method?.toLowerCase() === 'patch' &&
+    !config.headers.hasContentType()
+  ) {
+    config.headers.setContentType(JSON_PATCH_MEDIA_TYPE);
   }
 
   return config;

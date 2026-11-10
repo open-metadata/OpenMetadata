@@ -10,38 +10,50 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AxiosHeaders, InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosInstance } from 'axios';
 import { withJsonPatchContentType } from './withJsonPatchContentType';
 
-const configOf = (
-  method: string,
-  headers: Record<string, string> = {}
-): InternalAxiosRequestConfig =>
-  ({
-    method,
-    headers: new AxiosHeaders(headers),
-  } as InternalAxiosRequestConfig);
+const PATCH_OPS = [{ op: 'add', path: '/description', value: 'Orders' }];
+
+/** The Content-Type a request leaves with, through axios's own defaults and request pipeline. */
+const sentContentType = async (
+  send: (client: AxiosInstance) => Promise<unknown>
+): Promise<unknown> => {
+  let sent: unknown;
+  const client = axios.create();
+  client.interceptors.request.use(withJsonPatchContentType);
+  client.defaults.adapter = async (config) => {
+    sent = config.headers.getContentType();
+
+    return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+  };
+  await send(client);
+
+  return sent;
+};
 
 describe('withJsonPatchContentType', () => {
-  it('defaults a PATCH without a Content-Type to json-patch', () => {
-    const result = withJsonPatchContentType(configOf('patch'));
-
-    expect(result.headers.get('Content-Type')).toBe(
-      'application/json-patch+json'
-    );
+  it('sends a PATCH that names no Content-Type as json-patch', async () => {
+    expect(
+      await sentContentType((client) => client.patch('/tables/1', PATCH_OPS))
+    ).toBe('application/json-patch+json');
   });
 
-  it('keeps the Content-Type a PATCH caller named', () => {
-    const result = withJsonPatchContentType(
-      configOf('patch', { 'Content-type': 'application/json' })
-    );
-
-    expect(result.headers.get('Content-Type')).toBe('application/json');
+  it('keeps the Content-Type a PATCH caller names', async () => {
+    expect(
+      await sentContentType((client) =>
+        client.patch(
+          '/businessProcesses/1/links',
+          { add: [] },
+          { headers: { 'Content-type': 'application/json' } }
+        )
+      )
+    ).toBe('application/json');
   });
 
-  it('leaves other methods alone', () => {
-    const result = withJsonPatchContentType(configOf('post'));
-
-    expect(result.headers.get('Content-Type')).toBeUndefined();
+  it('leaves other methods to axios', async () => {
+    expect(
+      await sentContentType((client) => client.post('/tables', { name: 't' }))
+    ).toBe('application/json');
   });
 });
