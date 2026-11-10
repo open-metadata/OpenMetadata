@@ -23,6 +23,7 @@ import {
 } from '../../../../rest/businessProcessAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
+import { showErrorToast } from '../../../../utils/ToastUtils';
 import BusinessProcessDiagram from './BusinessProcessDiagram';
 
 const mockNavigate = jest.fn();
@@ -38,6 +39,9 @@ jest.mock('../../../../rest/businessProcessAPI', () => ({
   patchBusinessProcessLinks: jest.fn(),
   putBusinessProcessDraft: jest.fn(),
 }));
+jest.mock('../../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+}));
 jest.mock('../../../../utils/EntityByFqnUtils', () => ({
   getEntityByFqnUtil: jest.fn(),
 }));
@@ -52,7 +56,7 @@ interface DesignerProps {
   links?: { links: unknown[]; linksRevision?: number };
   onLinksStored: (links: { links: unknown[]; linksRevision?: number }) => void;
   onReloadLinks: () => Promise<unknown>;
-  onUpdateMeta: (update: Record<string, string>) => Promise<void>;
+  onUpdateMeta: (update: Record<string, string>) => Promise<boolean>;
   renderActions: (state: {
     isDirty: boolean;
     xml: string;
@@ -276,11 +280,23 @@ describe('BusinessProcessDiagram', () => {
         displayName: 'Order to cash',
       });
 
-      await act(() => designer.onUpdateMeta({ displayName: 'Order to cash' }));
-
+      await expect(
+        designer.onUpdateMeta({ displayName: 'Order to cash' })
+      ).resolves.toBe(true);
       expect(patchBusinessProcess).toHaveBeenCalledWith('pm-1', [
         { op: 'replace', path: '/displayName', value: 'Order to cash' },
       ]);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('says the entity edit failed, so the designer leaves the draft as it was', async () => {
+      const failure = { response: { status: 409 } };
+      (patchBusinessProcess as jest.Mock).mockRejectedValue(failure);
+
+      await expect(
+        designer.onUpdateMeta({ name: 'orderToCash' })
+      ).resolves.toBe(false);
+      expect(showErrorToast).toHaveBeenCalledWith(failure);
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 

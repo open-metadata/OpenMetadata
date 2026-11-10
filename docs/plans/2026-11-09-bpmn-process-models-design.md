@@ -445,7 +445,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 - `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a
   `keepalive` request. A 412 or 428 opens a dialog that reloads the process.
 - Edits to display name, description and name are mirrored into the draft as the process's `name`,
-  `documentation` and `id`, with every reference to the id updated.
+  `documentation` and `id`, with every reference to the id updated, once the entity took the edit.
+  A refused edit leaves the draft as it was.
 - **Publish** shows for the users `useCanPublish` admits. The server decides.
 - The asset panel links an element with the pickers its kind allows, from `linkTargets`.
 

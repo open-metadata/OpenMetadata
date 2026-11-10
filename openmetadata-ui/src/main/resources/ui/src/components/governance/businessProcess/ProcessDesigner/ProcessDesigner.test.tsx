@@ -110,7 +110,7 @@ const saved = (sha256: string, issues: DraftState['issues'] = []) => ({
 });
 const onLinksStored = jest.fn();
 const onReloadLinks = jest.fn();
-const onUpdateMeta = jest.fn().mockResolvedValue(undefined);
+const onUpdateMeta = jest.fn();
 const onPublished = jest.fn();
 const ORDERS = {
   elementId: 'Task_1',
@@ -170,6 +170,7 @@ describe('ProcessDesigner', () => {
     jest.clearAllMocks();
     (patchBusinessProcessLinks as jest.Mock).mockReset();
     onReloadLinks.mockReset();
+    onUpdateMeta.mockReset().mockResolvedValue(true);
     (putBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('next'));
   });
 
@@ -476,7 +477,7 @@ describe('ProcessDesigner', () => {
     expect(onUpdateMeta).toHaveBeenCalledWith({ displayName: 'Order to cash' });
   });
 
-  it('saves the draft with the renamed process id before the entity is patched', async () => {
+  it('saves the renamed process id into the draft once the entity took the new name', async () => {
     renderDesigner();
     await screen.findByTestId('canvas-xml');
 
@@ -485,9 +486,22 @@ describe('ProcessDesigner', () => {
     expect((putBusinessProcessDraft as jest.Mock).mock.calls[0][1]).toContain(
       '<bpmn:process id="orderToCash">'
     );
-    expect(
+    expect(onUpdateMeta.mock.invocationCallOrder[0]).toBeLessThan(
       (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
-    ).toBeLessThan(onUpdateMeta.mock.invocationCallOrder[0]);
+    );
+  });
+
+  it('keeps the process id in the draft when the rename is refused', async () => {
+    onUpdateMeta.mockResolvedValue(false);
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    await act(() => panel.onUpdateMeta({ name: 'orderToCash' }));
+
+    expect(onUpdateMeta).toHaveBeenCalledWith({ name: 'orderToCash' });
+    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+    expect(canvasXml()).toBe(XML);
+    expect(canvasEdit?.canUndo).toBe(false);
   });
 
   it('refuses a process id another element has', async () => {

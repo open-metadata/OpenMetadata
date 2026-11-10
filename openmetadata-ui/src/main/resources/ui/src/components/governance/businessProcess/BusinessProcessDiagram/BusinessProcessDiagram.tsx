@@ -109,8 +109,12 @@ const BusinessProcessDiagram = ({
             { replace: true }
           );
         }
+
+        return true;
       } catch (error) {
         showErrorToast(error as AxiosError);
+
+        return false;
       }
     },
     [businessProcess, fullyQualifiedName, id, navigate, queryClient]

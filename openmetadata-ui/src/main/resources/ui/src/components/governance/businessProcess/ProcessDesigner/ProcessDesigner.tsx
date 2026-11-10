@@ -134,7 +134,8 @@ interface ProcessDesignerProps {
   /** takes the draft's links each link change returned, which the designer then shows */
   onLinksStored: (links: BusinessProcessLinks) => void;
   onReloadLinks: () => Promise<BusinessProcessLinks | undefined>;
-  onUpdateMeta: (update: MetaUpdate) => Promise<void>;
+  /** edits the entity; resolves false when the server refused the edit */
+  onUpdateMeta: (update: MetaUpdate) => Promise<boolean>;
   /** called once a publish went through, so the owner can reload the business process */
   onPublished: (published: BusinessProcess) => void;
   /** called when the user chooses to load the draft someone else saved */
@@ -223,6 +224,8 @@ const ProcessDesigner = ({
     onReloadLinks,
   });
   const isTravelling = useRef(false);
+  const latestXml = useRef(xml);
+  latestXml.current = xml;
   const counts = useMemo(() => processCounts(model, links), [model, links]);
 
   const apply = useCallback(
@@ -372,30 +375,33 @@ const ProcessDesigner = ({
     [model]
   );
 
+  /** The entity edit first, so the draft never names a process id the entity does not have. */
   const handleUpdateMeta = useCallback(
     async (update: MetaUpdate) => {
       const mirror = metaMirror(update);
-      if (canEdit && Object.keys(mirror).length > 0) {
-        const isTaken =
-          mirror.id !== undefined &&
-          parsed.ok &&
-          isIdInUse(parsed.doc, mirror.id);
-        if (isTaken) {
-          showErrorToast(t('message.bpmn-process-id-in-use'));
+      const isMirrored = canEdit && Object.keys(mirror).length > 0;
+      const isTaken =
+        mirror.id !== undefined &&
+        parsed.ok &&
+        isIdInUse(parsed.doc, mirror.id);
+      if (isMirrored && isTaken) {
+        showErrorToast(t('message.bpmn-process-id-in-use'));
 
-          return;
-        }
-        const { xml: next, result } = editXml(xml, (doc) =>
-          setProcessMeta(doc, mirror)
-        );
-        if (result) {
-          push(next);
-          await saveNow(next);
-        }
+        return;
       }
-      await onUpdateMeta(update);
+      if (!(await onUpdateMeta(update)) || !isMirrored) {
+        return;
+      }
+      // an edit made while the entity edit was in flight is kept
+      const { xml: next, result } = editXml(latestXml.current, (doc) =>
+        setProcessMeta(doc, mirror)
+      );
+      if (result) {
+        push(next);
+        await saveNow(next);
+      }
     },
-    [canEdit, onUpdateMeta, parsed, push, saveNow, t, xml]
+    [canEdit, onUpdateMeta, parsed, push, saveNow, t]
   );
 
   /**
