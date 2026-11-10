@@ -22,6 +22,14 @@ final class IdRegistry {
   }
 
   void register(String id, String elementName) {
+    if (id != null && id.length() > BpmnDocumentReader.MAX_LABEL_CHARS) {
+      error(
+          BpmnDocumentReader.LIMIT_EXCEEDED
+              + ": an id is longer than "
+              + BpmnDocumentReader.MAX_LABEL_CHARS
+              + " characters");
+      return;
+    }
     BpmnKind kind = BpmnKind.ofElement(elementName);
     boolean linkable = kind != null && kind.isLinkable();
     Boolean previous = id == null ? null : idIsLinkable.putIfAbsent(id, linkable);

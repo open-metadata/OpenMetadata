@@ -102,7 +102,7 @@ final class GraphAssembler {
   void warn(String message) {
     warningCount++;
     if (warnings.size() < MAX_WARNINGS) {
-      warnings.add(message);
+      warnings.add(BusinessProcessDocuments.cut(message));
     }
   }
 

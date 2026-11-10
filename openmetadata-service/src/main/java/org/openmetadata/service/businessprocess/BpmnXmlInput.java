@@ -15,8 +15,10 @@ import javax.xml.stream.XMLStreamReader;
  */
 final class BpmnXmlInput {
   // Woodstox reports a limit hit as a plain XMLStreamException, so the message is the only marker.
+  // The wording varies by limit: "Maximum element count limit (N) exceeded", "Text size limit (N)
+  // exceeded", "Attribute limit (N) exceeded".
   private static final Pattern LIMIT_MESSAGE =
-      Pattern.compile("^Maximum .* limit \\(\\d+\\) Exceeded");
+      Pattern.compile("limit \\(\\d+\\) exceeded", Pattern.CASE_INSENSITIVE);
   private static final XMLInputFactory FACTORY = newFactory();
 
   private BpmnXmlInput() {}

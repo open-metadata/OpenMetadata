@@ -1,7 +1,7 @@
 # The BPMN reader refuses DTDs and external entities and caps a document at 5 MiB
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (limit wording, name and id length)
 - **Deciders:** Harsha. The 5 MiB cap comes from the Business Process Designer spec v0.1 (NFR-4), which Harsha set as the target. The other caps are defaults chosen during design review and implementation. Harsha did not set them.
 - **Guard:** `BpmnDocumentReaderTest.hostileDocumentsAreRejectedWithoutAnyConnection`, `BpmnDocumentReaderTest.malformedXmlIsRejectedByName`, `BpmnDocumentReaderTest.largestReferenceModelParsesQuickly`, `BusinessProcessDraftIT.aDraftOfFiveMebibytes_isStoredAndOneByteMoreIsRefused`, `BusinessProcessDraftIT.aDocumentWithADoctype_400`
 - **Related:** `docs/plans/2026-11-09-bpmn-process-models-design.md` (Appendix A.3, A.5), ADR:2026-11-03-input-parsing-is-bounded, ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash
@@ -47,7 +47,7 @@ A rejection names its error with a code:
 | `duplicate-linkable-id` | Two linkable elements share an id. A duplicate on other elements is a warning |
 | `om-links-in-document` | The document holds an `om:dataAsset` (ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller) |
 
-The reader does not validate against the BPMN XSD. `BpmnDocumentReader.VERSION` is 2 and is stored
+The reader does not validate against the BPMN XSD. `BpmnDocumentReader.VERSION` is 3 and is stored
 in each published summary as `readerVersion`.
 
 ## Consequences
@@ -56,3 +56,20 @@ listener receives no connection. A stored document that a later reader rejects w
 and outline unreadable. A change that tightens a rule must bump `VERSION` and say what happens to
 stored documents. Raising `MAX_BYTES` also raises the size of each draft content row by four thirds
 of the new value.
+
+## Amendment (v2, 2026-11-10): every parser limit is a limit, and names and ids are bounded
+Woodstox words its limits differently ("Maximum element count limit (N) exceeded", "Text size limit
+(N) exceeded", "Attribute limit (N) exceeded"). `BpmnXmlInput` now matches `limit (N) exceeded`
+without regard to case, so each of them is `limit-exceeded`. Before, three of them came back as
+`malformed-xml`.
+
+Woodstox 5.4.0 accepts an attribute of more than 65,536 characters, so nothing else bounded one.
+`BpmnDocumentReader.MAX_LABEL_CHARS` is 256, the length the platform allows an entity name
+(`basic.json` `entityName`). A name is cut to it in the graph, so link rows, outlines and issues
+carry at most that. The document keeps the name whole. An id longer than it is `limit-exceeded`
+without repeating the id, because links are keyed by id and a cut id could match another one. A
+warning is cut to `BusinessProcessDocuments.MAX_TEXT_CHARS`.
+
+This tightens the reader, so `VERSION` is 3. A stored document with an id over 256 characters is
+rejected by the new reader and its draft and outline become unreadable. No such document exists
+outside development databases, because the feature is unreleased.

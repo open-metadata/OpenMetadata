@@ -172,6 +172,78 @@ class BpmnDocumentReaderTest {
   }
 
   @Test
+  void everyParserLimitIsReportedAsALimit() {
+    String manyAttributes =
+        IntStream.range(0, 200_000)
+            .mapToObj(i -> " a" + i + "=\"x\"")
+            .collect(Collectors.joining());
+    List<String> documents =
+        List.of(
+            "<process id=\"p\"><task id=\"t\" name=\"" + "n".repeat(200_000) + "\"/></process>",
+            "<process id=\"p\"><documentation>"
+                + "d".repeat(1_100_000)
+                + "</documentation></process>",
+            "<process id=\"p\"><task id=\"t\"" + manyAttributes + "/></process>");
+
+    documents.forEach(
+        document ->
+            assertFirstError(bytes(definitions(document)), BpmnDocumentReader.LIMIT_EXCEEDED));
+  }
+
+  @Test
+  void aNameLongerThanTheLabelLimitIsCutInTheGraphAndTheDocumentIsKept() {
+    String longName = "n".repeat(100_000);
+    byte[] xml =
+        bytes(
+            definitions("<process id=\"p\"><task id=\"t\" name=\"" + longName + "\"/></process>"));
+
+    Parsed parsed = assertInstanceOf(Parsed.class, BpmnDocumentReader.read(xml));
+
+    assertEquals(
+        "n".repeat(BpmnDocumentReader.MAX_LABEL_CHARS), parsed.graph().nodes().getFirst().name());
+    assertTrue(new String(xml, StandardCharsets.UTF_8).contains(longName));
+  }
+
+  @Test
+  void anIdLongerThanTheLabelLimitIsALimitAndNeverRepeatedInAnError() {
+    String longId = "i".repeat(100_000);
+
+    List<String> errors =
+        rejectedErrors(
+            bytes(
+                definitions(
+                    "<process id=\"p\"><task id=\""
+                        + longId
+                        + "\"/><task id=\""
+                        + longId
+                        + "\"/></process>")));
+
+    assertEquals(
+        List.of(
+            "limit-exceeded: an id is longer than "
+                + BpmnDocumentReader.MAX_LABEL_CHARS
+                + " characters"),
+        errors.stream().distinct().toList());
+  }
+
+  @Test
+  void aWarningThatNamesAnUnboundedReferenceIsCut() {
+    String longRef = "r".repeat(100_000);
+
+    Parsed parsed =
+        parse(
+            definitions(
+                "<process id=\"p\"><boundaryEvent id=\"b\" attachedToRef=\""
+                    + longRef
+                    + "\"/></process>"));
+
+    assertFalse(parsed.warnings().isEmpty());
+    parsed
+        .warnings()
+        .forEach(w -> assertTrue(w.length() <= BusinessProcessDocuments.MAX_TEXT_CHARS, w));
+  }
+
+  @Test
   void malformedXmlIsRejectedByName() {
     assertTrue(
         rejectedErrors(bytes("<definitions"))

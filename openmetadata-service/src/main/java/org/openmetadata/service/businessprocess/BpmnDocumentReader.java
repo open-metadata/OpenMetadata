@@ -22,9 +22,12 @@ import org.openmetadata.service.businessprocess.GraphAssembler.NodeBuilder;
  * resolves a DTD, entity or external reference, and each limit is enforced while streaming.
  */
 public final class BpmnDocumentReader {
-  public static final int VERSION = 2;
+  public static final int VERSION = 3;
   public static final int MAX_BYTES = 5 * 1024 * 1024;
   public static final int MAX_DOCUMENTATION_CHARS = 8_000;
+
+  /** The platform's entity names stop at 256 characters, so a step name or an id does too. */
+  public static final int MAX_LABEL_CHARS = 256;
 
   public static final String DOCUMENT_TOO_LARGE = "document-too-large";
   public static final String DTD_NOT_ALLOWED = "dtd-not-allowed";
@@ -267,6 +270,14 @@ public final class BpmnDocumentReader {
       return reader.getAttributeValue(null, name);
     }
 
+    /** A name the graph carries into link rows, outlines and issues; the document keeps it whole. */
+    String label(String name) {
+      String value = attribute(name);
+      return value == null || value.length() <= MAX_LABEL_CHARS
+          ? value
+          : value.substring(0, MAX_LABEL_CHARS);
+    }
+
     void registerId(String name) {
       ids.register(attribute(ID), name);
     }
@@ -416,7 +427,7 @@ public final class BpmnDocumentReader {
 
     Runnable enterProcess() {
       processId = attribute(ID);
-      assembly.processes.add(new Process(processId, attribute(NAME)));
+      assembly.processes.add(new Process(processId, label(NAME)));
       return () -> processId = null;
     }
 
@@ -424,7 +435,7 @@ public final class BpmnDocumentReader {
       NodeBuilder node = new NodeBuilder();
       node.kind = kind;
       node.id = attribute(ID);
-      node.name = attribute(NAME);
+      node.name = label(NAME);
       node.processId = processId;
       node.parentId = openNodes.isEmpty() ? null : openNodes.peek().id;
       node.attachedTo = localPart(attribute("attachedToRef"));
@@ -443,7 +454,7 @@ public final class BpmnDocumentReader {
       DataBuilder element = new DataBuilder();
       element.kind = kind;
       element.id = attribute(ID);
-      element.name = attribute(NAME);
+      element.name = label(NAME);
       element.isCollection = Boolean.parseBoolean(attribute("isCollection"));
       element.refId =
           localPart(
@@ -455,14 +466,14 @@ public final class BpmnDocumentReader {
 
     Runnable enterParticipant() {
       assembly.participants.add(
-          new Participant(attribute(ID), attribute(NAME), localPart(attribute("processRef"))));
+          new Participant(attribute(ID), label(NAME), localPart(attribute("processRef"))));
       return NO_CLOSE_ACTION;
     }
 
     Runnable enterLane() {
       LaneBuilder lane = new LaneBuilder();
       lane.id = attribute(ID);
-      lane.name = attribute(NAME);
+      lane.name = label(NAME);
       lane.processId = processId;
       lane.parentId = openLanes.isEmpty() ? null : openLanes.peek().id;
       lane.depth = openLanes.size();
@@ -475,7 +486,7 @@ public final class BpmnDocumentReader {
       FlowBuilder flow = new FlowBuilder();
       flow.message = MESSAGE_FLOW.equals(name);
       flow.id = attribute(ID);
-      flow.name = attribute(NAME);
+      flow.name = label(NAME);
       flow.source = localPart(attribute(SOURCE_REF));
       flow.target = localPart(attribute(TARGET_REF));
       assembly.flows.add(flow);

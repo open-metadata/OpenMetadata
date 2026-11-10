@@ -120,7 +120,7 @@ public final class BusinessProcessDocuments {
     }
   }
 
-  private static String cut(String text) {
+  static String cut(String text) {
     return text == null || text.length() <= MAX_TEXT_CHARS
         ? text
         : text.substring(0, MAX_TEXT_CHARS);
