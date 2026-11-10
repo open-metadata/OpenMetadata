@@ -13,9 +13,9 @@
 
 import { Tab, TabList, TabPanel, Tabs } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
-import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
+import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { BpmnModel, EdgeInfo, ShapeInfo } from '../ProcessCanvas/bpmn.types';
 import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';

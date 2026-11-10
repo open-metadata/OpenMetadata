@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { ShapeInfo } from './bpmn.types';
 import {
   AddKind,
   CATCH_EVENT_DEFINITIONS,
@@ -35,7 +36,6 @@ import {
   modelChildren,
   MODEL_NS,
 } from './bpmnParse.utils';
-import { ShapeInfo } from './bpmn.types';
 
 const XML_NAME = /^[A-Za-z_][\w.-]*$/;
 const GATEWAYS_WITH_DEFAULT = new Set(['exclusiveGateway', 'inclusiveGateway']);

@@ -73,14 +73,14 @@ import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
 import { defaultElementName } from '../ProcessCanvas/ProcessCanvas.utils';
 import ProcessPropertiesPanel from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
+import FileDropTarget from './FileDropTarget';
 import {
   countFlows,
-  findElement,
   countLinksByElement,
+  findElement,
   metaMirror,
   processCounts,
 } from './ProcessDesigner.utils';
-import FileDropTarget from './FileDropTarget';
 import ProcessDesignerHeader from './ProcessDesignerHeader';
 import { countIssues } from './ProcessIssues.utils';
 import ProcessStatusBar from './ProcessStatusBar';

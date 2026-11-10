@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { AddKind } from './bpmnEdit.constants';
 import { editXml } from './bpmnEdit.utils';
+import { parseBpmnXml } from './bpmnParse.utils';
 import {
   addKindOf,
   familyOf,
@@ -27,7 +27,6 @@ import {
   setTimerDuration,
   switchKind,
 } from './bpmnProperties.utils';
-import { parseBpmnXml } from './bpmnParse.utils';
 import { readDetails } from './bpmnRead.utils';
 
 const OPEN =
