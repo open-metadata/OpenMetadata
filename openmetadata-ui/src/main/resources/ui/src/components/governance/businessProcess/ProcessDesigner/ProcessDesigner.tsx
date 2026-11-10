@@ -18,9 +18,12 @@ import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
 import { Severity } from '../../../../generated/api/data/businessProcessDraft';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
-import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import {
+  BusinessProcessLinks,
+  ElementLink,
+} from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
-import { useXmlHistory } from '../../../../hooks/useXmlHistory';
+import { HistoryEntry, useXmlHistory } from '../../../../hooks/useXmlHistory';
 import {
   getBusinessProcessDraft,
   publishBusinessProcess,
@@ -75,6 +78,7 @@ import {
   countFlows,
   countLinksByElement,
   findElement,
+  linkChangeTo,
   metaMirror,
   processCounts,
 } from './ProcessDesigner.utils';
@@ -83,6 +87,7 @@ import ProcessDesignerHeader from './ProcessDesignerHeader';
 import { countIssues } from './ProcessIssues.utils';
 import ProcessStatusBar from './ProcessStatusBar';
 import { DraftState, useDraftAutosave } from './useDraftAutosave';
+import { useDraftLinks } from './useDraftLinks';
 
 const ProcessCanvas = withSuspenseFallback(
   lazy(() => import('../ProcessCanvas/ProcessCanvas')),
@@ -90,6 +95,16 @@ const ProcessCanvas = withSuspenseFallback(
 );
 
 const NUDGE_KEY = 'nudge';
+
+/** a step of the undo history: the document and the draft's links the caller may view, undefined when not loaded */
+type DesignerStep = HistoryEntry<ElementLink[] | undefined>;
+
+export interface ReplaceOutcome {
+  /** the draft holds the new document */
+  isSaved: boolean;
+  /** links of the new document the server refused */
+  refused: ElementLink[];
+}
 
 interface ProcessDesignerProps {
   businessProcess: BusinessProcess;
@@ -107,17 +122,18 @@ interface ProcessDesignerProps {
   links?: BusinessProcessLinks;
   /**
    * the buttons after Publish in the header: whether there are unsaved edits, the diagram as it stands,
-   * and a way to swap it for another document as one undoable step that resolves once the draft holds it
-   * (false when that save failed)
+   * and a way to swap the diagram and its links for another document and its links as one undoable step
    */
   renderActions?: (state: {
     isDirty: boolean;
     xml: string;
-    replaceXml: (next: string) => Promise<boolean>;
+    replaceXml: (next: string, links: ElementLink[]) => Promise<ReplaceOutcome>;
   }) => ReactNode;
   /** a file dropped on the canvas; without it the canvas takes no drops */
   onDropFile?: (file: File) => void;
-  onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
+  /** takes the draft's links each link change returned, which the designer then shows */
+  onLinksStored: (links: BusinessProcessLinks) => void;
+  onReloadLinks: () => Promise<BusinessProcessLinks | undefined>;
   onUpdateMeta: (update: MetaUpdate) => Promise<void>;
   /** called once a publish went through, so the owner can reload the business process */
   onPublished: (published: BusinessProcess) => void;
@@ -155,7 +171,8 @@ const ProcessDesigner = ({
   links,
   renderActions,
   onDropFile,
-  onChangeLinks,
+  onLinksStored,
+  onReloadLinks,
   onUpdateMeta,
   onPublished,
   onReload,
@@ -163,16 +180,27 @@ const ProcessDesigner = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id, name, fullyQualifiedName = name } = businessProcess;
-  const { xml, canUndo, canRedo, push, undo, redo } = useXmlHistory(
-    initialXml ?? blankDiagramXml()
-  );
+  const {
+    entry,
+    previous,
+    next,
+    xml,
+    canUndo,
+    canRedo,
+    push,
+    pushLinks,
+    replaceLinks,
+    moveTo,
+    undo,
+    redo,
+  } = useXmlHistory(initialXml ?? blankDiagramXml(), links?.links);
   const [opened] = useState(xml);
   const [selectedId, setSelectedId] = useState<string>();
   const [routing, setRouting] = useState<Routing>('orthogonal');
   const [conflict, setConflict] = useState<Conflict>();
   const [isIssueListOpen, setIsIssueListOpen] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const { adopt, draft, draftRef, isDirty, isSaving, saveNow } =
+  const { adopt, draft, draftRef, isDirty, isSaving, saveNow, saveThen } =
     useDraftAutosave({
       id,
       xml,
@@ -188,9 +216,13 @@ const ProcessDesigner = ({
   const activeId = element ? selectedId : undefined;
   const flowCount = countFlows(model);
   const linkCounts = useMemo(() => countLinksByElement(links), [links]);
-  // a publish names the links revision of the links on screen, which a link change may have just replaced
-  const linksRef = useRef(links);
-  linksRef.current = links;
+  const { shown: linksRef, sendLinks } = useDraftLinks({
+    id,
+    links,
+    onLinksStored,
+    onReloadLinks,
+  });
+  const isTravelling = useRef(false);
   const counts = useMemo(() => processCounts(model, links), [model, links]);
 
   const apply = useCallback(
@@ -209,6 +241,41 @@ const ProcessDesigner = ({
     (change: PropertyChange) =>
       apply((doc) => applyChange(doc, change), coalesceKeyOf(change)),
     [apply]
+  );
+
+  /**
+   * Moves to a step of the history. A step whose links differ from the ones on screen first saves its
+   * document, so the elements its links name exist, then sends the difference, and moves only once the
+   * server holds it; a failed change leaves the history where it was.
+   */
+  const travel = useCallback(
+    (to: DesignerStep | undefined, step: () => void) => {
+      if (!to || isTravelling.current) {
+        return;
+      }
+      const change = linkChangeTo(linksRef.current?.links, to);
+      if (!change) {
+        step();
+
+        return;
+      }
+      isTravelling.current = true;
+      const from = entry;
+      void saveThen(to.xml, () => sendLinks(change))
+        .then((sync) => sync?.isComplete && moveTo(from, to))
+        .finally(() => {
+          isTravelling.current = false;
+        });
+    },
+    [entry, linksRef, moveTo, saveThen, sendLinks]
+  );
+  const handleUndo = useCallback(
+    () => travel(previous, undo),
+    [previous, travel, undo]
+  );
+  const handleRedo = useCallback(
+    () => travel(next, redo),
+    [next, redo, travel]
   );
 
   const selectOrWarn = useCallback(
@@ -270,14 +337,14 @@ const ProcessDesigner = ({
                 (doc) => nudgeShape(doc, { id: elementId, dx, dy }, routing),
                 `${NUDGE_KEY}:${elementId}`
               ),
-            onRedo: redo,
+            onRedo: handleRedo,
             onRename: (elementId, newName) =>
               apply((doc) => rename(doc, { id: elementId, name: newName })),
             onRoutingChange: (next) => {
               setRouting(next);
               apply((doc) => rerouteAll(doc, next));
             },
-            onUndo: undo,
+            onUndo: handleUndo,
           }
         : undefined,
     [
@@ -285,11 +352,11 @@ const ProcessDesigner = ({
       canEdit,
       canRedo,
       canUndo,
-      redo,
+      handleRedo,
+      handleUndo,
       routing,
       selectOrWarn,
       t,
-      undo,
       xml,
     ]
   );
@@ -331,22 +398,44 @@ const ProcessDesigner = ({
     [canEdit, onUpdateMeta, parsed, push, saveNow, t, xml]
   );
 
+  /**
+   * One step that swaps the diagram and its links: the old diagram's links the caller may view go and
+   * `imported` come, once the draft holds the new document. The step then records the links the server
+   * holds, so an undo restores what was there and a refused link is not counted as added.
+   */
   const replaceXml = useCallback(
-    async (next: string) => {
-      const held = declareUtf8(next);
-      push(held);
+    async (
+      nextXml: string,
+      imported: ElementLink[]
+    ): Promise<ReplaceOutcome> => {
+      const held = declareUtf8(nextXml);
+      const refused: ElementLink[] = [];
+      pushLinks(imported, held);
+      let stored = linksRef.current?.links;
+      const isSaved = await saveNow(held);
+      const change =
+        isSaved && linkChangeTo(stored, { xml: held, links: imported });
+      if (change) {
+        stored = (
+          await sendLinks(change, ({ add = [] }) => refused.push(...add))
+        ).links;
+      }
+      replaceLinks(imported, stored);
 
-      return saveNow(held);
+      return { isSaved, refused };
     },
-    [push, saveNow]
+    [linksRef, pushLinks, replaceLinks, saveNow, sendLinks]
   );
 
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
       await saveNow();
-      await onChangeLinks(change);
+      const { links: stored, isComplete } = await sendLinks(change);
+      if (isComplete) {
+        pushLinks(stored);
+      }
     },
-    [onChangeLinks, saveNow]
+    [pushLinks, saveNow, sendLinks]
   );
 
   const handleSelectIssue = (elementId?: string) => {

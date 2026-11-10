@@ -13,7 +13,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import {
   getBusinessProcessDocument,
@@ -27,7 +27,8 @@ const isNotFound = (error: unknown) =>
 
 /**
  * What the designer opens on: the draft for people who can edit, the published document for
- * everyone else, with the links of that same version.
+ * everyone else, with the links of that same version. An editor waits for the draft's links too,
+ * because the designer's undo history starts from them.
  */
 export const useBusinessProcessSource = (
   { id, document }: Pick<BusinessProcess, 'id' | 'document'>,
@@ -52,7 +53,7 @@ export const useBusinessProcessSource = (
     queryFn: () => getBusinessProcessDocument(id),
     enabled: !canEdit && Boolean(publishedSha),
   });
-  const { data: links } = useQuery({
+  const linksQuery = useQuery({
     queryKey: linksKey,
     queryFn: () => getBusinessProcessLinks(id, canEdit ? 'draft' : 'published'),
   });
@@ -67,15 +68,21 @@ export const useBusinessProcessSource = (
     ? draftQuery.data !== undefined
     : Boolean(publishedSha);
   const isLoading = canEdit
-    ? draftQuery.isLoading
+    ? draftQuery.isLoading || linksQuery.isLoading
     : Boolean(publishedSha) && documentQuery.isLoading;
+  const { refetch: refetchLinks } = linksQuery;
+  const reloadLinks = useCallback(
+    async () => (await refetchLinks()).data,
+    [refetchLinks]
+  );
 
   return {
     draft: canEdit ? draftQuery.data : undefined,
     hasContent,
     isLoading,
-    links,
+    links: linksQuery.data,
     linksKey,
+    reloadLinks,
     xml: canEdit ? draftQuery.data?.xml : documentQuery.data,
   };
 };

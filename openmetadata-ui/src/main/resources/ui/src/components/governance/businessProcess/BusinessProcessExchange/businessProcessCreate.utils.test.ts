@@ -23,6 +23,7 @@ import {
 import { TeamType } from '../../../../generated/entity/teams/team';
 import { getTeamByName } from '../../../../rest/teamsAPI';
 import { getUserByName } from '../../../../rest/userAPI';
+import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import {
   copyDisplayName,
@@ -39,6 +40,9 @@ jest.mock('../../../../rest/businessProcessAPI');
 jest.mock('../../../../rest/domainAPI');
 jest.mock('../../../../rest/teamsAPI');
 jest.mock('../../../../rest/userAPI');
+jest.mock('../../../../utils/EntityByFqnUtils', () => ({
+  getEntityByFqnUtil: jest.fn(),
+}));
 
 const OWNER = { id: 'u1', type: 'user' };
 const SOURCE_XML = newBusinessProcessXml('Start');
@@ -234,16 +238,18 @@ describe('duplicateBusinessProcess', () => {
     expect(getBusinessProcessLinks).toHaveBeenCalledWith('src', 'published');
   });
 
-  it('reports the links the server refuses one by one', async () => {
+  it('copies more than 1000 links in requests of at most 1000 and reports a refused request whole, never retrying link by link', async () => {
     (getBusinessProcessLinks as jest.Mock).mockResolvedValue({
-      links: [link('StartEvent_1', 'ok'), link('StartEvent_1', 'bad')],
+      links: Array.from({ length: 2500 }, (_, i) => link(`Task_${i}`, `t${i}`)),
       hiddenLinks: 0,
     });
     (patchBusinessProcessLinks as jest.Mock).mockImplementation(
       async (_id, { add }) => {
-        if (add.length > 1 || add[0].entity.id === 'bad') {
+        if (add[0].entity.id === 't1000') {
           throw new Error('refused');
         }
+
+        return { links: [] };
       }
     );
 
@@ -252,7 +258,51 @@ describe('duplicateBusinessProcess', () => {
       startEventName: 'Start',
     });
 
-    expect(failed.map((f) => f.entity.id)).toEqual(['bad']);
+    expect(
+      (patchBusinessProcessLinks as jest.Mock).mock.calls.map(
+        ([, { add }]) => add.length
+      )
+    ).toEqual([1000, 1000, 500]);
+    expect(failed).toHaveLength(1000);
+    expect(failed[0]).toEqual(link('Task_1000', 't1000'));
+    expect(failed.at(-1)).toEqual(link('Task_1999', 't1999'));
+  });
+});
+
+describe('importAsNewDraft links', () => {
+  it('links more than 1000 imported assets in requests of at most 1000', async () => {
+    (getEntityByFqnUtil as jest.Mock).mockImplementation(
+      async (_type, fqn: string) => ({ id: `id-${fqn}` })
+    );
+    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({ links: [] });
+    const assets = Array.from({ length: 1001 }, (_, i) => ({
+      elementId: `Task_${i}`,
+      type: 'table',
+      fullyQualifiedName: `db.t${i}`,
+    }));
+
+    const outcome = await importAsNewDraft(
+      {
+        processId: 'Process_import',
+        xml: SOURCE_XML,
+        assets,
+        summary: { elements: 1, flows: 0, links: 1001 },
+      } as never,
+      { id: 'me', type: 'user' },
+      'Imported'
+    );
+
+    const calls = (patchBusinessProcessLinks as jest.Mock).mock.calls;
+
+    expect(calls.map(([id, { add }]) => [id, add.length])).toEqual([
+      ['id-Process_import', 1000],
+      ['id-Process_import', 1],
+    ]);
+    expect(calls[1][1].add[0]).toEqual({
+      elementId: 'Task_1000',
+      entity: { id: 'id-db.t1000', type: 'table' },
+    });
+    expect(outcome).toMatchObject({ unresolved: [], refused: [] });
   });
 });
 

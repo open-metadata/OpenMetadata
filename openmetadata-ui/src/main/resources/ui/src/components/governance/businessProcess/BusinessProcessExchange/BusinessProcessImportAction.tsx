@@ -13,10 +13,12 @@
 import { Button } from '@openmetadata/ui-core-components';
 import { Upload01 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
-import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import { ElementLink } from '../../../../generated/api/data/businessProcessLinks';
+import type { ReplaceOutcome } from '../ProcessDesigner/ProcessDesigner';
 import { ImportedProcess } from './bpmnImport.utils';
 import {
-  linkImportedAssets,
+  refusedAssets,
+  resolveImportedAssets,
   withProcessIdentity,
 } from './businessProcessCreate.utils';
 import BusinessProcessImportDialog from './BusinessProcessImportDialog';
@@ -25,44 +27,34 @@ interface BusinessProcessImportActionProps {
   isOpen: boolean;
   /** a file dropped on the canvas or picked on the empty state, read when the dialog opens */
   droppedFile?: File;
-  businessProcessId: string;
   /** the entity name, which stays the process id so the imported diagram keeps this identity */
   processId: string;
   displayName: string;
-  /** puts the imported document on the canvas as one undoable step; resolves true once the draft holds it */
-  replaceXml: (xml: string) => Promise<boolean>;
-  /** called with the draft's links after each request that added imported links */
-  onLinked: (links: BusinessProcessLinks) => void;
+  /** puts the imported document and its links in place of the diagram's as one undoable step */
+  replaceXml: (xml: string, links: ElementLink[]) => Promise<ReplaceOutcome>;
   onOpenChange: (isOpen: boolean) => void;
 }
 
 const BusinessProcessImportAction = ({
   isOpen,
   droppedFile,
-  businessProcessId,
   processId,
   displayName,
   replaceXml,
-  onLinked,
   onOpenChange,
 }: BusinessProcessImportActionProps) => {
   const { t } = useTranslation();
 
   const handleImport = async (imported: ImportedProcess) => {
-    const isSaved = await replaceXml(
-      withProcessIdentity(imported.xml, { id: processId, name: displayName })
+    const { found, unresolved } = await resolveImportedAssets(imported.assets);
+    const { isSaved, refused } = await replaceXml(
+      withProcessIdentity(imported.xml, { id: processId, name: displayName }),
+      found.map(({ link }) => link)
     );
-    if (!isSaved || imported.assets.length === 0) {
-      return undefined;
-    }
-    const outcome = await linkImportedAssets(
-      businessProcessId,
-      imported.assets,
-      onLinked
-    );
+    const report = { unresolved, refused: refusedAssets(found, refused) };
 
-    return outcome.unresolved.length + outcome.refused.length > 0
-      ? outcome
+    return isSaved && report.unresolved.length + report.refused.length > 0
+      ? report
       : undefined;
   };
 

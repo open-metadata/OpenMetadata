@@ -11,7 +11,11 @@
  *  limitations under the License.
  */
 
-import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
+import {
+  BusinessProcessLinks,
+  ElementLink,
+} from '../../../../generated/api/data/businessProcessLinks';
 import { BpmnModel } from '../ProcessCanvas/bpmn.types';
 import { FLOW_NODE_KINDS } from '../ProcessCanvas/bpmnEdit.constants';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
@@ -56,3 +60,45 @@ export const metaMirror = (update: MetaUpdate) => ({
   ...('description' in update && { documentation: update.description ?? '' }),
   ...(update.name && { id: update.name }),
 });
+
+export const linkKey = ({ elementId, entity }: ElementLink) =>
+  `${elementId}|${entity.type}|${entity.id}`;
+
+/** A link as a change names it: the element, and the id and type of the entity. */
+const asChange = ({ elementId, entity }: ElementLink): ElementLink => ({
+  elementId,
+  entity: { id: entity.id, type: entity.type },
+});
+
+/**
+ * The change that turns the links on screen into the links of `target`, or undefined when there is
+ * none or either side is unknown. A link to a deleted entity, or one whose element `target.xml` lacks,
+ * cannot be added, so it is left out.
+ */
+export const linkChangeTo = (
+  shown: ElementLink[] | undefined,
+  target: { xml: string; links?: ElementLink[] }
+): BusinessProcessLinkChange | undefined => {
+  if (!shown || !target.links) {
+    return undefined;
+  }
+  const shownKeys = new Set(shown.map(linkKey));
+  const targetKeys = new Set(target.links.map(linkKey));
+  const missing = target.links.filter(
+    (link) => !link.deleted && !shownKeys.has(linkKey(link))
+  );
+  const doc =
+    missing.length > 0
+      ? new DOMParser().parseFromString(target.xml, 'application/xml')
+      : undefined;
+  const add = missing
+    .filter(({ elementId }) => doc?.querySelector(`[id="${elementId}"]`))
+    .map(asChange);
+  const remove = shown
+    .filter((link) => !targetKeys.has(linkKey(link)))
+    .map(asChange);
+
+  return add.length + remove.length > 0
+    ? { ...(add.length > 0 && { add }), ...(remove.length > 0 && { remove }) }
+    : undefined;
+};

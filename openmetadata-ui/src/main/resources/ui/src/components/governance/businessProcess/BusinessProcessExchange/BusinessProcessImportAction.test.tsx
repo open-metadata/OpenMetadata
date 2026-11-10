@@ -11,33 +11,32 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
-import { patchBusinessProcessLinks } from '../../../../rest/businessProcessAPI';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
 import { ImportedProcess } from './bpmnImport.utils';
 import BusinessProcessImportAction from './BusinessProcessImportAction';
 
+const ORDERS = {
+  elementId: 'Task_1',
+  type: 'table',
+  fullyQualifiedName: 'svc.db.schema.orders',
+};
+const GONE = {
+  elementId: 'Task_2',
+  type: 'table',
+  fullyQualifiedName: 'svc.db.schema.gone',
+};
+const ORDERS_LINK = {
+  elementId: 'Task_1',
+  entity: { id: 'table-1', type: 'table' },
+};
 const mockImported = {
   xml: '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"><process id="Process_x" name="x"/></definitions>',
-  assets: [
-    {
-      elementId: 'Task_1',
-      type: 'table',
-      fullyQualifiedName: 'svc.db.schema.orders',
-    },
-  ],
+  assets: [ORDERS, GONE],
   summary: {},
 } as unknown as ImportedProcess;
+const mockReports: unknown[] = [];
 
-jest.mock('../../../../rest/businessProcessAPI', () => ({
-  patchBusinessProcessLinks: jest.fn(),
-}));
 jest.mock('../../../../utils/EntityByFqnUtils', () => ({
   getEntityByFqnUtil: jest.fn(),
 }));
@@ -50,82 +49,69 @@ jest.mock('./BusinessProcessImportDialog', () => ({
   }) => (
     <button
       data-testid="confirm-import"
-      onClick={() => void onImport(mockImported)}>
+      onClick={() =>
+        void onImport(mockImported).then((report) => mockReports.push(report))
+      }>
       import
     </button>
   ),
 }));
 
+const importWith = async (replaceXml: jest.Mock): Promise<unknown> => {
+  render(
+    <BusinessProcessImportAction
+      isOpen
+      displayName="Orders"
+      processId="Process_orders"
+      replaceXml={replaceXml}
+      onOpenChange={jest.fn()}
+    />
+  );
+  fireEvent.click(screen.getByTestId('confirm-import'));
+  await waitFor(() => expect(mockReports).toHaveLength(1));
+
+  return mockReports[0];
+};
+
 describe('BusinessProcessImportAction', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (getEntityByFqnUtil as jest.Mock).mockResolvedValue({ id: 'table-1' });
-    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({
-      links: [],
-      linksRevision: 3,
+    mockReports.length = 0;
+    (getEntityByFqnUtil as jest.Mock).mockImplementation(
+      async (_type, fqn: string) =>
+        fqn === ORDERS.fullyQualifiedName ? { id: 'table-1' } : undefined
+    );
+  });
+
+  it('hands the designer the diagram under this process and the links of the assets it found', async () => {
+    const replaceXml = jest
+      .fn()
+      .mockResolvedValue({ isSaved: true, refused: [] });
+
+    const report = await importWith(replaceXml);
+
+    expect(replaceXml).toHaveBeenCalledTimes(1);
+    expect(replaceXml.mock.calls[0][0]).toContain('id="Process_orders"');
+    expect(replaceXml.mock.calls[0][1]).toEqual([ORDERS_LINK]);
+    expect(report).toEqual({ unresolved: [GONE], refused: [] });
+  });
+
+  it('reports the assets whose links the server refused', async () => {
+    const replaceXml = jest
+      .fn()
+      .mockResolvedValue({ isSaved: true, refused: [ORDERS_LINK] });
+
+    expect(await importWith(replaceXml)).toEqual({
+      unresolved: [GONE],
+      refused: [ORDERS],
     });
   });
 
-  it('sends the link PATCH only after the draft holds the imported diagram', async () => {
-    let finishSave: (saved: boolean) => void = jest.fn();
-    const replaceXml = jest.fn<Promise<boolean>, [string]>(
-      () => new Promise<boolean>((resolve) => (finishSave = resolve))
-    );
-    const onLinked = jest.fn();
-    render(
-      <BusinessProcessImportAction
-        isOpen
-        businessProcessId="bp-1"
-        displayName="Orders"
-        processId="Process_orders"
-        replaceXml={replaceXml}
-        onLinked={onLinked}
-        onOpenChange={jest.fn()}
-      />
-    );
+  it('reports nothing when the draft did not take the imported diagram', async () => {
+    const replaceXml = jest
+      .fn()
+      .mockResolvedValue({ isSaved: false, refused: [] });
 
-    fireEvent.click(screen.getByTestId('confirm-import'));
-
-    await waitFor(() => expect(replaceXml).toHaveBeenCalledTimes(1));
-
-    expect(replaceXml.mock.calls[0][0]).toContain('id="Process_orders"');
-    expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
-
-    await act(async () => finishSave(true));
-
-    await waitFor(() =>
-      expect(patchBusinessProcessLinks).toHaveBeenCalledWith('bp-1', {
-        add: [
-          {
-            elementId: 'Task_1',
-            entity: { id: 'table-1', type: 'table' },
-          },
-        ],
-      })
-    );
-    await waitFor(() =>
-      expect(onLinked).toHaveBeenCalledWith({ links: [], linksRevision: 3 })
-    );
-  });
-
-  it('adds no links when the save of the imported diagram failed', async () => {
-    const replaceXml = jest.fn().mockResolvedValue(false);
-    render(
-      <BusinessProcessImportAction
-        isOpen
-        businessProcessId="bp-1"
-        displayName="Orders"
-        processId="Process_orders"
-        replaceXml={replaceXml}
-        onLinked={jest.fn()}
-        onOpenChange={jest.fn()}
-      />
-    );
-
-    fireEvent.click(screen.getByTestId('confirm-import'));
-
-    await waitFor(() => expect(replaceXml).toHaveBeenCalled());
-
-    expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+    expect(await importWith(replaceXml)).toBeUndefined();
   });
 });

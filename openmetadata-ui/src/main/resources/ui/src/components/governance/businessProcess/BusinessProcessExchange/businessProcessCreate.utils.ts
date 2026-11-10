@@ -12,10 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
-import {
-  BusinessProcessLinks,
-  ElementLink,
-} from '../../../../generated/api/data/businessProcessLinks';
+import { ElementLink } from '../../../../generated/api/data/businessProcessLinks';
 import {
   CreateBusinessProcess,
   EntityReference,
@@ -29,7 +26,6 @@ import {
   getBusinessProcessDocument,
   getBusinessProcessDraft,
   getBusinessProcessLinks,
-  patchBusinessProcessLinks,
   putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
 import { getDomainByName } from '../../../../rest/domainAPI';
@@ -42,6 +38,8 @@ import {
   editXml,
 } from '../ProcessCanvas/bpmnEdit.utils';
 import { modelChildren } from '../ProcessCanvas/bpmnParse.utils';
+import { patchBusinessProcessLinksInParts } from '../ProcessDesigner/draftLinks.utils';
+import { linkKey } from '../ProcessDesigner/ProcessDesigner.utils';
 import { ImportedAsset, ImportedProcess } from './bpmnImport.utils';
 
 const NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,255}$/;
@@ -179,37 +177,66 @@ const resolveAsset = async (asset: ImportedAsset) => {
   }
 };
 
+export interface ResolvedAssets {
+  /** each asset whose entity was found, with the link that names it */
+  found: { asset: ImportedAsset; link: ElementLink }[];
+  unresolved: ImportedAsset[];
+}
+
+/** Finds the entity each imported asset names. */
+export const resolveImportedAssets = async (
+  assets: ImportedAsset[]
+): Promise<ResolvedAssets> => {
+  const resolved = await Promise.all(assets.map(resolveAsset));
+
+  return {
+    found: resolved.flatMap((item) =>
+      item
+        ? [
+            {
+              asset: item.asset,
+              link: {
+                elementId: item.asset.elementId,
+                entity: { id: item.id, type: item.asset.type },
+              },
+            },
+          ]
+        : []
+    ),
+    unresolved: assets.filter((_, i) => !resolved[i]),
+  };
+};
+
+/** The assets whose links are among `refused`. */
+export const refusedAssets = (
+  found: ResolvedAssets['found'],
+  refused: ElementLink[]
+) => {
+  const keys = new Set(refused.map(linkKey));
+
+  return found
+    .filter(({ link }) => keys.has(linkKey(link)))
+    .map(({ asset }) => asset);
+};
+
 /**
- * Links imported assets to a draft that already holds the document, handing each response to `onStored`.
- * A change that fails as a whole is retried one link at a time to learn which ones the server refuses.
+ * Links imported assets to a draft that already holds the document, as many per
+ * request as the server takes. The server takes or refuses a request whole, so every
+ * asset of a refused request is reported as refused.
  */
 export const linkImportedAssets = async (
   id: string,
-  assets: ImportedAsset[],
-  onStored?: (links: BusinessProcessLinks) => void
+  assets: ImportedAsset[]
 ): Promise<LinkOutcome> => {
-  const resolved = await Promise.all(assets.map(resolveAsset));
-  const unresolved = assets.filter((_, i) => !resolved[i]);
-  const found = resolved.flatMap((r) => r ?? []);
-  const patch = async (items: typeof found) => {
-    const stored = await patchBusinessProcessLinks(id, {
-      add: items.map(({ asset, id: entityId }) => ({
-        elementId: asset.elementId,
-        entity: { id: entityId, type: asset.type },
-      })),
-    });
-    onStored?.(stored);
-  };
-  const refused: ImportedAsset[] = [];
-  if (found.length > 0) {
-    await patch(found).catch(async () => {
-      for (const item of found) {
-        await patch([item]).catch(() => refused.push(item.asset));
-      }
-    });
-  }
+  const { found, unresolved } = await resolveImportedAssets(assets);
+  const refused: ElementLink[] = [];
+  await patchBusinessProcessLinksInParts(
+    id,
+    { add: found.map(({ link }) => link) },
+    { onRefused: ({ add = [] }) => refused.push(...add) }
+  );
 
-  return { unresolved, refused };
+  return { unresolved, refused: refusedAssets(found, refused) };
 };
 
 const resolveDomain = async (name?: string) => {
@@ -338,20 +365,20 @@ export const duplicateBusinessProcess = async (
     ({ dangling, deleted }) => !dangling && !deleted
   );
   const failed: ElementLink[] = [];
-  const patch = (items: ElementLink[]) =>
-    patchBusinessProcessLinks(businessProcess.id, {
-      add: items.map(({ elementId, entity }) => ({
+  const byKey = new Map(copyable.map((link) => [linkKey(link), link]));
+  await patchBusinessProcessLinksInParts(
+    businessProcess.id,
+    {
+      add: copyable.map(({ elementId, entity }) => ({
         elementId,
         entity: { id: entity.id, type: entity.type },
       })),
-    });
-  if (copyable.length > 0) {
-    await patch(copyable).catch(async () => {
-      for (const link of copyable) {
-        await patch([link]).catch(() => failed.push(link));
-      }
-    });
-  }
+    },
+    {
+      onRefused: ({ add = [] }) =>
+        failed.push(...add.map((link) => byKey.get(linkKey(link)) ?? link)),
+    }
+  );
 
   return { businessProcess, failed, restricted: hiddenLinks };
 };

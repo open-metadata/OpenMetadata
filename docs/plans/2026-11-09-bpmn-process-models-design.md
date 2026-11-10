@@ -430,7 +430,13 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 
 - `ProcessCanvas` draws on reactflow 11 and loads lazily. Zoom runs from 20 % to 300 % with fit, the
   grid is 10 px, and undo keeps 100 steps and at most 20 MiB of XML, with edits to one field within
-  1,500 ms as one step.
+  1,500 ms as one step. Each step also holds the draft's links the caller may view. A link edit in
+  the asset panel and an import are steps. Undo and redo to a step whose links differ save its
+  document first, then send the difference as `PATCH .../links`, and move only once the server holds
+  it. A refused change keeps the step, shows the error and reloads the links.
+- Link changes go out in requests of at most 1,000 links, removals first, one after another. Each
+  response replaces the links on screen and with them the `linksRevision` a publish names. A change
+  that did not go through in full is followed by a read of the draft's links.
 - Every edit is a function in `bpmnEdit.utils.ts` that `editXml` runs on a parsed copy of the XML.
   The serialized XML is declared UTF-8, because it is sent as UTF-8. The XML tab refuses malformed
   XML before any edit runs.
@@ -448,9 +454,11 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 - **Import** reads `.bpmn`, `.xml` and the JSON export, and refuses a file over 5 MiB before reading
   it. A preview counts what the file holds, with elements the palette cannot create shown as kept but
   not editable. A file without BPMNDI gets a dagre layout, written into the document.
-- An import into a new process creates the entity, saves the file as its draft, and turns each
-  `om:dataAsset` into a `PATCH .../links`, retried one link at a time to report the ones the server
-  refuses. An import into an open process replaces its draft through the autosave.
+- An import into a new process creates the entity, saves the file as its draft, and turns the
+  `om:dataAsset` elements into link changes of at most 1,000 links. The server takes or refuses each
+  request whole, and every asset of a refused request is reported as not linked. An import into an
+  open process is one undo step: it saves the file as the draft, then replaces the old links with the
+  imported ones. **Duplicate** copies the links the same way.
 - **Duplicate** copies the draft when the caller may read it, else the published document, into a new
   process whose display name is "<name> (copy)".
 - **Export** writes `.bpmn`, the Business process JSON (fields, steps, flows, links and the whole

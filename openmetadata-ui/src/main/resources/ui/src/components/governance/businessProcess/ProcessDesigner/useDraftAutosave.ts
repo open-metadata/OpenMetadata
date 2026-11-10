@@ -105,6 +105,26 @@ export const useDraftAutosave = ({
     [id, refreshToken]
   );
 
+  /**
+   * Saves `body` after any save already running and, once it is stored, runs `next` before any later
+   * save starts, so nothing replaces `body` meanwhile. Resolves to what `next` returned, or undefined
+   * when the save failed.
+   */
+  const saveThen = useCallback(
+    <T>(body: string, next: () => Promise<T>): Promise<T | undefined> => {
+      const run = queue.current.then(async () =>
+        (await write(body)) ? next() : undefined
+      );
+      queue.current = run.then(
+        (result) => result !== undefined,
+        () => false
+      );
+
+      return run;
+    },
+    [write]
+  );
+
   /** Saves `body`, or the editor's current document, after any save already running. */
   const saveNow = useCallback(
     (body?: string) => {
@@ -173,5 +193,6 @@ export const useDraftAutosave = ({
     isDirty: xml !== saved.xml,
     isSaving,
     saveNow,
+    saveThen,
   };
 };

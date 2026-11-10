@@ -16,12 +16,9 @@ import { compare } from 'fast-json-patch';
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
-import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
+import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
-import {
-  patchBusinessProcess,
-  patchBusinessProcessLinks,
-} from '../../../../rest/businessProcessAPI';
+import { patchBusinessProcess } from '../../../../rest/businessProcessAPI';
 import {
   businessProcessQueryKey,
   BUSINESS_PROCESS_QUERY_ROOT,
@@ -60,7 +57,7 @@ const BusinessProcessDiagram = ({
   const [generation, setGeneration] = useState(0);
   const { id, name, fullyQualifiedName = name } = businessProcess;
   const { canEditAll: canEdit } = flags;
-  const { draft, hasContent, isLoading, links, linksKey, xml } =
+  const { draft, hasContent, isLoading, links, linksKey, reloadLinks, xml } =
     useBusinessProcessSource(businessProcess, canEdit, generation);
 
   const reload = useCallback(() => {
@@ -85,18 +82,10 @@ const BusinessProcessDiagram = ({
     [handleDropFile]
   );
 
-  const handleChangeLinks = useCallback(
-    async (change: BusinessProcessLinkChange) => {
-      try {
-        queryClient.setQueryData(
-          linksKey,
-          await patchBusinessProcessLinks(id, change)
-        );
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    },
-    [id, linksKey, queryClient]
+  const handleLinksStored = useCallback(
+    (stored: BusinessProcessLinks) =>
+      queryClient.setQueryData(linksKey, stored),
+    [linksKey, queryClient]
   );
 
   const handleUpdateMeta = useCallback(
@@ -159,13 +148,11 @@ const BusinessProcessDiagram = ({
         <>
           {canEdit && (
             <BusinessProcessImportAction
-              businessProcessId={id}
               displayName={getEntityName(businessProcess)}
               droppedFile={droppedFile}
               isOpen={isImportOpen}
               processId={name}
               replaceXml={replaceXml}
-              onLinked={(stored) => queryClient.setQueryData(linksKey, stored)}
               onOpenChange={(open) => {
                 setIsImportOpen(open);
                 if (!open) {
@@ -187,10 +174,11 @@ const BusinessProcessDiagram = ({
         </>
       )}
       xml={xml}
-      onChangeLinks={handleChangeLinks}
       onDropFile={canEdit ? handleDropFile : undefined}
+      onLinksStored={handleLinksStored}
       onPublished={handlePublished}
       onReload={reload}
+      onReloadLinks={reloadLinks}
       onUpdateMeta={handleUpdateMeta}
     />
   );

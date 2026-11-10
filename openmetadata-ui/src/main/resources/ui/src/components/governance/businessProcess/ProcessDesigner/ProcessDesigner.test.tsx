@@ -24,9 +24,15 @@ import {
   PublicationStatus,
   Severity,
 } from '../../../../generated/api/data/businessProcessDraft';
+import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
+import {
+  BusinessProcessLinks,
+  ElementLink,
+} from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import {
   getBusinessProcessDraft,
+  patchBusinessProcessLinks,
   publishBusinessProcess,
   putBusinessProcessDraft,
   putBusinessProcessDraftOnExit,
@@ -39,11 +45,12 @@ import {
 } from '../../../../utils/ToastUtils';
 import type { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
-import ProcessDesigner from './ProcessDesigner';
+import ProcessDesigner, { ReplaceOutcome } from './ProcessDesigner';
 import { DraftState } from './useDraftAutosave';
 
 jest.mock('../../../../rest/businessProcessAPI', () => ({
   getBusinessProcessDraft: jest.fn(),
+  patchBusinessProcessLinks: jest.fn(),
   publishBusinessProcess: jest.fn(),
   putBusinessProcessDraft: jest.fn(),
   putBusinessProcessDraftOnExit: jest.fn(),
@@ -60,7 +67,7 @@ jest.mock('../../../../utils/ToastUtils', () => ({
 interface PanelProps {
   selected?: { id: string };
   onApplyXml: (xml: string) => void;
-  onChangeLinks: (change: Record<string, never>) => Promise<void>;
+  onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
   onEdit: (change: PropertyChange) => void;
   onUpdateMeta: (update: Record<string, string>) => Promise<void>;
 }
@@ -101,9 +108,37 @@ const saved = (sha256: string, issues: DraftState['issues'] = []) => ({
   issues,
   publicationStatus: PublicationStatus.UnpublishedChanges,
 });
-const onChangeLinks = jest.fn().mockResolvedValue(undefined);
+const onLinksStored = jest.fn();
+const onReloadLinks = jest.fn();
 const onUpdateMeta = jest.fn().mockResolvedValue(undefined);
 const onPublished = jest.fn();
+const ORDERS = {
+  elementId: 'Task_1',
+  entity: { id: 't-orders', type: 'table', fullyQualifiedName: 'db.orders' },
+};
+const CUSTOMERS = {
+  elementId: 'Task_9',
+  entity: {
+    id: 't-customers',
+    type: 'table',
+    fullyQualifiedName: 'db.customers',
+  },
+};
+const IMPORTED_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D"><bpmn:process id="P"><bpmn:task id="Task_9" name="Imported"/></bpmn:process></bpmn:definitions>`;
+const sent = ({ elementId, entity }: ElementLink) => ({
+  elementId,
+  entity: { id: entity.id, type: entity.type },
+});
+const linksAt = (
+  linksRevision: number,
+  links: ElementLink[] = []
+): BusinessProcessLinks => ({
+  hiddenLinks: 0,
+  linkTargets: [],
+  links,
+  linksRevision,
+});
 const onReload = jest.fn();
 
 const renderDesigner = (
@@ -118,9 +153,10 @@ const renderDesigner = (
         flags={{ canEditAll: true, canEditDomains: true, canEditOwners: true }}
         initialDraft={saved('abc')}
         xml={XML}
-        onChangeLinks={onChangeLinks}
+        onLinksStored={onLinksStored}
         onPublished={onPublished}
         onReload={onReload}
+        onReloadLinks={onReloadLinks}
         onUpdateMeta={onUpdateMeta}
         {...props}
       />
@@ -132,6 +168,8 @@ const canvasXml = () => screen.getByTestId('canvas-xml').textContent ?? '';
 describe('ProcessDesigner', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (patchBusinessProcessLinks as jest.Mock).mockReset();
+    onReloadLinks.mockReset();
     (putBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('next'));
   });
 
@@ -404,7 +442,10 @@ describe('ProcessDesigner', () => {
     });
 
     it('holds and saves an imported document as UTF-8', async () => {
-      let replace: (next: string) => Promise<boolean> = jest.fn();
+      let replace: (
+        next: string,
+        links: ElementLink[]
+      ) => Promise<ReplaceOutcome> = jest.fn();
       renderDesigner({
         renderActions: ({ replaceXml }) => {
           replace = replaceXml;
@@ -415,7 +456,7 @@ describe('ProcessDesigner', () => {
       await screen.findByTestId('canvas-xml');
 
       await act(async () => {
-        await replace(declared('ISO-8859-1'));
+        await replace(declared('ISO-8859-1'), []);
       });
 
       expect(canvasXml()).toBe(asSent);
@@ -463,15 +504,163 @@ describe('ProcessDesigner', () => {
   });
 
   it('flushes the pending draft before a link change', async () => {
-    renderDesigner();
+    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue(
+      linksAt(2, [ORDERS])
+    );
+    renderDesigner({ links: linksAt(1) });
     await screen.findByTestId('canvas-xml');
     act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
 
-    await act(() => panel.onChangeLinks({}));
+    await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
 
     expect(
       (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
-    ).toBeLessThan(onChangeLinks.mock.invocationCallOrder[0]);
+    ).toBeLessThan(
+      (patchBusinessProcessLinks as jest.Mock).mock.invocationCallOrder[0]
+    );
+    expect(onLinksStored).toHaveBeenCalledWith(linksAt(2, [ORDERS]));
+  });
+
+  describe('links in the undo history', () => {
+    const patches = () =>
+      (patchBusinessProcessLinks as jest.Mock).mock.calls.map(
+        ([, change]) => change
+      );
+    const renderWithReplace = (links: BusinessProcessLinks) => {
+      const actions: {
+        replace?: (
+          next: string,
+          links: ElementLink[]
+        ) => Promise<ReplaceOutcome>;
+      } = {};
+      renderDesigner({
+        links,
+        renderActions: ({ replaceXml }) => {
+          actions.replace = replaceXml;
+
+          return null;
+        },
+      });
+
+      return actions;
+    };
+
+    it('undoes a link added in the panel by removing it on the server, and redoes it', async () => {
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockResolvedValueOnce(linksAt(2, [ORDERS]))
+        .mockResolvedValueOnce(linksAt(3))
+        .mockResolvedValueOnce(linksAt(4, [ORDERS]));
+      renderDesigner({ links: linksAt(1) });
+      await screen.findByTestId('canvas-xml');
+
+      await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+
+      expect(canvasEdit?.canUndo).toBe(true);
+
+      act(() => canvasEdit?.onUndo());
+      await waitFor(() => expect(canvasEdit?.canRedo).toBe(true));
+
+      expect(patches()[1]).toEqual({ remove: [sent(ORDERS)] });
+
+      act(() => canvasEdit?.onRedo());
+      await waitFor(() => expect(canvasEdit?.canRedo).toBe(false));
+
+      expect(patches()).toHaveLength(3);
+      expect(patches()[2]).toEqual({ add: [sent(ORDERS)] });
+      expect(onLinksStored).toHaveBeenLastCalledWith(linksAt(4, [ORDERS]));
+    });
+
+    it('swaps the old links for the imported ones and puts them back on undo', async () => {
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockResolvedValueOnce(linksAt(2, [CUSTOMERS]))
+        .mockResolvedValueOnce(linksAt(3, [ORDERS]));
+      const actions = renderWithReplace(linksAt(1, [ORDERS]));
+      await screen.findByTestId('canvas-xml');
+      let outcome: ReplaceOutcome | undefined;
+
+      await act(async () => {
+        outcome = await actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]);
+      });
+
+      expect(outcome).toEqual({ isSaved: true, refused: [] });
+      expect(
+        (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        (patchBusinessProcessLinks as jest.Mock).mock.invocationCallOrder[0]
+      );
+      expect(patches()).toEqual([
+        { remove: [sent(ORDERS)], add: [sent(CUSTOMERS)] },
+      ]);
+
+      act(() => canvasEdit?.onUndo());
+      await waitFor(() => expect(canvasXml()).toBe(XML));
+
+      expect(patches()[1]).toEqual({
+        remove: [sent(CUSTOMERS)],
+        add: [sent(ORDERS)],
+      });
+      expect((putBusinessProcessDraft as jest.Mock).mock.calls.at(-1)[1]).toBe(
+        XML
+      );
+    });
+
+    it('stays on the step when the undo of its links fails, reloads the links and says why', async () => {
+      const failure = { response: { status: 403 } };
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockResolvedValueOnce(linksAt(2, [ORDERS]))
+        .mockRejectedValueOnce(failure);
+      onReloadLinks.mockResolvedValue(linksAt(2, [ORDERS]));
+      renderDesigner({ links: linksAt(1) });
+      await screen.findByTestId('canvas-xml');
+      await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+
+      act(() => canvasEdit?.onUndo());
+      await waitFor(() => expect(onReloadLinks).toHaveBeenCalledTimes(1));
+
+      expect(showErrorToast).toHaveBeenCalledWith(failure);
+      expect(canvasEdit?.canUndo).toBe(true);
+      expect(canvasEdit?.canRedo).toBe(false);
+    });
+
+    it('sends an import of more than 1000 links in parts and reloads the links when a later part fails', async () => {
+      const many = Array.from({ length: 1500 }, (_, i) => ({
+        elementId: 'Task_9',
+        entity: { id: `t-${i}`, type: 'table' },
+      }));
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockResolvedValueOnce(linksAt(2, many.slice(0, 1000)))
+        .mockRejectedValueOnce({ response: { status: 403 } });
+      onReloadLinks.mockResolvedValue(linksAt(2, many.slice(0, 1000)));
+      const actions = renderWithReplace(linksAt(1));
+      await screen.findByTestId('canvas-xml');
+      let outcome: ReplaceOutcome | undefined;
+
+      await act(async () => {
+        outcome = await actions.replace?.(IMPORTED_XML, many);
+      });
+
+      expect(patches().map(({ add }) => add.length)).toEqual([1000, 500]);
+      expect(outcome?.refused).toEqual(many.slice(1000));
+      expect(onReloadLinks).toHaveBeenCalledTimes(1);
+      expect(onLinksStored).toHaveBeenLastCalledWith(
+        linksAt(2, many.slice(0, 1000))
+      );
+    });
+
+    it('publishes with the revision of the last link change before the owner re-renders', async () => {
+      (patchBusinessProcessLinks as jest.Mock).mockResolvedValue(
+        linksAt(6, [ORDERS])
+      );
+      (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess);
+      renderDesigner({ links: linksAt(5) });
+      await screen.findByTestId('canvas-xml');
+      await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+
+      expect((publishBusinessProcess as jest.Mock).mock.calls[0][2]).toBe(6);
+    });
   });
 
   describe('issues and publishing', () => {
@@ -551,12 +740,6 @@ describe('ProcessDesigner', () => {
 
     it('publishes with the links revision of the links it shows, the newest after a link change', async () => {
       (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess);
-      const linksAt = (linksRevision: number) => ({
-        hiddenLinks: 0,
-        linkTargets: [],
-        links: [],
-        linksRevision,
-      });
       const { rerender } = renderDesigner({ links: linksAt(4) });
       await screen.findByTestId('canvas-xml');
 
@@ -579,9 +762,10 @@ describe('ProcessDesigner', () => {
             initialDraft={saved('abc')}
             links={linksAt(5)}
             xml={XML}
-            onChangeLinks={onChangeLinks}
+            onLinksStored={onLinksStored}
             onPublished={onPublished}
             onReload={onReload}
+            onReloadLinks={onReloadLinks}
             onUpdateMeta={onUpdateMeta}
           />
         </MemoryRouter>

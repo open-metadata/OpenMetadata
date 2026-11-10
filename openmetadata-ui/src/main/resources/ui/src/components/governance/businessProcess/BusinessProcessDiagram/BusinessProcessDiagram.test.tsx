@@ -50,12 +50,16 @@ interface DesignerProps {
   initialDraft?: { draft: { sha256: string } };
   xml?: string;
   links?: { links: unknown[]; linksRevision?: number };
-  onChangeLinks: (change: unknown) => Promise<void>;
+  onLinksStored: (links: { links: unknown[]; linksRevision?: number }) => void;
+  onReloadLinks: () => Promise<unknown>;
   onUpdateMeta: (update: Record<string, string>) => Promise<void>;
   renderActions: (state: {
     isDirty: boolean;
     xml: string;
-    replaceXml: (xml: string) => Promise<boolean>;
+    replaceXml: (
+      xml: string,
+      links: unknown[]
+    ) => Promise<{ isSaved: boolean; refused: unknown[] }>;
   }) => React.ReactNode;
 }
 let designer: DesignerProps;
@@ -120,7 +124,7 @@ const renderDiagram = (props: { canEdit: boolean; published?: boolean }) =>
 describe('BusinessProcessDiagram', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockReplaceXml.mockResolvedValue(true);
+    mockReplaceXml.mockResolvedValue({ isSaved: true, refused: [] });
     (getBusinessProcessLinks as jest.Mock).mockResolvedValue({
       hiddenLinks: 0,
       linkTargets: [],
@@ -220,12 +224,6 @@ describe('BusinessProcessDiagram', () => {
 
   it('sends a file picked on the empty state through the import, so it gets this identity, a layout, UTF-8 and its links as links', async () => {
     (getEntityByFqnUtil as jest.Mock).mockResolvedValue({ id: 't-9' });
-    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({
-      hiddenLinks: 0,
-      linkTargets: [],
-      links: [],
-      linksRevision: 7,
-    });
     renderDiagram({ canEdit: true });
     const file = new File(
       [Uint8Array.from(Buffer.from(EXPORTED_ELSEWHERE, 'latin1'))],
@@ -244,7 +242,7 @@ describe('BusinessProcessDiagram', () => {
 
     await waitFor(() => expect(mockReplaceXml).toHaveBeenCalledTimes(1));
 
-    const [imported] = mockReplaceXml.mock.calls[0];
+    const [imported, links] = mockReplaceXml.mock.calls[0];
 
     expect(imported).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/);
     expect(imported).toContain('<bpmn:process id="orders-flow" name="Orders">');
@@ -253,18 +251,11 @@ describe('BusinessProcessDiagram', () => {
     expect(imported).toContain(
       '<bpmndi:BPMNShape id="Task_1_di" bpmnElement="Task_1">'
     );
+    expect(links).toEqual([
+      { elementId: 'Task_1', entity: { id: 't-9', type: 'table' } },
+    ]);
     expect(putBusinessProcessDraft).not.toHaveBeenCalled();
-
-    await waitFor(() =>
-      expect(patchBusinessProcessLinks).toHaveBeenCalledWith('pm-1', {
-        add: [{ elementId: 'Task_1', entity: { id: 't-9', type: 'table' } }],
-      })
-    );
-    await waitFor(() =>
-      expect(designer.links).toEqual(
-        expect.objectContaining({ linksRevision: 7 })
-      )
-    );
+    expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
   });
 
   describe('with a draft open', () => {
@@ -310,23 +301,27 @@ describe('BusinessProcessDiagram', () => {
       );
     });
 
-    it('patches link edits on the draft and shows the links the server returns', async () => {
-      (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({
-        hiddenLinks: 0,
-        linkTargets: [],
-        links: [],
-      });
-      const change = {
-        add: [{ elementId: 'taskA', entity: { id: 't-2', type: 'table' } }],
-      };
-
-      await act(() => designer.onChangeLinks(change));
-
-      expect(patchBusinessProcessLinks).toHaveBeenCalledWith('pm-1', change);
+    it('shows the links the designer stored', async () => {
+      act(() => designer.onLinksStored({ links: [], linksRevision: 8 }));
 
       await waitFor(() =>
         expect(screen.getByTestId('designer')).toHaveTextContent('|0')
       );
+
+      expect(designer.links).toEqual({ links: [], linksRevision: 8 });
+    });
+
+    it('reads the draft links again when the designer asks', async () => {
+      const reread = {
+        hiddenLinks: 0,
+        linkTargets: [],
+        links: [],
+        linksRevision: 9,
+      };
+      (getBusinessProcessLinks as jest.Mock).mockResolvedValue(reread);
+
+      await expect(designer.onReloadLinks()).resolves.toEqual(reread);
+      expect(getBusinessProcessLinks).toHaveBeenLastCalledWith('pm-1', 'draft');
     });
   });
 });
