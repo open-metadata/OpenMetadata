@@ -20,6 +20,7 @@ import { test } from '../fixtures/pages';
 
 const businessProcess = new BusinessProcessClass();
 const drawn = new BusinessProcessClass();
+const designed = new BusinessProcessClass();
 const vendored = new BusinessProcessClass();
 const publishable = new BusinessProcessClass();
 const autosaved = new BusinessProcessClass();
@@ -154,6 +155,7 @@ test.describe(
         await Promise.all([
           businessProcess.create(apiContext),
           drawn.create(apiContext),
+          designed.create(apiContext),
           vendored.create(apiContext),
           publishable.create(apiContext),
           autosaved.create(apiContext),
@@ -179,6 +181,7 @@ test.describe(
         await Promise.all([
           businessProcess.delete(apiContext),
           drawn.delete(apiContext),
+          designed.delete(apiContext),
           vendored.delete(apiContext),
           publishable.delete(apiContext),
           autosaved.delete(apiContext),
@@ -317,7 +320,7 @@ test.describe(
       const userTask = page.locator('[data-testid^="bpmn-node-UserTask_"]');
       const endEvent = page.locator('[data-testid^="bpmn-node-EndEvent_"]');
 
-      await drawn.visitEntityPage(page);
+      await designed.visitEntityPage(page);
       await page.getByRole('button', { name: 'Draw' }).click();
       await expect(page.getByTestId('process-designer-status')).toContainText(
         'BPMN 2.0'
