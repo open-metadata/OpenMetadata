@@ -219,7 +219,7 @@ name, lane, documentation, properties, condition or ends differ. Moving it is no
 | `DELETE`, `PUT /restore` | As for every entity | Soft delete and restore, or a hard delete that removes every row of the process |
 | `GET /{id}/draft` | `EditAll` | The draft with its issues and its XML, decoded by its declared encoding. A published process with no saved draft answers with its published document |
 | `PUT /{id}/draft` | `EditAll` | Saves the body as the draft. Takes `application/xml`, `text/xml` or `application/octet-stream`. Any other type is 415. More than 5 MiB is 413 |
-| `PUT /{id}/publish` | Admin, owner or domain owner | Publishes the draft and its staged links |
+| `PUT /{id}/publish` | Admin, owner or domain owner. Ownership is set with `EditOwners` and `EditDomains`, which `EditAll` includes, so an editor can become an owner and then publish. To keep publishing to designated owners, deny both operations on `businessProcess` to editors | Publishes the draft and its staged links |
 | `GET /{id}/document[?version=]` | `ViewBasic` | The published bytes, or those of an entity version. 404 when none |
 | `GET /{id}/links[?scope=published\|draft]` | `ViewBasic`, or `EditAll` for `draft` | The links the caller may view, and counts of the others |
 | `PATCH /{id}/links` | `EditAll`, and `EditLineage` on each entity named | Adds and removes links in the draft |
