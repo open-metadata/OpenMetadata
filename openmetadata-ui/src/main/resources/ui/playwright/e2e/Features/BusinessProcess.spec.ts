@@ -250,7 +250,14 @@ test.describe(
       await drawn.visitEntityPage(page);
       await page.getByRole('button', { name: 'Draw' }).click();
       await page.getByTestId('palette-startEvent').click();
-      await page.getByTestId('palette-task').click();
+      const canvas = page.getByTestId('process-canvas');
+      const canvasBox = await canvas.boundingBox();
+      if (!canvasBox) {
+        throw new Error('The canvas has no box');
+      }
+      await page.getByTestId('palette-task').dragTo(canvas, {
+        targetPosition: { x: canvasBox.width * 0.8, y: canvasBox.height * 0.3 },
+      });
 
       await start.click();
       const handle = page.getByTestId('process-connect-handle');
