@@ -1206,6 +1206,7 @@ export const nudgeShape = (
   args: { id: string; dx: number; dy: number },
   routing?: Routing
 ): string | undefined => {
+  ensureDiagram(doc);
   const b = shapeBounds(doc, args.id);
 
   return b

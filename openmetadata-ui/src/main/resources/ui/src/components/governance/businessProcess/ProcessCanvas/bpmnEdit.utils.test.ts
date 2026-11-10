@@ -1068,6 +1068,23 @@ describe('editing a document without BPMNDI', () => {
     expect(after('E')).toEqual(shownAt('E'));
   });
 
+  it('nudges a shape from where the canvas showed it and keeps the others there', () => {
+    const shown = shownAt('T') as Bounds;
+    const { out, result } = run(NO_DI_XML, (d) =>
+      nudgeShape(d, { id: 'T', dx: 10, dy: -5 })
+    );
+
+    const { model } = reloaded(out);
+    const after = (id: string) =>
+      model.diagrams[0].shapes.find((s) => s.elementId === id)?.bounds;
+
+    expect(result).toBe('T');
+    expect(model.generatedLayout).toBe(false);
+    expect(after('T')).toEqual({ ...shown, x: shown.x + 10, y: shown.y - 5 });
+    expect(after('S')).toEqual(shownAt('S'));
+    expect(after('E')).toEqual(shownAt('E'));
+  });
+
   it('keeps a resized shape', () => {
     const resized = { ...(shownAt('T') as Bounds), width: 220 };
     const { out } = run(NO_DI_XML, (d) =>
