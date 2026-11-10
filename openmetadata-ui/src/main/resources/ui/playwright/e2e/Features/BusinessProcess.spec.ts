@@ -22,6 +22,7 @@ const businessProcess = new BusinessProcessClass();
 const drawn = new BusinessProcessClass();
 const vendored = new BusinessProcessClass();
 const publishable = new BusinessProcessClass();
+const autosaved = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -155,8 +156,17 @@ test.describe(
           drawn.create(apiContext),
           vendored.create(apiContext),
           publishable.create(apiContext),
+          autosaved.create(apiContext),
           table.create(apiContext),
         ]);
+        const seeded = await apiContext.put(
+          `/api/v1/businessProcesses/${publishable.entityResponseData.id}/draft`,
+          {
+            headers: { 'Content-Type': 'application/xml' },
+            data: PUBLISHABLE_BPMN,
+          }
+        );
+        expect(seeded.ok()).toBeTruthy();
         await afterAction();
       }
     );
@@ -171,6 +181,7 @@ test.describe(
           drawn.delete(apiContext),
           vendored.delete(apiContext),
           publishable.delete(apiContext),
+          autosaved.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -401,7 +412,7 @@ test.describe(
     test('edit a performer, wait for the autosave and see it after a reload', async ({
       page,
     }) => {
-      await publishable.visitEntityPage(page);
+      await autosaved.visitEntityPage(page);
       await page
         .getByTestId('business-process-dropzone')
         .locator('input[type="file"]')
@@ -412,9 +423,9 @@ test.describe(
         });
       await page.getByTestId('bpmn-node-Task_1').click();
 
-      const autosaved = draftSaved(page, publishable.entityResponseData.id);
+      const saved = draftSaved(page, autosaved.entityResponseData.id);
       await page.getByTestId('process-element-performer').fill('Finance');
-      expect((await autosaved).status()).toBe(200);
+      expect((await saved).status()).toBe(200);
 
       await page.reload();
       await page.getByTestId('bpmn-node-Task_1').click();
