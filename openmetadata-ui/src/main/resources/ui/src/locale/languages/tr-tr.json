@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "\"{{name}}\" silinsin mi? Artık listede ve varlık sayfalarında görünmeyecek.",
     "business-process-deleted": "\"{{name}}\" silindi.",
     "business-process-description": "BPMN diyagramları olarak çizilen iş süreçleri; adımları kullandıkları varlıklara, kişilere ve süreçlere bağlanır.",
-    "business-process-document-changed": "Bu süreci başka biri değiştirdi. Yeniden yüklendi; dosyanızı tekrar yükleyin.",
     "business-process-duplicated": "\"{{name}}\" yeni bir taslak olarak çoğaltıldı.",
     "business-process-edit-not-possible": "Bu değişiklik burada mümkün değil.",
     "business-process-empty-description": "Bir süreç çizin, şablonla başlayın veya bir BPMN dosyası içe aktarın.",

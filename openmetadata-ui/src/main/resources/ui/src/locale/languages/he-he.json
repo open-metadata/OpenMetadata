@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "למחוק את \"{{name}}\"? הוא לא יופיע עוד ברשימה ובדפי הנכסים.",
     "business-process-deleted": "\"{{name}}\" נמחק.",
     "business-process-description": "תהליכים עסקיים המצוירים כתרשימי BPMN, כאשר שלביהם מקושרים לנכסים, לאנשים ולתהליכים שבהם הם משתמשים.",
-    "business-process-document-changed": "מישהו אחר שינה את התהליך הזה. הוא נטען מחדש; העלו את הקובץ שלכם שוב.",
     "business-process-duplicated": "\"{{name}}\" שוכפל כטיוטה חדשה.",
     "business-process-edit-not-possible": "לא ניתן לבצע את השינוי הזה כאן.",
     "business-process-empty-description": "שרטטו תהליך, התחילו מתבנית או ייבאו קובץ BPMN.",

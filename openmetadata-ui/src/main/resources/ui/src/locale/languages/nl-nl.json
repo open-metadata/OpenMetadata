@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "'{{name}}' verwijderen? Het verschijnt dan niet meer in de lijst of op assetpagina's.",
     "business-process-deleted": "'{{name}}' is verwijderd.",
     "business-process-description": "Bedrijfsprocessen getekend als BPMN-diagrammen, met stappen die gekoppeld zijn aan de assets, mensen en processen die ze gebruiken.",
-    "business-process-document-changed": "Iemand anders heeft dit proces gewijzigd. Het is opnieuw geladen; upload je bestand opnieuw.",
     "business-process-duplicated": "'{{name}}' is gedupliceerd als nieuw concept.",
     "business-process-edit-not-possible": "Die wijziging is hier niet mogelijk.",
     "business-process-empty-description": "Teken een proces, begin met een sjabloon of importeer een BPMN-bestand.",

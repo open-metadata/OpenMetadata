@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "刪除「{{name}}」？它將不再出現在清單和資產頁面中。",
     "business-process-deleted": "「{{name}}」已刪除。",
     "business-process-description": "以 BPMN 圖繪製的業務流程，其步驟連結至所使用的資產、人員和流程。",
-    "business-process-document-changed": "其他人修改了此流程，已重新載入；請再次上傳您的檔案。",
     "business-process-duplicated": "「{{name}}」已複製為新草稿。",
     "business-process-edit-not-possible": "此處無法進行該變更。",
     "business-process-empty-description": "繪製流程、從範本開始，或匯入 BPMN 檔案。",

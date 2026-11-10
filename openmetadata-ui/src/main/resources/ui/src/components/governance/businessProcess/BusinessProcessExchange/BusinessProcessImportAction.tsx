@@ -22,7 +22,7 @@ import BusinessProcessImportDialog from './BusinessProcessImportDialog';
 
 interface BusinessProcessImportActionProps {
   isOpen: boolean;
-  /** a file dropped on the canvas, read when the dialog opens */
+  /** a file dropped on the canvas or picked on the empty state, read when the dialog opens */
   droppedFile?: File;
   businessProcessId: string;
   /** the entity name, which stays the process id so the imported diagram keeps this identity */

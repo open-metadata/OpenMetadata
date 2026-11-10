@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "「{{name}}」を削除しますか？一覧とアセットのページに表示されなくなります。",
     "business-process-deleted": "「{{name}}」を削除しました。",
     "business-process-description": "BPMN 図として描かれた業務プロセス。各ステップは、使用するアセット、ユーザー、プロセスにリンクされます。",
-    "business-process-document-changed": "他のユーザーがこのプロセスを変更したため、再読み込みしました。ファイルをもう一度アップロードしてください。",
     "business-process-duplicated": "「{{name}}」を新しい下書きとして複製しました。",
     "business-process-edit-not-possible": "ここではその変更はできません。",
     "business-process-empty-description": "プロセスを描くか、テンプレートから始めるか、BPMN ファイルをインポートします。",

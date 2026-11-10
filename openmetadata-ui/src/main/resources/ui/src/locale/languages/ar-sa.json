@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "هل تريد حذف \"{{name}}\"؟ لن تظهر بعد الآن في القائمة أو في صفحات الأصول.",
     "business-process-deleted": "تم حذف \"{{name}}\".",
     "business-process-description": "عمليات الأعمال المرسومة كمخططات BPMN، وترتبط خطواتها بالأصول والأشخاص والعمليات التي تستخدمها.",
-    "business-process-document-changed": "قام شخص آخر بتغيير هذه العملية. تمت إعادة تحميلها؛ يرجى رفع ملفك مرة أخرى.",
     "business-process-duplicated": "تم نسخ \"{{name}}\" كمسودة جديدة.",
     "business-process-edit-not-possible": "هذا التغيير غير ممكن هنا.",
     "business-process-empty-description": "ارسم عملية، أو ابدأ من قالب، أو استورد ملف BPMN.",

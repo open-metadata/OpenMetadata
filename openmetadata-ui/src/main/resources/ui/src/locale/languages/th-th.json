@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "ลบ \"{{name}}\" หรือไม่ จะไม่แสดงในรายการและหน้าสินทรัพย์อีกต่อไป",
     "business-process-deleted": "ลบ \"{{name}}\" แล้ว",
     "business-process-description": "กระบวนการทางธุรกิจที่วาดเป็นแผนภาพ BPMN โดยแต่ละขั้นตอนเชื่อมโยงกับสินทรัพย์ บุคคล และกระบวนการที่ใช้",
-    "business-process-document-changed": "มีผู้อื่นเปลี่ยนแปลงกระบวนการนี้ โหลดใหม่แล้ว โปรดอัปโหลดไฟล์ของคุณอีกครั้ง",
     "business-process-duplicated": "ทำสำเนา \"{{name}}\" เป็นฉบับร่างใหม่แล้ว",
     "business-process-edit-not-possible": "ไม่สามารถทำการเปลี่ยนแปลงนั้นได้ที่นี่",
     "business-process-empty-description": "วาดกระบวนการ เริ่มจากเทมเพลต หรือนำเข้าไฟล์ BPMN",

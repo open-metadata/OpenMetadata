@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "\"{{name}}\" हटवायचे? ते यापुढे सूचीत आणि मालमत्ता पृष्ठांवर दिसणार नाही.",
     "business-process-deleted": "\"{{name}}\" हटवले.",
     "business-process-description": "BPMN आकृत्यांच्या स्वरूपात काढलेल्या व्यवसाय प्रक्रिया, ज्यांचे टप्पे वापरलेल्या मालमत्ता, लोक आणि प्रक्रियांशी जोडलेले असतात.",
-    "business-process-document-changed": "दुसऱ्या कोणीतरी ही प्रक्रिया बदलली आहे. ती पुन्हा लोड केली आहे; तुमची फाइल पुन्हा अपलोड करा.",
     "business-process-duplicated": "\"{{name}}\" नवीन मसुदा म्हणून डुप्लिकेट केले.",
     "business-process-edit-not-possible": "हा बदल येथे शक्य नाही.",
     "business-process-empty-description": "प्रक्रिया काढा, टेम्पलेटपासून सुरू करा किंवा BPMN फाइल आयात करा.",

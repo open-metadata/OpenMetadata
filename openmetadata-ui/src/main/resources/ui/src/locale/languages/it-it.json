@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "Eliminare «{{name}}»? Non comparirà più nell’elenco né nelle pagine degli asset.",
     "business-process-deleted": "«{{name}}» è stato eliminato.",
     "business-process-description": "Processi aziendali disegnati come diagrammi BPMN, con i passaggi collegati agli asset, alle persone e ai processi che utilizzano.",
-    "business-process-document-changed": "Qualcun altro ha modificato questo processo. È stato ricaricato; carica di nuovo il tuo file.",
     "business-process-duplicated": "«{{name}}» è stato duplicato come nuova bozza.",
     "business-process-edit-not-possible": "Questa modifica non è possibile qui.",
     "business-process-empty-description": "Disegna un processo, parti da un modello o importa un file BPMN.",

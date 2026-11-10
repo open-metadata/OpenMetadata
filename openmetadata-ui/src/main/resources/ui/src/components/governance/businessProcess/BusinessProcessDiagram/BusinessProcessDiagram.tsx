@@ -10,11 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { useCallback, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
@@ -22,7 +21,6 @@ import { BusinessProcess } from '../../../../generated/entity/data/businessProce
 import {
   patchBusinessProcess,
   patchBusinessProcessLinks,
-  putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
 import {
   businessProcessQueryKey,
@@ -38,7 +36,6 @@ import BusinessProcessImportAction from '../BusinessProcessExchange/BusinessProc
 import ProcessDesigner from '../ProcessDesigner/ProcessDesigner';
 import { useCanPublish } from '../ProcessDesigner/useCanPublish';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
-import { PRECONDITION_STATUSES } from './BusinessProcessDiagram.constants';
 import BusinessProcessEmpty from './BusinessProcessEmpty';
 import { useBusinessProcessSource } from './useBusinessProcessSource';
 
@@ -54,7 +51,6 @@ const BusinessProcessDiagram = ({
   flags,
   businessProcess,
 }: BusinessProcessDiagramProps) => {
-  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const canPublish = useCanPublish(businessProcess);
@@ -73,34 +69,21 @@ const BusinessProcessDiagram = ({
     queryClient.invalidateQueries({ queryKey: [BUSINESS_PROCESS_QUERY_ROOT] });
   }, [queryClient]);
 
-  const upload = useMutation({
-    mutationFn: (file: File) =>
-      putBusinessProcessDraft(id, file, draft?.draft.sha256),
-    onSuccess: reload,
-    onError: (error: AxiosError) => {
-      if (PRECONDITION_STATUSES.includes(error.response?.status ?? 0)) {
-        showErrorToast(t('message.business-process-document-changed'));
-        reload();
-      } else {
-        showErrorToast(error);
-      }
-    },
-  });
-
-  const handleSelectFile = useCallback(
-    (files: FileList | null) => {
-      const file = files?.item(0);
-      if (file) {
-        upload.mutate(file);
-      }
-    },
-    [upload]
-  );
-
   const handleDropFile = useCallback((file: File) => {
     setDroppedFile(file);
     setIsImportOpen(true);
   }, []);
+
+  const handleSelectFile = useCallback(
+    (files: FileList) => {
+      const file = files.item(0);
+      if (file) {
+        handleDropFile(file);
+        setIsDrawing(true);
+      }
+    },
+    [handleDropFile]
+  );
 
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {

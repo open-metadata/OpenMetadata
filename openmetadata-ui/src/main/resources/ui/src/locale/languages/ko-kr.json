@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "\"{{name}}\"을(를) 삭제할까요? 목록과 자산 페이지에 더 이상 표시되지 않습니다.",
     "business-process-deleted": "\"{{name}}\"을(를) 삭제했습니다.",
     "business-process-description": "BPMN 다이어그램으로 그린 업무 프로세스이며, 각 단계는 사용하는 자산, 사용자 및 프로세스에 연결됩니다.",
-    "business-process-document-changed": "다른 사용자가 이 프로세스를 변경했습니다. 다시 불러왔으니 파일을 다시 업로드하세요.",
     "business-process-duplicated": "\"{{name}}\"을(를) 새 초안으로 복제했습니다.",
     "business-process-edit-not-possible": "여기서는 해당 변경을 할 수 없습니다.",
     "business-process-empty-description": "프로세스를 그리거나, 템플릿으로 시작하거나, BPMN 파일을 가져오세요.",

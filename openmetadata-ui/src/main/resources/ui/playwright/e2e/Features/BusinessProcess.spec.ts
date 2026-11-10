@@ -144,6 +144,34 @@ const draftSaved = (page: Page, id: string) =>
       response.request().method() === 'PUT'
   );
 
+/**
+ * Picks a file on the empty state and confirms the import that opens. The designer behind the dialog
+ * saves its blank diagram on its own, so this waits for the save that carries the file's task.
+ */
+const uploadBpmn = async (
+  page: Page,
+  id: string,
+  file: { name: string; bpmn: string }
+) => {
+  await page
+    .getByTestId('business-process-dropzone')
+    .locator('input[type="file"]')
+    .setInputFiles({
+      name: file.name,
+      mimeType: 'application/xml',
+      buffer: Buffer.from(file.bpmn),
+    });
+  const imported = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/businessProcesses/${id}/draft`) &&
+      response.request().method() === 'PUT' &&
+      Boolean(response.request().postData()?.includes('id="Task_1"'))
+  );
+  await page.getByTestId('business-process-import-submit').click();
+
+  expect((await imported).status()).toBe(200);
+};
+
 test.describe(
   'Business process pages',
   { tag: ['@Features', DOMAIN_TAGS.GOVERNANCE] },
@@ -210,23 +238,10 @@ test.describe(
       await businessProcess.visitEntityPage(page);
       await expect(page.getByTestId('business-process-empty')).toBeVisible();
 
-      const uploaded = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes(
-              `/api/v1/businessProcesses/${businessProcess.entityResponseData.id}/draft`
-            ) && response.request().method() === 'PUT'
-      );
-      await page
-        .getByTestId('business-process-dropzone')
-        .locator('input[type="file"]')
-        .setInputFiles({
-          name: 'orders.bpmn',
-          mimeType: 'application/xml',
-          buffer: Buffer.from(ORDER_PROCESS_BPMN),
-        });
-      expect((await uploaded).status()).toBe(200);
+      await uploadBpmn(page, businessProcess.entityResponseData.id, {
+        name: 'orders.bpmn',
+        bpmn: ORDER_PROCESS_BPMN,
+      });
 
       await expect(page.getByTestId('process-canvas')).toBeVisible();
       await page.getByTestId('bpmn-node-DataStoreRef_1').click();
@@ -376,14 +391,10 @@ test.describe(
       page,
     }) => {
       await vendored.visitEntityPage(page);
-      await page
-        .getByTestId('business-process-dropzone')
-        .locator('input[type="file"]')
-        .setInputFiles({
-          name: 'vendor.bpmn',
-          mimeType: 'application/xml',
-          buffer: Buffer.from(VENDOR_PROCESS_BPMN),
-        });
+      await uploadBpmn(page, vendored.entityResponseData.id, {
+        name: 'vendor.bpmn',
+        bpmn: VENDOR_PROCESS_BPMN,
+      });
       await expect(page.getByTestId('bpmn-node-Task_1')).toBeVisible();
 
       const box = await page.getByTestId('bpmn-node-Task_1').boundingBox();
@@ -423,14 +434,10 @@ test.describe(
       page,
     }) => {
       await autosaved.visitEntityPage(page);
-      await page
-        .getByTestId('business-process-dropzone')
-        .locator('input[type="file"]')
-        .setInputFiles({
-          name: 'invoice.bpmn',
-          mimeType: 'application/xml',
-          buffer: Buffer.from(PUBLISHABLE_BPMN),
-        });
+      await uploadBpmn(page, autosaved.entityResponseData.id, {
+        name: 'invoice.bpmn',
+        bpmn: PUBLISHABLE_BPMN,
+      });
       await page.getByTestId('bpmn-node-Task_1').click();
 
       const saved = draftSaved(page, autosaved.entityResponseData.id);

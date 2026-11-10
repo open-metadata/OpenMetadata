@@ -71,17 +71,6 @@ describe('businessProcessAPI', () => {
     );
   });
 
-  it('puts an uploaded file as the body itself so its bytes are what the server hashes', async () => {
-    (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
-    const file = new File(['<definitions/>'], 'orders.bpmn', {
-      type: 'application/xml',
-    });
-
-    await putBusinessProcessDraft('pm-1', file, 'abc123');
-
-    expect((APIClient.put as jest.Mock).mock.calls[0][1]).toBe(file);
-  });
-
   it('sends no If-Match for the first draft', async () => {
     (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
 

@@ -18,11 +18,12 @@ import {
 } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import CreatePlaceholder from '../../../common/EmptyPlaceholder/CreatePlaceholder';
-import { BPMN_ACCEPTED_FILE_TYPES } from './BusinessProcessDiagram.constants';
+import { BPMN_FILE_TYPES } from '../BusinessProcessExchange/bpmnExchange.constants';
 
 interface BusinessProcessEmptyProps {
   canEdit: boolean;
-  onSelectFile: (files: FileList | null) => void;
+  /** a file picked or dropped here, which goes through the import like one dropped on the canvas */
+  onSelectFile: (files: FileList) => void;
   onDraw: () => void;
 }
 
@@ -47,7 +48,7 @@ const BusinessProcessEmpty = ({
           canEdit ? (
             <Box align="center" direction="col" gap={3}>
               <FileUploadDropZone
-                accept={BPMN_ACCEPTED_FILE_TYPES.join(',')}
+                accept={BPMN_FILE_TYPES.join(',')}
                 allowsMultiple={false}
                 clickToUploadLabel={t('label.upload')}
                 data-testid="business-process-dropzone"

@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "Delete \"{{name}}\"? It will no longer appear in the list or on asset pages.",
     "business-process-deleted": "\"{{name}}\" was deleted.",
     "business-process-description": "Business processes drawn as BPMN diagrams, with their steps linked to the assets, people and processes they use.",
-    "business-process-document-changed": "Someone else changed this process. It has been reloaded; upload your file again.",
     "business-process-duplicated": "\"{{name}}\" was duplicated as a new draft.",
     "business-process-edit-not-possible": "That change is not possible here.",
     "business-process-empty-description": "Draw a process, start from a template or import a BPMN file.",

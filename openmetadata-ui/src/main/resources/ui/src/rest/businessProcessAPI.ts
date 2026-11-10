@@ -168,17 +168,16 @@ const ifMatch = (sha256?: string): Record<string, string> =>
   sha256 ? { 'If-Match': `"${sha256}"` } : {};
 
 /**
- * `body` is the designer's UTF-8 string, or the uploaded `File` itself so the stored bytes and their
- * SHA-256 are the file's. `sha256` is the current draft's hash: 428 when missing once a draft
- * exists, 412 when stale.
+ * `body` goes out as UTF-8, so it declares UTF-8 or no encoding. `sha256` is the current draft's hash:
+ * 428 when missing once a draft exists, 412 when stale.
  */
 export const putBusinessProcessDraft = async (
   id: string,
-  body: string | Blob,
+  body: string,
   sha256?: string
 ) => {
   const response = await APIClient.put<
-    string | Blob,
+    string,
     AxiosResponse<BusinessProcessDraft>
   >(`${BASE_URL}/${id}/draft`, body, {
     headers: { 'Content-Type': BPMN_CONTENT_TYPE, ...ifMatch(sha256) },

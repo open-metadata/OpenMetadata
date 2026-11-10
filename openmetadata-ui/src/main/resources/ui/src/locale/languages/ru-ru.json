@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "Удалить «{{name}}»? Он исчезнет из списка и со страниц активов.",
     "business-process-deleted": "«{{name}}» удалён.",
     "business-process-description": "Бизнес-процессы в виде BPMN-диаграмм, шаги которых связаны с используемыми активами, людьми и процессами.",
-    "business-process-document-changed": "Кто-то другой изменил этот процесс. Он был перезагружен; загрузите свой файл ещё раз.",
     "business-process-duplicated": "«{{name}}» продублирован как новый черновик.",
     "business-process-edit-not-possible": "Это изменение здесь невозможно.",
     "business-process-empty-description": "Нарисуйте процесс, начните с шаблона или импортируйте файл BPMN.",

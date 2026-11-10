@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 export const BPMN_MEDIA_TYPE = 'application/xml';
-export const BPMN_ACCEPTED_FILE_TYPES = ['.bpmn', '.xml', BPMN_MEDIA_TYPE];
 
-/** 412: another upload landed first; 428: the document appeared after this page loaded. */
+/** 412: another save landed first; 428: the document appeared after this page loaded. */
 export const PRECONDITION_STATUSES = [412, 428];

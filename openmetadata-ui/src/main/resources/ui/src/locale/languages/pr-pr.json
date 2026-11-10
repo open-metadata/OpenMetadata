@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "«{{name}}» حذف شود؟ دیگر در فهرست و صفحه‌های دارایی نمایش داده نمی‌شود.",
     "business-process-deleted": "«{{name}}» حذف شد.",
     "business-process-description": "فرایندهای کسب‌وکار که به‌صورت نمودار BPMN رسم شده‌اند و مراحل آن‌ها به دارایی‌ها، افراد و فرایندهای مورد استفاده پیوند خورده است.",
-    "business-process-document-changed": "شخص دیگری این فرایند را تغییر داده است. دوباره بارگذاری شد؛ فایل خود را دوباره بارگذاری کنید.",
     "business-process-duplicated": "«{{name}}» به‌عنوان پیش‌نویس جدید تکثیر شد.",
     "business-process-edit-not-possible": "این تغییر در اینجا ممکن نیست.",
     "business-process-empty-description": "یک فرایند بکشید، از قالب شروع کنید یا یک فایل BPMN درون‌ریزی کنید.",

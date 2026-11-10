@@ -39,7 +39,7 @@ import BusinessProcessImportTemplates from './BusinessProcessImportTemplates';
 interface BusinessProcessImportDialogProps {
   /** `new` adds a draft to the list; `replace` swaps the open diagram for the file's */
   mode: 'new' | 'replace';
-  /** a file dropped on the canvas, read when the dialog opens */
+  /** a file dropped on the canvas or picked on the empty state, read when the dialog opens */
   initialFile?: File;
   /** Applies the import; the outcome lists links that did not make it, which the dialog shows before `onDone`. */
   onImport: (imported: ImportedProcess) => Promise<LinkOutcome | undefined>;

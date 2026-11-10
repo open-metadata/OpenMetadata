@@ -4518,7 +4518,6 @@
     "business-process-delete-confirm": "Ta bort ”{{name}}”? Den visas då inte längre i listan eller på tillgångssidor.",
     "business-process-deleted": "”{{name}}” togs bort.",
     "business-process-description": "Affärsprocesser ritade som BPMN-diagram, där stegen är länkade till de tillgångar, personer och processer de använder.",
-    "business-process-document-changed": "Någon annan har ändrat den här processen. Den har laddats om; ladda upp din fil igen.",
     "business-process-duplicated": "”{{name}}” duplicerades som ett nytt utkast.",
     "business-process-edit-not-possible": "Den ändringen är inte möjlig här.",
     "business-process-empty-description": "Rita en process, börja från en mall eller importera en BPMN-fil.",

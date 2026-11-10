@@ -22,6 +22,7 @@ import {
   putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
 import BusinessProcessDiagram from './BusinessProcessDiagram';
 
 const mockNavigate = jest.fn();
@@ -36,6 +37,9 @@ jest.mock('../../../../rest/businessProcessAPI', () => ({
   patchBusinessProcess: jest.fn(),
   patchBusinessProcessLinks: jest.fn(),
   putBusinessProcessDraft: jest.fn(),
+}));
+jest.mock('../../../../utils/EntityByFqnUtils', () => ({
+  getEntityByFqnUtil: jest.fn(),
 }));
 jest.mock('../ProcessDesigner/useCanPublish', () => ({
   useCanPublish: () => true,
@@ -55,6 +59,7 @@ interface DesignerProps {
   }) => React.ReactNode;
 }
 let designer: DesignerProps;
+const mockReplaceXml = jest.fn();
 jest.mock('../ProcessDesigner/ProcessDesigner', () => ({
   __esModule: true,
   default: (props: DesignerProps) => {
@@ -67,7 +72,7 @@ jest.mock('../ProcessDesigner/ProcessDesigner', () => ({
         {props.renderActions({
           isDirty: false,
           xml: props.xml ?? '',
-          replaceXml: jest.fn().mockResolvedValue(true),
+          replaceXml: mockReplaceXml,
         })}
       </div>
     );
@@ -85,6 +90,17 @@ const editor = {
   canEditDomains: true,
   canEditOwners: true,
 };
+
+const EXPORTED_ELSEWHERE = `<?xml version="1.0" encoding="ISO-8859-1"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:om="https://open-metadata.org/schema/bpmn" id="Defs_1" targetNamespace="urn:t">
+  <bpmn:process id="Process_elsewhere" name="Elsewhere">
+    <bpmn:startEvent id="Start_1"/>
+    <bpmn:task id="Task_1" name="klären">
+      <bpmn:extensionElements><om:dataAsset type="table" fullyQualifiedName="svc.db.schema.orders"/></bpmn:extensionElements>
+    </bpmn:task>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1"/>
+  </bpmn:process>
+</bpmn:definitions>`;
 
 const renderDiagram = (props: { canEdit: boolean; published?: boolean }) =>
   renderWithQueryClient(
@@ -104,6 +120,7 @@ const renderDiagram = (props: { canEdit: boolean; published?: boolean }) =>
 describe('BusinessProcessDiagram', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockReplaceXml.mockResolvedValue(true);
     (getBusinessProcessLinks as jest.Mock).mockResolvedValue({
       hiddenLinks: 0,
       linkTargets: [],
@@ -201,26 +218,47 @@ describe('BusinessProcessDiagram', () => {
     expect(screen.getByTestId('business-process-export')).toBeInTheDocument();
   });
 
-  it('uploads the chosen file itself as the first draft, so the stored bytes are the file bytes', async () => {
-    (putBusinessProcessDraft as jest.Mock).mockResolvedValue({});
-    renderDiagram({ canEdit: true });
-    const file = new File(['<definitions/>'], 'orders.bpmn', {
-      type: 'application/xml',
+  it('sends a file picked on the empty state through the import, so it gets this identity, a layout, UTF-8 and its links as links', async () => {
+    (getEntityByFqnUtil as jest.Mock).mockResolvedValue({ id: 't-9' });
+    (patchBusinessProcessLinks as jest.Mock).mockResolvedValue({
+      hiddenLinks: 0,
+      linkTargets: [],
+      links: [],
     });
+    renderDiagram({ canEdit: true });
+    const file = new File(
+      [Uint8Array.from(Buffer.from(EXPORTED_ELSEWHERE, 'latin1'))],
+      'orders.bpmn',
+      { type: 'application/xml' }
+    );
     const input = (
       await screen.findByTestId('business-process-dropzone')
     ).querySelector('input[type="file"]') as HTMLInputElement;
 
     fireEvent.change(input, { target: { files: [file] } });
 
-    await waitFor(() => expect(putBusinessProcessDraft).toHaveBeenCalled());
+    const submit = await screen.findByTestId('business-process-import-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
 
-    const [id, body, sha256] = (putBusinessProcessDraft as jest.Mock).mock
-      .calls[0];
+    await waitFor(() => expect(mockReplaceXml).toHaveBeenCalledTimes(1));
 
-    expect(id).toBe('pm-1');
-    expect(body).toBe(file);
-    expect(sha256).toBeUndefined();
+    const [imported] = mockReplaceXml.mock.calls[0];
+
+    expect(imported).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/);
+    expect(imported).toContain('<bpmn:process id="orders-flow" name="Orders">');
+    expect(imported).toContain('<bpmn:task id="Task_1" name="klären">');
+    expect(imported).not.toContain('dataAsset');
+    expect(imported).toContain(
+      '<bpmndi:BPMNShape id="Task_1_di" bpmnElement="Task_1">'
+    );
+    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+
+    await waitFor(() =>
+      expect(patchBusinessProcessLinks).toHaveBeenCalledWith('pm-1', {
+        add: [{ elementId: 'Task_1', entity: { id: 't-9', type: 'table' } }],
+      })
+    );
   });
 
   describe('with a draft open', () => {
