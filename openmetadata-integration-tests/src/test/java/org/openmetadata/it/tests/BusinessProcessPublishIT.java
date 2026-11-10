@@ -138,7 +138,7 @@ public class BusinessProcessPublishIT {
             .withExporter("Modeler")
             .withExporterVersion("5.1")
             .withHasDiagram(true)
-            .withReaderVersion(2)
+            .withReaderVersion(3)
             .withWarningCount(0)
             .withWarnings(List.of())
             .withRevision(1)
