@@ -1,6 +1,7 @@
 package org.openmetadata.service.resources.businessprocesses;
 
 import static org.openmetadata.common.utils.CommonUtil.listOf;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -877,6 +878,8 @@ public class BusinessProcessResource
           UUID id,
       @NotNull @Valid BusinessProcessLinkChange change) {
     authorize(securityContext, id, MetadataOperation.EDIT_ALL);
+    // Before the check per linked entity, so the cap also bounds the authorization work.
+    ElementLinks.requireWithinLimit(listOrEmpty(change.getAdd()), listOrEmpty(change.getRemove()));
     BusinessProcessAccess.requireEditLineage(authorizer, securityContext, change);
     return shown(
         securityContext,

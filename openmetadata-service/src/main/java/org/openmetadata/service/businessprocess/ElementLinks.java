@@ -47,9 +47,10 @@ public final class ElementLinks {
       Comparator.comparing(usage -> usage.getBusinessProcess().getName());
 
   /**
-   * The most links one change may add and remove together. Each change is applied under the
-   * entity's row lock, with a row write per linked entity, so the cap keeps one request short; a
-   * larger edit is sent as several changes.
+   * The most links one change may add and remove together. Each change takes an EditLineage check
+   * per linked entity and is applied under the entity's row lock, with a row write per linked
+   * entity, so the cap, checked before either, keeps one request short; a larger edit is sent as
+   * several changes.
    */
   public static final int MAX_CHANGES = 1_000;
 

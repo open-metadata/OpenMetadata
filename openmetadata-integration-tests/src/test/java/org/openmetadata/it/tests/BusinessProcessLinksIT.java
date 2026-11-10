@@ -193,6 +193,41 @@ public class BusinessProcessLinksIT {
         refused.getMessage());
   }
 
+  /**
+   * The cap is checked before any linked entity is: an editor who may not edit the lineage of
+   * these tables, and would be refused for each of them, is told about the cap first.
+   */
+  @Test
+  void aChangeOverTheCap_isRefusedBeforeAnyLinkedEntityIsChecked(TestNamespace ns) {
+    Principal editor =
+        signedIn(
+            DenyPolicyPrincipals.userDeniedWhen(
+                "bp_" + ns.uniqueShortId(), Entity.TABLE, MetadataOperation.EDIT_LINEAGE, null));
+    UUID id = createOwnedBy(ns, "capFirst", editor.reference()).getId();
+    editor.processes().saveDraft(id, bytes(ORDER), null);
+    BusinessProcessLinkChange tooMany =
+        new BusinessProcessLinkChange()
+            .withAdd(
+                IntStream.range(0, 1_001)
+                    .mapToObj(
+                        index ->
+                            link(
+                                ORDERS,
+                                new EntityReference()
+                                    .withId(UUID.randomUUID())
+                                    .withType(Entity.TABLE)))
+                    .toList());
+
+    OpenMetadataException refused =
+        assertBadRequest(
+            () -> editor.processes().changeLinks(id, tooMany), "1001 links in one change");
+
+    assertEquals(
+        "A change may add and remove at most 1000 links; this one names 1001",
+        refused.getMessage());
+    assertEquals(List.of(), shown(processes().getDraftLinks(id)));
+  }
+
   private static void assertRefused(UUID id, BusinessProcessElementLink link, String reason) {
     OpenMetadataException refused =
         assertBadRequest(() -> processes().changeLinks(id, adding(link)), reason);

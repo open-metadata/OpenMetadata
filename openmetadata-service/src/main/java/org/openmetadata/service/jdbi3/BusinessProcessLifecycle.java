@@ -235,7 +235,6 @@ public final class BusinessProcessLifecycle {
    * version and no change event is recorded.
    */
   public DraftLinks changeLinks(UUID id, BusinessProcessLinkChange change, String editedBy) {
-    ElementLinks.requireWithinLimit(listOrEmpty(change.getAdd()), listOrEmpty(change.getRemove()));
     return repository.executeInTransaction(() -> changeLinks(locked(id), change, editedBy));
   }
 
