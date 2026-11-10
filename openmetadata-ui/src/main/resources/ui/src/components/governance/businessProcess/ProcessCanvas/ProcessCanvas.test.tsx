@@ -51,13 +51,6 @@ jest.mock('reactflow', () => {
   };
 });
 
-jest.mock(
-  '../../../WorkflowDefinitions/WorkflowBuilder/CustomControls',
-  () => ({
-    CustomControls: () => <div data-testid="workflow-controls" />,
-  })
-);
-
 describe('ProcessCanvas', () => {
   it('hands reactflow parents before children and the link and selection state', () => {
     render(
@@ -139,12 +132,12 @@ describe('ProcessCanvas', () => {
     expect(screen.queryByTestId('process-canvas')).toBeNull();
   });
 
-  it('renders the reused workflow controls inside the clipping host', () => {
+  it('offers zoom and fit controls but no undo to a viewer', () => {
     render(<ProcessCanvas xml={COLLABORATION_XML} />);
 
-    expect(screen.getByTestId('process-canvas')).toContainElement(
-      screen.getByTestId('workflow-controls')
-    );
+    expect(screen.getByTestId('canvas-zoom-level')).toBeInTheDocument();
+    expect(screen.getByTestId('canvas-fit')).toBeInTheDocument();
+    expect(screen.queryByTestId('canvas-undo')).toBeNull();
   });
 });
 
@@ -152,11 +145,16 @@ describe('ProcessCanvas edit mode', () => {
   const makeEdit = (): ProcessCanvasEdit => ({
     canRedo: false,
     canUndo: true,
+    routing: 'orthogonal',
     onAdd: jest.fn(),
+    onAppend: jest.fn(),
     onConnect: jest.fn(),
+    onDelete: jest.fn(),
     onMove: jest.fn(),
+    onNudge: jest.fn(),
     onRedo: jest.fn(),
     onRename: jest.fn(),
+    onRoutingChange: jest.fn(),
     onUndo: jest.fn(),
   });
 
@@ -169,27 +167,118 @@ describe('ProcessCanvas edit mode', () => {
     expect(screen.queryByTestId('process-palette')).toBeNull();
   });
 
-  it('makes every node draggable and offers the palette', () => {
+  it('makes every node draggable and offers the palette and undo', () => {
     render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
 
     expect(mockProps.nodesDraggable).toBe(true);
-    expect(mockProps.nodes.every((n) => n.draggable && n.data.isEditable)).toBe(
-      true
-    );
+
+    const containers = ['poolA', 'poolB', 'laneTop', 'laneBottom'];
+
+    expect(
+      mockProps.nodes
+        .filter((n) => !containers.includes(n.id))
+        .every((n) => n.draggable && n.data.isEditable)
+    ).toBe(true);
+    expect(
+      mockProps.nodes
+        .filter((n) => containers.includes(n.id))
+        .every((n) => !n.draggable && n.data.isEditable)
+    ).toBe(true);
     expect(screen.getByTestId('process-palette')).toBeInTheDocument();
+    expect(screen.getByTestId('canvas-undo')).toBeEnabled();
+    expect(screen.getByTestId('canvas-redo')).toBeDisabled();
   });
 
-  it('reports a connection between two nodes and ignores an incomplete one', () => {
-    const edit = makeEdit();
-    render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);
+  it('runs undo and redo from the keyboard and ignores them while typing', () => {
+    const edit = { ...makeEdit(), canRedo: true };
+    render(
+      <>
+        <input aria-label="outside" data-testid="outside" />
+        <ProcessCanvas edit={edit} xml={COLLABORATION_XML} />
+      </>
+    );
 
-    act(() => {
-      mockProps.onConnect({ source: 'startA', target: 'taskA' } as Connection);
-      mockProps.onConnect({ source: 'startA', target: null } as Connection);
+    fireEvent.keyDown(document.body, { key: 'z', metaKey: true });
+    fireEvent.keyDown(document.body, {
+      key: 'z',
+      metaKey: true,
+      shiftKey: true,
+    });
+    fireEvent.keyDown(document.body, { key: 'y', ctrlKey: true });
+    fireEvent.keyDown(screen.getByTestId('outside'), {
+      key: 'z',
+      metaKey: true,
     });
 
-    expect(edit.onConnect).toHaveBeenCalledTimes(1);
-    expect(edit.onConnect).toHaveBeenCalledWith('startA', 'taskA');
+    expect(edit.onUndo).toHaveBeenCalledTimes(1);
+    expect(edit.onRedo).toHaveBeenCalledTimes(2);
+  });
+
+  it('deletes and nudges the selected element from the keyboard', () => {
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    fireEvent.keyDown(document.body, { key: 'ArrowUp', shiftKey: true });
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+
+    expect((edit.onNudge as jest.Mock).mock.calls).toEqual([
+      ['taskA', 10, 0],
+      ['taskA', 0, -50],
+    ]);
+    expect(edit.onDelete).toHaveBeenCalledWith('taskA');
+  });
+
+  it('offers the context pad for the selection and appends through it', () => {
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('pad-append-endEvent'));
+    fireEvent.click(screen.getByTestId('pad-delete'));
+
+    expect(edit.onAppend).toHaveBeenCalledWith('taskA', 'endEvent');
+    expect(edit.onDelete).toHaveBeenCalledWith('taskA');
+  });
+
+  it('announces the selection and names each element by type and name', () => {
+    render(<ProcessCanvas selectedElementId="taskA" xml={COLLABORATION_XML} />);
+
+    expect(
+      screen.getByTestId('process-selection-announcement')
+    ).toHaveAttribute('aria-live', 'polite');
+    expect(mockProps.nodes.find((n) => n.id === 'taskA')?.ariaLabel).toContain(
+      'Review'
+    );
+  });
+
+  it('has no pad, palette or editing keys in view mode', () => {
+    const onSelect = jest.fn();
+    render(
+      <ProcessCanvas
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+        onSelectElement={onSelect}
+      />
+    );
+
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+
+    expect(screen.queryByTestId('process-context-pad')).toBeNull();
+    expect(screen.queryByTestId('process-connect-handle')).toBeNull();
+    expect(screen.queryByTestId('process-palette')).toBeNull();
   });
 
   it('reports the absolute bounds of a dragged child and nothing for a drag that went nowhere', () => {

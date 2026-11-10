@@ -12,36 +12,79 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { MAX_XML_HISTORY_BYTES, pushXml, useXmlHistory } from './useXmlHistory';
+import {
+  MAX_XML_HISTORY_BYTES,
+  MAX_XML_HISTORY_STEPS,
+  pushXml,
+  startHistory,
+  useXmlHistory,
+  XML_COALESCE_WINDOW_MS,
+} from './useXmlHistory';
+
+const pushAll = (start: string, xmls: string[]) =>
+  xmls.reduce((h, xml) => pushXml(h, xml), startHistory(start));
 
 describe('pushXml', () => {
-  it('drops the oldest entry when the 51st is pushed', () => {
-    const history = Array.from({ length: 50 }, (_, i) => `v${i + 1}`).reduce(
-      pushXml,
-      { entries: ['v0'], index: 0 }
+  it('keeps 100 undo steps and drops the oldest document on the 101st edit', () => {
+    const edits = Array.from(
+      { length: MAX_XML_HISTORY_STEPS },
+      (_, i) => `v${i + 1}`
     );
+    const full = pushAll('v0', edits);
 
-    expect(history.entries).toHaveLength(50);
-    expect(history.entries[0]).toBe('v1');
-    expect(history.entries.at(-1)).toBe('v50');
-    expect(history.index).toBe(49);
+    expect(full.entries).toHaveLength(101);
+    expect(full.entries[0]).toBe('v0');
+
+    const over = pushXml(full, 'v101');
+
+    expect(over.entries).toHaveLength(101);
+    expect(over.entries[0]).toBe('v1');
+    expect(over.entries.at(-1)).toBe('v101');
+    expect(over.index).toBe(100);
   });
 
   it('drops the oldest entries until the total is within 20 MB', () => {
     const big = 'a'.repeat(MAX_XML_HISTORY_BYTES / 4);
-    const history = [big, big, big, big, big].reduce(pushXml, {
-      entries: ['start'],
-      index: 0,
-    });
+    const history = pushAll('start', [big, big, big, big, big]);
 
     expect(history.entries).toEqual([big, big, big, big]);
     expect(history.index).toBe(3);
   });
 
   it('discards the redo tail when pushing after an undo', () => {
-    const history = pushXml({ entries: ['a', 'b', 'c'], index: 1 }, 'x');
+    const history = pushXml({ ...pushAll('a', ['b', 'c']), index: 1 }, 'x');
 
-    expect(history).toEqual({ entries: ['a', 'b', 'x'], index: 2 });
+    expect(history.entries).toEqual(['a', 'b', 'x']);
+    expect(history.index).toBe(2);
+  });
+
+  it('turns consecutive keystrokes in one field into one undo step', () => {
+    const typed = [
+      { xml: 'N', at: 0 },
+      { xml: 'Ne', at: 200 },
+      { xml: 'New', at: 400 },
+    ].reduce(
+      (h, { xml, at }) => pushXml(h, xml, { key: 'name:Task_1', now: at }),
+      startHistory('')
+    );
+
+    expect(typed.entries).toEqual(['', 'New']);
+    expect(typed.index).toBe(1);
+  });
+
+  it('starts a new step for another field, a pause, or an edit without a key', () => {
+    const base = pushXml(startHistory(''), 'a', { key: 'name:T', now: 0 });
+
+    expect(pushXml(base, 'ab', { key: 'doc:T', now: 100 }).entries).toEqual([
+      '',
+      'a',
+      'ab',
+    ]);
+    expect(
+      pushXml(base, 'ab', { key: 'name:T', now: XML_COALESCE_WINDOW_MS })
+        .entries
+    ).toEqual(['', 'a', 'ab']);
+    expect(pushXml(base, 'ab').entries).toEqual(['', 'a', 'ab']);
   });
 });
 
@@ -66,5 +109,22 @@ describe('useXmlHistory', () => {
 
     expect(result.current.xml).toBe('v1');
     expect(result.current.canRedo).toBe(true);
+  });
+
+  it('undoes a typed word in one step and does not merge across an undo', () => {
+    const { result } = renderHook(() => useXmlHistory('v0'));
+
+    act(() => result.current.push('N', 'name:T'));
+    act(() => result.current.push('Ne', 'name:T'));
+    act(() => result.current.push('New', 'name:T'));
+    act(() => result.current.undo());
+
+    expect(result.current.xml).toBe('v0');
+
+    act(() => result.current.push('X', 'name:T'));
+    act(() => result.current.undo());
+
+    expect(result.current.xml).toBe('v0');
+    expect(result.current.canUndo).toBe(false);
   });
 });

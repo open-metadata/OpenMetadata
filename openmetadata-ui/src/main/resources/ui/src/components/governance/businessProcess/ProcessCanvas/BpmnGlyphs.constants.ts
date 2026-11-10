@@ -33,3 +33,9 @@ export const DASH_GROUP = '10 5 2 5';
 
 export const ARROW_SIZE = 9;
 export const DEFAULT_LABEL_WIDTH = 90;
+
+export const CORNER_RADIUS = 8;
+export const SELECTION_GAP = 4;
+export const DASH_SELECTION = '4 3';
+export const LABEL_HALO = 3;
+export const POOL_BAND = 30;

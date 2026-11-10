@@ -18,12 +18,11 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Download01,
-  Edit01,
   UploadCloud01,
 } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { lazy, useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
@@ -34,40 +33,31 @@ import {
   putBusinessProcessDocument,
 } from '../../../../rest/businessProcessAPI';
 import { BUSINESS_PROCESS_QUERY_ROOT } from '../../../../rest/queries/businessProcessQuery';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import withSuspenseFallback, {
-  TAB_CONTENT_FALLBACK,
-} from '../../../AppRouter/withSuspenseFallback';
 import CreatePlaceholder from '../../../common/EmptyPlaceholder/CreatePlaceholder';
 import Loader from '../../../common/Loader/Loader';
-import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
-import ProcessDiagramEditor from '../ProcessDiagramEditor/ProcessDiagramEditor';
-import ProcessElementPanel from '../ProcessElementPanel/ProcessElementPanel';
+import ProcessDesigner from '../ProcessDesigner/ProcessDesigner';
 import {
   BPMN_ACCEPTED_FILE_TYPES,
   BPMN_MEDIA_TYPE,
   PRECONDITION_STATUSES,
 } from './BusinessProcessDiagram.constants';
 
-const ProcessCanvas = withSuspenseFallback(
-  lazy(() => import('../ProcessCanvas/ProcessCanvas')),
-  TAB_CONTENT_FALLBACK
-);
-
 interface BusinessProcessDiagramProps {
   canEdit: boolean;
   businessProcess: BusinessProcess;
 }
 
+/** Loads a business process's document and links and opens them in the designer. */
 const BusinessProcessDiagram = ({
   canEdit,
   businessProcess,
 }: BusinessProcessDiagramProps) => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string>();
-  const [isEditing, setIsEditing] = useState(false);
+  const [isDrawing, setIsDrawing] = useState(false);
   const { id, name, fullyQualifiedName = name } = businessProcess;
   const sha256 = businessProcess.document?.sha256;
   const linksKey = useMemo(() => ['businessProcessLinks', id], [id]);
@@ -82,41 +72,10 @@ const BusinessProcessDiagram = ({
     queryFn: () => getBusinessProcessLinks(id),
   });
 
-  const parsed = useMemo(() => (xml ? parseBpmnXml(xml) : undefined), [xml]);
-  const element = useMemo(
-    () =>
-      selectedId && parsed?.ok
-        ? parsed.model.shapes.get(selectedId) ??
-          parsed.model.edges.get(selectedId)
-        : undefined,
-    [parsed, selectedId]
-  );
-  const linkedElementIds = useMemo(
-    () => [
-      ...new Set(
-        (links?.links ?? [])
-          .filter(({ dangling }) => !dangling)
-          .map(({ elementId }) => elementId)
-      ),
-    ],
-    [links]
-  );
-
   const refresh = useCallback(() => {
-    setSelectedId(undefined);
     queryClient.invalidateQueries({ queryKey: [BUSINESS_PROCESS_QUERY_ROOT] });
     queryClient.invalidateQueries({ queryKey: linksKey });
   }, [linksKey, queryClient]);
-
-  const closeEditor = useCallback(
-    (shouldRefresh: boolean) => {
-      setIsEditing(false);
-      if (shouldRefresh) {
-        refresh();
-      }
-    },
-    [refresh]
-  );
 
   const upload = useMutation({
     mutationFn: (file: File) => putBusinessProcessDocument(id, file, sha256),
@@ -157,19 +116,7 @@ const BusinessProcessDiagram = ({
     [id, linksKey, queryClient]
   );
 
-  if (isEditing) {
-    return (
-      <ProcessDiagramEditor
-        id={id}
-        name={name}
-        sha256={sha256}
-        xml={xml}
-        onClose={closeEditor}
-      />
-    );
-  }
-
-  if (!sha256) {
+  if (!sha256 && !isDrawing) {
     return (
       <div
         className="tw:relative tw:min-h-96"
@@ -192,7 +139,7 @@ const BusinessProcessDiagram = ({
                   color="secondary"
                   data-testid="business-process-draw"
                   size="sm"
-                  onPress={() => setIsEditing(true)}>
+                  onPress={() => setIsDrawing(true)}>
                   {t('label.draw')}
                 </Button>
               </Box>
@@ -204,67 +151,56 @@ const BusinessProcessDiagram = ({
     );
   }
 
-  if (isLoading || !parsed) {
+  if (sha256 && (isLoading || xml === undefined)) {
     return <Loader />;
   }
 
   return (
-    <Box direction="col" gap={3}>
-      <Box gap={2} justify="end">
-        {canEdit && (
-          <Button
-            color="secondary"
-            data-testid="business-process-edit"
-            iconLeading={Edit01}
-            size="sm"
-            onPress={() => setIsEditing(true)}>
-            {t('label.edit')}
-          </Button>
-        )}
-        {canEdit && (
-          <FileTrigger
-            acceptedFileTypes={BPMN_ACCEPTED_FILE_TYPES}
-            data-testid="business-process-upload-input"
-            onSelect={handleSelectFile}>
+    <ProcessDesigner
+      canEdit={canEdit}
+      fullyQualifiedName={fullyQualifiedName}
+      id={id}
+      key={sha256 ?? 'new'}
+      links={links}
+      name={name}
+      renderActions={({ isDirty }) => (
+        <>
+          {canEdit && (
+            <FileTrigger
+              acceptedFileTypes={BPMN_ACCEPTED_FILE_TYPES}
+              data-testid="business-process-upload-input"
+              onSelect={handleSelectFile}>
+              <Button
+                color="secondary"
+                data-testid="business-process-upload"
+                iconLeading={UploadCloud01}
+                isDisabled={isDirty}
+                isLoading={upload.isPending}
+                size="sm">
+                {t('label.upload')}
+              </Button>
+            </FileTrigger>
+          )}
+          {xml !== undefined && (
             <Button
               color="secondary"
-              data-testid="business-process-upload"
-              iconLeading={UploadCloud01}
-              isLoading={upload.isPending}
-              size="sm">
-              {t('label.upload')}
+              data-testid="business-process-download"
+              iconLeading={Download01}
+              size="sm"
+              onPress={() =>
+                downloadFile(xml, `${name}.bpmn`, BPMN_MEDIA_TYPE)
+              }>
+              {t('label.download')}
             </Button>
-          </FileTrigger>
-        )}
-        <Button
-          color="secondary"
-          data-testid="business-process-download"
-          iconLeading={Download01}
-          size="sm"
-          onPress={() =>
-            downloadFile(xml ?? '', `${name}.bpmn`, BPMN_MEDIA_TYPE)
-          }>
-          {t('label.download')}
-        </Button>
-      </Box>
-      <Box className="tw:h-[70vh]" gap={3}>
-        <div className="tw:min-w-0 tw:flex-1">
-          <ProcessCanvas
-            linkedElementIds={linkedElementIds}
-            selectedElementId={selectedId}
-            xml={xml ?? ''}
-            onSelectElement={setSelectedId}
-          />
-        </div>
-        <ProcessElementPanel
-          businessProcessFqn={fullyQualifiedName}
-          canEdit={canEdit}
-          element={element}
-          links={links}
-          onChangeLinks={handleChangeLinks}
-        />
-      </Box>
-    </Box>
+          )}
+        </>
+      )}
+      sha256={sha256}
+      title={getEntityName(businessProcess)}
+      xml={xml}
+      onChangeLinks={handleChangeLinks}
+      onSaved={refresh}
+    />
   );
 };
 

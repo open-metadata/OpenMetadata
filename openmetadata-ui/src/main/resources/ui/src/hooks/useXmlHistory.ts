@@ -13,44 +13,90 @@
 
 import { useCallback, useState } from 'react';
 
-export const MAX_XML_HISTORY_ENTRIES = 50;
+/** Undo steps kept; the history holds one more document, the one before the first step. */
+export const MAX_XML_HISTORY_STEPS = 100;
 export const MAX_XML_HISTORY_BYTES = 20 * 1024 * 1024;
+/** Edits with the same key closer together than this are one undo step. */
+export const XML_COALESCE_WINDOW_MS = 1500;
 
 export interface XmlHistory {
   entries: readonly string[];
+  /** UTF-8 size of each entry */
+  sizes: readonly number[];
   index: number;
+  /** the edit that produced the current entry, when it can absorb the next one */
+  last?: { key: string; at: number };
 }
 
-const sizeOf = (entries: readonly string[]) =>
-  entries.reduce((total, xml) => total + new Blob([xml]).size, 0);
+const byteSize = (xml: string) => new Blob([xml]).size;
 
-/** Appends after the current entry, dropping the redo tail, then the oldest entries past either bound. */
-export const pushXml = (history: XmlHistory, xml: string): XmlHistory => {
-  const entries = [...history.entries.slice(0, history.index + 1), xml];
+export const startHistory = (xml: string): XmlHistory => ({
+  entries: [xml],
+  sizes: [byteSize(xml)],
+  index: 0,
+});
+
+/**
+ * Appends after the current entry, dropping the redo tail, then the oldest
+ * entries past either bound. A `key` equal to the previous push's, within the
+ * coalescing window, replaces the current entry instead, so the keystrokes of
+ * one field undo together.
+ */
+export const pushXml = (
+  history: XmlHistory,
+  xml: string,
+  edit?: { key: string; now: number }
+): XmlHistory => {
+  const { last, index } = history;
+  const coalesces =
+    edit !== undefined &&
+    last?.key === edit.key &&
+    edit.now - last.at < XML_COALESCE_WINDOW_MS;
+  const keep = coalesces ? index : index + 1;
+  const entries = [...history.entries.slice(0, keep), xml];
+  const sizes = [...history.sizes.slice(0, keep), byteSize(xml)];
+  let total = sizes.reduce((sum, size) => sum + size, 0);
   while (
     entries.length > 1 &&
-    (entries.length > MAX_XML_HISTORY_ENTRIES ||
-      sizeOf(entries) > MAX_XML_HISTORY_BYTES)
+    (entries.length > MAX_XML_HISTORY_STEPS + 1 ||
+      total > MAX_XML_HISTORY_BYTES)
   ) {
     entries.shift();
+    total -= sizes.shift() ?? 0;
   }
 
-  return { entries, index: entries.length - 1 };
+  return {
+    entries,
+    sizes,
+    index: entries.length - 1,
+    last: edit && { key: edit.key, at: edit.now },
+  };
 };
 
-/** Undo and redo over serialized XML, bounded by entry count and total size. */
+/** Undo and redo over serialized XML, bounded by step count and total size. */
 export const useXmlHistory = (initial: string) => {
-  const [history, setHistory] = useState<XmlHistory>({
-    entries: [initial],
-    index: 0,
-  });
+  const [history, setHistory] = useState<XmlHistory>(() =>
+    startHistory(initial)
+  );
 
   const push = useCallback(
-    (xml: string) => setHistory((h) => pushXml(h, xml)),
+    (xml: string, key?: string) =>
+      setHistory((h) =>
+        pushXml(
+          h,
+          xml,
+          key === undefined ? undefined : { key, now: Date.now() }
+        )
+      ),
     []
   );
   const undo = useCallback(
-    () => setHistory((h) => ({ ...h, index: Math.max(h.index - 1, 0) })),
+    () =>
+      setHistory((h) => ({
+        ...h,
+        index: Math.max(h.index - 1, 0),
+        last: undefined,
+      })),
     []
   );
   const redo = useCallback(
@@ -58,6 +104,7 @@ export const useXmlHistory = (initial: string) => {
       setHistory((h) => ({
         ...h,
         index: Math.min(h.index + 1, h.entries.length - 1),
+        last: undefined,
       })),
     []
   );

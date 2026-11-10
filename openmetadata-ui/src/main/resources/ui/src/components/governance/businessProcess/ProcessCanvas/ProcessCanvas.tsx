@@ -10,14 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
 import { Card, Typography } from '@openmetadata/ui-core-components';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactFlow, {
   applyNodeChanges,
   Background,
-  Connection,
   ConnectionMode,
   Edge,
   EdgeProps,
@@ -25,46 +23,120 @@ import ReactFlow, {
   Node,
   NodeChange,
   NodeProps,
+  NodeResizeControl,
   NodeResizer,
   Position,
   ReactFlowProvider,
+  ReactFlowState,
   ResizeParams,
   useReactFlow,
+  useStore,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
+import { shallow } from 'zustand/shallow';
+import { BpmnDiagram, BpmnModel } from './bpmn.types';
 import {
-  MAX_ZOOM_VALUE,
-  MIN_ZOOM_VALUE,
-} from '../../../../constants/Lineage.constants';
-import { CustomControls } from '../../../WorkflowDefinitions/WorkflowBuilder/CustomControls';
-import { Point, ShapeMove } from './bpmn.types';
-import { AddKind } from './bpmnEdit.constants';
+  MAX_FIT_ZOOM,
+  MAX_ZOOM,
+  MIN_LANE_HEIGHT,
+  MIN_LANE_WIDTH,
+  MIN_ZOOM,
+} from './bpmnEdit.constants';
 import {
-  absolutePosition,
-  containerAt,
   FlowEdgeData,
   FLOW_EDGE_TYPE,
   ShapeNodeData,
   SHAPE_NODE_TYPE,
-  toFlowGraph,
 } from './bpmnFlow.utils';
 import { EdgeGlyph, ShapeGlyph } from './BpmnGlyphs';
+import { POOL_BAND } from './BpmnGlyphs.constants';
 import { parseBpmnXml } from './bpmnParse.utils';
-import ElementRename from './ElementRename';
+import CanvasControls from './CanvasControls';
+import { CanvasOverlays, SelectionAnnouncement } from './CanvasOverlays';
+import {
+  buildGraph,
+  dragMoves,
+  isContainerKind,
+  isLayoutChange,
+  snapChange,
+} from './ProcessCanvas.graph';
+import { ProcessCanvasEdit, ProcessCanvasProps } from './ProcessCanvas.types';
+import { Viewport } from './ProcessCanvas.utils';
 import ProcessPalette from './ProcessPalette';
+import { useAddElement } from './useAddElement';
+import { useCanvasKeys } from './useCanvasKeys';
+import { useConnect } from './useConnect';
+import { useHeaderDrag } from './useHeaderDrag';
+import { useRename } from './useRename';
+
+export type { ProcessCanvasEdit, ProcessCanvasProps };
 
 const HIT_WIDTH = 14;
 const NO_LINKS: readonly string[] = [];
-
 const MIN_SHAPE_SIZE = 30;
 const HIDDEN_HANDLE = 'tw:opacity-0 tw:pointer-events-none';
-const EDIT_HANDLE = 'tw:size-2.5 tw:border-0 tw:bg-brand-solid';
+
+const sizeSelector =
+  (id: string, key: 'width' | 'height') => (state: ReactFlowState) =>
+    state.nodeInternals.get(id)?.[key];
+
+interface ShapeResizerProps {
+  isContainer: boolean;
+  onResizeEnd: (event: unknown, size: ResizeParams) => void;
+}
+
+const ShapeResizer = ({ isContainer, onResizeEnd }: ShapeResizerProps) =>
+  isContainer ? (
+    <NodeResizeControl
+      minHeight={MIN_LANE_HEIGHT}
+      minWidth={MIN_LANE_WIDTH}
+      position="bottom-right"
+      onResizeEnd={onResizeEnd}
+    />
+  ) : (
+    <NodeResizer
+      isVisible
+      minHeight={MIN_SHAPE_SIZE}
+      minWidth={MIN_SHAPE_SIZE}
+      onResizeEnd={onResizeEnd}
+    />
+  );
+
+interface HeaderBandProps {
+  id: string;
+  isHorizontal?: boolean;
+  width: number;
+  height: number;
+  onPointerDown: NonNullable<ShapeNodeData['onHeaderDown']>;
+}
+
+/** The transparent band over a lane's or pool's name; dragging it moves the container with its contents. */
+const HeaderBand = ({
+  id,
+  isHorizontal,
+  width,
+  height,
+  onPointerDown,
+}: HeaderBandProps) => (
+  <rect
+    className="nopan nodrag tw:cursor-move"
+    data-testid={`bpmn-header-${id}`}
+    fill="transparent"
+    height={isHorizontal ? height : POOL_BAND}
+    width={isHorizontal ? POOL_BAND : width}
+    onPointerDown={(event) => onPointerDown(id, event)}
+  />
+);
 
 const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
   const { getNode } = useReactFlow();
-  const { width, height } = data.shape.bounds;
-  const { isEditable = false } = data;
-  const handleClass = isEditable ? EDIT_HANDLE : HIDDEN_HANDLE;
+  const liveWidth = useStore(useMemo(() => sizeSelector(id, 'width'), [id]));
+  const liveHeight = useStore(useMemo(() => sizeSelector(id, 'height'), [id]));
+  const { bounds } = data.shape;
+  const width = liveWidth ?? bounds.width;
+  const height = liveHeight ?? bounds.height;
+  const { isEditable = false, onHeaderDown } = data;
+  const isContainer = isContainerKind(data.info.kind);
 
   const handleResizeEnd = (_: unknown, size: ResizeParams) => {
     const at = getNode(id)?.positionAbsolute;
@@ -75,21 +147,18 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
 
   return (
     <>
-      <NodeResizer
-        isVisible={isEditable && selected}
-        minHeight={MIN_SHAPE_SIZE}
-        minWidth={MIN_SHAPE_SIZE}
-        onResizeEnd={handleResizeEnd}
-      />
+      {isEditable && selected && (
+        <ShapeResizer isContainer={isContainer} onResizeEnd={handleResizeEnd} />
+      )}
       <Handle
-        className={handleClass}
-        isConnectable={isEditable}
+        className={HIDDEN_HANDLE}
+        isConnectable={false}
         position={Position.Left}
         type="target"
       />
       <Handle
-        className={handleClass}
-        isConnectable={isEditable}
+        className={HIDDEN_HANDLE}
+        isConnectable={false}
         position={Position.Right}
         type="source"
       />
@@ -102,8 +171,17 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
           info={data.info}
           isLinked={data.isLinked}
           isSelected={selected}
-          shape={data.shape}
+          shape={{ ...data.shape, bounds: { ...bounds, width, height } }}
         />
+        {isEditable && isContainer && onHeaderDown && (
+          <HeaderBand
+            height={height}
+            id={id}
+            isHorizontal={data.shape.isHorizontal}
+            width={width}
+            onPointerDown={onHeaderDown}
+          />
+        )}
       </svg>
     </>
   );
@@ -136,69 +214,69 @@ const BpmnFlowEdge = ({ data, selected }: EdgeProps<FlowEdgeData>) => {
 const nodeTypes = { [SHAPE_NODE_TYPE]: BpmnShapeNode };
 const edgeTypes = { [FLOW_EDGE_TYPE]: BpmnFlowEdge };
 
-export interface ProcessCanvasProps {
-  xml: string;
-  /** which diagram of a multi-diagram file to show, defaults to the first */
-  diagramIndex?: number;
-  /** elements that carry a link, drawn with a small badge */
-  linkedElementIds?: readonly string[];
-  selectedElementId?: string;
-  /** called with the element id, or undefined when the background is clicked */
-  onSelectElement?: (elementId: string | undefined) => void;
-  /** turns on the edit mode; every change is reported here and applied to `xml` by the owner */
-  edit?: ProcessCanvasEdit;
+const viewportSelector = (state: ReactFlowState): Viewport => state.transform;
+
+const useViewport = () => useStore(viewportSelector, shallow);
+
+interface ModelCanvasProps
+  extends Omit<ProcessCanvasProps, 'xml' | 'diagramIndex'> {
+  model: BpmnModel;
+  diagram: BpmnDiagram;
 }
 
-export interface ProcessCanvasEdit {
-  canRedo: boolean;
-  canUndo: boolean;
-  onAdd: (kind: AddKind, at: Point, containerId?: string) => void;
-  onConnect: (sourceId: string, targetId: string) => void;
-  onMove: (moves: ShapeMove[]) => void;
-  onRedo: () => void;
-  onRename: (id: string, name: string) => void;
-  onUndo: () => void;
-}
-
-/** BPMN diagram viewer, editable when given `edit`. Load it through `withSuspenseFallback(lazy(...))`. */
-const ProcessCanvas = ({
-  xml,
-  diagramIndex = 0,
+const ModelCanvas = ({
+  model,
+  diagram,
   linkedElementIds = NO_LINKS,
   selectedElementId,
   edit,
   onSelectElement,
-}: ProcessCanvasProps) => {
+}: ModelCanvasProps) => {
   const { t } = useTranslation();
-  const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
+  const viewport = useViewport();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const stopTracking = useRef<() => void>();
   const linked = useMemo(() => new Set(linkedElementIds), [linkedElementIds]);
 
-  const [renaming, setRenaming] = useState<{ id: string; name: string }>();
+  const [isSnapOn, setSnapOn] = useState(true);
+  const [isDragging, setDragging] = useState(false);
+  const [flowNodes, setFlowNodes] = useState<Node<ShapeNodeData>[]>([]);
 
-  const graph = useMemo(() => {
-    const diagram = parsed.ok ? parsed.model.diagrams[diagramIndex] : undefined;
-    if (!parsed.ok || !diagram) {
-      return { nodes: [], edges: [] };
-    }
-    const flow = toFlowGraph(parsed.model, diagram, linked);
+  const isSnapOnRef = useRef(isSnapOn);
+  isSnapOnRef.current = isSnapOn;
+  const editRef = useRef(edit);
+  editRef.current = edit;
 
-    return edit
-      ? {
-          ...flow,
-          nodes: flow.nodes.map((n) => ({
-            ...n,
-            draggable: true,
-            data: {
-              ...n.data,
-              isEditable: true,
-              onResize: (move: ShapeMove) => edit.onMove([move]),
-            },
-          })),
-        }
-      : flow;
-  }, [parsed, diagramIndex, linked, edit]);
+  const { renaming, startRename, stopRename } = useRename(model, edit);
+  const connect = useConnect({ edit, selectedElementId, stopTracking });
+  const { handleAddAtCenter, handleDrop } = useAddElement({
+    edit,
+    model,
+    diagram,
+    selectedElementId,
+  });
+  const handleHeaderDown = useHeaderDrag({
+    editRef,
+    isSnapOnRef,
+    stopTracking,
+    setFlowNodes,
+    onSelectElement,
+  });
+  useCanvasKeys({
+    edit,
+    hostRef,
+    model,
+    selectedElementId,
+    onSelectElement,
+    onRename: startRename,
+    onEscape: connect.cancelConnect,
+  });
+  useEffect(() => () => stopTracking.current?.(), []);
 
-  const [flowNodes, setFlowNodes] = useState(graph.nodes);
+  const graph = useMemo(
+    () => buildGraph(model, diagram, linked, edit, handleHeaderDown, t),
+    [model, diagram, linked, edit, handleHeaderDown, t]
+  );
   useEffect(() => setFlowNodes(graph.nodes), [graph.nodes]);
 
   const nodes = useMemo(
@@ -216,9 +294,9 @@ const ProcessCanvas = ({
     (changes: NodeChange[]) =>
       setFlowNodes((current) =>
         applyNodeChanges(
-          changes.filter(
-            (c) => c.type === 'position' || c.type === 'dimensions'
-          ),
+          changes
+            .filter(isLayoutChange)
+            .map((c) => snapChange(c, current, isSnapOnRef.current)),
           current
         )
       ),
@@ -227,146 +305,166 @@ const ProcessCanvas = ({
 
   const handleNodeDragStop = useCallback(
     (_: unknown, __: Node, dragged: Node<ShapeNodeData>[]) => {
-      const moves = dragged
-        .filter((n) => !dragged.some((p) => p.id === n.parentNode))
-        .flatMap((n) => {
-          const { x, y, width, height } = n.data.shape.bounds;
-          const at = absolutePosition(n, flowNodes);
-
-          return at.x === x && at.y === y
-            ? []
-            : [{ id: n.id, bounds: { ...at, width, height } }];
-        });
+      setDragging(false);
+      const moves = dragMoves(dragged, flowNodes, isSnapOn);
       if (moves.length > 0) {
         edit?.onMove(moves);
       }
     },
-    [edit, flowNodes]
-  );
-
-  const handleConnect = useCallback(
-    ({ source, target }: Connection) => {
-      if (source && target) {
-        edit?.onConnect(source, target);
-      }
-    },
-    [edit]
-  );
-
-  const handleAdd = useCallback(
-    (kind: AddKind, at: Point) => {
-      if (!parsed.ok) {
-        return;
-      }
-      const diagram = parsed.model.diagrams[diagramIndex];
-      const selected = selectedElementId
-        ? parsed.model.shapes.get(selectedElementId)
-        : undefined;
-      const selectedPool =
-        selected && ['participant', 'lane'].includes(selected.kind)
-          ? selected.id
-          : undefined;
-      const container = diagram
-        ? containerAt(parsed.model, diagram, at)
-        : undefined;
-      edit?.onAdd(
-        kind,
-        at,
-        kind === 'lane' ? selectedPool ?? container : container
-      );
-    },
-    [edit, parsed, diagramIndex, selectedElementId]
-  );
-
-  const requestRename = useCallback(
-    (_: unknown, element: Node | Edge) => {
-      if (edit && parsed.ok) {
-        const info =
-          parsed.model.shapes.get(element.id) ??
-          parsed.model.edges.get(element.id);
-        setRenaming({ id: element.id, name: info?.name ?? '' });
-      }
-    },
-    [edit, parsed]
+    [edit, flowNodes, isSnapOn]
   );
 
   const handleNodeClick = useCallback(
-    (_: unknown, node: Node) => onSelectElement?.(node.id),
-    [onSelectElement]
+    (_: unknown, node: Node) =>
+      connect.connecting
+        ? connect.finishConnect(node.id)
+        : onSelectElement?.(node.id),
+    [connect, onSelectElement]
   );
   const handleEdgeClick = useCallback(
-    (_: unknown, edge: Edge) => onSelectElement?.(edge.id),
-    [onSelectElement]
+    (_: unknown, edge: Edge) => {
+      connect.cancelConnect();
+      onSelectElement?.(edge.id);
+    },
+    [connect, onSelectElement]
   );
-  const handlePaneClick = useCallback(
-    () => onSelectElement?.(undefined),
-    [onSelectElement]
+  const handlePaneClick = useCallback(() => {
+    connect.cancelConnect();
+    onSelectElement?.(undefined);
+  }, [connect, onSelectElement]);
+  const handleRenameRequest = useCallback(
+    (_: unknown, element: Node | Edge) => startRename(element.id),
+    [startRename]
   );
 
-  if (!parsed.ok) {
-    return (
-      <Card className="tw:p-6" data-testid="process-canvas-error">
-        <Typography as="p" size="text-sm">
-          {t('server.unexpected-error')}
-        </Typography>
-        <Typography as="p" className="tw:text-secondary" size="text-xs">
-          {parsed.error}
-        </Typography>
-      </Card>
-    );
-  }
+  const selected =
+    model.shapes.get(selectedElementId ?? '') ??
+    model.edges.get(selectedElementId ?? '');
 
   return (
-    <Card
-      className="tw:relative tw:flex-1 tw:min-h-0 tw:w-full tw:h-full tw:overflow-hidden tw:bg-surface"
-      data-testid="process-canvas">
-      <ReactFlowProvider>
-        <ReactFlow
-          elementsSelectable
-          fitView
-          connectionMode={ConnectionMode.Loose}
-          deleteKeyCode={null}
-          edgeTypes={edgeTypes}
-          edges={edges}
-          fitViewOptions={{ padding: 0.1 }}
-          maxZoom={MAX_ZOOM_VALUE}
-          minZoom={MIN_ZOOM_VALUE}
-          nodeTypes={nodeTypes}
-          nodes={nodes}
-          nodesConnectable={Boolean(edit)}
-          nodesDraggable={Boolean(edit)}
-          onConnect={handleConnect}
-          onEdgeClick={handleEdgeClick}
-          onEdgeDoubleClick={requestRename}
-          onNodeClick={handleNodeClick}
-          onNodeDoubleClick={requestRename}
-          onNodeDragStop={handleNodeDragStop}
-          onNodesChange={edit ? handleNodesChange : undefined}
-          onPaneClick={handlePaneClick}>
-          <Background />
-          {edit && <ProcessPalette onAdd={handleAdd} />}
-          <CustomControls
-            allowStructuralGraphEdits={false}
-            canRedo={edit?.canRedo}
-            canUndo={edit?.canUndo}
-            isViewMode={!edit}
-            onRedo={edit?.onRedo}
-            onUndo={edit?.onUndo}
+    <div
+      className="tw:flex tw:h-full tw:min-h-0 tw:w-full"
+      data-testid="process-canvas-layout">
+      {edit && <ProcessPalette onAdd={handleAddAtCenter} />}
+      <Card
+        className="tw:relative tw:min-w-0 tw:flex-1 tw:h-full tw:overflow-hidden tw:bg-surface"
+        data-testid="process-canvas">
+        <div
+          className="tw:relative tw:size-full"
+          ref={hostRef}
+          role="presentation"
+          onDragOver={(event) => edit && event.preventDefault()}
+          onDrop={handleDrop}
+          onPointerMove={(event) =>
+            connect.trackPointerTo({ x: event.clientX, y: event.clientY })
+          }>
+          <ReactFlow
+            disableKeyboardA11y
+            elementsSelectable
+            fitView
+            panOnDrag
+            panOnScroll
+            zoomOnPinch
+            connectOnClick={false}
+            connectionMode={ConnectionMode.Loose}
+            deleteKeyCode={null}
+            edgeTypes={edgeTypes}
+            edges={edges}
+            fitViewOptions={{ padding: 0.1, maxZoom: MAX_FIT_ZOOM }}
+            maxZoom={MAX_ZOOM}
+            minZoom={MIN_ZOOM}
+            multiSelectionKeyCode={null}
+            nodeTypes={nodeTypes}
+            nodes={nodes}
+            nodesConnectable={false}
+            nodesDraggable={Boolean(edit)}
+            selectionKeyCode={null}
+            zoomActivationKeyCode={['Meta', 'Control']}
+            zoomOnDoubleClick={false}
+            zoomOnScroll={false}
+            onEdgeClick={handleEdgeClick}
+            onEdgeDoubleClick={handleRenameRequest}
+            onNodeClick={handleNodeClick}
+            onNodeDoubleClick={handleRenameRequest}
+            onNodeDragStart={() => setDragging(true)}
+            onNodeDragStop={handleNodeDragStop}
+            onNodesChange={edit ? handleNodesChange : undefined}
+            onPaneClick={handlePaneClick}>
+            <Background />
+            <CanvasControls
+              edit={
+                edit && {
+                  canRedo: edit.canRedo,
+                  canUndo: edit.canUndo,
+                  isSnapOn,
+                  routing: edit.routing,
+                  onRedo: edit.onRedo,
+                  onRoutingChange: edit.onRoutingChange,
+                  onSnapChange: setSnapOn,
+                  onUndo: edit.onUndo,
+                }
+              }
+            />
+          </ReactFlow>
+          <CanvasOverlays
+            connecting={connect.connecting}
+            diagram={diagram}
+            edit={edit}
+            host={hostRef.current?.getBoundingClientRect()}
+            isDragging={isDragging}
+            model={model}
+            renaming={renaming}
+            selectedId={selectedElementId}
+            viewport={viewport}
+            onConnectStart={(from) => connect.setConnecting({ from })}
+            onHandleDown={connect.startHandleDrag}
+            onRenameDone={stopRename}
           />
-        </ReactFlow>
-        {renaming && (
-          <ElementRename
-            name={renaming.name}
-            onCancel={() => setRenaming(undefined)}
-            onCommit={(name) => {
-              edit?.onRename(renaming.id, name.trim());
-              setRenaming(undefined);
-            }}
-          />
-        )}
-      </ReactFlowProvider>
+          <SelectionAnnouncement selected={selected} />
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+const CanvasError = ({ detail }: { detail?: string }) => {
+  const { t } = useTranslation();
+
+  return (
+    <Card className="tw:p-6" data-testid="process-canvas-error">
+      <Typography as="p" size="text-sm">
+        {t('server.unexpected-error')}
+      </Typography>
+      <Typography as="p" color="secondary" size="text-xs">
+        {detail}
+      </Typography>
     </Card>
   );
 };
+
+const ProcessCanvasBody = ({
+  xml,
+  diagramIndex = 0,
+  ...rest
+}: ProcessCanvasProps) => {
+  const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
+  if (!parsed.ok) {
+    return <CanvasError detail={parsed.error} />;
+  }
+  const diagram = parsed.model.diagrams[diagramIndex];
+
+  return diagram ? (
+    <ModelCanvas diagram={diagram} model={parsed.model} {...rest} />
+  ) : (
+    <CanvasError />
+  );
+};
+
+/** BPMN diagram viewer, editable when given `edit`. Load it through `withSuspenseFallback(lazy(...))`. */
+const ProcessCanvas = (props: ProcessCanvasProps) => (
+  <ReactFlowProvider>
+    <ProcessCanvasBody {...props} />
+  </ReactFlowProvider>
+);
 
 export default ProcessCanvas;

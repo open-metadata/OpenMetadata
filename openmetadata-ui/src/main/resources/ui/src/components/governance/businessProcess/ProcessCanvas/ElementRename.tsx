@@ -11,41 +11,62 @@
  *  limitations under the License.
  */
 
-import { Card, Input } from '@openmetadata/ui-core-components';
-import { useState } from 'react';
+import { Input } from '@openmetadata/ui-core-components';
+import { CSSProperties, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 interface ElementRenameProps {
   name: string;
+  /** where the field sits, as pixels from the top left of the canvas */
+  style: CSSProperties;
+  /** classes that shift the field around the point given by `style` */
+  className?: string;
   onCancel: () => void;
   onCommit: (name: string) => void;
 }
 
-const ElementRename = ({ name, onCancel, onCommit }: ElementRenameProps) => {
+/** The field opened by a double click or Enter; it ends once, by Enter or blur committing, or Escape cancelling. */
+const ElementRename = ({
+  name,
+  style,
+  className = '',
+  onCancel,
+  onCommit,
+}: ElementRenameProps) => {
   const { t } = useTranslation();
   const [value, setValue] = useState(name);
+  const isDone = useRef(false);
+
+  const finish = (end: () => void) => {
+    if (!isDone.current) {
+      isDone.current = true;
+      end();
+    }
+  };
 
   return (
-    <Card
-      className="tw:absolute tw:top-3 tw:left-1/2 tw:z-10 tw:w-72 tw:-translate-x-1/2 tw:p-2"
-      data-testid="process-rename">
+    <div
+      className={`tw:absolute tw:z-20 ${className}`}
+      data-testid="process-rename"
+      style={style}>
       <Input
-        // eslint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the user's double click
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the user's double click or Enter
         autoFocus
         aria-label={t('label.rename')}
         inputDataTestId="process-rename-input"
         value={value}
-        onBlur={() => onCommit(value)}
+        onBlur={() => finish(() => onCommit(value))}
         onChange={setValue}
         onKeyDown={(e) => {
+          e.stopPropagation();
           if (e.key === 'Enter') {
-            onCommit(value);
+            finish(() => onCommit(value));
           } else if (e.key === 'Escape') {
-            onCancel();
+            finish(onCancel);
           }
         }}
       />
-    </Card>
+    </div>
   );
 };
 

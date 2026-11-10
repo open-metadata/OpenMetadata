@@ -14,12 +14,18 @@
 import { Bounds } from './bpmn.types';
 import {
   addElement,
+  appendElement,
   blankDiagramXml,
   connect,
+  connectionRefusal,
   deleteElement,
   editXml,
   moveShape,
+  nudgeShape,
   rename,
+  rerouteAll,
+  route,
+  xmlParseError,
 } from './bpmnEdit.utils';
 import { parseBpmnXml } from './bpmnParse.utils';
 
@@ -165,10 +171,10 @@ describe('addElement', () => {
     expect(id).toMatch(/^Task_[0-9a-z]{8}$/);
     expect(byId(doc, id ?? '')?.parentElement?.getAttribute('id')).toBe('P');
     expect(boundsOf(doc, id ?? '')).toEqual({
-      x: 350,
-      y: 260,
-      width: 100,
-      height: 80,
+      x: 334,
+      y: 262,
+      width: 132,
+      height: 76,
     });
     expect(di(doc, id ?? '')?.parentElement?.getAttribute('id')).toBe('Pl');
   });
@@ -618,5 +624,392 @@ describe('a diagram built from the blank document', () => {
     expect(model?.generatedLayout).toBe(false);
     expect(model?.diagrams[0].shapes).toHaveLength(2);
     expect(model?.diagrams[0].edges).toHaveLength(1);
+  });
+});
+
+describe('addElement for every palette kind', () => {
+  const ID = (type: string) => `${type}_00000000`;
+  const added = (
+    kind: Parameters<typeof addElement>[1]['kind'],
+    name?: string
+  ) => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    const { out } = run(blankDiagramXml(), (d) =>
+      addElement(d, { kind, at: { x: 200, y: 200 }, name })
+    );
+    random.mockRestore();
+
+    return out;
+  };
+
+  it.each([
+    ['userTask', 'UserTask', 'User task', 134, 162, 132, 76],
+    ['serviceTask', 'ServiceTask', 'Service task', 134, 162, 132, 76],
+    ['scriptTask', 'ScriptTask', 'Script task', 134, 162, 132, 76],
+    ['sendTask', 'SendTask', 'Send task', 134, 162, 132, 76],
+    ['receiveTask', 'ReceiveTask', 'Receive task', 134, 162, 132, 76],
+    ['manualTask', 'ManualTask', 'Manual task', 134, 162, 132, 76],
+    [
+      'businessRuleTask',
+      'BusinessRuleTask',
+      'Business rule',
+      134,
+      162,
+      132,
+      76,
+    ],
+    ['eventBasedGateway', 'EventBasedGateway', '', 175, 175, 50, 50],
+  ] as const)(
+    'writes %s as a semantic element with its diagram shape',
+    (kind, type, name, x, y, w, h) => {
+      const out = added(kind, name || undefined);
+      const label = name ? ` name="${name}"` : '';
+
+      expect(out).toContain(
+        `<bpmn:${kind} id="${ID(type)}"${label}/></bpmn:process>`
+      );
+      expect(out).toContain(
+        `<bpmndi:BPMNShape id="${ID(type)}_di" bpmnElement="${ID(
+          type
+        )}"><dc:Bounds x="${x}" y="${y}" width="${w}" height="${h}"/></bpmndi:BPMNShape>`
+      );
+    }
+  );
+
+  it('writes a collapsed sub-process', () => {
+    const out = added('subProcess', 'Sub-process');
+
+    expect(out).toContain(
+      `<bpmn:subProcess id="${ID('SubProcess')}" name="Sub-process"/>`
+    );
+    expect(out).toContain(
+      `<bpmndi:BPMNShape id="${ID('SubProcess')}_di" bpmnElement="${ID(
+        'SubProcess'
+      )}" isExpanded="false"><dc:Bounds x="110" y="145" width="180" height="110"/></bpmndi:BPMNShape>`
+    );
+  });
+
+  it('writes a timer catch event that waits one day', () => {
+    const out = added('intermediateTimer', 'Wait');
+
+    expect(out).toContain(
+      `<bpmn:intermediateCatchEvent id="${ID(
+        'IntermediateCatchEvent'
+      )}" name="Wait"><bpmn:timerEventDefinition><bpmn:timeDuration>P1D</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`
+    );
+    expect(out).toContain(
+      `<bpmndi:BPMNShape id="${ID(
+        'IntermediateCatchEvent'
+      )}_di" bpmnElement="${ID(
+        'IntermediateCatchEvent'
+      )}"><dc:Bounds x="182" y="182" width="36" height="36"/></bpmndi:BPMNShape>`
+    );
+  });
+
+  it('writes a message catch event', () => {
+    expect(added('intermediateMessage')).toContain(
+      `<bpmn:intermediateCatchEvent id="${ID(
+        'IntermediateCatchEvent'
+      )}"><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>`
+    );
+  });
+
+  it('shows the exclusive gateway marker', () => {
+    expect(added('exclusiveGateway')).toContain(
+      `<bpmndi:BPMNShape id="${ID('ExclusiveGateway')}_di" bpmnElement="${ID(
+        'ExclusiveGateway'
+      )}" isMarkerVisible="true">`
+    );
+  });
+
+  it('writes the text of an annotation from its name', () => {
+    expect(added('textAnnotation', 'Annotation')).toContain(
+      `<bpmn:textAnnotation id="${ID(
+        'TextAnnotation'
+      )}"><bpmn:text>Annotation</bpmn:text></bpmn:textAnnotation>`
+    );
+  });
+
+  it('puts a lane into the process of a diagram without pools and gives it the nodes inside', () => {
+    const start = run(blankDiagramXml(), (d) =>
+      addElement(d, { kind: 'startEvent', at: { x: 100, y: 100 } })
+    );
+    const lane = run(start.out, (d) =>
+      addElement(d, { kind: 'lane', at: { x: 480, y: 100 }, name: 'Sales' })
+    );
+    const laneEl = byId(lane.doc, lane.result ?? '');
+
+    expect(laneEl?.parentElement?.localName).toBe('laneSet');
+    expect(laneEl?.getAttribute('name')).toBe('Sales');
+    expect(refs(laneEl, 'flowNodeRef')).toEqual([start.result]);
+    expect(boundsOf(lane.doc, lane.result ?? '')).toEqual({
+      x: 0,
+      y: 15,
+      width: 960,
+      height: 170,
+    });
+  });
+});
+
+describe('appendElement', () => {
+  it('places the element right of the source, connected, in the lane it lands in', () => {
+    const { result: id, doc } = run(PROCESS_XML, (d) =>
+      appendElement(d, { sourceId: 'S', kind: 'task' })
+    );
+
+    expect(boundsOf(doc, id ?? '')).toEqual({
+      x: 156,
+      y: 132,
+      width: 132,
+      height: 76,
+    });
+    expect(refs(byId(doc, 'L2'), 'flowNodeRef')).toEqual([id]);
+    expect(
+      Array.from(doc.getElementsByTagNameNS('*', 'sequenceFlow')).some(
+        (f) =>
+          f.getAttribute('sourceRef') === 'S' &&
+          f.getAttribute('targetRef') === id
+      )
+    ).toBe(true);
+  });
+
+  it('moves down a row for as long as the spot next to the source is taken', () => {
+    const start = run(blankDiagramXml(), (d) =>
+      addElement(d, { kind: 'startEvent', at: { x: 100, y: 100 } })
+    );
+    const first = run(start.out, (d) =>
+      appendElement(d, { sourceId: start.result ?? '', kind: 'task' })
+    );
+    const second = run(first.out, (d) =>
+      appendElement(d, { sourceId: start.result ?? '', kind: 'userTask' })
+    );
+
+    expect(boundsOf(first.doc, first.result ?? '')).toEqual({
+      x: 188,
+      y: 62,
+      width: 132,
+      height: 76,
+    });
+    expect(boundsOf(second.doc, second.result ?? '')).toEqual({
+      x: 188,
+      y: 182,
+      width: 132,
+      height: 76,
+    });
+  });
+
+  it('refuses to append after an end event or from a lane', () => {
+    const { result } = run(PROCESS_XML, (d) => {
+      const end = addElement(d, { kind: 'endEvent', at: { x: 0, y: 0 } }) ?? '';
+
+      return [
+        appendElement(d, { sourceId: end, kind: 'task' }),
+        appendElement(d, { sourceId: 'L1', kind: 'task' }),
+      ];
+    });
+
+    expect(result).toEqual([undefined, undefined]);
+  });
+});
+
+describe('connectionRefusal', () => {
+  it('names the reason for every refused connection', () => {
+    const { result } = run(PROCESS_XML, (d) => {
+      const end = addElement(d, { kind: 'endEvent', at: { x: 0, y: 0 } }) ?? '';
+      const ask = (sourceId: string, targetId: string) =>
+        connectionRefusal(d, { sourceId, targetId });
+
+      return {
+        self: ask('T', 'T'),
+        intoLane: ask('T', 'L1'),
+        outOfLane: ask('L1', 'T'),
+        outOfStore: ask('D', 'T'),
+        intoStore: ask('T', 'D'),
+        outOfNote: ask('A', 'T'),
+        intoNote: ask('T', 'A'),
+        outOfEnd: ask(end, 'T'),
+        intoStart: ask('T', 'S'),
+        duplicate: ask('S', 'T'),
+        allowed: ask('G', 'T'),
+        unknown: ask('T', 'missing'),
+      };
+    });
+
+    expect(result).toEqual({
+      self: 'selfLoop',
+      intoLane: 'unsupported',
+      outOfLane: 'unsupported',
+      outOfStore: 'unsupported',
+      intoStore: 'unsupported',
+      outOfNote: 'unsupported',
+      intoNote: 'unsupported',
+      outOfEnd: 'outOfEnd',
+      intoStart: 'intoStart',
+      duplicate: 'duplicate',
+      allowed: undefined,
+      unknown: 'unsupported',
+    });
+  });
+});
+
+describe('nudgeShape and lanes', () => {
+  it('moves a shape by the step and re-routes its flows', () => {
+    const { doc } = run(PROCESS_XML, (d) =>
+      nudgeShape(d, { id: 'G', dx: 50, dy: 0 })
+    );
+
+    expect(boundsOf(doc, 'G')).toEqual({
+      x: 400,
+      y: 25,
+      width: 50,
+      height: 50,
+    });
+    expect(points(doc, 'F2')[3]).toEqual([400, 50]);
+  });
+
+  it('ignores a nudge of an element without a shape', () => {
+    expect(
+      run(PROCESS_XML, (d) => nudgeShape(d, { id: 'F1', dx: 10, dy: 0 })).result
+    ).toBeUndefined();
+  });
+
+  it('carries the elements inside a lane when the lane moves', () => {
+    const { doc } = run(PROCESS_XML, (d) =>
+      nudgeShape(d, { id: 'L1', dx: 0, dy: 10 })
+    );
+
+    expect(boundsOf(doc, 'L1')).toEqual({
+      x: 0,
+      y: 10,
+      width: 600,
+      height: 100,
+    });
+    expect(boundsOf(doc, 'S')).toEqual({ x: 50, y: 42, width: 36, height: 36 });
+    expect(boundsOf(doc, 'T')).toEqual({
+      x: 150,
+      y: 30,
+      width: 100,
+      height: 80,
+    });
+    expect(boundsOf(doc, 'L2').y).toBe(100);
+  });
+
+  it('never resizes a lane below 300 x 100', () => {
+    const { doc } = run(PROCESS_XML, (d) =>
+      moveShape(d, {
+        id: 'L1',
+        bounds: { x: 0, y: 0, width: 120, height: 40 },
+      })
+    );
+
+    expect(boundsOf(doc, 'L1')).toEqual({
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 100,
+    });
+  });
+
+  it('keeps the size of a small lane that is only moved', () => {
+    const small = PROCESS_XML.replace(
+      'x="0" y="100" width="600" height="100"',
+      'x="0" y="100" width="200" height="60"'
+    );
+    const { doc } = run(small, (d) =>
+      nudgeShape(d, { id: 'L2', dx: 0, dy: 10 })
+    );
+
+    expect(boundsOf(doc, 'L2')).toEqual({
+      x: 0,
+      y: 110,
+      width: 200,
+      height: 60,
+    });
+  });
+});
+
+describe('routing', () => {
+  const gateway = { x: 350, y: 25, width: 50, height: 50 };
+  const below = { x: 500, y: 200, width: 100, height: 80 };
+  const above = { x: 500, y: -150, width: 100, height: 80 };
+
+  it('leaves a gateway from the bottom vertex for a row below', () => {
+    expect(route(gateway, below, { fromGateway: true })).toEqual([
+      { x: 375, y: 75 },
+      { x: 375, y: 240 },
+      { x: 500, y: 240 },
+    ]);
+  });
+
+  it('leaves a gateway from the top vertex for a row above', () => {
+    expect(route(gateway, above, { fromGateway: true })).toEqual([
+      { x: 375, y: 25 },
+      { x: 375, y: -110 },
+      { x: 500, y: -110 },
+    ]);
+  });
+
+  it('leaves a gateway from its side when the target is on the same row', () => {
+    expect(
+      route(
+        gateway,
+        { x: 500, y: 20, width: 100, height: 60 },
+        { fromGateway: true }
+      )
+    ).toEqual([
+      { x: 400, y: 50 },
+      { x: 500, y: 50 },
+    ]);
+  });
+
+  it('draws one line between the borders for the straight option', () => {
+    expect(route(gateway, below, { style: 'straight' })).toEqual([
+      { x: 398, y: 75 },
+      { x: 513, y: 200 },
+    ]);
+  });
+
+  it('writes the routing of a new flow from a gateway into the diagram', () => {
+    const doc = run(PROCESS_XML, (d) => {
+      const task =
+        addElement(d, { kind: 'task', at: { x: 550, y: 240 } }) ?? '';
+
+      return connect(d, { sourceId: 'G', targetId: task });
+    }).doc;
+    const flow = Array.from(doc.getElementsByTagNameNS('*', 'sequenceFlow')).at(
+      -1
+    );
+
+    expect(points(doc, flow?.getAttribute('id') ?? '')).toEqual([
+      [375, 75],
+      [375, 240],
+      [484, 240],
+    ]);
+  });
+
+  it('redraws every flow straight on request', () => {
+    const { doc, result } = run(PROCESS_XML, (d) => rerouteAll(d, 'straight'));
+
+    expect(result).toBe(true);
+    expect(points(doc, 'F1')).toEqual([
+      [86, 51],
+      [150, 56],
+    ]);
+  });
+});
+
+describe('editXml encoding and xmlParseError', () => {
+  it('declares UTF-8 for a document that was declared another encoding', () => {
+    const latin = PROCESS_XML.replace('UTF-8', 'ISO-8859-1');
+    const { xml } = editXml(latin, (d) =>
+      addElement(d, { kind: 'task', at: { x: 0, y: 0 } })
+    );
+
+    expect(xml.split('\n')[0]).toBe('<?xml version="1.0" encoding="UTF-8"?>');
+  });
+
+  it('reports malformed XML and accepts well-formed XML', () => {
+    expect(xmlParseError('<a><b></a>')).toEqual(expect.stringMatching(/\S/));
+    expect(xmlParseError(PROCESS_XML)).toBeUndefined();
   });
 });

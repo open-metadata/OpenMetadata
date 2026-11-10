@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { PointerEvent as ReactPointerEvent } from 'react';
 import { Edge, Node, XYPosition } from 'reactflow';
 import {
   Bounds,
@@ -32,6 +33,8 @@ export interface ShapeNodeData {
   isEditable?: boolean;
   /** called when a resize of this node ends */
   onResize?: (move: ShapeMove) => void;
+  /** a press on the header band of a pool or lane, which moves it with its contents */
+  onHeaderDown?: (id: string, event: ReactPointerEvent<SVGRectElement>) => void;
 }
 
 export interface FlowEdgeData {

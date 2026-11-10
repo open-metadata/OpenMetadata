@@ -28,9 +28,6 @@ jest.mock(
 jest.mock('../../../../hooks/useFqn', () => ({
   useFqn: () => ({ fqn: 'orders-flow' }),
 }));
-jest.mock('../../../../hooks/useApplicationStore', () => ({
-  useApplicationStore: () => ({ currentUser: { id: 'u-1' } }),
-}));
 jest.mock('../../../../rest/businessProcessAPI', () => ({
   getBusinessProcessByFqn: jest.fn(),
 }));
@@ -42,10 +39,6 @@ jest.mock(
   () => ({ __esModule: true, default: () => <div data-testid="skeleton" /> })
 );
 jest.mock(
-  '../../../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component',
-  () => ({ DataAssetsHeader: () => <div data-testid="data-assets-header" /> })
-);
-jest.mock(
   '../../../../components/governance/businessProcess/BusinessProcessDiagram/BusinessProcessDiagram',
   () => ({
     __esModule: true,
@@ -54,9 +47,9 @@ jest.mock(
     ),
   })
 );
-jest.mock('../../../../components/PageLayoutV1/PageLayoutV1', () => ({
+jest.mock('../../../../components/common/DocumentTitle/DocumentTitle', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  default: () => null,
 }));
 
 const grant = (permissions: Record<string, boolean>) =>
@@ -100,7 +93,7 @@ describe('BusinessProcessPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders the header and the diagram, editable only with EditAll', async () => {
+  it('renders the diagram, editable only with EditAll', async () => {
     grant({ ViewBasic: true, EditAll: true });
     (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
       id: 'pm-1',
@@ -110,11 +103,26 @@ describe('BusinessProcessPage', () => {
 
     renderPage();
 
-    expect(await screen.findByTestId('data-assets-header')).toBeInTheDocument();
-    expect(screen.getByTestId('diagram')).toHaveTextContent('true');
+    expect(await screen.findByTestId('diagram')).toHaveTextContent('true');
     expect(getBusinessProcessByFqn).toHaveBeenCalledWith('orders-flow', {
       fields: 'owners,followers,tags,domains,dataProducts,votes,document',
     });
+  });
+
+  it('marks a deleted process', async () => {
+    grant({ ViewBasic: true, EditAll: true });
+    (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
+      id: 'pm-1',
+      name: 'orders-flow',
+      deleted: true,
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByTestId('business-process-deleted')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('diagram')).toHaveTextContent('false');
   });
 
   it('is read-only without EditAll', async () => {

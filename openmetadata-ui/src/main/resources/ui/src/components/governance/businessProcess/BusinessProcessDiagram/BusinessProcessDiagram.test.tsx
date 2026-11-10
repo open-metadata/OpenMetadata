@@ -18,7 +18,6 @@ import {
   putBusinessProcessDocument,
 } from '../../../../rest/businessProcessAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
-import { COLLABORATION_XML } from '../ProcessCanvas/ProcessCanvas.mock';
 import BusinessProcessDiagram from './BusinessProcessDiagram';
 
 jest.mock('../../../../rest/businessProcessAPI', () => ({
@@ -27,27 +26,26 @@ jest.mock('../../../../rest/businessProcessAPI', () => ({
   patchBusinessProcessLinks: jest.fn(),
   putBusinessProcessDocument: jest.fn(),
 }));
-jest.mock('../ProcessCanvas/ProcessCanvas', () => ({
-  __esModule: true,
-  default: ({ linkedElementIds }: { linkedElementIds: string[] }) => (
-    <div data-testid="canvas">{linkedElementIds.join(',')}</div>
-  ),
-}));
-
-jest.mock('../ProcessDiagramEditor/ProcessDiagramEditor', () => ({
+jest.mock('../ProcessDesigner/ProcessDesigner', () => ({
   __esModule: true,
   default: ({
-    xml,
+    canEdit,
     sha256,
-    onClose,
+    xml,
+    links,
+    renderActions,
   }: {
-    xml?: string;
+    canEdit: boolean;
     sha256?: string;
-    onClose: (refresh: boolean) => void;
+    xml?: string;
+    links?: { links: Array<{ elementId: string; dangling?: boolean }> };
+    renderActions: (state: { isDirty: boolean }) => React.ReactNode;
   }) => (
-    <button data-testid="editor" onClick={() => onClose(false)}>
-      {sha256 ?? 'blank'}:{xml ?? 'blank'}
-    </button>
+    <div data-testid="designer">
+      {String(canEdit)}|{sha256 ?? 'blank'}|{xml ?? 'blank'}|
+      {links?.links.length ?? 0}
+      {renderActions({ isDirty: false })}
+    </div>
   ),
 }));
 
@@ -107,47 +105,36 @@ describe('BusinessProcessDiagram', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('draws the document and badges each linked element once, skipping removed ones', async () => {
-    (getBusinessProcessDocument as jest.Mock).mockResolvedValue(
-      COLLABORATION_XML
-    );
+  it('opens the document and its links in the designer with upload and download for an editor', async () => {
+    (getBusinessProcessDocument as jest.Mock).mockResolvedValue('<doc/>');
 
     renderDiagram({ canEdit: true, withDocument: true });
 
-    expect(await screen.findByTestId('canvas')).toHaveTextContent(/^taskA$/);
+    expect(await screen.findByTestId('designer')).toHaveTextContent(
+      'true|abc|<doc/>|3'
+    );
     expect(getBusinessProcessDocument).toHaveBeenCalledWith('pm-1');
     expect(screen.getByTestId('business-process-upload')).toBeInTheDocument();
     expect(screen.getByTestId('business-process-download')).toBeInTheDocument();
   });
 
-  it('opens the editor on a blank diagram from Draw and returns to the empty state on close', () => {
+  it('opens the designer on a blank diagram from Draw', () => {
     renderDiagram({ canEdit: true, withDocument: false });
 
     fireEvent.click(screen.getByRole('button', { name: 'label.draw' }));
 
-    expect(screen.getByTestId('editor')).toHaveTextContent('blank:blank');
-
-    fireEvent.click(screen.getByTestId('editor'));
-
-    expect(screen.getByTestId('business-process-empty')).toBeInTheDocument();
+    expect(screen.getByTestId('designer')).toHaveTextContent(
+      'true|blank|blank'
+    );
+    expect(screen.queryByTestId('business-process-empty')).toBeNull();
   });
 
-  it('opens the editor on the current document and hash from Edit', async () => {
-    (getBusinessProcessDocument as jest.Mock).mockResolvedValue('<doc/>');
-    renderDiagram({ canEdit: true, withDocument: true });
-
-    fireEvent.click(await screen.findByTestId('business-process-edit'));
-
-    expect(screen.getByTestId('editor')).toHaveTextContent('abc:<doc/>');
-  });
-
-  it('offers a viewer neither Edit nor Draw', async () => {
+  it('gives a viewer the designer read-only without upload or Draw', async () => {
     (getBusinessProcessDocument as jest.Mock).mockResolvedValue('<doc/>');
     renderDiagram({ canEdit: false, withDocument: true });
 
-    await screen.findByTestId('canvas');
-
-    expect(screen.queryByTestId('business-process-edit')).toBeNull();
+    expect(await screen.findByTestId('designer')).toHaveTextContent('false|');
+    expect(screen.queryByTestId('business-process-upload')).toBeNull();
   });
 
   it('uploads the chosen file itself, not its text, so the stored bytes are the file bytes', async () => {

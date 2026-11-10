@@ -17,9 +17,15 @@ import {
   ACTIVITY_KINDS,
   AddKind,
   ADD_KIND_SIZES,
+  CATCH_EVENT_DEFINITIONS,
+  ConnectionRefusal,
   FLOW_NODE_KINDS,
   HEADER_CHILDREN,
   LINK_ELEMENTS,
+  MIN_LANE_HEIGHT,
+  MIN_LANE_WIDTH,
+  Routing,
+  TIMER_DEFAULT_DURATION,
 } from './bpmnEdit.constants';
 import { area, containsCenter } from './bpmnFlow.utils';
 import {
@@ -283,10 +289,46 @@ const transpose = (b: Bounds): Bounds => ({
 });
 const swap = (p: Point): Point => ({ x: p.y, y: p.x });
 
-/** An elbow route between the facing sides of two shapes. */
-export const route = (a: Bounds, b: Bounds): Point[] => {
+interface RouteOptions {
+  style?: Routing;
+  /** a gateway leaves from its top or bottom vertex towards another row */
+  fromGateway?: boolean;
+}
+
+const clipToEdge = (b: Bounds, from: Point, to: Point): Point => {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (!dx && !dy) {
+    return from;
+  }
+  const t = Math.min(
+    dx ? b.width / 2 / Math.abs(dx) : Infinity,
+    dy ? b.height / 2 / Math.abs(dy) : Infinity
+  );
+
+  return { x: Math.round(from.x + dx * t), y: Math.round(from.y + dy * t) };
+};
+
+/** An elbow route between the facing sides of two shapes, or a line between their borders. */
+export const route = (
+  a: Bounds,
+  b: Bounds,
+  { style, fromGateway }: RouteOptions = {}
+): Point[] => {
   const ac = centerOf(a);
   const bc = centerOf(b);
+  if (style === 'straight') {
+    return [clipToEdge(a, ac, bc), clipToEdge(b, bc, ac)];
+  }
+  if (fromGateway && Math.abs(bc.y - ac.y) > a.height / 2 && b.x > ac.x) {
+    const top = bc.y < ac.y;
+
+    return [
+      { x: ac.x, y: top ? a.y : a.y + a.height },
+      { x: ac.x, y: bc.y },
+      { x: b.x, y: bc.y },
+    ];
+  }
   if (Math.abs(bc.x - ac.x) < Math.abs(bc.y - ac.y)) {
     return route(transpose(a), transpose(b)).map(swap);
   }
@@ -318,10 +360,47 @@ const addFlowRef = (parent: Element, name: string, id: string) => {
   );
 };
 
-const laneSetOf = (doc: Document, container: Element) => {
-  const isLane = container.localName === 'lane';
+const relane = (doc: Document, node: Element, to: Bounds) => {
+  const process = ancestor(node, 'process');
+  const id = node.getAttribute('id');
+  const lanes = semantic(doc).filter(
+    (e) => e.localName === 'lane' && ancestor(e, 'process') === process
+  );
+  const target = lanes
+    .flatMap((lane) => {
+      const b = shapeBounds(doc, lane.getAttribute('id') ?? '');
+
+      return b && containsCenter(b, to) ? [{ lane, b }] : [];
+    })
+    .sort((x, y) => area(x.b) - area(y.b))[0];
+  lanes.forEach((lane) =>
+    modelChildren(lane, 'flowNodeRef')
+      .filter((ref) => localPart(ref.textContent) === id)
+      .forEach((ref) => ref.remove())
+  );
+  if (target && id) {
+    addFlowRef(target.lane, 'flowNodeRef', id);
+  }
+};
+
+/** Gives every flow node the innermost lane its center is in. */
+const syncLaneRefs = (doc: Document) =>
+  semantic(doc)
+    .filter((e) => FLOW_NODE_KINDS.has(e.localName))
+    .forEach((node) => {
+      const to = shapeBounds(doc, node.getAttribute('id') ?? '');
+      if (to) {
+        relane(doc, node, to);
+      }
+    });
+
+const ownerProcess = (doc: Document, container?: Element) =>
+  container ? processOf(doc, container) : rootProcess(doc);
+
+const laneSetOf = (doc: Document, container?: Element) => {
+  const isLane = container?.localName === 'lane';
   const name = isLane ? 'childLaneSet' : 'laneSet';
-  const owner = isLane ? container : processOf(doc, container);
+  const owner = container && isLane ? container : ownerProcess(doc, container);
   const existing = modelChildren(owner, name)[0];
   if (existing) {
     return existing;
@@ -354,68 +433,125 @@ const scopeOf = (doc: Document, containerId?: string) => {
   return { parent: rootProcess(doc) };
 };
 
-const insertSemantic = (
+const elementOf = (kind: AddKind): string =>
+  kind in CATCH_EVENT_DEFINITIONS ? 'intermediateCatchEvent' : kind;
+
+const addEventDefinition = (el: Element, kind: AddKind) => {
+  const definition =
+    CATCH_EVENT_DEFINITIONS[kind as keyof typeof CATCH_EVENT_DEFINITIONS];
+  if (!definition) {
+    return;
+  }
+  const doc = el.ownerDocument;
+  const child = create(doc, MODEL_NS, definition);
+  if (definition === 'timerEventDefinition') {
+    const duration = create(doc, MODEL_NS, 'timeDuration');
+    duration.textContent = TIMER_DEFAULT_DURATION;
+    child.append(duration);
+  }
+  el.append(child);
+};
+
+interface NewElement {
+  kind: AddKind;
+  id: string;
+  name?: string;
+  containerId?: string;
+}
+
+const insertParticipant = (doc: Document, { id, name }: NewElement) => {
+  const process = newProcess(doc);
+  insertAfter(
+    collaborationOf(doc),
+    create(doc, MODEL_NS, 'participant', {
+      id,
+      ...(name ? { name } : {}),
+      processRef: process.getAttribute('id') ?? '',
+    }),
+    [...HEADER_CHILDREN, 'participant']
+  );
+
+  return true;
+};
+
+const insertLane = (doc: Document, { id, name, containerId }: NewElement) => {
+  const container = containerId ? find(doc, containerId) : undefined;
+  const isPool =
+    container?.localName === 'participant' || container?.localName === 'lane';
+  const isLoose =
+    !container && !modelChildren(doc.documentElement, 'collaboration')[0];
+  if (!isPool && !isLoose) {
+    return false;
+  }
+  laneSetOf(doc, container).append(
+    create(doc, MODEL_NS, 'lane', { id, ...(name ? { name } : {}) })
+  );
+
+  return true;
+};
+
+const insertFlowElement = (
   doc: Document,
-  kind: AddKind,
-  id: string,
-  containerId?: string
-): boolean => {
-  if (kind === 'participant') {
-    const process = newProcess(doc);
-    insertAfter(
-      collaborationOf(doc),
-      create(doc, MODEL_NS, 'participant', {
-        id,
-        processRef: process.getAttribute('id') ?? '',
-      }),
-      [...HEADER_CHILDREN, 'participant']
-    );
-
-    return true;
-  }
-  if (kind === 'lane') {
-    const container = containerId ? find(doc, containerId) : undefined;
-    if (
-      container?.localName !== 'participant' &&
-      container?.localName !== 'lane'
-    ) {
-      return false;
-    }
-    laneSetOf(doc, container).append(create(doc, MODEL_NS, 'lane', { id }));
-
-    return true;
-  }
+  { kind, id, name, containerId }: NewElement
+) => {
   const { parent, lane } = scopeOf(doc, containerId);
-  const el = create(doc, MODEL_NS, kind, { id });
+  const element = elementOf(kind);
+  const named: Attrs = name ? { name } : {};
+  const el = create(doc, MODEL_NS, element, {
+    id,
+    ...(kind === 'textAnnotation' ? {} : named),
+  });
   if (kind === 'textAnnotation') {
-    el.append(create(doc, MODEL_NS, 'text'));
+    const text = create(doc, MODEL_NS, 'text');
+    text.textContent = name ?? '';
+    el.append(text);
   }
+  addEventDefinition(el, kind);
   parent.append(el);
-  if (lane && FLOW_NODE_KINDS.has(kind)) {
+  if (lane && FLOW_NODE_KINDS.has(element)) {
     addFlowRef(lane, 'flowNodeRef', id);
   }
 
   return true;
 };
 
+const insertSemantic = (doc: Document, element: NewElement): boolean => {
+  if (element.kind === 'participant') {
+    return insertParticipant(doc, element);
+  }
+
+  return element.kind === 'lane'
+    ? insertLane(doc, element)
+    : insertFlowElement(doc, element);
+};
+
+const SHAPE_ATTRS: Partial<Record<AddKind, Attrs>> = {
+  participant: { isHorizontal: 'true' },
+  lane: { isHorizontal: 'true' },
+  subProcess: { isExpanded: 'false' },
+  exclusiveGateway: { isMarkerVisible: 'true' },
+};
+
 /** Adds an element centered on `at`, inside `containerId` when given; undefined when it cannot go there. */
 export const addElement = (
   doc: Document,
-  args: { kind: AddKind; at: Point; containerId?: string }
+  args: { kind: AddKind; at: Point; containerId?: string; name?: string }
 ): string | undefined => {
-  const { kind, at, containerId } = args;
+  const { kind, at, containerId, name } = args;
   const [width, height] = ADD_KIND_SIZES[kind];
-  const id = newId(doc, kind);
-  if (!insertSemantic(doc, kind, id, containerId)) {
+  const id = newId(doc, elementOf(kind));
+  if (!insertSemantic(doc, { kind, id, name, containerId })) {
     return undefined;
   }
-  const isPool = kind === 'participant' || kind === 'lane';
   addShapeDi(
     doc,
     id,
     { x: at.x - width / 2, y: at.y - height / 2, width, height },
-    isPool ? { isHorizontal: 'true' } : {}
+    SHAPE_ATTRS[kind]
   );
+  if (kind === 'lane') {
+    syncLaneRefs(doc);
+  }
 
   return id;
 };
@@ -534,10 +670,56 @@ const writeLink = (
   ]);
 };
 
+const isGateway = (el: Element | undefined) =>
+  Boolean(el?.localName.endsWith('Gateway'));
+
+const routeBetween = (
+  doc: Document,
+  [from, to]: [Element | undefined, Element | undefined],
+  routing?: Routing
+): Point[] | undefined => {
+  const a = shapeBounds(doc, from?.getAttribute('id') ?? '');
+  const b = shapeBounds(doc, to?.getAttribute('id') ?? '');
+
+  return a && b
+    ? route(a, b, { style: routing, fromGateway: isGateway(from) })
+    : undefined;
+};
+
+/** Why a flow from `sourceId` to `targetId` is not allowed, or undefined when it is. */
+export const connectionRefusal = (
+  doc: Document,
+  args: { sourceId: string; targetId: string }
+): ConnectionRefusal | undefined => {
+  const s = find(doc, args.sourceId);
+  const t = find(doc, args.targetId);
+  if (s && s === t) {
+    return 'selfLoop';
+  }
+  if (!s || !t || !isNode(s) || !isNode(t)) {
+    return 'unsupported';
+  }
+  if (s.localName === 'endEvent') {
+    return 'outOfEnd';
+  }
+  if (t.localName === 'startEvent') {
+    return 'intoStart';
+  }
+  const isLinked = semantic(doc).some(
+    (e) =>
+      e.localName === 'sequenceFlow' &&
+      e.getAttribute('sourceRef') === args.sourceId &&
+      e.getAttribute('targetRef') === args.targetId
+  );
+
+  return isLinked ? 'duplicate' : undefined;
+};
+
 /** Connects two elements with the flow or association their kinds call for; undefined when none fits. */
 export const connect = (
   doc: Document,
-  args: { sourceId: string; targetId: string }
+  args: { sourceId: string; targetId: string },
+  routing?: Routing
 ): string | undefined => {
   const s = find(doc, args.sourceId);
   const t = find(doc, args.targetId);
@@ -557,10 +739,9 @@ export const connect = (
     addFlowRef(link.from, 'outgoing', id);
     addFlowRef(link.to, 'incoming', id);
   }
-  const a = shapeBounds(doc, link.from.getAttribute('id') ?? '');
-  const b = shapeBounds(doc, link.to.getAttribute('id') ?? '');
-  if (a && b) {
-    addEdgeDi(doc, id, route(a, b));
+  const points = routeBetween(doc, [link.from, link.to], routing);
+  if (points) {
+    addEdgeDi(doc, id, points);
   }
 
   return id;
@@ -602,29 +783,6 @@ const shiftBounds = (di: Element, dx: number, dy: number) => {
     writeBounds(di, { ...b, x: b.x + dx, y: b.y + dy });
   }
   shiftLabel(di, dx, dy);
-};
-
-const relane = (doc: Document, node: Element, to: Bounds) => {
-  const process = ancestor(node, 'process');
-  const id = node.getAttribute('id');
-  const lanes = semantic(doc).filter(
-    (e) => e.localName === 'lane' && ancestor(e, 'process') === process
-  );
-  const target = lanes
-    .flatMap((lane) => {
-      const b = shapeBounds(doc, lane.getAttribute('id') ?? '');
-
-      return b && containsCenter(b, to) ? [{ lane, b }] : [];
-    })
-    .sort((x, y) => area(x.b) - area(y.b))[0];
-  lanes.forEach((lane) =>
-    modelChildren(lane, 'flowNodeRef')
-      .filter((ref) => localPart(ref.textContent) === id)
-      .forEach((ref) => ref.remove())
-  );
-  if (target && id) {
-    addFlowRef(target.lane, 'flowNodeRef', id);
-  }
 };
 
 interface Moved {
@@ -704,16 +862,29 @@ const shiftEdge = (edgeDi: Element, { x, y }: Point) => {
   shiftLabel(edgeDi, x, y);
 };
 
-const rerouteEdge = (doc: Document, edgeDi: Element, [from, to]: string[]) => {
-  const a = shapeBounds(doc, from);
-  const b = shapeBounds(doc, to);
-  if (a && b) {
+const rerouteEdge = (
+  doc: Document,
+  edgeDi: Element,
+  ends: string[],
+  routing?: Routing
+) => {
+  const points = routeBetween(
+    doc,
+    [find(doc, ends[0]), find(doc, ends[1])],
+    routing
+  );
+  if (points) {
     childrenIn(edgeDi, BPMNDI_NS, 'BPMNLabel').forEach((l) => l.remove());
-    writeWaypoints(edgeDi, route(a, b));
+    writeWaypoints(edgeDi, points);
   }
 };
 
-const fixEdges = (doc: Document, delta: Point, moved: Moved) =>
+const fixEdges = (
+  doc: Document,
+  delta: Point,
+  moved: Moved,
+  routing?: Routing
+) =>
   Array.from(doc.getElementsByTagNameNS(BPMNDI_NS, 'BPMNEdge')).forEach(
     (edgeDi) => {
       const edge = find(
@@ -727,7 +898,7 @@ const fixEdges = (doc: Document, delta: Point, moved: Moved) =>
       if (ends.every((end) => moved.translated.has(end))) {
         shiftEdge(edgeDi, delta);
       } else if (ends.some((end) => moved.touched.has(end))) {
-        rerouteEdge(doc, edgeDi, ends);
+        rerouteEdge(doc, edgeDi, ends, routing);
       }
     }
   );
@@ -738,17 +909,47 @@ const fixEdges = (doc: Document, delta: Point, moved: Moved) =>
  * their relative place. Edges that end on a changed shape are re-routed, or
  * shifted when both of their ends moved together.
  */
+const clampedBounds = (el: Element, old: Bounds, next: Bounds): Bounds => {
+  const isResize = old.width !== next.width || old.height !== next.height;
+
+  return el.localName === 'lane' && isResize
+    ? {
+        ...next,
+        width: Math.max(next.width, MIN_LANE_WIDTH),
+        height: Math.max(next.height, MIN_LANE_HEIGHT),
+      }
+    : next;
+};
+
+const carryContents = (
+  doc: Document,
+  el: Element,
+  { old, delta, moved }: { old: Bounds; delta: Point; moved: Moved }
+) => {
+  if (isOpenContainer(doc, el)) {
+    carryChildren(doc, el.getAttribute('id') ?? '', old, delta, moved);
+  }
+};
+
+const relaneMoved = (doc: Document, el: Element, bounds: Bounds) => {
+  if (FLOW_NODE_KINDS.has(el.localName)) {
+    relane(doc, el, bounds);
+  }
+};
+
 export const moveShape = (
   doc: Document,
-  args: ShapeMove
+  args: ShapeMove,
+  routing?: Routing
 ): string | undefined => {
-  const { id, bounds } = args;
+  const { id } = args;
   const di = diOf(doc, id, 'BPMNShape');
   const old = shapeBounds(doc, id);
   const el = find(doc, id);
   if (!di || !old || !el) {
     return undefined;
   }
+  const bounds = clampedBounds(el, old, args.bounds);
   const delta = { x: bounds.x - old.x, y: bounds.y - old.y };
   const resized = old.width !== bounds.width || old.height !== bounds.height;
   const moved: Moved = {
@@ -757,13 +958,16 @@ export const moveShape = (
   };
   writeBounds(di, bounds);
   shiftLabel(di, delta.x, delta.y);
-  if (!resized && isOpenContainer(doc, el)) {
-    carryChildren(doc, id, old, delta, moved);
+  if (!resized) {
+    carryContents(doc, el, { old, delta, moved });
   }
   carryBoundaryEvents(doc, old, bounds, moved);
-  fixEdges(doc, delta, moved);
-  if (!resized && FLOW_NODE_KINDS.has(el.localName)) {
-    relane(doc, el, bounds);
+  fixEdges(doc, delta, moved, routing);
+  if (!resized) {
+    relaneMoved(doc, el, bounds);
+  }
+  if (el.localName === 'lane') {
+    syncLaneRefs(doc);
   }
 
   return id;
@@ -842,17 +1046,141 @@ export const deleteElement = (
   return args.id;
 };
 
-/** Runs `edit` on a parsed copy of `xml` and serializes it back, keeping the XML declaration. */
+const APPEND_GAP = 70;
+const APPEND_MARGIN = 10;
+const APPEND_ROW = 120;
+const APPEND_TRIES = 8;
+
+const overlaps = (a: Bounds, b: Bounds) =>
+  a.x < b.x + b.width + APPEND_MARGIN &&
+  a.x + a.width + APPEND_MARGIN > b.x &&
+  a.y < b.y + b.height + APPEND_MARGIN &&
+  a.y + a.height + APPEND_MARGIN > b.y;
+
+const containerOf = (doc: Document, source: Element): string | undefined => {
+  const parent = source.parentElement;
+  if (parent && SUB_PROCESSES.has(parent.localName)) {
+    return parent.getAttribute('id') ?? undefined;
+  }
+  const processId = parent?.getAttribute('id');
+
+  return (
+    modelChildren(doc.documentElement, 'collaboration')
+      .flatMap((c) => modelChildren(c, 'participant'))
+      .find((p) => localPart(p.getAttribute('processRef')) === processId)
+      ?.getAttribute('id') ?? undefined
+  );
+};
+
+/**
+ * Adds an element to the right of `sourceId`, a row lower for as long as that
+ * spot is taken, and connects the two; returns the new element's id.
+ */
+export const appendElement = (
+  doc: Document,
+  args: { sourceId: string; kind: AddKind; name?: string },
+  routing?: Routing
+): string | undefined => {
+  const { sourceId, kind, name } = args;
+  const source = find(doc, sourceId);
+  const from = shapeBounds(doc, sourceId);
+  if (!source || !from || !isFlowSource(source)) {
+    return undefined;
+  }
+  const [width, height] = ADD_KIND_SIZES[kind];
+  const occupied = semantic(doc)
+    .filter((e) => !isOpenContainer(doc, e))
+    .flatMap((e) => shapeBounds(doc, e.getAttribute('id') ?? '') ?? []);
+  const x = from.x + from.width + APPEND_GAP;
+  let y = from.y + from.height / 2 - height / 2;
+  for (
+    let i = 0;
+    i < APPEND_TRIES &&
+    occupied.some((b) => overlaps({ x, y, width, height }, b));
+    i++
+  ) {
+    y += APPEND_ROW;
+  }
+  const id = addElement(doc, {
+    kind,
+    name,
+    at: { x: x + width / 2, y: y + height / 2 },
+    containerId: containerOf(doc, source),
+  });
+  const added = id ? find(doc, id) : undefined;
+  if (!id || !added) {
+    return undefined;
+  }
+  relane(doc, added, { x, y, width, height });
+
+  return connect(doc, { sourceId, targetId: id }, routing) && id;
+};
+
+/** The parser's message when `xml` is not well-formed, so a caller can refuse it before editing. */
+export const xmlParseError = (xml: string): string | undefined => {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const error = doc.getElementsByTagName('parsererror')[0];
+
+  return error ? (error.textContent ?? '').trim().slice(0, 300) : undefined;
+};
+
+const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;
+
+/** Runs `edit` on a parsed copy of `xml` and serializes it back, declared as UTF-8 as it is sent. */
 export const editXml = <T>(
   xml: string,
   edit: (doc: XMLDocument) => T
 ): { xml: string; result: T } => {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const result = edit(doc);
-  const declaration = /^\s*<\?xml[^>]*\?>/.exec(xml)?.[0].trim();
+  const declaration = XML_DECLARATION.exec(xml)?.[0].trim();
   const body = new XMLSerializer().serializeToString(doc);
+  const utf8 = declaration?.replace(
+    /(encoding\s*=\s*)("[^"]*"|'[^']*')/,
+    '$1"UTF-8"'
+  );
 
-  return { xml: declaration ? `${declaration}\n${body}` : body, result };
+  return { xml: utf8 ? `${utf8}\n${body}` : body, result };
+};
+
+/** Moves a shape by `dx`, `dy`; a lane takes the elements inside it along. */
+export const nudgeShape = (
+  doc: Document,
+  args: { id: string; dx: number; dy: number },
+  routing?: Routing
+): string | undefined => {
+  const b = shapeBounds(doc, args.id);
+
+  return b
+    ? moveShape(
+        doc,
+        { id: args.id, bounds: { ...b, x: b.x + args.dx, y: b.y + args.dy } },
+        routing
+      )
+    : undefined;
+};
+
+/** Redraws every flow between its two shapes in the given routing. */
+export const rerouteAll = (doc: Document, routing: Routing): boolean => {
+  let changed = false;
+  Array.from(doc.getElementsByTagNameNS(BPMNDI_NS, 'BPMNEdge')).forEach(
+    (edgeDi) => {
+      const edge = find(
+        doc,
+        localPart(edgeDi.getAttribute('bpmnElement')) ?? ''
+      );
+      const ends = edge && endsOf(edge);
+      const points =
+        ends &&
+        routeBetween(doc, [find(doc, ends[0]), find(doc, ends[1])], routing);
+      if (points) {
+        writeWaypoints(edgeDi, points);
+        changed = true;
+      }
+    }
+  );
+
+  return changed;
 };
 
 export const blankDiagramXml = (): string => {

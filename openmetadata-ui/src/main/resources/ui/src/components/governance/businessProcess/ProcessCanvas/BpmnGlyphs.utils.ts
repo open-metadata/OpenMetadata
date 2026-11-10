@@ -12,7 +12,7 @@
  */
 
 import { Point } from './bpmn.types';
-import { CHAR_WIDTH } from './BpmnGlyphs.constants';
+import { CHAR_WIDTH, CORNER_RADIUS } from './BpmnGlyphs.constants';
 
 export const wrapText = (text: string, maxWidth: number): string[] => {
   const perLine = Math.max(4, Math.floor(maxWidth / CHAR_WIDTH));
@@ -39,6 +39,39 @@ export const wrapText = (text: string, maxWidth: number): string[] => {
 
 export const pathOf = (points: readonly Point[]): string =>
   points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/** The polyline with each bend smoothed by a quadratic curve that starts and ends `radius` away from it. */
+export const roundedPathOf = (
+  points: readonly Point[],
+  radius = CORNER_RADIUS
+): string => {
+  const rest = points.slice(1).map((c, i) => {
+    const prev = points[i];
+    const next = points[i + 2];
+    if (!next) {
+      return `L${c.x},${c.y}`;
+    }
+    const before = Math.hypot(c.x - prev.x, c.y - prev.y);
+    const after = Math.hypot(next.x - c.x, next.y - c.y);
+    const r = Math.min(radius, before / 2, after / 2);
+    const enter = {
+      x: c.x - ((c.x - prev.x) / (before || 1)) * r,
+      y: c.y - ((c.y - prev.y) / (before || 1)) * r,
+    };
+    const leave = {
+      x: c.x + ((next.x - c.x) / (after || 1)) * r,
+      y: c.y + ((next.y - c.y) / (after || 1)) * r,
+    };
+
+    return `L${round(enter.x)},${round(enter.y)} Q${c.x},${c.y} ${round(
+      leave.x
+    )},${round(leave.y)}`;
+  });
+
+  return [`M${points[0].x},${points[0].y}`, ...rest].join(' ');
+};
 
 export interface Direction {
   readonly dx: number;

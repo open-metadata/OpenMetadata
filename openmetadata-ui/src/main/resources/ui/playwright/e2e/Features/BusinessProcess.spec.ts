@@ -204,32 +204,30 @@ test.describe(
     }) => {
       const task = page.locator('[data-testid^="bpmn-node-Task_"]');
       const start = page.locator('[data-testid^="bpmn-node-StartEvent_"]');
-      const nodeOf = (svg: typeof task) =>
-        svg.locator('xpath=ancestor::div[contains(@class,"react-flow__node")]');
 
       await drawn.visitEntityPage(page);
       await page.getByRole('button', { name: 'Draw' }).click();
       await page.getByTestId('palette-startEvent').click();
       await page.getByTestId('palette-task').click();
 
-      const box = await task.boundingBox();
-      if (!box) {
-        throw new Error('The task has no box on the canvas');
+      await start.click();
+      const handle = page.getByTestId('process-connect-handle');
+      const handleBox = await handle.boundingBox();
+      const taskBox = await task.boundingBox();
+      if (!handleBox || !taskBox) {
+        throw new Error('The connect handle or the task has no box');
       }
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.move(
+        handleBox.x + handleBox.width / 2,
+        handleBox.y + handleBox.height / 2
+      );
       await page.mouse.down();
       await page.mouse.move(
-        box.x + box.width / 2 + 250,
-        box.y + box.height / 2,
-        {
-          steps: 10,
-        }
+        taskBox.x + taskBox.width / 2,
+        taskBox.y + taskBox.height / 2,
+        { steps: 10 }
       );
       await page.mouse.up();
-
-      await nodeOf(start)
-        .locator('.react-flow__handle.source')
-        .dragTo(nodeOf(task).locator('.react-flow__handle.target'));
       await expect(
         page.locator('[data-testid^="bpmn-edge-SequenceFlow_"]')
       ).toHaveCount(1);
@@ -260,6 +258,57 @@ test.describe(
       await expect(task).toHaveCount(1);
     });
 
+    test('design with the palette and the context pad, rename with Enter, undo, redo and nudge', async ({
+      page,
+    }) => {
+      const userTask = page.locator('[data-testid^="bpmn-node-UserTask_"]');
+      const endEvent = page.locator('[data-testid^="bpmn-node-EndEvent_"]');
+
+      await drawn.visitEntityPage(page);
+      await page.getByRole('button', { name: 'Draw' }).click();
+      await expect(page.getByTestId('process-designer-status')).toContainText(
+        'BPMN 2.0'
+      );
+
+      await page
+        .getByTestId('palette-userTask')
+        .dragTo(page.getByTestId('process-canvas'));
+      await expect(userTask).toHaveCount(1);
+
+      await page.getByTestId('pad-append-endEvent').click();
+      await expect(endEvent).toHaveCount(1);
+      await expect(
+        page.locator('[data-testid^="bpmn-edge-SequenceFlow_"]')
+      ).toHaveCount(1);
+
+      await userTask.click();
+      await page.keyboard.press('Enter');
+      await page.getByTestId('process-rename-input').fill('Validate order');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('process-canvas')).toContainText(
+        'Validate order'
+      );
+
+      const before = await userTask.boundingBox();
+      await page.keyboard.press('ArrowRight');
+      const after = await userTask.boundingBox();
+      if (!before || !after) {
+        throw new Error('The user task has no box on the canvas');
+      }
+      expect(after.x).toBeGreaterThan(before.x);
+
+      await page.keyboard.press('ControlOrMeta+z');
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(page.getByTestId('process-canvas')).not.toContainText(
+        'Validate order'
+      );
+
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      await expect(page.getByTestId('process-canvas')).toContainText(
+        'Validate order'
+      );
+    });
+
     test('move one shape of an uploaded file, save, and download a document that keeps its extension elements', async ({
       page,
     }) => {
@@ -274,7 +323,6 @@ test.describe(
         });
       await expect(page.getByTestId('bpmn-node-Task_1')).toBeVisible();
 
-      await page.getByTestId('business-process-edit').click();
       const box = await page.getByTestId('bpmn-node-Task_1').boundingBox();
       if (!box) {
         throw new Error('The task has no box on the canvas');

@@ -11,45 +11,101 @@
  *  limitations under the License.
  */
 
-import { Button, Card } from '@openmetadata/ui-core-components';
+import { Input, Typography } from '@openmetadata/ui-core-components';
+import { Search } from '@openmetadata/ui-core-components/icons';
+import { DragEvent, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStoreApi } from 'reactflow';
-import { Point } from './bpmn.types';
-import { AddKind, PALETTE_ITEMS } from './bpmnEdit.constants';
+import { AddKind, PaletteItem, PALETTE_GROUPS } from './bpmnEdit.constants';
+import PaletteIcon from './PaletteIcon';
+import { filterPalette } from './ProcessPalette.utils';
+
+export const PALETTE_DRAG_TYPE = 'application/x-bpmn-kind';
 
 interface ProcessPaletteProps {
-  onAdd: (kind: AddKind, at: Point) => void;
+  onAdd: (kind: AddKind) => void;
 }
 
-/** Adds an element at the middle of what the canvas currently shows. */
-const ProcessPalette = ({ onAdd }: ProcessPaletteProps) => {
+const PaletteEntry = ({
+  item,
+  onAdd,
+}: {
+  item: PaletteItem;
+  onAdd: ProcessPaletteProps['onAdd'];
+}) => {
   const { t } = useTranslation();
-  const store = useStoreApi();
-
-  const handleAdd = (kind: AddKind) => {
-    const {
-      width,
-      height,
-      transform: [x, y, zoom],
-    } = store.getState();
-    onAdd(kind, { x: (width / 2 - x) / zoom, y: (height / 2 - y) / zoom });
+  const handleDragStart = (event: DragEvent<HTMLButtonElement>) => {
+    event.dataTransfer.setData(PALETTE_DRAG_TYPE, item.kind);
+    event.dataTransfer.effectAllowed = 'copy';
   };
 
   return (
-    <Card
-      className="tw:absolute tw:top-3 tw:left-3 tw:z-10 tw:flex tw:max-h-[90%] tw:flex-col tw:overflow-y-auto tw:p-1"
+    // Native button: react-aria's Button drops `draggable`, and the entry is both a click and a drag source.
+    <button
+      draggable
+      className={`tw:flex tw:w-full tw:cursor-grab tw:items-center tw:gap-3 tw:rounded-md tw:bg-primary tw:p-2 tw:text-left tw:text-primary
+        tw:outline-focus-ring tw:hover:bg-primary_hover tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2`}
+      data-testid={`palette-${item.kind}`}
+      type="button"
+      onClick={() => onAdd(item.kind)}
+      onDragStart={handleDragStart}>
+      <PaletteIcon kind={item.kind} />
+      <span className="tw:flex tw:min-w-0 tw:flex-col">
+        <Typography as="span" size="text-sm" weight="medium">
+          {t(item.label)}
+        </Typography>
+        <Typography as="span" color="secondary" size="text-xs">
+          {t(item.hint)}
+        </Typography>
+      </span>
+    </button>
+  );
+};
+
+/** The element list on the left of the canvas: click adds at the view center, drag drops where released. */
+const ProcessPalette = ({ onAdd }: ProcessPaletteProps) => {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const groups = useMemo(
+    () => filterPalette(PALETTE_GROUPS, query, t),
+    [query, t]
+  );
+
+  return (
+    <aside
+      aria-label={t('label.palette')}
+      className="tw:flex tw:w-64 tw:shrink-0 tw:flex-col tw:border-r tw:border-secondary tw:bg-primary"
       data-testid="process-palette">
-      {PALETTE_ITEMS.map(({ kind, label }) => (
-        <Button
-          color="tertiary"
-          data-testid={`palette-${kind}`}
-          key={kind}
-          size="sm"
-          onPress={() => handleAdd(kind)}>
-          {t(label)}
-        </Button>
-      ))}
-    </Card>
+      <div className="tw:p-3">
+        <Input
+          aria-label={t('label.search')}
+          icon={Search}
+          inputDataTestId="process-palette-search"
+          placeholder={t('label.search')}
+          value={query}
+          onChange={setQuery}
+        />
+      </div>
+      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-3 tw:pb-3">
+        {groups.map((group) => (
+          <section
+            aria-label={t(group.title)}
+            className="tw:flex tw:flex-col tw:gap-1"
+            key={group.title}>
+            <Typography
+              as="h3"
+              className="tw:px-2"
+              color="quaternary"
+              size="text-xs"
+              weight="semibold">
+              {t(group.title)}
+            </Typography>
+            {group.items.map((item) => (
+              <PaletteEntry item={item} key={item.kind} onAdd={onAdd} />
+            ))}
+          </section>
+        ))}
+      </div>
+    </aside>
   );
 };
 

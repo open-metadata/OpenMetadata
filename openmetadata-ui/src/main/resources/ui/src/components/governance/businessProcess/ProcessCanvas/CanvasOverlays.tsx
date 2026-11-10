@@ -1,0 +1,280 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { Typography } from '@openmetadata/ui-core-components';
+import { PointerEvent as ReactPointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  BpmnDiagram,
+  BpmnModel,
+  EdgeInfo,
+  Point,
+  ShapeInfo,
+} from './bpmn.types';
+import { AddKind, FLOW_NODE_KINDS } from './bpmnEdit.constants';
+import ContextPad from './ContextPad';
+import ElementRename from './ElementRename';
+import { Connecting, ProcessCanvasEdit, Renaming } from './ProcessCanvas.types';
+import {
+  accessibleName,
+  renameAnchor,
+  RenamePlacement,
+  toScreen,
+  Viewport,
+} from './ProcessCanvas.utils';
+
+const MIN_RENAME_WIDTH = 160;
+const LANE_RENAME_WIDTH = 200;
+
+const RENAME_PLACEMENT_CLASS: Record<RenamePlacement, string> = {
+  center: 'tw:-translate-x-1/2 tw:-translate-y-1/2',
+  below: 'tw:-translate-x-1/2 tw:mt-1',
+  lane: '',
+  edge: 'tw:-translate-x-1/2 tw:-translate-y-1/2',
+};
+
+interface PadOverlayProps {
+  edit: ProcessCanvasEdit;
+  model: BpmnModel;
+  diagram: BpmnDiagram;
+  selectedId: string;
+  viewport: Viewport;
+  onConnect: () => void;
+  onHandleDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+}
+
+/** The context pad beside the selected shape; edges and elements without a shape have none. */
+export const PadOverlay = ({
+  edit,
+  model,
+  diagram,
+  selectedId,
+  viewport,
+  onConnect,
+  onHandleDown,
+}: PadOverlayProps) => {
+  const shape = diagram.shapes.find((s) => s.elementId === selectedId);
+  const info = model.shapes.get(selectedId);
+  if (!shape || !info) {
+    return null;
+  }
+  const { x, y, width, height } = shape.bounds;
+  const corner = toScreen({ x: x + width, y }, viewport);
+
+  return (
+    <ContextPad
+      canConnect={FLOW_NODE_KINDS.has(info.kind) && info.kind !== 'endEvent'}
+      height={height * viewport[2]}
+      right={corner.x}
+      top={corner.y}
+      onAppend={(kind: AddKind) => edit.onAppend(selectedId, kind)}
+      onConnect={onConnect}
+      onDelete={() => edit.onDelete(selectedId)}
+      onHandleDown={onHandleDown}
+    />
+  );
+};
+
+interface ConnectOverlayProps {
+  connecting: Connecting;
+  diagram: BpmnDiagram;
+  viewport: Viewport;
+  host?: DOMRect;
+}
+
+/** While connecting: a line from the source to the pointer and the hint on what to click. */
+export const ConnectOverlay = ({
+  connecting,
+  diagram,
+  viewport,
+  host,
+}: ConnectOverlayProps) => {
+  const { t } = useTranslation();
+  const source = diagram.shapes.find((s) => s.elementId === connecting.from);
+  const { pointer } = connecting;
+  const center: Point | undefined =
+    source &&
+    toScreen(
+      {
+        x: source.bounds.x + source.bounds.width / 2,
+        y: source.bounds.y + source.bounds.height / 2,
+      },
+      viewport
+    );
+
+  return (
+    <>
+      {center && host && pointer && (
+        <svg
+          aria-hidden
+          className="tw:pointer-events-none tw:absolute tw:inset-0 tw:size-full"
+          data-testid="process-connect-preview">
+          <line
+            stroke="currentColor"
+            strokeDasharray="4 3"
+            strokeWidth={1.5}
+            x1={center.x}
+            x2={pointer.x - host.left}
+            y1={center.y}
+            y2={pointer.y - host.top}
+          />
+        </svg>
+      )}
+      <div
+        className="tw:pointer-events-none tw:absolute tw:top-3 tw:left-1/2 tw:-translate-x-1/2 tw:rounded-md tw:bg-primary tw:px-3 tw:py-1 tw:shadow-lg"
+        data-testid="process-connect-hint">
+        <Typography size="text-xs">{t('message.bpmn-connect-hint')}</Typography>
+      </div>
+    </>
+  );
+};
+
+interface RenameOverlayProps {
+  renaming: Renaming;
+  model: BpmnModel;
+  diagram: BpmnDiagram;
+  viewport: Viewport;
+  onRename: (id: string, name: string) => void;
+  onDone: () => void;
+}
+
+const renameWidth = (
+  anchor: { placement: RenamePlacement; width: number },
+  zoom: number
+) =>
+  anchor.placement === 'lane'
+    ? LANE_RENAME_WIDTH
+    : Math.max(MIN_RENAME_WIDTH, anchor.width * zoom);
+
+/** The rename field over the element; Enter or blur commits a changed name, Esc cancels. */
+export const RenameOverlay = ({
+  renaming,
+  model,
+  diagram,
+  viewport,
+  onRename,
+  onDone,
+}: RenameOverlayProps) => {
+  const anchor = renameAnchor(model, diagram, renaming.id);
+  if (!anchor) {
+    return null;
+  }
+  const at = toScreen(anchor.anchor, viewport);
+
+  return (
+    <ElementRename
+      className={RENAME_PLACEMENT_CLASS[anchor.placement]}
+      key={renaming.id}
+      name={renaming.name}
+      style={{
+        left: at.x,
+        top: at.y,
+        width: renameWidth(anchor, viewport[2]),
+      }}
+      onCancel={onDone}
+      onCommit={(name) => {
+        if (name.trim() !== renaming.name) {
+          onRename(renaming.id, name.trim());
+        }
+        onDone();
+      }}
+    />
+  );
+};
+
+/** Says the selected element's type and name to a screen reader as the selection changes. */
+export const SelectionAnnouncement = ({
+  selected,
+}: {
+  selected?: ShapeInfo | EdgeInfo;
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      aria-live="polite"
+      className="tw:sr-only"
+      data-testid="process-selection-announcement">
+      {selected
+        ? t('label.selected-entity', { entity: accessibleName(selected, t) })
+        : ''}
+    </div>
+  );
+};
+
+interface CanvasOverlaysProps {
+  edit?: ProcessCanvasEdit;
+  model: BpmnModel;
+  diagram: BpmnDiagram;
+  selectedId?: string;
+  viewport: Viewport;
+  connecting?: Connecting;
+  renaming?: Renaming;
+  isDragging: boolean;
+  host?: DOMRect;
+  onConnectStart: (from: string) => void;
+  onHandleDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onRenameDone: () => void;
+}
+
+/** Everything drawn over the canvas while editing: the pad, the connect preview and the rename field. */
+export const CanvasOverlays = ({
+  edit,
+  model,
+  diagram,
+  selectedId,
+  viewport,
+  connecting,
+  renaming,
+  isDragging,
+  host,
+  onConnectStart,
+  onHandleDown,
+  onRenameDone,
+}: CanvasOverlaysProps) => {
+  const isIdle = !isDragging && !connecting && !renaming;
+
+  return (
+    <>
+      {edit && selectedId && isIdle && (
+        <PadOverlay
+          diagram={diagram}
+          edit={edit}
+          model={model}
+          selectedId={selectedId}
+          viewport={viewport}
+          onConnect={() => onConnectStart(selectedId)}
+          onHandleDown={onHandleDown}
+        />
+      )}
+      {connecting && (
+        <ConnectOverlay
+          connecting={connecting}
+          diagram={diagram}
+          host={host}
+          viewport={viewport}
+        />
+      )}
+      {edit && renaming && (
+        <RenameOverlay
+          diagram={diagram}
+          model={model}
+          renaming={renaming}
+          viewport={viewport}
+          onDone={onRenameDone}
+          onRename={edit.onRename}
+        />
+      )}
+    </>
+  );
+};

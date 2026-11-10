@@ -34,12 +34,16 @@ import {
   DASH_GROUP,
   DASH_MESSAGE,
   DASH_NON_INTERRUPTING,
+  DASH_SELECTION,
   DEFAULT_LABEL_WIDTH,
   FONT_FAMILY,
   FONT_SIZE,
   INK,
+  LABEL_HALO,
   LINE_HEIGHT,
   PAPER,
+  POOL_BAND,
+  SELECTION_GAP,
   THICK,
   THIN,
 } from './BpmnGlyphs.constants';
@@ -47,8 +51,8 @@ import {
   arrowPoints,
   Direction,
   directionAway,
-  pathOf,
   polylineMidpoint,
+  roundedPathOf,
   wrapText,
 } from './BpmnGlyphs.utils';
 import {
@@ -58,7 +62,6 @@ import {
   TaskTypeIcon,
 } from './BpmnMarkers';
 
-const POOL_BAND = 30;
 const includes = (kinds: readonly string[], kind: string) =>
   kinds.includes(kind);
 
@@ -68,6 +71,8 @@ interface TextBlockProps {
   y: number;
   anchor?: 'start' | 'middle' | 'end';
   transform?: string;
+  /** paints a paper-colored outline under the text so a line behind it does not cut through */
+  hasHalo?: boolean;
 }
 
 const TextBlock = ({
@@ -76,11 +81,16 @@ const TextBlock = ({
   y,
   anchor = 'middle',
   transform,
+  hasHalo = false,
 }: TextBlockProps) => (
   <text
     fill={INK}
     fontFamily={FONT_FAMILY}
     fontSize={FONT_SIZE}
+    paintOrder={hasHalo ? 'stroke' : undefined}
+    stroke={hasHalo ? PAPER : undefined}
+    strokeLinejoin={hasHalo ? 'round' : undefined}
+    strokeWidth={hasHalo ? LABEL_HALO * 2 : undefined}
     textAnchor={anchor}
     transform={transform}>
     {[...lines.entries()].map(([row, line]) => (
@@ -546,6 +556,20 @@ export const ShapeGlyph = ({
       <ShapeBody {...body} />
       <ShapeLabel {...body} />
       {isLinked && <LinkBadge x={w - 4} y={4} />}
+      {isSelected && (
+        <rect
+          data-marker="selection"
+          fill="none"
+          height={h + SELECTION_GAP * 2}
+          pointerEvents="none"
+          stroke="currentColor"
+          strokeDasharray={DASH_SELECTION}
+          strokeWidth={1}
+          width={w + SELECTION_GAP * 2}
+          x={-SELECTION_GAP}
+          y={-SELECTION_GAP}
+        />
+      )}
     </g>
   );
 };
@@ -673,12 +697,13 @@ const EdgeLabel = ({
 
   return label ? (
     <TextBlock
+      hasHalo
       lines={lines}
       x={label.x + label.width / 2}
       y={label.y + FONT_SIZE}
     />
   ) : (
-    <TextBlock lines={lines} x={mid.x} y={mid.y - 6} />
+    <TextBlock hasHalo lines={lines} x={mid.x} y={mid.y - 6} />
   );
 };
 
@@ -713,7 +738,7 @@ export const EdgeGlyph = ({
       data-element-id={info.id}
       data-kind={info.kind}>
       <path
-        d={pathOf(points)}
+        d={roundedPathOf(points)}
         data-testid="bpmn-edge-line"
         fill="none"
         stroke="currentColor"
