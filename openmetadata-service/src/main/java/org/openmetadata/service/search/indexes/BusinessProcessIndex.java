@@ -47,7 +47,10 @@ public record BusinessProcessIndex(BusinessProcess businessProcess) implements T
     return EXCLUDED_FIELDS;
   }
 
-  /** A row describes the draft once there is one, and says who last touched either. */
+  /**
+   * A row counts the steps of the published document, or of the draft before the first publish, and
+   * says who last saved the draft or edited the entity, whichever came later.
+   */
   @Override
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> doc) {
     BusinessProcessDocumentSummary document = businessProcess.getDocument();

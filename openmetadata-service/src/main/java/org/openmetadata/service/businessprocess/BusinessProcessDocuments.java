@@ -109,7 +109,7 @@ public final class BusinessProcessDocuments {
                 && !Boolean.TRUE.equals(draft.getLinksChanged())));
   }
 
-  /** The document as text, decoded by the encoding it declares, without a byte order mark. */
+  /** The document as text, decoded by the encoding the reader found, without a byte order mark. */
   public static String text(byte[] bytes, String encoding) {
     String text = new String(bytes, charset(encoding));
     return !text.isEmpty() && text.charAt(0) == BYTE_ORDER_MARK ? text.substring(1) : text;
