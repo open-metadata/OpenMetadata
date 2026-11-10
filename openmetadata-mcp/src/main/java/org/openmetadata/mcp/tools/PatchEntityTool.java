@@ -48,6 +48,8 @@ public class PatchEntityTool implements McpTool {
   private static final String VALUE_KEY = "value";
   private static final String FROM_KEY = "from";
   private static final String CONNECTION_POINTER = "/connection";
+  private static final List<String> BUSINESS_PROCESS_DOCUMENT_POINTERS =
+      List.of("/document", "/draft", "/publicationStatus");
 
   // Resources that do lifecycle work outside EntityRepository.patch(), which a direct repository
   // patch would skip. Derived by auditing every @PATCH endpoint under openmetadata-service for a
@@ -107,6 +109,7 @@ public class PatchEntityTool implements McpTool {
 
     JsonPatch jsonPatch = parsePatch((String) params.get(PATCH_PARAM));
     requireConnectionUntouched(entityType, jsonPatch);
+    requireBusinessProcessDocumentUntouched(entityType, jsonPatch);
 
     // The permission comes from the patch itself: the operations it carries decide which
     // MetadataOperations are checked, exactly as the REST resource does it.
@@ -178,10 +181,7 @@ public class PatchEntityTool implements McpTool {
   private static void requireConnectionUntouched(String entityType, JsonPatch patch) {
     boolean touchesConnection =
         Entity.getEntityRepository(entityType) instanceof ServiceEntityRepository<?, ?>
-            && patch.toJsonArray().stream()
-                .map(JsonValue::asJsonObject)
-                .flatMap(op -> Stream.of(memberOrNull(op, PATH_KEY), memberOrNull(op, FROM_KEY)))
-                .anyMatch(PatchEntityTool::reachesConnection);
+            && pointersOf(patch).anyMatch(PatchEntityTool::reachesConnection);
     if (touchesConnection) {
       throw new IllegalArgumentException(
           "patch_entity cannot change or read a service's '"
@@ -191,11 +191,40 @@ public class PatchEntityTool implements McpTool {
     }
   }
 
+  /**
+   * A business process's document, draft and status are written by its publish flow, which checks
+   * the document and moves its links with it. A patch of them would skip that flow.
+   */
+  private static void requireBusinessProcessDocumentUntouched(String entityType, JsonPatch patch) {
+    boolean touchesDocument =
+        Entity.BUSINESS_PROCESS.equals(entityType)
+            && pointersOf(patch).anyMatch(PatchEntityTool::reachesBusinessProcessDocument);
+    if (touchesDocument) {
+      throw new IllegalArgumentException(
+          "patch_entity cannot change a business process's "
+              + BUSINESS_PROCESS_DOCUMENT_POINTERS
+              + ": its document is uploaded, edited and published in the OpenMetadata UI."
+              + " Nothing was changed.");
+    }
+  }
+
+  private static Stream<String> pointersOf(JsonPatch patch) {
+    return patch.toJsonArray().stream()
+        .map(JsonValue::asJsonObject)
+        .flatMap(op -> Stream.of(memberOrNull(op, PATH_KEY), memberOrNull(op, FROM_KEY)));
+  }
+
   private static boolean reachesConnection(String pointer) {
+    return reaches(pointer, CONNECTION_POINTER);
+  }
+
+  private static boolean reachesBusinessProcessDocument(String pointer) {
+    return BUSINESS_PROCESS_DOCUMENT_POINTERS.stream().anyMatch(own -> reaches(pointer, own));
+  }
+
+  private static boolean reaches(String pointer, String owned) {
     return pointer != null
-        && (pointer.isEmpty()
-            || pointer.equals(CONNECTION_POINTER)
-            || pointer.startsWith(CONNECTION_POINTER + "/"));
+        && (pointer.isEmpty() || pointer.equals(owned) || pointer.startsWith(owned + "/"));
   }
 
   private static JsonPatch parsePatch(String rawPatch) {

@@ -448,6 +448,61 @@ class PatchEntityToolTest {
     verifyNoInteractions(authorizer, serviceRepository);
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "[{\"op\":\"replace\",\"path\":\"/document\",\"value\":{}}]",
+        "[{\"op\":\"replace\",\"path\":\"/document/sha256\",\"value\":\"x\"}]",
+        "[{\"op\":\"add\",\"path\":\"/draft\",\"value\":{}}]",
+        "[{\"op\":\"replace\",\"path\":\"/publicationStatus\",\"value\":\"Published\"}]",
+        "[{\"op\":\"replace\",\"path\":\"\",\"value\":{}}]",
+        "[{\"op\":\"copy\",\"from\":\"/document\",\"path\":\"/description\"}]"
+      })
+  void execute_rejectsPatchesThatReachABusinessProcessDocument(String patch) {
+    Map<String, Object> params = new HashMap<>();
+    params.put("entityType", Entity.BUSINESS_PROCESS);
+    params.put("fqn", "order_to_cash");
+    params.put("patch", patch);
+
+    try (MockedStatic<Entity> ignored = mockStatic(Entity.class)) {
+      assertThatThrownBy(() -> new PatchEntityTool().execute(authorizer, securityContext, params))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage(
+              "patch_entity cannot change a business process's [/document, /draft,"
+                  + " /publicationStatus]: its document is uploaded, edited and published in the"
+                  + " OpenMetadata UI. Nothing was changed.");
+    }
+    verifyNoInteractions(authorizer);
+  }
+
+  @Test
+  void execute_businessProcessPatchOutsideTheDocumentReachesTheRepository() {
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+    doReturn(
+            new RestUtil.PatchResponse<>(
+                Response.Status.OK, mock(EntityInterface.class), EventType.ENTITY_UPDATED))
+        .when(repository)
+        .patch(any(), any(String.class), any(), any(), any(), any(), any());
+    Map<String, Object> params = new HashMap<>();
+    params.put("entityType", Entity.BUSINESS_PROCESS);
+    params.put("fqn", "order_to_cash");
+    params.put("patch", "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"x\"}]");
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<McpChangeEventUtil> changeEventMock = mockStatic(McpChangeEventUtil.class);
+        MockedStatic<JsonUtils> jsonMock = mockStatic(JsonUtils.class)) {
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.BUSINESS_PROCESS))
+          .thenReturn(repository);
+      jsonMock.when(() -> JsonUtils.convertValue(any(), eq(Map.class))).thenReturn(Map.of());
+
+      new PatchEntityTool().execute(authorizer, securityContext, params);
+
+      verify(repository).patch(any(), any(String.class), any(), any(), any(), any(), any());
+    }
+  }
+
   @Test
   void execute_servicePatchOutsideTheConnectionReachesTheRepository() {
     DatabaseServiceRepository serviceRepository = mock(DatabaseServiceRepository.class);

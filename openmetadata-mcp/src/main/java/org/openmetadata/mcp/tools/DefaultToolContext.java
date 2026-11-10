@@ -118,6 +118,9 @@ public class DefaultToolContext {
           tool = new GetLineageTool();
           result = tool.execute(authorizer, securityContext, params);
           break;
+        case "get_business_process":
+          result = new GetBusinessProcessTool().execute(authorizer, securityContext, params);
+          break;
         case "create_lineage":
           result = new LineageTool().execute(authorizer, securityContext, params);
           break;

@@ -88,6 +88,9 @@ public final class McpResponseTrim {
 
   public static final String HIDDEN_UNCHECKED_KEY = "hiddenNodesUnchecked";
 
+  /** Set by get_business_process: links to entities the caller may not view, counted not named. */
+  public static final String HIDDEN_LINKS_KEY = "hiddenLinks";
+
   /**
    * Elasticsearch index-only document fields — the embedding vector and the RAG source/context text
    * used to build it. Each adds several kB per node and carries no value for an LLM reading the

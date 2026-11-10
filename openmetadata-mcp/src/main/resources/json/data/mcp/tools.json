@@ -315,10 +315,11 @@
                 "lineage",
                 "quality",
                 "context",
-                "content"
+                "content",
+                "processes"
               ]
             },
-            "description": "Extra sections to fold into this response instead of making another call. 'lineage' adds the immediate upstream and downstream FQNs plus 'hasMoreUpstream'/'hasMoreDownstream', so you can tell a complete graph from the first hop of a chain. 'quality' adds the test suite's pass/fail summary including a 'neverRun' count, so a suite whose tests never executed is not mistaken for a clean one. 'context' adds the asset's Context Profile - attached glossary terms and articles plus the structural context (for a table: primary and foreign keys, frequent joins, partitions) - which is what to use before generating SQL against an asset. 'content' adds the body of a knowledge item such as an article; with 'query' it returns only the passages that answer that question rather than the whole document. Requesting only 'content' requires VIEW_BASIC and returns identity plus the content section; combining it with entity details or other sections requires VIEW_ALL. 'context' already contains a lineage summary, so requesting it together with 'lineage' returns the same neighbours twice. Each section degrades on its own: if one cannot be read you get a note in its slot, not a failed call. Use get_entity_lineage instead when you need lineage depth or transformation SQL."
+            "description": "Extra sections to fold into this response instead of making another call. 'lineage' adds the immediate upstream and downstream FQNs plus 'hasMoreUpstream'/'hasMoreDownstream', so you can tell a complete graph from the first hop of a chain. 'quality' adds the test suite's pass/fail summary including a 'neverRun' count, so a suite whose tests never executed is not mistaken for a clean one. 'context' adds the asset's Context Profile - attached glossary terms and articles plus the structural context (for a table: primary and foreign keys, frequent joins, partitions) - which is what to use before generating SQL against an asset. 'content' adds the body of a knowledge item such as an article; with 'query' it returns only the passages that answer that question rather than the whole document. Requesting only 'content' requires VIEW_BASIC and returns identity plus the content section; combining it with entity details or other sections requires VIEW_ALL. 'context' already contains a lineage summary, so requesting it together with 'lineage' returns the same neighbours twice. Each section degrades on its own: if one cannot be read you get a note in its slot, not a failed call. Use get_entity_lineage instead when you need lineage depth or transformation SQL. 'processes' adds the published business processes that use the asset (at most 25, those you can view) as 'processes', each with the steps that read, write or run it, plus 'processesTotal' and 'processesTruncated'; read one with get_business_process."
           },
           "entities": {
             "type": "array",
@@ -611,7 +612,7 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
-      "description": "Update an existing entity using an RFC 6902 JSON Patch document. This tool never creates entities; use create_entity for creation (create_test_case for test cases and create_lineage for lineage). Call get_entity_details on the target first and use field names present in that response. Array fields use plural paths such as /domains, /owners, /tags and /reviewers. Reference values must contain the referenced entity id and type. Writes take effect immediately and can overwrite existing state - confirm the target with the user before calling.",
+      "description": "Update an existing entity using an RFC 6902 JSON Patch document. This tool never creates entities; use create_entity for creation (create_test_case for test cases and create_lineage for lineage). Call get_entity_details on the target first and use field names present in that response. Array fields use plural paths such as /domains, /owners, /tags and /reviewers. Reference values must contain the referenced entity id and type. Writes take effect immediately and can overwrite existing state - confirm the target with the user before calling. A business process's document, draft and publicationStatus cannot be patched: they are drawn and published in the OpenMetadata UI.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -687,6 +688,58 @@
         },
         "required": [
           "entityType",
+          "fqn"
+        ]
+      }
+    },
+    {
+      "name": "get_business_process",
+      "title": "Get Business Process",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Read a business process: a BPMN 2.0 diagram of how work gets done, drawn and published by people in the OpenMetadata UI. Only the published version is read, never a draft. The default 'outline' lists each process with its lanes and steps. A step has its kind (the BPMN element name), name, lane, 'performer' and 'targetTime' when set, the assets it 'reads', 'writes' or 'runs', the business process it 'calls', and 'next', the steps that follow with their conditions. Assets, teams and users are written 'entityType:fqn' and come from links made on the diagram, so pass them to get_entity_details. Links to entities you cannot view are left out and counted in 'hiddenLinks'; a 'focus' on such an entity answers as if nothing links to it. Pass 'processId' to read one process of a collaboration, or 'focus' (an element id, or the FQN of a linked asset) with 'hops' to read only the steps within that many flows of it. When the outline does not fit the response limit, the answer lists each process with its step count and 'truncated' is true: call again with 'processId' or 'focus'. With format 'bpmn' the document XML is returned whole, or an error when it does not fit; XML is never cut. To find the business processes that use an asset, call get_entity_details on it with include ['processes'].",
+      "parameters": {
+        "description": "Fqn is the fully qualified name of the business process, which is its name.",
+        "type": "object",
+        "properties": {
+          "fqn": {
+            "type": "string",
+            "description": "Fully qualified name of the business process"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "outline",
+              "bpmn"
+            ],
+            "default": "outline",
+            "description": "outline returns the processes, lanes and steps with their links resolved. bpmn returns the document XML, ignoring the other options."
+          },
+          "processId": {
+            "type": "string",
+            "description": "Id of one process in the document. Keeps only that process; an unknown id lists the ones the document has."
+          },
+          "focus": {
+            "type": "string",
+            "description": "An element id (a step, lane, participant or data element), or the FQN of an asset, team or user linked to the diagram. Keeps only the steps within 'hops' flows of what it names."
+          },
+          "hops": {
+            "type": "integer",
+            "default": 2,
+            "minimum": 0,
+            "maximum": 50,
+            "description": "Flow distance kept around 'focus', following sequence and message flows in either direction. Defaults to 2."
+          },
+          "includeDocumentation": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include each step's documentation, cut to 500 characters. Set false to shrink the outline."
+          }
+        },
+        "required": [
           "fqn"
         ]
       }

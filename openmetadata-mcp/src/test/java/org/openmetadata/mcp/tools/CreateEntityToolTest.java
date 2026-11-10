@@ -204,6 +204,7 @@ class CreateEntityToolTest {
             Entity.DOCUMENT,
             Entity.AUDIT_REPORT,
             Entity.ONTOLOGY_CHANGE_SET,
+            Entity.BUSINESS_PROCESS,
             Entity.TASK)) {
       IllegalArgumentException createFailure =
           assertThrows(
@@ -223,6 +224,22 @@ class CreateEntityToolTest {
           createFailure.getMessage());
       assertEquals(createFailure.getMessage(), describeFailure.getMessage());
     }
+  }
+
+  @Test
+  void businessProcessesAreDrawnAndPublishedInTheUiNotCreatedByAgents() {
+    IllegalArgumentException failure =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                new CreateEntityTool()
+                    .execute(null, null, securityContext(), params(Entity.BUSINESS_PROCESS)));
+
+    assertEquals(
+        "entityType 'businessProcess' cannot be created through create_entity because business"
+            + " processes are drawn and published in the OpenMetadata UI. Use the dedicated"
+            + " OpenMetadata API instead.",
+        failure.getMessage());
   }
 
   @Test

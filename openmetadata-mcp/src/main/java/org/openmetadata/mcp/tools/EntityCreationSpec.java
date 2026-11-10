@@ -74,6 +74,9 @@ record EntityCreationSpec(
               Entity.ONTOLOGY_CHANGE_SET,
               "ontology change set creation authorizes its glossary scope and starts as a draft"),
           entry(
+              Entity.BUSINESS_PROCESS,
+              "business processes are drawn and published in the OpenMetadata UI"),
+          entry(
               Entity.TASK,
               "task creation stamps the filer and authorizes against the task's target entity"));
 

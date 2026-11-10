@@ -90,6 +90,7 @@ public class GetEntityTool implements McpTool {
   private static final String INCLUDE_QUALITY = "quality";
   private static final String INCLUDE_CONTEXT = "context";
   private static final String INCLUDE_CONTENT = "content";
+  private static final String INCLUDE_PROCESSES = "processes";
   private static final String FORMAT_PARAM = "format";
   private static final String QUERY_PARAM = "query";
   private static final String PASSAGES_PARAM = "passages";
@@ -369,6 +370,25 @@ public class GetEntityTool implements McpTool {
     }
     if (include.contains(INCLUDE_CONTENT)) {
       result.put(INCLUDE_CONTENT, section(() -> knowledge(ctx), INCLUDE_CONTENT, ctx.fqn()));
+    }
+    if (include.contains(INCLUDE_PROCESSES)) {
+      addProcesses(result, ctx);
+    }
+  }
+
+  /** The totals sit beside the list, as a parent metric's {@code childrenExpressionsTruncated} does. */
+  private static void addProcesses(Map<String, Object> result, IncludeContext ctx) {
+    Object processes =
+        section(
+            () -> BusinessProcessUsages.of(ctx.authorizer(), ctx.securityContext(), ctx.entity()),
+            INCLUDE_PROCESSES,
+            ctx.fqn());
+    if (processes instanceof BusinessProcessUsages.Page page) {
+      result.put(INCLUDE_PROCESSES, page.processes());
+      result.put("processesTotal", page.total());
+      result.put("processesTruncated", page.truncated());
+    } else {
+      result.put(INCLUDE_PROCESSES, processes);
     }
   }
 
