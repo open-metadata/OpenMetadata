@@ -51,6 +51,7 @@ jest.mock('../ProcessDesigner/useCanPublish', () => ({
 
 interface DesignerProps {
   canEdit: boolean;
+  isAutosaveHeld?: boolean;
   initialDraft?: { draft: { sha256: string } };
   xml?: string;
   links?: { links: unknown[]; linksRevision?: number };
@@ -260,6 +261,63 @@ describe('BusinessProcessDiagram', () => {
     ]);
     expect(putBusinessProcessDraft).not.toHaveBeenCalled();
     expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+  });
+
+  describe('a file picked on the empty state', () => {
+    const pick = async () => {
+      const file = new File([EXPORTED_ELSEWHERE], 'orders.bpmn', {
+        type: 'application/xml',
+      });
+      const input = (
+        await screen.findByTestId('business-process-dropzone')
+      ).querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(input, { target: { files: [file] } });
+
+      return screen.findByTestId('business-process-import-submit');
+    };
+
+    it('holds the blank diagram unsaved, and Cancel goes back to the empty state', async () => {
+      renderDiagram({ canEdit: true });
+      await pick();
+
+      expect(designer.isAutosaveHeld).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: 'label.cancel' }));
+
+      expect(
+        await screen.findByTestId('business-process-dropzone')
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('designer')).toBeNull();
+      expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+    });
+
+    it('lets the designer save on its own once the draft holds the import', async () => {
+      (getEntityByFqnUtil as jest.Mock).mockResolvedValue({ id: 't-9' });
+      renderDiagram({ canEdit: true });
+      const submit = await pick();
+      await waitFor(() => expect(submit).toBeEnabled());
+
+      fireEvent.click(submit);
+
+      await waitFor(() => expect(designer.isAutosaveHeld).toBe(false));
+
+      expect(screen.queryByTestId('business-process-dropzone')).toBeNull();
+    });
+
+    it('goes back to the empty state when the draft could not take the import', async () => {
+      mockReplaceXml.mockResolvedValue({ isSaved: false, refused: [] });
+      renderDiagram({ canEdit: true });
+      const submit = await pick();
+      await waitFor(() => expect(submit).toBeEnabled());
+
+      fireEvent.click(submit);
+
+      expect(
+        await screen.findByTestId('business-process-dropzone')
+      ).toBeInTheDocument();
+      expect(mockReplaceXml).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('designer')).toBeNull();
+    });
   });
 
   describe('with a draft open', () => {

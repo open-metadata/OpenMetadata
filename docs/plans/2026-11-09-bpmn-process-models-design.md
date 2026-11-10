@@ -461,7 +461,9 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   the `om:owner` the file names when a user or a Group team has that name, beside the importer;
   another owner is reported as not set, and the import goes on. An import into an
   open process is one undo step: it saves the file as the draft, then replaces the old links with the
-  imported ones. **Duplicate** copies the links the same way.
+  imported ones. A file picked on the empty state of a process with nothing saved opens the
+  import over a blank diagram that is not saved; Cancel, or a save of the file that fails, returns to
+  the empty state. **Duplicate** copies the links the same way.
 - **Duplicate** copies the draft when the caller may read it, else the published document, into a new
   process whose display name is "<name> (copy)".
 - **Export** writes `.bpmn`, the Business process JSON (fields, steps, flows, links and the whole

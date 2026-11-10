@@ -244,6 +244,21 @@ describe('ProcessDesigner', () => {
     ).toBeUndefined();
   });
 
+  it('saves nothing on its own while autosave is held, not even when it closes', async () => {
+    const { unmount } = renderDesigner({
+      initialDraft: undefined,
+      xml: undefined,
+      isAutosaveHeld: true,
+    });
+    await screen.findByTestId('canvas-xml');
+
+    await act(async () => jest.advanceTimersByTime(1500));
+    unmount();
+    await act(async () => undefined);
+
+    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+  });
+
   it('on a 412 offers the user their own version or a reload and shows no error toast', async () => {
     (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 412 },

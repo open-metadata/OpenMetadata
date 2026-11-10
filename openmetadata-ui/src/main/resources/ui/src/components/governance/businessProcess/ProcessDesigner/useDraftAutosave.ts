@@ -39,6 +39,8 @@ interface Options {
   /** absent until the first save of a process that has no draft yet */
   initial?: DraftState;
   enabled: boolean;
+  /** saves only on request: no autosave, and no save when the page is left */
+  isHeld?: boolean;
   /** the server has a newer draft than the one this editor started from */
   onConflict: () => void;
 }
@@ -52,9 +54,11 @@ export const useDraftAutosave = ({
   xml,
   initialXml,
   initial,
-  enabled,
+  enabled: canSave,
+  isHeld,
   onConflict,
 }: Options) => {
+  const enabled = canSave && !isHeld;
   const { t } = useTranslation();
   const [saved, setSaved] = useState({ xml: initialXml, state: initial });
   const [isSaving, setIsSaving] = useState(false);

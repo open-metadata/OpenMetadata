@@ -14,6 +14,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { useCallback, useState } from 'react';
+import { ElementLink } from '../../../../generated/api/data/businessProcessLinks';
 import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
@@ -51,7 +52,9 @@ const BusinessProcessDiagram = ({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const canPublish = useCanPublish(businessProcess);
-  const [isDrawing, setIsDrawing] = useState(false);
+  // a process with nothing saved shows the designer only once the user chose to draw or import;
+  // an import that has not reached the draft yet can still be cancelled back to the empty state
+  const [opened, setOpened] = useState<'draw' | 'import'>();
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [droppedFile, setDroppedFile] = useState<File>();
   const [generation, setGeneration] = useState(0);
@@ -61,7 +64,7 @@ const BusinessProcessDiagram = ({
     useBusinessProcessSource(businessProcess, canEdit, generation);
 
   const reload = useCallback(() => {
-    setIsDrawing(false);
+    setOpened(undefined);
     setGeneration((current) => current + 1);
     queryClient.invalidateQueries({ queryKey: [BUSINESS_PROCESS_QUERY_ROOT] });
   }, [queryClient]);
@@ -76,7 +79,7 @@ const BusinessProcessDiagram = ({
       const file = files.item(0);
       if (file) {
         handleDropFile(file);
-        setIsDrawing(true);
+        setOpened('import');
       }
     },
     [handleDropFile]
@@ -129,11 +132,11 @@ const BusinessProcessDiagram = ({
     return <Loader />;
   }
 
-  if (!hasContent && !isDrawing) {
+  if (!hasContent && !opened) {
     return (
       <BusinessProcessEmpty
         canEdit={canEdit}
-        onDraw={() => setIsDrawing(true)}
+        onDraw={() => setOpened('draw')}
         onSelectFile={handleSelectFile}
       />
     );
@@ -146,6 +149,7 @@ const BusinessProcessDiagram = ({
       canPublish={canPublish}
       flags={flags}
       initialDraft={draft}
+      isAutosaveHeld={opened === 'import'}
       key={`${id}:${generation}`}
       links={links}
       renderActions={({ xml: current, replaceXml }) => (
@@ -156,11 +160,21 @@ const BusinessProcessDiagram = ({
               droppedFile={droppedFile}
               isOpen={isImportOpen}
               processId={name}
-              replaceXml={replaceXml}
+              replaceXml={async (next: string, imported: ElementLink[]) => {
+                const outcome = await replaceXml(next, imported);
+                if (outcome.isSaved) {
+                  setOpened((current) => current && 'draw');
+                }
+
+                return outcome;
+              }}
               onOpenChange={(open) => {
                 setIsImportOpen(open);
                 if (!open) {
                   setDroppedFile(undefined);
+                  setOpened((current) =>
+                    current === 'import' ? undefined : current
+                  );
                 }
               }}
             />

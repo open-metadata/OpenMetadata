@@ -129,6 +129,8 @@ interface ProcessDesignerProps {
     xml: string;
     replaceXml: (next: string, links: ElementLink[]) => Promise<ReplaceOutcome>;
   }) => ReactNode;
+  /** saves only on request, as while an import over a process with nothing saved is still open */
+  isAutosaveHeld?: boolean;
   /** a file dropped on the canvas; without it the canvas takes no drops */
   onDropFile?: (file: File) => void;
   /** takes the draft's links each link change returned, which the designer then shows */
@@ -171,6 +173,7 @@ const ProcessDesigner = ({
   flags,
   links,
   renderActions,
+  isAutosaveHeld,
   onDropFile,
   onLinksStored,
   onReloadLinks,
@@ -208,6 +211,7 @@ const ProcessDesigner = ({
       initialXml: initialDraft ? opened : '',
       initial: initialDraft,
       enabled: canEdit,
+      isHeld: isAutosaveHeld,
       onConflict: () => setConflict('draft'),
     });
 
