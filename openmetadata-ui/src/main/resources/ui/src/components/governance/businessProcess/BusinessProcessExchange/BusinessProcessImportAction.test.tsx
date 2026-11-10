@@ -65,7 +65,7 @@ describe('BusinessProcessImportAction', () => {
 
   it('sends the link PATCH only after the draft holds the imported diagram', async () => {
     let finishSave: (saved: boolean) => void = jest.fn();
-    const replaceXml = jest.fn(
+    const replaceXml = jest.fn<Promise<boolean>, [string]>(
       () => new Promise<boolean>((resolve) => (finishSave = resolve))
     );
     const onLinked = jest.fn();

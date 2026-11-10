@@ -353,9 +353,7 @@ describe('switchKind', () => {
     const parsed = parseBpmnXml(xml);
     const info = parsed.ok ? parsed.model.shapes.get('E') : undefined;
 
-    expect(info && addKindOf(info)).toBe(
-      'intermediateMessage' satisfies AddKind
-    );
+    expect(info && addKindOf(info)).toBe('intermediateMessage');
     expect(info && familyOf(info)).toEqual([
       'startEvent',
       'intermediateTimer',
