@@ -192,6 +192,24 @@ describe('BusinessProcessListPage', () => {
     );
   });
 
+  it('does not open the row when its actions menu is opened or an action is chosen', async () => {
+    (deleteBusinessProcess as jest.Mock).mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    fireEvent.click(screen.getByTestId('business-process-actions-orders'));
+
+    expect(
+      await screen.findByTestId('business-process-action-export')
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('business-process-action-delete'));
+    await screen.findByTestId('business-process-delete-dialog');
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('offers Delete only on rows the user may delete, and asks before deleting', async () => {
     (deleteBusinessProcess as jest.Mock).mockResolvedValue(undefined);
     renderPage();
