@@ -229,7 +229,6 @@ test.describe(
       );
       await picker.getByTestId(`option-${tableFqn}`).click();
       expect((await linked).status()).toBe(200);
-      await page.keyboard.press('Escape');
 
       await expect(
         page.getByTestId(`process-link-${table.entityResponseData.id}`)
