@@ -498,6 +498,25 @@ describe('ProcessCanvas edit mode', () => {
     }
   );
 
+  it('returns focus to a renamed node whose id holds a quote', () => {
+    const id = 'Q3"close';
+    const xml = COLLABORATION_XML.replaceAll(
+      '"taskA"',
+      '"Q3&quot;close"'
+    ).replaceAll('>taskA<', '>Q3"close<');
+    const edit = makeEdit();
+    render(<ProcessCanvas edit={edit} selectedElementId={id} xml={xml} />);
+    const node = focusedNode(id);
+    pressOnFocused('Enter');
+
+    expect(screen.getByTestId('process-rename-input')).toHaveValue('Review');
+
+    pressOnFocused('Enter');
+
+    expect(screen.queryByTestId('process-rename')).toBeNull();
+    expect(document.activeElement).toBe(node);
+  });
+
   it('returns focus to a renamed flow', () => {
     const edit = makeEdit();
     render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);

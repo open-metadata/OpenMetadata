@@ -15,9 +15,16 @@ import { RefObject, useCallback, useState } from 'react';
 import { BpmnModel } from './bpmn.types';
 import { ProcessCanvasEdit, Renaming } from './ProcessCanvas.types';
 
+/** Compared, not put in a selector: a BPMN id read from a file may hold characters a selector cannot. */
 const elementOn = (host: HTMLElement | null, id: string) =>
-  host?.querySelector<HTMLElement | SVGElement>(
-    `.react-flow__node[data-id="${id}"], .react-flow__edge[data-testid="rf__edge-${id}"]`
+  Array.from(
+    host?.querySelectorAll<HTMLElement | SVGElement>(
+      '.react-flow__node, .react-flow__edge'
+    ) ?? []
+  ).find(
+    (el) =>
+      el.dataset.id === id ||
+      el.getAttribute('data-testid') === `rf__edge-${id}`
   );
 
 /** The element being renamed inline, started from its current name. */
