@@ -4548,6 +4548,7 @@
     "business-process-no-document": "BPMN 2.0 파일을 업로드하면 다이어그램을 보고 요소를 데이터에 연결할 수 있습니다.",
     "business-process-no-match-description": "다른 검색어나 탭을 사용해 보세요.",
     "business-process-no-match-title": "일치하는 비즈니스 프로세스가 없습니다",
+    "business-process-not-saved-on-leave": "다른 사용자가 먼저 저장하여 이 프로세스의 마지막 편집 내용이 저장되지 않았습니다. 프로세스를 다시 열어 해당 버전을 확인하세요.",
     "business-process-nothing-published": "아직 게시된 항목이 없습니다.",
     "business-process-nothing-to-export": "아직 내보낼 항목이 없습니다.",
     "business-process-saved-by-someone-else": "다른 사용자가 먼저 이 프로세스를 저장했습니다. 다시 불러와 해당 버전을 확인하거나, 먼저 내 버전을 다운로드하세요.",

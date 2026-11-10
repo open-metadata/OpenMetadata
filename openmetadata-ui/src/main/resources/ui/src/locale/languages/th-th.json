@@ -4548,6 +4548,7 @@
     "business-process-no-document": "อัปโหลดไฟล์ BPMN 2.0 เพื่อดูแผนภาพและเชื่อมโยงองค์ประกอบกับข้อมูลของคุณ",
     "business-process-no-match-description": "ลองค้นหาอย่างอื่นหรือใช้แท็บอื่น",
     "business-process-no-match-title": "ไม่พบกระบวนการทางธุรกิจที่ตรงกัน",
+    "business-process-not-saved-on-leave": "การแก้ไขล่าสุดของคุณในกระบวนการนี้ไม่ได้บันทึก เพราะมีผู้อื่นบันทึกก่อน เปิดกระบวนการอีกครั้งเพื่อดูเวอร์ชันของเขา",
     "business-process-nothing-published": "ยังไม่มีการเผยแพร่ใดๆ",
     "business-process-nothing-to-export": "ยังไม่มีสิ่งที่จะส่งออก",
     "business-process-saved-by-someone-else": "มีผู้อื่นบันทึกกระบวนการนี้ก่อน โหลดใหม่เพื่อดูเวอร์ชันของเขา หรือดาวน์โหลดเวอร์ชันของคุณก่อน",

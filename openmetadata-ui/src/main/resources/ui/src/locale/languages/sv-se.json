@@ -4548,6 +4548,7 @@
     "business-process-no-document": "Ladda upp en BPMN 2.0-fil för att se diagrammet och länka dess element till dina data.",
     "business-process-no-match-description": "Prova en annan sökning eller flik.",
     "business-process-no-match-title": "Inga affärsprocesser matchar",
+    "business-process-not-saved-on-leave": "Dina senaste ändringar i den här processen sparades inte eftersom någon annan sparade den först. Öppna processen igen för att se deras version.",
     "business-process-nothing-published": "Inget har publicerats ännu.",
     "business-process-nothing-to-export": "Det finns inget att exportera ännu.",
     "business-process-saved-by-someone-else": "Någon annan sparade den här processen först. Ladda om för att se deras version, eller ladda ner din först.",

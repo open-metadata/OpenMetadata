@@ -195,6 +195,27 @@ describe('useDraftAutosave', () => {
     expect(showErrorToast).not.toHaveBeenCalled();
   });
 
+  it('tells the user in a toast when the save made on leaving meets a newer draft', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+      response: { status: 412 },
+    });
+    const { rerender, unmount } = setup({ xml: '<a/>' });
+
+    rerender({ xml: '<a>1</a>' });
+    unmount();
+    await act(async () => undefined);
+
+    expect(putBusinessProcessDraft).toHaveBeenCalledWith(
+      'bp-1',
+      '<a>1</a>',
+      'sha-0'
+    );
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(showErrorToast).toHaveBeenCalledWith(
+      'message.business-process-not-saved-on-leave'
+    );
+  });
+
   it('saves now on request without waiting for the delay', async () => {
     const { result } = setup({ xml: '<a/>' });
 

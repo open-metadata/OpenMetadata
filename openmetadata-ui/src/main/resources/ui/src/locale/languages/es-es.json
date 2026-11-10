@@ -4548,6 +4548,7 @@
     "business-process-no-document": "Sube un archivo BPMN 2.0 para ver el diagrama y vincular sus elementos con tus datos.",
     "business-process-no-match-description": "Prueba otra búsqueda u otra pestaña.",
     "business-process-no-match-title": "Ningún proceso de negocio coincide",
+    "business-process-not-saved-on-leave": "Tus últimos cambios en este proceso no se guardaron porque otra persona lo guardó primero. Vuelve a abrir el proceso para ver su versión.",
     "business-process-nothing-published": "Todavía no se ha publicado nada.",
     "business-process-nothing-to-export": "Todavía no hay nada que exportar.",
     "business-process-saved-by-someone-else": "Otra persona guardó este proceso antes. Recarga para ver su versión o descarga primero la tuya.",

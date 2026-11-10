@@ -4548,6 +4548,7 @@
     "business-process-no-document": "Upload a BPMN 2.0 file to see the diagram and link its elements to your data.",
     "business-process-no-match-description": "Try a different search or tab.",
     "business-process-no-match-title": "No business processes match",
+    "business-process-not-saved-on-leave": "Your last edits to this process were not saved because someone else saved it first. Open the process again to see their version.",
     "business-process-nothing-published": "Nothing has been published yet.",
     "business-process-nothing-to-export": "There is nothing to export yet.",
     "business-process-saved-by-someone-else": "Someone else saved this process first. Reload to see their version, or download yours first.",

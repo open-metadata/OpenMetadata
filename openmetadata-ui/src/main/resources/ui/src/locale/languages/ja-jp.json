@@ -4548,6 +4548,7 @@
     "business-process-no-document": "BPMN 2.0 ファイルをアップロードすると、図が表示され、要素をデータにリンクできます。",
     "business-process-no-match-description": "別の検索またはタブをお試しください。",
     "business-process-no-match-title": "一致するビジネスプロセスはありません",
+    "business-process-not-saved-on-leave": "他のユーザーが先に保存したため、このプロセスへの最後の編集は保存されませんでした。プロセスをもう一度開いて、そのバージョンを確認してください。",
     "business-process-nothing-published": "まだ何も公開されていません。",
     "business-process-nothing-to-export": "エクスポートできるものはまだありません。",
     "business-process-saved-by-someone-else": "他のユーザーが先にこのプロセスを保存しました。再読み込みして相手のバージョンを確認するか、先に自分のバージョンをダウンロードしてください。",

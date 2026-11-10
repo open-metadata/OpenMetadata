@@ -4548,6 +4548,7 @@
     "business-process-no-document": "Upload een BPMN 2.0-bestand om het diagram te zien en de elementen aan je data te koppelen.",
     "business-process-no-match-description": "Probeer een andere zoekopdracht of tab.",
     "business-process-no-match-title": "Geen bedrijfsprocessen gevonden",
+    "business-process-not-saved-on-leave": "Je laatste wijzigingen aan dit proces zijn niet opgeslagen, omdat iemand anders het eerst heeft opgeslagen. Open het proces opnieuw om hun versie te zien.",
     "business-process-nothing-published": "Er is nog niets gepubliceerd.",
     "business-process-nothing-to-export": "Er is nog niets om te exporteren.",
     "business-process-saved-by-someone-else": "Iemand anders heeft dit proces eerder opgeslagen. Laad opnieuw om hun versie te zien, of download eerst die van jou.",

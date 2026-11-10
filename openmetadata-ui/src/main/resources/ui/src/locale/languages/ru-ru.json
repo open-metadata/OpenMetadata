@@ -4548,6 +4548,7 @@
     "business-process-no-document": "Загрузите файл BPMN 2.0, чтобы увидеть диаграмму и связать её элементы с вашими данными.",
     "business-process-no-match-description": "Попробуйте другой запрос или вкладку.",
     "business-process-no-match-title": "Подходящих бизнес-процессов нет",
+    "business-process-not-saved-on-leave": "Ваши последние правки этого процесса не сохранены, потому что кто-то другой сохранил его раньше. Откройте процесс снова, чтобы увидеть его версию.",
     "business-process-nothing-published": "Пока ничего не опубликовано.",
     "business-process-nothing-to-export": "Экспортировать пока нечего.",
     "business-process-saved-by-someone-else": "Кто-то другой уже сохранил этот процесс. Перезагрузите, чтобы увидеть его версию, или сначала скачайте свою.",

@@ -4548,6 +4548,7 @@
     "business-process-no-document": "ارفع ملف BPMN 2.0 لعرض المخطط وربط عناصره ببياناتك.",
     "business-process-no-match-description": "جرّب بحثاً أو علامة تبويب أخرى.",
     "business-process-no-match-title": "لا توجد عمليات أعمال مطابقة",
+    "business-process-not-saved-on-leave": "لم تُحفظ آخر تعديلاتك على هذه العملية لأن شخصًا آخر حفظها أولًا. افتح العملية مرة أخرى لترى نسخته.",
     "business-process-nothing-published": "لم يتم نشر أي شيء بعد.",
     "business-process-nothing-to-export": "لا يوجد شيء للتصدير بعد.",
     "business-process-saved-by-someone-else": "حفظ شخص آخر هذه العملية أولاً. أعد التحميل لرؤية نسخته، أو نزّل نسختك أولاً.",

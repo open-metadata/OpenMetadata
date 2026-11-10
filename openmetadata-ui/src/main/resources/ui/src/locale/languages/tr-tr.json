@@ -4548,6 +4548,7 @@
     "business-process-no-document": "Diyagramı görmek ve öğelerini verilerinize bağlamak için bir BPMN 2.0 dosyası yükleyin.",
     "business-process-no-match-description": "Farklı bir arama veya sekme deneyin.",
     "business-process-no-match-title": "Eşleşen iş süreci yok",
+    "business-process-not-saved-on-leave": "Bu süreçteki son düzenlemeleriniz kaydedilmedi, çünkü başka biri süreci önce kaydetti. Onun sürümünü görmek için süreci yeniden açın.",
     "business-process-nothing-published": "Henüz hiçbir şey yayımlanmadı.",
     "business-process-nothing-to-export": "Henüz dışa aktarılacak bir şey yok.",
     "business-process-saved-by-someone-else": "Bu süreci başka biri önce kaydetti. Onun sürümünü görmek için yeniden yükleyin veya önce kendi sürümünüzü indirin.",

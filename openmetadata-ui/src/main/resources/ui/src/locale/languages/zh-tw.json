@@ -4548,6 +4548,7 @@
     "business-process-no-document": "上傳 BPMN 2.0 檔案即可檢視流程圖，並將其元素連結到您的資料。",
     "business-process-no-match-description": "請嘗試其他搜尋或索引標籤。",
     "business-process-no-match-title": "沒有符合的業務流程",
+    "business-process-not-saved-on-leave": "其他人先儲存了此流程，因此您最後的編輯未儲存。請重新開啟此流程以檢視其版本。",
     "business-process-nothing-published": "尚未發布任何內容。",
     "business-process-nothing-to-export": "尚無可匯出的內容。",
     "business-process-saved-by-someone-else": "其他人已先儲存此流程。請重新載入以檢視其版本，或先下載您的版本。",

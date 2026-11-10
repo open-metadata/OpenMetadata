@@ -13,6 +13,7 @@
 
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { BusinessProcessDraft } from '../../../../generated/api/data/businessProcessDraft';
 import {
   putBusinessProcessDraft,
@@ -54,6 +55,7 @@ export const useDraftAutosave = ({
   enabled,
   onConflict,
 }: Options) => {
+  const { t } = useTranslation();
   const [saved, setSaved] = useState({ xml: initialXml, state: initial });
   const [isSaving, setIsSaving] = useState(false);
   const sha256 = useRef(initial?.draft.sha256);
@@ -70,8 +72,9 @@ export const useDraftAutosave = ({
     token.current = await getOidcToken();
   }, []);
 
+  /** `isLeaving`: the editor is gone, so a conflict dialog would never show */
   const write = useCallback(
-    async (body: string): Promise<boolean> => {
+    async (body: string, isLeaving = false): Promise<boolean> => {
       if (body === savedXml.current) {
         return true;
       }
@@ -87,11 +90,12 @@ export const useDraftAutosave = ({
 
         return true;
       } catch (error) {
-        if (
-          PRECONDITION_STATUSES.includes(
-            (error as AxiosError).response?.status ?? 0
-          )
-        ) {
+        const isConflict = PRECONDITION_STATUSES.includes(
+          (error as AxiosError).response?.status ?? 0
+        );
+        if (isConflict && isLeaving) {
+          showErrorToast(t('message.business-process-not-saved-on-leave'));
+        } else if (isConflict) {
           conflict.current();
         } else {
           showErrorToast(error as AxiosError);
@@ -102,7 +106,7 @@ export const useDraftAutosave = ({
         setIsSaving(false);
       }
     },
-    [id, refreshToken]
+    [id, refreshToken, t]
   );
 
   /**
@@ -188,9 +192,9 @@ export const useDraftAutosave = ({
     return () => {
       window.removeEventListener('pagehide', saveOnExit);
       window.removeEventListener('beforeunload', confirmLeave);
-      void saveNow();
+      queue.current = queue.current.then(() => write(latestXml.current, true));
     };
-  }, [enabled, id, saveNow, refreshToken]);
+  }, [enabled, id, refreshToken, write]);
 
   return {
     adopt,
