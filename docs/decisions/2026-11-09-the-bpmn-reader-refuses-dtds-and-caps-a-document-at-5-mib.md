@@ -1,9 +1,9 @@
 # The BPMN reader refuses DTDs and external entities and caps a document at 5 MiB
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (limit wording, name and id length) · v3 2026-11-10 (a publish replaces a document the reader refuses)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (limit wording, name and id length) · v3 2026-11-10 (a publish replaces a document the reader refuses) · v4 2026-11-10 (references are bounded like ids)
 - **Deciders:** Harsha. The 5 MiB cap comes from the Business Process Designer spec v0.1 (NFR-4), which Harsha set as the target. The other caps are defaults chosen during design review and implementation. Harsha did not set them.
-- **Guard:** `BpmnDocumentReaderTest.hostileDocumentsAreRejectedWithoutAnyConnection`, `BpmnDocumentReaderTest.malformedXmlIsRejectedByName`, `BpmnDocumentReaderTest.largestReferenceModelParsesQuickly`, `BusinessProcessDraftIT.aDraftOfFiveMebibytes_isStoredAndOneByteMoreIsRefused`, `BusinessProcessDraftIT.aDocumentWithADoctype_400`, `BusinessProcessPublishIT.aCorrectedDraft_isPublishedOverADocumentTheReaderNoLongerReads`
+- **Guard:** `BpmnDocumentReaderTest.hostileDocumentsAreRejectedWithoutAnyConnection`, `BpmnDocumentReaderTest.malformedXmlIsRejectedByName`, `BpmnDocumentReaderTest.largestReferenceModelParsesQuickly`, `BusinessProcessDraftIT.aDraftOfFiveMebibytes_isStoredAndOneByteMoreIsRefused`, `BusinessProcessDraftIT.aDocumentWithADoctype_400`, `BusinessProcessPublishIT.aCorrectedDraft_isPublishedOverADocumentTheReaderNoLongerReads`, `BpmnDocumentReaderTest.aReferenceLongerThanAnyIdIsALimitAndNeverRepeatedInAnError`
 - **Related:** `docs/plans/2026-11-09-bpmn-process-models-design.md` (Appendix A.3, A.5), ADR:2026-11-03-input-parsing-is-bounded, ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash
 
 ## Context
@@ -47,7 +47,7 @@ A rejection names its error with a code:
 | `duplicate-linkable-id` | Two linkable elements share an id. A duplicate on other elements is a warning |
 | `om-links-in-document` | The document holds an `om:dataAsset` (ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller) |
 
-The reader does not validate against the BPMN XSD. `BpmnDocumentReader.VERSION` is 3 and is stored
+The reader does not validate against the BPMN XSD. `BpmnDocumentReader.VERSION` is 4 and is stored
 in each published summary as `readerVersion`.
 
 ## Consequences
@@ -82,3 +82,16 @@ reader refuses it, the new summary has no `changes`, and the version history sho
 that revision, because the server cannot say what changed. Saving the corrected draft never reads
 the old document. Until that publish, the old document's published links and its outline stay
 unreadable, as v2 says.
+
+## Amendment (v4, 2026-11-10): references are bounded like ids
+v2 bounded names and ids but kept each reference whole: `calledElement`, `attachedToRef`,
+`processRef`, `default`, a flow's ends, a data reference, a data association, a lane's
+`flowNodeRef` and a diagram's `bpmnElement`. A 60,000-character `calledElement` was published, and
+the MCP outline carried it. A reference names an element by its id, so one whose local part is
+longer than `MAX_LABEL_CHARS` can never resolve. It is now `limit-exceeded`, without repeating the
+reference, like a long id.
+
+This tightens the reader, so `VERSION` is 4. A stored document with such a reference is rejected
+by the new reader: its draft and outline become unreadable, and v3 lets a corrected draft be
+published over it. No such document exists outside development databases, because the feature is
+unreleased.

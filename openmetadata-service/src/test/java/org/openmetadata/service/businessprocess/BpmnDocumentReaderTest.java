@@ -255,21 +255,37 @@ class BpmnDocumentReaderTest {
         errors.stream().distinct().toList());
   }
 
-  @Test
-  void aWarningThatNamesAnUnboundedReferenceIsCut() {
-    String longRef = "r".repeat(100_000);
+  /** Each place a document names an element by its id; {ref} stands for the reference. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<process id=\"p\"><callActivity id=\"c\" calledElement=\"{ref}\"/></process>",
+        "<process id=\"p\"><task id=\"t\"/><boundaryEvent id=\"b\" attachedToRef=\"{ref}\"/></process>",
+        "<process id=\"p\"><task id=\"t\"/><sequenceFlow id=\"f\" sourceRef=\"{ref}\" targetRef=\"t\"/></process>",
+        "<process id=\"p\"><task id=\"t\"/><sequenceFlow id=\"f\" sourceRef=\"t\" targetRef=\"{ref}\"/></process>",
+        "<process id=\"p\"><task id=\"t\"/><sequenceFlow id=\"f\"><sourceRef>t</sourceRef><targetRef>{ref}</targetRef></sequenceFlow></process>",
+        "<process id=\"p\"><exclusiveGateway id=\"g\" default=\"{ref}\"/></process>",
+        "<collaboration id=\"c\"><participant id=\"pa\" processRef=\"{ref}\"/></collaboration>",
+        "<process id=\"p\"><dataStoreReference id=\"s\" dataStoreRef=\"{ref}\"/></process>",
+        "<process id=\"p\"><dataObjectReference id=\"o\"><dataObjectRef>{ref}</dataObjectRef></dataObjectReference></process>",
+        "<process id=\"p\"><task id=\"t\"><dataInputAssociation id=\"i\"><sourceRef>{ref}</sourceRef></dataInputAssociation></task></process>",
+        "<process id=\"p\"><task id=\"t\"><dataOutputAssociation id=\"o\"><targetRef>{ref}</targetRef></dataOutputAssociation></task></process>",
+        "<process id=\"p\"><laneSet id=\"ls\"><lane id=\"l\"><flowNodeRef>{ref}</flowNodeRef></lane></laneSet></process>",
+        "<process id=\"p\"/><bpmndi:BPMNDiagram xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\" id=\"dg\"><bpmndi:BPMNPlane id=\"pl\" bpmnElement=\"{ref}\"/></bpmndi:BPMNDiagram>"
+      })
+  void aReferenceLongerThanAnyIdIsALimitAndNeverRepeatedInAnError(String body) {
+    String longest = "r".repeat(BpmnDocumentReader.MAX_LABEL_CHARS);
 
-    Parsed parsed =
-        parse(
-            definitions(
-                "<process id=\"p\"><boundaryEvent id=\"b\" attachedToRef=\""
-                    + longRef
-                    + "\"/></process>"));
+    List<String> errors =
+        rejectedErrors(bytes(definitions(body.replace("{ref}", "tns:" + longest + "r"))));
 
-    assertFalse(parsed.warnings().isEmpty());
-    parsed
-        .warnings()
-        .forEach(w -> assertTrue(w.length() <= BusinessProcessDocuments.MAX_TEXT_CHARS, w));
+    assertEquals(
+        List.of(
+            "limit-exceeded: a reference is longer than "
+                + BpmnDocumentReader.MAX_LABEL_CHARS
+                + " characters"),
+        errors);
+    parse(definitions(body.replace("{ref}", "tns:" + longest)));
   }
 
   @Test

@@ -75,7 +75,7 @@ class BusinessProcessDocumentsTest {
     assertEquals(bytes(ONE_TASK).length, summary.getSizeBytes());
     assertEquals(1, summary.getRevision());
     assertEquals(2, summary.getStepCount());
-    assertEquals(3, summary.getReaderVersion());
+    assertEquals(4, summary.getReaderVersion());
     assertEquals(
         new BusinessProcessDocumentChanges()
             .withElementsAdded(2)

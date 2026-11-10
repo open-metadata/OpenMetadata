@@ -23,7 +23,7 @@ import org.openmetadata.service.businessprocess.GraphAssembler.NodeBuilder;
  * resolves a DTD, entity or external reference, and each limit is enforced while streaming.
  */
 public final class BpmnDocumentReader {
-  public static final int VERSION = 3;
+  public static final int VERSION = 4;
   public static final int MAX_BYTES = 5 * 1024 * 1024;
   public static final int MAX_DOCUMENTATION_CHARS = 8_000;
 
@@ -112,15 +112,6 @@ public final class BpmnDocumentReader {
     } catch (Rejection rejection) {
       return new Rejected(List.of(rejection.getMessage()));
     }
-  }
-
-  /** The part of a QName reference after the prefix; ids are matched by their local part. */
-  private static String localPart(String reference) {
-    if (reference == null) {
-      return null;
-    }
-    String trimmed = reference.trim();
-    return trimmed.substring(trimmed.lastIndexOf(':') + 1);
   }
 
   private static final class Rejection extends RuntimeException {
@@ -299,7 +290,7 @@ public final class BpmnDocumentReader {
       hasDiagram |= "BPMNDiagram".equals(name);
       String element = attribute("bpmnElement");
       if (element != null) {
-        assembly.diagramRefs.add(localPart(element));
+        assembly.diagramRefs.add(ids.reference(element));
       }
       frames.push(new Frame(name, NO_CLOSE_ACTION));
     }
@@ -374,7 +365,7 @@ public final class BpmnDocumentReader {
       return flow == null
           ? null
           : value -> {
-            String reference = localPart(value);
+            String reference = ids.reference(value);
             if (isSource) {
               flow.source = reference;
             } else {
@@ -386,14 +377,14 @@ public final class BpmnDocumentReader {
     Consumer<String> associationSink(boolean carriesDataElement, boolean isInput) {
       NodeBuilder node = openNodes.peek();
       return node != null && carriesDataElement
-          ? value -> (isInput ? node.inputs : node.outputs).add(localPart(value))
+          ? value -> (isInput ? node.inputs : node.outputs).add(ids.reference(value))
           : null;
     }
 
     Consumer<String> laneReferenceSink(String parent) {
       LaneBuilder lane = openLanes.peek();
       return lane != null && BpmnKind.LANE == BpmnKind.ofElement(parent)
-          ? value -> lane.nodeRefs.add(localPart(value))
+          ? value -> lane.nodeRefs.add(ids.reference(value))
           : null;
     }
 
@@ -401,7 +392,7 @@ public final class BpmnDocumentReader {
       DataBuilder element = openData;
       BpmnKind owner = BpmnKind.ofElement(parent);
       return element != null && owner != null && owner.isData()
-          ? value -> element.refId = localPart(value)
+          ? value -> element.refId = ids.reference(value)
           : null;
     }
 
@@ -450,12 +441,12 @@ public final class BpmnDocumentReader {
       node.name = label(NAME);
       node.processId = processId;
       node.parentId = openNodes.isEmpty() ? null : openNodes.peek().id;
-      node.attachedTo = localPart(attribute("attachedToRef"));
-      node.calledElement = localPart(attribute("calledElement"));
+      node.attachedTo = ids.reference(attribute("attachedToRef"));
+      node.calledElement = ids.reference(attribute("calledElement"));
       node.triggeredByEvent = Boolean.parseBoolean(attribute("triggeredByEvent"));
       node.isForCompensation = Boolean.parseBoolean(attribute("isForCompensation"));
       if (attribute("default") != null) {
-        assembly.defaultFlowIds.add(localPart(attribute("default")));
+        assembly.defaultFlowIds.add(ids.reference(attribute("default")));
       }
       assembly.nodes.add(node);
       openNodes.push(node);
@@ -469,7 +460,7 @@ public final class BpmnDocumentReader {
       element.name = label(NAME);
       element.isCollection = Boolean.parseBoolean(attribute("isCollection"));
       element.refId =
-          localPart(
+          ids.reference(
               attribute(kind == BpmnKind.DATA_STORE_REFERENCE ? DATA_STORE_REF : DATA_OBJECT_REF));
       assembly.data.add(element);
       openData = element;
@@ -478,7 +469,7 @@ public final class BpmnDocumentReader {
 
     Runnable enterParticipant() {
       assembly.participants.add(
-          new Participant(attribute(ID), label(NAME), localPart(attribute("processRef"))));
+          new Participant(attribute(ID), label(NAME), ids.reference(attribute("processRef"))));
       return NO_CLOSE_ACTION;
     }
 
@@ -499,8 +490,8 @@ public final class BpmnDocumentReader {
       flow.message = MESSAGE_FLOW.equals(name);
       flow.id = attribute(ID);
       flow.name = label(NAME);
-      flow.source = localPart(attribute(SOURCE_REF));
-      flow.target = localPart(attribute(TARGET_REF));
+      flow.source = ids.reference(attribute(SOURCE_REF));
+      flow.target = ids.reference(attribute(TARGET_REF));
       assembly.flows.add(flow);
       openFlow = flow;
       return () -> openFlow = null;

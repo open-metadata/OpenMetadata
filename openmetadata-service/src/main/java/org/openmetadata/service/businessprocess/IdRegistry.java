@@ -43,6 +43,26 @@ final class IdRegistry {
     }
   }
 
+  /**
+   * The id a QName reference names: its part after the prefix. A reference longer than any id can
+   * never resolve, so it is refused like a long id, and no unbounded value reaches the graph.
+   */
+  String reference(String reference) {
+    if (reference == null) {
+      return null;
+    }
+    String trimmed = reference.trim();
+    String id = trimmed.substring(trimmed.lastIndexOf(':') + 1);
+    if (id.length() > BpmnDocumentReader.MAX_LABEL_CHARS) {
+      error(
+          BpmnDocumentReader.LIMIT_EXCEEDED
+              + ": a reference is longer than "
+              + BpmnDocumentReader.MAX_LABEL_CHARS
+              + " characters");
+    }
+    return id;
+  }
+
   private void error(String message) {
     if (errors.size() < MAX_ERRORS) {
       errors.add(message);

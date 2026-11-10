@@ -193,7 +193,7 @@ public class BusinessProcessPublishIT {
             .withExporter("Modeler")
             .withExporterVersion("5.1")
             .withHasDiagram(true)
-            .withReaderVersion(3)
+            .withReaderVersion(4)
             .withWarningCount(0)
             .withWarnings(List.of())
             .withRevision(1)

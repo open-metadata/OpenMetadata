@@ -322,7 +322,8 @@ The graph models participants, processes, lanes, 22 flow node kinds with their e
 kinds plus `multiple`), nesting, boundary attachment, called elements, sequence flows with condition
 and default, message flows, data elements with their references, and data associations as node
 inputs and outputs. It counts each BPMN element it does not model, such as `choreographyTask`.
-`BpmnDocumentReader.VERSION` is 2.
+`BpmnDocumentReader.VERSION` is 4. Names are cut to 256 characters, and an id or a reference
+longer than that is refused (ADR:2026-11-09-the-bpmn-reader-refuses-dtds-and-caps-a-document-at-5-mib).
 
 ### Validation
 
