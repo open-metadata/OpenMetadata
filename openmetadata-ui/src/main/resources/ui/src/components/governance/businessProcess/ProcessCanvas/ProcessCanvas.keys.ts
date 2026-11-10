@@ -15,13 +15,15 @@ import { NUDGE_STEP, NUDGE_STEP_LARGE } from './bpmnEdit.constants';
 
 export type KeyAction =
   | { type: 'undo' | 'redo' | 'escape' | 'none' }
-  | { type: 'select' | 'rename' | 'delete'; id: string }
+  | { type: 'select' | 'rename' | 'delete' | 'connect'; id: string }
   | { type: 'nudge'; id: string; dx: number; dy: number };
 
 export interface KeyScope {
   host?: HTMLElement | null;
   selectedId?: string;
   isShapeSelected: boolean;
+  /** Connect was started and the next activated node is its target */
+  isConnecting?: boolean;
 }
 
 const TYPING_TARGETS =
@@ -40,7 +42,6 @@ const historyAction = (event: KeyboardEvent): KeyAction | undefined => {
 };
 
 const isOnCanvas = (target: HTMLElement, host?: HTMLElement | null) =>
-  target === document.body ||
   Boolean(host?.contains(target) && target.closest(CANVAS_TARGETS));
 
 const nudgeAction = (event: KeyboardEvent, id: string): KeyAction => {
@@ -73,7 +74,7 @@ const activateAction = (
 const canvasAction = (
   event: KeyboardEvent,
   target: HTMLElement,
-  { selectedId, isShapeSelected }: KeyScope
+  { selectedId, isShapeSelected, isConnecting }: KeyScope
 ): KeyAction | undefined => {
   if (event.key === 'Escape') {
     return { type: 'escape' };
@@ -81,6 +82,9 @@ const canvasAction = (
   if (event.key === 'Enter' || event.key === ' ') {
     const focusedId =
       target.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+    if (isConnecting && focusedId) {
+      return { type: 'connect', id: focusedId };
+    }
 
     return activateAction(event, focusedId, selectedId);
   }
@@ -96,7 +100,7 @@ const canvasAction = (
     : undefined;
 };
 
-/** What a key press means: nothing while typing; off the canvas only undo and redo apply. */
+/** What a key press means: nothing while typing; with focus off the canvas only undo and redo apply. */
 export const keyActionOf = (
   event: KeyboardEvent,
   scope: KeyScope

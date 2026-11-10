@@ -143,6 +143,19 @@ describe('ProcessCanvas', () => {
   });
 });
 
+// The mocked <ReactFlow> renders no nodes, so a stand-in for a focused one lives inside the canvas host.
+const focusedNode = (id: string) => {
+  const host = screen.getByTestId('process-canvas').firstElementChild;
+  const node = document.createElement('div');
+  node.className = 'react-flow__node';
+  node.dataset.id = id;
+  node.tabIndex = 0;
+  host?.append(node);
+  node.focus();
+
+  return node;
+};
+
 describe('ProcessCanvas edit mode', () => {
   const makeEdit = (): ProcessCanvasEdit => ({
     canRedo: false,
@@ -226,15 +239,75 @@ describe('ProcessCanvas edit mode', () => {
       />
     );
 
-    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-    fireEvent.keyDown(document.body, { key: 'ArrowUp', shiftKey: true });
-    fireEvent.keyDown(document.body, { key: 'Delete' });
+    const node = focusedNode('taskA');
+    fireEvent.keyDown(node, { key: 'ArrowRight' });
+    fireEvent.keyDown(node, { key: 'ArrowUp', shiftKey: true });
+    fireEvent.keyDown(node, { key: 'Delete' });
 
     expect((edit.onNudge as jest.Mock).mock.calls).toEqual([
       ['taskA', 10, 0],
       ['taskA', 0, -50],
     ]);
     expect(edit.onDelete).toHaveBeenCalledWith('taskA');
+  });
+
+  it('ignores Delete and Backspace when focus is not in the canvas', () => {
+    const edit = makeEdit();
+    render(
+      <>
+        <button data-testid="outside">outside</button>
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="taskA"
+          xml={COLLABORATION_XML}
+        />
+      </>
+    );
+
+    fireEvent.keyDown(document.body, { key: 'Backspace' });
+    fireEvent.keyDown(screen.getByTestId('outside'), { key: 'Delete' });
+    fireEvent.keyDown(screen.getByTestId('process-context-pad'), {
+      key: 'Delete',
+    });
+
+    expect(edit.onDelete).not.toHaveBeenCalled();
+  });
+
+  it('connects from the keyboard: Connect on the pad, then Enter on the target node', () => {
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('pad-connect'));
+    fireEvent.keyDown(focusedNode('taskB'), { key: 'Enter' });
+
+    expect(edit.onConnect).toHaveBeenCalledWith('taskA', 'taskB');
+
+    fireEvent.keyDown(focusedNode('taskB'), { key: 'Enter' });
+
+    expect(edit.onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a keyboard connect with Escape', () => {
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('pad-connect'));
+    fireEvent.keyDown(focusedNode('taskB'), { key: 'Escape' });
+    fireEvent.keyDown(focusedNode('taskB'), { key: 'Enter' });
+
+    expect(edit.onConnect).not.toHaveBeenCalled();
   });
 
   it('offers the context pad for the selection and appends through it', () => {

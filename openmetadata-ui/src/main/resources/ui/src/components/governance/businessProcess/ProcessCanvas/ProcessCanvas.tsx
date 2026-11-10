@@ -266,7 +266,9 @@ const ModelCanvas = ({
     hostRef,
     model,
     selectedElementId,
+    isConnecting: Boolean(connect.connecting),
     onSelectElement,
+    onConnect: connect.finishConnect,
     onRename: startRename,
     onEscape: connect.cancelConnect,
   });

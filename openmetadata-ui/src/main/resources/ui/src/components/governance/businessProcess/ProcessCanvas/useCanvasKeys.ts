@@ -21,6 +21,8 @@ interface CanvasKeys {
   hostRef: RefObject<HTMLElement>;
   model: BpmnModel;
   selectedElementId?: string;
+  isConnecting: boolean;
+  onConnect: (targetId: string) => void;
   onSelectElement?: (elementId: string | undefined) => void;
   onRename: (id: string) => void;
   onEscape: () => void;
@@ -28,7 +30,7 @@ interface CanvasKeys {
 
 const run = (
   action: KeyAction,
-  { edit, onSelectElement, onRename, onEscape }: CanvasKeys
+  { edit, onSelectElement, onRename, onEscape, onConnect }: CanvasKeys
 ) => {
   if (!edit) {
     return;
@@ -46,6 +48,8 @@ const run = (
       return onSelectElement?.(action.id);
     case 'rename':
       return onRename(action.id);
+    case 'connect':
+      return onConnect(action.id);
     case 'delete':
       return edit.onDelete(action.id);
     case 'nudge':
@@ -54,7 +58,7 @@ const run = (
   }
 };
 
-/** Keyboard editing on the document, off while typing and outside the canvas; undo and redo work anywhere. */
+/** Keyboard editing on the document; off while typing or with focus outside the canvas, except undo and redo. */
 export const useCanvasKeys = (props: CanvasKeys) => {
   const latest = useRef(props);
   latest.current = props;
@@ -65,10 +69,12 @@ export const useCanvasKeys = (props: CanvasKeys) => {
       return;
     }
     const listener = (event: KeyboardEvent) => {
-      const { hostRef, model, selectedElementId } = latest.current;
+      const { hostRef, isConnecting, model, selectedElementId } =
+        latest.current;
       const action = keyActionOf(event, {
         host: hostRef.current,
         selectedId: selectedElementId,
+        isConnecting,
         isShapeSelected: Boolean(
           selectedElementId && model.shapes.has(selectedElementId)
         ),
