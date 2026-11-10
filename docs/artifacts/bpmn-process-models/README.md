@@ -13,6 +13,7 @@ directories and pass them as arguments, so no interpreter runs from inside a dow
 | `fidelity.py` | Table A.2. Elements lost and added by kind, ids kept, shapes dropped, and the text checks |
 | `payloads.py` | Writes the 11 hostile documents for A.3 and A.5 |
 | `relationship_readers.py` | Every statement in the Java sources that names a `Relationship` constant |
+| `render_gallery.mjs` | Draws each model with the UI's `BpmnSvg` beside the MIWG reference image |
 | `BpmnProbe`, `XxeOne`, `ReaderProbe` | The Java probes below |
 
 The three Java probes live in this README instead of `.java` files. The repository's pre-commit hook
@@ -388,3 +389,35 @@ for p in bpmn-js@18.31.1 bpmn-visualization@0.48.0 @kie-tools/bpmn-editor-standa
 
 Unpack each tarball into its own directory without installing it, then measure each file with
 `wc -c < file` and `gzip -9c file | wc -c`.
+
+## Render the canvas gallery
+
+`render_gallery.mjs` draws every `.bpmn` file in a directory with the `BpmnSvg` component the UI ships
+(`openmetadata-ui/.../components/governance/processModel/ProcessCanvas/`). It rasterises each diagram
+and writes an `index.html` that puts the drawing next to a reference image. Rerun it after a change to
+`BpmnGlyphs.tsx`, `BpmnMarkers.tsx` or `bpmnParse.utils.ts`, and compare the pairs.
+
+Download the MIWG reference images into their own directory, install the UI dependencies once, then run
+the script from the repository root:
+
+```bash
+mkdir miwg-png
+for p in A.1.0 A.2.0 A.2.1 A.3.0 A.4.0 A.4.1 B.1.0 B.2.0 C.1.0 C.1.1 C.2.0 C.3.0 C.4.0.1 C.4.0.2 C.4.0.3 \
+	C.4.0.4 C.5.0.1 C.5.0.2 C.6.0 C.7.0 C.8.0 C.8.1 C.9.0 C.9.1 C.9.2 C.10.0.1 C.10.0.2; do
+	curl -sSf -o "miwg-png/$p.png" "$R/Reference/$p.png"
+done
+(cd openmetadata-ui/src/main/resources/ui && yarn install --frozen-lockfile)
+node docs/artifacts/bpmn-process-models/render_gallery.mjs --input miwg --ref miwg-png --out gallery
+```
+
+- The script parses the input files with `DOMParser` (jsdom) and never runs them.
+- It bundles `render_gallery.entry.tsx` with the UI's own esbuild, so the drawing comes from the code the
+  app ships.
+- PNGs come from Playwright's Chromium when it is installed, and from macOS `qlmanage -t -s 1600`
+  otherwise.
+- A reference for model `X.0` is looked up as `X.0.png`, then `X.<n>.png` for further diagrams, then
+  `X.0.<n+1>.png`. `--ref` is optional.
+
+On 2026-11-09 every model drew with the reference's structure. Two things were missing: the envelope on
+a message flow whose message is visible, and a group's category label. Long task labels can overlap the
+task-type icon.

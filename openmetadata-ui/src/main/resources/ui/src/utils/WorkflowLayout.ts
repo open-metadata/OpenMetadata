@@ -17,9 +17,18 @@ import { Edge, Node, Position } from 'reactflow';
 const NODE_WIDTH = 264;
 const NODE_HEIGHT = 100;
 
+export interface NodeSize {
+  width: number;
+  height: number;
+}
+
 export const applyFlowchartLayout = (
   nodes: Node[],
-  edges: Edge[]
+  edges: Edge[],
+  getNodeSize: (node: Node) => NodeSize = () => ({
+    width: NODE_WIDTH,
+    height: NODE_HEIGHT,
+  })
 ): { nodes: Node[]; edges: Edge[] } => {
   if (nodes.length === 0) {
     return { nodes, edges };
@@ -35,7 +44,8 @@ export const applyFlowchartLayout = (
   });
 
   nodes.forEach((node) => {
-    dagreGraph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
+    // dagre writes x/y/rank into the label it is given
+    dagreGraph.setNode(node.id, { ...getNodeSize(node) });
   });
 
   edges.forEach((edge) => {
@@ -46,12 +56,13 @@ export const applyFlowchartLayout = (
 
   const layoutedNodes = nodes.map((node) => {
     const dagreNode = dagreGraph.node(node.id);
+    const { width, height } = getNodeSize(node);
 
     return {
       ...node,
       position: {
-        x: dagreNode.x - NODE_WIDTH / 2,
-        y: dagreNode.y - NODE_HEIGHT / 2,
+        x: dagreNode.x - width / 2,
+        y: dagreNode.y - height / 2,
       },
       sourcePosition: Position.Right,
       targetPosition: Position.Left,
