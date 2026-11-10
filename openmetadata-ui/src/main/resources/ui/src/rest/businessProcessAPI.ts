@@ -14,6 +14,7 @@ import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { RestoreRequestType } from 'Models';
 import { APPLICATION_JSON_CONTENT_TYPE_HEADER } from '../constants/constants';
+import { BusinessProcessDraft } from '../generated/api/data/businessProcessDraft';
 import { BusinessProcessLinkChange } from '../generated/api/data/businessProcessLinkChange';
 import { BusinessProcessLinks } from '../generated/api/data/businessProcessLinks';
 import { BusinessProcessUsageList } from '../generated/api/data/businessProcessUsageList';
@@ -24,6 +25,7 @@ import { EntityHistory } from '../generated/type/entityHistory';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
 import type { QueryVote } from '../interface/entity/vote.interface';
+import { decodeBpmnBytes } from '../utils/BpmnDocumentUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -132,10 +134,52 @@ export const getBusinessProcessDocument = async (
   id: string,
   version?: string
 ) => {
-  const response = await APIClient.get<string>(`${BASE_URL}/${id}/document`, {
-    headers: { Accept: BPMN_CONTENT_TYPE },
-    params: { version },
-    responseType: 'text',
+  const response = await APIClient.get<ArrayBuffer>(
+    `${BASE_URL}/${id}/document`,
+    {
+      headers: { Accept: BPMN_CONTENT_TYPE },
+      params: { version },
+      responseType: 'arraybuffer',
+    }
+  );
+
+  return decodeBpmnBytes(new Uint8Array(response.data));
+};
+
+/** The working draft; needs EditAll. `xml` is the draft decoded by the encoding it declares. */
+export const getBusinessProcessDraft = async (id: string) => {
+  const response = await APIClient.get<BusinessProcessDraft>(
+    `${BASE_URL}/${id}/draft`
+  );
+
+  return response.data;
+};
+
+/**
+ * Saves the working draft without a new version. `sha256` is the saved draft's hash: 428 when
+ * missing once a draft exists, 412 when stale.
+ */
+export const putBusinessProcessDraft = async (
+  id: string,
+  xml: string,
+  sha256?: string
+) => {
+  const response = await APIClient.put<
+    string,
+    AxiosResponse<BusinessProcessDraft>
+  >(`${BASE_URL}/${id}/draft`, xml, {
+    headers: {
+      'Content-Type': BPMN_CONTENT_TYPE,
+      ...(sha256 && { 'If-Match': `"${sha256}"` }),
+    },
+  });
+
+  return response.data;
+};
+
+export const deleteBusinessProcess = async (id: string, hardDelete = false) => {
+  const response = await APIClient.delete(`${BASE_URL}/${id}`, {
+    params: { hardDelete },
   });
 
   return response.data;
@@ -164,9 +208,13 @@ export const putBusinessProcessDocument = async (
   return response.data;
 };
 
-export const getBusinessProcessLinks = async (id: string) => {
+export const getBusinessProcessLinks = async (
+  id: string,
+  scope?: 'published' | 'draft'
+) => {
   const response = await APIClient.get<BusinessProcessLinks>(
-    `${BASE_URL}/${id}/links`
+    `${BASE_URL}/${id}/links`,
+    { params: { scope } }
   );
 
   return response.data;

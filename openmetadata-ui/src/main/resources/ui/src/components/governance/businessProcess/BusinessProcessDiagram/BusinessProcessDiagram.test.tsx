@@ -39,12 +39,16 @@ jest.mock('../ProcessDesigner/ProcessDesigner', () => ({
     sha256?: string;
     xml?: string;
     links?: { links: Array<{ elementId: string; dangling?: boolean }> };
-    renderActions: (state: { isDirty: boolean }) => React.ReactNode;
+    renderActions: (state: {
+      isDirty: boolean;
+      xml: string;
+      replaceXml: (xml: string) => void;
+    }) => React.ReactNode;
   }) => (
     <div data-testid="designer">
       {String(canEdit)}|{sha256 ?? 'blank'}|{xml ?? 'blank'}|
       {links?.links.length ?? 0}
-      {renderActions({ isDirty: false })}
+      {renderActions({ isDirty: false, xml: xml ?? '', replaceXml: jest.fn() })}
     </div>
   ),
 }));
@@ -105,7 +109,7 @@ describe('BusinessProcessDiagram', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('opens the document and its links in the designer with upload and download for an editor', async () => {
+  it('opens the document and its links in the designer with import and export for an editor', async () => {
     (getBusinessProcessDocument as jest.Mock).mockResolvedValue('<doc/>');
 
     renderDiagram({ canEdit: true, withDocument: true });
@@ -114,8 +118,8 @@ describe('BusinessProcessDiagram', () => {
       'true|abc|<doc/>|3'
     );
     expect(getBusinessProcessDocument).toHaveBeenCalledWith('pm-1');
-    expect(screen.getByTestId('business-process-upload')).toBeInTheDocument();
-    expect(screen.getByTestId('business-process-download')).toBeInTheDocument();
+    expect(screen.getByTestId('business-process-import')).toBeInTheDocument();
+    expect(screen.getByTestId('business-process-export')).toBeInTheDocument();
   });
 
   it('opens the designer on a blank diagram from Draw', () => {
@@ -134,7 +138,8 @@ describe('BusinessProcessDiagram', () => {
     renderDiagram({ canEdit: false, withDocument: true });
 
     expect(await screen.findByTestId('designer')).toHaveTextContent('false|');
-    expect(screen.queryByTestId('business-process-upload')).toBeNull();
+    expect(screen.queryByTestId('business-process-import')).toBeNull();
+    expect(screen.getByTestId('business-process-export')).toBeInTheDocument();
   });
 
   it('uploads the chosen file itself, not its text, so the stored bytes are the file bytes', async () => {

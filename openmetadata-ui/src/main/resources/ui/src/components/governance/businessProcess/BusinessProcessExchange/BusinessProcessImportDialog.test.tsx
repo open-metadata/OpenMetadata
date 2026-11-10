@@ -1,0 +1,105 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import BusinessProcessImportDialog from './BusinessProcessImportDialog';
+
+jest.mock('./bpmnTemplates.constants', () => ({ BPMN_TEMPLATES: [] }));
+
+const VALID = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:process id="Process_1"><bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>
+  <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="E"/></bpmn:process>
+</bpmn:definitions>`;
+
+const renderDialog = (onImport = jest.fn().mockResolvedValue(undefined)) => {
+  const props = { onImport, onDone: jest.fn(), onClose: jest.fn() };
+  renderWithQueryClient(<BusinessProcessImportDialog mode="new" {...props} />);
+
+  return props;
+};
+
+const paste = (text: string) =>
+  fireEvent.change(
+    screen
+      .getByTestId('business-process-import-text')
+      .querySelector('textarea') ??
+      screen.getByTestId('business-process-import-text'),
+    { target: { value: text } }
+  );
+
+describe('BusinessProcessImportDialog', () => {
+  it('keeps Import disabled until the input parses', () => {
+    renderDialog();
+
+    expect(screen.getByTestId('business-process-import-submit')).toBeDisabled();
+
+    paste('<not xml');
+
+    expect(
+      screen.getByTestId('business-process-import-error')
+    ).toHaveTextContent('message.business-process-import-malformed-xml');
+    expect(screen.getByTestId('business-process-import-submit')).toBeDisabled();
+  });
+
+  it('previews a parsed document and imports it', async () => {
+    const { onImport, onDone } = renderDialog();
+
+    paste(VALID);
+
+    expect(
+      screen.getByTestId('business-process-import-preview')
+    ).toBeInTheDocument();
+
+    const submit = screen.getByTestId('business-process-import-submit');
+
+    expect(submit).toBeEnabled();
+
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+
+    expect(onImport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        processId: 'Process_1',
+        summary: expect.objectContaining({
+          elements: 2,
+          flows: 1,
+          hasLayout: false,
+        }),
+      })
+    );
+  });
+
+  it('shows the links that did not apply before continuing', async () => {
+    const outcome = {
+      unresolved: [
+        { elementId: 'T', type: 'table', fullyQualifiedName: 'a.b.c.d' },
+      ],
+      refused: [],
+    };
+    const { onDone } = renderDialog(jest.fn().mockResolvedValue(outcome));
+
+    paste(VALID);
+    fireEvent.click(screen.getByTestId('business-process-import-submit'));
+
+    expect(
+      await screen.findByTestId('business-process-import-report')
+    ).toHaveTextContent('T · a.b.c.d');
+    expect(onDone).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('business-process-import-continue'));
+
+    expect(onDone).toHaveBeenCalled();
+  });
+});

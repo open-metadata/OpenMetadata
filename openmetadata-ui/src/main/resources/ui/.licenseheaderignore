@@ -108,3 +108,6 @@ src/jsons
 
 # Claude
 ".claude"
+
+# BPMN documents are XML, so a block comment before the declaration breaks them
+*.bpmn

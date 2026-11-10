@@ -12,7 +12,14 @@
  */
 
 import { upperFirst } from 'lodash';
-import { Bounds, Point, ShapeMove, SUB_PROCESS_KINDS } from './bpmn.types';
+import {
+  Bounds,
+  BpmnDiagram,
+  Point,
+  ShapeInfo,
+  ShapeMove,
+  SUB_PROCESS_KINDS,
+} from './bpmn.types';
 import {
   ACTIVITY_KINDS,
   AddKind,
@@ -1122,6 +1129,27 @@ export const xmlParseError = (xml: string): string | undefined => {
   const error = doc.getElementsByTagName('parsererror')[0];
 
   return error ? (error.textContent ?? '').trim().slice(0, 300) : undefined;
+};
+
+/** Writes a diagram the parser laid out into a document that has no BPMNDI. */
+export const writeGeneratedDiagram = (
+  doc: Document,
+  diagram: BpmnDiagram,
+  shapes: ReadonlyMap<string, ShapeInfo>
+) => {
+  diagram.shapes.forEach(({ elementId, bounds, isExpanded }) => {
+    const kind = shapes.get(elementId)?.kind;
+    addShapeDi(doc, elementId, bounds, {
+      ...(kind === 'lane' || kind === 'participant'
+        ? { isHorizontal: 'true' }
+        : {}),
+      ...(isExpanded ? { isExpanded: 'true' } : {}),
+      ...(kind === 'exclusiveGateway' ? { isMarkerVisible: 'true' } : {}),
+    });
+  });
+  diagram.edges.forEach(({ elementId, points }) =>
+    addEdgeDi(doc, elementId, [...points])
+  );
 };
 
 const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;

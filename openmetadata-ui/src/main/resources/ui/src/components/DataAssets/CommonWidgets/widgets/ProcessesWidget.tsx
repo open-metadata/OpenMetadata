@@ -74,11 +74,11 @@ export const ProcessesWidget: CommonWidgetComponent = ({ entityType }) => {
       direction="col"
       gap={3}>
       <Typography size="text-md" weight="semibold">
-        {t('label.process-plural')}
+        {t('label.used-in-business-processes')}
       </Typography>
       {!isLoading && !usages?.data.length ? (
         <Typography className="tw:text-secondary" size="text-sm">
-          {t('label.no-entity', { entity: t('label.process-plural') })}
+          {t('message.business-process-widget-empty')}
         </Typography>
       ) : (
         usages?.data.map((usage) => (

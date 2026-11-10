@@ -13,13 +13,8 @@
 import {
   Box,
   Button,
-  FileTrigger,
   FileUploadDropZone,
 } from '@openmetadata/ui-core-components';
-import {
-  Download01,
-  UploadCloud01,
-} from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useCallback, useMemo, useState } from 'react';
@@ -34,14 +29,14 @@ import {
 } from '../../../../rest/businessProcessAPI';
 import { BUSINESS_PROCESS_QUERY_ROOT } from '../../../../rest/queries/businessProcessQuery';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import CreatePlaceholder from '../../../common/EmptyPlaceholder/CreatePlaceholder';
 import Loader from '../../../common/Loader/Loader';
+import BusinessProcessExportMenu from '../BusinessProcessExchange/BusinessProcessExportMenu';
+import BusinessProcessImportAction from '../BusinessProcessExchange/BusinessProcessImportAction';
 import ProcessDesigner from '../ProcessDesigner/ProcessDesigner';
 import {
   BPMN_ACCEPTED_FILE_TYPES,
-  BPMN_MEDIA_TYPE,
   PRECONDITION_STATUSES,
 } from './BusinessProcessDiagram.constants';
 
@@ -58,6 +53,8 @@ const BusinessProcessDiagram = ({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [isDrawing, setIsDrawing] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [droppedFile, setDroppedFile] = useState<File>();
   const { id, name, fullyQualifiedName = name } = businessProcess;
   const sha256 = businessProcess.document?.sha256;
   const linksKey = useMemo(() => ['businessProcessLinks', id], [id]);
@@ -101,6 +98,11 @@ const BusinessProcessDiagram = ({
     },
     [upload]
   );
+
+  const handleDropFile = useCallback((file: File) => {
+    setDroppedFile(file);
+    setIsImportOpen(true);
+  }, []);
 
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
@@ -163,42 +165,41 @@ const BusinessProcessDiagram = ({
       key={sha256 ?? 'new'}
       links={links}
       name={name}
-      renderActions={({ isDirty }) => (
+      renderActions={({ xml: current, replaceXml }) => (
         <>
           {canEdit && (
-            <FileTrigger
-              acceptedFileTypes={BPMN_ACCEPTED_FILE_TYPES}
-              data-testid="business-process-upload-input"
-              onSelect={handleSelectFile}>
-              <Button
-                color="secondary"
-                data-testid="business-process-upload"
-                iconLeading={UploadCloud01}
-                isDisabled={isDirty}
-                isLoading={upload.isPending}
-                size="sm">
-                {t('label.upload')}
-              </Button>
-            </FileTrigger>
+            <BusinessProcessImportAction
+              businessProcessId={id}
+              displayName={getEntityName(businessProcess)}
+              droppedFile={droppedFile}
+              isOpen={isImportOpen}
+              processId={name}
+              replaceXml={replaceXml}
+              onOpenChange={(open) => {
+                setIsImportOpen(open);
+                if (!open) {
+                  setDroppedFile(undefined);
+                }
+              }}
+            />
           )}
-          {xml !== undefined && (
-            <Button
-              color="secondary"
-              data-testid="business-process-download"
-              iconLeading={Download01}
-              size="sm"
-              onPress={() =>
-                downloadFile(xml, `${name}.bpmn`, BPMN_MEDIA_TYPE)
-              }>
-              {t('label.download')}
-            </Button>
-          )}
+          <BusinessProcessExportMenu
+            getSource={() => ({
+              xml: current,
+              businessProcess,
+              links: (links?.links ?? []).filter(
+                ({ dangling, deleted }) => !dangling && !deleted
+              ),
+            })}
+            isDisabled={!current}
+          />
         </>
       )}
       sha256={sha256}
       title={getEntityName(businessProcess)}
       xml={xml}
       onChangeLinks={handleChangeLinks}
+      onDropFile={canEdit ? handleDropFile : undefined}
       onSaved={refresh}
     />
   );

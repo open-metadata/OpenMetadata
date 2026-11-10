@@ -345,7 +345,7 @@ export const ROUTES = {
   METRICS: '/metrics',
 
   // Business Process Entity
-  PROCESSES: '/processes',
+  BUSINESS_PROCESSES: '/business-processes',
 
   // Entity Import
   ENTITY_IMPORT: `/bulk/import/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}`,

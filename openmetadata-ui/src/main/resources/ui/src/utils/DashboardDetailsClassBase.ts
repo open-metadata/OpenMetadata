@@ -18,6 +18,7 @@ import {
   GLOSSARY_TERMS_WIDGET,
   GridSizes,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { DASHBOARD_DUMMY_DATA } from '../constants/Dashboard.constants';
@@ -56,7 +57,8 @@ type DashboardDetailsWidgetKeys =
   | DetailPageWidgetKeys.TAGS
   | DetailPageWidgetKeys.GLOSSARY_TERMS
   | DetailPageWidgetKeys.CUSTOM_PROPERTIES
-  | DetailPageWidgetKeys.KNOWLEDGE_ARTICLE;
+  | DetailPageWidgetKeys.KNOWLEDGE_ARTICLE
+  | DetailPageWidgetKeys.PROCESSES;
 
 class DashboardDetailsClassBase {
   defaultWidgetHeight: Record<DashboardDetailsWidgetKeys, number>;
@@ -70,6 +72,7 @@ class DashboardDetailsClassBase {
       [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
       [DetailPageWidgetKeys.CUSTOM_PROPERTIES]: 4,
       [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: 2,
+      [DetailPageWidgetKeys.PROCESSES]: 2,
     };
   }
 
@@ -162,6 +165,14 @@ class DashboardDetailsClassBase {
         y: 6,
         static: false,
       },
+      {
+        h: this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES],
+        i: DetailPageWidgetKeys.PROCESSES,
+        w: 2,
+        x: 6,
+        y: 7,
+        static: false,
+      },
     ];
   }
 
@@ -184,6 +195,7 @@ class DashboardDetailsClassBase {
       GLOSSARY_TERMS_WIDGET,
       CUSTOM_PROPERTIES_WIDGET,
       KNOWLEDGE_ARTICLE_WIDGET,
+      PROCESSES_WIDGET,
     ];
   }
 
@@ -205,6 +217,8 @@ class DashboardDetailsClassBase {
         return this.defaultWidgetHeight[DetailPageWidgetKeys.GLOSSARY_TERMS];
       case DetailPageWidgetKeys.CUSTOM_PROPERTIES:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.CUSTOM_PROPERTIES];
+      case DetailPageWidgetKeys.PROCESSES:
+        return this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES];
       default:
         return 1;
     }

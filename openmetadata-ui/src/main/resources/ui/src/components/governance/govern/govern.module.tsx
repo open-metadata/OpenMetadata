@@ -15,7 +15,6 @@ import {
   Bank02,
   Classification,
   ClassificationFilled,
-  Dataflow03,
   Glossary,
   GlossaryFilled,
   GovernanceFilled,
@@ -46,7 +45,6 @@ export const governModule: AppModule = {
     ROUTES.TAGS,
     ROUTES.ONTOLOGY_EXPLORER,
     ROUTES.METRICS,
-    ROUTES.PROCESSES,
     ROUTES.WORKFLOWS,
   ],
   defaultPath: ROUTES.GLOSSARY,
@@ -84,12 +82,6 @@ export const governModule: AppModule = {
             activeIcon: MetricFilled,
             labelKey: 'label.metric-plural',
             path: ROUTES.METRICS,
-          },
-          {
-            key: 'processes',
-            icon: Dataflow03,
-            labelKey: 'label.process-plural',
-            path: ROUTES.PROCESSES,
           },
           {
             key: 'workflows',

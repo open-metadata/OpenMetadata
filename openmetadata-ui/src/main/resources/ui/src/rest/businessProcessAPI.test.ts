@@ -13,12 +13,14 @@
 import APIClient from './axiosClient';
 import {
   getBusinessProcessDocument,
+  getBusinessProcessDraft,
   getBusinessProcessesLinkedTo,
   getBusinessProcessLinks,
   getBusinessProcessVersion,
   getBusinessProcessVersions,
   patchBusinessProcessLinks,
   putBusinessProcessDocument,
+  putBusinessProcessDraft,
 } from './businessProcessAPI';
 
 jest.mock('./axiosClient', () => ({
@@ -30,8 +32,10 @@ jest.mock('./axiosClient', () => ({
 describe('businessProcessAPI', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('reads a document as raw text, optionally at a version', async () => {
-    (APIClient.get as jest.Mock).mockResolvedValue({ data: '<definitions/>' });
+  it('reads a document as bytes and decodes them, optionally at a version', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValue({
+      data: new TextEncoder().encode('<definitions/>').buffer,
+    });
 
     await expect(getBusinessProcessDocument('pm-1', '0.2')).resolves.toBe(
       '<definitions/>'
@@ -41,8 +45,26 @@ describe('businessProcessAPI', () => {
       {
         headers: { Accept: 'application/xml' },
         params: { version: '0.2' },
-        responseType: 'text',
+        responseType: 'arraybuffer',
       }
+    );
+  });
+
+  it('reads the draft and saves it with the saved draft hash as a quoted If-Match', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValue({ data: { xml: '<d/>' } });
+    (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
+
+    await expect(getBusinessProcessDraft('pm-1')).resolves.toEqual({
+      xml: '<d/>',
+    });
+
+    await putBusinessProcessDraft('pm-1', '<d/>', 'abc123');
+
+    expect(APIClient.get).toHaveBeenCalledWith('/businessProcesses/pm-1/draft');
+    expect(APIClient.put).toHaveBeenCalledWith(
+      '/businessProcesses/pm-1/draft',
+      '<d/>',
+      { headers: { 'Content-Type': 'application/xml', 'If-Match': '"abc123"' } }
     );
   });
 
@@ -118,14 +140,21 @@ describe('businessProcessAPI', () => {
     (APIClient.get as jest.Mock).mockResolvedValue({ data: {} });
 
     await getBusinessProcessLinks('pm-1');
+    await getBusinessProcessLinks('pm-1', 'draft');
     await getBusinessProcessesLinkedTo('table', 't-1');
 
     expect(APIClient.get).toHaveBeenNthCalledWith(
       1,
-      '/businessProcesses/pm-1/links'
+      '/businessProcesses/pm-1/links',
+      { params: { scope: undefined } }
     );
     expect(APIClient.get).toHaveBeenNthCalledWith(
       2,
+      '/businessProcesses/pm-1/links',
+      { params: { scope: 'draft' } }
+    );
+    expect(APIClient.get).toHaveBeenNthCalledWith(
+      3,
       '/businessProcesses/linkedTo/table/t-1',
       { params: { limit: 25 } }
     );

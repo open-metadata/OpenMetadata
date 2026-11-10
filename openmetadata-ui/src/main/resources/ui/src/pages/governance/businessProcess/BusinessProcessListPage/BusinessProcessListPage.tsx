@@ -10,193 +10,241 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Card, Input, Typography } from '@openmetadata/ui-core-components';
-import { isEmpty } from 'lodash';
-import { ReactNode, useCallback, useState } from 'react';
-import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import { useDelete } from '../../../../components/common/atoms/actions/useDelete';
-import { useListingData } from '../../../../components/common/atoms/compositions/useListingData';
 import {
-  CLIPPED_NAME_CLASS,
-  renderDomainClassificationTagsCell,
-  renderDomainOwnersCell,
-} from '../../../../components/common/atoms/domain/ui/domainFieldRenderers';
+  Box,
+  Button,
+  Card,
+  Input,
+  Table,
+  Tabs,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { Plus, Upload01 } from '@openmetadata/ui-core-components/icons';
+import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useListSearchInput } from '../../../../components/common/atoms/navigation/useListSearchInput';
 import { usePageHeader } from '../../../../components/common/atoms/navigation/usePageHeader';
-import { useTitleAndCount } from '../../../../components/common/atoms/navigation/useTitleAndCount';
-import NoDataPlaceholder from '../../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
-import EntityListingTable from '../../../../components/common/EntityListingTable/EntityListingTable.component';
-import { ColumnDef } from '../../../../components/common/EntityListingTable/EntityListingTable.interface';
 import NextPrevious from '../../../../components/common/NextPrevious/NextPrevious';
-import AddBusinessProcessModal from '../../../../components/governance/businessProcess/AddBusinessProcessModal/AddBusinessProcessModal';
+import BusinessProcessImportDialog from '../../../../components/governance/businessProcess/BusinessProcessExchange/BusinessProcessImportDialog';
 import PageLayoutV1 from '../../../../components/PageLayoutV1/PageLayoutV1';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
-import { EntityType } from '../../../../enums/entity.enum';
-import { SearchIndex } from '../../../../enums/search.enum';
-import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { useSavedPageSize } from '../../../../hooks/paging/useSavedPageSize';
-import { SearchResponse } from '../../../../interface/search.interface';
+import { useBulkEntityPermissions } from '../../../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
+import BusinessProcessDeleteDialog from './BusinessProcessDeleteDialog';
+import BusinessProcessListEmpty from './BusinessProcessListEmpty';
+import {
+  BusinessProcessTab,
+  BUSINESS_PROCESS_TABS,
+} from './BusinessProcessListPage.utils';
+import BusinessProcessListRow from './BusinessProcessListRow';
+import { useBusinessProcessActions } from './useBusinessProcessActions';
+import { useBusinessProcessList } from './useBusinessProcessList';
 
-const NO_COLUMNS: never[] = [];
-const NO_FILTERS: string[] = [];
+const TAB_LABEL_KEYS: Record<BusinessProcessTab, string> = {
+  [BusinessProcessTab.ALL]: 'label.all',
+  [BusinessProcessTab.PUBLISHED]: 'label.published',
+  [BusinessProcessTab.DRAFTS]: 'label.draft-plural',
+};
 
-const transform = (response: SearchResponse<SearchIndex.BUSINESS_PROCESS>) =>
-  response.hits.hits.map(({ _source }) => _source);
+const COLUMNS = [
+  { id: 'name', labelKey: 'label.name', className: 'tw:w-[36%]' },
+  { id: 'domain', labelKey: 'label.domain', className: 'tw:w-[12%]' },
+  { id: 'owner', labelKey: 'label.owner', className: 'tw:w-[12%]' },
+  { id: 'steps', labelKey: 'label.steps', className: 'tw:w-[8%]' },
+  { id: 'status', labelKey: 'label.status', className: 'tw:w-[14%]' },
+  { id: 'updated', labelKey: 'label.last-updated', className: 'tw:w-[14%]' },
+  { id: 'actions', labelKey: '', className: 'tw:w-[4%]' },
+];
 
 const BusinessProcessListPage = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { permissions } = usePermissionProvider();
-  const [isAdding, setIsAdding] = useState(false);
   const { savedPageSize } = useSavedPageSize();
+  const [tab, setTab] = useState(BusinessProcessTab.ALL);
+  const [text, setText] = useState('');
+  const [page, setPage] = useState(1);
+  const [isImporting, setIsImporting] = useState(false);
 
-  const handleEntityClick = useCallback(
-    ({ fullyQualifiedName, name }: BusinessProcess) =>
-      navigate(
-        getEntityDetailsPath(
-          EntityType.BUSINESS_PROCESS,
-          fullyQualifiedName ?? name
-        )
-      ),
-    [navigate]
+  const canCreate = getDerivedPermissionFlags(
+    permissions.businessProcess ?? DEFAULT_ENTITY_PERMISSION
+  ).canCreate;
+
+  const list = useBusinessProcessList({
+    tab,
+    text,
+    page,
+    pageSize: savedPageSize,
+  });
+  const actions = useBusinessProcessActions(list.refresh);
+  const fqns = useMemo(
+    () => list.rows.map((row) => row.fullyQualifiedName ?? row.name),
+    [list.rows]
+  );
+  const { flagsByFqn } = useBulkEntityPermissions(
+    ResourceEntity.BUSINESS_PROCESS,
+    fqns
   );
 
-  const listing = useListingData<BusinessProcess, SearchIndex.BUSINESS_PROCESS>(
-    {
-      columns: NO_COLUMNS,
-      filterKeys: NO_FILTERS,
-      onCustomEntityClick: handleEntityClick,
-      pageSize: savedPageSize,
-      searchIndex: SearchIndex.BUSINESS_PROCESS,
-      transform,
-    }
-  );
-
-  const canCreate = Boolean(permissions.businessProcess?.Create);
-  const { pageHeader } = usePageHeader({
-    titleKey: 'label.process-plural',
-    descriptionMessageKey: 'message.business-process-description',
-    createPermission: canCreate,
-    addButtonLabelKey: 'label.add-process',
-    addButtonTestId: 'add-business-process',
-    onAddClick: () => setIsAdding(true),
-  });
-  const { titleAndCount } = useTitleAndCount({
-    titleKey: 'label.process',
-    count: listing.totalEntities,
-    loading: listing.loading,
-  });
+  const onSearchChange = useCallback((value: string) => {
+    setText(value);
+    setPage(1);
+  }, []);
   const { searchInputProps } = useListSearchInput({
-    searchQuery: listing.urlState.searchQuery,
-    onSearchChange: listing.handleSearchChange,
+    searchQuery: text,
+    onSearchChange,
   });
 
-  const selected = listing.entities.filter(({ id }) =>
-    listing.selectedEntities.includes(id)
-  );
-  const { deleteIconButton, deleteModal } = useDelete({
-    entityType: 'businessProcesses',
-    entityLabel: t('label.process'),
-    selectedEntities: selected,
-    onDeleteComplete: () => {
-      listing.clearSelection();
-      listing.refetch();
-    },
+  const { pageHeader } = usePageHeader({
+    titleKey: 'label.business-process-plural',
+    descriptionMessageKey: 'message.business-process-list-subtitle',
+    actions: canCreate ? (
+      <Box gap={3}>
+        <Button
+          color="secondary"
+          data-testid="import-business-process"
+          iconLeading={Upload01}
+          size="md"
+          onPress={() => setIsImporting(true)}>
+          {t('label.import-bpmn')}
+        </Button>
+        <Button
+          color="primary"
+          data-testid="add-business-process"
+          iconLeading={Plus}
+          isLoading={actions.isCreating}
+          size="md"
+          onPress={actions.create}>
+          {t('label.new-business-process')}
+        </Button>
+      </Box>
+    ) : undefined,
   });
 
-  const columns: ColumnDef[] = [
-    { id: 'name', label: t('label.process') },
-    { id: 'owners', label: t('label.owner') },
-    { id: 'tags', label: t('label.tag-plural') },
-  ];
-
-  const renderCell = (entity: BusinessProcess, columnId: string): ReactNode => {
-    switch (columnId) {
-      case 'owners':
-        return renderDomainOwnersCell(entity, { showDashPlaceholder: true });
-      case 'tags':
-        return renderDomainClassificationTagsCell(entity);
-      default:
-        return (
-          <Typography
-            className={CLIPPED_NAME_CLASS}
-            data-testid="entity-name"
-            size="text-sm"
-            weight="medium">
-            {getEntityName(entity)}
-          </Typography>
-        );
-    }
-  };
-
-  const isEmptyList = !listing.loading && isEmpty(listing.entities);
+  const isEmpty = !list.isLoading && list.rows.length === 0;
+  const isFirstRun = isEmpty && tab === BusinessProcessTab.ALL && !text;
 
   return (
-    <PageLayoutV1 pageTitle={t('label.process-plural')}>
+    <PageLayoutV1 pageTitle={t('label.business-process-plural')}>
       {pageHeader}
       <Card
         className="tw:mb-5 tw:flex tw:min-h-0 tw:flex-1 tw:flex-col"
+        data-testid="business-process-list"
         variant="elevated">
         <Box
           align="center"
-          className="tw:px-6 tw:py-4 tw:border-b tw:border-secondary"
-          gap={5}>
-          {titleAndCount}
-          <Input className="tw:max-w-86" {...searchInputProps} />
-          <Box className="tw:ml-auto" />
-          {deleteIconButton}
+          className="tw:border-b tw:border-secondary tw:px-6 tw:py-3"
+          gap={5}
+          justify="between">
+          <Tabs
+            selectedKey={tab}
+            onSelectionChange={(key) => {
+              setTab(key as BusinessProcessTab);
+              setPage(1);
+            }}>
+            <Tabs.List size="sm" type="button-brand">
+              {BUSINESS_PROCESS_TABS.map((each) => (
+                <Tabs.Item
+                  badge={list.counts?.[each]}
+                  data-testid={`business-process-tab-${each}`}
+                  id={each}
+                  key={each}>
+                  {t(TAB_LABEL_KEYS[each])}
+                </Tabs.Item>
+              ))}
+            </Tabs.List>
+          </Tabs>
+          <Input
+            className="tw:w-80"
+            data-testid="business-process-search"
+            {...searchInputProps}
+            placeholder={t('message.business-process-search-placeholder')}
+          />
         </Box>
-        {isEmptyList ? (
-          <div
-            className="tw:relative tw:min-h-70"
-            data-testid="no-data-placeholder">
-            <NoDataPlaceholder
-              title={t('label.no-entity', {
-                entity: t('label.process-plural'),
-              })}
-            />
-          </div>
+        {isEmpty ? (
+          <BusinessProcessListEmpty
+            canCreate={canCreate}
+            isFirstRun={isFirstRun}
+            onCreate={actions.create}
+            onImport={() => setIsImporting(true)}
+          />
         ) : (
           <>
-            <EntityListingTable
-              ariaLabel={t('label.process-plural')}
-              columns={columns}
-              containerClassName="tw:min-h-0 tw:flex-1 tw:overflow-y-auto"
-              entities={listing.entities}
-              loading={listing.loading}
-              renderCell={renderCell}
-              selectedEntities={listing.selectedEntities}
-              onEntityClick={handleEntityClick}
-              onSelect={listing.handleSelect}
-              onSelectAll={listing.handleSelectAll}
-            />
+            <Table
+              aria-label={t('label.business-process-plural')}
+              className="tw:table-fixed"
+              data-testid="business-process-table"
+              size="sm">
+              <Table.Header>
+                {COLUMNS.map(({ id, labelKey, className }, i) => (
+                  <Table.Head
+                    className={className}
+                    id={id}
+                    isRowHeader={i === 0}
+                    key={id}
+                    label={labelKey && t(labelKey)}
+                  />
+                ))}
+              </Table.Header>
+              <Table.Body items={list.rows}>
+                {(row) => (
+                  <BusinessProcessListRow
+                    canCreate={canCreate}
+                    canDelete={
+                      flagsByFqn[row.fullyQualifiedName ?? row.name]
+                        ?.canDelete ?? false
+                    }
+                    row={row}
+                    onAction={actions.onRowAction}
+                    onOpen={actions.open}
+                  />
+                )}
+              </Table.Body>
+            </Table>
             <Box
-              className="tw:border-t tw:border-secondary tw:p-3"
-              justify="center">
+              align="center"
+              className="tw:border-t tw:border-secondary tw:px-6 tw:py-3"
+              justify="between">
+              <Typography
+                color="secondary"
+                data-testid="business-process-count"
+                size="text-sm">
+                {t('message.business-process-count', {
+                  shown: list.rows.length,
+                  total: list.total,
+                })}
+              </Typography>
               <NextPrevious
                 isNumberBased
-                currentPage={listing.currentPage}
-                pageSize={listing.pageSize}
-                paging={{ total: listing.totalEntities }}
-                pagingHandler={({ currentPage }) =>
-                  listing.handlePageChange(currentPage)
-                }
+                currentPage={page}
+                pageSize={savedPageSize}
+                paging={{ total: list.total }}
+                pagingHandler={({ currentPage }) => setPage(currentPage)}
               />
             </Box>
           </>
         )}
       </Card>
-      {deleteModal}
-      {isAdding && (
-        <AddBusinessProcessModal
-          onClose={() => setIsAdding(false)}
-          onCreated={(created) => {
-            setIsAdding(false);
-            handleEntityClick(created);
+      {isImporting && (
+        <BusinessProcessImportDialog
+          mode="new"
+          onClose={() => setIsImporting(false)}
+          onDone={() => {
+            setIsImporting(false);
+            actions.finishImport();
           }}
+          onImport={actions.importFile}
+        />
+      )}
+      {actions.toDelete && (
+        <BusinessProcessDeleteDialog
+          isDeleting={actions.isDeleting}
+          name={getEntityName(actions.toDelete)}
+          onClose={actions.cancelDelete}
+          onConfirm={actions.confirmDelete}
         />
       )}
     </PageLayoutV1>

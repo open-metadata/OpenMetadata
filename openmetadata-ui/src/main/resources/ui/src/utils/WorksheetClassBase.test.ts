@@ -20,6 +20,7 @@ import {
   GLOSSARY_TERMS_WIDGET,
   GridSizes,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { WORKSHEET_DUMMY_DATA } from '../constants/Worksheet.constant';
@@ -118,6 +119,7 @@ describe('WorksheetClassBase', () => {
         [DetailPageWidgetKeys.TAGS]: 2,
         [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
         [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: 2,
+        [DetailPageWidgetKeys.PROCESSES]: 2,
         [DetailPageWidgetKeys.CUSTOM_PROPERTIES]: 4,
       });
     });
@@ -231,7 +233,7 @@ describe('WorksheetClassBase', () => {
     it('should return default layout for SCHEMA tab', () => {
       const result = worksheetClass.getDefaultLayout(EntityTabs.SCHEMA);
 
-      expect(result).toHaveLength(6);
+      expect(result).toHaveLength(7);
 
       // Check left panel
       const leftPanel = result[0];
@@ -257,7 +259,7 @@ describe('WorksheetClassBase', () => {
     it('should return default layout for undefined tab', () => {
       const result = worksheetClass.getDefaultLayout(undefined);
 
-      expect(result).toHaveLength(6);
+      expect(result).toHaveLength(7);
       expect(result[0].i).toBe(DetailPageWidgetKeys.LEFT_PANEL);
     });
 
@@ -315,7 +317,7 @@ describe('WorksheetClassBase', () => {
     it('should return correct widget list', () => {
       const result = worksheetClass.getCommonWidgetList();
 
-      expect(result).toHaveLength(7);
+      expect(result).toHaveLength(8);
       expect(result[0]).toBe(DESCRIPTION_WIDGET);
       expect(result[1]).toEqual({
         fullyQualifiedName: DetailPageWidgetKeys.WORKSHEET_COLUMNS,
@@ -329,6 +331,7 @@ describe('WorksheetClassBase', () => {
       expect(result[4]).toBe(GLOSSARY_TERMS_WIDGET);
       expect(result[5]).toBe(CUSTOM_PROPERTIES_WIDGET);
       expect(result[6]).toBe(KNOWLEDGE_ARTICLE_WIDGET);
+      expect(result[7]).toBe(PROCESSES_WIDGET);
     });
 
     it('should include worksheet columns widget with correct configuration', () => {

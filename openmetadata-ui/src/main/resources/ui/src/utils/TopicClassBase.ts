@@ -18,6 +18,7 @@ import {
   GLOSSARY_TERMS_WIDGET,
   GridSizes,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { TOPIC_DUMMY_DATA } from '../constants/Topic.constant';
@@ -55,7 +56,8 @@ type TopicWidgetKeys =
   | DetailPageWidgetKeys.TAGS
   | DetailPageWidgetKeys.GLOSSARY_TERMS
   | DetailPageWidgetKeys.CUSTOM_PROPERTIES
-  | DetailPageWidgetKeys.KNOWLEDGE_ARTICLE;
+  | DetailPageWidgetKeys.KNOWLEDGE_ARTICLE
+  | DetailPageWidgetKeys.PROCESSES;
 
 class TopicClassBase {
   defaultWidgetHeight: Record<TopicWidgetKeys, number>;
@@ -69,6 +71,7 @@ class TopicClassBase {
       [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
       [DetailPageWidgetKeys.CUSTOM_PROPERTIES]: 4,
       [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: 2,
+      [DetailPageWidgetKeys.PROCESSES]: 2,
     };
   }
 
@@ -171,6 +174,14 @@ class TopicClassBase {
         y: 6,
         static: false,
       },
+      {
+        h: this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES],
+        i: DetailPageWidgetKeys.PROCESSES,
+        w: 2,
+        x: 6,
+        y: 7,
+        static: false,
+      },
     ];
   }
 
@@ -204,6 +215,7 @@ class TopicClassBase {
         },
       },
       KNOWLEDGE_ARTICLE_WIDGET,
+      PROCESSES_WIDGET,
     ];
   }
 
@@ -225,6 +237,8 @@ class TopicClassBase {
         return this.defaultWidgetHeight[DetailPageWidgetKeys.GLOSSARY_TERMS];
       case DetailPageWidgetKeys.CUSTOM_PROPERTIES:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.CUSTOM_PROPERTIES];
+      case DetailPageWidgetKeys.PROCESSES:
+        return this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES];
       default:
         return 1;
     }

@@ -60,6 +60,7 @@ import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
 import { defaultElementName } from '../ProcessCanvas/ProcessCanvas.utils';
 import ProcessElementPanel from '../ProcessElementPanel/ProcessElementPanel';
+import FileDropTarget from './FileDropTarget';
 
 const ProcessCanvas = withSuspenseFallback(
   lazy(() => import('../ProcessCanvas/ProcessCanvas')),
@@ -79,8 +80,17 @@ interface ProcessDesignerProps {
   canEdit: boolean;
   fullyQualifiedName: string;
   links?: BusinessProcessLinks;
-  /** the buttons after Save in the header, given whether there are unsaved edits */
-  renderActions?: (state: { isDirty: boolean }) => ReactNode;
+  /**
+   * the buttons after Save in the header: whether there are unsaved edits, the diagram as it stands,
+   * and a way to swap it for another document as one undoable step
+   */
+  renderActions?: (state: {
+    isDirty: boolean;
+    xml: string;
+    replaceXml: (next: string) => void;
+  }) => ReactNode;
+  /** a file dropped on the canvas; without it the canvas takes no drops */
+  onDropFile?: (file: File) => void;
   onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
   /** called once the edits are saved, so the owner can reload the business process and its document */
   onSaved: () => void;
@@ -102,6 +112,7 @@ const ProcessDesigner = ({
   fullyQualifiedName,
   links,
   renderActions,
+  onDropFile,
   onChangeLinks,
   onSaved,
 }: ProcessDesignerProps) => {
@@ -261,11 +272,11 @@ const ProcessDesigner = ({
           <Box className="tw:min-w-0" direction="col" gap={1}>
             <Breadcrumbs
               items={[
-                { id: 'list', label: t('label.process-plural') },
+                { id: 'list', label: t('label.business-process-plural') },
                 { id: 'current', label: title },
               ]}
               size="sm"
-              onAction={() => navigate(ROUTES.PROCESSES)}
+              onAction={() => navigate(ROUTES.BUSINESS_PROCESSES)}
             />
             <Typography
               ellipsis
@@ -288,11 +299,13 @@ const ProcessDesigner = ({
                 {t('label.save')}
               </Button>
             )}
-            {renderActions?.({ isDirty })}
+            {renderActions?.({ isDirty, xml, replaceXml: push })}
           </Box>
         </Box>
         <Box className="tw:min-h-0 tw:flex-1" wrap="nowrap">
-          <div className="tw:min-w-0 tw:flex-1">
+          <FileDropTarget
+            className="tw:min-w-0 tw:flex-1"
+            onDropFile={onDropFile}>
             <ProcessCanvas
               edit={edit}
               linkedElementIds={linkedElementIds}
@@ -300,7 +313,7 @@ const ProcessDesigner = ({
               xml={xml}
               onSelectElement={setSelectedId}
             />
-          </div>
+          </FileDropTarget>
           <div
             className="tw:w-80 tw:shrink-0 tw:overflow-y-auto tw:border-l tw:border-secondary tw:p-4"
             data-testid="process-designer-panel">

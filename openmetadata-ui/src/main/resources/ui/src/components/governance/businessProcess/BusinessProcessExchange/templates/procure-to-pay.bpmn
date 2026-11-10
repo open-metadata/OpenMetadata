@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:om="https://open-metadata.org/schema/bpmn" id="Definitions_procureToPay" targetNamespace="https://open-metadata.org/business-processes" exporter="Collate Business Process Designer" exporterVersion="1.0">
+  <bpmn:dataStore id="DataStore_vendors_store" name="Vendor master" />
+  <bpmn:process id="procureToPay" name="Procure to Pay" isExecutable="false" om:category="Core">
+    <bpmn:documentation>Requisition, approval, purchase order, goods receipt and vendor payment.</bpmn:documentation>
+    <bpmn:startEvent id="Event_start" name="Purchase need">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Activity_req" name="Create requisition">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="Requester" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_amount" name="Over $10k?" default="Flow_4">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Activity_approve" name="Finance approval">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="Finance controller" />
+        <om:property name="targetTime" value="P2D" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_5</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_merge">
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+      <bpmn:incoming>Flow_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Activity_po" name="Issue purchase order">
+      <bpmn:extensionElements>
+        <om:property name="implementationType" value="external" />
+        <om:property name="implementation" value="sap-po-create" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:receiveTask id="Activity_receive" name="Receive goods">
+      <bpmn:extensionElements>
+        <om:property name="targetTime" value="P10D" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_8</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:businessRuleTask id="Activity_match" name="Three-way match">
+      <bpmn:extensionElements>
+        <om:property name="decisionRef" value="decision_threeWayMatch" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_9</bpmn:outgoing>
+    </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="Activity_pay" name="Pay vendor">
+      <bpmn:incoming>Flow_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Event_end" name="Invoice paid">
+      <bpmn:incoming>Flow_10</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DataStore_vendors" name="Vendor master" dataStoreRef="DataStore_vendors_store" />
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Event_start" targetRef="Activity_req" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Activity_req" targetRef="Gateway_amount" />
+    <bpmn:sequenceFlow id="Flow_3" name="Yes" sourceRef="Gateway_amount" targetRef="Activity_approve">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${amount &gt; 10000}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_4" name="No" sourceRef="Gateway_amount" targetRef="Gateway_merge" />
+    <bpmn:sequenceFlow id="Flow_5" sourceRef="Activity_approve" targetRef="Gateway_merge" />
+    <bpmn:sequenceFlow id="Flow_6" sourceRef="Gateway_merge" targetRef="Activity_po" />
+    <bpmn:sequenceFlow id="Flow_7" sourceRef="Activity_po" targetRef="Activity_receive" />
+    <bpmn:sequenceFlow id="Flow_8" sourceRef="Activity_receive" targetRef="Activity_match" />
+    <bpmn:sequenceFlow id="Flow_9" sourceRef="Activity_match" targetRef="Activity_pay" />
+    <bpmn:sequenceFlow id="Flow_10" sourceRef="Activity_pay" targetRef="Event_end" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="procureToPay">
+      <bpmndi:BPMNShape id="Event_start_di" bpmnElement="Event_start">
+        <dc:Bounds x="60" y="182" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_req_di" bpmnElement="Activity_req">
+        <dc:Bounds x="150" y="162" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_amount_di" bpmnElement="Gateway_amount" isMarkerVisible="true">
+        <dc:Bounds x="340" y="175" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_approve_di" bpmnElement="Activity_approve">
+        <dc:Bounds x="440" y="40" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_merge_di" bpmnElement="Gateway_merge" isMarkerVisible="true">
+        <dc:Bounds x="640" y="175" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_po_di" bpmnElement="Activity_po">
+        <dc:Bounds x="740" y="162" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_receive_di" bpmnElement="Activity_receive">
+        <dc:Bounds x="920" y="162" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_match_di" bpmnElement="Activity_match">
+        <dc:Bounds x="1100" y="162" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_pay_di" bpmnElement="Activity_pay">
+        <dc:Bounds x="1280" y="162" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_end_di" bpmnElement="Event_end">
+        <dc:Bounds x="1470" y="182" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataStore_vendors_di" bpmnElement="DataStore_vendors">
+        <dc:Bounds x="780" y="300" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1">
+        <di:waypoint x="96" y="200" />
+        <di:waypoint x="150" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2">
+        <di:waypoint x="282" y="200" />
+        <di:waypoint x="340" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_3_di" bpmnElement="Flow_3">
+        <di:waypoint x="365" y="175" />
+        <di:waypoint x="365" y="78" />
+        <di:waypoint x="440" y="78" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_4_di" bpmnElement="Flow_4">
+        <di:waypoint x="390" y="200" />
+        <di:waypoint x="640" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_5_di" bpmnElement="Flow_5">
+        <di:waypoint x="572" y="78" />
+        <di:waypoint x="665" y="78" />
+        <di:waypoint x="665" y="175" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_6_di" bpmnElement="Flow_6">
+        <di:waypoint x="690" y="200" />
+        <di:waypoint x="740" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_7_di" bpmnElement="Flow_7">
+        <di:waypoint x="872" y="200" />
+        <di:waypoint x="920" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_8_di" bpmnElement="Flow_8">
+        <di:waypoint x="1052" y="200" />
+        <di:waypoint x="1100" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_9_di" bpmnElement="Flow_9">
+        <di:waypoint x="1232" y="200" />
+        <di:waypoint x="1280" y="200" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_10_di" bpmnElement="Flow_10">
+        <di:waypoint x="1412" y="200" />
+        <di:waypoint x="1470" y="200" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -1,0 +1,231 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { deleteBusinessProcess } from '../../../../rest/businessProcessAPI';
+import { searchQuery } from '../../../../rest/searchAPI';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import BusinessProcessListPage from './BusinessProcessListPage';
+
+const mockNavigate = jest.fn();
+
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useNavigate: () => mockNavigate,
+}));
+jest.mock('../../../../rest/searchAPI', () => ({ searchQuery: jest.fn() }));
+jest.mock('../../../../rest/businessProcessAPI', () => ({
+  deleteBusinessProcess: jest.fn(),
+}));
+jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
+  usePermissionProvider: () => ({
+    permissions: { businessProcess: { Create: true, ViewAll: true } },
+  }),
+}));
+jest.mock('../../../../hooks/useApplicationStore', () => ({
+  useApplicationStore: () => ({ currentUser: { id: 'me', name: 'me' } }),
+}));
+jest.mock('../../../../hooks/paging/useSavedPageSize', () => ({
+  useSavedPageSize: () => ({ savedPageSize: 15 }),
+}));
+jest.mock(
+  '../../../../hooks/useEntityPermissions/useBulkEntityPermissions',
+  () => ({
+    useBulkEntityPermissions: () => ({
+      flagsByFqn: {
+        orders: { canDelete: true },
+        onboarding: { canDelete: false },
+      },
+    }),
+  })
+);
+jest.mock('../../../../components/PageLayoutV1/PageLayoutV1', () => ({
+  __esModule: true,
+  default: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
+jest.mock(
+  '../../../../components/common/atoms/navigation/usePageHeader',
+  () => ({
+    usePageHeader: ({ actions }: { actions: React.ReactNode }) => ({
+      pageHeader: <div>{actions}</div>,
+    }),
+  })
+);
+jest.mock('../../../../components/common/NextPrevious/NextPrevious', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock(
+  '../../../../components/governance/businessProcess/BusinessProcessExchange/BusinessProcessImportDialog',
+  () => ({
+    __esModule: true,
+    default: () => <div data-testid="import-dialog" />,
+  })
+);
+
+const hit = (source: object) => ({ _source: source });
+const response = (rows: object[], total = rows.length) => ({
+  hits: { total: { value: total }, hits: rows.map(hit) },
+});
+
+const ROWS = [
+  {
+    id: '1',
+    name: 'orders',
+    displayName: 'Order to Cash',
+    description: 'From order to payment',
+    fullyQualifiedName: 'orders',
+    published: true,
+    publicationStatus: 'Published',
+    revision: 3,
+    stepCount: 7,
+    lastEditedBy: 'amy',
+    domains: [{ displayName: 'Sales', name: 'Sales' }],
+    owners: [{ displayName: 'Finance', name: 'finance' }],
+  },
+  {
+    id: '2',
+    name: 'onboarding',
+    displayName: 'Onboarding',
+    fullyQualifiedName: 'onboarding',
+    published: false,
+    stepCount: 4,
+  },
+  {
+    id: '3',
+    name: 'refunds',
+    displayName: 'Refunds',
+    fullyQualifiedName: 'refunds',
+    published: true,
+    publicationStatus: 'UnpublishedChanges',
+    revision: 1,
+  },
+];
+
+const renderPage = () =>
+  renderWithQueryClient(
+    <MemoryRouter>
+      <BusinessProcessListPage />
+    </MemoryRouter>
+  );
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+    pageSize === 1 ? response([], 3) : response(ROWS, 3)
+  );
+});
+
+describe('BusinessProcessListPage', () => {
+  it('lists each process with its status and the count of what is shown', async () => {
+    renderPage();
+
+    const row = await screen.findByTestId('business-process-row-orders');
+
+    expect(row).toHaveTextContent('Order to Cash');
+    expect(row).toHaveTextContent('From order to payment');
+    expect(row).toHaveTextContent('Sales');
+    expect(row).toHaveTextContent('Finance');
+    expect(row).toHaveTextContent('label.published-version');
+    expect(
+      screen.getByTestId('business-process-row-onboarding')
+    ).toHaveTextContent('label.draft');
+    expect(
+      screen.getByTestId('business-process-row-refunds')
+    ).toHaveTextContent('label.unpublished-changes');
+    expect(screen.getByTestId('business-process-count')).toHaveTextContent(
+      'message.business-process-count'
+    );
+  });
+
+  it('asks the search API for the tab and the typed text, newest first', async () => {
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('business-process-tab-drafts'));
+    });
+
+    await waitFor(() =>
+      expect(searchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          searchIndex: 'businessProcess',
+          sortField: 'lastEditedAt',
+          sortOrder: 'desc',
+          pageNumber: 1,
+          queryFilter: {
+            query: { bool: { filter: [{ term: { published: false } }] } },
+          },
+        })
+      )
+    );
+  });
+
+  it('opens the designer when a row is clicked', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('business-process-row-orders'));
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/businessProcess/orders')
+    );
+  });
+
+  it('offers Delete only on rows the user may delete, and asks before deleting', async () => {
+    (deleteBusinessProcess as jest.Mock).mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    fireEvent.click(screen.getByTestId('business-process-actions-onboarding'));
+
+    expect(screen.queryByTestId('business-process-action-delete')).toBeNull();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    });
+
+    fireEvent.click(screen.getByTestId('business-process-actions-orders'));
+    fireEvent.click(
+      await screen.findByTestId('business-process-action-delete')
+    );
+
+    const dialog = await screen.findByTestId('business-process-delete-dialog');
+
+    expect(deleteBusinessProcess).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(dialog).getByTestId('business-process-delete-confirm')
+    );
+
+    await waitFor(() =>
+      expect(deleteBusinessProcess).toHaveBeenCalledWith('1')
+    );
+  });
+
+  it('shows the first-run state with both entry points when nothing exists', async () => {
+    (searchQuery as jest.Mock).mockResolvedValue(response([], 0));
+    renderPage();
+
+    expect(
+      await screen.findByTestId('business-process-empty')
+    ).toBeInTheDocument();
+  });
+});

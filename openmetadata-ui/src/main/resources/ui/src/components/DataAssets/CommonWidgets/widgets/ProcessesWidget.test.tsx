@@ -92,8 +92,12 @@ describe('ProcessesWidget', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('processes-widget')).toHaveTextContent(
-        'label.no-entity'
+        'message.business-process-widget-empty'
       )
+    );
+
+    expect(screen.getByTestId('processes-widget')).toHaveTextContent(
+      'label.used-in-business-processes'
     );
   });
 });

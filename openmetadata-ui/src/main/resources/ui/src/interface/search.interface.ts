@@ -272,7 +272,15 @@ export interface APIEndpointSearchSource
 export interface MetricSearchSource extends SearchSourceBase, Metric {}
 export interface BusinessProcessSearchSource
   extends SearchSourceBase,
-    BusinessProcess {}
+    BusinessProcess {
+  /** true once published, including a published process with unpublished changes */
+  published?: boolean;
+  revision?: number;
+  stepCount?: number;
+  /** the later of the last entity update and the last draft save */
+  lastEditedAt?: number;
+  lastEditedBy?: string;
+}
 
 export interface DirectorySearchSource extends SearchSourceBase, Directory {}
 

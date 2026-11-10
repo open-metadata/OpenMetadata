@@ -16,12 +16,12 @@ import {
   Archive,
   Article,
   Building01,
+  BusinessProcess,
   Classification,
   Column,
   Compass03,
   ContextCenter,
   DataContract,
-  Dataflow03,
   DataObservability,
   DataProduct,
   DataQualityRules,
@@ -72,7 +72,7 @@ export const SIDEBAR_NESTED_KEYS = {
 
 export const SIDEBAR_ENTITY_PATH_ALIASES: Record<string, string> = {
   [`/${ENTITY_PATH.metrics}`]: ROUTES.METRICS,
-  [`/${ENTITY_PATH.businessProcesses}`]: ROUTES.PROCESSES,
+  [`/${ENTITY_PATH.businessProcesses}`]: ROUTES.BUSINESS_PROCESSES,
   [`/${ENTITY_PATH.tags}`]: ROUTES.TAGS,
   '/glossary-term': ROUTES.GLOSSARY,
   '/observability/alert': ROUTES.OBSERVABILITY_ALERTS,
@@ -177,6 +177,13 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
     ],
   },
   {
+    key: ROUTES.BUSINESS_PROCESSES,
+    title: 'label.business-process-plural',
+    redirect_url: ROUTES.BUSINESS_PROCESSES,
+    icon: BusinessProcess,
+    dataTestId: `app-bar-item-${SidebarItem.BUSINESS_PROCESSES}`,
+  },
+  {
     key: 'governance',
     title: 'label.govern',
     icon: Building01,
@@ -209,13 +216,6 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
         redirect_url: ROUTES.METRICS,
         icon: Metric,
         dataTestId: `app-bar-item-${SidebarItem.METRICS}`,
-      },
-      {
-        key: ROUTES.PROCESSES,
-        title: 'label.process-plural',
-        redirect_url: ROUTES.PROCESSES,
-        icon: Dataflow03,
-        dataTestId: `app-bar-item-${SidebarItem.PROCESSES}`,
       },
       {
         key: ROUTES.COLUMN_BULK_OPERATIONS,

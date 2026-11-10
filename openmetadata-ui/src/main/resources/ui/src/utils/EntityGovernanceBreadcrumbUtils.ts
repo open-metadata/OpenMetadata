@@ -340,7 +340,10 @@ export const getBreadcrumbForBusinessProcess = (
   entityName: string,
   includeCurrent = false
 ): TitleLink[] => [
-  { name: i18n.t('label.process-plural'), url: ROUTES.PROCESSES },
+  {
+    name: i18n.t('label.business-process-plural'),
+    url: ROUTES.BUSINESS_PROCESSES,
+  },
   ...(includeCurrent
     ? [{ name: entityName, url: '', iconType: EntityType.BUSINESS_PROCESS }]
     : []),

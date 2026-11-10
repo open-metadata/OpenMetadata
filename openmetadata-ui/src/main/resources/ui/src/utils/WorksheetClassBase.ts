@@ -18,6 +18,7 @@ import {
   GLOSSARY_TERMS_WIDGET,
   GridSizes,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { WORKSHEET_DUMMY_DATA } from '../constants/Worksheet.constant';
@@ -41,7 +42,8 @@ type WorksheetWidgetKeys =
   | DetailPageWidgetKeys.TAGS
   | DetailPageWidgetKeys.GLOSSARY_TERMS
   | DetailPageWidgetKeys.CUSTOM_PROPERTIES
-  | DetailPageWidgetKeys.KNOWLEDGE_ARTICLE;
+  | DetailPageWidgetKeys.KNOWLEDGE_ARTICLE
+  | DetailPageWidgetKeys.PROCESSES;
 
 class WorksheetClassBase {
   defaultWidgetHeight: Record<WorksheetWidgetKeys, number>;
@@ -55,6 +57,7 @@ class WorksheetClassBase {
       [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
       [DetailPageWidgetKeys.CUSTOM_PROPERTIES]: 4,
       [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: 2,
+      [DetailPageWidgetKeys.PROCESSES]: 2,
     };
   }
 
@@ -155,6 +158,14 @@ class WorksheetClassBase {
         y: 6,
         static: false,
       },
+      {
+        h: this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES],
+        i: DetailPageWidgetKeys.PROCESSES,
+        w: 2,
+        x: 6,
+        y: 7,
+        static: false,
+      },
     ];
   }
 
@@ -181,6 +192,7 @@ class WorksheetClassBase {
       GLOSSARY_TERMS_WIDGET,
       CUSTOM_PROPERTIES_WIDGET,
       KNOWLEDGE_ARTICLE_WIDGET,
+      PROCESSES_WIDGET,
     ];
   }
 
@@ -202,6 +214,8 @@ class WorksheetClassBase {
         return this.defaultWidgetHeight[DetailPageWidgetKeys.GLOSSARY_TERMS];
       case DetailPageWidgetKeys.CUSTOM_PROPERTIES:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.CUSTOM_PROPERTIES];
+      case DetailPageWidgetKeys.PROCESSES:
+        return this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES];
       default:
         return 1;
     }

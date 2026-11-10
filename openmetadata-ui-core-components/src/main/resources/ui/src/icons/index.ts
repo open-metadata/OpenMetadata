@@ -148,6 +148,7 @@ export { Brush01 } from './Brush01';
 export { Building01 } from './Building01';
 export { Building02 } from './Building02';
 export { Building07 } from './Building07';
+export { BusinessProcess } from './BusinessProcess';
 export { Calendar02 } from './Calendar02';
 export { CalendarPlus02 } from './CalendarPlus02';
 export { Calendar } from './Calendar';

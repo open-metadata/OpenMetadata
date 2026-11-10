@@ -807,7 +807,10 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         path={ROUTES.DATA_PRODUCT}
       />
       <Route element={<MetricListPage />} path={ROUTES.METRICS} />
-      <Route element={<BusinessProcessListPage />} path={ROUTES.PROCESSES} />
+      <Route
+        element={<BusinessProcessListPage />}
+        path={ROUTES.BUSINESS_PROCESSES}
+      />
       <Route
         element={<ColumnBulkOperationsPage />}
         path={ROUTES.COLUMN_BULK_OPERATIONS}

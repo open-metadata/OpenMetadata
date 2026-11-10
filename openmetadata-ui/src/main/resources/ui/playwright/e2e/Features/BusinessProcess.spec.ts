@@ -350,7 +350,8 @@ test.describe(
       expect((await saved).status()).toBe(200);
 
       const download = page.waitForEvent('download');
-      await page.getByTestId('business-process-download').click();
+      await page.getByTestId('business-process-export').click();
+      await page.getByTestId('business-process-export-bpmn').click();
       const stream = await (await download).createReadStream();
       const chunks: Buffer[] = [];
       for await (const chunk of stream) {

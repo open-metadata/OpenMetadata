@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:om="https://open-metadata.org/schema/bpmn" id="Definitions_employeeOnboarding" targetNamespace="https://open-metadata.org/business-processes" exporter="Collate Business Process Designer" exporterVersion="1.0">
+  <bpmn:process id="employeeOnboarding" name="Employee Onboarding" isExecutable="false" om:category="Supporting">
+    <bpmn:documentation>From accepted offer to a productive first day — records, accounts and the manager’s plan.</bpmn:documentation>
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_hr" name="HR">
+        <bpmn:flowNodeRef>Event_start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_record</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_welcome</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_it" name="IT">
+        <bpmn:flowNodeRef>Activity_accounts</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Event_startDate</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_mgr" name="Hiring manager">
+        <bpmn:flowNodeRef>Activity_plan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_checkin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Event_done</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Event_start" name="Offer accepted">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Activity_record" name="Create employee record">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="HR coordinator" />
+        <om:property name="targetTime" value="P1D" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:parallelGateway id="Gateway_split">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+      <bpmn:outgoing>Flow_5</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:sendTask id="Activity_welcome" name="Send welcome pack">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="HR coordinator" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_6</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:serviceTask id="Activity_accounts" name="Provision accounts">
+      <bpmn:extensionElements>
+        <om:property name="implementationType" value="external" />
+        <om:property name="implementation" value="identity-provisioning" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Activity_plan" name="Plan first week">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="Hiring manager" />
+        <om:property name="targetTime" value="P3D" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_8</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:parallelGateway id="Gateway_join">
+      <bpmn:incoming>Flow_6</bpmn:incoming>
+      <bpmn:incoming>Flow_7</bpmn:incoming>
+      <bpmn:incoming>Flow_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_9</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:intermediateCatchEvent id="Event_startDate" name="Start date">
+      <bpmn:incoming>Flow_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_10</bpmn:outgoing>
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">P14D</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Activity_checkin" name="Day-one check-in">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="Hiring manager" />
+        <om:property name="targetTime" value="PT1H" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_11</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="Event_done" name="Employee onboarded">
+      <bpmn:incoming>Flow_11</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Event_start" targetRef="Activity_record" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Activity_record" targetRef="Gateway_split" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Gateway_split" targetRef="Activity_welcome" />
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Gateway_split" targetRef="Activity_accounts" />
+    <bpmn:sequenceFlow id="Flow_5" sourceRef="Gateway_split" targetRef="Activity_plan" />
+    <bpmn:sequenceFlow id="Flow_6" sourceRef="Activity_welcome" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_7" sourceRef="Activity_accounts" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_8" sourceRef="Activity_plan" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_9" sourceRef="Gateway_join" targetRef="Event_startDate" />
+    <bpmn:sequenceFlow id="Flow_10" sourceRef="Event_startDate" targetRef="Activity_checkin" />
+    <bpmn:sequenceFlow id="Flow_11" sourceRef="Activity_checkin" targetRef="Event_done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="employeeOnboarding">
+      <bpmndi:BPMNShape id="Lane_hr_di" bpmnElement="Lane_hr" isHorizontal="true">
+        <dc:Bounds x="0" y="0" width="1120" height="170" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_it_di" bpmnElement="Lane_it" isHorizontal="true">
+        <dc:Bounds x="0" y="170" width="1120" height="170" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_mgr_di" bpmnElement="Lane_mgr" isHorizontal="true">
+        <dc:Bounds x="0" y="340" width="1120" height="170" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_start_di" bpmnElement="Event_start">
+        <dc:Bounds x="70" y="67" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_record_di" bpmnElement="Activity_record">
+        <dc:Bounds x="150" y="47" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_split_di" bpmnElement="Gateway_split">
+        <dc:Bounds x="340" y="60" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_welcome_di" bpmnElement="Activity_welcome">
+        <dc:Bounds x="440" y="47" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_accounts_di" bpmnElement="Activity_accounts">
+        <dc:Bounds x="440" y="217" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_plan_di" bpmnElement="Activity_plan">
+        <dc:Bounds x="440" y="387" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_join_di" bpmnElement="Gateway_join">
+        <dc:Bounds x="640" y="230" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_startDate_di" bpmnElement="Event_startDate">
+        <dc:Bounds x="740" y="237" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_checkin_di" bpmnElement="Activity_checkin">
+        <dc:Bounds x="840" y="387" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_done_di" bpmnElement="Event_done">
+        <dc:Bounds x="1040" y="407" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1">
+        <di:waypoint x="106" y="85" />
+        <di:waypoint x="150" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2">
+        <di:waypoint x="282" y="85" />
+        <di:waypoint x="340" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_3_di" bpmnElement="Flow_3">
+        <di:waypoint x="390" y="85" />
+        <di:waypoint x="440" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_4_di" bpmnElement="Flow_4">
+        <di:waypoint x="365" y="110" />
+        <di:waypoint x="365" y="255" />
+        <di:waypoint x="440" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_5_di" bpmnElement="Flow_5">
+        <di:waypoint x="365" y="110" />
+        <di:waypoint x="365" y="425" />
+        <di:waypoint x="440" y="425" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_6_di" bpmnElement="Flow_6">
+        <di:waypoint x="572" y="85" />
+        <di:waypoint x="665" y="85" />
+        <di:waypoint x="665" y="230" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_7_di" bpmnElement="Flow_7">
+        <di:waypoint x="572" y="255" />
+        <di:waypoint x="640" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_8_di" bpmnElement="Flow_8">
+        <di:waypoint x="572" y="425" />
+        <di:waypoint x="665" y="425" />
+        <di:waypoint x="665" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_9_di" bpmnElement="Flow_9">
+        <di:waypoint x="690" y="255" />
+        <di:waypoint x="740" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_10_di" bpmnElement="Flow_10">
+        <di:waypoint x="776" y="255" />
+        <di:waypoint x="808" y="255" />
+        <di:waypoint x="808" y="425" />
+        <di:waypoint x="840" y="425" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_11_di" bpmnElement="Flow_11">
+        <di:waypoint x="972" y="425" />
+        <di:waypoint x="1040" y="425" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

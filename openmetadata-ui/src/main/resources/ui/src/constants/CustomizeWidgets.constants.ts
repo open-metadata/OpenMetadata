@@ -117,7 +117,7 @@ export const DATA_PRODUCTS_WIDGET: CommonWidgetType = {
 
 export const PROCESSES_WIDGET: CommonWidgetType = {
   fullyQualifiedName: DetailPageWidgetKeys.PROCESSES,
-  name: i18n.t('label.process-plural'),
+  name: i18n.t('label.used-in-business-processes'),
   data: { gridSizes: ['small'] },
 };
 

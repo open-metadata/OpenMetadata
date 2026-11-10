@@ -1,0 +1,90 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { SearchIndex } from '../../../../enums/search.enum';
+import { searchQuery } from '../../../../rest/searchAPI';
+import {
+  buildListQueryFilter,
+  BusinessProcessTab,
+  BUSINESS_PROCESS_TABS,
+  LIST_SORT,
+} from './BusinessProcessListPage.utils';
+
+export const BUSINESS_PROCESS_LIST_KEY = 'business-process-list';
+
+interface ListQuery {
+  tab: BusinessProcessTab;
+  text: string;
+  page: number;
+  pageSize: number;
+}
+
+/** The page of rows for the tab and search, and the count each tab would show for the same search. */
+export const useBusinessProcessList = ({
+  tab,
+  text,
+  page,
+  pageSize,
+}: ListQuery) => {
+  const rowsQuery = useQuery({
+    queryKey: [BUSINESS_PROCESS_LIST_KEY, 'rows', tab, text, page, pageSize],
+    queryFn: () =>
+      searchQuery({
+        searchIndex: SearchIndex.BUSINESS_PROCESS,
+        queryFilter: buildListQueryFilter(tab, text),
+        pageNumber: page,
+        pageSize,
+        trackTotalHits: true,
+        ...LIST_SORT,
+      }),
+    placeholderData: keepPreviousData,
+  });
+
+  const countsQuery = useQuery({
+    queryKey: [BUSINESS_PROCESS_LIST_KEY, 'counts', text],
+    queryFn: async () => {
+      const totals = await Promise.all(
+        BUSINESS_PROCESS_TABS.map((each) =>
+          searchQuery({
+            searchIndex: SearchIndex.BUSINESS_PROCESS,
+            queryFilter: buildListQueryFilter(each, text),
+            pageNumber: 1,
+            pageSize: 1,
+            trackTotalHits: true,
+          }).then((response) => response.hits.total.value)
+        )
+      );
+
+      return Object.fromEntries(
+        BUSINESS_PROCESS_TABS.map((each, i) => [each, totals[i]])
+      ) as Record<BusinessProcessTab, number>;
+    },
+    placeholderData: keepPreviousData,
+  });
+
+  const rows = useMemo(
+    () => rowsQuery.data?.hits.hits.map(({ _source }) => _source) ?? [],
+    [rowsQuery.data]
+  );
+
+  return {
+    rows,
+    total: rowsQuery.data?.hits.total.value ?? 0,
+    counts: countsQuery.data,
+    isLoading: rowsQuery.isLoading,
+    refresh: async () => {
+      await Promise.all([rowsQuery.refetch(), countsQuery.refetch()]);
+    },
+  };
+};

@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:om="https://open-metadata.org/schema/bpmn" id="Definitions_orderToCash" targetNamespace="https://open-metadata.org/business-processes" exporter="Collate Business Process Designer" exporterVersion="1.0">
+  <bpmn:dataStore id="DataStore_orders_store" name="Orders warehouse" />
+  <bpmn:process id="orderToCash" name="Order to Cash" isExecutable="false" om:category="Core">
+    <bpmn:documentation>From customer order to cash collected — validation, fulfillment and billing.</bpmn:documentation>
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_sales" name="Sales">
+        <bpmn:flowNodeRef>Event_start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_validate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_credit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_notify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Event_rejected</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_fulfil" name="Fulfillment">
+        <bpmn:flowNodeRef>Activity_reserve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_pick</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_ship</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Event_done</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_finance" name="Finance">
+        <bpmn:flowNodeRef>Activity_invoice</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_payment</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Event_start" name="Order received">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Activity_validate" name="Validate order">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="Sales operations" />
+        <om:property name="targetTime" value="PT4H" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_credit" name="Credit OK?" default="Flow_4">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Activity_notify" name="Notify customer">
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_5</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="Event_rejected" name="Order rejected">
+      <bpmn:incoming>Flow_5</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DataStore_orders" name="Orders warehouse" dataStoreRef="DataStore_orders_store" />
+    <bpmn:serviceTask id="Activity_reserve" name="Reserve inventory">
+      <bpmn:extensionElements>
+        <om:property name="implementationType" value="external" />
+        <om:property name="implementation" value="inventory-reservation" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gateway_split">
+      <bpmn:incoming>Flow_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_8</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:manualTask id="Activity_pick" name="Pick &amp; pack">
+      <bpmn:extensionElements>
+        <om:property name="performer" value="Warehouse team" />
+        <om:property name="targetTime" value="PT8H" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_9</bpmn:outgoing>
+    </bpmn:manualTask>
+    <bpmn:sendTask id="Activity_ship" name="Ship order">
+      <bpmn:incoming>Flow_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_10</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:parallelGateway id="Gateway_join">
+      <bpmn:incoming>Flow_10</bpmn:incoming>
+      <bpmn:incoming>Flow_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_13</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:endEvent id="Event_done" name="Order fulfilled">
+      <bpmn:incoming>Flow_13</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Activity_invoice" name="Create invoice">
+      <bpmn:incoming>Flow_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:receiveTask id="Activity_payment" name="Receive payment">
+      <bpmn:extensionElements>
+        <om:property name="targetTime" value="P30D" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_12</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Event_start" targetRef="Activity_validate" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Activity_validate" targetRef="Gateway_credit" />
+    <bpmn:sequenceFlow id="Flow_3" name="Yes" sourceRef="Gateway_credit" targetRef="Activity_reserve">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${creditApproved == true}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_4" name="No" sourceRef="Gateway_credit" targetRef="Activity_notify" />
+    <bpmn:sequenceFlow id="Flow_5" sourceRef="Activity_notify" targetRef="Event_rejected" />
+    <bpmn:sequenceFlow id="Flow_6" sourceRef="Activity_reserve" targetRef="Gateway_split" />
+    <bpmn:sequenceFlow id="Flow_7" sourceRef="Gateway_split" targetRef="Activity_pick" />
+    <bpmn:sequenceFlow id="Flow_8" sourceRef="Gateway_split" targetRef="Activity_invoice" />
+    <bpmn:sequenceFlow id="Flow_9" sourceRef="Activity_pick" targetRef="Activity_ship" />
+    <bpmn:sequenceFlow id="Flow_10" sourceRef="Activity_ship" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_11" sourceRef="Activity_invoice" targetRef="Activity_payment" />
+    <bpmn:sequenceFlow id="Flow_12" sourceRef="Activity_payment" targetRef="Gateway_join" />
+    <bpmn:sequenceFlow id="Flow_13" sourceRef="Gateway_join" targetRef="Event_done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="orderToCash">
+      <bpmndi:BPMNShape id="Lane_sales_di" bpmnElement="Lane_sales" isHorizontal="true">
+        <dc:Bounds x="0" y="0" width="1240" height="170" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_fulfil_di" bpmnElement="Lane_fulfil" isHorizontal="true">
+        <dc:Bounds x="0" y="170" width="1240" height="170" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_finance_di" bpmnElement="Lane_finance" isHorizontal="true">
+        <dc:Bounds x="0" y="340" width="1240" height="170" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_start_di" bpmnElement="Event_start">
+        <dc:Bounds x="70" y="67" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_validate_di" bpmnElement="Activity_validate">
+        <dc:Bounds x="150" y="47" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_credit_di" bpmnElement="Gateway_credit" isMarkerVisible="true">
+        <dc:Bounds x="330" y="60" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_notify_di" bpmnElement="Activity_notify">
+        <dc:Bounds x="430" y="47" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_rejected_di" bpmnElement="Event_rejected">
+        <dc:Bounds x="620" y="67" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataStore_orders_di" bpmnElement="DataStore_orders">
+        <dc:Bounds x="200" y="225" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_reserve_di" bpmnElement="Activity_reserve">
+        <dc:Bounds x="420" y="217" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_split_di" bpmnElement="Gateway_split">
+        <dc:Bounds x="600" y="230" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_pick_di" bpmnElement="Activity_pick">
+        <dc:Bounds x="700" y="217" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_ship_di" bpmnElement="Activity_ship">
+        <dc:Bounds x="880" y="217" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_join_di" bpmnElement="Gateway_join">
+        <dc:Bounds x="1060" y="230" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_done_di" bpmnElement="Event_done">
+        <dc:Bounds x="1160" y="237" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_invoice_di" bpmnElement="Activity_invoice">
+        <dc:Bounds x="700" y="387" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_payment_di" bpmnElement="Activity_payment">
+        <dc:Bounds x="880" y="387" width="132" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1">
+        <di:waypoint x="106" y="85" />
+        <di:waypoint x="150" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2">
+        <di:waypoint x="282" y="85" />
+        <di:waypoint x="330" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_3_di" bpmnElement="Flow_3">
+        <di:waypoint x="355" y="110" />
+        <di:waypoint x="355" y="255" />
+        <di:waypoint x="420" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_4_di" bpmnElement="Flow_4">
+        <di:waypoint x="380" y="85" />
+        <di:waypoint x="430" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_5_di" bpmnElement="Flow_5">
+        <di:waypoint x="562" y="85" />
+        <di:waypoint x="620" y="85" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_6_di" bpmnElement="Flow_6">
+        <di:waypoint x="552" y="255" />
+        <di:waypoint x="600" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_7_di" bpmnElement="Flow_7">
+        <di:waypoint x="650" y="255" />
+        <di:waypoint x="700" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_8_di" bpmnElement="Flow_8">
+        <di:waypoint x="625" y="280" />
+        <di:waypoint x="625" y="425" />
+        <di:waypoint x="700" y="425" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_9_di" bpmnElement="Flow_9">
+        <di:waypoint x="832" y="255" />
+        <di:waypoint x="880" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_10_di" bpmnElement="Flow_10">
+        <di:waypoint x="1012" y="255" />
+        <di:waypoint x="1060" y="255" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_11_di" bpmnElement="Flow_11">
+        <di:waypoint x="832" y="425" />
+        <di:waypoint x="880" y="425" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_12_di" bpmnElement="Flow_12">
+        <di:waypoint x="1012" y="425" />
+        <di:waypoint x="1085" y="425" />
+        <di:waypoint x="1085" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_13_di" bpmnElement="Flow_13">
+        <di:waypoint x="1110" y="255" />
+        <di:waypoint x="1160" y="255" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

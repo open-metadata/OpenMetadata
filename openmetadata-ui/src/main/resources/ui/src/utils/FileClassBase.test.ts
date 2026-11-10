@@ -19,6 +19,7 @@ import {
   DESCRIPTION_WIDGET,
   GLOSSARY_TERMS_WIDGET,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { FILE_DUMMY_DATA } from '../constants/File.constant';
@@ -102,6 +103,7 @@ describe('FileClassBase', () => {
         [DetailPageWidgetKeys.TAGS]: 2,
         [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
         [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: 2,
+        [DetailPageWidgetKeys.PROCESSES]: 2,
         [DetailPageWidgetKeys.CUSTOM_PROPERTIES]: 4,
       });
     });
@@ -218,7 +220,7 @@ describe('FileClassBase', () => {
     it('should return default layout for OVERVIEW tab', () => {
       const result = fileClass.getDefaultLayout(EntityTabs.OVERVIEW);
 
-      expect(result).toHaveLength(6);
+      expect(result).toHaveLength(7);
 
       // Check left panel
       const leftPanel = result[0];
@@ -238,7 +240,7 @@ describe('FileClassBase', () => {
     it('should return default layout for undefined tab', () => {
       const result = fileClass.getDefaultLayout(undefined);
 
-      expect(result).toHaveLength(6);
+      expect(result).toHaveLength(7);
       expect(result[0].i).toBe(DetailPageWidgetKeys.LEFT_PANEL);
     });
 
@@ -311,13 +313,14 @@ describe('FileClassBase', () => {
     it('should return correct widget list', () => {
       const result = fileClass.getCommonWidgetList();
 
-      expect(result).toHaveLength(6);
+      expect(result).toHaveLength(7);
       expect(result[0]).toBe(DESCRIPTION_WIDGET);
       expect(result[1]).toBe(DATA_PRODUCTS_WIDGET);
       expect(result[2]).toBe(TAGS_WIDGET);
       expect(result[3]).toBe(GLOSSARY_TERMS_WIDGET);
       expect(result[4]).toBe(CUSTOM_PROPERTIES_WIDGET);
       expect(result[5]).toBe(KNOWLEDGE_ARTICLE_WIDGET);
+      expect(result[6]).toBe(PROCESSES_WIDGET);
     });
 
     it('should not include file-specific widgets in common list', () => {
