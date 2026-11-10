@@ -126,7 +126,36 @@ describe('xmlProblem', () => {
 });
 
 describe('ProcessXmlPanel copy', () => {
-  it('copies the shown XML to the clipboard', async () => {
+  const onOrigin = (isSecureContext: boolean) =>
+    Object.defineProperty(window, 'isSecureContext', {
+      value: isSecureContext,
+      configurable: true,
+    });
+  /** `execCommand('copy')` copies the selection; this records the text that was selected. */
+  const selectionCopy = (copies: boolean) => {
+    const copied: string[] = [];
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: (command: string) => {
+        const field = document.activeElement as HTMLTextAreaElement;
+        copied.push(
+          `${command}:${field.value.slice(
+            field.selectionStart,
+            field.selectionEnd
+          )}`
+        );
+
+        return copies;
+      },
+    });
+
+    return copied;
+  };
+
+  afterEach(() => onOrigin(false));
+
+  it('copies the shown XML through the Clipboard API on an https origin', async () => {
+    onOrigin(true);
     const writeText = jest.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
@@ -138,8 +167,30 @@ describe('ProcessXmlPanel copy', () => {
     expect(writeText).toHaveBeenCalledWith('<edited/>');
   });
 
-  it('tells the user instead of throwing when the page has no clipboard', async () => {
+  it('copies the shown XML by selection on an http origin and gives focus back to Copy', async () => {
+    onOrigin(false);
     Object.assign(navigator, { clipboard: undefined });
+    const copied = selectionCopy(true);
+    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+    type('<edited/>');
+    const copy = screen.getByTestId('process-xml-copy');
+    copy.focus();
+
+    fireEvent.click(copy);
+    await waitFor(() =>
+      expect(mockShowSuccess).toHaveBeenCalledWith(
+        'message.business-process-xml-copied'
+      )
+    );
+
+    expect(copied).toEqual(['copy:<edited/>']);
+    expect(document.activeElement).toBe(copy);
+    expect(mockShowError).not.toHaveBeenCalled();
+  });
+
+  it('tells the user when the browser refuses the copy', async () => {
+    onOrigin(false);
+    selectionCopy(false);
     render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
 
     fireEvent.click(screen.getByTestId('process-xml-copy'));
@@ -148,5 +199,6 @@ describe('ProcessXmlPanel copy', () => {
     expect(mockShowError).toHaveBeenCalledWith(
       'message.business-process-clipboard-unavailable'
     );
+    expect(mockShowSuccess).not.toHaveBeenCalled();
   });
 });

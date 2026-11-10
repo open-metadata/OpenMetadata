@@ -12,6 +12,7 @@
  */
 
 import { TFunction } from 'i18next';
+import { copyToClipboard } from '../../../../utils/ClipboardUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import {
@@ -44,15 +45,11 @@ const download = (
   showSuccessToast(t('message.export-successful'));
 };
 
-/** Copies `text` and says so; a page without clipboard access (an http origin) gets a message, not an exception. */
-export const copyText = async (text: string, t: TFunction) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    showSuccessToast(t('message.business-process-xml-copied'));
-  } catch {
-    showErrorToast(t('message.business-process-clipboard-unavailable'));
-  }
-};
+/** Copies `text` and says whether it worked. */
+export const copyText = async (text: string, t: TFunction) =>
+  (await copyToClipboard(text))
+    ? showSuccessToast(t('message.business-process-xml-copied'))
+    : showErrorToast(t('message.business-process-clipboard-unavailable'));
 
 /** Writes the chosen export of `source` to a download, or to the clipboard for Copy XML. */
 export const runExport = async (

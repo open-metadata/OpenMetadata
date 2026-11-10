@@ -12,36 +12,7 @@
  */
 import { toNumber } from 'lodash';
 import { useCallback, useEffect, useState } from 'react';
-
-/**
- * Fallback method for copying text to clipboard using document.execCommand
- * This works in older browsers and doesn't require HTTPS
- */
-const fallbackCopyTextToClipboard = (text: string): boolean => {
-  const textArea = document.createElement('textarea');
-  textArea.value = text;
-
-  // Avoid scrolling to bottom
-  textArea.style.top = '0';
-  textArea.style.left = '0';
-  textArea.style.position = 'fixed';
-  textArea.style.opacity = '0';
-
-  document.body.appendChild(textArea);
-  textArea.focus();
-  textArea.select();
-
-  try {
-    const successful = document.execCommand('copy');
-    document.body.removeChild(textArea);
-
-    return successful;
-  } catch (err) {
-    document.body.removeChild(textArea);
-
-    return false;
-  }
-};
+import { copyToClipboard } from '../utils/ClipboardUtils';
 
 /**
  * React hook to copy text to clipboard
@@ -61,38 +32,14 @@ export const useClipboard = (
   // handlers
   const handleCopy = useCallback(
     async (text?: string) => {
-      const textToCopy = typeof text === 'string' ? text : valueState;
-
-      try {
-        let success = false;
-        if (navigator.clipboard && window.isSecureContext) {
-          // Try modern clipboard API first
-          await navigator.clipboard.writeText(textToCopy);
-          success = true;
-        } else {
-          // Fallback for older browsers or non-HTTPS contexts
-          success = fallbackCopyTextToClipboard(textToCopy);
-        }
-
-        if (success) {
-          setHasCopied(true);
-          callBack && callBack();
-        } else {
-          setHasCopied(false);
-        }
-      } catch (error) {
-        // If modern API fails, try fallback
-        try {
-          const success = fallbackCopyTextToClipboard(textToCopy);
-          if (success) {
-            setHasCopied(true);
-            callBack && callBack();
-          } else {
-            setHasCopied(false);
-          }
-        } catch (fallbackError) {
-          setHasCopied(false);
-        }
+      const success = await copyToClipboard(
+        typeof text === 'string' ? text : valueState
+      );
+      if (success) {
+        setHasCopied(true);
+        callBack?.();
+      } else {
+        setHasCopied(false);
       }
     },
     [valueState, callBack]
