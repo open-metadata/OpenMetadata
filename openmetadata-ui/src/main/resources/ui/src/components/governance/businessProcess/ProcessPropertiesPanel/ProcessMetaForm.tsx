@@ -43,6 +43,11 @@ interface ProcessMetaFormProps {
   onUpdate: (update: MetaUpdate) => Promise<void>;
 }
 
+const CATEGORY_LABELS: Record<ProcessCategory, string> = {
+  [ProcessCategory.Core]: 'label.process-category-core',
+  [ProcessCategory.Management]: 'label.process-category-management',
+  [ProcessCategory.Supporting]: 'label.process-category-supporting',
+};
 const CATEGORIES = Object.values(ProcessCategory);
 
 const names = (references: EntityReference[] = []) =>
@@ -139,7 +144,7 @@ const ProcessMetaForm = ({
         options={[
           { label: t('label.none'), value: '' },
           ...CATEGORIES.map((category) => ({
-            label: category,
+            label: t(CATEGORY_LABELS[category]),
             value: category,
           })),
         ]}

@@ -12,6 +12,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { TFunction } from 'i18next';
 import ProcessXmlPanel, { xmlProblem } from './ProcessXmlPanel';
 
 const XML =
@@ -29,6 +30,8 @@ jest.mock('../../../../utils/ToastUtils', () => ({
   showErrorToast: (...args: unknown[]) => mockShowError(...args),
   showSuccessToast: (...args: unknown[]) => mockShowSuccess(...args),
 }));
+
+const t = ((key: string) => key) as unknown as TFunction;
 
 describe('ProcessXmlPanel', () => {
   it('shows the live XML with its line count', () => {
@@ -111,10 +114,18 @@ describe('ProcessXmlPanel', () => {
 
 describe('xmlProblem', () => {
   it('accepts a BPMN document and names the problem otherwise', () => {
-    expect(xmlProblem(XML)).toBeUndefined();
-    expect(xmlProblem('<a>')).toEqual(expect.any(String));
+    expect(xmlProblem(XML, t)).toBeUndefined();
+    expect(xmlProblem('<a>', t)).toEqual(expect.any(String));
   });
 
+  it('words a document that is not BPMN through the translations', () => {
+    expect(xmlProblem('<definitions xmlns="urn:other"/>', t)).toBe(
+      'message.bpmn-root-not-definitions'
+    );
+  });
+});
+
+describe('ProcessXmlPanel copy', () => {
   it('copies the shown XML to the clipboard', async () => {
     const writeText = jest.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

@@ -134,6 +134,14 @@ describe('ProcessCanvas', () => {
     expect(screen.queryByTestId('process-canvas')).toBeNull();
   });
 
+  it('words a document that is not BPMN through the translations', () => {
+    render(<ProcessCanvas xml='<definitions xmlns="urn:other"/>' />);
+
+    expect(screen.getByTestId('process-canvas-error')).toHaveTextContent(
+      'message.bpmn-root-not-definitions'
+    );
+  });
+
   it('offers zoom and fit controls but no undo to a viewer', () => {
     render(<ProcessCanvas xml={COLLABORATION_XML} />);
 

@@ -512,14 +512,25 @@ const readDiagram = (
   };
 };
 
-const errorOf = (doc: XMLDocument): string | undefined => {
+const errorOf = (
+  doc: XMLDocument
+): Extract<BpmnParseResult, { ok: false }> | undefined => {
   const parserError = doc.getElementsByTagName('parsererror')[0];
   if (parserError) {
-    return (parserError.textContent ?? 'Malformed XML').trim().slice(0, 300);
+    return {
+      ok: false,
+      reason: 'malformed',
+      error: (parserError.textContent ?? 'Malformed XML').trim().slice(0, 300),
+    };
   }
   const root = doc.documentElement;
   if (root.localName !== 'definitions' || root.namespaceURI !== MODEL_NS) {
-    return 'Not a BPMN 2.0 document: the root must be a definitions element in the BPMN MODEL namespace';
+    return {
+      ok: false,
+      reason: 'notBpmn',
+      error:
+        'Not a BPMN 2.0 document: the root must be a definitions element in the BPMN MODEL namespace',
+    };
   }
 
   return undefined;
@@ -527,9 +538,9 @@ const errorOf = (doc: XMLDocument): string | undefined => {
 
 export const parseBpmnXml = (xml: string): BpmnParseResult => {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  const error = errorOf(doc);
-  if (error) {
-    return { ok: false, error };
+  const failure = errorOf(doc);
+  if (failure) {
+    return failure;
   }
   const reader = new SemanticReader();
   reader.read(doc.documentElement);

@@ -16,6 +16,7 @@ import { startCase } from 'lodash';
 import {
   BpmnDiagram,
   BpmnModel,
+  BpmnParseResult,
   EdgeInfo,
   Point,
   ShapeInfo,
@@ -61,6 +62,15 @@ const eventLabel = (info: ShapeInfo): string | undefined => {
 
   return definition === 'message' ? 'label.message-event' : undefined;
 };
+
+/** Why a document did not parse: our own finding in the user's language, or the browser parser's detail as it is. */
+export const parseFailureText = (
+  failure: Extract<BpmnParseResult, { ok: false }>,
+  t: TFunction
+): string =>
+  failure.reason === 'notBpmn'
+    ? t('message.bpmn-root-not-definitions')
+    : failure.error;
 
 /** "User task: Validate order", or the type alone for an element without a name. */
 export const accessibleName = (

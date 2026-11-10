@@ -18,11 +18,13 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Copy01 } from '@openmetadata/ui-core-components/icons';
+import { TFunction } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyText } from '../BusinessProcessExchange/bpmnExport.actions';
 import { xmlParseError } from '../ProcessCanvas/bpmnEdit.utils';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
+import { parseFailureText } from '../ProcessCanvas/ProcessCanvas.utils';
 
 interface ProcessXmlPanelProps {
   xml: string;
@@ -32,14 +34,14 @@ interface ProcessXmlPanelProps {
 }
 
 /** What is wrong with `xml` as a BPMN document, or undefined when it can replace the diagram. */
-export const xmlProblem = (xml: string): string | undefined => {
+export const xmlProblem = (xml: string, t: TFunction): string | undefined => {
   const problem = xmlParseError(xml);
   if (problem) {
     return problem;
   }
   const parsed = parseBpmnXml(xml);
 
-  return parsed.ok ? undefined : parsed.error;
+  return parsed.ok ? undefined : parseFailureText(parsed, t);
 };
 
 const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
@@ -54,7 +56,7 @@ const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
   };
 
   const apply = () => {
-    const found = xmlProblem(text);
+    const found = xmlProblem(text, t);
     setProblem(found);
     if (!found) {
       onApply(text);

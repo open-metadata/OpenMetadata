@@ -166,6 +166,7 @@ describe('parseBpmnXml', () => {
     expect(malformed.ok).toBe(false);
     expect(wrongRoot).toEqual({
       ok: false,
+      reason: 'notBpmn',
       error:
         'Not a BPMN 2.0 document: the root must be a definitions element in the BPMN MODEL namespace',
     });

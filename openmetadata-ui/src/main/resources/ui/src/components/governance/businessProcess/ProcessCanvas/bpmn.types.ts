@@ -218,4 +218,9 @@ export interface BpmnModel {
 
 export type BpmnParseResult =
   | { readonly ok: true; readonly doc: XMLDocument; readonly model: BpmnModel }
-  | { readonly ok: false; readonly error: string };
+  | {
+      readonly ok: false;
+      /** `malformed` carries the browser parser's own detail; `notBpmn` carries a developer-facing message */
+      readonly reason: 'malformed' | 'notBpmn';
+      readonly error: string;
+    };

@@ -61,7 +61,7 @@ import {
   snapChange,
 } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit, ProcessCanvasProps } from './ProcessCanvas.types';
-import { Viewport } from './ProcessCanvas.utils';
+import { parseFailureText, Viewport } from './ProcessCanvas.utils';
 import ProcessPalette from './ProcessPalette';
 import { useAddElement } from './useAddElement';
 import { useCanvasKeys } from './useCanvasKeys';
@@ -448,9 +448,10 @@ const ProcessCanvasBody = ({
   diagramIndex = 0,
   ...rest
 }: ProcessCanvasProps) => {
+  const { t } = useTranslation();
   const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
   if (!parsed.ok) {
-    return <CanvasError detail={parsed.error} />;
+    return <CanvasError detail={parseFailureText(parsed, t)} />;
   }
   const diagram = parsed.model.diagrams[diagramIndex];
 
