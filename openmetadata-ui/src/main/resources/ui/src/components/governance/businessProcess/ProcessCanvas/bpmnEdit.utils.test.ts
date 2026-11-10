@@ -1033,7 +1033,13 @@ describe('editXml encoding and xmlParseError', () => {
 });
 
 describe('editing a document without BPMNDI', () => {
-  const NO_DI_XML = `<bpmn:definitions ${NS} id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:task id="T"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T"/><bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E"/></bpmn:process></bpmn:definitions>`;
+  const NO_DI_XML = [
+    `<bpmn:definitions ${NS} id="D" targetNamespace="urn:t"><bpmn:process id="P">`,
+    '<bpmn:startEvent id="S"/><bpmn:task id="T"/><bpmn:endEvent id="E"/>',
+    '<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T"/>',
+    '<bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E"/>',
+    '</bpmn:process></bpmn:definitions>',
+  ].join('');
   const reloaded = (xml: string) => {
     const parsed = parseBpmnXml(xml);
     if (!parsed.ok) {
