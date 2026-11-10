@@ -146,6 +146,7 @@ interface RenameOverlayProps {
   viewport: Viewport;
   onRename: (id: string, name: string) => void;
   onDone: () => void;
+  onFocusReturn: (id: string) => void;
 }
 
 const renameWidth = (
@@ -164,6 +165,7 @@ export const RenameOverlay = ({
   viewport,
   onRename,
   onDone,
+  onFocusReturn,
 }: RenameOverlayProps) => {
   const anchor = renameAnchor(model, diagram, renaming.id);
   if (!anchor) {
@@ -188,6 +190,7 @@ export const RenameOverlay = ({
         }
         onDone();
       }}
+      onFocusReturn={() => onFocusReturn(renaming.id)}
     />
   );
 };
@@ -225,6 +228,7 @@ interface CanvasOverlaysProps {
   onConnectStart: (from: string) => void;
   onHandleDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onRenameDone: () => void;
+  onRenameFocusReturn: (id: string) => void;
 }
 
 /** Everything drawn over the canvas while editing: the pad, the connect preview and the rename field. */
@@ -241,6 +245,7 @@ export const CanvasOverlays = ({
   onConnectStart,
   onHandleDown,
   onRenameDone,
+  onRenameFocusReturn,
 }: CanvasOverlaysProps) => {
   const isIdle = !isDragging && !connecting && !renaming;
 
@@ -272,6 +277,7 @@ export const CanvasOverlays = ({
           renaming={renaming}
           viewport={viewport}
           onDone={onRenameDone}
+          onFocusReturn={onRenameFocusReturn}
           onRename={edit.onRename}
         />
       )}

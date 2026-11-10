@@ -44,10 +44,6 @@ const historyAction = (event: KeyboardEvent): KeyAction | undefined => {
 const isInCanvas = (target: HTMLElement, host?: HTMLElement | null) =>
   Boolean(host?.contains(target) && target.closest(CANVAS_TARGETS));
 
-/** After a rename or a click on empty space the browser leaves focus on the body, where nudging still applies. */
-const isOnCanvas = (target: HTMLElement, host?: HTMLElement | null) =>
-  target === document.body || isInCanvas(target, host);
-
 const nudgeAction = (event: KeyboardEvent, id: string): KeyAction => {
   const step = event.shiftKey ? NUDGE_STEP_LARGE : NUDGE_STEP;
 
@@ -91,16 +87,13 @@ const activationAction = (
 
 const selectionAction = (
   event: KeyboardEvent,
-  target: HTMLElement,
-  { host, selectedId, isShapeSelected }: KeyScope
+  { selectedId, isShapeSelected }: KeyScope
 ): KeyAction | undefined => {
   if (!selectedId) {
     return undefined;
   }
   if (DELETE_KEYS.includes(event.key)) {
-    return isInCanvas(target, host)
-      ? { type: 'delete', id: selectedId }
-      : undefined;
+    return { type: 'delete', id: selectedId };
   }
 
   return isShapeSelected && event.key.startsWith('Arrow')
@@ -119,10 +112,10 @@ const canvasAction = (
 
   return event.key === 'Enter' || event.key === ' '
     ? activationAction(event, target, scope)
-    : selectionAction(event, target, scope);
+    : selectionAction(event, scope);
 };
 
-/** What a key press means: nothing while typing; off the canvas only undo and redo; Delete needs focus in it. */
+/** What a key press means: nothing while typing; with focus outside the canvas only undo and redo. */
 export const keyActionOf = (
   event: KeyboardEvent,
   scope: KeyScope
@@ -137,7 +130,7 @@ export const keyActionOf = (
   }
   const isPlain = !(event.metaKey || event.ctrlKey || event.altKey);
 
-  return isPlain && isOnCanvas(target, scope.host)
+  return isPlain && isInCanvas(target, scope.host)
     ? canvasAction(event, target, scope)
     : undefined;
 };

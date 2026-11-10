@@ -246,7 +246,11 @@ const ModelCanvas = ({
   const editRef = useRef(edit);
   editRef.current = edit;
 
-  const { renaming, startRename, stopRename } = useRename(model, edit);
+  const { renaming, startRename, stopRename, focusRenamed } = useRename(
+    model,
+    hostRef,
+    edit
+  );
   const connect = useConnect({ edit, selectedElementId, stopTracking });
   const { handleAddAtCenter, handleDrop } = useAddElement({
     edit,
@@ -420,6 +424,7 @@ const ModelCanvas = ({
             onConnectStart={(from) => connect.setConnecting({ from })}
             onHandleDown={connect.startHandleDrag}
             onRenameDone={stopRename}
+            onRenameFocusReturn={focusRenamed}
           />
           <SelectionAnnouncement selected={selected} />
         </div>

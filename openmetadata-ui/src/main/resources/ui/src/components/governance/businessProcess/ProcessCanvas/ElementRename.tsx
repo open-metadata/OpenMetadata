@@ -23,6 +23,8 @@ interface ElementRenameProps {
   className?: string;
   onCancel: () => void;
   onCommit: (name: string) => void;
+  /** the field closed and focus went nowhere else, so it goes back to the renamed element */
+  onFocusReturn: () => void;
 }
 
 /** The field opened by a double click or Enter; it ends once, by Enter or blur committing, or Escape cancelling. */
@@ -32,15 +34,19 @@ const ElementRename = ({
   className = '',
   onCancel,
   onCommit,
+  onFocusReturn,
 }: ElementRenameProps) => {
   const { t } = useTranslation();
   const [value, setValue] = useState(name);
   const isDone = useRef(false);
 
-  const finish = (end: () => void) => {
+  const finish = (end: () => void, isFocusLeft: boolean) => {
     if (!isDone.current) {
       isDone.current = true;
       end();
+      if (isFocusLeft) {
+        onFocusReturn();
+      }
     }
   };
 
@@ -55,14 +61,14 @@ const ElementRename = ({
         aria-label={t('label.rename')}
         inputDataTestId="process-rename-input"
         value={value}
-        onBlur={() => finish(() => onCommit(value))}
+        onBlur={(e) => finish(() => onCommit(value), !e.relatedTarget)}
         onChange={setValue}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') {
-            finish(() => onCommit(value));
+            finish(() => onCommit(value), true);
           } else if (e.key === 'Escape') {
-            finish(onCancel);
+            finish(onCancel, true);
           }
         }}
       />

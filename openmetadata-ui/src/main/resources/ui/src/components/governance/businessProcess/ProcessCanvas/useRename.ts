@@ -11,12 +11,21 @@
  *  limitations under the License.
  */
 
-import { useCallback, useState } from 'react';
+import { RefObject, useCallback, useState } from 'react';
 import { BpmnModel } from './bpmn.types';
 import { ProcessCanvasEdit, Renaming } from './ProcessCanvas.types';
 
+const elementOn = (host: HTMLElement | null, id: string) =>
+  host?.querySelector<HTMLElement | SVGElement>(
+    `.react-flow__node[data-id="${id}"], .react-flow__edge[data-testid="rf__edge-${id}"]`
+  );
+
 /** The element being renamed inline, started from its current name. */
-export const useRename = (model: BpmnModel, edit?: ProcessCanvasEdit) => {
+export const useRename = (
+  model: BpmnModel,
+  hostRef: RefObject<HTMLElement>,
+  edit?: ProcessCanvasEdit
+) => {
   const [renaming, setRenaming] = useState<Renaming>();
 
   const startRename = useCallback(
@@ -33,5 +42,10 @@ export const useRename = (model: BpmnModel, edit?: ProcessCanvasEdit) => {
 
   const stopRename = useCallback(() => setRenaming(undefined), []);
 
-  return { renaming, startRename, stopRename };
+  const focusRenamed = useCallback(
+    (id: string) => elementOn(hostRef.current, id)?.focus(),
+    [hostRef]
+  );
+
+  return { renaming, startRename, stopRename, focusRenamed };
 };

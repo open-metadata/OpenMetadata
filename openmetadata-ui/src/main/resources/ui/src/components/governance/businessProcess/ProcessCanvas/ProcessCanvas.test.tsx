@@ -25,6 +25,7 @@ interface CapturedProps {
   onPaneClick: () => void;
   onConnect: (c: Connection) => void;
   onNodeDoubleClick: (e: unknown, n: Node) => void;
+  onEdgeDoubleClick: (e: unknown, e2: Edge) => void;
   onNodeDragStop: (e: unknown, n: Node, all: Node[]) => void;
   onNodesChange?: unknown;
   nodesDraggable: boolean;
@@ -151,18 +152,27 @@ describe('ProcessCanvas', () => {
   });
 });
 
-// The mocked <ReactFlow> renders no nodes, so a stand-in for a focused one lives inside the canvas host.
-const focusedNode = (id: string) => {
+// The mocked <ReactFlow> renders no nodes, so a stand-in for one lives inside the canvas host.
+const nodeOnCanvas = (id: string) => {
   const host = screen.getByTestId('process-canvas').firstElementChild;
   const node = document.createElement('div');
   node.className = 'react-flow__node';
   node.dataset.id = id;
   node.tabIndex = 0;
   host?.append(node);
+
+  return node;
+};
+
+const focusedNode = (id: string) => {
+  const node = nodeOnCanvas(id);
   node.focus();
 
   return node;
 };
+
+const pressOnFocused = (key: string) =>
+  fireEvent.keyDown(document.activeElement ?? document.body, { key });
 
 describe('ProcessCanvas edit mode', () => {
   const makeEdit = (): ProcessCanvasEdit => ({
@@ -247,9 +257,10 @@ describe('ProcessCanvas edit mode', () => {
       />
     );
 
-    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-    fireEvent.keyDown(document.body, { key: 'ArrowUp', shiftKey: true });
-    fireEvent.keyDown(focusedNode('taskA'), { key: 'Delete' });
+    const node = focusedNode('taskA');
+    fireEvent.keyDown(node, { key: 'ArrowRight' });
+    fireEvent.keyDown(node, { key: 'ArrowUp', shiftKey: true });
+    fireEvent.keyDown(node, { key: 'Delete' });
 
     expect((edit.onNudge as jest.Mock).mock.calls).toEqual([
       ['taskA', 10, 0],
@@ -278,6 +289,32 @@ describe('ProcessCanvas edit mode', () => {
     });
 
     expect(edit.onDelete).not.toHaveBeenCalled();
+  });
+
+  it('leaves the arrow keys, Enter and Space alone when focus is outside the canvas', () => {
+    const edit = makeEdit();
+    render(
+      <>
+        <button data-testid="panel">panel</button>
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="taskA"
+          xml={COLLABORATION_XML}
+        />
+      </>
+    );
+    nodeOnCanvas('taskA');
+
+    screen.getByTestId('panel').focus();
+    ['ArrowDown', 'Enter', ' '].forEach(pressOnFocused);
+    screen.getByTestId('panel').blur();
+
+    expect(document.activeElement).toBe(document.body);
+
+    ['ArrowDown', 'Enter', ' '].forEach(pressOnFocused);
+
+    expect(edit.onNudge).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('process-rename')).toBeNull();
   });
 
   it('connects from the keyboard: Connect on the pad, then Enter on the target node', () => {
@@ -425,6 +462,77 @@ describe('ProcessCanvas edit mode', () => {
 
     expect(edit.onRename).toHaveBeenCalledWith('taskA', 'Approve');
     expect(screen.queryByTestId('process-rename')).toBeNull();
+  });
+
+  it.each([
+    ['Enter', 'Enter'],
+    ['Escape', 'Escape'],
+  ])(
+    'returns focus to the renamed node when %s closes the rename, so its keys keep working',
+    (_, key) => {
+      const edit = makeEdit();
+      render(
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="taskA"
+          xml={COLLABORATION_XML}
+        />
+      );
+      const node = focusedNode('taskA');
+      pressOnFocused('Enter');
+
+      expect(document.activeElement).toBe(
+        screen.getByTestId('process-rename-input')
+      );
+
+      pressOnFocused(key);
+
+      expect(screen.queryByTestId('process-rename')).toBeNull();
+      expect(document.activeElement).toBe(node);
+
+      pressOnFocused('ArrowDown');
+      pressOnFocused('Delete');
+
+      expect(edit.onNudge).toHaveBeenCalledWith('taskA', 0, 10);
+      expect(edit.onDelete).toHaveBeenCalledWith('taskA');
+    }
+  );
+
+  it('returns focus to a renamed flow', () => {
+    const edit = makeEdit();
+    render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);
+    const host = screen.getByTestId('process-canvas').firstElementChild;
+    const flow = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    flow.setAttribute('class', 'react-flow__edge');
+    flow.setAttribute('data-testid', 'rf__edge-mf1');
+    flow.setAttribute('tabindex', '0');
+    host?.append(flow);
+    act(() => mockProps.onEdgeDoubleClick({}, { id: 'mf1' } as Edge));
+
+    pressOnFocused('Enter');
+
+    expect(document.activeElement).toBe(flow);
+  });
+
+  it('leaves focus where the user moved it when a rename closes on blur', () => {
+    const edit = makeEdit();
+    render(
+      <>
+        <input aria-label="panel" data-testid="panel" />
+        <ProcessCanvas edit={edit} xml={COLLABORATION_XML} />
+      </>
+    );
+    nodeOnCanvas('taskA');
+    act(() => mockProps.onNodeDoubleClick({}, { id: 'taskA' } as Node));
+    fireEvent.change(screen.getByTestId('process-rename-input'), {
+      target: { value: 'Approve' },
+    });
+
+    act(() => screen.getByTestId('panel').focus());
+
+    expect(edit.onRename).toHaveBeenCalledWith('taskA', 'Approve');
+    expect(screen.queryByTestId('process-rename')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('panel'));
   });
 
   it('does not rename in view mode', () => {
