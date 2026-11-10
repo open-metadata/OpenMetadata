@@ -1,0 +1,69 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/createBusinessProcess.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CreateBusinessProcessRequest",
+  "description": "Create Business Process entity request",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.CreateBusinessProcess",
+  "javaInterfaces": [
+    "org.openmetadata.schema.CreateEntity"
+  ],
+  "properties": {
+    "name": {
+      "description": "Process ID. It is also the id of the bpmn:process element, so it is an XML name: a letter or an underscore, then letters, digits, underscores, hyphens or dots.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+    },
+    "displayName": {
+      "description": "Display Name that identifies this Business Process.",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description of the Business Process.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "owners": {
+      "description": "Owners of this Business Process.",
+      "$ref": "../../type/entityReferenceList.json",
+      "default": null
+    },
+    "tags": {
+      "description": "Tags for this Business Process.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/tagLabel.json"
+      },
+      "default": null
+    },
+    "domains": {
+      "description": "Fully qualified names of the domains the Business Process belongs to.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dataProducts": {
+      "description": "List of fully qualified names of data products this entity is part of.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+      }
+    },
+    "extension": {
+      "description": "Entity extension data with custom attributes added to the entity.",
+      "$ref": "../../type/basic.json#/definitions/entityExtension"
+    },
+    "provider": {
+      "$ref": "../../type/basic.json#/definitions/providerType"
+    },
+    "processCategory": {
+      "$ref": "../../entity/data/businessProcess.json#/definitions/processCategory"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "additionalProperties": false
+}

@@ -118,9 +118,9 @@ class RdfUpdaterTest {
     "table,glossaryTerm,RELATED_TO,true",
     "dashboard,aiChart,CONTAINS,false",
     "aiChart,dashboard,CONTAINS,false",
-    "processModel,table,USES,false",
-    "processModel,processModel,USES,false",
-    "user,processModel,OWNS,true",
+    "businessProcess,table,USES,false",
+    "businessProcess,businessProcess,USES,false",
+    "user,businessProcess,OWNS,true",
     "mlmodel,dashboard,USES,true"
   })
   void genericRelationshipHooksPreserveTypedOwnershipAndExcludedEntities(

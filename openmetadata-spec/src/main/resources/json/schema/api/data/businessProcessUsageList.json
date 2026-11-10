@@ -1,0 +1,23 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/businessProcessUsageList.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BusinessProcessUsageList",
+  "description": "The business processes that link to an entity and that the caller may view, sorted by name.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.BusinessProcessUsageList",
+  "properties": {
+    "data": {
+      "description": "The first `limit` business processes.",
+      "type": "array",
+      "items": {
+        "$ref": "businessProcessUsage.json"
+      }
+    },
+    "total": {
+      "description": "Number of business processes the caller may view that link to the entity.",
+      "type": "integer"
+    }
+  },
+  "required": ["data", "total"],
+  "additionalProperties": false
+}

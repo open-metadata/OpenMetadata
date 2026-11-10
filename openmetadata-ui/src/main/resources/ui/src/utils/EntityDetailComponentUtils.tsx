@@ -72,10 +72,10 @@ const lazyComponentMap: Partial<
   [EntityType.METRIC]: lazy(
     () => import('../pages/MetricsPage/MetricDetailsPage/MetricDetailsPage')
   ),
-  [EntityType.PROCESS_MODEL]: lazy(
+  [EntityType.BUSINESS_PROCESS]: lazy(
     () =>
       import(
-        '../pages/governance/processModel/ProcessModelPage/ProcessModelPage'
+        '../pages/governance/businessProcess/BusinessProcessPage/BusinessProcessPage'
       )
   ),
   [EntityType.DIRECTORY]: lazy(

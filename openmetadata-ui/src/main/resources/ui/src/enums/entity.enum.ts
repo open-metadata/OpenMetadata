@@ -91,7 +91,7 @@ export enum EntityType {
   API_COLLECTION = 'apiCollection',
   API_ENDPOINT = 'apiEndpoint',
   METRIC = 'metric',
-  PROCESS_MODEL = 'processModel',
+  BUSINESS_PROCESS = 'businessProcess',
   WORKFLOW_DEFINITION = 'workflowDefinition',
   SERVICE = 'service',
   DATA_CONTRACT = 'dataContract',

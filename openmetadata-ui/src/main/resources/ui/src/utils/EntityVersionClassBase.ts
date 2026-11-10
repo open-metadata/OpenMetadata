@@ -104,11 +104,11 @@ class EntityVersionClassBase {
       lazy(() => import('../components/Metric/MetricVersion/MetricVersion')),
       TAB_CONTENT_FALLBACK
     ),
-    [EntityType.PROCESS_MODEL]: withVersionFallback(
+    [EntityType.BUSINESS_PROCESS]: withVersionFallback(
       lazy(
         () =>
           import(
-            '../components/governance/processModel/ProcessModelVersion/ProcessModelVersion'
+            '../components/governance/businessProcess/BusinessProcessVersion/BusinessProcessVersion'
           )
       ),
       TAB_CONTENT_FALLBACK

@@ -500,7 +500,7 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: 'tw:border-utility-success-300',
     icon: Metric,
   },
-  [EntityType.PROCESS_MODEL]: {
+  [EntityType.BUSINESS_PROCESS]: {
     iconClass: TEXT_UTILITY_BLUE_700,
     bgClass: BG_UTILITY_BLUE_50,
     borderClass: BORDER_UTILITY_BLUE_200,

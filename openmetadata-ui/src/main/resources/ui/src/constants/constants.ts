@@ -344,7 +344,7 @@ export const ROUTES = {
   // Metric Entity
   METRICS: '/metrics',
 
-  // Process Model Entity
+  // Business Process Entity
   PROCESSES: '/processes',
 
   // Entity Import
@@ -409,7 +409,7 @@ export const ENTITY_PATH = {
   apiEndpoints: 'apiEndpoint',
   dataProducts: 'dataProduct',
   metrics: 'metric',
-  processModels: 'processModel',
+  businessProcesses: 'businessProcess',
   dataAssets: 'dataAsset',
   query: 'query',
   testCases: 'testCase',

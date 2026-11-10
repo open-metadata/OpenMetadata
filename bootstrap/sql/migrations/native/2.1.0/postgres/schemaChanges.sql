@@ -924,7 +924,7 @@ CREATE INDEX IF NOT EXISTS ontology_concept_binding_asset_index ON ontology_conc
 
 
 -- The BPMN document and its current-document pointer live in entity_extension, not in this row.
-CREATE TABLE IF NOT EXISTS process_model_entity (
+CREATE TABLE IF NOT EXISTS business_process_entity (
     id VARCHAR(36) GENERATED ALWAYS AS (json ->> 'id') STORED NOT NULL,
     json JSONB NOT NULL,
     updatedAt BIGINT GENERATED ALWAYS AS ((json ->> 'updatedAt')::bigint) STORED NOT NULL,
@@ -936,5 +936,5 @@ CREATE TABLE IF NOT EXISTS process_model_entity (
     UNIQUE (fqnHash)
 );
 
-CREATE INDEX IF NOT EXISTS process_model_entity_name_index ON process_model_entity (name);
-CREATE INDEX IF NOT EXISTS idx_process_model_entity_deleted_name_id ON process_model_entity (deleted, name, id);
+CREATE INDEX IF NOT EXISTS business_process_entity_name_index ON business_process_entity (name);
+CREATE INDEX IF NOT EXISTS idx_business_process_entity_deleted_name_id ON business_process_entity (deleted, name, id);

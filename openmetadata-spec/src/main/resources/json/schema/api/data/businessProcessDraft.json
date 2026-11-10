@@ -1,0 +1,65 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/businessProcessDraft.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BusinessProcessDraft",
+  "description": "The working draft of a business process: what the designer loads, and what saving the draft returns.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.BusinessProcessDraft",
+  "definitions": {
+    "issue": {
+      "description": "A validation finding on the draft. Errors block publishing; warnings do not.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.BusinessProcessIssue",
+      "properties": {
+        "severity": {
+          "type": "string",
+          "enum": ["error", "warning"]
+        },
+        "code": {
+          "description": "What is wrong. noStartEvent and noIncomingFlow are errors; the others are warnings.",
+          "type": "string",
+          "enum": [
+            "noStartEvent",
+            "noIncomingFlow",
+            "noEndEvent",
+            "noOutgoingFlow",
+            "missingCondition",
+            "deletedAsset",
+            "danglingLink"
+          ]
+        },
+        "elementId": {
+          "description": "Id of the BPMN element the issue is about. Absent when the issue is about the whole diagram.",
+          "type": "string"
+        },
+        "message": {
+          "description": "English description for API clients. The UI words each issue from its code and element.",
+          "type": "string"
+        }
+      },
+      "required": ["severity", "code", "message"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "draft": {
+      "$ref": "../../entity/data/businessProcess.json#/definitions/draftSummary"
+    },
+    "publicationStatus": {
+      "$ref": "../../entity/data/businessProcess.json#/definitions/publicationStatus"
+    },
+    "issues": {
+      "description": "Validation issues of the draft, errors first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/issue"
+      }
+    },
+    "xml": {
+      "description": "The draft document. Present when the draft is read, absent in the response to a save.",
+      "type": "string"
+    }
+  },
+  "required": ["draft", "publicationStatus", "issues"],
+  "additionalProperties": false
+}

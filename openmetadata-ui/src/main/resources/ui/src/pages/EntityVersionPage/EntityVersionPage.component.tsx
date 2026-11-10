@@ -29,6 +29,7 @@ import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { EntityTabs, EntityType } from '../../enums/entity.enum';
 import type { ResourceEntity } from '../../enums/permissions.enum';
 import type { APIEndpoint } from '../../generated/entity/data/apiEndpoint';
+import type { BusinessProcess } from '../../generated/entity/data/businessProcess';
 import type { Chart } from '../../generated/entity/data/chart';
 import type { Container } from '../../generated/entity/data/container';
 import type { Dashboard } from '../../generated/entity/data/dashboard';
@@ -38,7 +39,6 @@ import type { File } from '../../generated/entity/data/file';
 import type { Metric } from '../../generated/entity/data/metric';
 import type { Mlmodel } from '../../generated/entity/data/mlmodel';
 import type { Pipeline } from '../../generated/entity/data/pipeline';
-import type { ProcessModel } from '../../generated/entity/data/processModel';
 import type { SearchIndex } from '../../generated/entity/data/searchIndex';
 import type { Spreadsheet } from '../../generated/entity/data/spreadsheet';
 import type { StoredProcedure } from '../../generated/entity/data/storedProcedure';
@@ -55,6 +55,11 @@ import {
   getApiEndPointVersion,
   getApiEndPointVersions,
 } from '../../rest/apiEndpointsAPI';
+import {
+  getBusinessProcessByFqn,
+  getBusinessProcessVersion,
+  getBusinessProcessVersions,
+} from '../../rest/businessProcessAPI';
 import {
   getChartByFqn,
   getChartVersion,
@@ -91,11 +96,6 @@ import {
   getPipelineVersion,
   getPipelineVersions,
 } from '../../rest/pipelineAPI';
-import {
-  getProcessModelByFqn,
-  getProcessModelVersion,
-  getProcessModelVersions,
-} from '../../rest/processModelAPI';
 import {
   getSearchIndexDetailsByFQN,
   getSearchIndexVersion,
@@ -144,7 +144,7 @@ export type VersionData =
   | DashboardDataModel
   | APIEndpoint
   | Metric
-  | ProcessModel
+  | BusinessProcess
   | Directory
   | File
   | Spreadsheet
@@ -317,10 +317,10 @@ const EntityVersionPage: FunctionComponent = () => {
         setEntityId(id ?? '');
         setVersionList(await getMetricVersions(id ?? ''));
       },
-      [EntityType.PROCESS_MODEL]: async () => {
-        const { id } = await getProcessModelByFqn(decodedEntityFQN);
+      [EntityType.BUSINESS_PROCESS]: async () => {
+        const { id } = await getBusinessProcessByFqn(decodedEntityFQN);
         setEntityId(id);
-        setVersionList(await getProcessModelVersions(id));
+        setVersionList(await getBusinessProcessVersions(id));
       },
       [EntityType.CHART]: async () => {
         const { id } = await getChartByFqn(decodedEntityFQN, {
@@ -385,8 +385,8 @@ const EntityVersionPage: FunctionComponent = () => {
         [EntityType.METRIC]: async () => {
           setCurrentVersionData(await getMetricVersion(id, version));
         },
-        [EntityType.PROCESS_MODEL]: async () => {
-          setCurrentVersionData(await getProcessModelVersion(id, version));
+        [EntityType.BUSINESS_PROCESS]: async () => {
+          setCurrentVersionData(await getBusinessProcessVersion(id, version));
         },
         [EntityType.CHART]: async () => {
           setCurrentVersionData(await getChartVersion(id, version));
@@ -507,9 +507,9 @@ const EntityVersionPage: FunctionComponent = () => {
     const MetricVersion = entityVersionClassBase.getEntityVersionComponent(
       EntityType.METRIC
     );
-    const ProcessModelVersion =
+    const BusinessProcessVersion =
       entityVersionClassBase.getEntityVersionComponent(
-        EntityType.PROCESS_MODEL
+        EntityType.BUSINESS_PROCESS
       );
     const ChartVersion = entityVersionClassBase.getEntityVersionComponent(
       EntityType.CHART
@@ -761,12 +761,12 @@ const EntityVersionPage: FunctionComponent = () => {
               />
             )
           : null,
-      [EntityType.PROCESS_MODEL]: () =>
-        ProcessModelVersion
+      [EntityType.BUSINESS_PROCESS]: () =>
+        BusinessProcessVersion
           ? wrapSuspense(
-              <ProcessModelVersion
+              <BusinessProcessVersion
                 backHandler={backHandler}
-                currentVersionData={currentVersionData as ProcessModel}
+                currentVersionData={currentVersionData as BusinessProcess}
                 domains={domains}
                 isVersionLoading={isVersionLoading}
                 owners={owners}

@@ -331,6 +331,27 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/bots/{id}/versions` | List bot versions |
 | `GET` | `/v1/bots/{id}/versions/{version}` | Get a version of the bot |
 
+## businessprocesses
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/businessProcesses` | List business processes |
+| `POST` | `/v1/businessProcesses` | Create a business process |
+| `PUT` | `/v1/businessProcesses` | Create or update a business process |
+| `DELETE` | `/v1/businessProcesses/async/{id}` | Delete a business process asynchronously by Id |
+| `DELETE` | `/v1/businessProcesses/name/{fqn}` | Delete a business process by fully qualified name |
+| `GET` | `/v1/businessProcesses/name/{fqn}` | Get a business process by fully qualified name |
+| `PATCH` | `/v1/businessProcesses/name/{fqn}` | Update a business process by name. |
+| `PUT` | `/v1/businessProcesses/restore` | Restore a soft deleted business process |
+| `DELETE` | `/v1/businessProcesses/{id}` | Delete a business process by Id |
+| `GET` | `/v1/businessProcesses/{id}` | Get a business process by Id |
+| `PATCH` | `/v1/businessProcesses/{id}` | Update a business process |
+| `PUT` | `/v1/businessProcesses/{id}/followers` | Add a follower |
+| `DELETE` | `/v1/businessProcesses/{id}/followers/{userId}` | Remove a follower |
+| `GET` | `/v1/businessProcesses/{id}/versions` | List business process versions |
+| `GET` | `/v1/businessProcesses/{id}/versions/{version}` | Get a version of the business process |
+| `PUT` | `/v1/businessProcesses/{id}/vote` | Update vote for a business process |
+
 ## charts
 
 | Method | Path | Purpose |
@@ -1541,27 +1562,6 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PATCH` | `/v1/policies/{id}` | Update a policy |
 | `GET` | `/v1/policies/{id}/versions` | List policy versions |
 | `GET` | `/v1/policies/{id}/versions/{version}` | Get a version of the policy by Id |
-
-## processmodels
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/v1/processModels` | List process models |
-| `POST` | `/v1/processModels` | Create an process model |
-| `PUT` | `/v1/processModels` | Create or update an process model |
-| `DELETE` | `/v1/processModels/async/{id}` | Delete an process model asynchronously by Id |
-| `DELETE` | `/v1/processModels/name/{fqn}` | Delete an process model by fully qualified name |
-| `GET` | `/v1/processModels/name/{fqn}` | Get an process model by fully qualified name |
-| `PATCH` | `/v1/processModels/name/{fqn}` | Update an process model by name. |
-| `PUT` | `/v1/processModels/restore` | Restore a soft deleted process model |
-| `DELETE` | `/v1/processModels/{id}` | Delete an process model by Id |
-| `GET` | `/v1/processModels/{id}` | Get an process model by Id |
-| `PATCH` | `/v1/processModels/{id}` | Update an process model |
-| `PUT` | `/v1/processModels/{id}/followers` | Add a follower |
-| `DELETE` | `/v1/processModels/{id}/followers/{userId}` | Remove a follower |
-| `GET` | `/v1/processModels/{id}/versions` | List process model versions |
-| `GET` | `/v1/processModels/{id}/versions/{version}` | Get a version of the process model |
-| `PUT` | `/v1/processModels/{id}/vote` | Update vote for a process model |
 
 ## query
 

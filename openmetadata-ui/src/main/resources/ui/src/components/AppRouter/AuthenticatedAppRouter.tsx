@@ -333,11 +333,11 @@ const MetricListPage = withPageSuspenseFallback(
   )
 );
 
-const ProcessModelListPage = withPageSuspenseFallback(
+const BusinessProcessListPage = withPageSuspenseFallback(
   React.lazy(
     () =>
       import(
-        '../../pages/governance/processModel/ProcessModelListPage/ProcessModelListPage'
+        '../../pages/governance/businessProcess/BusinessProcessListPage/BusinessProcessListPage'
       )
   )
 );
@@ -807,7 +807,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         path={ROUTES.DATA_PRODUCT}
       />
       <Route element={<MetricListPage />} path={ROUTES.METRICS} />
-      <Route element={<ProcessModelListPage />} path={ROUTES.PROCESSES} />
+      <Route element={<BusinessProcessListPage />} path={ROUTES.PROCESSES} />
       <Route
         element={<ColumnBulkOperationsPage />}
         path={ROUTES.COLUMN_BULK_OPERATIONS}

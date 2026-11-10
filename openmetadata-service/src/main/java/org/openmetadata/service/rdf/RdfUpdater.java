@@ -286,7 +286,7 @@ public final class RdfUpdater {
             && Entity.GLOSSARY_TERM.equals(relationship.getToEntity())
             && relationship.getRelationshipType() == Relationship.RELATED_TO;
     return !typedGlossaryRelation
-        && !RdfRelationshipScope.isProcessModelLink(
+        && !RdfRelationshipScope.isBusinessProcessLink(
             relationship.getFromEntity(), relationship.getRelationshipType())
         && !RdfExcludedEntities.isExcluded(relationship.getFromEntity())
         && !RdfExcludedEntities.isExcluded(relationship.getToEntity());

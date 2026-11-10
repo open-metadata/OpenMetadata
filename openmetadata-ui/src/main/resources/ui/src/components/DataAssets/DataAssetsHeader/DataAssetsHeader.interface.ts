@@ -17,6 +17,7 @@ import { EntityType } from '../../../enums/entity.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { APICollection } from '../../../generated/entity/data/apiCollection';
 import { APIEndpoint } from '../../../generated/entity/data/apiEndpoint';
+import { BusinessProcess } from '../../../generated/entity/data/businessProcess';
 import { Chart } from '../../../generated/entity/data/chart';
 import { Container } from '../../../generated/entity/data/container';
 import { Dashboard } from '../../../generated/entity/data/dashboard';
@@ -29,7 +30,6 @@ import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { Metric } from '../../../generated/entity/data/metric';
 import { Mlmodel } from '../../../generated/entity/data/mlmodel';
 import { Pipeline } from '../../../generated/entity/data/pipeline';
-import { ProcessModel } from '../../../generated/entity/data/processModel';
 import { SearchIndex } from '../../../generated/entity/data/searchIndex';
 import { Spreadsheet } from '../../../generated/entity/data/spreadsheet';
 import { StoredProcedure } from '../../../generated/entity/data/storedProcedure';
@@ -77,7 +77,7 @@ export type DataAssetsType =
   | APICollection
   | APIEndpoint
   | Metric
-  | ProcessModel
+  | BusinessProcess
   | Chart
   | DriveService
   | Directory
@@ -96,7 +96,7 @@ export type DataAssetsWithoutServiceField =
   | SearchService
   | APIService
   | Metric
-  | ProcessModel
+  | BusinessProcess
   | DriveService;
 
 export type DataAssetsWithFollowersField =
@@ -111,7 +111,7 @@ export type DataAssetsWithFollowersField =
   | StoredProcedure
   | APIEndpoint
   | Metric
-  | ProcessModel
+  | BusinessProcess
   | Chart
   | Directory;
 
@@ -198,7 +198,7 @@ export type DataAssetsHeaderProps = {
   | DataAssetAPICollection
   | DataAssetAPIEndpoint
   | DataAssetMetric
-  | DataAssetProcessModel
+  | DataAssetBusinessProcess
   | DataAssetChart
   | DataAssetDirectory
   | DataAssetFile
@@ -312,9 +312,9 @@ export interface DataAssetMetric {
   entityType: EntityType.METRIC;
 }
 
-export interface DataAssetProcessModel {
-  dataAsset: ProcessModel;
-  entityType: EntityType.PROCESS_MODEL;
+export interface DataAssetBusinessProcess {
+  dataAsset: BusinessProcess;
+  entityType: EntityType.BUSINESS_PROCESS;
 }
 
 export interface DataAssetChart {

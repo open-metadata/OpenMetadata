@@ -308,10 +308,10 @@
     ],
     "childAliases": []
   },
-  "processModel": {
-    "indexName": "process_model_search_index",
-    "indexMappingFile": "/elasticsearch/%s/process_model_index_mapping.json",
-    "alias": "processModel",
+  "businessProcess": {
+    "indexName": "business_process_search_index",
+    "indexMappingFile": "/elasticsearch/%s/business_process_index_mapping.json",
+    "alias": "businessProcess",
     "parentAliases": [
       "all"
     ],

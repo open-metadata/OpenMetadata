@@ -72,7 +72,7 @@ export const SIDEBAR_NESTED_KEYS = {
 
 export const SIDEBAR_ENTITY_PATH_ALIASES: Record<string, string> = {
   [`/${ENTITY_PATH.metrics}`]: ROUTES.METRICS,
-  [`/${ENTITY_PATH.processModels}`]: ROUTES.PROCESSES,
+  [`/${ENTITY_PATH.businessProcesses}`]: ROUTES.PROCESSES,
   [`/${ENTITY_PATH.tags}`]: ROUTES.TAGS,
   '/glossary-term': ROUTES.GLOSSARY,
   '/observability/alert': ROUTES.OBSERVABILITY_ALERTS,

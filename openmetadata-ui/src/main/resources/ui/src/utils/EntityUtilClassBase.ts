@@ -30,6 +30,7 @@ import type { VersionData } from '../pages/EntityVersionPage/EntityVersionPage.c
 import { patchApiCollection } from '../rest/apiCollectionsAPI';
 import { patchApiEndPoint } from '../rest/apiEndpointsAPI';
 import { patchApplication } from '../rest/applicationAPI';
+import { patchBusinessProcess } from '../rest/businessProcessAPI';
 import { patchChartDetails } from '../rest/chartsAPI';
 import { patchDashboardDetails } from '../rest/dashboardAPI';
 import {
@@ -46,7 +47,6 @@ import { patchKPI } from '../rest/KpiAPI';
 import { patchMetric } from '../rest/metricsAPI';
 import { patchMlModelDetails } from '../rest/mlModelAPI';
 import { patchPipelineDetails } from '../rest/pipelineAPI';
-import { patchProcessModel } from '../rest/processModelAPI';
 import { patchQueries } from '../rest/queryAPI';
 import { patchPolicy, patchRole } from '../rest/rolesAPIV1';
 import { patchSearchIndexDetails } from '../rest/SearchIndexAPI';
@@ -134,7 +134,7 @@ const ENTITY_DETAILS_PATH_TYPE_MAP: Record<string, EntityType> = {
   [EntityType.API_COLLECTION]: EntityType.API_COLLECTION,
   [EntityType.API_ENDPOINT]: EntityType.API_ENDPOINT,
   [EntityType.METRIC]: EntityType.METRIC,
-  [EntityType.PROCESS_MODEL]: EntityType.PROCESS_MODEL,
+  [EntityType.BUSINESS_PROCESS]: EntityType.BUSINESS_PROCESS,
   [EntityType.DIRECTORY]: EntityType.DIRECTORY,
   [EntityType.FILE]: EntityType.FILE,
   [EntityType.SPREADSHEET]: EntityType.SPREADSHEET,
@@ -266,7 +266,7 @@ const RESOURCE_ENTITY_BY_TYPE: Record<string, ResourceEntity> = {
   [EntityType.API_COLLECTION]: ResourceEntity.API_COLLECTION,
   [EntityType.API_ENDPOINT]: ResourceEntity.API_ENDPOINT,
   [EntityType.METRIC]: ResourceEntity.METRIC,
-  [EntityType.PROCESS_MODEL]: ResourceEntity.PROCESS_MODEL,
+  [EntityType.BUSINESS_PROCESS]: ResourceEntity.BUSINESS_PROCESS,
   [EntityType.DIRECTORY]: ResourceEntity.DRIVE_SERVICE,
   [EntityType.FILE]: ResourceEntity.FILE,
   [EntityType.SPREADSHEET]: ResourceEntity.SPREADSHEET,
@@ -331,7 +331,7 @@ class EntityUtilClassBase {
     [EntityType.SEARCH_INDEX]: patchSearchIndexDetails,
     [EntityType.DATA_PRODUCT]: patchDataProduct,
     [EntityType.METRIC]: patchMetric,
-    [EntityType.PROCESS_MODEL]: patchProcessModel,
+    [EntityType.BUSINESS_PROCESS]: patchBusinessProcess,
     [EntityType.GLOSSARY]: patchGlossaries,
     [EntityType.GLOSSARY_TERM]: patchGlossaryTerm,
     [EntityType.DOMAIN]: patchDomains,

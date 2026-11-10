@@ -156,8 +156,8 @@ om:MetricGroup a owl:Class ;
     rdfs:label "Metric Group" ;
     rdfs:subClassOf om:Entity .
 
-om:ProcessModel a owl:Class ;
-    rdfs:label "Process Model" ;
+om:BusinessProcess a owl:Class ;
+    rdfs:label "Business Process" ;
     rdfs:subClassOf om:Entity .
 
 om:Pipeline a owl:Class ;

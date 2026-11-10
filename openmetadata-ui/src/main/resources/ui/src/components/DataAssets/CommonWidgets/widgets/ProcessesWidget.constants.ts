@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Access } from '../../../../generated/api/data/processModelUsage';
+import { Access } from '../../../../generated/api/data/businessProcessUsage';
 
 export const PROCESS_ACCESS_LABEL_KEYS: Record<Access, string> = {
   [Access.Calls]: 'label.calls',

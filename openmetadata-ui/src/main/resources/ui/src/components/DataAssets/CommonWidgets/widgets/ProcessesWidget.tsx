@@ -15,8 +15,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
-import { ProcessModelUsage } from '../../../../generated/api/data/processModelUsage';
-import { getProcessModelsLinkedTo } from '../../../../rest/processModelAPI';
+import { BusinessProcessUsage } from '../../../../generated/api/data/businessProcessUsage';
+import { getBusinessProcessesLinkedTo } from '../../../../rest/businessProcessAPI';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
@@ -24,24 +24,24 @@ import { CommonWidgetComponent, GenericEntity } from '../CommonWidgets.types';
 import { PROCESS_ACCESS_LABEL_KEYS } from './ProcessesWidget.constants';
 
 const ProcessUsage = ({
-  processModel,
+  businessProcess,
   steps,
   stepCount,
-}: ProcessModelUsage) => {
+}: BusinessProcessUsage) => {
   const { t } = useTranslation();
 
   return (
     <Box
-      data-testid={`process-usage-${processModel.id}`}
+      data-testid={`process-usage-${businessProcess.id}`}
       direction="col"
       gap={1}>
       <Link
         className="tw:text-sm tw:font-medium tw:text-brand-secondary"
         to={getEntityDetailsPath(
-          EntityType.PROCESS_MODEL,
-          processModel.fullyQualifiedName ?? ''
+          EntityType.BUSINESS_PROCESS,
+          businessProcess.fullyQualifiedName ?? ''
         )}>
-        {getEntityName(processModel)}
+        {getEntityName(businessProcess)}
       </Link>
       <Box gap={1} wrap="wrap">
         {steps.map(({ id, name, access }) => (
@@ -63,8 +63,8 @@ export const ProcessesWidget: CommonWidgetComponent = ({ entityType }) => {
   const { t } = useTranslation();
   const { data } = useGenericContext<GenericEntity>();
   const { data: usages, isLoading } = useQuery({
-    queryKey: ['processModelUsages', entityType, data.id],
-    queryFn: () => getProcessModelsLinkedTo(entityType, data.id),
+    queryKey: ['businessProcessUsages', entityType, data.id],
+    queryFn: () => getBusinessProcessesLinkedTo(entityType, data.id),
   });
 
   return (
@@ -82,7 +82,7 @@ export const ProcessesWidget: CommonWidgetComponent = ({ entityType }) => {
         </Typography>
       ) : (
         usages?.data.map((usage) => (
-          <ProcessUsage key={usage.processModel.id} {...usage} />
+          <ProcessUsage key={usage.businessProcess.id} {...usage} />
         ))
       )}
     </Box>

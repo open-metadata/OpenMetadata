@@ -36,7 +36,7 @@ export enum ResourceEntity {
   ML_MODEL_SERVICE = 'mlmodelService',
   PIPELINE = 'pipeline',
   PIPELINE_SERVICE = 'pipelineService',
-  PROCESS_MODEL = 'processModel',
+  BUSINESS_PROCESS = 'businessProcess',
   POLICY = 'policy',
   REPORT = 'report',
   ROLE = 'role',

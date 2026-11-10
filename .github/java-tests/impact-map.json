@@ -1198,21 +1198,21 @@
       ]
     },
     {
-      "name": "process-models",
-      "description": "BPMN process models: reader, entity, API, search, MCP.",
+      "name": "business-processes",
+      "description": "BPMN business processes: reader, entity, API, search, MCP.",
       "sources": [
-        "openmetadata-service/src/main/java/org/openmetadata/service/processmodel/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/resources/processmodels/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ProcessModel*",
-        "openmetadata-service/src/main/java/org/openmetadata/service/search/indexes/ProcessModel*",
-        "openmetadata-spec/src/main/resources/json/schema/entity/data/processModel.json",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/createProcessModel.json",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/processModel*.json",
-        "openmetadata-spec/src/main/resources/elasticsearch/*/process_model_index_mapping.json",
-        "openmetadata-sdk/src/main/java/org/openmetadata/sdk/services/governance/ProcessModelService.java"
+        "openmetadata-service/src/main/java/org/openmetadata/service/businessprocess/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/businessprocesses/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/BusinessProcess*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/search/indexes/BusinessProcess*",
+        "openmetadata-spec/src/main/resources/json/schema/entity/data/businessProcess.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/createBusinessProcess.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/businessProcess*.json",
+        "openmetadata-spec/src/main/resources/elasticsearch/*/business_process_index_mapping.json",
+        "openmetadata-sdk/src/main/java/org/openmetadata/sdk/services/governance/BusinessProcessService.java"
       ],
       "tests": [
-        "ProcessModel*IT"
+        "BusinessProcess*IT"
       ]
     },
     {

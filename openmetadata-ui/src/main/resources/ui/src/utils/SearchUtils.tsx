@@ -101,9 +101,9 @@ const SEARCH_INDEX_GROUP_CONFIG: Record<string, SearchIndexGroupConfig> = {
     labelKey: 'label.metric-plural',
     entityType: EntityType.METRIC,
   },
-  [SearchIndex.PROCESS_MODEL]: {
+  [SearchIndex.BUSINESS_PROCESS]: {
     labelKey: 'label.process-plural',
-    entityType: EntityType.PROCESS_MODEL,
+    entityType: EntityType.BUSINESS_PROCESS,
   },
   [SearchIndex.DIRECTORY]: {
     labelKey: 'label.directory-plural',

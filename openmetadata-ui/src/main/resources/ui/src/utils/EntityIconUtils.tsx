@@ -90,7 +90,8 @@ const entityIconMapping: Record<string, ElementType> = {
   [EntityType.AUDIT_REPORT]: ENTITY_ICON_MAPPER[EntityType.AUDIT_REPORT].icon,
   [EntityType.API_ENDPOINT]: ENTITY_ICON_MAPPER[EntityType.API_ENDPOINT].icon,
   [EntityType.METRIC]: ENTITY_ICON_MAPPER[EntityType.METRIC].icon,
-  [EntityType.PROCESS_MODEL]: ENTITY_ICON_MAPPER[EntityType.PROCESS_MODEL].icon,
+  [EntityType.BUSINESS_PROCESS]:
+    ENTITY_ICON_MAPPER[EntityType.BUSINESS_PROCESS].icon,
   [EntityType.API_SERVICE]: ENTITY_ICON_MAPPER[EntityType.API_SERVICE].icon,
   [EntityType.API_COLLECTION]:
     ENTITY_ICON_MAPPER[EntityType.API_COLLECTION].icon,

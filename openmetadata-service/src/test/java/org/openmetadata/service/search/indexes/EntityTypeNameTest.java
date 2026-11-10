@@ -24,6 +24,7 @@ import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.APICollection;
 import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.BusinessProcess;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.data.Dashboard;
@@ -38,7 +39,6 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Pipeline;
-import org.openmetadata.schema.entity.data.ProcessModel;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.entity.data.StoredProcedure;
@@ -126,7 +126,8 @@ class EntityTypeNameTest {
         Arguments.of(new McpServerIndex(new McpServer().withId(id())), Entity.MCP_SERVER),
         Arguments.of(
             new PromptTemplateIndex(new PromptTemplate().withId(id())), Entity.PROMPT_TEMPLATE),
-        Arguments.of(new ProcessModelIndex(new ProcessModel().withId(id())), Entity.PROCESS_MODEL),
+        Arguments.of(
+            new BusinessProcessIndex(new BusinessProcess().withId(id())), Entity.BUSINESS_PROCESS),
 
         // TaggableIndex + LineageIndex
         Arguments.of(new DomainIndex(new Domain().withId(id())), Entity.DOMAIN),

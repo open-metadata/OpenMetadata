@@ -41,6 +41,7 @@ import org.jdbi.v3.sqlobject.statement.UseRowMapper;
 import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppMarketPlaceDefinition;
+import org.openmetadata.schema.entity.data.BusinessProcess;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -48,7 +49,6 @@ import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Pipeline;
-import org.openmetadata.schema.entity.data.ProcessModel;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Report;
 import org.openmetadata.schema.entity.data.StoredProcedure;
@@ -84,7 +84,7 @@ public interface EntityDataDAOs {
   MetricGroupDAO metricGroupDAO();
 
   @CreateSqlObject
-  ProcessModelDAO processModelDAO();
+  BusinessProcessDAO businessProcessDAO();
 
   @CreateSqlObject
   ChartDAO chartDAO();
@@ -221,15 +221,15 @@ public interface EntityDataDAOs {
     }
   }
 
-  interface ProcessModelDAO extends EntityDAO<ProcessModel> {
+  interface BusinessProcessDAO extends EntityDAO<BusinessProcess> {
     @Override
     default String getTableName() {
-      return "process_model_entity";
+      return "business_process_entity";
     }
 
     @Override
-    default Class<ProcessModel> getEntityClass() {
-      return ProcessModel.class;
+    default Class<BusinessProcess> getEntityClass() {
+      return BusinessProcess.class;
     }
 
     @Override

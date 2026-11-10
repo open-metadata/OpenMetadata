@@ -23,6 +23,7 @@ import { PromptTemplate } from '../generated/entity/ai/promptTemplate';
 import { Tag } from '../generated/entity/classification/tag';
 import { APICollection } from '../generated/entity/data/apiCollection';
 import { APIEndpoint } from '../generated/entity/data/apiEndpoint';
+import { BusinessProcess } from '../generated/entity/data/businessProcess';
 import { Chart } from '../generated/entity/data/chart';
 import { Container } from '../generated/entity/data/container';
 import { ContextFile } from '../generated/entity/data/contextFile';
@@ -41,7 +42,6 @@ import { GlossaryTerm } from '../generated/entity/data/glossaryTerm';
 import { Metric } from '../generated/entity/data/metric';
 import { Mlmodel } from '../generated/entity/data/mlmodel';
 import { Pipeline } from '../generated/entity/data/pipeline';
-import { ProcessModel } from '../generated/entity/data/processModel';
 import { Query } from '../generated/entity/data/query';
 import { SearchIndex as SearchIndexEntity } from '../generated/entity/data/searchIndex';
 import { Spreadsheet } from '../generated/entity/data/spreadsheet';
@@ -270,9 +270,9 @@ export interface APIEndpointSearchSource
     APIEndpoint {}
 
 export interface MetricSearchSource extends SearchSourceBase, Metric {}
-export interface ProcessModelSearchSource
+export interface BusinessProcessSearchSource
   extends SearchSourceBase,
-    ProcessModel {}
+    BusinessProcess {}
 
 export interface DirectorySearchSource extends SearchSourceBase, Directory {}
 
@@ -321,7 +321,7 @@ export type ExploreSearchSource =
   | APICollectionSearchSource
   | APIEndpointSearchSource
   | MetricSearchSource
-  | ProcessModelSearchSource
+  | BusinessProcessSearchSource
   | TableColumnSearchSource
   | KnowledgePageSearchSource;
 
@@ -374,7 +374,7 @@ export type SearchIndexSearchSourceMapping = {
   [SearchIndex.API_COLLECTION]: APICollectionSearchSource;
   [SearchIndex.API_ENDPOINT]: APIEndpointSearchSource;
   [SearchIndex.METRIC]: MetricSearchSource;
-  [SearchIndex.PROCESS_MODEL]: ProcessModelSearchSource;
+  [SearchIndex.BUSINESS_PROCESS]: BusinessProcessSearchSource;
   [SearchIndex.DIRECTORY]: DirectorySearchSource;
   [SearchIndex.FILE]: FileSearchSource;
   [SearchIndex.SPREADSHEET]: SpreadsheetSearchSource;

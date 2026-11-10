@@ -336,13 +336,13 @@ export const getBreadcrumbForMetric = (
   return items;
 };
 
-export const getBreadcrumbForProcessModel = (
+export const getBreadcrumbForBusinessProcess = (
   entityName: string,
   includeCurrent = false
 ): TitleLink[] => [
   { name: i18n.t('label.process-plural'), url: ROUTES.PROCESSES },
   ...(includeCurrent
-    ? [{ name: entityName, url: '', iconType: EntityType.PROCESS_MODEL }]
+    ? [{ name: entityName, url: '', iconType: EntityType.BUSINESS_PROCESS }]
     : []),
 ];
 

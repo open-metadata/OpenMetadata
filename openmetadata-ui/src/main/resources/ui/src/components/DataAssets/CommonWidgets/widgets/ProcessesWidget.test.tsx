@@ -14,14 +14,14 @@ import { screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DetailPageWidgetKeys } from '../../../../enums/CustomizeDetailPage.enum';
 import { EntityType } from '../../../../enums/entity.enum';
-import { getProcessModelsLinkedTo } from '../../../../rest/processModelAPI';
+import { getBusinessProcessesLinkedTo } from '../../../../rest/businessProcessAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
 import { ProcessesWidget } from './ProcessesWidget';
 
 jest.mock('../../../Customization/GenericProvider/GenericContext');
-jest.mock('../../../../rest/processModelAPI', () => ({
-  getProcessModelsLinkedTo: jest.fn(),
+jest.mock('../../../../rest/businessProcessAPI', () => ({
+  getBusinessProcessesLinkedTo: jest.fn(),
 }));
 
 const renderWidget = () =>
@@ -47,13 +47,13 @@ describe('ProcessesWidget', () => {
   });
 
   it('lists each process with its steps and their access, and links to the process', async () => {
-    (getProcessModelsLinkedTo as jest.Mock).mockResolvedValue({
+    (getBusinessProcessesLinkedTo as jest.Mock).mockResolvedValue({
       total: 1,
       data: [
         {
-          processModel: {
+          businessProcess: {
             id: 'pm-1',
-            type: 'processModel',
+            type: 'businessProcess',
             name: 'orders-flow',
             fullyQualifiedName: 'orders-flow',
           },
@@ -71,19 +71,19 @@ describe('ProcessesWidget', () => {
 
     const usage = await screen.findByTestId('process-usage-pm-1');
 
-    expect(getProcessModelsLinkedTo).toHaveBeenCalledWith('table', 't-1');
+    expect(getBusinessProcessesLinkedTo).toHaveBeenCalledWith('table', 't-1');
     expect(usage).toHaveTextContent('orders-flow');
     expect(usage).toHaveTextContent('Load orders · label.reads');
     expect(usage).toHaveTextContent('Task_2 · label.writes');
     expect(usage).toHaveTextContent('label.plus-count-more');
     expect(screen.getByRole('link', { name: 'orders-flow' })).toHaveAttribute(
       'href',
-      '/processModel/orders-flow'
+      '/businessProcess/orders-flow'
     );
   });
 
   it('says so when no process links to the asset', async () => {
-    (getProcessModelsLinkedTo as jest.Mock).mockResolvedValue({
+    (getBusinessProcessesLinkedTo as jest.Mock).mockResolvedValue({
       total: 0,
       data: [],
     });
