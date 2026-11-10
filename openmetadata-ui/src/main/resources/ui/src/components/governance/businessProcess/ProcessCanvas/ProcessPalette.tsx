@@ -91,10 +91,12 @@ const ProcessPalette = ({ onAdd }: ProcessPaletteProps) => {
             aria-label={t(group.title)}
             className="tw:flex tw:flex-col tw:gap-1"
             key={group.title}>
+            {/* not-prose: Typography wraps a heading in .prose, whose h3 size and colour
+                would override the props. */}
             <Typography
               as="h3"
-              className="tw:px-2"
-              color="quaternary"
+              className="not-prose tw:m-0 tw:px-2"
+              color="secondary"
               size="text-xs"
               weight="semibold">
               {t(group.title)}
