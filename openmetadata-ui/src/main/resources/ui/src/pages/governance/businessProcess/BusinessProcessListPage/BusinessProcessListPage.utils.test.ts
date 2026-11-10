@@ -60,12 +60,24 @@ describe('buildListQueryFilter', () => {
     });
   });
 
-  it('escapes query syntax typed into the search', () => {
-    const [clause] = filters(BusinessProcessTab.ALL, 'a:b (c)');
+  it('cuts a typed word where the index cuts words, so a hyphenated name matches', () => {
+    const [clause] = filters(BusinessProcessTab.ALL, 'playwright-process-4e7c');
 
     expect(clause).toMatchObject({
-      query_string: { query: '*a\\:b* *\\(c\\)*' },
+      query_string: { query: '*playwright* *process* *4e7c*' },
     });
+  });
+
+  it('leaves no query syntax in the search', () => {
+    const [clause] = filters(BusinessProcessTab.ALL, 'a:b (c) "d"');
+
+    expect(clause).toMatchObject({
+      query_string: { query: '*a* *b* *c* *d*' },
+    });
+  });
+
+  it('adds no search clause for text without a letter or digit', () => {
+    expect(filters(BusinessProcessTab.ALL, ' (-) ')).toEqual([]);
   });
 
   it('combines a tab with a search', () => {

@@ -37,20 +37,23 @@ const TAB_FILTERS: Record<BusinessProcessTab, object[]> = {
   [BusinessProcessTab.DRAFTS]: [{ term: { published: false } }],
 };
 
-const QUERY_STRING_SPECIALS = /[+\-=&|><!(){}[\]^"~*?:\\/]/g;
+/**
+ * The searched fields are analyzed, so "order-to-cash" is indexed as the terms order, to and cash and
+ * a wildcard that spans the hyphen matches none of them. A typed word is therefore cut at every
+ * character the analyzer cuts at, which also leaves no query syntax to escape.
+ */
+const TERM_SEPARATORS = /[^\p{L}\p{N}_]+/u;
 
 /** Every typed word must appear somewhere in the searched fields, as part of a longer word too. */
 const textFilter = (text: string): object[] => {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = text.split(TERM_SEPARATORS).filter(Boolean);
 
   return words.length === 0
     ? []
     : [
         {
           query_string: {
-            query: words
-              .map((word) => `*${word.replace(QUERY_STRING_SPECIALS, '\\$&')}*`)
-              .join(' '),
+            query: words.map((word) => `*${word}*`).join(' '),
             fields: SEARCH_FIELDS,
             default_operator: 'AND',
             analyze_wildcard: true,
