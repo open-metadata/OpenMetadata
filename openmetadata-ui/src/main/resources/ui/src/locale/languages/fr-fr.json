@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Ce fichier n’est pas un XML bien formé.",
     "business-process-import-new-description": "Créez un nouveau brouillon à partir d’un fichier BPMN 2.0 ou d’un JSON de processus métier.",
     "business-process-import-not-bpmn": "Ce fichier n’est pas un document BPMN 2.0.",
+    "business-process-import-owner-unresolved": "Le propriétaire « {{name}} » n’a pas été défini : aucun utilisateur ni aucune équipe de type Group ne porte ce nom.",
     "business-process-import-preview": "{{elements}} éléments · {{flows}} flux · {{layout}}",
     "business-process-import-replace-description": "Remplace le diagramme par le contenu d’un fichier. Vous pouvez annuler.",
     "business-process-import-too-large": "Ce fichier dépasse 5 Mo.",

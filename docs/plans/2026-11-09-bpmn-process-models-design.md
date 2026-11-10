@@ -457,7 +457,9 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   not editable. A file without BPMNDI gets a dagre layout, written into the document.
 - An import into a new process creates the entity, saves the file as its draft, and turns the
   `om:dataAsset` elements into link changes of at most 1,000 links. The server takes or refuses each
-  request whole, and every asset of a refused request is reported as not linked. An import into an
+  request whole, and every asset of a refused request is reported as not linked. The new draft gets
+  the `om:owner` the file names when a user or a Group team has that name, beside the importer;
+  another owner is reported as not set, and the import goes on. An import into an
   open process is one undo step: it saves the file as the draft, then replaces the old links with the
   imported ones. **Duplicate** copies the links the same way.
 - **Duplicate** copies the draft when the caller may read it, else the published document, into a new

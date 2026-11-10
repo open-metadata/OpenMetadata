@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Файл не является корректным XML.",
     "business-process-import-new-description": "Создайте новый черновик из файла BPMN 2.0 или JSON бизнес-процесса.",
     "business-process-import-not-bpmn": "Файл не является документом BPMN 2.0.",
+    "business-process-import-owner-unresolved": "Владелец «{{name}}» не назначен: нет пользователя или команды типа Group с таким именем.",
     "business-process-import-preview": "Элементов: {{elements}} · потоков: {{flows}} · {{layout}}",
     "business-process-import-replace-description": "Заменяет диаграмму содержимым файла. Это можно отменить.",
     "business-process-import-too-large": "Файл больше 5 МБ.",

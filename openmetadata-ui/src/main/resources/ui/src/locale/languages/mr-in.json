@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "ही फाइल सुव्यवस्थित XML नाही.",
     "business-process-import-new-description": "BPMN 2.0 फाइल किंवा व्यवसाय प्रक्रिया JSON फाइलमधून नवीन मसुदा तयार करा.",
     "business-process-import-not-bpmn": "ही फाइल BPMN 2.0 दस्तऐवज नाही.",
+    "business-process-import-owner-unresolved": "मालक \"{{name}}\" सेट केला नाही: त्या नावाचा कोणताही वापरकर्ता किंवा Group प्रकारची टीम नाही.",
     "business-process-import-preview": "{{elements}} घटक · {{flows}} प्रवाह · {{layout}}",
     "business-process-import-replace-description": "आकृती फाइलच्या मजकुराने बदलते. तुम्ही हे पूर्ववत करू शकता.",
     "business-process-import-too-large": "ही फाइल 5 MB पेक्षा मोठी आहे.",

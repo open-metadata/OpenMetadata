@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "此文件不是格式良好的 XML。",
     "business-process-import-new-description": "从 BPMN 2.0 文件或业务流程 JSON 文件创建新草稿。",
     "business-process-import-not-bpmn": "此文件不是 BPMN 2.0 文档。",
+    "business-process-import-owner-unresolved": "未设置所有者“{{name}}”：没有该名称的用户或 Group 类型团队。",
     "business-process-import-preview": "{{elements}} 个元素 · {{flows}} 条流 · {{layout}}",
     "business-process-import-replace-description": "用文件内容替换图表。您可以撤销。",
     "business-process-import-too-large": "此文件超过 5 MB。",

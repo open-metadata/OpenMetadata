@@ -13,7 +13,7 @@
 import { Box, Typography } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { ImportedAsset } from './bpmnImport.utils';
-import { LinkOutcome } from './businessProcessCreate.utils';
+import { ImportReport } from './businessProcessCreate.utils';
 
 const AssetGroup = ({
   assets,
@@ -41,15 +41,24 @@ const AssetGroup = ({
   ) : null;
 };
 
-/** The links an import could not apply, shown before the user continues to the new draft. */
-const BusinessProcessImportReport = ({ report }: { report: LinkOutcome }) => {
+/** What an import could not apply, shown before the user continues to the new draft. */
+const BusinessProcessImportReport = ({ report }: { report: ImportReport }) => {
   const { t } = useTranslation();
 
   return (
     <Box data-testid="business-process-import-report" direction="col" gap={3}>
-      <Typography as="p" size="text-sm">
-        {t('message.business-process-import-links-not-applied')}
-      </Typography>
+      {report.unresolvedOwner !== undefined && (
+        <Typography as="p" size="text-sm">
+          {t('message.business-process-import-owner-unresolved', {
+            name: report.unresolvedOwner,
+          })}
+        </Typography>
+      )}
+      {report.unresolved.length + report.refused.length > 0 && (
+        <Typography as="p" size="text-sm">
+          {t('message.business-process-import-links-not-applied')}
+        </Typography>
+      )}
       <AssetGroup
         assets={report.unresolved}
         messageKey="message.business-process-import-links-unresolved"

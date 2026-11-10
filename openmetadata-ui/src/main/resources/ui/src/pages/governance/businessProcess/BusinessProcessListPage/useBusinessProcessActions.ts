@@ -18,6 +18,7 @@ import { ImportedProcess } from '../../../../components/governance/businessProce
 import {
   createBusinessProcessDraft,
   duplicateBusinessProcess,
+  hasImportIssues,
   importAsNewDraft,
   newBusinessProcessXml,
 } from '../../../../components/governance/businessProcess/BusinessProcessExchange/businessProcessCreate.utils';
@@ -76,16 +77,14 @@ export const useBusinessProcessActions = (onChanged: () => Promise<void>) => {
   };
 
   const importFile = async (imported: ImportedProcess) => {
-    const { businessProcess, unresolved, refused } = await importAsNewDraft(
+    const { businessProcess, ...report } = await importAsNewDraft(
       imported,
       importer,
       t('label.untitled-business-process')
     );
     importedPath.current = pathOf(businessProcess);
 
-    return unresolved.length + refused.length > 0
-      ? { unresolved, refused }
-      : undefined;
+    return hasImportIssues(report) ? report : undefined;
   };
 
   const finishImport = () => {

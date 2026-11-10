@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Diese Datei ist kein wohlgeformtes XML.",
     "business-process-import-new-description": "Erstellen Sie aus einer BPMN-2.0-Datei oder einer Geschäftsprozess-JSON-Datei einen neuen Entwurf.",
     "business-process-import-not-bpmn": "Diese Datei ist kein BPMN-2.0-Dokument.",
+    "business-process-import-owner-unresolved": "Der Besitzer „{{name}}“ wurde nicht gesetzt: Kein Benutzer und kein Team vom Typ Group hat diesen Namen.",
     "business-process-import-preview": "{{elements}} Elemente · {{flows}} Flüsse · {{layout}}",
     "business-process-import-replace-description": "Ersetzt das Diagramm durch den Inhalt einer Datei. Sie können das rückgängig machen.",
     "business-process-import-too-large": "Diese Datei ist größer als 5 MB.",

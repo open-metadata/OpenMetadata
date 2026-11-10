@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Filen är inte välformad XML.",
     "business-process-import-new-description": "Skapa ett nytt utkast från en BPMN 2.0-fil eller en affärsprocess-JSON-fil.",
     "business-process-import-not-bpmn": "Filen är inte ett BPMN 2.0-dokument.",
+    "business-process-import-owner-unresolved": "Ägaren \"{{name}}\" angavs inte: ingen användare eller grupp av typen Group har det namnet.",
     "business-process-import-preview": "{{elements}} element · {{flows}} flöden · {{layout}}",
     "business-process-import-replace-description": "Ersätter diagrammet med innehållet i en fil. Du kan ångra det.",
     "business-process-import-too-large": "Filen är större än 5 MB.",

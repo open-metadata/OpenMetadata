@@ -34,6 +34,9 @@ jest.mock(
   () => ({
     createBusinessProcessDraft: jest.fn(),
     duplicateBusinessProcess: jest.fn(),
+    hasImportIssues: jest.requireActual(
+      '../../../../components/governance/businessProcess/BusinessProcessExchange/businessProcessCreate.utils'
+    ).hasImportIssues,
     importAsNewDraft: jest.fn(),
     newBusinessProcessXml: jest.fn(),
   })
@@ -57,5 +60,25 @@ describe('useBusinessProcessActions', () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith('/businessProcess/order_flow');
+  });
+
+  it('hands the dialog an owner the imported draft could not get', async () => {
+    (importAsNewDraft as jest.Mock).mockResolvedValue({
+      businessProcess: { name: 'order_flow', fullyQualifiedName: 'order_flow' },
+      unresolved: [],
+      refused: [],
+      unresolvedOwner: 'sales',
+    });
+    const { result } = renderHook(() =>
+      useBusinessProcessActions(() => Promise.resolve())
+    );
+
+    await expect(
+      result.current.importFile({} as ImportedProcess)
+    ).resolves.toEqual({
+      unresolved: [],
+      refused: [],
+      unresolvedOwner: 'sales',
+    });
   });
 });

@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Este arquivo não é um XML bem formado.",
     "business-process-import-new-description": "Crie um novo rascunho a partir de um arquivo BPMN 2.0 ou de um JSON de processo de negócio.",
     "business-process-import-not-bpmn": "Este arquivo não é um documento BPMN 2.0.",
+    "business-process-import-owner-unresolved": "O proprietário \"{{name}}\" não foi definido: nenhum usuário ou equipe do tipo Group tem esse nome.",
     "business-process-import-preview": "{{elements}} elementos · {{flows}} fluxos · {{layout}}",
     "business-process-import-replace-description": "Substitui o diagrama pelo conteúdo de um arquivo. Você pode desfazer.",
     "business-process-import-too-large": "Este arquivo é maior que 5 MB.",

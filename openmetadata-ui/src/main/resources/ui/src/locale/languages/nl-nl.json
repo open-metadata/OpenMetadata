@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Dit bestand is geen goed gevormde XML.",
     "business-process-import-new-description": "Maak een nieuw concept van een BPMN 2.0-bestand of een bedrijfsproces-JSON-bestand.",
     "business-process-import-not-bpmn": "Dit bestand is geen BPMN 2.0-document.",
+    "business-process-import-owner-unresolved": "De eigenaar \"{{name}}\" is niet ingesteld: geen gebruiker of team van het type Group heeft die naam.",
     "business-process-import-preview": "{{elements}} elementen · {{flows}} stromen · {{layout}}",
     "business-process-import-replace-description": "Vervangt het diagram door de inhoud van een bestand. Je kunt dit ongedaan maken.",
     "business-process-import-too-large": "Dit bestand is groter dan 5 MB.",

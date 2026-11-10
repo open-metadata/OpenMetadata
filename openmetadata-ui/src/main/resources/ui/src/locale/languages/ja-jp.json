@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "このファイルは整形式の XML ではありません。",
     "business-process-import-new-description": "BPMN 2.0 ファイルまたはビジネスプロセス JSON ファイルから新しい下書きを作成します。",
     "business-process-import-not-bpmn": "このファイルは BPMN 2.0 ドキュメントではありません。",
+    "business-process-import-owner-unresolved": "オーナー「{{name}}」は設定されませんでした。その名前のユーザーまたは Group タイプのチームがありません。",
     "business-process-import-preview": "{{elements}} 要素 · {{flows}} フロー · {{layout}}",
     "business-process-import-replace-description": "図をファイルの内容で置き換えます。元に戻せます。",
     "business-process-import-too-large": "このファイルは 5 MB を超えています。",

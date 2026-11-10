@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "ไฟล์นี้ไม่ใช่ XML ที่มีรูปแบบถูกต้อง",
     "business-process-import-new-description": "สร้างฉบับร่างใหม่จากไฟล์ BPMN 2.0 หรือไฟล์ JSON ของกระบวนการทางธุรกิจ",
     "business-process-import-not-bpmn": "ไฟล์นี้ไม่ใช่เอกสาร BPMN 2.0",
+    "business-process-import-owner-unresolved": "ไม่ได้ตั้งเจ้าของ \"{{name}}\" เนื่องจากไม่มีผู้ใช้หรือทีมประเภท Group ที่ใช้ชื่อนี้",
     "business-process-import-preview": "{{elements}} องค์ประกอบ · {{flows}} โฟลว์ · {{layout}}",
     "business-process-import-replace-description": "แทนที่แผนภาพด้วยเนื้อหาของไฟล์ คุณสามารถเลิกทำได้",
     "business-process-import-too-large": "ไฟล์นี้มีขนาดเกิน 5 MB",

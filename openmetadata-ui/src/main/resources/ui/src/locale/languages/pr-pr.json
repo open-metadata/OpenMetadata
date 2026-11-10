@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "این فایل XML درست‌ساختار نیست.",
     "business-process-import-new-description": "از یک فایل BPMN 2.0 یا فایل JSON فرایند کسب‌وکار یک پیش‌نویس جدید بسازید.",
     "business-process-import-not-bpmn": "این فایل سند BPMN 2.0 نیست.",
+    "business-process-import-owner-unresolved": "مالک \"{{name}}\" تنظیم نشد: هیچ کاربر یا تیمی از نوع Group با این نام وجود ندارد.",
     "business-process-import-preview": "{{elements}} عنصر · {{flows}} جریان · {{layout}}",
     "business-process-import-replace-description": "نمودار را با محتوای یک فایل جایگزین می‌کند. می‌توانید آن را برگردانید.",
     "business-process-import-too-large": "اندازهٔ این فایل بیش از ۵ مگابایت است.",

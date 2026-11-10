@@ -31,7 +31,7 @@ import {
   readImportFile,
   resultOf,
 } from './bpmnImport.utils';
-import { LinkOutcome } from './businessProcessCreate.utils';
+import { hasImportIssues, ImportReport } from './businessProcessCreate.utils';
 import BusinessProcessImportPreview from './BusinessProcessImportPreview';
 import BusinessProcessImportReport from './BusinessProcessImportReport';
 import BusinessProcessImportTemplates from './BusinessProcessImportTemplates';
@@ -42,7 +42,7 @@ interface BusinessProcessImportDialogProps {
   /** a file dropped on the canvas or picked on the empty state, read when the dialog opens */
   initialFile?: File;
   /** Applies the import; the outcome lists links that did not make it, which the dialog shows before `onDone`. */
-  onImport: (imported: ImportedProcess) => Promise<LinkOutcome | undefined>;
+  onImport: (imported: ImportedProcess) => Promise<ImportReport | undefined>;
   /** Called once the import is applied and any link report has been read. */
   onDone: () => void;
   onClose: () => void;
@@ -59,7 +59,7 @@ const BusinessProcessImportDialog = ({
   const [input, setInput] = useState<ImportInput>({ text: '' });
   const [fileLabel, setFileLabel] = useState<string>();
   const [isImporting, setIsImporting] = useState(false);
-  const [report, setReport] = useState<LinkOutcome>();
+  const [report, setReport] = useState<ImportReport>();
   const result = useMemo(() => resultOf(input), [input]);
 
   const readFile = useCallback(async (file: File) => {
@@ -79,7 +79,7 @@ const BusinessProcessImportDialog = ({
     setIsImporting(true);
     try {
       const outcome = await onImport(imported);
-      if (outcome && (outcome.unresolved.length || outcome.refused.length)) {
+      if (outcome && hasImportIssues(outcome)) {
         setReport(outcome);
       } else {
         onDone();

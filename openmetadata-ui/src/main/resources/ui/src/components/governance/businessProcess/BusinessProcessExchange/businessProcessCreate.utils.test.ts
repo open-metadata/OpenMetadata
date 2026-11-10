@@ -29,6 +29,7 @@ import {
   copyDisplayName,
   createBusinessProcessDraft,
   duplicateBusinessProcess,
+  hasImportIssues,
   importAsNewDraft,
   isProcessName,
   newBusinessProcessXml,
@@ -266,6 +267,45 @@ describe('duplicateBusinessProcess', () => {
     expect(failed).toHaveLength(1000);
     expect(failed[0]).toEqual(link('Task_1000', 't1000'));
     expect(failed.at(-1)).toEqual(link('Task_1999', 't1999'));
+  });
+});
+
+describe('importAsNewDraft owner report', () => {
+  const importOwnedBy = (owner: string) =>
+    importAsNewDraft(
+      {
+        processId: 'Process_import',
+        owner,
+        xml: SOURCE_XML,
+        assets: [],
+        summary: { elements: 1, flows: 0, links: 0 },
+      } as never,
+      { id: 'me', type: 'user' },
+      'Imported'
+    );
+
+  it('reports an owner the draft could not get, and still creates the draft', async () => {
+    (getTeamByName as jest.Mock).mockResolvedValue({
+      id: 'team-2',
+      teamType: TeamType.Department,
+    });
+    (getUserByName as jest.Mock).mockRejectedValue(new Error('404'));
+
+    const outcome = await importOwnedBy('sales');
+
+    expect(outcome.businessProcess.name).toBe('Process_import');
+    expect(outcome.unresolvedOwner).toBe('sales');
+    expect(hasImportIssues(outcome)).toBe(true);
+  });
+
+  it('reports nothing about an owner the draft got', async () => {
+    (getTeamByName as jest.Mock).mockRejectedValue(new Error('404'));
+    (getUserByName as jest.Mock).mockResolvedValue({ id: 'u9' });
+
+    const outcome = await importOwnedBy('ann');
+
+    expect(outcome.unresolvedOwner).toBeUndefined();
+    expect(hasImportIssues(outcome)).toBe(false);
   });
 });
 

@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "Bu dosya düzgün biçimlendirilmiş bir XML değil.",
     "business-process-import-new-description": "Bir BPMN 2.0 dosyasından veya iş süreci JSON dosyasından yeni bir taslak oluşturun.",
     "business-process-import-not-bpmn": "Bu dosya bir BPMN 2.0 belgesi değil.",
+    "business-process-import-owner-unresolved": "\"{{name}}\" sahibi atanmadı: bu ada sahip bir kullanıcı veya Group türünde bir ekip yok.",
     "business-process-import-preview": "{{elements}} öğe · {{flows}} akış · {{layout}}",
     "business-process-import-replace-description": "Diyagramı bir dosyanın içeriğiyle değiştirir. Geri alabilirsiniz.",
     "business-process-import-too-large": "Bu dosya 5 MB'tan büyük.",

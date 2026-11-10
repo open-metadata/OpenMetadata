@@ -4538,6 +4538,7 @@
     "business-process-import-malformed-xml": "הקובץ אינו XML בנוי היטב.",
     "business-process-import-new-description": "צרו טיוטה חדשה מקובץ BPMN 2.0 או מקובץ JSON של תהליך עסקי.",
     "business-process-import-not-bpmn": "הקובץ אינו מסמך BPMN 2.0.",
+    "business-process-import-owner-unresolved": "הבעלים \"{{name}}\" לא הוגדר: אין משתמש או צוות מסוג Group בשם הזה.",
     "business-process-import-preview": "{{elements}} רכיבים · {{flows}} זרימות · {{layout}}",
     "business-process-import-replace-description": "מחליף את התרשים בתוכן הקובץ. אפשר לבטל.",
     "business-process-import-too-large": "הקובץ גדול מ-5MB.",

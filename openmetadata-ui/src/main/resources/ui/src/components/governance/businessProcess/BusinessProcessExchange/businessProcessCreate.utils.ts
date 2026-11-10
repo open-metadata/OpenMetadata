@@ -268,7 +268,20 @@ const resolveOwner = async (
   );
 };
 
-export interface ImportOutcome extends LinkOutcome {
+/** What an import could not apply, which the import dialog shows. */
+export interface ImportReport extends LinkOutcome {
+  /** the owner the file names that the draft did not get: no user or Group team has that name */
+  unresolvedOwner?: string;
+}
+
+export const hasImportIssues = ({
+  unresolved,
+  refused,
+  unresolvedOwner,
+}: ImportReport) =>
+  unresolved.length + refused.length > 0 || unresolvedOwner !== undefined;
+
+export interface ImportOutcome extends ImportReport {
   businessProcess: BusinessProcess;
 }
 
@@ -296,7 +309,11 @@ export const importAsNewDraft = async (
   });
   const links = await linkImportedAssets(businessProcess.id, imported.assets);
 
-  return { businessProcess, ...links };
+  return {
+    businessProcess,
+    ...links,
+    unresolvedOwner: imported.owner && !owner ? imported.owner : undefined,
+  };
 };
 
 export interface DuplicateOutcome {

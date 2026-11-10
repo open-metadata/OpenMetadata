@@ -81,6 +81,29 @@ describe('BusinessProcessImportDialog', () => {
     );
   });
 
+  it('shows an owner the draft could not get before continuing', async () => {
+    const { onDone } = renderDialog(
+      jest.fn().mockResolvedValue({
+        unresolved: [],
+        refused: [],
+        unresolvedOwner: 'sales',
+      })
+    );
+
+    paste(VALID);
+    fireEvent.click(screen.getByTestId('business-process-import-submit'));
+
+    const report = await screen.findByTestId('business-process-import-report');
+
+    expect(report).toHaveTextContent(
+      'message.business-process-import-owner-unresolved'
+    );
+    expect(report).not.toHaveTextContent(
+      'message.business-process-import-links-not-applied'
+    );
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('shows the links that did not apply before continuing', async () => {
     const outcome = {
       unresolved: [

@@ -17,6 +17,7 @@ import { ElementLink } from '../../../../generated/api/data/businessProcessLinks
 import type { ReplaceOutcome } from '../ProcessDesigner/ProcessDesigner';
 import { ImportedProcess } from './bpmnImport.utils';
 import {
+  hasImportIssues,
   refusedAssets,
   resolveImportedAssets,
   withProcessIdentity,
@@ -53,9 +54,7 @@ const BusinessProcessImportAction = ({
     );
     const report = { unresolved, refused: refusedAssets(found, refused) };
 
-    return isSaved && report.unresolved.length + report.refused.length > 0
-      ? report
-      : undefined;
+    return isSaved && hasImportIssues(report) ? report : undefined;
   };
 
   return (
