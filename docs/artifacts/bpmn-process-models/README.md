@@ -1,7 +1,7 @@
 # Reproduce the BPMN prototype measurements
 
 These scripts produced Appendix A of
-[BPMN process models in OpenMetadata](../../plans/2026-11-09-bpmn-process-models-design.md) on
+[BPMN business processes in OpenMetadata](../../plans/2026-11-09-bpmn-process-models-design.md) on
 2026-11-09. The Python scripts need only the standard library. Keep downloaded inputs in their own
 directories and pass them as arguments, so no interpreter runs from inside a download.
 
@@ -237,7 +237,9 @@ public class XxeOne {
 
 ## Time and attack the hardened reader
 
-`ReaderProbe` applies the design's parsing rules with Woodstox. `time` parses each reference model 500
+`ReaderProbe` applies the prototype's parsing rules with Woodstox: 10,000 elements and 2 MiB. The
+shipped `BpmnDocumentReader` allows 50,000 elements and 5 MiB, and
+`BpmnDocumentReaderTest` checks it against the same kinds of hostile document. `time` parses each reference model 500
 times after 500 warmup runs and prints the median and 90th percentile. `hostile` prints the outcome for
 each document it is given.
 
@@ -379,7 +381,9 @@ rows.
 python3 -I docs/artifacts/bpmn-process-models/relationship_readers.py openmetadata-service/src/main/java USES ASSIGNED_TO
 ```
 
-At the baseline it printed 31 `USES` statements and 12 `ASSIGNED_TO` statements.
+At the baseline it printed 31 `USES` statements and 12 `ASSIGNED_TO` statements. At `b4dd7b245a4` it
+prints 36 `USES` statements, the 31 plus one in `RdfRelationshipScope` and four in
+`BusinessProcessStore`, and the same 12 `ASSIGNED_TO` statements.
 
 ## Measure the editor bundles
 
@@ -393,7 +397,7 @@ Unpack each tarball into its own directory without installing it, then measure e
 ## Render the canvas gallery
 
 `render_gallery.mjs` draws every `.bpmn` file in a directory with the `BpmnSvg` component the UI ships
-(`openmetadata-ui/.../components/governance/processModel/ProcessCanvas/`). It rasterises each diagram
+(`openmetadata-ui/.../components/governance/businessProcess/ProcessCanvas/`). It rasterises each diagram
 and writes an `index.html` that puts the drawing next to a reference image. Rerun it after a change to
 `BpmnGlyphs.tsx`, `BpmnMarkers.tsx` or `bpmnParse.utils.ts`, and compare the pairs.
 

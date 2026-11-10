@@ -1,57 +1,77 @@
-# BPMN process models in OpenMetadata
+# BPMN business processes in OpenMetadata
 
-**Status:** Proposed, awaiting review. No code exists yet.
-**Drafted:** 2026-11-09. **Baseline:** `16c6d7fdbe1` on `main`.
+**Status:** Implemented. The code is on branch `agent/can-we-look-into-https-www-b` at `b4dd7b245a4`.
+**Drafted:** 2026-11-09 as a proposal for a `processModel` entity. **Revised:** 2026-11-10 to the design
+as built. **Baseline:** `16c6d7fdbe1` on `main`.
 
 ## Summary
 
 Teams want a record of how the business runs, step by step, tied to the data each step touches. BPMN
-2.0 is the OMG standard notation for business processes. This doc proposes a new `processModel`
-entity. A user uploads a BPMN file or draws one in the browser. OpenMetadata keeps the file byte for
-byte, reads a typed graph out of it, and lets the user link data stores to tables, lanes to teams, and
-call activities to other process models.
+2.0 is the OMG standard notation for business processes. OpenMetadata now has a `businessProcess`
+entity. A user draws a process in the browser or imports a `.bpmn` file. OpenMetadata keeps each
+published file byte for byte, reads a typed graph out of it on the server, and lets the user link data
+stores to tables, tasks to pipelines, lanes to teams, and call activities to other business processes.
 
-AI agents read a process through a new MCP tool, `get_process_model`, which returns an outline instead
-of XML. On the 15 MIWG reference models, a prototype outline is a median 8.0 times smaller than the
-file, and 2.9 times smaller than the file without its diagram. The prototype leaves out performers and
-resolved links, so the shipped outline will be larger. Process models are documentation. Nothing
-deploys or runs them, and Flowable, the engine behind governance workflows, never parses them.
+Each process has one draft that the designer autosaves and one published document that viewers,
+agents and asset pages read. A publish validates the draft, makes it and its staged links public, and
+records one entity version that says what changed. Only admins, owners and domain owners publish.
 
-The doc compares four ways to add BPMN and four editors, and splits the work into six phases. Four
-product decisions come first.
+AI agents read a published process through the MCP tool `get_business_process`, which returns an
+outline instead of XML. On the 15 MIWG reference models, a prototype outline was a median 8.0 times
+smaller than the file (Appendix A.1). Business processes are documentation. Nothing deploys or runs
+them, and Flowable, the engine behind governance workflows, never parses them.
 
-## Decide these four things first
+The design follows the user's "Business Process Designer" spec v0.1 and its clickable prototype,
+received on 2026-11-09. Where this doc first proposed something else, the section says so and names
+the record that holds the decision.
 
-No experiment settles these, and each one changes the design.
+## What changed from the proposal
 
-1. **Accept the bpmn.io watermark or not.** The recommended editor, bpmn-js, is MIT with one added
-   clause. The bpmn.io watermark, which links to bpmn.io, must stay fully visible on every rendered
-   diagram. The Apache-2.0 alternative is the KIE BPMN editor, which brings PatternFly 5 into an
-   UntitledUI app. Its standalone bundle is 1.0 MB gzipped, against 161 KB for the bpmn-js modeler.
-   [Pick the editor](#pick-the-editor) compares the four options. Phase 5, the modeler, depends on
-   this answer.
-2. **The name.** This doc uses `processModel` for the entity and **Processes** for its entry under
-   **Govern**. The names `pipeline`, `workflow`, and `workflowDefinition` are taken, and Atlan uses
-   "process" for a lineage transform.
-3. **When agents can write.** Phase 3 gives agents read access. Phase 6 lets an agent draft a process
-   that a person approves. Decide whether drafting ships in the first release.
-4. **OSS or Collate.** The doc puts every phase in OpenMetadata. Name any phase that belongs in a
-   Collate extension instead.
+The proposal of 2026-11-09 is superseded in these places. Its reasoning stays in the sections below.
+
+| Proposed | As built | Record |
+|---|---|---|
+| `processModel` entity, **Processes** under **Govern** | `businessProcess` entity, `/v1/businessProcesses`, a top-level **Business Processes** item in the left sidebar | Spec section 4 |
+| bpmn-js modeler, if its watermark is accepted | An in-house canvas on reactflow 11 | ADR:2026-11-09-the-process-designer-is-an-in-house-canvas-over-the-bpmn-dom |
+| `PUT .../document` writes the document under `If-Match` with the entity's weak ETag | `PUT .../draft` saves a draft with no version. `PUT .../publish` makes it public. `If-Match` names the draft's sha256 | ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall |
+| A pointer to the current document inside the entity JSON | A `businessProcess.currentDocument` row. The entity field is a projection | ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash |
+| A `links` entity field, `PUT .../links`, 409 on orphaned links | Staged `USES` rows, a delta `PATCH .../links`, a link whose element is gone is flagged `dangling` | ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller |
+| Teams and users linked with `assignedTo` | Every link is `uses` | Same |
+| A new link needs `ViewBasic` on the entity | It needs `EditLineage` on the entity | Same |
+| 2 MiB and 10,000 elements | 5 MiB and 50,000 elements | ADR:2026-11-09-the-bpmn-reader-refuses-dtds-and-caps-a-document-at-5-mib |
+| `GET .../graph` | No graph endpoint. The graph is internal to the server | This doc |
+| Search fields `stepNames`, `laneNames`, `documentationText` | Search carries status, revision, step count and last edit | This doc |
+| Feed entry and an approval workflow for `document` | Neither in v1 | This doc |
+| Phase 6, `create_process_model` for agents | Agents only read | ADR:2026-11-09-agents-only-read-published-business-processes |
+| A new migration folder after 2.1.0 | `business_process_entity` is appended to `bootstrap/sql/migrations/native/2.1.0/` | This doc |
+
+## The four product decisions
+
+The proposal asked for four decisions before any code. They were settled this way.
+
+1. **The editor.** Harsha chose an editor of our own over bpmn-js and its watermark. See
+   [Pick the editor](#pick-the-editor).
+2. **The name.** The spec names the entity `businessProcess`. The UI calls it **Business process**
+   and lists them under a top-level **Business Processes** item. `pipeline`, `workflow` and
+   `workflowDefinition` stay taken, and "process" alone means a lineage transform in Atlan.
+3. **When agents can write.** Not in v1. Agents read published processes only.
+4. **OSS or Collate.** Everything shipped in OpenMetadata.
 
 ## What users and agents get
 
-- A data steward uploads `order-to-cash.bpmn` from their modeling tool. The process page shows the
-  diagram, the steps grouped by lane, and every element the reader skipped.
-- The steward clicks the **Customer orders** data store and links it to the `sales.public.orders`
-  table. Then they link the **Finance** lane to the Finance team.
-- The `orders` table page lists every process that reads or writes the table, and the step that does
-  it.
-- An agent asked "which business steps break if `orders` is late?" calls `get_process_model` with
-  `focus` set to the table. It gets the steps that read the table, two hops of flow around them, the
-  gateways on the way, and the team that performs each step. Links to assets its user can't view are
-  left out.
-- If decision 1 accepts the watermark, phase 5 adds a modeler, so a team can draw a process in
-  OpenMetadata without a desktop tool.
+- A data steward opens **Business Processes**, creates a process from a template (Order to Cash,
+  Procure to Pay, Employee onboarding or Blank), or imports `order-to-cash.bpmn` from their modeling
+  tool.
+- The designer opens on the process page. The steward draws on the canvas, edits step properties,
+  and links the **Customer orders** data store to the `sales.public.orders` table. The draft saves one
+  second after each edit. The status bar shows the server's validation issues for the last save.
+- An owner publishes. The process becomes version v1, and the `orders` table page lists it under
+  **Used in business processes** with the step that reads or writes the table.
+- An agent asked "which business steps break if `orders` is late?" calls `get_business_process` with
+  `focus` set to the table. It gets the steps that read the table, two hops of flow around them, and
+  the performer of each step. Links to assets its user can't view are left out and counted.
+- A user without `EditAll` opens the same page read-only: no palette, context pad, handles or editable
+  fields. Export still works.
 
 ## About BPMN 2.0
 
@@ -78,7 +98,8 @@ corpus. The largest is 241 KB. Six of them declare the ISO-8859-1 encoding, and 
 
 ## What OpenMetadata already has
 
-Each row was read at the baseline commit.
+Each row was read at the baseline commit. The last column says what the row meant for the design as
+built.
 
 | Fact | Where | What it means for this design |
 |---|---|---|
@@ -92,35 +113,35 @@ Each row was read at the baseline commit.
 | A change event stores the full entity, masked | `ChangeEventHandler.java:101` | The same copy lands in every change event |
 | A field in `getFieldsHiddenFromHistory` stays out of version rows, so it has no history | `EntityRepository.java:6835` | Hiding the XML from history would lose every past document |
 | Table sample data lives in `entity_extension` under its own key, outside the entity JSON | `TableRepository.java:156` | The precedent for a large payload stored beside its entity |
-| The version and custom-property readers load `entity_extension` rows by their own prefixes | `EntityRepository.java:3301`, `EntityRepository.java:7621` | Rows under `processModel.document.` reach neither reader |
+| The version and custom-property readers load `entity_extension` rows by their own prefixes | `EntityRepository.java:3301`, `EntityRepository.java:7621` | Rows under `businessProcess.` reach neither reader |
 | A hard delete removes every `entity_extension` row of the entity | `EntityRepository.java:6138` | Document rows need no cleanup code |
 | An update's writes commit in one transaction, with deadlock retry | `EntityRepository.java:11174` (`flushUpdate`) | A document row commits or rolls back with its entity |
-| `If-Match` takes the weak ETag `W/"<version>"`, and a store with an expected version is one compare-and-set statement | `EntityETag.java:103`, `EntityRepository.java:6930`, `EntityDAO.java:206` | The document endpoint reuses both |
-| Same-user edits within 10 minutes merge into one version, but only for a PATCH without `If-Match` | `EntityRepository.java:13057` | Every document write gets its own version |
-| Every entity has its own table, which a native migration creates for MySQL and PostgreSQL. Tag `2.1.0-rc1-release` already contains the 2.1.0 folder, and an applied migration is never edited | `DEVELOPER.md:568`, `bootstrap/sql/migrations/native/1.8.0/mysql/schemaChanges.sql:8`, `.claude/rules/migrations.md:13` | Phase 2 adds `process_model_entity` in a new version folder after 2.1.0 |
+| `If-Match` takes the weak ETag `W/"<version>"`, and a store with an expected version is one compare-and-set statement | `EntityETag.java:103`, `EntityRepository.java:6930`, `EntityDAO.java:206` | Superseded. Draft saves and publishes take the draft's sha256 as `If-Match` instead |
+| Same-user edits within 10 minutes merge into one version, but only for a PATCH without `If-Match` | `EntityRepository.java:13057` | Each publish gets its own version |
+| Every entity has its own table, which a native migration creates for MySQL and PostgreSQL. Tag `2.1.0-rc1-release` already contains the 2.1.0 folder, and an applied migration is never edited | `DEVELOPER.md:568`, `bootstrap/sql/migrations/native/1.8.0/mysql/schemaChanges.sql:8`, `.claude/rules/migrations.md:13` | Superseded. `main` kept appending to 2.1.0 after the rc cut, so `business_process_entity` is appended there |
 | `entity_relationship` rows carry a `json` payload. Since 1.13.0 their key is `(fromId, toId, relation, relationType)`, and `relationType` defaults to `''` | `v001__create_db_connection_info.sql`, `bootstrap/sql/migrations/native/1.13.0/mysql/schemaChanges.sql:383` | One row per linked entity holds all of its element ids |
-| `Relationship` already has `uses` (ordinal 7) and `assignedTo` (ordinal 25) | `type/entityRelationship.json` | No new ordinal |
-| Feeds, announcements, and tasks need an allowlist entry | `Entity.java:932` (`supportsFeed`) | Add `processModel` |
-| A human edit to an approval-gated field becomes a change request, and nothing is published | `ApprovalGate.java:57` | Phase 6 gates `document` through it |
-| Metrics review their `entityStatus` through approval tasks | `MetricRepository.java:151` | Process approval copies that setting |
-| A search document starts from the entity JSON and drops excluded fields | `openmetadata-service/.../search/indexes/SearchIndex.java:94`, `DataContractIndex.java:41` | Search fields come from the graph, and `document` is excluded |
+| `Relationship` already has `uses` (ordinal 7) and `assignedTo` (ordinal 25) | `type/entityRelationship.json` | No new ordinal. Links use only `uses` |
+| Feeds, announcements, and tasks need an allowlist entry | `Entity.java:932` (`supportsFeed`) | Not added in v1 |
+| A human edit to an approval-gated field becomes a change request, and nothing is published | `ApprovalGate.java:57` | Not used. Publish writes its version without it |
+| Metrics review their `entityStatus` through approval tasks | `MetricRepository.java:151` | Not copied |
+| A search document starts from the entity JSON and drops excluded fields | `openmetadata-service/.../search/indexes/SearchIndex.java:94`, `DataContractIndex.java:41` | `document` and `draft` are excluded |
 | MCP search returns any source field the caller names | `SearchMetadataTool.java:592` (`cleanSearchResult`) | No search field may hold the names of linked entities |
 | A searchable entity needs a mapping file per language | `openmetadata-spec/src/main/resources/elasticsearch/{en,jp,ko,ru,zh}/` | Five mapping files |
-| RDF writes unmapped JSON fields as literals of up to 32,768 characters | `RdfPropertyMapper.java:47` | Exclude `document` from RDF and project links instead |
-| RDF projects every relationship except `voted` and `follows`, and it maps `uses` to `prov:used` | `RdfRelationshipScope.java:45`, `RdfRepository.java:963` | Links reach RDF with no new code, and a write reads as `prov:used` |
+| RDF writes unmapped JSON fields as literals of up to 32,768 characters | `RdfPropertyMapper.java:47` | `document` is excluded from RDF |
+| RDF projects every relationship except `voted` and `follows`, and it maps `uses` to `prov:used` | `RdfRelationshipScope.java:45`, `RdfRepository.java:963` | A write would read as `prov:used`, so link rows are excluded |
 | An MCP tool response is capped at 100,000 characters by default, and an admin can lower the cap to 25,000 | `McpResponseTrim.java:49`, `mcpConfiguration.json:65` | Four of the 15 reference files exceed the default once escaped as JSON |
-| An MCP request body is capped at 4 MiB | `HttpServletStatelessServerTransport.java:74`, ADR:2026-11-02-mcp-request-bodies-are-bounded-before-parsing | An agent's draft must fit in 4 MiB |
-| The MCP server declares tools and prompts, and no resources | `McpSdkUpgradeTest.java:310` | Agents get process models through a tool |
-| `create_entity` creates any registered type except a list of dedicated flows | `EntityCreationSpec.java:44` (`DEDICATED_CREATE_FLOWS`) | Add `processModel` to the list |
+| An MCP request body is capped at 4 MiB | `HttpServletStatelessServerTransport.java:74`, ADR:2026-11-02-mcp-request-bodies-are-bounded-before-parsing | No agent writes in v1, so the cap does not bind |
+| The MCP server declares tools and prompts, and no resources | `McpSdkUpgradeTest.java:310` | Agents get business processes through a tool |
+| `create_entity` creates any registered type except a list of dedicated flows | `EntityCreationSpec.java:44` (`DEDICATED_CREATE_FLOWS`) | `businessProcess` is on the list |
 | Context Center files keep their bytes in object storage, which is off by default | `conf/openmetadata.yaml:401` | An attachment design fails on a default install |
 | Context-file metadata edits never change stored content | ADR:2026-10-30-context-file-metadata-edits-preserve-content | The precedent for a document that only its own endpoint writes |
-| The UI has no BPMN library and no XML editor mode. It draws graphs with reactflow 11 and @antv/g6 5 | `openmetadata-ui/src/main/resources/ui/package.json` | A modeler adds a dependency |
-| Graph and editor code must load lazily | `.claude/rules/frontend-performance.md` | The viewer and the modeler load through `React.lazy` |
-| The left sidebar has a **Govern** group | `LeftSidebar.constants.ts:179` | **Processes** goes there |
+| The UI has no BPMN library and no XML editor mode. It draws graphs with reactflow 11 and @antv/g6 5 | `openmetadata-ui/src/main/resources/ui/package.json` | The in-house designer adds no dependency |
+| Graph and editor code must load lazily | `.claude/rules/frontend-performance.md` | The canvas loads through `React.lazy` |
+| The left sidebar has a **Govern** group | `LeftSidebar.constants.ts:179` | Superseded. The spec puts **Business Processes** at the top level |
 
 ## Four ways to add BPMN
 
-1. **Process catalog.** A new `processModel` entity keeps the BPMN document, derives a graph from it,
+1. **Process catalog.** A new entity, built as `businessProcess`, keeps the BPMN document, derives a graph from it,
    and links elements to catalog entities.
 2. **Attachment.** Upload the `.bpmn` file to the Context Center Drive and let agents read its
    extracted text.
@@ -138,421 +159,449 @@ Each row was read at the baseline commit.
 | Changes an existing feature | No | No | Yes. Documentation becomes automation | Yes. Lineage fills with nodes that move no data |
 | Build cost | Highest. An entity, a reader, an MCP tool, and UI | Lowest | High | Medium |
 
-**Recommendation.** Build option 1. Options 3 and 4 change what an existing feature means, and option
-2 can't link a step to a table. Option 1 costs the most, so the phases below ship it in pieces that each
-work alone.
+**Recommendation, followed.** Build option 1. Options 3 and 4 change what an existing feature means, and option
+2 can't link a step to a table. Option 1 costs the most. [How it was built](#how-it-was-built) lists the
+commits that shipped it.
 
-## The recommended design
+## The design as built
 
-### Three parts with one owner each
+### Where each part lives
 
 | Part | Stored in | Written by | Read by |
 |---|---|---|---|
-| The BPMN document, byte for byte | `entity_extension` rows keyed `processModel.document.<sha256>`, one per distinct document | `PUT /v1/processModels/{id}/document` only | The viewer, the modeler, `format=bpmn`, exports |
-| The graph, a typed projection of the document | Nowhere. The server derives it from the document on each read | `BpmnDocumentReader`, a pure function | `GET .../graph`, MCP, search indexing, link validation |
-| `links`, from an element id to a catalog entity | `entity_relationship` rows | The document endpoint and `PUT .../links`, both under `If-Match` | Asset pages, MCP, RDF |
+| Entity metadata: name, display name, description, owners, domains, tags, `processCategory` | `business_process_entity`, one row per process | Create, `PUT` and `PATCH` on the entity | Every endpoint, search |
+| The published document, byte for byte | `entity_extension` row `businessProcess.document.<sha256>`, one per distinct document | Publish | `GET .../document`, MCP, the designer for viewers |
+| The published summary (`document`) | `entity_extension` row `businessProcess.currentDocument` | Publish | Every read that asks for `document` or `publicationStatus` |
+| The draft summary (`draft`) | `entity_extension` row `businessProcess.draft` | Draft save, link edit, publish | Status, list, search |
+| The draft bytes | `entity_extension` row `businessProcess.draftDocument` | Draft save | `GET .../draft`, link edits, publish |
+| Links | One `entity_relationship` row per linked entity, `businessProcess --USES--> entity` | `PATCH .../links`, publish | `GET .../links`, `linkedTo`, the asset widget, MCP |
+| The graph | Nowhere. `BpmnDocumentReader` derives it from the bytes when a request needs it | None | Validation, link checks, steps, the publish diff, MCP |
 
-The entity JSON holds a small `document` summary and the `links` field, and never the XML or the
-graph. A metadata edit therefore copies only the entity JSON into history, and the search, RDF, and
-version code never see the XML.
+The entity row never holds XML, the graph or links. `document`, `draft` and `publicationStatus` are
+projections of the extension rows, filled in two batched reads per page and stripped before the row
+is stored (ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash).
+The table is created by `CREATE TABLE IF NOT EXISTS business_process_entity`, appended to
+`bootstrap/sql/migrations/native/2.1.0/{mysql,postgres}/schemaChanges.sql`, because `main` kept
+appending to 2.1.0 after the rc cut.
 
-The server never stores the graph, so the graph can't drift from the document. A streaming pass over
-the largest reference model, C.8.0, takes 0.48 ms after warmup (Appendix A.5). The design therefore
-has no graph cache. Phase 1 times the full reader on the corpus and adds a bounded cache keyed by
-SHA-256 only if a read of C.8.0 takes more than 5 ms. A reader change reaches REST and MCP reads on
-the next deploy. Search fields come from the graph at index time, so a release that changes the reader
-also reindexes `processModel`.
+The proposal planned to time the full reader and add a cache only past 5 ms for C.8.0. The reader
+has no cache. `BpmnDocumentReaderTest.largestReferenceModelParsesQuickly` reads the largest reference
+model as a check.
 
-These types go in `entity/data/processModel.json`:
+### Schemas
 
-| Type | Fields |
+| Schema | Holds |
 |---|---|
-| `documentSummary` | `sha256`, `sizeBytes`, `encoding`, `exporter`, `exporterVersion`, `hasDiagram`, `warnings` |
-| `processGraph` | `participants`, `processes`, `lanes`, `nodes`, `flows`, `dataElements`, `messageFlows`, `skipped` |
-| `participant` | `id`, `name`, `processId` |
-| `node` | `id`, `name`, `kind`, `eventDefinition`, `processId`, `laneId`, `parentId`, `attachedToId`, `calledElement`, `inputs`, `outputs`, `documentation` |
-| `flow` | `id`, `name`, `sourceId`, `targetId`, `condition`, `isDefault` |
-| `dataElement` | `id`, `name`, `kind`, `refId`, `isCollection` |
-| `elementLink` | `elementId`, `entity` |
+| `entity/data/businessProcess.json` | The entity. `name` matches `^[A-Za-z_][A-Za-z0-9_.-]*$`, because it is also the `bpmn:process` id. `processCategory` is `Core`, `Supporting` or `Management`. `document` (`documentSummary`), `draft` (`draftSummary`) and `publicationStatus` (`Draft`, `Published`, `UnpublishedChanges`) are read-only |
+| `api/data/createBusinessProcess.json` | Name, display name, description, owners, tags, domains, data products, extension, provider, `processCategory`. No document |
+| `api/data/businessProcessDraft.json` | `draft`, `publicationStatus`, `issues` and `xml`, the body of the draft endpoints |
+| `api/data/businessProcessLinks.json` | `links`, `hiddenLinks`, `restricted` (a count per element) and `linkTargets` (the entity types each element kind may link to, from `BpmnKind`) |
+| `api/data/businessProcessLinkChange.json` | `add` and `remove`, lists of `{elementId, entity}` |
+| `api/data/businessProcessUsage.json`, `businessProcessUsageList.json` | One process that uses an entity, with `elementIds`, `steps` and `stepCount`, and the list with `total` |
 
-`node.kind` is an enum of the 22 BPMN flow node types. `eventDefinition` is an enum of the 10 BPMN
-event definitions plus `multiple`, and it is null on a plain event. `dataElement.kind` is one of
-`dataStore`, `dataObject`, `dataStoreReference`, `dataObjectReference`, `dataInput`, and `dataOutput`.
-A reference's `refId` names the store or object behind it. A node's `inputs` and `outputs` list the
-data elements its associations read and write. `skipped` counts each BPMN element name the reader does
-not model, such as `choreographyTask`. `elementLink.entity` is an `EntityReference`. `processGraph` is
-the body of `GET .../graph`, not an entity field.
+`documentSummary` has `sha256`, `sizeBytes`, `encoding`, `exporter`, `exporterVersion`, `hasDiagram`,
+`readerVersion`, `warningCount`, `warnings`, `revision` and `stepCount`. Its `changes` counts
+`elementsAdded`, `elementsRemoved`, `elementsChanged`, `flowsAdded`, `flowsRemoved` and
+`flowsChanged` against the previous published graph. An element or flow is changed when its kind,
+name, lane, documentation, properties, condition or ends differ. Moving it is not a change.
+`stepCount` counts events, activities and gateways.
 
-### Create a process model
+### Endpoints
 
-A process model can exist without a document. `POST` and `PUT /v1/processModels` take a
-`CreateProcessModel` with the usual name, display name, description, owners, tags, and domains, and no
-document. The process page then shows an empty state with **Upload**, and with **Draw** after phase 5.
-The upload flow creates the entity and then writes the document with the ETag the create returned. A
-CI job does the same with `PUT` by name.
+`BusinessProcessResource` serves every endpoint under `/v1/businessProcesses`.
 
-### The document endpoint
+| Request | Needs | Does |
+|---|---|---|
+| `GET /v1/businessProcesses[?published=true\|false]` | `ViewBasic` | Lists processes. `published=true` keeps those with a published document, including unpublished changes |
+| `GET /{id}`, `GET /name/{fqn}`, versions, followers, vote | As for every entity | Standard entity endpoints |
+| `POST` and `PUT /v1/businessProcesses` | `Create`, or the edit rights of an update | Creates or updates a process. A create holds no document. A body that carries `document` is refused |
+| `PATCH /{id}`, `PATCH /name/{fqn}` | As for every entity | Edits metadata. A patch of `document`, `draft` or `publicationStatus` changes nothing. A rename is allowed and checks the name pattern |
+| `DELETE`, `PUT /restore` | As for every entity | Soft delete and restore, or a hard delete that removes every row of the process |
+| `GET /{id}/draft` | `EditAll` | The draft with its issues and its XML, decoded by its declared encoding. A published process with no saved draft answers with its published document |
+| `PUT /{id}/draft` | `EditAll` | Saves the body as the draft. Takes `application/xml`, `text/xml` or `application/octet-stream`. Any other type is 415. More than 5 MiB is 413 |
+| `PUT /{id}/publish` | Admin, owner or domain owner | Publishes the draft and its staged links |
+| `GET /{id}/document[?version=]` | `ViewBasic` | The published bytes, or those of an entity version. 404 when none |
+| `GET /{id}/links[?scope=published\|draft]` | `ViewBasic`, or `EditAll` for `draft` | The links the caller may view, and counts of the others |
+| `PATCH /{id}/links` | `EditAll`, and `EditLineage` on each entity named | Adds and removes links in the draft |
+| `GET /linkedTo/{entityType}/{id}?limit=25` | `ViewBasic` on the entity | The published processes that use the entity and that the caller may view |
 
-`PUT /v1/processModels/{id}/document` is the only way to change a document. As
-ADR:2026-10-30-context-file-metadata-edits-preserve-content does for context files, a `PUT` or `PATCH`
-on the entity keeps the stored document, and a request that sets `document` gets 400.
+The `id` of the draft, document and links paths is a UUID template, so `GET /name/draft` still reads a
+process named `draft` (ADR:2026-11-09-business-process-sub-resource-paths-take-only-a-uuid).
 
-The endpoint takes either body:
-
-- `Content-Type: application/xml` with the BPMN file.
-- `Content-Type: application/json` with `{"bpmn": "<the file, base64>", "links": [...]}`, which replaces
-  the document and its links together. Base64 keeps the bytes exact whatever encoding the file
-  declares.
-
-The server applies these rules in order:
-
-1. It reads at most 2 MiB of document and answers 413 beyond that.
-2. It answers 428 when `If-Match` is missing. The value is the entity's weak ETag, `W/"<version>"`,
-   the validator every entity write takes. Other entity writes treat `If-Match` as optional
-   (`EntityETag.java:243`). This one requires it, because a lost update here throws away a person's
-   drawing.
-3. If the new SHA-256 equals the current one and the links are unchanged, it returns the current
-   entity and writes nothing, whatever version `If-Match` names. A retry of a write that already
-   committed therefore succeeds instead of failing with 412.
-4. It answers 412 when `If-Match` names an older version.
-5. The reader parses the document and answers 400 with its named errors.
-6. If a link names an element id that the new document lacks, it answers 409. The body lists each
-   orphaned link with the elements of the same kind and name in the new document, so the UI can offer
-   to re-attach it. With `dropOrphanedLinks=true` the server drops those links, and the version history
-   records the removal.
-7. If the allowlist forbids a link, it answers 400.
-8. The updater writes the document row and the entity in one transaction. The entity row is stored
-   with its expected version, so of two writers that hold the same ETag, one commits and the other gets
-   412 with nothing written.
-
-`GET /v1/processModels/{id}/document` returns the stored bytes, with the entity's ETag. With
-`?version=0.3` it returns the document as it was at entity version 0.3. The response carries
-`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and
+`GET .../document` answers with `ETag: "<sha256>"`, `Content-Type: application/xml`,
+`Content-Disposition: attachment; filename="<name>.bpmn"`, `X-Content-Type-Options: nosniff` and
 `Content-Security-Policy: sandbox`. A browser that opens the URL saves the file instead of rendering
 it, because a browser runs XHTML-namespace script elements in an XML document it renders.
 
-`GET /v1/processModels/{id}/graph` returns the `processGraph` of the current document, or of
-`?version=`.
+### Draft and publish
 
-`PUT /v1/processModels/{id}/links` replaces the links under the same `If-Match` rules. It checks each
-link against the current graph and the allowlist. A `PATCH` on the entity can't change `links`, because
-the server can't check a JSON patch against a graph it didn't parse.
+A draft save, a link edit and a publish each lock the entity row first and compute everything after
+the lock (ADR:2026-11-09-business-process-writers-lock-the-entity-row-first). A hard delete takes the
+same lock.
+
+`PUT /{id}/draft` applies these rules in order:
+
+1. It reads at most 5 MiB and one byte, and answers 413 beyond 5 MiB.
+2. It hashes and parses the body before the transaction opens.
+3. Under the lock, bytes equal to the current draft are a 200 that writes nothing.
+4. If the process has a draft, or a published document that stands in for one, `If-Match` must name
+   its sha256. Missing or `*` is 428 and another value is 412. `If-Match` on a process with neither is
+   412.
+5. A document the reader rejects is 400 with the reader's error codes.
+6. It writes the draft rows, keeps `linksChanged`, refreshes the search document, and returns the
+   draft with its validation issues. The entity keeps its version and no change event is recorded.
+
+`PUT /{id}/publish` checks the publisher, then under the lock:
+
+1. A process with no draft and no published document is 400.
+2. `If-Match` must name the draft's sha256, with the same 428 and 412 rules.
+3. A draft that is already public is a 200 that writes nothing.
+4. The draft is validated with its staged links. Any error is 400 listing up to 20.
+5. It writes the content row and the `currentDocument` summary with `revision` one higher and the
+   graph diff, copies each link row's draft set to its published set with fresh steps, deletes rows
+   empty on both sides, and clears `linksChanged`.
+6. It stores one new entity version through the updater, not `updateIfCurrent`, so `ApprovalGate`
+   never holds a publish whose rows are already written. The change event records the new `document`.
+
+A links-only publish is a new revision whose `changes` are all zero. The UI shows a revision as v1, v2
+and so on.
+
+`publicationStatus` is derived from the two summaries on every read: `Draft` when nothing was
+published, `Published` when the draft is absent or matches the published sha256 with no link edit,
+and `UnpublishedChanges` otherwise
+(ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall).
 
 ### Who can do what
 
-| Request | Needs |
+| Operation | Rule |
 |---|---|
-| `GET` of the entity, `.../document`, `.../graph`, or their versions, and `get_process_model` | `ViewBasic` on the process model, the check `GET /v1/processModels/{id}` makes |
-| `PUT .../document` and `PUT .../links` | `EditAll` on the process model |
-| A new link | `ViewBasic` on the linked entity too, so a link can't confirm that a hidden entity exists |
-| `links` in any response | Each link appears only when the caller can view its entity |
+| View the process, its published document, links and versions, or call `get_business_process` | `ViewBasic` on the process |
+| Read the draft or the draft links | `EditAll` on the process |
+| Create, import, duplicate | `Create` on `businessProcess` |
+| Save the draft, edit metadata | `EditAll`. The default `OrganizationPolicy` grants owners every operation |
+| Add or remove a link | `EditAll` on the process and `EditLineage` on each linked entity |
+| Publish | An admin, an owner of the process directly or through a team, or an owner of one of its domains (ADR:2026-11-09-business-processes-are-published-by-admins-owners-and-domain-owners) |
+| Delete and restore | As for every entity: `Delete` to delete. A delete is soft and restorable by default |
 
-A `focus` on an entity the caller can't view answers as if nothing links to it. `hiddenLinks` counts
-the links left out without naming them. The document itself is its author's text. If an author typed a
-table name into a step name, anyone who can view the process model can read it. Only links, which come
-from the catalog, are filtered.
+Links in every response come only for entities the caller may view, checked once per entity type with
+`ViewPermissionFilter.hiddenIds`. A hidden link is counted per element in `restricted`, and the UI
+shows it as "Restricted asset". The document itself is its author's text: if an author typed a table
+name into a step name, anyone who can view the process can read it.
 
-### Parsing rules
+### The reader
 
-`BpmnDocumentReader` is a pure function from bytes to either a parsed result or a list of named errors.
-The result holds the graph, the summary, and the warnings. The reader streams with Woodstox, which
-`XMLInputFactory.newInstance()` returns on the OpenMetadata classpath, and never uses Flowable's
-converter. Its factory sets `SUPPORT_DTD` and `IS_SUPPORTING_EXTERNAL_ENTITIES` to false and caps the
-element count, depth, attribute size, and text length through `WstxInputProperties`. A prototype of
-these rules rejected all 11 hostile documents in Appendix A.5 with a named error and made no network
-request.
+`BpmnDocumentReader` is a pure function from bytes to `Parsed(graph, facts, warnings, warningCount)`
+or `Rejected(errors)`. It streams with a `WstxInputFactory` that has DTDs and external entities off,
+coalesces text, and enforces these limits while it streams
+(ADR:2026-11-09-the-bpmn-reader-refuses-dtds-and-caps-a-document-at-5-mib):
 
-- It rejects a document with a DOCTYPE when the parser reports the DTD event, before any entity
-  resolves. BPMN needs no DTD, and a DTD is how an XML document tells a parser to fetch a URL or read a
-  file.
-- It rejects processing instructions. None of the 15 reference models has one, and an
-  `xml-stylesheet` instruction makes a browser fetch a stylesheet.
-- The root must be `definitions` in the BPMN model namespace.
-- It stops at 10,000 elements and a depth of 64. The largest reference model has 2,430 elements, and
-  the deepest nests 11 levels. Woodstox enforces both limits while it streams, before the reader builds
-  anything.
-- It joins every text event of an element before it uses the text. A StAX parser may split one text
-  node into several events, and Flowable on the JDK parser kept only the last piece of 11 vendor
-  texts (Appendix A.2).
-- It keeps the first 8,000 characters of each `documentation` element in the graph, and the document
-  keeps all of it. The longest documentation in the corpus is 259 characters.
-- A duplicate `id` among BPMN and BPMNDI elements is an error, because links key on element ids. Ids on
-  vendor elements don't count. C.8.0 repeats a process id on a BOC extension element, and the
-  prototype rejected that reference model until the rule left vendor elements out.
-- A reference to a missing id, such as a `sequenceFlow` whose `targetRef` doesn't exist, is a warning.
-  The graph leaves that flow out, and the document is stored unchanged.
-- It does not validate against the BPMN XSD. All 15 reference models pass Flowable's XSD check, so the
-  corpus argues neither way. The graph needs only ids and references. A guess, not yet tested, is that
-  an XSD failure on a vendor extension would block a file the user's own tool accepts. bpmnlint in the
-  browser reports modeling problems without blocking a save.
+| Limit | Value | Source |
+|---|---|---|
+| Document | 5 MiB | Spec NFR-4 |
+| Elements | 50,000 | The prototype's 10,000 binds near 1 MB of vendor-heavy XML |
+| Depth | 64 | The deepest reference model nests 11 levels |
+| Attribute | 65,536 characters | Woodstox setting |
+| Text node | 1,048,576 characters | Woodstox setting |
+| Documentation kept in the graph | 8,000 characters | The longest in the corpus is 259 |
+| Warnings kept in the summary | 20, each cut to 300 characters | `BusinessProcessDocuments` |
 
-The 2 MiB cap is 8.7 times the largest reference model.
+It rejects a DTD (`dtd-not-allowed`), a processing instruction (`processing-instruction-not-allowed`),
+a root other than BPMN `definitions` (`root-not-bpmn-definitions`), a limit hit (`limit-exceeded`),
+malformed XML (`malformed-xml`), two linkable elements with one id (`duplicate-linkable-id`), and
+an `om:dataAsset` (`om-links-in-document`). An id inside `extensionElements` is a vendor id and does
+not count. A duplicate id on an element that cannot carry links is a warning. QName references
+resolve by their local part, and text-form references such as `<sourceRef>` and `<flowNodeRef>` are
+read. A reference to a missing id is a warning, and the graph leaves that flow out. The reader does
+not validate against the BPMN XSD.
 
-### Storage and history
+The graph models participants, processes, lanes, 22 flow node kinds with their event definition (10
+kinds plus `multiple`), nesting, boundary attachment, called elements, sequence flows with condition
+and default, message flows, data elements with their references, and data associations as node
+inputs and outputs. It counts each BPMN element it does not model, such as `choreographyTask`.
+`BpmnDocumentReader.VERSION` is 2.
 
-The server stores the bytes the client sent, base64-encoded in the row's JSON, with their SHA-256 and
-size. Six of the 15 reference files declare ISO-8859-1, so text normalized to UTF-8 would no longer
-match the upload, and its hash would no longer identify it. Base64 adds a third, so the largest allowed
-document becomes a row of about 2.7 MiB.
+### Validation
 
-`entity_extension` holds the document rows, so documents need no table of their own. Table sample data
-already lives there under its own key. The version and custom-property readers select rows by their own
-prefixes, so they never load a document. A hard delete already removes every row of the entity, and a
-soft delete keeps them. The entity itself gets the `process_model_entity` table that every entity has,
-which phase 2 creates.
+`BpmnValidator` runs on the draft graph and the draft links, on every draft read and save and before
+every publish. It returns `{severity, code, elementId, message}` per issue, errors first.
 
-A document write that changes the SHA-256 bumps the entity version. Writes require `If-Match`, and the
-updater never merges an optimistic write into an earlier version, so each document write gets its own
-version. The change description records the old and new `document` summaries. Link changes go through
-`recordListChange` (`EntityRepository.java:12521`) like any list field. Each version row holds the
-summary of its document, so `?version=` finds any past document by its hash.
+| Code | Severity | When |
+|---|---|---|
+| `noStartEvent` | error | The draft has no start event |
+| `noIncomingFlow` | error | A flow node has no incoming sequence flow |
+| `noEndEvent` | warning | The draft has nodes and no end event |
+| `noOutgoingFlow` | warning | A flow node has no outgoing sequence flow |
+| `missingCondition` | warning | An exclusive gateway has two or more outgoing flows, and a non-default one has no condition |
+| `deletedAsset` | warning | A link names a soft-deleted entity |
+| `danglingLink` | warning | A link names an element the draft no longer has |
 
-The row is written inside the updater's transaction (`flushUpdate`, `EntityRepository.java:11174`),
-through the DAO that `RepositoryTransactionContext.currentDAO()` binds to it. A write that fails its
-version check, or crashes, leaves no row behind. The row is keyed by hash, and the extension insert is
-an upsert, so a deadlock retry, which replays the transaction body, writes the same row again and ends
-in the same state. No row is ever orphaned, so nothing needs a sweep.
+Start events, boundary events, link catch events, event sub-processes, compensation activities and
+children of ad-hoc sub-processes need no incoming flow. End events, link throw events and the last
+three need no outgoing flow. The spec's AC-8.2 and AC-8.3 did not list the last four
+(ADR:2026-11-09-bpmn-elements-that-start-or-end-without-a-flow-are-not-flagged). The UI words each
+issue from its code. `message` is English for API clients.
 
-The XML stays out of the entity JSON because of three copies. Each update copies the previous entity
-JSON into `entity_extension`, `recordChange` records a changed string whole, and each change event
-carries the full entity. One edit to a 241 KB document would put the old XML in a version row, and both
-versions in the change description and in the change event. Hiding the field from history would avoid
-the copies, but it would also drop every past document. The extension rows store each distinct document
-once.
+### The om namespace
 
-Object storage is the other place a document could go, and it is off by default. Context Center files
-keep their bytes in S3 or Azure, and `objectStorage.enabled` defaults to `false` at
-`conf/openmetadata.yaml:401`. An install with the default setting couldn't store a process.
+OpenMetadata's own XML lives in `https://open-metadata.org/schema/bpmn`, prefix `om`. The designer
+writes step properties as `<om:property name="..." value="..."/>` inside a flow node's
+`bpmn:extensionElements`: `performer`, `targetTime`, `implementationType`, `implementation` and
+`decisionRef`. The reader exposes them on the graph node, at most 20 per node, names of at most 64
+characters and values cut to 1,000. Standard BPMN stays standard: a timer keeps `timeDuration`, a
+message event `messageRef`, a script task `bpmn:script` and `scriptFormat`, a flow
+`conditionExpression`, a gateway `default`.
+
+An exported `.bpmn` file also carries `om:domain`, `om:owner` and `om:category` attributes on its
+first `bpmn:process`, and one `<om:dataAsset type="..." fullyQualifiedName="..."/>` per link the
+exporter may view. A stored document never holds `om:dataAsset`.
 
 ### Links
 
-| BPMN element | Can link to | Relationship row |
-|---|---|---|
-| `dataStore` or `dataObject` | `table`, `topic`, `container`, `searchIndex`, `dashboard`, `dashboardDataModel`, `apiEndpoint`, `mlmodel`, `storedProcedure`, `file`, `spreadsheet`, `worksheet` | The process model `uses` the asset |
-| Any task kind | `pipeline`, `apiEndpoint`, `storedProcedure`, `mlmodel` | The process model `uses` the asset |
-| `callActivity` | `processModel` | The calling process model `uses` the called one |
-| `lane` or `participant` | `team`, `user` | The team or user is `assignedTo` the process model |
+| BPMN element | Can link to |
+|---|---|
+| `dataStore`, `dataObject`, `dataStoreReference`, `dataObjectReference` | `table`, `topic`, `container`, `searchIndex`, `dashboard`, `dashboardDataModel`, `apiEndpoint`, `mlmodel`, `storedProcedure`, `file`, `spreadsheet`, `worksheet` |
+| Any task kind | `pipeline`, `apiEndpoint`, `storedProcedure`, `mlmodel` |
+| `callActivity` | `businessProcess` |
+| `lane`, `participant` | `team`, `user` |
 
-A link made on a `dataStoreReference` or `dataObjectReference` attaches to the store or object its
-`dataStoreRef` or `dataObjectRef` names. Every reference to the same store on a diagram then shares one
-link. A reference without that attribute takes the link itself.
+One `USES` row covers every element of one process that links to the same entity. Its `json` is
+`{"draft": [...], "elementIds": [...], "steps": [...], "stepCount": n}`: the staged element ids, the
+published element ids, and the published steps that use the entity, at most 25, with their total
+(ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller). A link edit changes
+only `draft`. A publish copies it to `elementIds`.
 
-The `assignedTo` direction matches task assignees, which `TaskRepository` already stores as a row from
-the user or team to the task.
+Steps come from the graph, not from more links. A step with a `dataInputAssociation` from a linked
+data element `reads` the entity, and one with a `dataOutputAssociation` `writes` it. A linked task
+`runs` it, a linked call activity `calls` it, and every flow node in a linked lane or participant
+`performs` for it. A link on a data reference counts the steps of the store or object it names.
 
-One row covers every element that links to the same entity. The row key is
-`(fromId, toId, relation, relationType)`. `relationType` exists for typed relations such as glossary
-term relations, and process links leave it at its default `''`. The row's `json` holds the element
-ids, for example `{"elementIds": ["DataStore_orders", "DataObject_7"]}`. The API shows `links` as a
-flat list of `{elementId, entity}` pairs, and the repository groups them by entity when it writes.
+A separate element-link table would index step-level queries, but it would also need its own delete
+cleanup, RDF handling and readers, which relationship rows already have. The rerun of
+`relationship_readers.py` at `b4dd7b245a4` lists 36 `USES` statements: the 31 of the baseline, one in
+`RdfRelationshipScope` and four in `BusinessProcessStore`. Each baseline statement names the far-side
+type or starts from a type a process cannot link to. It lists the same 12 `ASSIGNED_TO` statements as
+the baseline, because links do not use `assignedTo`.
 
-Reads and writes per step come from the graph, not from more links. A step with a
-`dataInputAssociation` from a linked data store reads that asset. A step with a `dataOutputAssociation`
-to it writes the asset. From one link, the `orders` table page can say that **Create order** in
-**Order to cash** writes the table. The page finds the linking rows by the indexed `toId` and parses each
-linking process's document. It lists at most 25 process models per page, so one page parses at most 25
-documents.
+### Storage and history
 
-A separate element-link table, keyed by process model, element id, and entity, would index step-level
-queries. It would also need its own delete cleanup, RDF projection, and readers, which
-`entity_relationship` rows already have. The design keeps the relationship rows.
+The server stores the bytes the client sent, base64-encoded, with their SHA-256 and size. Six of the
+15 reference files declare ISO-8859-1, so text normalized to UTF-8 would no longer match the upload.
+Base64 adds a third, so a 5 MiB draft is a row of about 6.7 MiB.
 
-Phase 2 reruns the reader audit. `relationship_readers.py` lists 31 statements in
-`openmetadata-service` that use `Relationship.USES` and 12 that use `Relationship.ASSIGNED_TO`. Each
-`uses` statement names the entity type on the far side, or starts from an entity type a process can't
-link to. The six `assignedTo` subqueries at `ListFilter.java:403` through `:462` and at `:1368` don't
-filter on `toEntity`. They sit inside the task list's `id IN (...)` clause, so process rows only add
-rows to scan. No SQL in the service or MCP modules names either ordinal as a number.
+Each publish stores one entity version whose `document` summary names its content row, so
+`?version=` finds any past document. Draft saves and link edits create no versions. A metadata edit
+copies only the entity JSON into history. A hard delete removes every extension and relationship row
+of the process, and a soft delete keeps them.
+
+### Concurrency
+
+The entity row is the one lock for a process
+(ADR:2026-11-09-business-process-writers-lock-the-entity-row-first). Two saves that name the same
+draft end with one stored and the other 412. Two first saves end with one stored and the other 428.
+Two link edits of one entity both stay. A save racing a publish publishes the draft the publish named
+or nothing. A save racing a hard delete leaves no row. A publish that meets a deadlock is replayed by
+`DeadlockRetry` and publishes once. `BusinessProcessConcurrencyIT` holds each of these on MySQL and
+PostgreSQL.
 
 ### Pick the editor
 
-| | E1. bpmn-js | E2. KIE BPMN editor | E3. Our own, on reactflow | E4. Viewer and upload only |
+The proposal compared four editors. Harsha chose E3. E1 and the "Avoid E3" recommendation are
+superseded.
+
+| | E1. bpmn-js | E2. KIE BPMN editor | E3. Our own, on reactflow (chosen) | E4. Viewer and upload only |
 |---|---|---|---|---|
 | License | MIT, plus the watermark clause | Apache-2.0, incubating at the ASF | Ours | bpmn-visualization, Apache-2.0 |
-| Prebuilt bundle, gzipped | Navigated viewer 55 KB, modeler 161 KB | Standalone 1.0 MB, with its own React and PatternFly | Not built | 229 KB |
-| MIWG round trip | All 2,716 BPMN elements and all 1,190 ids kept, in MIWG's published bpmn.io 18.31.0 files. Not run here | Not measured | Whatever our serializer keeps | Not applicable. It doesn't write |
+| Prebuilt bundle, gzipped | Navigated viewer 55 KB, modeler 161 KB | Standalone 1.0 MB, with its own React and PatternFly | No new dependency. reactflow 11 and dagre already ship | 229 KB |
+| MIWG round trip | All 2,716 BPMN elements and all 1,190 ids kept, in MIWG's published bpmn.io 18.31.0 files | Not measured | Edits change only the elements they name. Everything else stays in the DOM | Not applicable. It doesn't write |
 | Fit with the UI stack | SVG and CSS that take `--tw-*` variables | PatternFly 5 next to UntitledUI | Native | SVG and CSS |
-| Users can draw | Yes | Yes | Only after we build BPMN shapes, DI, and XML output | No |
 
-**Recommendation.** Choose E1 if decision 1 accepts the watermark. Otherwise ship E4 for viewing first,
-and measure KIE's round trip on the corpus before choosing E2. Avoid E3. It rebuilds a modeler that two
-maintained projects already provide.
+The proposal's reason to avoid E3 was that it rebuilds a modeler two projects maintain. The choice
+trades that cost for no watermark clause, no second component library and a designer built from the
+spec's own screens (ADR:2026-11-09-the-process-designer-is-an-in-house-canvas-over-the-bpmn-dom).
 
-The E1 figures come from MIWG's published files, not from a run of the bpmn-js library this design
-would ship. Phase 5 therefore starts by saving the 15 reference models with `Modeler.saveXML` and
-comparing them with `fidelity.py`. Two defects in the published files need that check. They drop the
-shapes of 11 flow nodes that B.1.0 and B.2.0 draw inside an expanded call activity, and the C.1.0 file
-double-encodes "klären" as "klÃ¤ren".
+### The designer
 
-E1 fits in like this:
+The process page is the designer. It has a header (breadcrumb, title, status badge that links to the
+versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable palette, the canvas,
+**Properties** and **BPMN XML** tabs, and a status bar with validation, counts and the last save.
 
-- The process page loads `bpmn-js/lib/NavigatedViewer` lazily. Edit mode loads `bpmn-js/lib/Modeler`.
-- The viewer fetches the document as bytes, decodes them with the encoding the XML declaration names,
-  and passes the text to bpmn-js. The download headers on `GET .../document` don't affect a fetch.
-- The element panel is a React component built from `openmetadata-ui-core-components`. It follows the
-  bpmn-js `selection.changed` event and shows the selected element's kind, name, documentation, and
-  links. The design leaves out `bpmn-js-properties-panel`, which edits Camunda execution attributes
-  that the catalog doesn't use.
-- bpmn-js overlays badge each linked element with its entity's icon.
-- Diagram colors come from the `--tw-*` bridge variables, so dark mode works.
-- A document without BPMNDI gets a layout from `bpmn-auto-layout` in the browser, with a notice that
-  the layout is generated. A save keeps the generated layout.
-- `bpmnlint` runs in the browser and fills a **Problems** panel. Its findings never block a save.
-- Panels and overlays leave the watermark in the bottom-right corner uncovered, as the license
-  requires.
+- `ProcessCanvas` draws on reactflow 11 and loads lazily. Zoom runs from 20 % to 300 % with fit, the
+  grid is 10 px, and undo keeps 100 steps and at most 20 MiB of XML, with edits to one field within
+  1,500 ms as one step.
+- Every edit is a function in `bpmnEdit.utils.ts` that `editXml` runs on a parsed copy of the XML.
+  The serialized XML is declared UTF-8, because it is sent as UTF-8. The XML tab refuses malformed
+  XML before any edit runs.
+- The palette covers the spec's section 5. Every other element in a file is kept, drawn, selectable,
+  movable, renamable and deletable. Import converts nothing.
+- `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a
+  `keepalive` request. A 412 or 428 opens a dialog that reloads the process.
+- Edits to display name, description and name are mirrored into the draft as the process's `name`,
+  `documentation` and `id`, with every reference to the id updated.
+- **Publish** shows for the users `useCanPublish` admits. The server decides.
+- The asset panel links an element with the pickers its kind allows, from `linkTargets`.
+
+### Import and export
+
+- **Import** reads `.bpmn`, `.xml` and the JSON export, and refuses a file over 5 MiB before reading
+  it. A preview counts what the file holds, with elements the palette cannot create shown as kept but
+  not editable. A file without BPMNDI gets a dagre layout, written into the document.
+- An import into a new process creates the entity, saves the file as its draft, and turns each
+  `om:dataAsset` into a `PATCH .../links`, retried one link at a time to report the ones the server
+  refuses. An import into an open process replaces its draft through the autosave.
+- **Duplicate** copies the draft when the caller may read it, else the published document, into a new
+  process whose display name is "<name> (copy)".
+- **Export** writes `.bpmn`, the Business process JSON (fields, steps, flows, links and the whole
+  document), `.svg`, or copies the XML. It works from the loaded state in the browser and writes only
+  links the user may view.
+
+### The asset widget
+
+The **Used in business processes** widget (`ProcessesWidget`) reads
+`GET /v1/businessProcesses/linkedTo/{entityType}/{id}` and lists each published process with the
+steps that use the asset and how they use it. It is registered on the table, topic, pipeline,
+dashboard, dashboard data model, container, search index, API endpoint, ML model, stored procedure,
+file, spreadsheet and worksheet pages.
 
 ### MCP
 
-`get_process_model` is a new read-only tool.
+`get_business_process` is read-only and reads only what was published
+(ADR:2026-11-09-agents-only-read-published-business-processes).
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `fqn` | Required | The process model to read |
-| `format` | `outline` | `outline` returns the graph with links resolved. `bpmn` returns the document |
+| `fqn` | Required | The process to read. Its FQN is its name |
+| `format` | `outline` | `outline` returns processes, lanes and steps with links resolved. `bpmn` returns the XML |
 | `processId` | None | Keeps one process of a collaboration |
-| `focus` | None | An element id or a linked entity's FQN. The response keeps only the steps within `hops` flows of it |
-| `hops` | 2 | The flow distance kept around `focus` |
-| `includeDocumentation` | `true` | Includes each element's documentation, cut to 500 characters like other MCP descriptions |
+| `focus` | None | An element id, or the FQN of a linked asset, team or user. Keeps the steps within `hops` flows of it |
+| `hops` | 2 | Flow distance kept around `focus`, 0 to 50 |
+| `includeDocumentation` | `true` | Each step's documentation, cut to 500 characters |
 
-The outline lists each participant and process with its lanes and steps. Each step carries its kind,
-name, and lane, the team or user that performs it, the assets it reads and writes, the next steps with
-their conditions, and the process it calls. The tool fits the response to the configured cap with
-`ResponseBudget`. If the outline still doesn't fit, the tool returns the process list with step counts
-and asks for `processId` or `focus`. It drops links to entities the caller can't view and counts them
-in `hiddenLinks`, the way the lineage tool counts hidden nodes (`GetLineageTool.java:163`).
+A step carries its kind, name, lane, `performer` and `targetTime` when set, the assets it `reads`,
+`writes` or `runs`, the process it `calls`, and `next` with conditions. Linked entities are written
+`entityType:fqn`. Links to entities the caller can't view are left out and counted in `hiddenLinks`.
+An outline over the response cap becomes the process list with step counts and `truncated: true`.
+With `format=bpmn` the tool returns the XML whole or an error. It never cuts XML. Escaped as JSON,
+four of the 15 reference files exceed the default cap of 100,000 characters (Appendix A.1).
 
-With `format=bpmn` the tool returns the XML when it fits the configured cap, and it never truncates XML.
-Escaped as JSON, four of the 15 reference files exceed the default cap of 100,000 characters, and 12
-exceed the 25,000 minimum. For those the tool answers with an error that points to `outline` and
-`focus`. The largest prototype outline, 19,955 bytes for B.2.0, fits under the minimum.
+The other MCP changes:
+
+- `get_entity_details` takes `include: ["processes"]` and lists up to 25 published processes that use
+  the asset, filtered by view permission, within a quarter of the response budget.
+- `create_entity` refuses `businessProcess`, and `patch_entity` refuses `/document`, `/draft` and
+  `/publicationStatus` of a business process.
+- The server adds no MCP resources.
 
 This outline is illustrative. It is not from the corpus.
 
 ```json
 {
-  "fqn": "order_to_cash",
-  "document": {"sha256": "9f2c41d0", "sizeBytes": 48213, "exporter": "Camunda Modeler", "hasDiagram": true},
-  "processes": [{
-    "id": "Process_O2C",
-    "name": "Order to cash",
-    "lanes": [{"id": "Lane_sales", "name": "Sales", "performedBy": "team:Sales"}],
-    "steps": [
-      {"id": "Task_create", "kind": "userTask", "name": "Create order", "lane": "Lane_sales",
-       "writes": ["table:sales.public.orders"], "next": [{"to": "Gateway_credit"}]},
-      {"id": "Gateway_credit", "kind": "exclusiveGateway", "name": "Credit OK?",
-       "next": [{"to": "Task_ship", "condition": "approved"}, {"to": "Task_hold", "condition": "rejected"}]}
-    ]
-  }],
-  "hiddenLinks": 1
+	"fqn": "order_to_cash",
+	"document": {"sha256": "9f2c41d0", "sizeBytes": 48213, "revision": 3, "exporter": "Camunda Modeler", "hasDiagram": true},
+	"processes": [{
+		"id": "order_to_cash",
+		"name": "Order to cash",
+		"lanes": [{"id": "Lane_sales", "name": "Sales", "performedBy": ["team:Sales"]}],
+		"steps": [
+			{"id": "Task_create", "kind": "userTask", "name": "Create order", "lane": "Lane_sales",
+			 "writes": ["table:sales.public.orders"], "next": [{"to": "Gateway_credit"}]},
+			{"id": "Gateway_credit", "kind": "exclusiveGateway", "name": "Credit OK?",
+			 "next": [{"to": "Task_ship", "condition": "approved"}, {"to": "Task_hold", "condition": "rejected"}]}
+		]
+	}],
+	"hiddenLinks": 1
 }
 ```
 
-The other MCP changes are small:
+### Search, RDF, lineage, feed and approval
 
-- `get_entity_details` takes `include: ["processes"]` on any asset. It lists up to 25 process models
-  that link to the asset, with the linking steps, filtered by the caller's view permission.
-- `processModel` joins `DEDICATED_CREATE_FLOWS`, so agents create process models only through the phase
-  6 draft flow. `patch_entity` keeps working for description, owners, tags, and domains, and the
-  repository refuses patches to `document` and `links`.
-- The server adds no MCP resources. It declares none today, and a tool works in every client.
+- **Search.** `business_process_search_index` is in the `all` alias, with mappings in all five
+  languages. Its document carries `publicationStatus`, `published`, `revision`, `stepCount`,
+  `processCategory`, `lastEditedAt` and `lastEditedBy` (the later of the last entity update and the
+  last draft save). It excludes `document` and `draft`. Every draft save, link edit and publish
+  refreshes it. The list page reads it. It holds no linked-entity names, because MCP search returns
+  any source field an agent asks for. The proposal's `stepNames`, `laneNames` and
+  `documentationText` fields were not built.
+- **RDF.** `document` is excluded from the projection, and `om:BusinessProcess` is a class in
+  `openmetadata.ttl`. Link rows are excluded from both projection paths
+  (`RdfRelationshipScope.isBusinessProcessLink`), because RDF maps `uses` to `prov:used`, which is
+  false for a write. The proposal projected them.
+- **Lineage.** Nothing changes. Processes are not lineage nodes in v1, and the asset widget is the
+  reverse lookup (ADR:2026-11-09-business-processes-are-not-lineage-graph-nodes-in-v1).
+- **Feed and approval.** `businessProcess` is not in `Entity.supportsFeed`, and no approval workflow
+  gates `document`. Publish is the approval step.
 
-Phase 6 adds `create_process_model`. The agent sends outline-shaped JSON with processes, lanes, steps,
-flows, data, and links, which must fit the 4 MiB request cap. The server writes BPMN XML without a
-diagram, and the browser lays it out on first view. The new model starts as a Draft that a person
-approves, following ADR:2026-10-22-agent-glossary-proposals-are-decided-through-the-approval-workflow.
-Research supports an outline as the agent's input. In the BPMN Assistant study (arXiv 2509.24592), the
-JSON representation edited processes as well as raw XML or better for every model tested, and it failed
-generation 2 times against 11.
+### Business processes don't run
 
-### Search, feed, approval, RDF, and lineage
+Nothing in this design deploys, schedules, or runs a business process, and no user BPMN reaches
+Flowable. A `serviceTask` can name a Java class in `flowable:class`, and a `scriptTask` carries code.
+Governance workflows avoid both today because they generate their BPMN from JSON
+(`WorkflowHandler.java:475` at the baseline). Flowable's converter can't serve as the reader either.
+Its round trip of the corpus dropped every data object reference, performer, and I/O specification.
+With `validateSchema=true` and `enableSafeBpmnXml=false` it also fetched a DTD and external entities
+over HTTP (Appendix A.3). The reader never calls that converter.
 
-- **Search.** Add a `processModel` index with the flat fields `stepNames`, `laneNames`, and
-  `documentationText`, built from the graph at index time. Add mappings in all five languages and a
-  place in the `all` alias. `getExcludedFields` drops `document`, as `DataContractIndex.java:41` drops
-  its large fields. The index holds no linked-entity names, because MCP search returns any source field
-  an agent asks for. A search for `orders` therefore finds a process only when its own text mentions
-  orders. The table page lists linked processes through the permission-filtered API.
-- **Feed.** Add `processModel` to `Entity.supportsFeed`, so conversations and tasks work on processes.
-- **Approval.** Set `approvalTaskReviewsEntityStatus = true` as `MetricRepository.java:151` does. Phase
-  6 seeds an approval workflow and makes `document` a gated field. `ApprovalGate` then turns a later
-  human edit into a change request. That request's proposed document is stored as a row when the
-  request is made, and rejecting the request deletes the row unless a version references it.
-- **RDF.** Exclude `document` from the projection. Links reach RDF as relationship triples with no new
-  code. RDF maps `uses` to `prov:used`, which fits a read and stretches for a write, because the read and
-  write split lives in the graph, not in the relationship. Mint process terms in OpenMetadata's own
-  namespace. The one BPMN 2.0 ontology found, BBO, is in a GPL-3.0 repository and has no resolvable IRI.
-- **Lineage.** Nothing changes. A process model links to assets, and it is not a lineage node.
+## How it was built
 
-### Imports
+The proposal's six phases became these commits.
 
-- A user uploads a `.bpmn` file from the **Processes** list or from a process page.
-- CI reads the ETag with a `GET` and calls `PUT .../document`, so a Git repository of BPMN files stays
-  in sync. An unchanged file writes nothing. A re-export that renames a linked element fails with 409
-  and names the links to re-attach.
-- The Python SDK gets the generated entity and a small helper for the document endpoint.
-- Connectors that pull from Camunda, Signavio, or other process tools are out of scope.
-
-### Process models don't run
-
-Nothing in this design deploys, schedules, or runs a process model, and no user BPMN reaches Flowable.
-A `serviceTask` can name a Java class in `flowable:class`, and a `scriptTask` carries code. Governance
-workflows avoid both today because they generate their BPMN from JSON (`WorkflowHandler.java:475`).
-Flowable's converter can't serve as the reader either. Its round trip of the corpus dropped every data
-object reference, performer, and I/O specification. With `validateSchema=true` and
-`enableSafeBpmnXml=false` it also fetched a DTD and external entities over HTTP (Appendix A.3). The
-reader never calls that converter, so those flags don't apply to it.
-
-## Phases
-
-| Phase | Ships | Done when |
-|---|---|---|
-| 1. Reader | `BpmnDocumentReader` with the Woodstox settings above, the graph types in JSON Schema, and tests on the 15 MIWG models and the 11 hostile documents from `payloads.py` | Every reference model parses with the node and flow counts in Appendix A. Each hostile document fails with its named error and makes no network request. A read of C.8.0 is timed |
-| 2. Entity and API | Schema, repository, resource, the `process_model_entity` table in a new native migration folder after 2.1.0 for MySQL and PostgreSQL, document rows in `entity_extension`, the document, graph, and links endpoints, the permission checks, the search index, and the feed entry | `ProcessModelIT` covers create without a document, document `PUT` and `GET` with the download headers, 428 without `If-Match`, 412 on a stale one, two writes with the same ETag where exactly one commits, the retried no-op, 409 for orphaned links, reads by version, a hard delete that removes the document rows, and a link hidden from a user who can't view its table. `relationship_readers.py` finds no new reader |
-| 3. MCP reads | `get_process_model`, `include: ["processes"]`, and the create-flow entry | Tool tests assert the outline of a reference model, a fit under the 25,000 minimum cap, `hiddenLinks`, and a `focus` on a hidden entity |
-| 4. UI read | **Processes** under **Govern**, the process page with the lazy viewer, the empty state, the element panel, overlays, upload, and the list on asset pages | A Playwright test uploads a file, links a data store to a table, and finds the process on the table page |
-| 5. Modeler, if decision 1 accepts the watermark | The bpmn-js modeler, `If-Match` conflict handling, the **Problems** panel, and auto-layout | `Modeler.saveXML` keeps what Appendix A.2 reports for bpmn.io. A Playwright test draws, saves, and reopens a process, and a conflicting save shows a reload prompt |
-| 6. Agent drafts | `create_process_model`, Draft status, the approval workflow, and `document` as a gated field | An agent's process lands in review, and only a person approves it |
-
-Phases 3 and 4 can run in parallel once phase 2 merges.
+| Commit | Ships |
+|---|---|
+| `04866bd22a6` | `BpmnDocumentReader`, the graph, and tests on the 15 MIWG models and the hostile documents |
+| `50dc49dd834` | The reactflow canvas and the gallery script |
+| `77b19ea850b`, `2d9f852f377`, `7d3a44e6612` | The `processModel` entity and its first pages and editor, since renamed |
+| `73669399f23` | `ViewPermissionFilter.hiddenIds`, shared with `EntityResource`, and link rows kept out of RDF |
+| `f50dd0f232f` | The rename to `businessProcess` and the lifecycle contract in the schemas |
+| `504c78bcdba` | Draft, publish, staged links, the validator, the lock, the om namespace, search fields, the SDK |
+| `1ba8b15eaf4` | The validator exemptions |
+| `b103e15ffd6` to `ca4c0d78b5e` | The designer, list, import, export, templates, asset widget and autosave |
+| `b4dd7b245a4` | `get_business_process`, `include: ["processes"]`, and the create and patch refusals |
 
 ## Risks
 
 | Risk | Basis | Mitigation |
 |---|---|---|
-| The watermark clause conflicts with how a downstream distributor ships OpenMetadata | The ASF license policy doesn't list the clause | Decision 1 |
-| bpmn-js loses data that MIWG's published files don't show | The E1 figures are MIWG's files, not a run of bpmn-js 18.31.1 | Phase 5 runs `Modeler.saveXML` on the corpus first |
-| KIE's round-trip fidelity is unknown | Not measured | Measure on the corpus before choosing E2 |
-| Another tool renames element ids on each export, so every CI sync hits 409 | bpmn.io kept all 1,190 ids. Flowable lost only the ids of elements it dropped. Other tools are not measured | The 409 lists re-attach candidates by kind and name. `dropOrphanedLinks=true` is explicit, and history records the removal |
-| Vendor extensions make files large | Measured. Extensions are 81% of C.8.0's bytes, 45% of C.1.0's, and 44% of C.3.0's | The 2 MiB cap with a 413 that names the limit. Extensions stay in the document and out of the graph |
-| The full reader is slower than the streaming pass | The 0.48 ms figure covers parsing and the id map, not the graph | Phase 1 times the full reader and adds a bounded cache past 5 ms |
-| RDF calls a write `prov:used` | `RdfRepository.java:963` maps every `uses` that way | Accept it in the first release. Separate read and write relationships would fix it at the cost of a second row per asset |
-| Document versions accumulate | Each distinct document is a row of up to 2.7 MiB | Open question 4 |
+| The in-house canvas draws some BPMN wrongly | On 2026-11-09 the gallery lacked the envelope on a message flow with a visible message and a group's category label, and long task labels can overlap the task icon | `render_gallery.mjs` compares every model with its reference image |
+| A publish and a generic entity update deadlock | A publish locks the entity row, then the version-history row, and a generic update takes them the other way | `DeadlockRetry` replays the loser, at most 4 attempts. `aPublishThatMeetsADeadlock_isReplayedAndPublishesOnce` |
+| A later reader rejects a stored document | `VERSION` changes the rules for every stored document | Bump `VERSION` and decide what happens to stored documents in the same change |
+| Vendor extensions make files large | Extensions are 81% of C.8.0's bytes, 45% of C.1.0's, and 44% of C.3.0's | The 5 MiB cap with a 413 that names the limit. Extensions stay in the document and out of the graph |
+| RDF has no process links | The rows are excluded because `prov:used` is false for a write | Separate read and write relationships would fix it at the cost of a second row per entity |
+| Published documents accumulate | Each distinct published document is a row of up to about 6.7 MiB | Open question 3 |
 
 ## Open questions
 
-1. Where does an asset page show its processes, in a tab or in the overview?
-2. Should the lineage view offer process steps as an optional layer?
-3. Does an MCP write made with a person's token count as a bot's create under
-   ADR:2026-10-22-agent-glossary-proposals-are-decided-through-the-approval-workflow? Phase 6 depends on
-   the answer. `ApprovalGate` gates an impersonated request as the human, and lets a bot's own write
-   through.
-4. Should old document versions be pruned? A process whose file changes every day for a year keeps 365
-   rows. At the corpus median of 48 KB that is about 23 MB, and the 2 MiB cap bounds it at about 1 GB.
+1. Should the lineage view offer process steps as an optional layer, and should **Used in business
+   processes** appear in impact analysis (spec section 10, question 4)?
+2. Should agents draft processes for a person to publish? That needs the open question of
+   ADR:2026-10-22-agent-glossary-proposals-are-decided-through-the-approval-workflow settled first.
+3. Should old published documents be pruned? A process that publishes a changed document every day for
+   a year keeps 365 content rows, about 23 MB at the corpus median of 48,346 bytes.
+4. The spec's own open questions on lanes as teams or roles, links to glossary terms and KPIs, pools
+   in v1 and process hierarchy stay open.
 
-## Decision records to write
+## Decision records
 
-Write these records when the design is approved. The slugs are proposals.
+- ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash
+- ADR:2026-11-09-the-bpmn-reader-refuses-dtds-and-caps-a-document-at-5-mib
+- ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller
+- ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall
+- ADR:2026-11-09-business-processes-are-published-by-admins-owners-and-domain-owners
+- ADR:2026-11-09-the-process-designer-is-an-in-house-canvas-over-the-bpmn-dom
+- ADR:2026-11-09-agents-only-read-published-business-processes
+- ADR:2026-11-09-business-processes-are-not-lineage-graph-nodes-in-v1
+- ADR:2026-11-09-business-process-writers-lock-the-entity-row-first
+- ADR:2026-11-09-business-process-sub-resource-paths-take-only-a-uuid
+- ADR:2026-11-09-bpmn-elements-that-start-or-end-without-a-flow-are-not-flagged
 
-- `a-process-model-stores-its-bpmn-bytes-verbatim`
-- `process-document-writes-require-if-match`
-- `bpmn-documents-are-capped-and-never-carry-a-doctype`
-- `process-links-are-relationship-rows-keyed-by-element-id`
-- `the-process-modeler-is-bpmn-js-with-its-watermark`, or its replacement under decision 1
-- `user-bpmn-never-reaches-the-workflow-engine`
+The proposal's slugs `process-document-writes-require-if-match` and
+`user-bpmn-never-reaches-the-workflow-engine` were not written. The first is part of the lock record.
+The second is the section [Business processes don't run](#business-processes-dont-run), which no code
+path contradicts.
 
 ## Appendix A. Prototype evidence
 
-The scripts and the commands that produced each table are in
+These measurements were taken on prototypes before the code existed, and they keep the prototype's
+settings. Where the shipped code differs, a note says so. The scripts and the commands that produced
+each table are in
 [`docs/artifacts/bpmn-process-models/`](../artifacts/bpmn-process-models/README.md). The inputs are the
 15 reference models from the MIWG test suite and MIWG's published bpmn.io 18.31.0 round-trip files.
 
@@ -662,8 +711,8 @@ imports will differ.
 
 ### A.5 The hardened reader
 
-`ReaderProbe` streams each document through Woodstox with the settings in
-[Parsing rules](#parsing-rules). It builds the id map and checks references, but it doesn't build the
+`ReaderProbe` streams each document through Woodstox with the prototype's settings: 10,000 elements and
+2 MiB. The shipped reader allows 50,000 elements and 5 MiB ([The reader](#the-reader)). It builds the id map and checks references, but it doesn't build the
 graph. Each timing is the median or 90th percentile of 500 runs after 500 warmup runs, on an Apple M4
 Max with Java 21. All 15 reference models parse with no missing reference. These are the three largest.
 
@@ -675,8 +724,12 @@ Max with Java 21. All 15 reference models parse with no missing reference. These
 
 A second run, from the README in a fresh directory, gave 0.47 ms and 0.51 ms for C.8.0.
 
-`payloads.py` writes the 11 hostile documents. The reader rejected each one, and the listener received
-no request for a payload path.
+`payloads.py` writes the 11 hostile documents. The probe rejected each one, and the listener received
+no request for a payload path. The shipped reader names the same failures with codes, and
+`BpmnDocumentReaderTest.hostileDocumentsAreRejectedWithoutAnyConnection` checks documents of the same kinds
+against a local listener and counts no connection: `dtd-not-allowed` for the five DTD documents,
+`processing-instruction-not-allowed`, `limit-exceeded` for `deep` and `many`, `duplicate-linkable-id`,
+`root-not-bpmn-definitions`, and `document-too-large` past 5 MiB.
 
 | Documents | Error |
 |---|---|
@@ -704,3 +757,4 @@ no request for a payload path.
 - Process model representations for LLMs: https://arxiv.org/html/2507.11356v1
 - BBO ontology: https://github.com/AminaANNANE/BBO_BPMNbasedOntology
 - Atlan processes: https://docs.atlan.com/product/capabilities/lineage/concepts/what-are-processes
+- Business Process Designer spec v0.1 and its clickable prototype, from the user, received 2026-11-09
