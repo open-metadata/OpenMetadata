@@ -385,14 +385,11 @@ export const boundsOf = (el: Element | undefined): Bounds | undefined => {
   return Object.values(b).every(Number.isFinite) ? b : undefined;
 };
 
-const labelBounds = (el: Element): Bounds | undefined =>
-  boundsOf(
-    childrenIn(
-      childrenIn(el, BPMNDI_NS, 'BPMNLabel')[0] ?? el,
-      DC_NS,
-      'Bounds'
-    )[0]
-  );
+const labelBounds = (el: Element): Bounds | undefined => {
+  const label = childrenIn(el, BPMNDI_NS, 'BPMNLabel')[0];
+
+  return label && boundsOf(childrenIn(label, DC_NS, 'Bounds')[0]);
+};
 
 const waypointsOf = (el: Element): Point[] =>
   childrenIn(el, DI_NS, 'waypoint')

@@ -253,6 +253,25 @@ describe('EdgeGlyph', () => {
 });
 
 describe('BpmnSvg', () => {
+  it('draws the name of an event that has no DI label bounds below the event', () => {
+    const result = parseBpmnXml(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" id="d">
+  <process id="P"><startEvent id="S" name="Order received"/></process>
+  <bpmndi:BPMNDiagram id="D"><bpmndi:BPMNPlane id="PL" bpmnElement="P">
+    <bpmndi:BPMNShape id="S_di" bpmnElement="S"><dc:Bounds x="100" y="100" width="36" height="36"/></bpmndi:BPMNShape>
+  </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</definitions>`);
+    if (!result.ok) {
+      throw new Error(result.error);
+    }
+    const { container } = render(<BpmnSvg model={result.model} />);
+    const lines = Array.from(container.querySelectorAll('tspan'));
+
+    expect(lines.map((line) => line.textContent)).toEqual(['Order received']);
+    expect(lines[0].getAttribute('x')).toBe('18');
+    expect(lines[0].getAttribute('y')).toBe('50');
+  });
+
   it('sets the viewBox from the diagram bounds and a margin', () => {
     const result = parseBpmnXml(SIMPLE_XML);
     if (!result.ok) {
