@@ -59,6 +59,7 @@ const seedDraft = async (
     data: STORE_PROCESS,
   });
   expect(draft.ok()).toBeTruthy();
+  const { sha256 } = (await draft.json()).draft;
   if (linkedTableId) {
     const linked = await apiContext.patch(
       `/api/v1/businessProcesses/${id}/links`,
@@ -76,6 +77,8 @@ const seedDraft = async (
     );
     expect(linked.ok()).toBeTruthy();
   }
+
+  return sha256;
 };
 
 const openList = async (page: Page) => {
@@ -113,10 +116,15 @@ test.describe(
         removable.create(apiContext),
         table.create(apiContext),
       ]);
-      await seedDraft(apiContext, published, table.entityResponseData.id);
+      const sha256 = await seedDraft(
+        apiContext,
+        published,
+        table.entityResponseData.id
+      );
       await seedDraft(apiContext, duplicated, table.entityResponseData.id);
       const publish = await apiContext.put(
-        `/api/v1/businessProcesses/${published.entityResponseData.id}/publish`
+        `/api/v1/businessProcesses/${published.entityResponseData.id}/publish`,
+        { headers: { 'If-Match': `"${sha256}"` } }
       );
       expect(publish.ok()).toBeTruthy();
       await afterAction();
@@ -134,21 +142,6 @@ test.describe(
           await apiContext.delete(
             `/api/v1/businessProcesses/${id}?hardDelete=true`
           );
-        }
-      }
-      const copies = await apiContext.get(
-        `/api/v1/search/query?q=${encodeURIComponent(
-          duplicated.entity.displayName
-        )}&index=businessProcess&from=0&size=10`
-      );
-      if (copies.ok()) {
-        const body = await copies.json();
-        for (const hit of body.hits?.hits ?? []) {
-          if (hit._source.name !== duplicated.entity.name) {
-            await apiContext.delete(
-              `/api/v1/businessProcesses/${hit._source.id}?hardDelete=true`
-            );
-          }
         }
       }
       await Promise.all([
@@ -201,7 +194,13 @@ test.describe(
       await page
         .getByTestId(`business-process-actions-${duplicated.entity.name}`)
         .click();
+      const created = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/v1/businessProcesses') &&
+          response.request().method() === 'POST'
+      );
       await page.getByTestId('business-process-action-duplicate').click();
+      createdByUi.add((await (await created).json()).fullyQualifiedName);
 
       await toastNotification(page, /was duplicated as a new draft/);
       const copy = page
