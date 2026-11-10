@@ -51,6 +51,7 @@ import { User } from '../../../generated/entity/teams/user';
 import { AuthProvider as AuthProviderEnum } from '../../../generated/settings/settings';
 import { withActivePersonaHeader } from '../../../hoc/withActivePersonaHeader';
 import { withDomainFilter } from '../../../hoc/withDomainFilter';
+import { withJsonPatchContentType } from '../../../hoc/withJsonPatchContentType';
 import { withLanguageHeader } from '../../../hoc/withLanguageHeader';
 import {
   derivePreferencesFromList,
@@ -960,12 +961,10 @@ export const AuthProvider = ({
         }
       }
 
-      if (config.method === 'patch' && config.headers) {
-        config.headers['Content-type'] = 'application/json-patch+json';
-      }
-
       return withLanguageHeader(
-        withActivePersonaHeader(withDomainFilter(config))
+        withActivePersonaHeader(
+          withDomainFilter(withJsonPatchContentType(config))
+        )
       );
     });
     // The old response interceptor (401 → queue + drive one refresh with a
