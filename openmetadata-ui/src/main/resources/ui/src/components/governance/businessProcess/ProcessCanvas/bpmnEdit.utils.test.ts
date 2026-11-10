@@ -1031,3 +1031,80 @@ describe('editXml encoding and xmlParseError', () => {
     expect(xmlParseError(PROCESS_XML)).toBeUndefined();
   });
 });
+
+describe('editing a document without BPMNDI', () => {
+  const NO_DI_XML = `<bpmn:definitions ${NS} id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:task id="T"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T"/><bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E"/></bpmn:process></bpmn:definitions>`;
+  const reloaded = (xml: string) => {
+    const parsed = parseBpmnXml(xml);
+    if (!parsed.ok) {
+      throw new Error(parsed.error);
+    }
+
+    return parsed;
+  };
+  const displayed = reloaded(NO_DI_XML).model.diagrams[0];
+  const shownAt = (elementId: string) =>
+    displayed.shapes.find((s) => s.elementId === elementId)?.bounds;
+
+  it('keeps a moved shape and leaves the others where the canvas showed them', () => {
+    const target = { x: 400, y: 300, width: 100, height: 80 };
+    const { out } = run(NO_DI_XML, (d) =>
+      moveShape(d, { id: 'T', bounds: target })
+    );
+
+    const { model } = reloaded(out);
+    const after = (id: string) =>
+      model.diagrams[0].shapes.find((s) => s.elementId === id)?.bounds;
+
+    expect(model.generatedLayout).toBe(false);
+    expect(after('T')).toEqual(target);
+    expect(after('S')).toEqual(shownAt('S'));
+    expect(after('E')).toEqual(shownAt('E'));
+  });
+
+  it('keeps a resized shape', () => {
+    const resized = { ...(shownAt('T') as Bounds), width: 220 };
+    const { out } = run(NO_DI_XML, (d) =>
+      moveShape(d, { id: 'T', bounds: resized })
+    );
+
+    expect(
+      reloaded(out).model.diagrams[0].shapes.find((s) => s.elementId === 'T')
+        ?.bounds.width
+    ).toBe(220);
+  });
+
+  it('keeps the other shapes and their flows when an element is added', () => {
+    const { out } = run(NO_DI_XML, (d) =>
+      addElement(d, { kind: 'task', at: { x: 900, y: 900 } })
+    );
+
+    const { model } = reloaded(out);
+
+    expect(model.diagrams[0].shapes).toHaveLength(4);
+    expect(model.diagrams[0].edges).toHaveLength(2);
+    expect(
+      model.diagrams[0].shapes.find((s) => s.elementId === 'T')?.bounds
+    ).toEqual(shownAt('T'));
+  });
+
+  it('appends an element after a shape that only had a generated layout', () => {
+    const { out, result } = run(NO_DI_XML, (d) =>
+      appendElement(d, { sourceId: 'T', kind: 'task' })
+    );
+
+    expect(result).toBeDefined();
+    expect(reloaded(out).model.diagrams[0].shapes).toHaveLength(4);
+  });
+
+  it('leaves a document that already has diagram information to the move alone', () => {
+    const { doc } = run(PROCESS_XML, (d) =>
+      moveShape(d, {
+        id: 'T',
+        bounds: { x: 150, y: 220, width: 100, height: 80 },
+      })
+    );
+
+    expect(doc.getElementsByTagNameNS('*', 'BPMNDiagram')).toHaveLength(1);
+  });
+});

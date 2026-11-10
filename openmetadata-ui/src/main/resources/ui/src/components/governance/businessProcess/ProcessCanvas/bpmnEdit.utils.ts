@@ -45,6 +45,7 @@ import {
   localPart,
   modelChildren,
   MODEL_NS,
+  parseBpmnXml,
 } from './bpmnParse.utils';
 
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
@@ -288,6 +289,42 @@ const addEdgeDi = (doc: Document, id: string, points: Point[]) => {
   });
   writeWaypoints(edge, points);
   planeOf(doc).append(edge);
+};
+
+/** Writes a diagram the parser laid out into a document that has no BPMNDI. */
+export const writeGeneratedDiagram = (
+  doc: Document,
+  diagram: BpmnDiagram,
+  shapes: ReadonlyMap<string, ShapeInfo>
+) => {
+  diagram.shapes.forEach(({ elementId, bounds, isExpanded }) => {
+    const kind = shapes.get(elementId)?.kind;
+    addShapeDi(doc, elementId, bounds, {
+      ...(kind === 'lane' || kind === 'participant'
+        ? { isHorizontal: 'true' }
+        : {}),
+      ...(isExpanded ? { isExpanded: 'true' } : {}),
+      ...(kind === 'exclusiveGateway' ? { isMarkerVisible: 'true' } : {}),
+    });
+  });
+  diagram.edges.forEach(({ elementId, points }) =>
+    addEdgeDi(doc, elementId, [...points])
+  );
+};
+
+/**
+ * Gives a document that has no BPMNDI the layout the canvas shows for it, so an edit that writes
+ * diagram information for one element does not leave the rest to a layout that is generated again.
+ */
+const ensureDiagram = (doc: Document) => {
+  if (doc.getElementsByTagNameNS(BPMNDI_NS, 'BPMNShape').length > 0) {
+    return;
+  }
+  const parsed = parseBpmnXml(new XMLSerializer().serializeToString(doc));
+  const [diagram] = parsed.ok ? parsed.model.diagrams : [];
+  if (parsed.ok && parsed.model.generatedLayout && diagram) {
+    writeGeneratedDiagram(doc, diagram, parsed.model.shapes);
+  }
 };
 
 const centerOf = (b: Bounds): Point => ({
@@ -551,6 +588,7 @@ export const addElement = (
   args: { kind: AddKind; at: Point; containerId?: string; name?: string }
 ): string | undefined => {
   const { kind, at, containerId, name } = args;
+  ensureDiagram(doc);
   const [width, height] = ADD_KIND_SIZES[kind];
   const id = newId(doc, elementOf(kind));
   if (!insertSemantic(doc, { kind, id, name, containerId })) {
@@ -956,6 +994,7 @@ export const moveShape = (
   routing?: Routing
 ): string | undefined => {
   const { id } = args;
+  ensureDiagram(doc);
   const di = diOf(doc, id, 'BPMNShape');
   const old = shapeBounds(doc, id);
   const el = find(doc, id);
@@ -1095,6 +1134,7 @@ export const appendElement = (
   routing?: Routing
 ): string | undefined => {
   const { sourceId, kind, name } = args;
+  ensureDiagram(doc);
   const source = find(doc, sourceId);
   const from = shapeBounds(doc, sourceId);
   if (!source || !from || !isFlowSource(source)) {
@@ -1135,27 +1175,6 @@ export const xmlParseError = (xml: string): string | undefined => {
   const error = doc.getElementsByTagName('parsererror')[0];
 
   return error ? (error.textContent ?? '').trim().slice(0, 300) : undefined;
-};
-
-/** Writes a diagram the parser laid out into a document that has no BPMNDI. */
-export const writeGeneratedDiagram = (
-  doc: Document,
-  diagram: BpmnDiagram,
-  shapes: ReadonlyMap<string, ShapeInfo>
-) => {
-  diagram.shapes.forEach(({ elementId, bounds, isExpanded }) => {
-    const kind = shapes.get(elementId)?.kind;
-    addShapeDi(doc, elementId, bounds, {
-      ...(kind === 'lane' || kind === 'participant'
-        ? { isHorizontal: 'true' }
-        : {}),
-      ...(isExpanded ? { isExpanded: 'true' } : {}),
-      ...(kind === 'exclusiveGateway' ? { isMarkerVisible: 'true' } : {}),
-    });
-  });
-  diagram.edges.forEach(({ elementId, points }) =>
-    addEdgeDi(doc, elementId, [...points])
-  );
 };
 
 const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;
