@@ -1198,6 +1198,14 @@
       ]
     },
     {
+      "name": "process-models",
+      "description": "BPMN process models: reader, entity, API, search, MCP.",
+      "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/processmodel/**"
+      ],
+      "tests": []
+    },
+    {
       "name": "drives-attachments",
       "description": "Drives, files, folders, spreadsheets, attachments.",
       "sources": [
