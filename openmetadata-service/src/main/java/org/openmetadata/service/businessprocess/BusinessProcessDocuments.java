@@ -121,8 +121,14 @@ public final class BusinessProcessDocuments {
   }
 
   static String cut(String text) {
-    return text == null || text.length() <= MAX_TEXT_CHARS
-        ? text
-        : text.substring(0, MAX_TEXT_CHARS);
+    return cut(text, MAX_TEXT_CHARS);
+  }
+
+  /** The first {@code max} chars of {@code text}, one fewer when the cut would split a pair. */
+  static String cut(String text, int max) {
+    if (text == null || text.length() <= max) {
+      return text;
+    }
+    return text.substring(0, Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max);
   }
 }

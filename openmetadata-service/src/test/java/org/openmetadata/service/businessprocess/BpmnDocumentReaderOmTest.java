@@ -143,6 +143,19 @@ class BpmnDocumentReaderOmTest {
     assertEquals("v".repeat(1_000), value);
   }
 
+  @Test
+  void aValueIsNeverCutBetweenTheTwoHalvesOfACharacter() {
+    String value =
+        propertiesOf(
+                task(
+                    "<om:property name=\"implementation\" value=\""
+                        + "v".repeat(999)
+                        + "\uD83D\uDE00\"/>"))
+            .get("implementation");
+
+    assertEquals("v".repeat(999), value);
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

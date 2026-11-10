@@ -47,6 +47,6 @@ final class OmExtension {
   }
 
   private static String cut(String value) {
-    return value.length() <= MAX_VALUE_CHARS ? value : value.substring(0, MAX_VALUE_CHARS);
+    return BusinessProcessDocuments.cut(value, MAX_VALUE_CHARS);
   }
 }

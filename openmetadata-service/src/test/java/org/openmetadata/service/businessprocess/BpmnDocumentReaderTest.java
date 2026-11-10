@@ -204,6 +204,35 @@ class BpmnDocumentReaderTest {
     assertTrue(new String(xml, StandardCharsets.UTF_8).contains(longName));
   }
 
+  /** U+1F600, two UTF-16 units: a cut between them would leave half a character. */
+  private static final String EMOJI = "\uD83D\uDE00";
+
+  @Test
+  void aCutNameDocumentationOrWarningNeverEndsInHalfACharacter() {
+    String name = "n".repeat(BpmnDocumentReader.MAX_LABEL_CHARS - 1) + EMOJI;
+    String documentation = "d".repeat(BpmnDocumentReader.MAX_DOCUMENTATION_CHARS - 1) + EMOJI;
+    String warningStart = "boundary event b is attached to missing activity ";
+    String reference =
+        "r".repeat(BusinessProcessDocuments.MAX_TEXT_CHARS - warningStart.length() - 1) + EMOJI;
+
+    Parsed parsed =
+        parse(
+            definitions(
+                "<process id=\"p\"><task id=\"t\" name=\""
+                    + name
+                    + "\"><documentation>"
+                    + documentation
+                    + "</documentation></task><boundaryEvent id=\"b\" attachedToRef=\""
+                    + reference
+                    + "\"/></process>"));
+
+    BpmnGraph.Node task = parsed.graph().nodes().getFirst();
+    assertEquals("n".repeat(BpmnDocumentReader.MAX_LABEL_CHARS - 1), task.name());
+    assertEquals("d".repeat(BpmnDocumentReader.MAX_DOCUMENTATION_CHARS - 1), task.documentation());
+    assertEquals(
+        List.of(warningStart + "r".repeat(reference.length() - EMOJI.length())), parsed.warnings());
+  }
+
   @Test
   void anIdLongerThanTheLabelLimitIsALimitAndNeverRepeatedInAnError() {
     String longId = "i".repeat(100_000);

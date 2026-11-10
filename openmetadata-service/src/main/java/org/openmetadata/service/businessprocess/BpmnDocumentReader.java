@@ -287,10 +287,7 @@ public final class BpmnDocumentReader {
 
     /** A name the graph carries into link rows, outlines and issues; the document keeps it whole. */
     String label(String name) {
-      String value = attribute(name);
-      return value == null || value.length() <= MAX_LABEL_CHARS
-          ? value
-          : value.substring(0, MAX_LABEL_CHARS);
+      return BusinessProcessDocuments.cut(attribute(name), MAX_LABEL_CHARS);
     }
 
     void registerId(String name) {

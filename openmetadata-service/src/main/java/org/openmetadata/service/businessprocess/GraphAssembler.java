@@ -46,8 +46,7 @@ final class GraphAssembler {
     void addDocumentation(String value) {
       if (documentation == null && !value.isEmpty()) {
         documentation =
-            value.substring(
-                0, Math.min(value.length(), BpmnDocumentReader.MAX_DOCUMENTATION_CHARS));
+            BusinessProcessDocuments.cut(value, BpmnDocumentReader.MAX_DOCUMENTATION_CHARS);
       }
     }
 
