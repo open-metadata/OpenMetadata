@@ -1168,7 +1168,10 @@ export const editXml = <T>(
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const result = edit(doc);
   const declaration = XML_DECLARATION.exec(xml)?.[0].trim();
-  const body = new XMLSerializer().serializeToString(doc);
+  // Chromium and WebKit serialize the parsed document's own declaration, with its original encoding.
+  const body = new XMLSerializer()
+    .serializeToString(doc)
+    .replace(XML_DECLARATION, '');
   const utf8 = declaration?.replace(
     /(encoding\s*=\s*)("[^"]*"|'[^']*')/,
     '$1"UTF-8"'

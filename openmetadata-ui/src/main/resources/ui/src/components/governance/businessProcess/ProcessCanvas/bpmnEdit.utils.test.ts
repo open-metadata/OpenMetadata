@@ -1008,6 +1008,24 @@ describe('editXml encoding and xmlParseError', () => {
     expect(xml.split('\n')[0]).toBe('<?xml version="1.0" encoding="UTF-8"?>');
   });
 
+  it('writes one declaration when the serializer keeps the parsed one, as Chromium does', () => {
+    const latinDeclaration = '<?xml version="1.0" encoding="ISO-8859-1"?>';
+    const serialize = XMLSerializer.prototype.serializeToString;
+    const chromium = jest
+      .spyOn(XMLSerializer.prototype, 'serializeToString')
+      .mockImplementation(function (this: XMLSerializer, node: Node) {
+        return latinDeclaration + serialize.call(this, node);
+      });
+
+    const { xml } = editXml(
+      PROCESS_XML.replace('UTF-8', 'ISO-8859-1'),
+      () => undefined
+    );
+    chromium.mockRestore();
+
+    expect(xml).toBe(PROCESS_XML);
+  });
+
   it('reports malformed XML and accepts well-formed XML', () => {
     expect(xmlParseError('<a><b></a>')).toEqual(expect.stringMatching(/\S/));
     expect(xmlParseError(PROCESS_XML)).toBeUndefined();
