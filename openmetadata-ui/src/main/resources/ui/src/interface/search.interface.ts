@@ -41,6 +41,7 @@ import { GlossaryTerm } from '../generated/entity/data/glossaryTerm';
 import { Metric } from '../generated/entity/data/metric';
 import { Mlmodel } from '../generated/entity/data/mlmodel';
 import { Pipeline } from '../generated/entity/data/pipeline';
+import { ProcessModel } from '../generated/entity/data/processModel';
 import { Query } from '../generated/entity/data/query';
 import { SearchIndex as SearchIndexEntity } from '../generated/entity/data/searchIndex';
 import { Spreadsheet } from '../generated/entity/data/spreadsheet';
@@ -269,6 +270,9 @@ export interface APIEndpointSearchSource
     APIEndpoint {}
 
 export interface MetricSearchSource extends SearchSourceBase, Metric {}
+export interface ProcessModelSearchSource
+  extends SearchSourceBase,
+    ProcessModel {}
 
 export interface DirectorySearchSource extends SearchSourceBase, Directory {}
 
@@ -317,6 +321,7 @@ export type ExploreSearchSource =
   | APICollectionSearchSource
   | APIEndpointSearchSource
   | MetricSearchSource
+  | ProcessModelSearchSource
   | TableColumnSearchSource
   | KnowledgePageSearchSource;
 
@@ -369,6 +374,7 @@ export type SearchIndexSearchSourceMapping = {
   [SearchIndex.API_COLLECTION]: APICollectionSearchSource;
   [SearchIndex.API_ENDPOINT]: APIEndpointSearchSource;
   [SearchIndex.METRIC]: MetricSearchSource;
+  [SearchIndex.PROCESS_MODEL]: ProcessModelSearchSource;
   [SearchIndex.DIRECTORY]: DirectorySearchSource;
   [SearchIndex.FILE]: FileSearchSource;
   [SearchIndex.SPREADSHEET]: SpreadsheetSearchSource;

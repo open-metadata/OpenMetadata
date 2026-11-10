@@ -19,6 +19,7 @@ import {
   GLOSSARY_TERMS_WIDGET,
   GridSizes,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { TABLE_DUMMY_DATA } from '../constants/Table.constants';
@@ -74,7 +75,8 @@ type TableWidgetKeys =
   | DetailPageWidgetKeys.PARTITIONED_KEYS
   | DetailPageWidgetKeys.TABLE_SHARDING
   | DetailPageWidgetKeys.TABLE_ALIASES
-  | DetailPageWidgetKeys.ASSET_HEALTH;
+  | DetailPageWidgetKeys.ASSET_HEALTH
+  | DetailPageWidgetKeys.PROCESSES;
 
 // Widgets whose height comes from `defaultWidgetHeight`; every other widget is
 // laid out at height 1.
@@ -91,6 +93,7 @@ const SIZEABLE_WIDGET_KEYS: TableWidgetKeys[] = [
   DetailPageWidgetKeys.TABLE_SHARDING,
   DetailPageWidgetKeys.TABLE_ALIASES,
   DetailPageWidgetKeys.ASSET_HEALTH,
+  DetailPageWidgetKeys.PROCESSES,
 ];
 
 class TableClassBase {
@@ -111,6 +114,7 @@ class TableClassBase {
       [DetailPageWidgetKeys.TABLE_SHARDING]: 2,
       [DetailPageWidgetKeys.TABLE_ALIASES]: 2,
       [DetailPageWidgetKeys.ASSET_HEALTH]: 3,
+      [DetailPageWidgetKeys.PROCESSES]: 2,
     };
   }
 
@@ -267,6 +271,14 @@ class TableClassBase {
         y: 9,
         static: false,
       },
+      {
+        h: this.defaultWidgetHeight[DetailPageWidgetKeys.PROCESSES],
+        i: DetailPageWidgetKeys.PROCESSES,
+        w: 2,
+        x: 6,
+        y: 11,
+        static: false,
+      },
     ];
   }
 
@@ -355,6 +367,7 @@ class TableClassBase {
         },
       },
       CUSTOM_PROPERTIES_WIDGET,
+      PROCESSES_WIDGET,
       KNOWLEDGE_ARTICLE_WIDGET,
     ];
   }

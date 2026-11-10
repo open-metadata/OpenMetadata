@@ -61,6 +61,7 @@ export const LANDING_PAGE_SECTIONS: LandingPageSection[] = [
       { path: ROUTES.GLOSSARY, labelKey: 'label.glossary' },
       { path: ROUTES.TAGS, labelKey: 'label.classification' },
       { path: ROUTES.METRICS, labelKey: 'label.metric-plural' },
+      { path: ROUTES.PROCESSES, labelKey: 'label.process-plural' },
     ],
   },
 ];

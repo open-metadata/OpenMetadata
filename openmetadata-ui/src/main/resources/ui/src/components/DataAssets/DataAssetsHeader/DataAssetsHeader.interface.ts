@@ -29,6 +29,7 @@ import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { Metric } from '../../../generated/entity/data/metric';
 import { Mlmodel } from '../../../generated/entity/data/mlmodel';
 import { Pipeline } from '../../../generated/entity/data/pipeline';
+import { ProcessModel } from '../../../generated/entity/data/processModel';
 import { SearchIndex } from '../../../generated/entity/data/searchIndex';
 import { Spreadsheet } from '../../../generated/entity/data/spreadsheet';
 import { StoredProcedure } from '../../../generated/entity/data/storedProcedure';
@@ -76,6 +77,7 @@ export type DataAssetsType =
   | APICollection
   | APIEndpoint
   | Metric
+  | ProcessModel
   | Chart
   | DriveService
   | Directory
@@ -94,6 +96,7 @@ export type DataAssetsWithoutServiceField =
   | SearchService
   | APIService
   | Metric
+  | ProcessModel
   | DriveService;
 
 export type DataAssetsWithFollowersField =
@@ -108,6 +111,7 @@ export type DataAssetsWithFollowersField =
   | StoredProcedure
   | APIEndpoint
   | Metric
+  | ProcessModel
   | Chart
   | Directory;
 
@@ -194,6 +198,7 @@ export type DataAssetsHeaderProps = {
   | DataAssetAPICollection
   | DataAssetAPIEndpoint
   | DataAssetMetric
+  | DataAssetProcessModel
   | DataAssetChart
   | DataAssetDirectory
   | DataAssetFile
@@ -305,6 +310,11 @@ export interface DataAssetAPIEndpoint {
 export interface DataAssetMetric {
   dataAsset: Metric;
   entityType: EntityType.METRIC;
+}
+
+export interface DataAssetProcessModel {
+  dataAsset: ProcessModel;
+  entityType: EntityType.PROCESS_MODEL;
 }
 
 export interface DataAssetChart {

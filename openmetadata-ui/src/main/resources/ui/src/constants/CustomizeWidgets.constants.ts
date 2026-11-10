@@ -115,6 +115,12 @@ export const DATA_PRODUCTS_WIDGET: CommonWidgetType = {
   data: { gridSizes: ['small'] },
 };
 
+export const PROCESSES_WIDGET: CommonWidgetType = {
+  fullyQualifiedName: DetailPageWidgetKeys.PROCESSES,
+  name: i18n.t('label.process-plural'),
+  data: { gridSizes: ['small'] },
+};
+
 export const KNOWLEDGE_ARTICLE_WIDGET = {
   fullyQualifiedName: DetailPageWidgetKeys.KNOWLEDGE_ARTICLE,
   name: i18n.t('label.article-plural'),

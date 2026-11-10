@@ -42,6 +42,7 @@ export const getEntityTypeFromSearchIndex = (searchIndex: string) => {
     [SearchIndex.API_COLLECTION]: EntityType.API_COLLECTION,
     [SearchIndex.API_ENDPOINT]: EntityType.API_ENDPOINT,
     [SearchIndex.METRIC]: EntityType.METRIC,
+    [SearchIndex.PROCESS_MODEL]: EntityType.PROCESS_MODEL,
     [SearchIndex.API_SERVICE]: EntityType.API_SERVICE,
   };
 

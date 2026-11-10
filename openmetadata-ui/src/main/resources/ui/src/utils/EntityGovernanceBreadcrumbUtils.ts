@@ -336,6 +336,16 @@ export const getBreadcrumbForMetric = (
   return items;
 };
 
+export const getBreadcrumbForProcessModel = (
+  entityName: string,
+  includeCurrent = false
+): TitleLink[] => [
+  { name: i18n.t('label.process-plural'), url: ROUTES.PROCESSES },
+  ...(includeCurrent
+    ? [{ name: entityName, url: '', iconType: EntityType.PROCESS_MODEL }]
+    : []),
+];
+
 export const getBreadcrumbForKnowledgePage = (
   entityName: string,
   includeCurrent: boolean

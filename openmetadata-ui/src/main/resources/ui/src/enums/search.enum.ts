@@ -60,6 +60,7 @@ export enum SearchIndex {
   API_COLLECTION = 'apiCollection',
   API_ENDPOINT = 'apiEndpoint',
   METRIC = 'metric',
+  PROCESS_MODEL = 'processModel',
   SERVICE = 'service',
   DIRECTORY = 'directory',
   FILE = 'file',

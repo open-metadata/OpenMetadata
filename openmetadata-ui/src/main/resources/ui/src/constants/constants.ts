@@ -344,6 +344,9 @@ export const ROUTES = {
   // Metric Entity
   METRICS: '/metrics',
 
+  // Process Model Entity
+  PROCESSES: '/processes',
+
   // Entity Import
   ENTITY_IMPORT: `/bulk/import/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}`,
 
@@ -406,6 +409,7 @@ export const ENTITY_PATH = {
   apiEndpoints: 'apiEndpoint',
   dataProducts: 'dataProduct',
   metrics: 'metric',
+  processModels: 'processModel',
   dataAssets: 'dataAsset',
   query: 'query',
   testCases: 'testCase',

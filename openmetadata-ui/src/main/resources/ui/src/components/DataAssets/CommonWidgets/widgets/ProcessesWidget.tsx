@@ -1,0 +1,90 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
+import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { EntityType } from '../../../../enums/entity.enum';
+import { ProcessModelUsage } from '../../../../generated/api/data/processModelUsage';
+import { getProcessModelsLinkedTo } from '../../../../rest/processModelAPI';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
+import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
+import { CommonWidgetComponent, GenericEntity } from '../CommonWidgets.types';
+import { PROCESS_ACCESS_LABEL_KEYS } from './ProcessesWidget.constants';
+
+const ProcessUsage = ({
+  processModel,
+  steps,
+  stepCount,
+}: ProcessModelUsage) => {
+  const { t } = useTranslation();
+
+  return (
+    <Box
+      data-testid={`process-usage-${processModel.id}`}
+      direction="col"
+      gap={1}>
+      <Link
+        className="tw:text-sm tw:font-medium tw:text-brand-secondary"
+        to={getEntityDetailsPath(
+          EntityType.PROCESS_MODEL,
+          processModel.fullyQualifiedName ?? ''
+        )}>
+        {getEntityName(processModel)}
+      </Link>
+      <Box gap={1} wrap="wrap">
+        {steps.map(({ id, name, access }) => (
+          <Badge color="gray" key={id} size="sm">
+            {`${name ?? id} · ${t(PROCESS_ACCESS_LABEL_KEYS[access])}`}
+          </Badge>
+        ))}
+        {stepCount > steps.length && (
+          <Typography className="tw:text-secondary" size="text-xs">
+            {t('label.plus-count-more', { count: stepCount - steps.length })}
+          </Typography>
+        )}
+      </Box>
+    </Box>
+  );
+};
+
+export const ProcessesWidget: CommonWidgetComponent = ({ entityType }) => {
+  const { t } = useTranslation();
+  const { data } = useGenericContext<GenericEntity>();
+  const { data: usages, isLoading } = useQuery({
+    queryKey: ['processModelUsages', entityType, data.id],
+    queryFn: () => getProcessModelsLinkedTo(entityType, data.id),
+  });
+
+  return (
+    <Box
+      className="tw:rounded-[10px] tw:border tw:border-secondary tw:bg-surface tw:p-4"
+      data-testid="processes-widget"
+      direction="col"
+      gap={3}>
+      <Typography size="text-md" weight="semibold">
+        {t('label.process-plural')}
+      </Typography>
+      {!isLoading && !usages?.data.length ? (
+        <Typography className="tw:text-secondary" size="text-sm">
+          {t('label.no-entity', { entity: t('label.process-plural') })}
+        </Typography>
+      ) : (
+        usages?.data.map((usage) => (
+          <ProcessUsage key={usage.processModel.id} {...usage} />
+        ))
+      )}
+    </Box>
+  );
+};

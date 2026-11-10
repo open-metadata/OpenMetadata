@@ -20,6 +20,7 @@ import {
   GLOSSARY_TERMS_WIDGET,
   GridSizes,
   KNOWLEDGE_ARTICLE_WIDGET,
+  PROCESSES_WIDGET,
   TAGS_WIDGET,
 } from '../constants/CustomizeWidgets.constants';
 import { TABLE_DUMMY_DATA } from '../constants/Table.constants';
@@ -119,6 +120,7 @@ describe('TableClassBase', () => {
         [DetailPageWidgetKeys.TABLE_SHARDING]: 2,
         [DetailPageWidgetKeys.TABLE_ALIASES]: 2,
         [DetailPageWidgetKeys.ASSET_HEALTH]: 3,
+        [DetailPageWidgetKeys.PROCESSES]: 2,
       });
     });
   });
@@ -276,7 +278,7 @@ describe('TableClassBase', () => {
     it('should return default layout for SCHEMA tab', () => {
       const result = tableClass.getDefaultLayout(EntityTabs.SCHEMA);
 
-      expect(result).toHaveLength(12);
+      expect(result).toHaveLength(13);
 
       const leftPanel = result[0];
 
@@ -289,7 +291,7 @@ describe('TableClassBase', () => {
     it('should return default layout for undefined tab', () => {
       const result = tableClass.getDefaultLayout(undefined);
 
-      expect(result).toHaveLength(12);
+      expect(result).toHaveLength(13);
       expect(result[0].i).toBe(DetailPageWidgetKeys.LEFT_PANEL);
     });
 
@@ -417,7 +419,7 @@ describe('TableClassBase', () => {
     it('should return correct widget list', () => {
       const result = tableClass.getCommonWidgetList();
 
-      expect(result).toHaveLength(13);
+      expect(result).toHaveLength(14);
       expect(result[0]).toBe(DESCRIPTION_WIDGET);
       expect(result[1]).toEqual({
         fullyQualifiedName: DetailPageWidgetKeys.TABLE_SCHEMA,
@@ -470,7 +472,8 @@ describe('TableClassBase', () => {
         },
       });
       expect(result[11]).toBe(CUSTOM_PROPERTIES_WIDGET);
-      expect(result[12]).toBe(KNOWLEDGE_ARTICLE_WIDGET);
+      expect(result[12]).toBe(PROCESSES_WIDGET);
+      expect(result[13]).toBe(KNOWLEDGE_ARTICLE_WIDGET);
     });
 
     it('should not duplicate the Knowledge Article widget', () => {

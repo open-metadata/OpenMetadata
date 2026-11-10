@@ -32,6 +32,7 @@ export enum SidebarItem {
   SETTINGS = 'settings',
   LOGOUT = 'logout',
   METRICS = 'metrics',
+  PROCESSES = 'processes',
   LINEAGE = 'lineage',
   COLUMN_BULK_OPERATIONS = 'column-bulk-operations',
   KNOWLEDGE_CENTER = 'knowledge-center',

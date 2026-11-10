@@ -40,6 +40,7 @@ import {
   DatabaseSchema,
   DatabaseService,
   DataContract,
+  Dataflow03,
   DataObservability,
   DataProduct,
   Documents,
@@ -498,6 +499,12 @@ export const ENTITY_ICON_MAPPER: Record<
     bgClass: BG_UTILITY_SUCCESS_50,
     borderClass: 'tw:border-utility-success-300',
     icon: Metric,
+  },
+  [EntityType.PROCESS_MODEL]: {
+    iconClass: TEXT_UTILITY_BLUE_700,
+    bgClass: BG_UTILITY_BLUE_50,
+    borderClass: BORDER_UTILITY_BLUE_200,
+    icon: Dataflow03,
   },
   [EntityType.DRIVE_SERVICE]: {
     iconClass: TEXT_TEAL_600_DARK_TEXT_TEAL_400,

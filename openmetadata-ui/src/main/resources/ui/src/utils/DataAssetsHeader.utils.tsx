@@ -761,6 +761,9 @@ const entityHeaderInfoBuilders: Partial<Record<EntityType, HeaderInfoBuilder>> =
       EntityType.API_COLLECTION
     ),
     [EntityType.METRIC]: makeBreadcrumbOnlyBuilder(EntityType.METRIC),
+    [EntityType.PROCESS_MODEL]: makeBreadcrumbOnlyBuilder(
+      EntityType.PROCESS_MODEL
+    ),
     [EntityType.CHART]: makeBreadcrumbOnlyBuilder(EntityType.CHART),
   };
 

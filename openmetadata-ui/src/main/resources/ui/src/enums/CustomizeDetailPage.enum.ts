@@ -65,6 +65,7 @@ export enum DetailPageWidgetKeys {
   MARKETPLACE_ANNOUNCEMENTS = 'KnowledgePanel.MarketplaceAnnouncements',
   KNOWLEDGE_ARTICLE = 'KnowledgePanel.KnowledgeArticle',
   ASSET_HEALTH = 'KnowledgePanel.AssetHealth',
+  PROCESSES = 'KnowledgePanel.Processes',
 }
 
 export enum GlossaryTermDetailPageWidgetKeys {

@@ -63,6 +63,7 @@ import {
   getBreadcrumbForMetric,
   getBreadcrumbForPersona,
   getBreadcrumbForPolicy,
+  getBreadcrumbForProcessModel,
   getBreadcrumbForRole,
   getBreadcrumbForTag,
   getBreadcrumbForTeam,
@@ -320,6 +321,8 @@ export const getEntityBreadcrumbs = (
       getBreadCrumbForAPIEndpoint(entity as APIEndpoint),
     [EntityType.METRIC]: () =>
       getBreadcrumbForMetric(entity.name, includeCurrent),
+    [EntityType.PROCESS_MODEL]: () =>
+      getBreadcrumbForProcessModel(entity.name, includeCurrent),
     [EntityType.KPI]: () => getBreadCrumbForKpi(entity as Kpi),
     [EntityType.KNOWLEDGE_PAGE]: () =>
       getBreadcrumbForKnowledgePage(getSimpleName(), includeCurrent),

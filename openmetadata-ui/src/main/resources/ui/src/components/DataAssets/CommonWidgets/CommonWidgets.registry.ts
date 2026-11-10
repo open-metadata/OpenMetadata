@@ -25,6 +25,7 @@ import { ExpertsWidget } from './widgets/ExpertsWidget';
 import { GlossaryWidget } from './widgets/GlossaryWidget';
 import { LeftPanelWidget } from './widgets/LeftPanelWidget';
 import { OwnerWidget } from './widgets/OwnerWidget';
+import { ProcessesWidget } from './widgets/ProcessesWidget';
 import { ReviewerWidget } from './widgets/ReviewerWidget';
 import { TagsWidget } from './widgets/TagsWidget';
 import { TierWidget } from './widgets/TierWidget';
@@ -53,6 +54,7 @@ const addWidget = (key: WidgetKey, component: CommonWidgetComponent): void => {
 
 addWidget(DetailPageWidgetKeys.DESCRIPTION, DescriptionWidget);
 addWidget(DetailPageWidgetKeys.DATA_PRODUCTS, DataProductsWidget);
+addWidget(DetailPageWidgetKeys.PROCESSES, ProcessesWidget);
 addWidget(DetailPageWidgetKeys.TAGS, TagsWidget);
 addWidget(DetailPageWidgetKeys.GLOSSARY_TERMS, GlossaryWidget);
 addWidget(DetailPageWidgetKeys.CUSTOM_PROPERTIES, CustomPropertiesWidget);
