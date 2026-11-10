@@ -21,6 +21,15 @@ const filters = (tab: BusinessProcessTab, text?: string) =>
   (buildListQueryFilter(tab, text).query as { bool: { filter: object[] } }).bool
     .filter;
 
+const wordOf = (clause: object) =>
+  (
+    clause as {
+      bool: { should: { wildcard?: { description: { value: string } } }[] };
+    }
+  ).bool.should
+    .find((each) => each.wildcard?.description)
+    ?.wildcard?.description.value.slice(1, -1);
+
 describe('buildListQueryFilter', () => {
   it('matches everything on the All tab without a search', () => {
     expect(filters(BusinessProcessTab.ALL)).toEqual([]);
@@ -38,42 +47,92 @@ describe('buildListQueryFilter', () => {
     ]);
   });
 
-  it('searches every typed word as a substring over the listed fields', () => {
-    const [clause] = filters(BusinessProcessTab.ALL, '  order  cash ');
+  it('requires every typed word, each found by substring in a name or as a word in the description, or in a domain or owner', () => {
+    const clauses = filters(BusinessProcessTab.ALL, '  Orders  cash ');
 
-    expect(clause).toEqual({
-      query_string: {
-        query: '*order* *cash*',
-        fields: [
-          'name',
-          'displayName',
-          'description',
-          'domains.name',
-          'domains.displayName',
-          'owners.name',
-          'owners.displayName',
+    expect(clauses).toHaveLength(2);
+    expect(clauses[0]).toEqual({
+      bool: {
+        minimum_should_match: 1,
+        should: [
+          { match: { 'name.ngram': { query: 'Orders', operator: 'and' } } },
+          {
+            match: {
+              'displayName.ngram': { query: 'Orders', operator: 'and' },
+            },
+          },
+          { match: { description: { query: 'Orders', operator: 'and' } } },
+          {
+            wildcard: {
+              description: { value: '*Orders*', case_insensitive: true },
+            },
+          },
+          {
+            wildcard: {
+              'domains.name': { value: '*Orders*', case_insensitive: true },
+            },
+          },
+          {
+            wildcard: {
+              'domains.displayName': {
+                value: '*Orders*',
+                case_insensitive: true,
+              },
+            },
+          },
+          {
+            nested: {
+              path: 'owners',
+              query: {
+                bool: {
+                  should: [
+                    {
+                      wildcard: {
+                        'owners.name': {
+                          value: '*Orders*',
+                          case_insensitive: true,
+                        },
+                      },
+                    },
+                    {
+                      wildcard: {
+                        'owners.displayName': {
+                          value: '*Orders*',
+                          case_insensitive: true,
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
         ],
-        default_operator: 'AND',
-        analyze_wildcard: true,
-        lenient: true,
       },
     });
   });
 
-  it('cuts a typed word where the index cuts words, so a hyphenated name matches', () => {
-    const [clause] = filters(BusinessProcessTab.ALL, 'playwright-process-4e7c');
+  it('cuts a typed word at hyphens and underscores, so a hyphenated name matches', () => {
+    const clauses = filters(BusinessProcessTab.ALL, 'playwright-process_4e7c');
 
-    expect(clause).toMatchObject({
-      query_string: { query: '*playwright* *process* *4e7c*' },
-    });
+    expect(clauses.map(wordOf)).toEqual(['playwright', 'process', '4e7c']);
+  });
+
+  it('matches a word shorter than the n-gram size as a prefix of the name', () => {
+    const [clause] = filters(BusinessProcessTab.ALL, 'to') as {
+      bool: { should: object[] };
+    }[];
+
+    expect(clause.bool.should.slice(0, 2)).toEqual([
+      { prefix: { name: { value: 'to', case_insensitive: true } } },
+      { prefix: { displayName: { value: 'to', case_insensitive: true } } },
+    ]);
   });
 
   it('leaves no query syntax in the search', () => {
-    const [clause] = filters(BusinessProcessTab.ALL, 'a:b (c) "d"');
+    const clauses = filters(BusinessProcessTab.ALL, 'a:b (c*) "d" e?');
 
-    expect(clause).toMatchObject({
-      query_string: { query: '*a* *b* *c* *d*' },
-    });
+    expect(clauses.map(wordOf)).toEqual(['a', 'b', 'c', 'd', 'e']);
   });
 
   it('adds no search clause for text without a letter or digit', () => {

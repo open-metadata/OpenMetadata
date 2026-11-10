@@ -21,16 +21,6 @@ export const BUSINESS_PROCESS_TABS = Object.values(BusinessProcessTab);
 
 export const LIST_SORT = { sortField: 'lastEditedAt', sortOrder: 'desc' };
 
-const SEARCH_FIELDS = [
-  'name',
-  'displayName',
-  'description',
-  'domains.name',
-  'domains.displayName',
-  'owners.name',
-  'owners.displayName',
-];
-
 const TAB_FILTERS: Record<BusinessProcessTab, object[]> = {
   [BusinessProcessTab.ALL]: [],
   [BusinessProcessTab.PUBLISHED]: [{ term: { published: true } }],
@@ -38,30 +28,54 @@ const TAB_FILTERS: Record<BusinessProcessTab, object[]> = {
 };
 
 /**
- * The searched fields are analyzed, so "order-to-cash" is indexed as the terms order, to and cash and
- * a wildcard that spans the hyphen matches none of them. A typed word is therefore cut at every
- * character the analyzer cuts at, which also leaves no query syntax to escape.
+ * The name fields are analyzed twice: `om_analyzer` stems ("Orders" is indexed as `order`) and cuts at
+ * hyphens, and the `.ngram` subfield keeps every 3 to 20 character slice of each word. A typed word is
+ * cut at every character the analyzer cuts at, which also leaves no query syntax to escape.
  */
-const TERM_SEPARATORS = /[^\p{L}\p{N}_]+/u;
+const TERM_SEPARATORS = /[^\p{L}\p{N}]+/u;
+/** The shortest slice the `.ngram` subfields index; a shorter word is matched as a prefix instead. */
+const MIN_NGRAM = 3;
 
-/** Every typed word must appear somewhere in the searched fields, as part of a longer word too. */
-const textFilter = (text: string): object[] => {
-  const words = text.split(TERM_SEPARATORS).filter(Boolean);
+const substringOf = (field: string, word: string) => ({
+  wildcard: { [field]: { value: `*${word}*`, case_insensitive: true } },
+});
 
-  return words.length === 0
-    ? []
-    : [
-        {
-          query_string: {
-            query: words.map((word) => `*${word}*`).join(' '),
-            fields: SEARCH_FIELDS,
-            default_operator: 'AND',
-            analyze_wildcard: true,
-            lenient: true,
+const nameClause = (field: string, word: string) =>
+  word.length >= MIN_NGRAM
+    ? { match: { [`${field}.ngram`]: { query: word, operator: 'and' } } }
+    : { prefix: { [field]: { value: word, case_insensitive: true } } };
+
+/** One typed word: a substring of a name or description, a description word, or part of a domain or owner name. */
+const wordClause = (word: string): object => ({
+  bool: {
+    minimum_should_match: 1,
+    should: [
+      nameClause('name', word),
+      nameClause('displayName', word),
+      { match: { description: { query: word, operator: 'and' } } },
+      substringOf('description', word),
+      substringOf('domains.name', word),
+      substringOf('domains.displayName', word),
+      {
+        nested: {
+          path: 'owners',
+          query: {
+            bool: {
+              should: [
+                substringOf('owners.name', word),
+                substringOf('owners.displayName', word),
+              ],
+            },
           },
         },
-      ];
-};
+      },
+    ],
+  },
+});
+
+/** Every typed word must be found somewhere in the process. */
+const textFilter = (text: string): object[] =>
+  text.split(TERM_SEPARATORS).filter(Boolean).map(wordClause);
 
 export const buildListQueryFilter = (
   tab: BusinessProcessTab,
