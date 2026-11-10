@@ -170,8 +170,11 @@ public class BusinessProcessResource
     if (published != null) {
       filter.addQueryParam(ListFilter.BUSINESS_PROCESS_PUBLISHED, published.toString());
     }
-    return super.listInternal(
-        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    ResultList<BusinessProcess> processes =
+        super.listInternal(
+            uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    processes.getData().forEach(process -> withDraftForEditors(securityContext, process));
+    return processes;
   }
 
   @GET
@@ -216,7 +219,9 @@ public class BusinessProcessResource
               schema = @Schema(type = "string", example = "owners:non-deleted,followers:all"))
           @QueryParam("includeRelations")
           String includeRelations) {
-    return getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations);
+    return withDraftForEditors(
+        securityContext,
+        getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations));
   }
 
   @GET
@@ -263,7 +268,9 @@ public class BusinessProcessResource
               schema = @Schema(type = "string", example = "owners:non-deleted,followers:all"))
           @QueryParam("includeRelations")
           String includeRelations) {
-    return getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include, includeRelations);
+    return withDraftForEditors(
+        securityContext,
+        getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include, includeRelations));
   }
 
   @POST
@@ -894,6 +901,23 @@ public class BusinessProcessResource
             securityContext,
             usages.stream().map(BusinessProcessUsage::getBusinessProcess).toList());
     return ElementLinks.shownUsages(usages, hidden, limit);
+  }
+
+  /**
+   * The draft summary names who saved it and how many steps it has, which a viewer is not shown
+   * (ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall).
+   * It is left out, not refused, so a viewer can still ask for it among other fields.
+   */
+  private BusinessProcess withDraftForEditors(
+      SecurityContext securityContext, BusinessProcess process) {
+    boolean mayReadDraft =
+        process.getDraft() == null
+            || viewPermissionFilter.isPermitted(
+                securityContext,
+                entityType,
+                List.of(MetadataOperation.EDIT_ALL),
+                getResourceContextById(process.getId()));
+    return mayReadDraft ? process : process.withDraft(null);
   }
 
   private void authorize(SecurityContext securityContext, UUID id, MetadataOperation operation) {

@@ -291,6 +291,13 @@ public class BusinessProcessDraftIT {
     assertEquals(
         BusinessProcessPublicationStatus.UNPUBLISHED_CHANGES,
         viewer.get(id.toString(), "publicationStatus").getPublicationStatus());
+    BusinessProcess asked = viewer.get(id.toString(), "draft,publicationStatus");
+    assertNull(asked.getDraft(), "the draft summary is left out for a caller without EditAll");
+    assertEquals(
+        BusinessProcessPublicationStatus.UNPUBLISHED_CHANGES, asked.getPublicationStatus());
+    assertEquals(
+        sha256(ORDER_WITH_SHIPPING),
+        processes().get(id.toString(), "draft").getDraft().getSha256());
     assertForbidden(() -> viewer.getDraft(id), "reading the draft needs EditAll");
     assertForbidden(() -> viewer.getDraftLinks(id), "reading the draft's links needs EditAll");
     assertForbidden(

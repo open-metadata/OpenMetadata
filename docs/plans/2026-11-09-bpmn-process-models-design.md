@@ -172,7 +172,7 @@ commits that shipped it.
 | Entity metadata: name, display name, description, owners, domains, tags, `processCategory` | `business_process_entity`, one row per process | Create, `PUT` and `PATCH` on the entity | Every endpoint, search |
 | The published document, byte for byte | `entity_extension` row `businessProcess.document.<sha256>`, one per distinct document | Publish | `GET .../document`, MCP, the designer for viewers |
 | The published summary (`document`) | `entity_extension` row `businessProcess.currentDocument` | Publish | Every read that asks for `document` or `publicationStatus` |
-| The draft summary (`draft`) | `entity_extension` row `businessProcess.draft` | Draft save, link edit, publish | Status, list, search |
+| The draft summary (`draft`) | `entity_extension` row `businessProcess.draft` | Draft save, link edit, publish | Status, list, search. The `draft` field itself needs `EditAll` and is left out for any other caller. Search shows everyone the published step count |
 | The draft bytes | `entity_extension` row `businessProcess.draftDocument` | Draft save | `GET .../draft`, link edits, publish |
 | Links | One `entity_relationship` row per linked entity, `businessProcess --USES--> entity` | `PATCH .../links`, publish | `GET .../links`, `linkedTo`, the asset widget, MCP |
 | The graph | Nowhere. `BpmnDocumentReader` derives it from the bytes when a request needs it | None | Validation, link checks, steps, the publish diff, MCP |

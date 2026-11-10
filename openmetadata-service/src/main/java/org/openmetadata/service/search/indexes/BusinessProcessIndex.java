@@ -61,9 +61,12 @@ public record BusinessProcessIndex(BusinessProcess businessProcess) implements T
     return doc;
   }
 
+  /** The step count of what viewers can open, so a list row never counts steps they cannot see. */
   private static Integer stepCount(
       BusinessProcessDocumentSummary document, BusinessProcessDraftSummary draft) {
-    Integer published = document == null ? Integer.valueOf(0) : document.getStepCount();
-    return draft == null ? published : draft.getStepCount();
+    if (document != null) {
+      return document.getStepCount();
+    }
+    return draft == null ? Integer.valueOf(0) : draft.getStepCount();
   }
 }

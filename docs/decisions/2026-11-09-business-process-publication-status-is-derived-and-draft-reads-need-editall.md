@@ -1,7 +1,7 @@
 # A business process's publicationStatus is derived from its draft and published document, and reading the draft needs EditAll
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (what a viewer sees)
 - **Deciders:** Harsha. The three statuses come from the Business Process Designer spec v0.1 (section 4, AC-12.2, AC-12.3), which Harsha set as the target. Deriving the status and gating draft reads on EditAll are defaults that follow the two ontology records below. Harsha did not make those calls.
 - **Guard:** `BusinessProcessPublishIT.publicationStatus_followsTheDraftAndItsLinks`, `BusinessProcessPublishIT.publishingAnUnchangedDraft_changesNothing`, `BusinessProcessDraftIT.aViewer_readsWhatWasPublishedAndNotTheDraft`, `BusinessProcessDraftIT.draftSavesAndLinkEdits_recordNoChangeEventAndThePublishRecordsOne`, `BusinessProcessListIT.thePublishedFilter_listsAndCountsWhatHasAPublishedDocument`, `BusinessProcessResourceIT.patch_clientCannotSetDraftOrPublicationStatus`
 - **Related:** ADR:2026-10-21-ontology-definition-status-is-derived-from-releases, ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights, ADR:2026-11-09-business-process-documents-live-in-entity-extension-rows-by-content-hash, ADR:2026-11-09-business-process-links-are-staged-uses-rows-filtered-per-caller
@@ -34,7 +34,25 @@ ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights already gates on
 
 ## Consequences
 The status cannot drift from the rows, and no migration or backfill exists for it. A page of
-processes costs two batched extension reads for the status. A viewer never sees a draft through any
-endpoint. An owner who lacks `EditAll` would see only the published diagram, but the default
+processes costs two batched extension reads for the status. A viewer never reads the draft's content
+or its summary through any endpoint, and sees only the derived facts the amendment lists. An owner who lacks `EditAll` would see only the published diagram, but the default
 `OrganizationPolicy` grants owners every operation. The first publish invalidates the list count
 cache, because only then does a process move between the two filtered lists.
+
+## Amendment (v2, 2026-11-10): what a viewer sees of a draft
+A caller without `EditAll` on the process gets no `draft` field. `GET /{id}`, `GET /name/{fqn}` and
+the list leave it out when `fields` asks for it, and answer the rest, so asking for several fields
+at once is not an error. A caller with `EditAll` gets it as before.
+
+A viewer does see three facts that are derived from the draft, because the spec's list (FR-1) shows
+status, steps and last update to everyone who can view:
+
+- `publicationStatus`, including `UnpublishedChanges`.
+- `lastEditedAt` and `lastEditedBy` in the search document. A draft save later than the entity's
+  last update moves them, so they name the person who last saved the draft.
+- `stepCount` in the search document. It is the published document's count when one exists, so a
+  list row never counts steps a viewer cannot open. A process never published has no document, and
+  its row shows the draft's count.
+
+The search document carries no other draft field. `RdfPropertyMapper` keeps `draft` and
+`publicationStatus` out of the graph, so a SPARQL reader sees none of this either.

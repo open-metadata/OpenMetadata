@@ -97,7 +97,7 @@ public class BusinessProcessSearchIT {
     BusinessProcessDraft second =
         owner.processes().saveDraft(id, bytes(ORDER_WITH_SHIPPING), sha256(ORDER));
     JsonNode afterSave = awaitDoc(INDEX, id, doc -> ownerName.equals(Row.of(doc).lastEditedBy()));
-    assertEquals(new Row("UnpublishedChanges", true, 1, 4, ownerName), Row.of(afterSave));
+    assertEquals(new Row("UnpublishedChanges", true, 1, 3, ownerName), Row.of(afterSave));
     assertEquals(second.getDraft().getSavedAt(), afterSave.path(LAST_EDITED_AT).asLong());
 
     processes().publish(id, sha256(ORDER_WITH_SHIPPING));
@@ -130,6 +130,6 @@ public class BusinessProcessSearchIT {
     assertEquals(newName, usage.getBusinessProcess().getFullyQualifiedName());
     JsonNode doc = awaitDoc(INDEX, id, row -> newName.equals(row.path("name").asText()));
     assertEquals(newName, doc.path("fullyQualifiedName").asText());
-    assertEquals(new Row("UnpublishedChanges", true, 1, 4, ADMIN), Row.of(doc));
+    assertEquals(new Row("UnpublishedChanges", true, 1, 3, ADMIN), Row.of(doc));
   }
 }
