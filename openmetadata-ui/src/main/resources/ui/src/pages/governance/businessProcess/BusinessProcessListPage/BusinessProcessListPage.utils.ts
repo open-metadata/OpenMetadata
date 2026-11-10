@@ -28,12 +28,14 @@ const TAB_FILTERS: Record<BusinessProcessTab, object[]> = {
 };
 
 /**
- * The name fields are analyzed twice: `om_analyzer` stems ("Orders" is indexed as `order`) and cuts at
- * hyphens, and the `.ngram` subfield keeps every 3 to 20 character slice of each word. A typed word is
- * cut at every character the analyzer cuts at, which also leaves no query syntax to escape.
+ * The `.ngram` subfield of each name keeps every 3 to 20 character slice of each word. A typed word is
+ * cut at every character the n-gram tokenizer cuts at, which also leaves no query syntax to escape.
  */
 const TERM_SEPARATORS = /[^\p{L}\p{N}]+/u;
-/** The shortest slice the `.ngram` subfields index; a shorter word is matched as a prefix instead. */
+/**
+ * The shortest slice the `.ngram` subfields index. A shorter word is looked for in the whole lowercased
+ * name (`.keyword`): the analyzed field splits "Report_Q3" into report, q and 3, so no token holds "q3".
+ */
 const MIN_NGRAM = 3;
 
 const substringOf = (field: string, word: string) => ({
@@ -43,7 +45,7 @@ const substringOf = (field: string, word: string) => ({
 const nameClause = (field: string, word: string) =>
   word.length >= MIN_NGRAM
     ? { match: { [`${field}.ngram`]: { query: word, operator: 'and' } } }
-    : { prefix: { [field]: { value: word, case_insensitive: true } } };
+    : substringOf(`${field}.keyword`, word);
 
 /** One typed word: a substring of a name or description, a description word, or part of a domain or owner name. */
 const wordClause = (word: string): object => ({

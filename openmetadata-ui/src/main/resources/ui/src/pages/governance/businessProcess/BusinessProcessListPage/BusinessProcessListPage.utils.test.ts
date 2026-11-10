@@ -118,14 +118,23 @@ describe('buildListQueryFilter', () => {
     expect(clauses.map(wordOf)).toEqual(['playwright', 'process', '4e7c']);
   });
 
-  it('matches a word shorter than the n-gram size as a prefix of the name', () => {
-    const [clause] = filters(BusinessProcessTab.ALL, 'to') as {
+  it('looks for a word shorter than the n-gram size anywhere in the whole name, so Report_Q3 matches Q3', () => {
+    const clauses = filters(BusinessProcessTab.ALL, 'Report_Q3') as {
       bool: { should: object[] };
     }[];
 
-    expect(clause.bool.should.slice(0, 2)).toEqual([
-      { prefix: { name: { value: 'to', case_insensitive: true } } },
-      { prefix: { displayName: { value: 'to', case_insensitive: true } } },
+    expect(clauses.map(wordOf)).toEqual(['Report', 'Q3']);
+    expect(clauses[1].bool.should.slice(0, 2)).toEqual([
+      {
+        wildcard: {
+          'name.keyword': { value: '*Q3*', case_insensitive: true },
+        },
+      },
+      {
+        wildcard: {
+          'displayName.keyword': { value: '*Q3*', case_insensitive: true },
+        },
+      },
     ]);
   });
 
