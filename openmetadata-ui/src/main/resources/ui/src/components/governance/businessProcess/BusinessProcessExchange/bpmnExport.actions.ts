@@ -44,6 +44,16 @@ const download = (
   showSuccessToast(t('message.export-successful'));
 };
 
+/** Copies `text` and says so; a page without clipboard access (an http origin) gets a message, not an exception. */
+export const copyText = async (text: string, t: TFunction) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    showSuccessToast(t('message.business-process-xml-copied'));
+  } catch {
+    showErrorToast(t('message.business-process-clipboard-unavailable'));
+  }
+};
+
 /** Writes the chosen export of `source` to a download, or to the clipboard for Copy XML. */
 export const runExport = async (
   kind: ExportKind,
@@ -69,11 +79,6 @@ export const runExport = async (
         : showErrorToast(t('message.business-process-nothing-to-export'));
     }
     case 'copy':
-      try {
-        await navigator.clipboard.writeText(toBpmnFile(source));
-        showSuccessToast(t('message.business-process-xml-copied'));
-      } catch {
-        showErrorToast(t('message.business-process-clipboard-unavailable'));
-      }
+      return copyText(toBpmnFile(source), t);
   }
 };

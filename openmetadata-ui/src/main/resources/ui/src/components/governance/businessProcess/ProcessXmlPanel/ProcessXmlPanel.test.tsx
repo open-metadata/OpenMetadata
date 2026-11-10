@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ProcessXmlPanel, { xmlProblem } from './ProcessXmlPanel';
 
 const XML =
@@ -21,6 +21,14 @@ const type = (value: string) =>
   fireEvent.change(screen.getByRole('textbox', { name: 'label.bpmn-xml' }), {
     target: { value },
   });
+
+const mockShowError = jest.fn();
+const mockShowSuccess = jest.fn();
+
+jest.mock('../../../../utils/ToastUtils', () => ({
+  showErrorToast: (...args: unknown[]) => mockShowError(...args),
+  showSuccessToast: (...args: unknown[]) => mockShowSuccess(...args),
+}));
 
 describe('ProcessXmlPanel', () => {
   it('shows the live XML with its line count', () => {
@@ -105,5 +113,29 @@ describe('xmlProblem', () => {
   it('accepts a BPMN document and names the problem otherwise', () => {
     expect(xmlProblem(XML)).toBeUndefined();
     expect(xmlProblem('<a>')).toEqual(expect.any(String));
+  });
+
+  it('copies the shown XML to the clipboard', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+    type('<edited/>');
+
+    fireEvent.click(screen.getByTestId('process-xml-copy'));
+    await waitFor(() => expect(mockShowSuccess).toHaveBeenCalled());
+
+    expect(writeText).toHaveBeenCalledWith('<edited/>');
+  });
+
+  it('tells the user instead of throwing when the page has no clipboard', async () => {
+    Object.assign(navigator, { clipboard: undefined });
+    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+
+    fireEvent.click(screen.getByTestId('process-xml-copy'));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalled());
+
+    expect(mockShowError).toHaveBeenCalledWith(
+      'message.business-process-clipboard-unavailable'
+    );
   });
 });

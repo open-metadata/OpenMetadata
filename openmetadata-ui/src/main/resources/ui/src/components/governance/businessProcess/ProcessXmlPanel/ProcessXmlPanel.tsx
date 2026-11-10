@@ -20,6 +20,7 @@ import {
 import { Copy01 } from '@openmetadata/ui-core-components/icons';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyText } from '../BusinessProcessExchange/bpmnExport.actions';
 import { xmlParseError } from '../ProcessCanvas/bpmnEdit.utils';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 
@@ -77,7 +78,7 @@ const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
           data-testid="process-xml-copy"
           iconLeading={Copy01}
           size="sm"
-          onPress={() => navigator.clipboard.writeText(text)}>
+          onPress={() => copyText(text, t)}>
           {t('label.copy')}
         </Button>
       </Box>
