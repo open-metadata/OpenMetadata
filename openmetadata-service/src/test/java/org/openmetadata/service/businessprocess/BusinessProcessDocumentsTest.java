@@ -187,4 +187,18 @@ class BusinessProcessDocumentsTest {
         BusinessProcessDocuments.text(
             "<a name=\"é\"/>".getBytes(StandardCharsets.UTF_8), "no-such-charset"));
   }
+
+  @ParameterizedTest
+  @CsvSource({"UTF-16LE", "UTF-16BE"})
+  void aUtf16DocumentWithoutAByteOrderMarkIsReadBackAsTheReaderDecodedIt(String charset) {
+    String xml =
+        process("<task id=\"t\" name=\"Klären\"/>")
+            .replace("<?xml version=\"1.0\"?>", "<?xml version=\"1.0\" encoding=\"UTF-16\"?>");
+    byte[] bytes = xml.getBytes(java.nio.charset.Charset.forName(charset));
+
+    Parsed parsed = parsed(Upload.of(bytes));
+
+    assertEquals("Klären", parsed.graph().nodes().getFirst().name());
+    assertEquals(xml, BusinessProcessDocuments.text(bytes, parsed.facts().encoding()));
+  }
 }

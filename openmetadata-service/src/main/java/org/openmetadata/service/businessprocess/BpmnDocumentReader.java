@@ -1,5 +1,6 @@
 package org.openmetadata.service.businessprocess;
 
+import java.nio.charset.Charset;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
@@ -173,11 +174,25 @@ public final class BpmnDocumentReader {
       }
     }
 
+    /**
+     * The declared encoding, unless the stream was decoded with a different charset. A declaration
+     * of "UTF-16" says nothing of byte order, and a document without a byte order mark is read in
+     * the order its first bytes show, so the declared name would decode it the wrong way round.
+     */
     String detectEncoding() {
       String declared = reader.getCharacterEncodingScheme();
-      return declared != null
-          ? declared
-          : Objects.requireNonNullElse(reader.getEncoding(), "UTF-8");
+      String decodedWith = reader.getEncoding();
+      return declared == null || (decodedWith != null && !sameCharset(declared, decodedWith))
+          ? Objects.requireNonNullElse(decodedWith, "UTF-8")
+          : declared;
+    }
+
+    boolean sameCharset(String declared, String decodedWith) {
+      try {
+        return Charset.forName(declared).equals(Charset.forName(decodedWith));
+      } catch (IllegalArgumentException unknown) {
+        return true;
+      }
     }
 
     void dispatch(int event) {
