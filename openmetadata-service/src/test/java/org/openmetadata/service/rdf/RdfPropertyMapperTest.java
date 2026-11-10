@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
@@ -20,6 +21,7 @@ import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFList;
+import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.Statement;
 import org.apache.jena.rdf.model.StmtIterator;
@@ -31,9 +33,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.BusinessProcess;
+import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.BusinessProcessCategory;
+import org.openmetadata.schema.type.BusinessProcessDocumentSummary;
+import org.openmetadata.schema.type.BusinessProcessDraftSummary;
+import org.openmetadata.schema.type.BusinessProcessPublicationStatus;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.OntologyPublicationStatus;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.rdf.translator.RdfContextRegistry;
 import org.openmetadata.service.rdf.translator.RdfPropertyMapper;
 
 /**
@@ -951,18 +962,72 @@ class RdfPropertyMapperTest {
               "sourceConfig",
               "openMetadataServerConnection",
               "authenticationMechanism")) {
-        assertFalse(RdfPropertyMapper.isIndexableEntityField(field), field);
-        assertTrue(RdfPropertyMapper.isIgnoredEntityField(field), field);
+        assertFalse(RdfPropertyMapper.isIndexableEntityField(Entity.TABLE, field), field);
+        assertTrue(RdfPropertyMapper.isIgnoredEntityField(Entity.TABLE, field), field);
       }
     }
 
     @Test
-    @DisplayName("State a read derives is neither loaded for the graph nor emitted into it")
-    void testDerivedBusinessProcessStateIsNeverEmitted() {
+    @DisplayName("A business process's derived state is neither loaded for the graph nor emitted")
+    void testDerivedBusinessProcessStateIsNeverLoaded() {
       for (String field : List.of("document", "draft", "publicationStatus")) {
-        assertFalse(RdfPropertyMapper.isIndexableEntityField(field), field);
-        assertTrue(RdfPropertyMapper.isIgnoredEntityField(field), field);
+        assertFalse(
+            RdfPropertyMapper.isIndexableEntityField(Entity.BUSINESS_PROCESS, field), field);
+        assertTrue(RdfPropertyMapper.isIgnoredEntityField(Entity.BUSINESS_PROCESS, field), field);
       }
+      assertTrue(RdfPropertyMapper.isIndexableEntityField(Entity.ONTOLOGY, "publicationStatus"));
+      assertFalse(RdfPropertyMapper.isIgnoredEntityField(Entity.ONTOLOGY, "publicationStatus"));
+    }
+
+    @Test
+    @DisplayName("An ontology's publicationStatus reaches the graph")
+    void testOntologyPublicationStatusIsEmitted() {
+      Ontology ontology =
+          new Ontology()
+              .withId(UUID.randomUUID())
+              .withName("sales")
+              .withFullyQualifiedName("sales")
+              .withPublicationStatus(new OntologyPublicationStatus().withUnpublishedChanges(3));
+
+      Model mapped = mapWithEmptyContext(Entity.ONTOLOGY, ontology);
+
+      assertEquals(
+          "{\"unpublishedChanges\":3}",
+          mapped
+              .getProperty(entityResource, mapped.createProperty(OM_NS, "publicationStatus"))
+              .getString());
+    }
+
+    @Test
+    @DisplayName("A business process's document, draft and publicationStatus stay out of the graph")
+    void testBusinessProcessDerivedStateIsNotEmitted() {
+      BusinessProcess process =
+          new BusinessProcess()
+              .withId(UUID.randomUUID())
+              .withName("order")
+              .withFullyQualifiedName("order")
+              .withProcessCategory(BusinessProcessCategory.CORE)
+              .withDocument(new BusinessProcessDocumentSummary().withSha256("a").withSizeBytes(1))
+              .withDraft(
+                  new BusinessProcessDraftSummary()
+                      .withSha256("b")
+                      .withSizeBytes(2)
+                      .withSavedAt(1L)
+                      .withSavedBy("editor"))
+              .withPublicationStatus(BusinessProcessPublicationStatus.UNPUBLISHED_CHANGES);
+
+      Model mapped = mapWithEmptyContext(Entity.BUSINESS_PROCESS, process);
+
+      for (String field : List.of("document", "draft", "publicationStatus")) {
+        assertFalse(
+            mapped.contains(entityResource, mapped.createProperty(OM_NS, field), (RDFNode) null),
+            field);
+      }
+      assertEquals(
+          "Core",
+          mapped
+              .getProperty(entityResource, mapped.createProperty(OM_NS, "processCategory"))
+              .getString());
     }
 
     @Test
@@ -1642,6 +1707,17 @@ class RdfPropertyMapperTest {
       Property counter = model.createProperty(OM_NS, "counter");
       assertTrue(model.contains(entityResource, counter));
     }
+  }
+
+  /** Maps {@code entity} as its own type, with an empty JSON-LD context for that type. */
+  private Model mapWithEmptyContext(String entityType, EntityInterface<?> entity) {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put(
+        entity.getClass().getSimpleName().toLowerCase(Locale.ROOT), entityType);
+    Map<String, Object> contextCache = new HashMap<>();
+    contextCache.put(RdfContextRegistry.contextNameFor(entityType), Map.of());
+    new RdfPropertyMapper(BASE_URI, objectMapper, contextCache)
+        .mapEntityToRdf(entity, entityResource, model);
+    return model;
   }
 
   private Object invokePrivate(String name, Class<?>[] parameterTypes, Object... args)

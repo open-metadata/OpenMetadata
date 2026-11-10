@@ -35,7 +35,21 @@ class RdfIndexingFieldsTest {
 
     assertEquals(
         List.of("columns", "domains", "followers", "owners"),
-        RdfIndexingFields.forSupportedFields(supportedFields));
+        RdfIndexingFields.forSupportedFields(Entity.TABLE, supportedFields));
+  }
+
+  @Test
+  void leavesOutTheDerivedStateOfABusinessProcessOnly() {
+    Set<String> supportedFields =
+        Set.of("document", "draft", "owners", "processCategory", "publicationStatus");
+
+    assertEquals(
+        List.of("owners", "processCategory"),
+        RdfIndexingFields.forSupportedFields(Entity.BUSINESS_PROCESS, supportedFields));
+    assertEquals(
+        List.of("owners", "publicationStatus"),
+        RdfIndexingFields.forSupportedFields(
+            Entity.ONTOLOGY, Set.of("owners", "publicationStatus")));
   }
 
   @Test
@@ -56,6 +70,6 @@ class RdfIndexingFieldsTest {
 
     assertEquals(
         List.of("pipelineStatus", "profile", "tableConstraints", "usageSummary"),
-        RdfIndexingFields.forSupportedFields(supportedFields));
+        RdfIndexingFields.forSupportedFields(Entity.TABLE, supportedFields));
   }
 }

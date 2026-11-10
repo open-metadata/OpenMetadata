@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.net.URI;
@@ -64,7 +65,7 @@ public class RdfPropertyMapper {
   private static final Set<String> STRUCTURED_PROPERTIES =
       Set.of("lifeCycle", "customProperties", "extension", "certification");
 
-  // Properties that never belong in the graph, for five reasons:
+  // Properties that never belong in the graph, for four reasons:
   //   1. Audit/helper data with no place in the graph: changeDescription, votes.
   //   2. Embedded time-series data with no structured RDF equivalent, belonging in the time-series
   //      store rather than the knowledge graph: testCaseResult. A testCase carries its latest
@@ -79,9 +80,6 @@ public class RdfPropertyMapper {
   //      ADR:2026-10-30-the-rdf-projection-never-carries-stored-secrets
   //   4. Per-user UI state with no metadata meaning: isFirstTimeUser only decides whether the
   //      first-login welcome screen shows.
-  //   5. A business process's document, draft and publicationStatus: derived on every read from
-  //      rows a draft save changes without touching the graph, so a stored copy goes stale and
-  //      would show a viewer the draft's saver and step count.
   //
   // These must not be fetched at all — see isIndexableEntityField.
   static final Set<String> CREDENTIAL_PROPERTIES =
@@ -93,16 +91,17 @@ public class RdfPropertyMapper {
           "authenticationMechanism");
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
-              Stream.of(
-                  "changeDescription",
-                  "votes",
-                  "testCaseResult",
-                  "isFirstTimeUser",
-                  "document",
-                  "draft",
-                  "publicationStatus"),
+              Stream.of("changeDescription", "votes", "testCaseResult", "isFirstTimeUser"),
               CREDENTIAL_PROPERTIES.stream())
           .collect(Collectors.toUnmodifiableSet());
+
+  // Properties of one entity type that never belong in the graph, fetched or emitted. A business
+  // process's document, draft and publicationStatus are derived on every read from rows a draft
+  // save changes without touching the graph, so a stored copy goes stale and would show a viewer
+  // the draft's saver and step count. Another type's field of the same name is its own: an
+  // ontology's publicationStatus is derived from its releases and is written.
+  private static final Map<String, Set<String>> NON_GRAPH_PROPERTIES_BY_TYPE =
+      Map.of(Entity.BUSINESS_PROCESS, Set.of("document", "draft", "publicationStatus"));
 
   // Properties that DO belong in the graph but are emitted by a dedicated structured-emission step
   // (emitStructuredProperties) rather than the generic field loop, so the generic loop must not
@@ -216,21 +215,27 @@ public class RdfPropertyMapper {
             Objects.requireNonNull(referenceScope, "referenceScope"));
   }
 
-  public static boolean isIgnoredEntityField(String fieldName) {
-    return IGNORED_PROPERTIES.contains(fieldName);
+  public static boolean isIgnoredEntityField(String entityType, String fieldName) {
+    return IGNORED_PROPERTIES.contains(fieldName)
+        || nonGraphPropertiesOf(entityType).contains(fieldName);
   }
 
   /**
    * Whether a field must be loaded onto the entity before it is translated to RDF.
    *
-   * <p>Deliberately not the negation of {@link #isIgnoredEntityField(String)}: that answers "does
-   * the generic field loop emit this as a JSON literal", and the dedicated-mapper fields answer no
-   * to it while still needing to be fetched. Selecting index fields with the wrong predicate
-   * starves {@code emitStructuredProperties} and silently drops table constraints, profiles,
-   * pipeline status and usage from the graph.
+   * <p>Deliberately not the negation of {@link #isIgnoredEntityField(String, String)}: that
+   * answers "does the generic field loop emit this as a JSON literal", and the dedicated-mapper
+   * fields answer no to it while still needing to be fetched. Selecting index fields with the
+   * wrong predicate starves {@code emitStructuredProperties} and silently drops table constraints,
+   * profiles, pipeline status and usage from the graph.
    */
-  public static boolean isIndexableEntityField(String fieldName) {
-    return !NON_GRAPH_PROPERTIES.contains(fieldName);
+  public static boolean isIndexableEntityField(String entityType, String fieldName) {
+    return !NON_GRAPH_PROPERTIES.contains(fieldName)
+        && !nonGraphPropertiesOf(entityType).contains(fieldName);
+  }
+
+  static Set<String> nonGraphPropertiesOf(String entityType) {
+    return NON_GRAPH_PROPERTIES_BY_TYPE.getOrDefault(entityType, Set.of());
   }
 
   /**
@@ -272,6 +277,9 @@ public class RdfPropertyMapper {
     String entityType = requiredEntity.getEntityReference().getType();
     String contextName = getContextName(entityType);
     Object context = contextCache.get(contextName);
+    if (entityJson instanceof ObjectNode fields) {
+      fields.remove(nonGraphPropertiesOf(entityType));
+    }
 
     switch (context) {
       case List<?> contextArray -> processArrayContext(
