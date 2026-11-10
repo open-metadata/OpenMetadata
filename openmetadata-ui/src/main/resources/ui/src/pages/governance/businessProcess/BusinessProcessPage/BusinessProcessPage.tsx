@@ -96,6 +96,12 @@ const BusinessProcessPage = () => {
     [permissions, businessProcess?.deleted]
   );
 
+  // Restore is the way back from soft-delete, so it must not be gated on the entity not being deleted
+  const ungatedFlags = useMemo(
+    () => getDerivedPermissionFlags(permissions),
+    [permissions]
+  );
+
   const queryClient = useQueryClient();
   const { mutate: restore, isPending: isRestoring } = useMutation({
     mutationFn: () => restoreBusinessProcess(businessProcess?.id ?? ''),
@@ -157,7 +163,7 @@ const BusinessProcessPage = () => {
             size="text-sm">
             {t('label.deleted')}
           </Typography>
-          {flags.canDelete && (
+          {ungatedFlags.canEditAll && (
             <Button
               color="secondary"
               data-testid="business-process-restore"

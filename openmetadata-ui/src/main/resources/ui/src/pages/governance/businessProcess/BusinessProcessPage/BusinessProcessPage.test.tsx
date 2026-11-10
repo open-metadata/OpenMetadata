@@ -130,8 +130,8 @@ describe('BusinessProcessPage', () => {
     expect(screen.getByTestId('diagram')).toHaveTextContent('false');
   });
 
-  it('offers Restore on a deleted process to someone who may delete it, and restores it', async () => {
-    grant({ ViewBasic: true, Delete: true });
+  it('offers Restore on a deleted process to someone who may edit it, and restores it', async () => {
+    grant({ ViewBasic: true, EditAll: true });
     (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
       id: 'pm-1',
       name: 'orders-flow',
@@ -147,8 +147,8 @@ describe('BusinessProcessPage', () => {
     );
   });
 
-  it('offers no Restore without the permission to delete', async () => {
-    grant({ ViewBasic: true });
+  it('offers no Restore to someone who may delete but not edit', async () => {
+    grant({ ViewBasic: true, Delete: true });
     (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
       id: 'pm-1',
       name: 'orders-flow',

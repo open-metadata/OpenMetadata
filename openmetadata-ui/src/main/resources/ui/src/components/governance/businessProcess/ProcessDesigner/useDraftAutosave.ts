@@ -18,6 +18,7 @@ import {
   putBusinessProcessDraft,
   putBusinessProcessDraftOnExit,
 } from '../../../../rest/businessProcessAPI';
+import { getOidcToken } from '../../../../utils/SwTokenStorageUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { PRECONDITION_STATUSES } from '../BusinessProcessDiagram/BusinessProcessDiagram.constants';
 
@@ -63,6 +64,11 @@ export const useDraftAutosave = ({
   conflict.current = onConflict;
   const draftRef = useRef(initial);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
+  // the exit save cannot await the async token read, so the latest token is held here
+  const token = useRef('');
+  const refreshToken = useCallback(async () => {
+    token.current = await getOidcToken();
+  }, []);
 
   const write = useCallback(
     async (body: string): Promise<boolean> => {
@@ -71,6 +77,7 @@ export const useDraftAutosave = ({
       }
       setIsSaving(true);
       try {
+        await refreshToken();
         const { draft, issues, publicationStatus } =
           await putBusinessProcessDraft(id, body, sha256.current);
         sha256.current = draft.sha256;
@@ -95,7 +102,7 @@ export const useDraftAutosave = ({
         setIsSaving(false);
       }
     },
-    [id]
+    [id, refreshToken]
   );
 
   /** Saves `body`, or the editor's current document, after any save already running. */
@@ -130,22 +137,34 @@ export const useDraftAutosave = ({
     if (!enabled) {
       return undefined;
     }
+    void refreshToken();
     const saveOnExit = () => {
       if (latestXml.current !== savedXml.current) {
         void putBusinessProcessDraftOnExit(
           id,
           latestXml.current,
-          sha256.current
+          sha256.current,
+          token.current
         );
       }
     };
+    // keepalive bodies are capped near 64 KB, so a large document may not survive; ask before leaving.
+    // savedXml only advances when a save completes, so this also covers a save in flight.
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      if (latestXml.current !== savedXml.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
     window.addEventListener('pagehide', saveOnExit);
+    window.addEventListener('beforeunload', confirmLeave);
 
     return () => {
       window.removeEventListener('pagehide', saveOnExit);
+      window.removeEventListener('beforeunload', confirmLeave);
       void saveNow();
     };
-  }, [enabled, id, saveNow]);
+  }, [enabled, id, saveNow, refreshToken]);
 
   return {
     adopt,

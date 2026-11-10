@@ -27,7 +27,6 @@ import { ListParams } from '../interface/API.interface';
 import type { QueryVote } from '../interface/entity/vote.interface';
 import { decodeBpmnBytes } from '../utils/BpmnDocumentUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
-import { getOidcToken } from '../utils/SwTokenStorageUtils';
 import { getApiBaseUrl } from './apiBaseUrl';
 import APIClient from './axiosClient';
 
@@ -188,15 +187,17 @@ export const putBusinessProcessDraft = async (
   return response.data;
 };
 
-/** Saves while the page unloads: an XHR is cancelled then, a keepalive request is not. */
-export const putBusinessProcessDraftOnExit = async (
+/**
+ * Saves while the page unloads: an XHR is cancelled then, a keepalive request is not. The token is
+ * passed in because awaiting it here would defer `fetch` past the point where the browser stops running scripts.
+ */
+export const putBusinessProcessDraftOnExit = (
   id: string,
   body: string,
-  sha256?: string
-) => {
-  const token = await getOidcToken();
-
-  return fetch(`${getApiBaseUrl()}${BASE_URL}/${id}/draft`, {
+  sha256?: string,
+  token?: string
+) =>
+  fetch(`${getApiBaseUrl()}${BASE_URL}/${id}/draft`, {
     body,
     headers: {
       'Content-Type': BPMN_CONTENT_TYPE,
@@ -206,7 +207,6 @@ export const putBusinessProcessDraftOnExit = async (
     keepalive: true,
     method: 'PUT',
   });
-};
 
 /** `sha256` is the draft being published: 412 when the draft moved on, 400 with the issues when it has errors. */
 export const publishBusinessProcess = async (id: string, sha256: string) => {

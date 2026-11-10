@@ -13,16 +13,18 @@
 
 import { act, renderHook } from '@testing-library/react';
 import { PublicationStatus } from '../../../../generated/api/data/businessProcessDraft';
-import {
-  putBusinessProcessDraft,
-  putBusinessProcessDraftOnExit,
-} from '../../../../rest/businessProcessAPI';
+import { putBusinessProcessDraft } from '../../../../rest/businessProcessAPI';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { AUTOSAVE_DELAY_MS, useDraftAutosave } from './useDraftAutosave';
 
 jest.mock('../../../../rest/businessProcessAPI', () => ({
   putBusinessProcessDraft: jest.fn(),
-  putBusinessProcessDraftOnExit: jest.fn(),
+  putBusinessProcessDraftOnExit: jest.requireActual(
+    '../../../../rest/businessProcessAPI'
+  ).putBusinessProcessDraftOnExit,
+}));
+jest.mock('../../../../utils/SwTokenStorageUtils', () => ({
+  getOidcToken: jest.fn().mockResolvedValue('tok-1'),
 }));
 jest.mock('../../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
@@ -111,28 +113,73 @@ describe('useDraftAutosave', () => {
     );
   });
 
-  it('saves with a keepalive request when the tab closes', () => {
+  it('starts a keepalive request inside the pagehide event, with the held token and draft hash', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({});
+    global.fetch = fetchMock;
     const { rerender } = setup({ xml: '<a/>' });
+    await act(async () => undefined);
 
     rerender({ xml: '<a>1</a>' });
     window.dispatchEvent(new Event('pagehide'));
 
-    expect(putBusinessProcessDraftOnExit).toHaveBeenCalledWith(
-      'bp-1',
-      '<a>1</a>',
-      'sha-0'
-    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [url, init] = fetchMock.mock.calls[0];
+
+    expect(url).toMatch(/\/businessProcesses\/bp-1\/draft$/);
+    expect(init).toMatchObject({
+      body: '<a>1</a>',
+      keepalive: true,
+      method: 'PUT',
+      headers: expect.objectContaining({
+        Authorization: 'Bearer tok-1',
+        'If-Match': expect.stringContaining('sha-0'),
+      }),
+    });
   });
 
-  it('saves nothing when the editor still holds the saved document', () => {
+  it('saves nothing when the editor still holds the saved document', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock;
     const { unmount } = setup({ xml: '<a/>' });
+    await act(async () => undefined);
 
     act(() => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS * 3));
     window.dispatchEvent(new Event('pagehide'));
     unmount();
 
     expect(putBusinessProcessDraft).not.toHaveBeenCalled();
-    expect(putBusinessProcessDraftOnExit).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks to confirm leaving while edits are unsaved or saving, and not once saved', async () => {
+    let finishSave: ((value: ReturnType<typeof saved>) => void) | undefined;
+    (putBusinessProcessDraft as jest.Mock).mockReturnValue(
+      new Promise((resolve) => (finishSave = resolve))
+    );
+    const { rerender } = setup({ xml: '<a/>' });
+    await act(async () => undefined);
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+
+      return event.defaultPrevented;
+    };
+
+    expect(leave()).toBe(false);
+
+    rerender({ xml: '<a>1</a>' });
+
+    expect(leave()).toBe(true);
+
+    await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS));
+
+    expect(putBusinessProcessDraft).toHaveBeenCalled();
+    expect(leave()).toBe(true);
+
+    await act(async () => finishSave?.(saved('sha-1')));
+
+    expect(leave()).toBe(false);
   });
 
   it('reports a stale hash as a conflict instead of a toast', async () => {
