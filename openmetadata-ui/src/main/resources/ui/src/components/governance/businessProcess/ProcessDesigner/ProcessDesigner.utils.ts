@@ -16,6 +16,7 @@ import {
   BusinessProcessLinks,
   ElementLink,
 } from '../../../../generated/api/data/businessProcessLinks';
+import { elementsById } from '../../../../utils/BpmnDocumentUtils';
 import { BpmnModel } from '../ProcessCanvas/bpmn.types';
 import { FLOW_NODE_KINDS } from '../ProcessCanvas/bpmnEdit.constants';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
@@ -87,12 +88,14 @@ export const linkChangeTo = (
   const missing = target.links.filter(
     (link) => !link.deleted && !shownKeys.has(linkKey(link))
   );
-  const doc =
+  const elements =
     missing.length > 0
-      ? new DOMParser().parseFromString(target.xml, 'application/xml')
+      ? elementsById(
+          new DOMParser().parseFromString(target.xml, 'application/xml')
+        )
       : undefined;
   const add = missing
-    .filter(({ elementId }) => doc?.querySelector(`[id="${elementId}"]`))
+    .filter(({ elementId }) => elements?.has(elementId))
     .map(asChange);
   const remove = shown
     .filter((link) => !targetKeys.has(linkKey(link)))

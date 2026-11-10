@@ -12,6 +12,7 @@
  */
 
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
+import { elementsById } from '../../../../utils/BpmnDocumentUtils';
 import { slugify } from '../../../../utils/StringUtils';
 import {
   EVENT_KINDS,
@@ -67,18 +68,6 @@ const assetOf = ({ entity }: ExportLink): ExportedAsset | undefined =>
   entity.fullyQualifiedName
     ? { fullyQualifiedName: entity.fullyQualifiedName, type: entity.type }
     : undefined;
-
-const elementsById = (doc: Document): Map<string, Element> => {
-  const byId = new Map<string, Element>();
-  Array.from(doc.getElementsByTagNameNS(MODEL_NS, '*')).forEach((el) => {
-    const id = el.getAttribute('id');
-    if (id && !byId.has(id) && !el.closest('extensionElements')) {
-      byId.set(id, el);
-    }
-  });
-
-  return byId;
-};
 
 const omPrefix = (doc: Document): string => {
   const root = doc.documentElement;

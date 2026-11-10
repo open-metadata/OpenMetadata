@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import { MODEL_NS } from '../components/governance/businessProcess/ProcessCanvas/bpmnParse.utils';
+
 export const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;
 const DECLARED_ENCODING = /^\s*<\?xml[^>]*\sencoding\s*=\s*["']([^"']+)["']/;
 const ENCODING_ATTRIBUTE = /(encoding\s*=\s*)("[^"]*"|'[^']*')/;
@@ -49,3 +51,19 @@ export const declareUtf8 = (xml: string): string =>
   xml.replace(XML_DECLARATION, (declaration) =>
     declaration.replace(ENCODING_ATTRIBUTE, '$1"UTF-8"')
   );
+
+/**
+ * The BPMN model elements of `doc` by id, the first of each id, leaving out DI and anything inside
+ * `extensionElements`: the elements a link can name.
+ */
+export const elementsById = (doc: Document): Map<string, Element> => {
+  const byId = new Map<string, Element>();
+  Array.from(doc.getElementsByTagNameNS(MODEL_NS, '*')).forEach((el) => {
+    const id = el.getAttribute('id');
+    if (id && !byId.has(id) && !el.closest('extensionElements')) {
+      byId.set(id, el);
+    }
+  });
+
+  return byId;
+};
