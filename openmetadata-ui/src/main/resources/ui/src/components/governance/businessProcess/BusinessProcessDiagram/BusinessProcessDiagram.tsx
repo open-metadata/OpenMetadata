@@ -102,11 +102,6 @@ const BusinessProcessDiagram = ({
     setIsImportOpen(true);
   }, []);
 
-  const handleDropFile = useCallback((file: File) => {
-    setDroppedFile(file);
-    setIsImportOpen(true);
-  }, []);
-
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
       try {

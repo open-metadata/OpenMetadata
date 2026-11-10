@@ -152,6 +152,23 @@ describe('BusinessProcessDiagram', () => {
     expect(screen.getByTestId('business-process-export')).toBeInTheDocument();
   });
 
+  it('opens a process that was just created on the draft it saved, though nothing is published', async () => {
+    (getBusinessProcessDraft as jest.Mock).mockResolvedValue({
+      draft: { sha256: 'first' },
+      issues: [],
+      publicationStatus: 'Draft',
+      xml: '<first-draft/>',
+    });
+
+    renderDiagram({ canEdit: true });
+
+    expect(await screen.findByTestId('designer')).toHaveTextContent(
+      'true|first|<first-draft/>'
+    );
+    expect(getBusinessProcessDocument).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('business-process-dropzone')).toBeNull();
+  });
+
   it('opens a viewer on the published document and its published links, never the draft', async () => {
     (getBusinessProcessDocument as jest.Mock).mockResolvedValue('<published/>');
 
