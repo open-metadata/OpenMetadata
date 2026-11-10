@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Typography } from '@openmetadata/ui-core-components';
-import { useQuery } from '@tanstack/react-query';
+import { Box, Button, Typography } from '@openmetadata/ui-core-components';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +27,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../../hooks/useFqn';
+import { restoreBusinessProcess } from '../../../../rest/businessProcessAPI';
 import {
   businessProcessQueryFn,
   businessProcessQueryKey,
@@ -35,7 +36,7 @@ import { getEntityMissingError } from '../../../../utils/EntityDisplayPureUtils'
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { addToRecentViewed } from '../../../../utils/RecentActivityUtils';
-import { showErrorToast } from '../../../../utils/ToastUtils';
+import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 
 const BusinessProcessPage = () => {
   const { t } = useTranslation();
@@ -95,6 +96,21 @@ const BusinessProcessPage = () => {
     [permissions, businessProcess?.deleted]
   );
 
+  const queryClient = useQueryClient();
+  const { mutate: restore, isPending: isRestoring } = useMutation({
+    mutationFn: () => restoreBusinessProcess(businessProcess?.id ?? ''),
+    onSuccess: () => {
+      showSuccessToast(
+        t('message.entity-restored-success', {
+          entity: t('label.process'),
+        })
+      );
+      queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (restoreError) => showErrorToast(restoreError as AxiosError),
+  });
+  const handleRestore = () => restore();
+
   if (isPermissionsLoading || isLoading) {
     return <EntityDetailsPageSkeleton />;
   }
@@ -131,19 +147,29 @@ const BusinessProcessPage = () => {
     <div className="tw:h-[calc(100vh-var(--navbar-height))] tw:flex tw:flex-col">
       <DocumentTitle title={getEntityName(businessProcess)} />
       {businessProcess.deleted && (
-        <Box className="tw:border-b tw:border-secondary tw:px-4 tw:py-2">
+        <Box
+          align="center"
+          className="tw:border-b tw:border-secondary tw:px-4 tw:py-2"
+          justify="between">
           <Typography
             color="secondary"
             data-testid="business-process-deleted"
             size="text-sm">
             {t('label.deleted')}
           </Typography>
+          {flags.canDelete && (
+            <Button
+              color="secondary"
+              data-testid="business-process-restore"
+              isLoading={isRestoring}
+              size="sm"
+              onPress={handleRestore}>
+              {t('label.restore')}
+            </Button>
+          )}
         </Box>
       )}
-      <BusinessProcessDiagram
-        businessProcess={businessProcess}
-        canEdit={flags.canEditAll}
-      />
+      <BusinessProcessDiagram businessProcess={businessProcess} flags={flags} />
     </div>
   );
 };

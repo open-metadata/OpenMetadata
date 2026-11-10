@@ -12,29 +12,34 @@
  */
 import {
   Box,
-  Breadcrumbs,
   Button,
   Dialog,
   Modal,
   ModalOverlay,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { useMutation } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { lazy, ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
+import { Severity } from '../../../../generated/api/data/businessProcessDraft';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import { useXmlHistory } from '../../../../hooks/useXmlHistory';
-import { putBusinessProcessDocument } from '../../../../rest/businessProcessAPI';
+import { publishBusinessProcess } from '../../../../rest/businessProcessAPI';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
-import { showErrorToast, showWarningToast } from '../../../../utils/ToastUtils';
+import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import {
+  showErrorToast,
+  showSuccessToast,
+  showWarningToast,
+} from '../../../../utils/ToastUtils';
 import withSuspenseFallback, {
   TAB_CONTENT_FALLBACK,
 } from '../../../AppRouter/withSuspenseFallback';
-import { NavigationBlocker } from '../../../common/NavigationBlocker/NavigationBlocker';
 import {
   BPMN_MEDIA_TYPE,
   PRECONDITION_STATUSES,
@@ -57,10 +62,29 @@ import {
   rerouteAll,
 } from '../ProcessCanvas/bpmnEdit.utils';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
+import {
+  applyChange,
+  coalesceKeyOf,
+  isIdInUse,
+  PropertyChange,
+  setProcessMeta,
+} from '../ProcessCanvas/bpmnProperties.utils';
 import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
 import { defaultElementName } from '../ProcessCanvas/ProcessCanvas.utils';
-import ProcessElementPanel from '../ProcessElementPanel/ProcessElementPanel';
+import ProcessPropertiesPanel from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
+import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
+import {
+  countFlows,
+  findElement,
+  countLinksByElement,
+  metaMirror,
+  processCounts,
+} from './ProcessDesigner.utils';
 import FileDropTarget from './FileDropTarget';
+import ProcessDesignerHeader from './ProcessDesignerHeader';
+import { countIssues } from './ProcessIssues.utils';
+import ProcessStatusBar from './ProcessStatusBar';
+import { DraftState, useDraftAutosave } from './useDraftAutosave';
 
 const ProcessCanvas = withSuspenseFallback(
   lazy(() => import('../ProcessCanvas/ProcessCanvas')),
@@ -70,30 +94,37 @@ const ProcessCanvas = withSuspenseFallback(
 const NUDGE_KEY = 'nudge';
 
 interface ProcessDesignerProps {
-  id: string;
-  name: string;
-  title: string;
+  businessProcess: BusinessProcess;
   /** the document to open; absent when drawing from a blank diagram */
   xml?: string;
-  sha256?: string;
+  /** the draft the document was loaded from; absent before the first save */
+  initialDraft?: DraftState;
   /** without EditAll the designer shows the diagram and nothing that edits it */
   canEdit: boolean;
-  fullyQualifiedName: string;
+  canPublish: boolean;
+  flags: Pick<
+    DerivedPermissionFlags,
+    'canEditAll' | 'canEditDomains' | 'canEditOwners'
+  >;
   links?: BusinessProcessLinks;
   /**
-   * the buttons after Save in the header: whether there are unsaved edits, the diagram as it stands,
-   * and a way to swap it for another document as one undoable step
+   * the buttons after Publish in the header: whether there are unsaved edits, the diagram as it stands,
+   * and a way to swap it for another document as one undoable step that resolves once the draft holds it
+   * (false when that save failed)
    */
   renderActions?: (state: {
     isDirty: boolean;
     xml: string;
-    replaceXml: (next: string) => void;
+    replaceXml: (next: string) => Promise<boolean>;
   }) => ReactNode;
   /** a file dropped on the canvas; without it the canvas takes no drops */
   onDropFile?: (file: File) => void;
   onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
-  /** called once the edits are saved, so the owner can reload the business process and its document */
-  onSaved: () => void;
+  onUpdateMeta: (update: MetaUpdate) => Promise<void>;
+  /** called once a publish went through, so the owner can reload the business process */
+  onPublished: (published: BusinessProcess) => void;
+  /** called when the user chooses to load the draft someone else saved */
+  onReload: () => void;
 }
 
 const refusalOf = (xml: string, args: { sourceId: string; targetId: string }) =>
@@ -103,58 +134,47 @@ const refusalOf = (xml: string, args: { sourceId: string; targetId: string }) =>
   );
 
 const ProcessDesigner = ({
-  id,
-  name,
-  title,
+  businessProcess,
   xml: initialXml,
-  sha256,
+  initialDraft,
   canEdit,
-  fullyQualifiedName,
+  canPublish,
+  flags,
   links,
   renderActions,
   onDropFile,
   onChangeLinks,
-  onSaved,
+  onUpdateMeta,
+  onPublished,
+  onReload,
 }: ProcessDesignerProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { id, name, fullyQualifiedName = name } = businessProcess;
   const [start] = useState(() => initialXml ?? blankDiagramXml());
   const { xml, canUndo, canRedo, push, undo, redo } = useXmlHistory(start);
   const [selectedId, setSelectedId] = useState<string>();
   const [routing, setRouting] = useState<Routing>('orthogonal');
   const [isConflict, setIsConflict] = useState(false);
-  const isDirty = xml !== start;
-
-  const save = useMutation({
-    mutationFn: () => putBusinessProcessDocument(id, xml, sha256),
-    onSuccess: onSaved,
-    onError: (error: AxiosError) =>
-      PRECONDITION_STATUSES.includes(error.response?.status ?? 0)
-        ? setIsConflict(true)
-        : showErrorToast(error),
-  });
+  const [isIssueListOpen, setIsIssueListOpen] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const { adopt, draft, draftRef, isDirty, isSaving, saveNow } =
+    useDraftAutosave({
+      id,
+      xml,
+      initialXml: initialDraft ? start : '',
+      initial: initialDraft,
+      enabled: canEdit,
+      onConflict: () => setIsConflict(true),
+    });
 
   const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
   const model = parsed.ok ? parsed.model : undefined;
-  const element = selectedId
-    ? model?.shapes.get(selectedId) ?? model?.edges.get(selectedId)
-    : undefined;
+  const element = findElement(model, selectedId);
   const activeId = element ? selectedId : undefined;
-  const flowCount = model
-    ? [...model.edges.values()].filter(
-        ({ kind }) => kind === 'sequenceFlow' || kind === 'messageFlow'
-      ).length
-    : 0;
-  const linkedElementIds = useMemo(
-    () => [
-      ...new Set(
-        (links?.links ?? [])
-          .filter(({ dangling }) => !dangling)
-          .map(({ elementId }) => elementId)
-      ),
-    ],
-    [links]
-  );
+  const flowCount = countFlows(model);
+  const linkCounts = useMemo(() => countLinksByElement(links), [links]);
+  const counts = useMemo(() => processCounts(model, links), [model, links]);
 
   const apply = useCallback(
     <T,>(change: (doc: XMLDocument) => T, coalesceKey?: string) => {
@@ -166,6 +186,12 @@ const ProcessDesigner = ({
       return result;
     },
     [xml, push]
+  );
+
+  const handleEdit = useCallback(
+    (change: PropertyChange) =>
+      apply((doc) => applyChange(doc, change), coalesceKeyOf(change)),
+    [apply]
   );
 
   const selectOrWarn = useCallback(
@@ -251,64 +277,144 @@ const ProcessDesigner = ({
     ]
   );
 
-  const handleSave = () =>
-    save.mutateAsync().then(
-      () => undefined,
-      () => undefined
-    );
+  const nameOf = useCallback(
+    (elementId?: string) => {
+      const found = elementId
+        ? model?.shapes.get(elementId) ?? model?.edges.get(elementId)
+        : undefined;
+
+      return found?.name || elementId;
+    },
+    [model]
+  );
+
+  const handleUpdateMeta = useCallback(
+    async (update: MetaUpdate) => {
+      const mirror = metaMirror(update);
+      if (canEdit && Object.keys(mirror).length > 0) {
+        const isTaken =
+          mirror.id !== undefined &&
+          parsed.ok &&
+          isIdInUse(parsed.doc, mirror.id);
+        if (isTaken) {
+          showErrorToast(t('message.bpmn-process-id-in-use'));
+
+          return;
+        }
+        const { xml: next, result } = editXml(xml, (doc) =>
+          setProcessMeta(doc, mirror)
+        );
+        if (result) {
+          push(next);
+          await saveNow(next);
+        }
+      }
+      await onUpdateMeta(update);
+    },
+    [canEdit, onUpdateMeta, parsed, push, saveNow, t, xml]
+  );
+
+  const replaceXml = useCallback(
+    async (next: string) => {
+      push(next);
+
+      return saveNow(next);
+    },
+    [push, saveNow]
+  );
+
+  const handleChangeLinks = useCallback(
+    async (change: BusinessProcessLinkChange) => {
+      await saveNow();
+      await onChangeLinks(change);
+    },
+    [onChangeLinks, saveNow]
+  );
+
+  const handleSelectIssue = (elementId?: string) => {
+    if (elementId && nameOf(elementId) !== undefined) {
+      setSelectedId(elementId);
+      setIsIssueListOpen(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    setIsPublishing(true);
+    try {
+      if (!(await saveNow())) {
+        return;
+      }
+      const saved = draftRef.current;
+      const errors = countIssues(
+        saved?.issues.filter(({ severity }) => severity === Severity.Error) ??
+          []
+      ).errors;
+      if (!saved || errors > 0) {
+        setIsIssueListOpen(true);
+        showWarningToast(t('message.bpmn-publish-blocked', { value: errors }));
+
+        return;
+      }
+      const published = await publishBusinessProcess(id, saved.draft.sha256);
+      adopt({
+        draft: published.draft ?? saved.draft,
+        issues: saved.issues,
+        publicationStatus:
+          published.publicationStatus ?? saved.publicationStatus,
+      } as DraftState);
+      onPublished(published);
+      showSuccessToast(
+        t('message.bpmn-published', {
+          version: `v${published.document?.revision ?? ''}`,
+        })
+      );
+    } catch (error) {
+      if (
+        PRECONDITION_STATUSES.includes(
+          (error as AxiosError).response?.status ?? 0
+        )
+      ) {
+        setIsConflict(true);
+      } else {
+        showErrorToast(error as AxiosError);
+      }
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const status = draft?.publicationStatus ?? businessProcess.publicationStatus;
 
   return (
-    <NavigationBlocker enabled={isDirty} onConfirm={handleSave}>
+    <>
       <Box
         className="tw:h-[calc(100vh-var(--navbar-height))] tw:min-h-96 tw:bg-primary"
         data-testid="process-designer"
         direction="col">
-        <Box
-          align="center"
-          className="tw:border-b tw:border-secondary tw:px-4 tw:py-3"
-          gap={4}
-          justify="between"
-          wrap="nowrap">
-          <Box className="tw:min-w-0" direction="col" gap={1}>
-            <Breadcrumbs
-              items={[
-                { id: 'list', label: t('label.business-process-plural') },
-                { id: 'current', label: title },
-              ]}
-              size="sm"
-              onAction={() => navigate(ROUTES.BUSINESS_PROCESSES)}
-            />
-            <Typography
-              ellipsis
-              as="h1"
-              data-testid="process-designer-title"
-              size="text-lg"
-              weight="semibold">
-              {title}
-            </Typography>
-          </Box>
-          <Box data-testid="process-designer-actions" gap={2}>
-            {canEdit && (
-              <Button
-                color="primary"
-                data-testid="business-process-save"
-                isDisabled={!isDirty}
-                isLoading={save.isPending}
-                size="sm"
-                onPress={handleSave}>
-                {t('label.save')}
-              </Button>
-            )}
-            {renderActions?.({ isDirty, xml, replaceXml: push })}
-          </Box>
-        </Box>
+        <ProcessDesignerHeader
+          actions={renderActions?.({ isDirty, xml, replaceXml })}
+          canEdit={canEdit}
+          fullyQualifiedName={fullyQualifiedName}
+          isPublishing={isPublishing}
+          isSaving={isSaving}
+          publicationStatus={status}
+          publishBlockedReason={
+            canPublish ? undefined : t('message.bpmn-publish-not-allowed')
+          }
+          revision={businessProcess.document?.revision}
+          title={getEntityName(businessProcess)}
+          version={String(businessProcess.version)}
+          onNavigateToList={() => navigate(ROUTES.BUSINESS_PROCESSES)}
+          onPublish={handlePublish}
+          onSaveDraft={() => void saveNow()}
+        />
         <Box className="tw:min-h-0 tw:flex-1" wrap="nowrap">
           <FileDropTarget
             className="tw:min-w-0 tw:flex-1"
             onDropFile={onDropFile}>
             <ProcessCanvas
               edit={edit}
-              linkedElementIds={linkedElementIds}
+              linkCounts={linkCounts}
               selectedElementId={activeId}
               xml={xml}
               onSelectElement={setSelectedId}
@@ -317,30 +423,32 @@ const ProcessDesigner = ({
           <div
             className="tw:w-80 tw:shrink-0 tw:overflow-y-auto tw:border-l tw:border-secondary tw:p-4"
             data-testid="process-designer-panel">
-            <ProcessElementPanel
-              businessProcessFqn={fullyQualifiedName}
-              canEdit={canEdit && !isDirty}
-              element={element}
+            <ProcessPropertiesPanel
+              businessProcess={businessProcess}
+              counts={counts}
+              doc={parsed.ok ? parsed.doc : undefined}
+              flags={flags}
               links={links}
-              onChangeLinks={onChangeLinks}
+              model={model}
+              selected={element}
+              xml={xml}
+              onApplyXml={(text) => push(editXml(text, () => true).xml)}
+              onChangeLinks={handleChangeLinks}
+              onEdit={handleEdit}
+              onUpdateMeta={handleUpdateMeta}
             />
           </div>
         </Box>
-        <Box
-          align="center"
-          className="tw:border-t tw:border-secondary tw:px-4 tw:py-2"
-          data-testid="process-designer-status"
-          justify="between">
-          <Typography color="secondary" size="text-xs">
-            {t('message.bpmn-elements-and-flows', {
-              elements: model?.shapes.size ?? 0,
-              flows: flowCount,
-            })}
-          </Typography>
-          <Typography color="secondary" size="text-xs">
-            {t('label.bpmn-version')}
-          </Typography>
-        </Box>
+        <ProcessStatusBar
+          elementCount={model?.shapes.size ?? 0}
+          flowCount={flowCount}
+          isIssueListOpen={isIssueListOpen}
+          issues={draft?.issues}
+          nameOf={nameOf}
+          savedAt={draft?.draft.savedAt}
+          onIssueListOpenChange={setIsIssueListOpen}
+          onSelectIssue={handleSelectIssue}
+        />
       </Box>
       {isConflict && (
         <ModalOverlay
@@ -368,7 +476,7 @@ const ProcessDesigner = ({
                 <Button
                   color="primary"
                   data-testid="business-process-reload"
-                  onPress={onSaved}>
+                  onPress={onReload}>
                   {t('label.reload')}
                 </Button>
               </Dialog.Footer>
@@ -376,7 +484,7 @@ const ProcessDesigner = ({
           </Modal>
         </ModalOverlay>
       )}
-    </NavigationBlocker>
+    </>
   );
 };
 

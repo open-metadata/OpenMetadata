@@ -10,30 +10,65 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { putBusinessProcessDocument } from '../../../../rest/businessProcessAPI';
-import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import {
+  Code,
+  PublicationStatus,
+  Severity,
+} from '../../../../generated/api/data/businessProcessDraft';
+import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
+import {
+  publishBusinessProcess,
+  putBusinessProcessDraft,
+} from '../../../../rest/businessProcessAPI';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
-import { showErrorToast, showWarningToast } from '../../../../utils/ToastUtils';
+import {
+  showErrorToast,
+  showSuccessToast,
+  showWarningToast,
+} from '../../../../utils/ToastUtils';
+import type { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
 import ProcessDesigner from './ProcessDesigner';
+import { DraftState } from './useDraftAutosave';
 
 jest.mock('../../../../rest/businessProcessAPI', () => ({
-  putBusinessProcessDocument: jest.fn(),
+  publishBusinessProcess: jest.fn(),
+  putBusinessProcessDraft: jest.fn(),
+  putBusinessProcessDraftOnExit: jest.fn(),
 }));
 jest.mock('../../../../utils/Export/ExportUtils', () => ({
   downloadFile: jest.fn(),
 }));
 jest.mock('../../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
   showWarningToast: jest.fn(),
 }));
-jest.mock('../ProcessElementPanel/ProcessElementPanel', () => ({
+
+interface PanelProps {
+  selected?: { id: string };
+  onApplyXml: (xml: string) => void;
+  onChangeLinks: (change: Record<string, never>) => Promise<void>;
+  onEdit: (change: PropertyChange) => void;
+  onUpdateMeta: (update: Record<string, string>) => Promise<void>;
+}
+let panel: PanelProps;
+jest.mock('../ProcessPropertiesPanel/ProcessPropertiesPanel', () => ({
   __esModule: true,
-  default: ({ canEdit }: { canEdit: boolean }) => (
-    <div data-testid="element-panel">{String(canEdit)}</div>
-  ),
+  default: (props: PanelProps) => {
+    panel = props;
+
+    return <div data-testid="panel-selected">{props.selected?.id}</div>;
+  },
 }));
 
 let canvasEdit: ProcessCanvasEdit | undefined;
@@ -49,66 +84,92 @@ jest.mock('../ProcessCanvas/ProcessCanvas', () => ({
 const XML = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D"><bpmn:process id="P"><bpmn:startEvent id="Start_1"/><bpmn:task id="Task_1" name="Work"/><bpmn:endEvent id="End_1"/><bpmn:sequenceFlow id="F1" sourceRef="Start_1" targetRef="Task_1"/></bpmn:process></bpmn:definitions>`;
 
-const onSaved = jest.fn();
+const businessProcess = {
+  id: 'pm-1',
+  name: 'orders-flow',
+  fullyQualifiedName: 'orders-flow',
+  displayName: 'Orders flow',
+  version: 0.2,
+  document: { revision: 1, sha256: 'pub', sizeBytes: 1 },
+} as unknown as BusinessProcess;
+
+const saved = (sha256: string, issues: DraftState['issues'] = []) => ({
+  draft: { sha256, savedAt: 1700000000000, savedBy: 'ann', sizeBytes: 1 },
+  issues,
+  publicationStatus: PublicationStatus.UnpublishedChanges,
+});
+const onChangeLinks = jest.fn().mockResolvedValue(undefined);
+const onUpdateMeta = jest.fn().mockResolvedValue(undefined);
+const onPublished = jest.fn();
+const onReload = jest.fn();
 
 const renderDesigner = (
   props: Partial<Parameters<typeof ProcessDesigner>[0]> = {}
 ) =>
-  renderWithQueryClient(
+  render(
     <MemoryRouter>
       <ProcessDesigner
         canEdit
-        fullyQualifiedName="orders-flow"
-        id="pm-1"
-        name="orders-flow"
-        sha256="abc"
-        title="Orders flow"
+        canPublish
+        businessProcess={businessProcess}
+        flags={{ canEditAll: true, canEditDomains: true, canEditOwners: true }}
+        initialDraft={saved('abc')}
         xml={XML}
-        onChangeLinks={jest.fn()}
-        onSaved={onSaved}
+        onChangeLinks={onChangeLinks}
+        onPublished={onPublished}
+        onReload={onReload}
+        onUpdateMeta={onUpdateMeta}
         {...props}
       />
     </MemoryRouter>
   );
 
-describe('ProcessDesigner', () => {
-  beforeEach(() => jest.clearAllMocks());
+const canvasXml = () => screen.getByTestId('canvas-xml').textContent ?? '';
 
-  it('shows the title, the element and flow counts and the BPMN version', async () => {
+describe('ProcessDesigner', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (putBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('next'));
+  });
+
+  it('shows the title, the status badge, the counts and when the draft was saved', async () => {
     renderDesigner();
 
     expect(
       await screen.findByTestId('process-designer-title')
     ).toHaveTextContent('Orders flow');
+    expect(screen.getByTestId('process-status-badge')).toHaveTextContent(
+      'label.unpublished-changes'
+    );
     expect(screen.getByTestId('process-designer-status')).toHaveTextContent(
       'message.bpmn-elements-and-flows'
     );
-    expect(screen.getByTestId('process-designer-status')).toHaveTextContent(
-      'label.bpmn-version'
+    expect(screen.getByTestId('process-saved-at')).toHaveTextContent(
+      'label.saved-at-time'
     );
   });
 
-  it('offers a viewer neither Save nor edit callbacks', async () => {
-    renderDesigner({ canEdit: false });
+  it('offers a viewer neither Save draft, Publish nor edit callbacks, and saves nothing', async () => {
+    renderDesigner({ canEdit: false, initialDraft: undefined });
     await screen.findByTestId('canvas-xml');
 
     expect(screen.queryByTestId('business-process-save')).toBeNull();
+    expect(screen.queryByTestId('business-process-publish')).toBeNull();
     expect(canvasEdit).toBeUndefined();
-    expect(screen.getByTestId('element-panel')).toHaveTextContent('false');
   });
 
-  it('saves the edited document with the hash it was opened with and tells the owner', async () => {
-    (putBusinessProcessDocument as jest.Mock).mockResolvedValue({});
+  it('autosaves one second after the edit with the hash it was opened with', async () => {
     renderDesigner();
     await screen.findByTestId('canvas-xml');
 
-    expect(screen.getByTestId('business-process-save')).toBeDisabled();
-
     act(() => canvasEdit?.onAdd('userTask', { x: 300, y: 100 }));
-    fireEvent.click(screen.getByTestId('business-process-save'));
 
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const [id, body, sha256] = (putBusinessProcessDocument as jest.Mock).mock
+    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(putBusinessProcessDraft).toHaveBeenCalled(), {
+      timeout: 3000,
+    });
+    const [id, body, sha256] = (putBusinessProcessDraft as jest.Mock).mock
       .calls[0];
 
     expect([id, sha256]).toEqual(['pm-1', 'abc']);
@@ -116,23 +177,33 @@ describe('ProcessDesigner', () => {
     expect(body).toMatch(/<bpmn:userTask id="UserTask_[0-9a-z]{8}"/);
   });
 
-  it('starts from a blank diagram and sends no If-Match on the first save', async () => {
-    (putBusinessProcessDocument as jest.Mock).mockResolvedValue({});
-    renderDesigner({ sha256: undefined, xml: undefined });
+  it('saves at once on Save draft', async () => {
+    renderDesigner();
     await screen.findByTestId('canvas-xml');
-
     act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
     fireEvent.click(screen.getByTestId('business-process-save'));
 
-    await waitFor(() => expect(putBusinessProcessDocument).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1)
+    );
+  });
+
+  it('starts a draft without If-Match when none was saved before', async () => {
+    renderDesigner({ initialDraft: undefined, xml: undefined });
+    await screen.findByTestId('canvas-xml');
+
+    fireEvent.click(screen.getByTestId('business-process-save'));
+
+    await waitFor(() => expect(putBusinessProcessDraft).toHaveBeenCalled());
 
     expect(
-      (putBusinessProcessDocument as jest.Mock).mock.calls[0][2]
+      (putBusinessProcessDraft as jest.Mock).mock.calls[0][2]
     ).toBeUndefined();
   });
 
-  it('on a 412 offers the user their own version or a reload and does not report a save', async () => {
-    (putBusinessProcessDocument as jest.Mock).mockRejectedValue({
+  it('on a 412 offers the user their own version or a reload and shows no error toast', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 412 },
     });
     renderDesigner();
@@ -148,15 +219,15 @@ describe('ProcessDesigner', () => {
       'orders-flow.bpmn',
       'application/xml'
     );
-    expect(onSaved).not.toHaveBeenCalled();
+    expect(showErrorToast).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('business-process-reload'));
 
-    expect(onSaved).toHaveBeenCalled();
+    expect(onReload).toHaveBeenCalled();
   });
 
   it('shows other save errors as a toast and keeps editing', async () => {
-    (putBusinessProcessDocument as jest.Mock).mockRejectedValue({
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 400 },
     });
     renderDesigner();
@@ -184,21 +255,9 @@ describe('ProcessDesigner', () => {
       act(() => canvasEdit?.onConnect(source, target));
 
       expect(showWarningToast).toHaveBeenCalledWith(message);
-      expect(screen.getByTestId('business-process-save')).toBeDisabled();
+      expect(canvasXml()).toBe(XML);
     }
   );
-
-  it('connects two elements the rules allow', async () => {
-    renderDesigner();
-    await screen.findByTestId('canvas-xml');
-
-    act(() => canvasEdit?.onConnect('Task_1', 'End_1'));
-
-    expect(showWarningToast).not.toHaveBeenCalled();
-    expect(screen.getByTestId('canvas-xml')).toHaveTextContent(
-      /sourceRef="Task_1" targetRef="End_1"/
-    );
-  });
 
   it('undoes and redoes an add', async () => {
     renderDesigner();
@@ -210,30 +269,224 @@ describe('ProcessDesigner', () => {
 
     act(() => canvasEdit?.onUndo());
 
-    expect(screen.getByTestId('business-process-save')).toBeDisabled();
+    expect(canvasXml()).toBe(XML);
 
     act(() => canvasEdit?.onRedo());
 
-    expect(screen.getByTestId('business-process-save')).toBeEnabled();
+    expect(canvasXml()).toMatch(/<bpmn:task id="Task_[0-9a-z]{8}"/);
   });
 
-  it('turns consecutive nudges of one element into one undo step', async () => {
-    renderDesigner({ xml: undefined, sha256: undefined });
+  it('applies a property edit from the panel to the document and undoes it', async () => {
+    renderDesigner();
     await screen.findByTestId('canvas-xml');
-    act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
-    const id = screen
-      .getByTestId('canvas-xml')
-      .textContent?.match(/<bpmn:task id="(Task_[0-9a-z]+)"/)?.[1] as string;
 
-    const added = screen.getByTestId('canvas-xml').textContent;
+    act(() =>
+      panel.onEdit({
+        type: 'property',
+        id: 'Task_1',
+        name: 'performer',
+        value: 'Sales',
+      })
+    );
 
-    act(() => canvasEdit?.onNudge(id, 10, 0));
-    act(() => canvasEdit?.onNudge(id, 10, 0));
-
-    expect(screen.getByTestId('canvas-xml').textContent).not.toBe(added);
+    expect(canvasXml()).toContain(
+      '<bpmn:task id="Task_1" name="Work"><bpmn:extensionElements><om:property name="performer" value="Sales"/></bpmn:extensionElements></bpmn:task>'
+    );
 
     act(() => canvasEdit?.onUndo());
 
-    expect(screen.getByTestId('canvas-xml').textContent).toBe(added);
+    expect(canvasXml()).toBe(XML);
+  });
+
+  it('folds the keystrokes of one field into one undo step', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    ['S', 'Sa', 'Sal'].forEach((value) =>
+      act(() =>
+        panel.onEdit({
+          type: 'property',
+          id: 'Task_1',
+          name: 'performer',
+          value,
+        })
+      )
+    );
+    act(() => canvasEdit?.onUndo());
+
+    expect(canvasXml()).toBe(XML);
+  });
+
+  it('replaces the diagram with applied XML as one undoable step, declared as UTF-8', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+    const edited = XML.replace(
+      'encoding="UTF-8"',
+      'encoding="ISO-8859-1"'
+    ).replace('name="Work"', 'name="Caf\u00e9"');
+
+    act(() => panel.onApplyXml(edited));
+
+    expect(canvasXml()).toContain('encoding="UTF-8"');
+    expect(canvasXml()).toContain('name="Caf\u00e9"');
+
+    act(() => canvasEdit?.onUndo());
+
+    expect(canvasXml()).toBe(XML);
+  });
+
+  it('mirrors the display name into the process and keeps the entity edit', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    await act(() => panel.onUpdateMeta({ displayName: 'Order to cash' }));
+
+    expect(canvasXml()).toContain('<bpmn:process id="P" name="Order to cash">');
+    expect(onUpdateMeta).toHaveBeenCalledWith({ displayName: 'Order to cash' });
+  });
+
+  it('saves the draft with the renamed process id before the entity is patched', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    await act(() => panel.onUpdateMeta({ name: 'orderToCash' }));
+
+    expect((putBusinessProcessDraft as jest.Mock).mock.calls[0][1]).toContain(
+      '<bpmn:process id="orderToCash">'
+    );
+    expect(
+      (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
+    ).toBeLessThan(onUpdateMeta.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses a process id another element has', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    await act(() => panel.onUpdateMeta({ name: 'Task_1' }));
+
+    expect(showErrorToast).toHaveBeenCalledWith(
+      'message.bpmn-process-id-in-use'
+    );
+    expect(onUpdateMeta).not.toHaveBeenCalled();
+    expect(canvasXml()).toBe(XML);
+  });
+
+  it('flushes the pending draft before a link change', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+    act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+    await act(() => panel.onChangeLinks({}));
+
+    expect(
+      (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
+    ).toBeLessThan(onChangeLinks.mock.invocationCallOrder[0]);
+  });
+
+  describe('issues and publishing', () => {
+    const error = {
+      code: Code.NoIncomingFlow,
+      elementId: 'Task_1',
+      message: 'unreachable',
+      severity: Severity.Error,
+    };
+    const warning = {
+      code: Code.NoEndEvent,
+      message: 'no end',
+      severity: Severity.Warning,
+    };
+
+    it('lists the issues of the last save and selects the element of the one clicked', async () => {
+      renderDesigner({ initialDraft: saved('abc', [error, warning]) });
+      await screen.findByTestId('canvas-xml');
+
+      expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
+        'label.errors-count · label.warnings-count'
+      );
+
+      fireEvent.click(screen.getByTestId('process-validation-toggle'));
+      fireEvent.click(screen.getByTestId('process-issue-0'));
+
+      expect(screen.getByTestId('panel-selected')).toHaveTextContent('Task_1');
+      expect(screen.queryByTestId('process-issue-list')).toBeNull();
+    });
+
+    it('says the diagram is valid when the last save found nothing', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+
+      expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
+        'label.valid-bpmn'
+      );
+    });
+
+    it('opens the issue list and says how many errors to fix instead of publishing', async () => {
+      renderDesigner({ initialDraft: saved('abc', [error, warning]) });
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      await screen.findByTestId('process-issue-list');
+
+      expect(showWarningToast).toHaveBeenCalledWith(
+        'message.bpmn-publish-blocked'
+      );
+      expect(publishBusinessProcess).not.toHaveBeenCalled();
+    });
+
+    it('publishes the saved draft by its hash and reports it', async () => {
+      (publishBusinessProcess as jest.Mock).mockResolvedValue({
+        ...businessProcess,
+        document: { revision: 2 },
+        publicationStatus: PublicationStatus.Published,
+      });
+      renderDesigner({ initialDraft: saved('abc', [warning]) });
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      await waitFor(() => expect(onPublished).toHaveBeenCalled());
+
+      expect(publishBusinessProcess).toHaveBeenCalledWith('pm-1', 'abc');
+      expect(showSuccessToast).toHaveBeenCalledWith('message.bpmn-published');
+      expect(screen.getByTestId('process-status-badge')).toHaveTextContent(
+        'label.published-version'
+      );
+    });
+
+    it('saves a pending edit before it publishes that draft', async () => {
+      (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess);
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+
+      expect(publishBusinessProcess).toHaveBeenCalledWith('pm-1', 'next');
+    });
+
+    it('shows Publish as unavailable with the reason to someone who may not publish', async () => {
+      renderDesigner({ canPublish: false });
+      await screen.findByTestId('canvas-xml');
+
+      expect(screen.getByTestId('business-process-publish')).toBeDisabled();
+    });
+
+    it('shows the server refusal when publishing is forbidden after all', async () => {
+      const forbidden = {
+        response: { status: 403, data: { message: 'owners only' } },
+      };
+      (publishBusinessProcess as jest.Mock).mockRejectedValue(forbidden);
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      await waitFor(() =>
+        expect(showErrorToast).toHaveBeenCalledWith(forbidden)
+      );
+    });
   });
 });

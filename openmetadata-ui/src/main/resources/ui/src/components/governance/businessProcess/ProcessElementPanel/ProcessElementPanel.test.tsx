@@ -13,7 +13,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
-import { ShapeInfo } from '../ProcessCanvas/bpmn.types';
+import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import ProcessElementPanel from './ProcessElementPanel';
 
 jest.mock(
@@ -21,41 +21,40 @@ jest.mock(
   () => ({
     __esModule: true,
     default: ({
-      value,
       onChange,
       renderTrigger,
     }: {
-      value: { reference: unknown }[];
-      onChange: (next: unknown[]) => void;
+      onChange: (next: unknown) => void;
       renderTrigger: (state: { open: () => void }) => JSX.Element;
-    }) => (
-      <>
-        {renderTrigger({
-          open: () =>
-            onChange([
-              ...value,
-              {
-                reference: { id: 't-2', type: 'table', name: 'customers' },
-              },
-            ]),
-        })}
-      </>
-    ),
+    }) =>
+      renderTrigger({
+        open: () =>
+          onChange({
+            reference: { id: 't-2', type: 'table', name: 'customers' },
+          }),
+      }),
   })
 );
 
-const dataStore: ShapeInfo = {
-  id: 'DS_1',
-  kind: 'dataStore',
-  name: 'Orders DB',
-  documentation: 'Holds every order',
-  laneIds: [],
-  isCollection: false,
-  isParallelEventGateway: false,
+const XML =
+  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
+const parsed = parseBpmnXml(XML);
+if (!parsed.ok) {
+  throw new Error(parsed.error);
+}
+const { doc, model } = parsed;
+const shapeOf = (id: string) => {
+  const found = model.shapes.get(id);
+  if (!found) {
+    throw new Error(`no shape ${id}`);
+  }
+
+  return found;
 };
 
 const links: BusinessProcessLinks = {
-  hiddenLinks: 2,
+  hiddenLinks: 0,
+  restricted: [{ elementId: 'DS_1', count: 2 }],
   linkTargets: [{ kind: 'dataStore', entityTypes: ['table'] }],
   links: [
     {
@@ -65,6 +64,16 @@ const links: BusinessProcessLinks = {
         type: 'table',
         name: 'orders',
         fullyQualifiedName: 'db.orders',
+      },
+    },
+    {
+      deleted: true,
+      elementId: 'DS_1',
+      entity: {
+        id: 't-3',
+        type: 'table',
+        name: 'old',
+        fullyQualifiedName: 'db.old',
       },
     },
     {
@@ -82,65 +91,61 @@ const links: BusinessProcessLinks = {
 
 const renderPanel = (props = {}) => {
   const onChangeLinks = jest.fn().mockResolvedValue(undefined);
+  const onEdit = jest.fn();
 
   render(
     <MemoryRouter>
       <ProcessElementPanel
         canEdit
+        canEditLinks
         businessProcessFqn="orders-flow"
-        element={dataStore}
+        doc={doc}
+        element={shapeOf('DS_1')}
         links={links}
+        model={model}
         onChangeLinks={onChangeLinks}
+        onEdit={onEdit}
         {...props}
       />
     </MemoryRouter>
   );
 
-  return onChangeLinks;
+  return { onChangeLinks, onEdit };
 };
 
 describe('ProcessElementPanel', () => {
-  it('shows the selected element, its links, removed-element links and the hidden count', () => {
+  it('shows the element, its links, a deleted badge, restricted rows and removed-element links', () => {
     renderPanel();
 
-    expect(screen.getByTestId('process-element-name')).toHaveTextContent(
+    expect(screen.getByTestId('process-element-kind')).toHaveTextContent(
+      'label.bpmn-tag: bpmn:dataStore'
+    );
+    expect(screen.getByTestId('process-element-id')).toHaveTextContent(
+      'label.id: DS_1'
+    );
+    expect(screen.getByTestId('process-element-name-input')).toHaveValue(
       'Orders DB'
     );
-    expect(screen.getByTestId('process-element-kind')).toHaveTextContent(
-      'dataStore'
-    );
-    expect(
-      screen.getByTestId('process-element-documentation')
-    ).toHaveTextContent('Holds every order');
     expect(screen.getByTestId('process-link-t-1')).toHaveTextContent('orders');
+    expect(screen.getByTestId('deleted-asset-t-3')).toBeInTheDocument();
+    expect(screen.getAllByTestId('restricted-asset')).toHaveLength(2);
     expect(screen.getByTestId('process-dangling-links')).toHaveTextContent(
       'Gone_1: legacy'
     );
-    expect(screen.getByTestId('process-hidden-links')).toBeInTheDocument();
   });
 
   it('removes a link with the literal remove payload', () => {
-    const onChangeLinks = renderPanel();
+    const { onChangeLinks } = renderPanel();
 
     fireEvent.click(screen.getByTestId('unlink-t-1'));
 
     expect(onChangeLinks).toHaveBeenCalledWith({
-      remove: [
-        {
-          elementId: 'DS_1',
-          entity: {
-            id: 't-1',
-            type: 'table',
-            name: 'orders',
-            fullyQualifiedName: 'db.orders',
-          },
-        },
-      ],
+      remove: [links.links[0]],
     });
   });
 
   it('removes a link to an element that left the diagram', () => {
-    const onChangeLinks = renderPanel();
+    const { onChangeLinks } = renderPanel();
 
     fireEvent.click(screen.getByTestId('unlink-t-9'));
 
@@ -150,7 +155,7 @@ describe('ProcessElementPanel', () => {
   });
 
   it('adds the asset a picker selects with the literal add payload', () => {
-    const onChangeLinks = renderPanel();
+    const { onChangeLinks } = renderPanel();
 
     fireEvent.click(screen.getByRole('button', { name: 'label.link-entity' }));
 
@@ -160,8 +165,8 @@ describe('ProcessElementPanel', () => {
     });
   });
 
-  it('offers no picker for a kind the server does not allow links on', () => {
-    renderPanel({ element: { ...dataStore, kind: 'startEvent' } });
+  it('offers no link section for a kind the server does not allow links on', () => {
+    renderPanel({ element: shapeOf('S') });
 
     expect(
       screen.queryByRole('button', { name: 'label.link-entity' })
@@ -169,12 +174,41 @@ describe('ProcessElementPanel', () => {
     expect(screen.queryByTestId('process-link-t-1')).not.toBeInTheDocument();
   });
 
-  it('hides every edit action without edit permission', () => {
-    renderPanel({ canEdit: false });
+  it('hides link edit actions when links cannot be edited', () => {
+    renderPanel({ canEditLinks: false });
 
     expect(screen.queryByTestId('unlink-t-1')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'label.link-entity' })
     ).not.toBeInTheDocument();
+  });
+
+  it('emits a name edit for the selected element', () => {
+    const { onEdit } = renderPanel({ element: shapeOf('U') });
+
+    fireEvent.change(screen.getByTestId('process-element-name-input'), {
+      target: { value: 'Approve' },
+    });
+
+    expect(onEdit).toHaveBeenCalledWith({
+      type: 'name',
+      id: 'U',
+      value: 'Approve',
+    });
+  });
+
+  it('emits a performer edit on an activity', () => {
+    const { onEdit } = renderPanel({ element: shapeOf('U') });
+
+    fireEvent.change(screen.getByTestId('process-element-performer'), {
+      target: { value: 'Finance' },
+    });
+
+    expect(onEdit).toHaveBeenCalledWith({
+      type: 'property',
+      id: 'U',
+      name: 'performer',
+      value: 'Finance',
+    });
   });
 });

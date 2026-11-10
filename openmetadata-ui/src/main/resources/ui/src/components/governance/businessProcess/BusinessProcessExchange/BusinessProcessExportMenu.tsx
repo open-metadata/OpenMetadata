@@ -24,7 +24,7 @@ import { ExportSource } from './bpmnExport.utils';
 const EXPORTS: { kind: ExportKind; labelKey: string; hintKey: string }[] = [
   {
     kind: 'bpmn',
-    labelKey: 'label.bpmn-xml',
+    labelKey: 'label.bpmn-xml-file',
     hintKey: 'message.business-process-export-bpmn-hint',
   },
   {

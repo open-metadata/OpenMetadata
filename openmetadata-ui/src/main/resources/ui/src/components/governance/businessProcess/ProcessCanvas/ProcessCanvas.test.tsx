@@ -55,7 +55,7 @@ describe('ProcessCanvas', () => {
   it('hands reactflow parents before children and the link and selection state', () => {
     render(
       <ProcessCanvas
-        linkedElementIds={['taskA']}
+        linkCounts={{ taskA: 2 }}
         selectedElementId="sub"
         xml={COLLABORATION_XML}
       />
@@ -83,8 +83,10 @@ describe('ProcessCanvas', () => {
       'sub',
     ]);
     expect(
-      mockProps.nodes.filter((n) => n.data.isLinked).map((n) => n.id)
-    ).toEqual(['taskA']);
+      mockProps.nodes
+        .filter((n) => n.data.linkCount > 0)
+        .map((n) => [n.id, n.data.linkCount])
+    ).toEqual([['taskA', 2]]);
     expect(mockProps.edges.map((e) => e.id)).toEqual([
       'f1',
       'f2',

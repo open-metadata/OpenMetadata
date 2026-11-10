@@ -175,47 +175,34 @@ const resolveAsset = async (asset: ImportedAsset) => {
   }
 };
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
- * Links imported assets to a draft. A change that fails as a whole is retried one link at a time to
- * learn which ones the server refuses; `retries` waits `retryAfterMs` and tries the refused ones again,
- * for a draft that is still being saved.
+ * Links imported assets to a draft that already holds the document. A change that fails as a whole is
+ * retried one link at a time to learn which ones the server refuses.
  */
 export const linkImportedAssets = async (
   id: string,
-  assets: ImportedAsset[],
-  options: { retries?: number; retryAfterMs?: number } = {}
+  assets: ImportedAsset[]
 ): Promise<LinkOutcome> => {
   const resolved = await Promise.all(assets.map(resolveAsset));
   const unresolved = assets.filter((_, i) => !resolved[i]);
-  let pending = resolved.flatMap((r) => r ?? []);
-  const patch = (items: typeof pending) =>
+  const found = resolved.flatMap((r) => r ?? []);
+  const patch = (items: typeof found) =>
     patchBusinessProcessLinks(id, {
       add: items.map(({ asset, id: entityId }) => ({
         elementId: asset.elementId,
         entity: { id: entityId, type: asset.type },
       })),
     });
-
-  for (let attempt = 0; pending.length > 0; attempt++) {
-    try {
-      await patch(pending);
-      pending = [];
-    } catch {
-      const failed: typeof pending = [];
-      for (const item of pending) {
-        await patch([item]).catch(() => failed.push(item));
+  const refused: ImportedAsset[] = [];
+  if (found.length > 0) {
+    await patch(found).catch(async () => {
+      for (const item of found) {
+        await patch([item]).catch(() => refused.push(item.asset));
       }
-      pending = failed;
-    }
-    if (pending.length === 0 || attempt >= (options.retries ?? 0)) {
-      break;
-    }
-    await wait(options.retryAfterMs ?? 0);
+    });
   }
 
-  return { unresolved, refused: pending.map(({ asset }) => asset) };
+  return { unresolved, refused };
 };
 
 const resolveDomain = async (name?: string) => {

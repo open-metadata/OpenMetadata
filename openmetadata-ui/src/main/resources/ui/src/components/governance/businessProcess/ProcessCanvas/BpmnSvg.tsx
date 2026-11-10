@@ -21,7 +21,7 @@ interface BpmnSvgProps {
   model: BpmnModel;
   /** which diagram of a multi-diagram file to draw, defaults to the first */
   diagramIndex?: number;
-  linkedElementIds?: ReadonlySet<string>;
+  linkCounts?: Readonly<Record<string, number>>;
   selectedElementId?: string;
   title?: string;
 }
@@ -30,7 +30,7 @@ interface BpmnSvgProps {
 const BpmnSvg = ({
   model,
   diagramIndex = 0,
-  linkedElementIds,
+  linkCounts,
   selectedElementId,
   title,
 }: BpmnSvgProps) => {
@@ -57,8 +57,8 @@ const BpmnSvg = ({
           transform={`translate(${shape.bounds.x},${shape.bounds.y})`}>
           <ShapeGlyph
             info={info}
-            isLinked={linkedElementIds?.has(info.id)}
             isSelected={info.id === selectedElementId}
+            linkCount={linkCounts?.[info.id]}
             shape={shape}
           />
         </g>

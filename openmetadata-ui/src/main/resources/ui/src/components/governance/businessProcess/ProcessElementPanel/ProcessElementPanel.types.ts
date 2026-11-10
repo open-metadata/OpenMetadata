@@ -16,7 +16,8 @@ import {
   BusinessProcessLinks,
   ElementLink,
 } from '../../../../generated/api/data/businessProcessLinks';
-import { EdgeInfo, ShapeInfo } from '../ProcessCanvas/bpmn.types';
+import { BpmnModel, EdgeInfo, ShapeInfo } from '../ProcessCanvas/bpmn.types';
+import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 
 type ChangeLinks = (change: BusinessProcessLinkChange) => Promise<void>;
 
@@ -28,11 +29,17 @@ export interface LinkPickerGroups {
 }
 
 export interface ProcessElementPanelProps {
+  /** the diagram's properties can be edited */
   canEdit: boolean;
-  element?: ShapeInfo | EdgeInfo;
+  /** the element's links can be edited */
+  canEditLinks: boolean;
+  doc: XMLDocument;
+  element: ShapeInfo | EdgeInfo;
   links?: BusinessProcessLinks;
+  model: BpmnModel;
   businessProcessFqn: string;
   onChangeLinks: ChangeLinks;
+  onEdit: (change: PropertyChange) => void;
 }
 
 export interface LinkRowProps {
@@ -47,6 +54,8 @@ export interface ElementLinksProps {
   elementId: string;
   groups: LinkPickerGroups;
   links: ElementLink[];
+  /** links on this element that the caller may not view, shown as "Restricted asset" */
+  restrictedCount: number;
   businessProcessFqn: string;
   onChangeLinks: ChangeLinks;
 }

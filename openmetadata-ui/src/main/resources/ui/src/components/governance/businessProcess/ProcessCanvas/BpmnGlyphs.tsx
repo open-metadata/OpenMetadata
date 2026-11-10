@@ -518,23 +518,25 @@ const ShapeLabel = (props: BodyProps) => {
   );
 };
 
-export const LinkBadge = ({ x, y }: Point) => (
+export const LinkBadge = ({ x, y, count }: Point & { count: number }) => (
   <g data-testid="bpmn-link-badge" transform={`translate(${x},${y})`}>
-    <circle fill={ACCENT} r="7" />
-    <path
-      d="M-2.2,1.6 A2,2 0 0 1 -2.2,-1.6 H-0.6 M2.2,-1.6 A2,2 0 0 1 2.2,1.6 H0.6 M-1.4,0 H1.4"
-      fill="none"
-      stroke={PAPER}
-      strokeLinecap="round"
-      strokeWidth="1.3"
-    />
+    <circle fill={ACCENT} r="8" />
+    <text
+      dominantBaseline="central"
+      fill={PAPER}
+      fontSize="10"
+      fontWeight="600"
+      textAnchor="middle">
+      {count}
+    </text>
   </g>
 );
 
 interface ShapeGlyphProps {
   info: ShapeInfo;
   shape: DiShape;
-  isLinked?: boolean;
+  /** how many catalog assets the element links to; a badge shows it when above zero */
+  linkCount?: number;
   isSelected?: boolean;
 }
 
@@ -542,7 +544,7 @@ interface ShapeGlyphProps {
 export const ShapeGlyph = ({
   info,
   shape,
-  isLinked = false,
+  linkCount = 0,
   isSelected = false,
 }: ShapeGlyphProps) => {
   const { width: w, height: h } = shape.bounds;
@@ -555,7 +557,7 @@ export const ShapeGlyph = ({
       data-kind={info.kind}>
       <ShapeBody {...body} />
       <ShapeLabel {...body} />
-      {isLinked && <LinkBadge x={w - 4} y={4} />}
+      {linkCount > 0 && <LinkBadge count={linkCount} x={w - 4} y={h - 4} />}
       {isSelected && (
         <rect
           data-marker="selection"

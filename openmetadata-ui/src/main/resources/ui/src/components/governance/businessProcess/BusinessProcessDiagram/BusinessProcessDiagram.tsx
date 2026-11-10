@@ -10,79 +10,77 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Box,
-  Button,
-  FileUploadDropZone,
-} from '@openmetadata/ui-core-components';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { useCallback, useMemo, useState } from 'react';
+import { compare } from 'fast-json-patch';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+import { EntityType } from '../../../../enums/entity.enum';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import {
-  getBusinessProcessDocument,
-  getBusinessProcessLinks,
+  patchBusinessProcess,
   patchBusinessProcessLinks,
-  putBusinessProcessDocument,
+  putBusinessProcessDraft,
 } from '../../../../rest/businessProcessAPI';
-import { BUSINESS_PROCESS_QUERY_ROOT } from '../../../../rest/queries/businessProcessQuery';
+import {
+  businessProcessQueryKey,
+  BUSINESS_PROCESS_QUERY_ROOT,
+} from '../../../../rest/queries/businessProcessQuery';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import CreatePlaceholder from '../../../common/EmptyPlaceholder/CreatePlaceholder';
 import Loader from '../../../common/Loader/Loader';
 import BusinessProcessExportMenu from '../BusinessProcessExchange/BusinessProcessExportMenu';
 import BusinessProcessImportAction from '../BusinessProcessExchange/BusinessProcessImportAction';
 import ProcessDesigner from '../ProcessDesigner/ProcessDesigner';
-import {
-  BPMN_ACCEPTED_FILE_TYPES,
-  PRECONDITION_STATUSES,
-} from './BusinessProcessDiagram.constants';
+import { useCanPublish } from '../ProcessDesigner/useCanPublish';
+import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
+import { PRECONDITION_STATUSES } from './BusinessProcessDiagram.constants';
+import BusinessProcessEmpty from './BusinessProcessEmpty';
+import { useBusinessProcessSource } from './useBusinessProcessSource';
 
 interface BusinessProcessDiagramProps {
-  canEdit: boolean;
+  flags: Pick<
+    DerivedPermissionFlags,
+    'canEditAll' | 'canEditDomains' | 'canEditOwners'
+  >;
   businessProcess: BusinessProcess;
 }
 
-/** Loads a business process's document and links and opens them in the designer. */
 const BusinessProcessDiagram = ({
-  canEdit,
+  flags,
   businessProcess,
 }: BusinessProcessDiagramProps) => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const canPublish = useCanPublish(businessProcess);
   const [isDrawing, setIsDrawing] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [droppedFile, setDroppedFile] = useState<File>();
+  const [generation, setGeneration] = useState(0);
   const { id, name, fullyQualifiedName = name } = businessProcess;
-  const sha256 = businessProcess.document?.sha256;
-  const linksKey = useMemo(() => ['businessProcessLinks', id], [id]);
+  const { canEditAll: canEdit } = flags;
+  const { draft, hasContent, isLoading, links, linksKey, xml } =
+    useBusinessProcessSource(businessProcess, canEdit, generation);
 
-  const { data: xml, isLoading } = useQuery({
-    queryKey: ['businessProcessDocument', id, sha256],
-    queryFn: () => getBusinessProcessDocument(id),
-    enabled: Boolean(sha256),
-  });
-  const { data: links } = useQuery({
-    queryKey: linksKey,
-    queryFn: () => getBusinessProcessLinks(id),
-  });
-
-  const refresh = useCallback(() => {
+  const reload = useCallback(() => {
+    setIsDrawing(false);
+    setGeneration((current) => current + 1);
     queryClient.invalidateQueries({ queryKey: [BUSINESS_PROCESS_QUERY_ROOT] });
-    queryClient.invalidateQueries({ queryKey: linksKey });
-  }, [linksKey, queryClient]);
+  }, [queryClient]);
 
   const upload = useMutation({
-    mutationFn: (file: File) => putBusinessProcessDocument(id, file, sha256),
-    onSuccess: refresh,
+    mutationFn: (file: File) =>
+      putBusinessProcessDraft(id, file, draft?.draft.sha256),
+    onSuccess: reload,
     onError: (error: AxiosError) => {
       if (PRECONDITION_STATUSES.includes(error.response?.status ?? 0)) {
         showErrorToast(t('message.business-process-document-changed'));
-        queryClient.invalidateQueries({
-          queryKey: [BUSINESS_PROCESS_QUERY_ROOT],
-        });
+        reload();
       } else {
         showErrorToast(error);
       }
@@ -104,6 +102,11 @@ const BusinessProcessDiagram = ({
     setIsImportOpen(true);
   }, []);
 
+  const handleDropFile = useCallback((file: File) => {
+    setDroppedFile(file);
+    setIsImportOpen(true);
+  }, []);
+
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
       try {
@@ -118,53 +121,62 @@ const BusinessProcessDiagram = ({
     [id, linksKey, queryClient]
   );
 
-  if (!sha256 && !isDrawing) {
-    return (
-      <div
-        className="tw:relative tw:min-h-96"
-        data-testid="business-process-empty">
-        <CreatePlaceholder
-          description={t('message.business-process-no-document')}
-          footer={
-            canEdit ? (
-              <Box align="center" direction="col" gap={3}>
-                <FileUploadDropZone
-                  accept={BPMN_ACCEPTED_FILE_TYPES.join(',')}
-                  allowsMultiple={false}
-                  clickToUploadLabel={t('label.upload')}
-                  data-testid="business-process-dropzone"
-                  input-data-testid="business-process-upload-input"
-                  orDragAndDropLabel={t('label.or-drag-and-drop')}
-                  onDropFiles={handleSelectFile}
-                />
-                <Button
-                  color="secondary"
-                  data-testid="business-process-draw"
-                  size="sm"
-                  onPress={() => setIsDrawing(true)}>
-                  {t('label.draw')}
-                </Button>
-              </Box>
-            ) : undefined
-          }
-          title={t('label.no-entity', { entity: t('label.process') })}
-        />
-      </div>
-    );
+  const handleUpdateMeta = useCallback(
+    async (update: MetaUpdate) => {
+      try {
+        const saved = await patchBusinessProcess(
+          id,
+          compare(businessProcess, { ...businessProcess, ...update })
+        );
+        const merged = { ...businessProcess, ...saved };
+        queryClient.setQueryData(
+          businessProcessQueryKey(merged.fullyQualifiedName ?? merged.name),
+          merged
+        );
+        if (merged.fullyQualifiedName !== fullyQualifiedName) {
+          navigate(
+            getEntityDetailsPath(
+              EntityType.BUSINESS_PROCESS,
+              merged.fullyQualifiedName ?? merged.name
+            ),
+            { replace: true }
+          );
+        }
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      }
+    },
+    [businessProcess, fullyQualifiedName, id, navigate, queryClient]
+  );
+
+  const handlePublished = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: [BUSINESS_PROCESS_QUERY_ROOT] });
+    queryClient.invalidateQueries({ queryKey: linksKey });
+  }, [linksKey, queryClient]);
+
+  if (isLoading) {
+    return <Loader />;
   }
 
-  if (sha256 && (isLoading || xml === undefined)) {
-    return <Loader />;
+  if (!hasContent && !isDrawing) {
+    return (
+      <BusinessProcessEmpty
+        canEdit={canEdit}
+        onDraw={() => setIsDrawing(true)}
+        onSelectFile={handleSelectFile}
+      />
+    );
   }
 
   return (
     <ProcessDesigner
+      businessProcess={businessProcess}
       canEdit={canEdit}
-      fullyQualifiedName={fullyQualifiedName}
-      id={id}
-      key={sha256 ?? 'new'}
+      canPublish={canPublish}
+      flags={flags}
+      initialDraft={draft}
+      key={`${id}:${generation}`}
       links={links}
-      name={name}
       renderActions={({ xml: current, replaceXml }) => (
         <>
           {canEdit && (
@@ -175,6 +187,9 @@ const BusinessProcessDiagram = ({
               isOpen={isImportOpen}
               processId={name}
               replaceXml={replaceXml}
+              onLinked={() =>
+                queryClient.invalidateQueries({ queryKey: linksKey })
+              }
               onOpenChange={(open) => {
                 setIsImportOpen(open);
                 if (!open) {
@@ -195,12 +210,12 @@ const BusinessProcessDiagram = ({
           />
         </>
       )}
-      sha256={sha256}
-      title={getEntityName(businessProcess)}
       xml={xml}
       onChangeLinks={handleChangeLinks}
       onDropFile={canEdit ? handleDropFile : undefined}
-      onSaved={refresh}
+      onPublished={handlePublished}
+      onReload={reload}
+      onUpdateMeta={handleUpdateMeta}
     />
   );
 };

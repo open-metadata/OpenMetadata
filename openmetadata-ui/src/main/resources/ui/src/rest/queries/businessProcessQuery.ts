@@ -21,6 +21,8 @@ export const BUSINESS_PROCESS_DEFAULT_FIELDS = [
   TabSpecificField.DATA_PRODUCTS,
   TabSpecificField.VOTES,
   'document',
+  'publicationStatus',
+  'draft',
 ].join(',');
 
 export const BUSINESS_PROCESS_QUERY_ROOT = 'businessProcess';

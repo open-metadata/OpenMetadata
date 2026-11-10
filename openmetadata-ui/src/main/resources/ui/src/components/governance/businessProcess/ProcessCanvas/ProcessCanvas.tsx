@@ -72,7 +72,7 @@ import { useRename } from './useRename';
 export type { ProcessCanvasEdit, ProcessCanvasProps };
 
 const HIT_WIDTH = 14;
-const NO_LINKS: readonly string[] = [];
+const NO_LINKS: Readonly<Record<string, number>> = {};
 const MIN_SHAPE_SIZE = 30;
 const HIDDEN_HANDLE = 'tw:opacity-0 tw:pointer-events-none';
 
@@ -169,8 +169,8 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
         width={width}>
         <ShapeGlyph
           info={data.info}
-          isLinked={data.isLinked}
           isSelected={selected}
+          linkCount={data.linkCount}
           shape={{ ...data.shape, bounds: { ...bounds, width, height } }}
         />
         {isEditable && isContainer && onHeaderDown && (
@@ -227,7 +227,7 @@ interface ModelCanvasProps
 const ModelCanvas = ({
   model,
   diagram,
-  linkedElementIds = NO_LINKS,
+  linkCounts = NO_LINKS,
   selectedElementId,
   edit,
   onSelectElement,
@@ -236,7 +236,6 @@ const ModelCanvas = ({
   const viewport = useViewport();
   const hostRef = useRef<HTMLDivElement>(null);
   const stopTracking = useRef<() => void>();
-  const linked = useMemo(() => new Set(linkedElementIds), [linkedElementIds]);
 
   const [isSnapOn, setSnapOn] = useState(true);
   const [isDragging, setDragging] = useState(false);
@@ -274,8 +273,8 @@ const ModelCanvas = ({
   useEffect(() => () => stopTracking.current?.(), []);
 
   const graph = useMemo(
-    () => buildGraph(model, diagram, linked, edit, handleHeaderDown, t),
-    [model, diagram, linked, edit, handleHeaderDown, t]
+    () => buildGraph(model, diagram, linkCounts, edit, handleHeaderDown, t),
+    [model, diagram, linkCounts, edit, handleHeaderDown, t]
   );
   useEffect(() => setFlowNodes(graph.nodes), [graph.nodes]);
 

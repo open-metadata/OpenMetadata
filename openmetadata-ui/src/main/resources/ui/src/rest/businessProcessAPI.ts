@@ -27,6 +27,8 @@ import { ListParams } from '../interface/API.interface';
 import type { QueryVote } from '../interface/entity/vote.interface';
 import { decodeBpmnBytes } from '../utils/BpmnDocumentUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
+import { getOidcToken } from '../utils/SwTokenStorageUtils';
+import { getApiBaseUrl } from './apiBaseUrl';
 import APIClient from './axiosClient';
 
 const BASE_URL = '/businessProcesses';
@@ -130,6 +132,7 @@ export const removeBusinessProcessFollower = async (
   return response.data;
 };
 
+/** The published document, decoded by the encoding it declares (`responseType: 'text'` would always read UTF-8). */
 export const getBusinessProcessDocument = async (
   id: string,
   version?: string
@@ -143,36 +146,13 @@ export const getBusinessProcessDocument = async (
     }
   );
 
-  return decodeBpmnBytes(new Uint8Array(response.data));
+  return decodeBpmnBytes(response.data);
 };
 
-/** The working draft; needs EditAll. `xml` is the draft decoded by the encoding it declares. */
 export const getBusinessProcessDraft = async (id: string) => {
   const response = await APIClient.get<BusinessProcessDraft>(
     `${BASE_URL}/${id}/draft`
   );
-
-  return response.data;
-};
-
-/**
- * Saves the working draft without a new version. `sha256` is the saved draft's hash: 428 when
- * missing once a draft exists, 412 when stale.
- */
-export const putBusinessProcessDraft = async (
-  id: string,
-  xml: string,
-  sha256?: string
-) => {
-  const response = await APIClient.put<
-    string,
-    AxiosResponse<BusinessProcessDraft>
-  >(`${BASE_URL}/${id}/draft`, xml, {
-    headers: {
-      'Content-Type': BPMN_CONTENT_TYPE,
-      ...(sha256 && { 'If-Match': `"${sha256}"` }),
-    },
-  });
 
   return response.data;
 };
@@ -185,32 +165,63 @@ export const deleteBusinessProcess = async (id: string, hardDelete = false) => {
   return response.data;
 };
 
+const ifMatch = (sha256?: string): Record<string, string> =>
+  sha256 ? { 'If-Match': `"${sha256}"` } : {};
+
 /**
- * `body` is the editor's UTF-8 string, or the uploaded `File` itself so the stored bytes and their
- * SHA-256 are the file's. `sha256` is the current document's hash: 428 when missing once a document
+ * `body` is the designer's UTF-8 string, or the uploaded `File` itself so the stored bytes and their
+ * SHA-256 are the file's. `sha256` is the current draft's hash: 428 when missing once a draft
  * exists, 412 when stale.
  */
-export const putBusinessProcessDocument = async (
+export const putBusinessProcessDraft = async (
   id: string,
   body: string | Blob,
   sha256?: string
 ) => {
   const response = await APIClient.put<
     string | Blob,
-    AxiosResponse<BusinessProcess>
-  >(`${BASE_URL}/${id}/document`, body, {
-    headers: {
-      'Content-Type': BPMN_CONTENT_TYPE,
-      ...(sha256 && { 'If-Match': `"${sha256}"` }),
-    },
+    AxiosResponse<BusinessProcessDraft>
+  >(`${BASE_URL}/${id}/draft`, body, {
+    headers: { 'Content-Type': BPMN_CONTENT_TYPE, ...ifMatch(sha256) },
   });
 
   return response.data;
 };
 
+/** Saves while the page unloads: an XHR is cancelled then, a keepalive request is not. */
+export const putBusinessProcessDraftOnExit = async (
+  id: string,
+  body: string,
+  sha256?: string
+) => {
+  const token = await getOidcToken();
+
+  return fetch(`${getApiBaseUrl()}${BASE_URL}/${id}/draft`, {
+    body,
+    headers: {
+      'Content-Type': BPMN_CONTENT_TYPE,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...ifMatch(sha256),
+    },
+    keepalive: true,
+    method: 'PUT',
+  });
+};
+
+/** `sha256` is the draft being published: 412 when the draft moved on, 400 with the issues when it has errors. */
+export const publishBusinessProcess = async (id: string, sha256: string) => {
+  const response = await APIClient.put<
+    undefined,
+    AxiosResponse<BusinessProcess>
+  >(`${BASE_URL}/${id}/publish`, undefined, { headers: ifMatch(sha256) });
+
+  return response.data;
+};
+
+/** `draft` is what editors work on; `published` is what everyone else sees. */
 export const getBusinessProcessLinks = async (
   id: string,
-  scope?: 'published' | 'draft'
+  scope: 'draft' | 'published' = 'published'
 ) => {
   const response = await APIClient.get<BusinessProcessLinks>(
     `${BASE_URL}/${id}/links`,
@@ -227,7 +238,10 @@ export const patchBusinessProcessLinks = async (
   const response = await APIClient.patch<
     BusinessProcessLinkChange,
     AxiosResponse<BusinessProcessLinks>
-  >(`${BASE_URL}/${id}/links`, change, APPLICATION_JSON_CONTENT_TYPE_HEADER);
+  >(`${BASE_URL}/${id}/links`, change, {
+    ...APPLICATION_JSON_CONTENT_TYPE_HEADER,
+    params: { scope: 'draft' },
+  });
 
   return response.data;
 };

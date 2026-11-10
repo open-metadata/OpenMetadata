@@ -40,6 +40,15 @@ const ProcessCanvas = withSuspenseFallback(
   TAB_CONTENT_FALLBACK
 );
 
+const CHANGE_LABELS = [
+  ['elementsAdded', 'label.elements-added-count'],
+  ['elementsRemoved', 'label.elements-removed-count'],
+  ['elementsChanged', 'label.elements-changed-count'],
+  ['flowsAdded', 'label.flows-added-count'],
+  ['flowsRemoved', 'label.flows-removed-count'],
+  ['flowsChanged', 'label.flows-changed-count'],
+] as const;
+
 export interface BusinessProcessVersionProps {
   version?: string;
   currentVersionData: BusinessProcess;
@@ -69,6 +78,13 @@ const BusinessProcessVersion: FC<BusinessProcessVersionProps> = ({
   const changeDescription =
     currentVersionData.changeDescription as ChangeDescription;
   const sha256 = currentVersionData.document?.sha256;
+
+  const documentChanges = currentVersionData.document?.changes;
+  const changeSummary = CHANGE_LABELS.filter(
+    ([field]) => (documentChanges?.[field] ?? 0) > 0
+  )
+    .map(([field, key]) => t(key, { value: documentChanges?.[field] }))
+    .join(' · ');
 
   const { data: xml } = useQuery({
     queryKey: ['businessProcessDocument', currentVersionData.id, sha256],
@@ -128,6 +144,15 @@ const BusinessProcessVersion: FC<BusinessProcessVersionProps> = ({
             entityType={EntityType.BUSINESS_PROCESS}
             showActions={false}
           />
+          {changeSummary && (
+            <Typography
+              as="p"
+              color="secondary"
+              data-testid="process-version-changes"
+              size="text-sm">
+              {changeSummary}
+            </Typography>
+          )}
           {xml ? (
             <div className="tw:h-[60vh]" data-testid="process-version-diagram">
               <ProcessCanvas xml={xml} />

@@ -29,7 +29,7 @@ import {
 export interface ShapeNodeData {
   info: ShapeInfo;
   shape: DiShape;
-  isLinked: boolean;
+  linkCount: number;
   isEditable?: boolean;
   /** called when a resize of this node ends */
   onResize?: (move: ShapeMove) => void;
@@ -146,7 +146,7 @@ export const drawableEdges = (
 export const toFlowGraph = (
   model: BpmnModel,
   diagram: BpmnDiagram,
-  linkedElementIds: ReadonlySet<string> = new Set()
+  linkCounts: Readonly<Record<string, number>> = {}
 ): { nodes: Node<ShapeNodeData>[]; edges: Edge<FlowEdgeData>[] } => {
   const items = paintOrder(model, diagram);
   const containers = items.filter((i) => isContainerShape(i.info, i.shape));
@@ -189,7 +189,7 @@ export const toFlowGraph = (
         style: { width, height },
         zIndex: depths.get(info.id),
         draggable: false,
-        data: { info, shape, isLinked: linkedElementIds.has(info.id) },
+        data: { info, shape, linkCount: linkCounts[info.id] ?? 0 },
       };
     });
 

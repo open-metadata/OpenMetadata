@@ -31,6 +31,7 @@ import {
   LINK_ELEMENTS,
   MIN_LANE_HEIGHT,
   MIN_LANE_WIDTH,
+  OM_NS,
   Routing,
   TIMER_DEFAULT_DURATION,
 } from './bpmnEdit.constants';
@@ -48,6 +49,7 @@ import {
 
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 const PREFIXES: Record<string, string> = {
+  [OM_NS]: 'om',
   [MODEL_NS]: 'bpmn',
   [BPMNDI_NS]: 'bpmndi',
   [DC_NS]: 'dc',
@@ -87,7 +89,7 @@ const semantic = (doc: Document): Element[] =>
     (e) => !isVendor(e)
   );
 
-const find = (doc: Document, id: string) =>
+export const find = (doc: Document, id: string) =>
   semantic(doc).find((e) => e.getAttribute('id') === id);
 
 const ancestor = (el: Element, name: string): Element | undefined => {
@@ -110,7 +112,7 @@ const shapeBounds = (doc: Document, id: string | undefined) => {
   return di && boundsOf(childrenIn(di, DC_NS, 'Bounds')[0]);
 };
 
-const create = (
+export const create = (
   doc: Document,
   ns: string,
   local: string,
@@ -142,7 +144,11 @@ export const newId = (doc: Document, kind: string): string => {
   return id;
 };
 
-const insertAfter = (parent: Element, child: Element, names: string[]) => {
+export const insertAfter = (
+  parent: Element,
+  child: Element,
+  names: string[]
+) => {
   const last = Array.from(parent.children)
     .filter((c) => names.includes(c.localName))
     .at(-1);
@@ -153,7 +159,7 @@ const insertAfter = (parent: Element, child: Element, names: string[]) => {
   }
 };
 
-const addRoot = (doc: Document, el: Element) => {
+export const addRoot = (doc: Document, el: Element) => {
   const root = doc.documentElement;
   root.insertBefore(el, childrenIn(root, BPMNDI_NS, 'BPMNDiagram')[0] ?? null);
 
@@ -440,10 +446,10 @@ const scopeOf = (doc: Document, containerId?: string) => {
   return { parent: rootProcess(doc) };
 };
 
-const elementOf = (kind: AddKind): string =>
+export const elementOf = (kind: AddKind): string =>
   kind in CATCH_EVENT_DEFINITIONS ? 'intermediateCatchEvent' : kind;
 
-const addEventDefinition = (el: Element, kind: AddKind) => {
+export const addEventDefinition = (el: Element, kind: AddKind) => {
   const definition =
     CATCH_EVENT_DEFINITIONS[kind as keyof typeof CATCH_EVENT_DEFINITIONS];
   if (!definition) {
@@ -532,7 +538,7 @@ const insertSemantic = (doc: Document, element: NewElement): boolean => {
     : insertFlowElement(doc, element);
 };
 
-const SHAPE_ATTRS: Partial<Record<AddKind, Attrs>> = {
+export const SHAPE_ATTRS: Partial<Record<AddKind, Attrs>> = {
   participant: { isHorizontal: 'true' },
   lane: { isHorizontal: 'true' },
   subProcess: { isExpanded: 'false' },

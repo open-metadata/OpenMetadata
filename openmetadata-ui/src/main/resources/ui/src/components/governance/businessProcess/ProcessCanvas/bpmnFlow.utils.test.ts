@@ -72,12 +72,14 @@ describe('toFlowGraph', () => {
     ]);
   });
 
-  it('marks the elements that carry a link', () => {
+  it('counts the links of the elements that carry one', () => {
     const model = collaboration();
-    const { nodes } = toFlowGraph(model, model.diagrams[0], new Set(['taskA']));
+    const { nodes } = toFlowGraph(model, model.diagrams[0], { taskA: 3 });
 
-    expect(nodes.filter((n) => n.data.isLinked).map((n) => n.id)).toEqual([
-      'taskA',
-    ]);
+    expect(
+      nodes
+        .filter((n) => n.data.linkCount > 0)
+        .map((n) => [n.id, n.data.linkCount])
+    ).toEqual([['taskA', 3]]);
   });
 });

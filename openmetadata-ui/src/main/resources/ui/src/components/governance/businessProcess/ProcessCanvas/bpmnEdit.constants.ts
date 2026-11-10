@@ -182,3 +182,39 @@ export const CONNECTION_REFUSAL_MESSAGES: Record<ConnectionRefusal, string> = {
 
 /** Where flows are drawn when an element is added or moved. */
 export type Routing = 'orthogonal' | 'straight';
+
+export const OM_NS = 'https://open-metadata.org/schema/bpmn';
+
+/** The palette kinds an element can be switched between without leaving its family. */
+export const KIND_FAMILIES: ReadonlyArray<readonly AddKind[]> = [
+  ['startEvent', 'intermediateTimer', 'intermediateMessage', 'endEvent'],
+  [
+    'task',
+    'userTask',
+    'serviceTask',
+    'manualTask',
+    'sendTask',
+    'receiveTask',
+    'scriptTask',
+    'businessRuleTask',
+    'subProcess',
+  ],
+  [
+    'exclusiveGateway',
+    'parallelGateway',
+    'inclusiveGateway',
+    'eventBasedGateway',
+  ],
+  ['dataObjectReference', 'dataStoreReference'],
+];
+
+/** Properties edited as `om:property` on an element, and the activity kinds that show each. */
+export const OM_PROPERTIES = {
+  performer: 'performer',
+  targetTime: 'targetTime',
+  implementationType: 'implementationType',
+  implementation: 'implementation',
+  decisionRef: 'decisionRef',
+} as const;
+
+export const IMPLEMENTATION_TYPES = ['class', 'expression', 'topic'] as const;

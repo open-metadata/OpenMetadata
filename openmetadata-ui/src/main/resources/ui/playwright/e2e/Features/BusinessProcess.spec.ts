@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
 import { BusinessProcessClass } from '../../support/entity/BusinessProcessClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -21,6 +21,7 @@ import { test } from '../fixtures/pages';
 const businessProcess = new BusinessProcessClass();
 const drawn = new BusinessProcessClass();
 const vendored = new BusinessProcessClass();
+const publishable = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -98,6 +99,48 @@ const ORDER_PROCESS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmndi:BPMNDiagram>
 </bpmn:definitions>`;
 
+const PUBLISHABLE_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_1" targetNamespace="urn:t">
+  <bpmn:process id="Process_1">
+    <bpmn:startEvent id="Start_1"/>
+    <bpmn:task id="Task_1" name="Approve invoice"/>
+    <bpmn:endEvent id="End_1"/>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1"/>
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_1" targetRef="End_1"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_1">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Process_1">
+      <bpmndi:BPMNShape id="Start_1_di" bpmnElement="Start_1">${bounds(
+        100,
+        100,
+        36,
+        36
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_1_di" bpmnElement="Task_1">${bounds(
+        200,
+        78,
+        100,
+        80
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_1_di" bpmnElement="End_1">${bounds(
+        360,
+        100,
+        36,
+        36
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1"><di:waypoint x="136" y="118"/><di:waypoint x="200" y="118"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2"><di:waypoint x="300" y="118"/><di:waypoint x="360" y="118"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>`;
+
+const draftSaved = (page: Page, id: string) =>
+  page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/businessProcesses/${id}/draft`) &&
+      response.request().method() === 'PUT'
+  );
+
 test.describe(
   'Business process pages',
   { tag: ['@Features', DOMAIN_TAGS.GOVERNANCE] },
@@ -111,6 +154,7 @@ test.describe(
           businessProcess.create(apiContext),
           drawn.create(apiContext),
           vendored.create(apiContext),
+          publishable.create(apiContext),
           table.create(apiContext),
         ]);
         await afterAction();
@@ -126,6 +170,7 @@ test.describe(
           businessProcess.delete(apiContext),
           drawn.delete(apiContext),
           vendored.delete(apiContext),
+          publishable.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -136,10 +181,9 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('upload a BPMN file, link its data store to a table and see the process on the table', async ({
+    test('upload a BPMN file, link its data store to a table and see the link badge on the canvas', async ({
       page,
     }) => {
-      const processName = businessProcess.entity.name;
       const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
 
       await businessProcess.visitEntityPage(page);
@@ -150,7 +194,7 @@ test.describe(
           response
             .url()
             .includes(
-              `/api/v1/businessProcesses/${businessProcess.entityResponseData.id}/document`
+              `/api/v1/businessProcesses/${businessProcess.entityResponseData.id}/draft`
             ) && response.request().method() === 'PUT'
       );
       await page
@@ -165,7 +209,7 @@ test.describe(
 
       await expect(page.getByTestId('process-canvas')).toBeVisible();
       await page.getByTestId('bpmn-node-DataStoreRef_1').click();
-      await expect(page.getByTestId('process-element-name')).toHaveText(
+      await expect(page.getByTestId('process-element-name-input')).toHaveValue(
         'Orders DB'
       );
 
@@ -179,7 +223,7 @@ test.describe(
         (response) =>
           response
             .url()
-            .endsWith(
+            .includes(
               `/api/v1/businessProcesses/${businessProcess.entityResponseData.id}/links`
             ) && response.request().method() === 'PATCH'
       );
@@ -191,12 +235,11 @@ test.describe(
         page.getByTestId(`process-link-${table.entityResponseData.id}`)
       ).toBeVisible();
 
-      await table.visitEntityPage(page);
       await expect(
-        page.getByTestId(
-          `process-usage-${businessProcess.entityResponseData.id}`
-        )
-      ).toContainText(processName);
+        page
+          .getByTestId('bpmn-node-DataStoreRef_1')
+          .getByTestId('bpmn-link-badge')
+      ).toBeVisible();
     });
 
     test('draw a process on an empty business process, connect, rename, save and see it after a reload', async ({
@@ -239,14 +282,7 @@ test.describe(
         'Review order'
       );
 
-      const saved = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes(
-              `/api/v1/businessProcesses/${drawn.entityResponseData.id}/document`
-            ) && response.request().method() === 'PUT'
-      );
+      const saved = draftSaved(page, drawn.entityResponseData.id);
       await page.getByTestId('business-process-save').click();
       expect((await saved).status()).toBe(200);
 
@@ -309,7 +345,7 @@ test.describe(
       );
     });
 
-    test('move one shape of an uploaded file, save, and download a document that keeps its extension elements', async ({
+    test('move one shape of an uploaded file, save, and keep its extension elements in the XML after a reload', async ({
       page,
     }) => {
       await vendored.visitEntityPage(page);
@@ -338,32 +374,89 @@ test.describe(
       );
       await page.mouse.up();
 
-      const saved = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes(
-              `/api/v1/businessProcesses/${vendored.entityResponseData.id}/document`
-            ) && response.request().method() === 'PUT'
-      );
+      const saved = draftSaved(page, vendored.entityResponseData.id);
       await page.getByTestId('business-process-save').click();
       expect((await saved).status()).toBe(200);
 
-      const download = page.waitForEvent('download');
-      await page.getByTestId('business-process-export').click();
-      await page.getByTestId('business-process-export-bpmn').click();
-      const stream = await (await download).createReadStream();
-      const chunks: Buffer[] = [];
-      for await (const chunk of stream) {
-        chunks.push(Buffer.from(chunk));
-      }
-      const xml = Buffer.concat(chunks).toString('utf8');
+      await page.reload();
+      await page.getByTestId('process-tab-xml').click();
+      const xml = await page
+        .getByTestId('process-xml-editor')
+        .locator('textarea')
+        .inputValue();
 
       expect(xml).toContain(VENDOR_META);
       expect(xml).toContain('<vendor:unknown id="U1">keep me</vendor:unknown>');
       expect(xml).not.toContain(
         '<dc:Bounds x="200" y="78" width="100" height="80"/>'
       );
+    });
+
+    test('edit a performer, wait for the autosave and see it after a reload', async ({
+      page,
+    }) => {
+      await publishable.visitEntityPage(page);
+      await page
+        .getByTestId('business-process-dropzone')
+        .locator('input[type="file"]')
+        .setInputFiles({
+          name: 'invoice.bpmn',
+          mimeType: 'application/xml',
+          buffer: Buffer.from(PUBLISHABLE_BPMN),
+        });
+      await page.getByTestId('bpmn-node-Task_1').click();
+
+      const autosaved = draftSaved(page, publishable.entityResponseData.id);
+      await page.getByTestId('process-element-performer').fill('Finance');
+      expect((await autosaved).status()).toBe(200);
+
+      await page.reload();
+      await page.getByTestId('bpmn-node-Task_1').click();
+
+      await expect(page.getByTestId('process-element-performer')).toHaveValue(
+        'Finance'
+      );
+    });
+
+    test('publish, then a viewer without EditAll sees the published diagram and not a later draft edit', async ({
+      dataConsumerPage,
+      page,
+    }) => {
+      await publishable.visitEntityPage(page);
+      await page.getByTestId('bpmn-node-Task_1').click();
+
+      const published = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(
+              `/api/v1/businessProcesses/${publishable.entityResponseData.id}/publish`
+            ) && response.request().method() === 'PUT'
+      );
+      await page.getByTestId('business-process-publish').click();
+      expect((await published).status()).toBe(200);
+      await expect(page.getByTestId('process-status-badge')).toContainText(
+        'Published'
+      );
+
+      const edited = draftSaved(page, publishable.entityResponseData.id);
+      await page.getByTestId('process-element-name-input').fill('Draft only');
+      expect((await edited).status()).toBe(200);
+      await expect(page.getByTestId('process-status-badge')).toContainText(
+        'Unpublished changes'
+      );
+
+      await publishable.visitEntityPage(dataConsumerPage);
+
+      await expect(
+        dataConsumerPage.getByTestId('process-canvas')
+      ).toContainText('Approve invoice');
+      await expect(
+        dataConsumerPage.getByTestId('process-canvas')
+      ).not.toContainText('Draft only');
+      await expect(
+        dataConsumerPage.getByTestId('business-process-save')
+      ).toHaveCount(0);
     });
   }
 );

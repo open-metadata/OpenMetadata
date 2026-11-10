@@ -25,7 +25,9 @@ const BusinessProcessStatusBadge = ({
   const label = {
     draft: t('label.draft'),
     unpublishedChanges: t('label.unpublished-changes'),
-    published: t('label.published-version', { version: row.revision ?? 1 }),
+    published: t('label.published-version', {
+      version: `v${row.revision ?? 1}`,
+    }),
   }[status];
   const color = {
     draft: 'gray',

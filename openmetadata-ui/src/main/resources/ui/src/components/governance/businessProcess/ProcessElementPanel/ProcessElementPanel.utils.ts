@@ -25,8 +25,13 @@ import { LinkPickerGroups } from './ProcessElementPanel.types';
 const ID_AND_TYPE = ['id', 'type'] as const;
 const PEOPLE_TYPES: string[] = [EntityType.USER, EntityType.TEAM];
 
+export const isProcessLinkType = (type: string) =>
+  type === EntityType.BUSINESS_PROCESS;
+
+export const isPeopleLinkType = (type: string) => PEOPLE_TYPES.includes(type);
+
 export const isAssetLinkType = (type: string) =>
-  type !== EntityType.BUSINESS_PROCESS && !PEOPLE_TYPES.includes(type);
+  !isProcessLinkType(type) && !isPeopleLinkType(type);
 
 /** The server owns which entity types each element kind may link to; this only sorts them into pickers. */
 export const getLinkPickerGroups = (

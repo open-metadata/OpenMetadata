@@ -19,7 +19,7 @@ import {
   getBusinessProcessVersion,
   getBusinessProcessVersions,
   patchBusinessProcessLinks,
-  putBusinessProcessDocument,
+  publishBusinessProcess,
   putBusinessProcessDraft,
 } from './businessProcessAPI';
 
@@ -32,14 +32,14 @@ jest.mock('./axiosClient', () => ({
 describe('businessProcessAPI', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('reads a document as bytes and decodes them, optionally at a version', async () => {
+  it('reads a document as bytes and decodes it by its declared encoding, optionally at a version', async () => {
+    const xml =
+      '<?xml version="1.0" encoding="ISO-8859-1"?><a name="Caf\u00e9"/>';
     (APIClient.get as jest.Mock).mockResolvedValue({
-      data: new TextEncoder().encode('<definitions/>').buffer,
+      data: Uint8Array.from(xml, (c) => c.charCodeAt(0)).buffer,
     });
 
-    await expect(getBusinessProcessDocument('pm-1', '0.2')).resolves.toBe(
-      '<definitions/>'
-    );
+    await expect(getBusinessProcessDocument('pm-1', '0.2')).resolves.toBe(xml);
     expect(APIClient.get).toHaveBeenCalledWith(
       '/businessProcesses/pm-1/document',
       {
@@ -50,45 +50,60 @@ describe('businessProcessAPI', () => {
     );
   });
 
-  it('reads the draft and saves it with the saved draft hash as a quoted If-Match', async () => {
-    (APIClient.get as jest.Mock).mockResolvedValue({ data: { xml: '<d/>' } });
-    (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
+  it('reads the draft', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValue({ data: { xml: '<a/>' } });
 
     await expect(getBusinessProcessDraft('pm-1')).resolves.toEqual({
-      xml: '<d/>',
+      xml: '<a/>',
     });
-
-    await putBusinessProcessDraft('pm-1', '<d/>', 'abc123');
-
     expect(APIClient.get).toHaveBeenCalledWith('/businessProcesses/pm-1/draft');
-    expect(APIClient.put).toHaveBeenCalledWith(
-      '/businessProcesses/pm-1/draft',
-      '<d/>',
-      { headers: { 'Content-Type': 'application/xml', 'If-Match': '"abc123"' } }
-    );
   });
 
-  it('puts the raw XML with the current hash as a quoted If-Match', async () => {
-    (APIClient.put as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
+  it('puts the raw XML draft with the current hash as a quoted If-Match', async () => {
+    (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
 
-    await putBusinessProcessDocument('pm-1', '<definitions/>', 'abc123');
+    await putBusinessProcessDraft('pm-1', '<definitions/>', 'abc123');
 
     expect(APIClient.put).toHaveBeenCalledWith(
-      '/businessProcesses/pm-1/document',
+      '/businessProcesses/pm-1/draft',
       '<definitions/>',
       { headers: { 'Content-Type': 'application/xml', 'If-Match': '"abc123"' } }
     );
   });
 
   it('puts an uploaded file as the body itself so its bytes are what the server hashes', async () => {
-    (APIClient.put as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
+    (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
     const file = new File(['<definitions/>'], 'orders.bpmn', {
       type: 'application/xml',
     });
 
-    await putBusinessProcessDocument('pm-1', file, 'abc123');
+    await putBusinessProcessDraft('pm-1', file, 'abc123');
 
     expect((APIClient.put as jest.Mock).mock.calls[0][1]).toBe(file);
+  });
+
+  it('sends no If-Match for the first draft', async () => {
+    (APIClient.put as jest.Mock).mockResolvedValue({ data: { issues: [] } });
+
+    await putBusinessProcessDraft('pm-1', '<definitions/>');
+
+    expect(APIClient.put).toHaveBeenCalledWith(
+      '/businessProcesses/pm-1/draft',
+      '<definitions/>',
+      { headers: { 'Content-Type': 'application/xml' } }
+    );
+  });
+
+  it('publishes the draft with its hash as a quoted If-Match', async () => {
+    (APIClient.put as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
+
+    await publishBusinessProcess('pm-1', 'abc123');
+
+    expect(APIClient.put).toHaveBeenCalledWith(
+      '/businessProcesses/pm-1/publish',
+      undefined,
+      { headers: { 'If-Match': '"abc123"' } }
+    );
   });
 
   it('reads the version list and one version', async () => {
@@ -107,18 +122,6 @@ describe('businessProcessAPI', () => {
     );
   });
 
-  it('sends no If-Match for the first document', async () => {
-    (APIClient.put as jest.Mock).mockResolvedValue({ data: { id: 'pm-1' } });
-
-    await putBusinessProcessDocument('pm-1', '<definitions/>');
-
-    expect(APIClient.put).toHaveBeenCalledWith(
-      '/businessProcesses/pm-1/document',
-      '<definitions/>',
-      { headers: { 'Content-Type': 'application/xml' } }
-    );
-  });
-
   it('patches links with the add/remove delta and returns the new links', async () => {
     const links = { links: [], hiddenLinks: 0, linkTargets: [] };
     const change = {
@@ -132,7 +135,10 @@ describe('businessProcessAPI', () => {
     expect(APIClient.patch).toHaveBeenCalledWith(
       '/businessProcesses/pm-1/links',
       change,
-      { headers: { 'Content-type': 'application/json' } }
+      {
+        headers: { 'Content-type': 'application/json' },
+        params: { scope: 'draft' },
+      }
     );
   });
 
@@ -146,7 +152,7 @@ describe('businessProcessAPI', () => {
     expect(APIClient.get).toHaveBeenNthCalledWith(
       1,
       '/businessProcesses/pm-1/links',
-      { params: { scope: undefined } }
+      { params: { scope: 'published' } }
     );
     expect(APIClient.get).toHaveBeenNthCalledWith(
       2,

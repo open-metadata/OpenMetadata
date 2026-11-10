@@ -18,8 +18,8 @@ export interface ProcessCanvasProps {
   xml: string;
   /** which diagram of a multi-diagram file to show, defaults to the first */
   diagramIndex?: number;
-  /** elements that carry a link, drawn with a small badge */
-  linkedElementIds?: readonly string[];
+  /** how many assets each element links to, drawn as a count badge on the element */
+  linkCounts?: Readonly<Record<string, number>>;
   selectedElementId?: string;
   /** called with the element id, or undefined when the background is clicked */
   onSelectElement?: (elementId: string | undefined) => void;

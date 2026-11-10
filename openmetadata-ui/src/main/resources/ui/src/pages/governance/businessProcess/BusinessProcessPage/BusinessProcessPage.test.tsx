@@ -10,9 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { getBusinessProcessByFqn } from '../../../../rest/businessProcessAPI';
+import {
+  getBusinessProcessByFqn,
+  restoreBusinessProcess,
+} from '../../../../rest/businessProcessAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import BusinessProcessPage from './BusinessProcessPage';
@@ -30,6 +33,7 @@ jest.mock('../../../../hooks/useFqn', () => ({
 }));
 jest.mock('../../../../rest/businessProcessAPI', () => ({
   getBusinessProcessByFqn: jest.fn(),
+  restoreBusinessProcess: jest.fn(),
 }));
 jest.mock('../../../../utils/RecentActivityUtils', () => ({
   addToRecentViewed: jest.fn(),
@@ -42,8 +46,8 @@ jest.mock(
   '../../../../components/governance/businessProcess/BusinessProcessDiagram/BusinessProcessDiagram',
   () => ({
     __esModule: true,
-    default: ({ canEdit }: { canEdit: boolean }) => (
-      <div data-testid="diagram">{String(canEdit)}</div>
+    default: ({ flags }: { flags: { canEditAll: boolean } }) => (
+      <div data-testid="diagram">{String(flags.canEditAll)}</div>
     ),
   })
 );
@@ -105,7 +109,8 @@ describe('BusinessProcessPage', () => {
 
     expect(await screen.findByTestId('diagram')).toHaveTextContent('true');
     expect(getBusinessProcessByFqn).toHaveBeenCalledWith('orders-flow', {
-      fields: 'owners,followers,tags,domains,dataProducts,votes,document',
+      fields:
+        'owners,followers,tags,domains,dataProducts,votes,document,publicationStatus,draft',
     });
   });
 
@@ -123,6 +128,37 @@ describe('BusinessProcessPage', () => {
       await screen.findByTestId('business-process-deleted')
     ).toBeInTheDocument();
     expect(screen.getByTestId('diagram')).toHaveTextContent('false');
+  });
+
+  it('offers Restore on a deleted process to someone who may delete it, and restores it', async () => {
+    grant({ ViewBasic: true, Delete: true });
+    (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
+      id: 'pm-1',
+      name: 'orders-flow',
+      deleted: true,
+    });
+    (restoreBusinessProcess as jest.Mock).mockResolvedValue({});
+
+    renderPage();
+    fireEvent.click(await screen.findByTestId('business-process-restore'));
+
+    await waitFor(() =>
+      expect(restoreBusinessProcess).toHaveBeenCalledWith('pm-1')
+    );
+  });
+
+  it('offers no Restore without the permission to delete', async () => {
+    grant({ ViewBasic: true });
+    (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
+      id: 'pm-1',
+      name: 'orders-flow',
+      deleted: true,
+    });
+
+    renderPage();
+    await screen.findByTestId('business-process-deleted');
+
+    expect(screen.queryByTestId('business-process-restore')).toBeNull();
   });
 
   it('is read-only without EditAll', async () => {

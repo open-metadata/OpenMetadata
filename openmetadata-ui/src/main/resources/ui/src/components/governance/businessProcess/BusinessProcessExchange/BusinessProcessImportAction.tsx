@@ -20,9 +20,6 @@ import {
 } from './businessProcessCreate.utils';
 import BusinessProcessImportDialog from './BusinessProcessImportDialog';
 
-const LINK_RETRIES = 4;
-const LINK_RETRY_MS = 1500;
-
 interface BusinessProcessImportActionProps {
   isOpen: boolean;
   /** a file dropped on the canvas, read when the dialog opens */
@@ -31,8 +28,10 @@ interface BusinessProcessImportActionProps {
   /** the entity name, which stays the process id so the imported diagram keeps this identity */
   processId: string;
   displayName: string;
-  /** puts the imported document on the canvas as one undoable step */
-  replaceXml: (xml: string) => void;
+  /** puts the imported document on the canvas as one undoable step; resolves true once the draft holds it */
+  replaceXml: (xml: string) => Promise<boolean>;
+  /** called after the imported links were added, so the designer can reload them */
+  onLinked: () => void;
   onOpenChange: (isOpen: boolean) => void;
 }
 
@@ -43,22 +42,23 @@ const BusinessProcessImportAction = ({
   processId,
   displayName,
   replaceXml,
+  onLinked,
   onOpenChange,
 }: BusinessProcessImportActionProps) => {
   const { t } = useTranslation();
 
   const handleImport = async (imported: ImportedProcess) => {
-    replaceXml(
+    const isSaved = await replaceXml(
       withProcessIdentity(imported.xml, { id: processId, name: displayName })
     );
-    if (imported.assets.length === 0) {
+    if (!isSaved || imported.assets.length === 0) {
       return undefined;
     }
     const outcome = await linkImportedAssets(
       businessProcessId,
-      imported.assets,
-      { retries: LINK_RETRIES, retryAfterMs: LINK_RETRY_MS }
+      imported.assets
     );
+    onLinked();
 
     return outcome.unresolved.length + outcome.refused.length > 0
       ? outcome

@@ -42,12 +42,12 @@ const withEditing = (
 export const buildGraph = (
   model: BpmnModel,
   diagram: BpmnDiagram,
-  linked: ReadonlySet<string>,
+  linkCounts: Readonly<Record<string, number>>,
   edit: ProcessCanvasEdit | undefined,
   onHeaderDown: HeaderDown,
   t: TFunction
 ) => {
-  const flow = toFlowGraph(model, diagram, linked);
+  const flow = toFlowGraph(model, diagram, linkCounts);
 
   return {
     edges: flow.edges.map((e) => ({

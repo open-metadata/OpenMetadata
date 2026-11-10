@@ -105,6 +105,40 @@ describe('BusinessProcessVersion', () => {
     expect(screen.getByTestId('timeline')).toBeInTheDocument();
   });
 
+  it('summarises what the document change touched, leaving out zero counts', async () => {
+    (getBusinessProcessDocument as jest.Mock).mockResolvedValue(
+      COLLABORATION_XML
+    );
+    const base = props();
+
+    renderWithQueryClient(
+      <BusinessProcessVersion
+        {...props({
+          currentVersionData: {
+            ...base.currentVersionData,
+            document: {
+              sha256: 'abc',
+              changes: {
+                elementsAdded: 2,
+                elementsChanged: 3,
+                elementsRemoved: 0,
+                flowsAdded: 0,
+                flowsChanged: 0,
+                flowsRemoved: 1,
+              },
+            },
+          } as never,
+        })}
+      />
+    );
+
+    expect(
+      await screen.findByTestId('process-version-changes')
+    ).toHaveTextContent(
+      'label.elements-added-count · label.elements-changed-count · label.flows-removed-count'
+    );
+  });
+
   it('asks for no document when the version has none and goes back from the header', () => {
     const backHandler = jest.fn();
     renderWithQueryClient(
