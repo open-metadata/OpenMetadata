@@ -30,6 +30,7 @@ import static org.openmetadata.it.util.ApiAssertions.assertNotFound;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -42,6 +43,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.BusinessProcessDraft;
+import org.openmetadata.schema.api.data.BusinessProcessLinkChange;
 import org.openmetadata.schema.api.data.BusinessProcessLinkTarget;
 import org.openmetadata.schema.api.data.BusinessProcessLinks;
 import org.openmetadata.schema.api.data.BusinessProcessUsage;
@@ -173,6 +175,22 @@ public class BusinessProcessLinksIT {
         "Element 'check' (task) links to [apiEndpoint, mlmodel, pipeline, storedProcedure], "
             + "not to 'table'");
     assertEquals(List.of(), shown(processes().getDraftLinks(id)));
+  }
+
+  @Test
+  void aChangeNamingMoreThanAThousandLinks_400(TestNamespace ns) {
+    EntityReference table = table(ns);
+    UUID id = drafted(ns, "toomany", ORDER).getId();
+    BusinessProcessLinkChange tooMany =
+        new BusinessProcessLinkChange()
+            .withAdd(IntStream.range(0, 1_001).mapToObj(index -> link("check", table)).toList());
+
+    OpenMetadataException refused =
+        assertBadRequest(() -> processes().changeLinks(id, tooMany), "1001 links in one change");
+
+    assertEquals(
+        "A change may add and remove at most 1000 links; this one names 1001",
+        refused.getMessage());
   }
 
   private static void assertRefused(UUID id, BusinessProcessElementLink link, String reason) {
