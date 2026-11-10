@@ -429,6 +429,8 @@ public final class BpmnDocumentReader {
       node.parentId = openNodes.isEmpty() ? null : openNodes.peek().id;
       node.attachedTo = localPart(attribute("attachedToRef"));
       node.calledElement = localPart(attribute("calledElement"));
+      node.triggeredByEvent = Boolean.parseBoolean(attribute("triggeredByEvent"));
+      node.isForCompensation = Boolean.parseBoolean(attribute("isForCompensation"));
       if (attribute("default") != null) {
         assembly.defaultFlowIds.add(localPart(attribute("default")));
       }

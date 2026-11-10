@@ -18,6 +18,7 @@ import org.openmetadata.schema.type.BusinessProcessIssue.Code;
 import org.openmetadata.schema.type.BusinessProcessIssue.Severity;
 import org.openmetadata.service.businessprocess.BpmnGraph.Flow;
 import org.openmetadata.service.businessprocess.BpmnGraph.Node;
+import org.openmetadata.service.businessprocess.BpmnKind.EventDefinition;
 
 /**
  * What stands between a draft and its publication. An error blocks publishing; a warning does not.
@@ -32,11 +33,13 @@ public final class BpmnValidator {
       BpmnGraph graph, Collection<BusinessProcessElementLink> links) {
     Set<String> flowTargets =
         graph.flows().stream().map(Flow::targetId).collect(Collectors.toSet());
+    Map<String, BpmnKind> kinds =
+        graph.nodes().stream().collect(Collectors.toMap(Node::id, Node::kind, (a, b) -> a));
     Map<String, List<Flow>> outgoing =
         graph.flows().stream().collect(Collectors.groupingBy(Flow::sourceId));
     return Stream.of(
-            startIssues(graph, flowTargets),
-            endIssues(graph, outgoing),
+            startIssues(graph, flowTargets, kinds),
+            endIssues(graph, outgoing, kinds),
             gatewayIssues(graph, outgoing),
             linkIssues(links))
         .flatMap(Function.identity())
@@ -53,7 +56,7 @@ public final class BpmnValidator {
   }
 
   private static Stream<BusinessProcessIssue> startIssues(
-      BpmnGraph graph, Set<String> flowTargets) {
+      BpmnGraph graph, Set<String> flowTargets, Map<String, BpmnKind> kinds) {
     Stream<BusinessProcessIssue> missingStart =
         hasNodeOf(graph, BpmnKind.START_EVENT)
             ? Stream.empty()
@@ -61,7 +64,7 @@ public final class BpmnValidator {
                 issue(Severity.ERROR, Code.NO_START_EVENT, null, "The process has no start event"));
     Stream<BusinessProcessIssue> unreachable =
         graph.nodes().stream()
-            .filter(node -> needsIncomingFlow(node) && !flowTargets.contains(node.id()))
+            .filter(node -> needsIncomingFlow(node, kinds) && !flowTargets.contains(node.id()))
             .map(
                 node ->
                     issue(
@@ -72,13 +75,47 @@ public final class BpmnValidator {
     return Stream.concat(missingStart, unreachable);
   }
 
-  /** A start event begins a flow, and a boundary event is triggered by the activity it sits on. */
-  private static boolean needsIncomingFlow(Node node) {
-    return node.kind() != BpmnKind.START_EVENT && node.kind() != BpmnKind.BOUNDARY_EVENT;
+  /**
+   * BPMN lets these start without a sequence flow: a start event begins a flow, a boundary event is
+   * triggered by its activity, a link catch event by its throw event, an event sub-process by its
+   * event, a compensation activity by the compensation it undoes, and the children of an ad-hoc
+   * sub-process by the performer.
+   */
+  private static boolean needsIncomingFlow(Node node, Map<String, BpmnKind> kinds) {
+    boolean startsOnItsOwn =
+        node.kind() == BpmnKind.START_EVENT
+            || node.kind() == BpmnKind.BOUNDARY_EVENT
+            || isLinkEvent(node, BpmnKind.INTERMEDIATE_CATCH_EVENT);
+    return !startsOnItsOwn
+        && !node.triggeredByEvent()
+        && !node.isForCompensation()
+        && !inAdHoc(node, kinds);
+  }
+
+  /**
+   * The mirror of {@link #needsIncomingFlow}: an end event ends a flow and a link throw event hands
+   * it to its catch event. The event sub-process, compensation and ad-hoc cases end without a flow
+   * for the same reasons they start without one.
+   */
+  private static boolean needsOutgoingFlow(Node node, Map<String, BpmnKind> kinds) {
+    boolean endsOnItsOwn =
+        node.kind() == BpmnKind.END_EVENT || isLinkEvent(node, BpmnKind.INTERMEDIATE_THROW_EVENT);
+    return !endsOnItsOwn
+        && !node.triggeredByEvent()
+        && !node.isForCompensation()
+        && !inAdHoc(node, kinds);
+  }
+
+  private static boolean isLinkEvent(Node node, BpmnKind kind) {
+    return node.kind() == kind && node.eventDefinition() == EventDefinition.LINK;
+  }
+
+  private static boolean inAdHoc(Node node, Map<String, BpmnKind> kinds) {
+    return node.parentId() != null && kinds.get(node.parentId()) == BpmnKind.AD_HOC_SUB_PROCESS;
   }
 
   private static Stream<BusinessProcessIssue> endIssues(
-      BpmnGraph graph, Map<String, List<Flow>> outgoing) {
+      BpmnGraph graph, Map<String, List<Flow>> outgoing, Map<String, BpmnKind> kinds) {
     Stream<BusinessProcessIssue> missingEnd =
         graph.nodes().isEmpty() || hasNodeOf(graph, BpmnKind.END_EVENT)
             ? Stream.empty()
@@ -86,7 +123,7 @@ public final class BpmnValidator {
                 issue(Severity.WARNING, Code.NO_END_EVENT, null, "The process has no end event"));
     Stream<BusinessProcessIssue> deadEnds =
         graph.nodes().stream()
-            .filter(node -> node.kind() != BpmnKind.END_EVENT && !outgoing.containsKey(node.id()))
+            .filter(node -> needsOutgoingFlow(node, kinds) && !outgoing.containsKey(node.id()))
             .map(
                 node ->
                     issue(

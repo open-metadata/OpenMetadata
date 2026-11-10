@@ -36,6 +36,8 @@ final class GraphAssembler {
     String attachedTo;
     String calledElement;
     String documentation;
+    boolean triggeredByEvent;
+    boolean isForCompensation;
     EventDefinition eventDefinition;
     final List<String> inputs = new ArrayList<>();
     final List<String> outputs = new ArrayList<>();
@@ -185,7 +187,9 @@ final class GraphAssembler {
         knownData(node, node.inputs),
         knownData(node, node.outputs),
         node.documentation,
-        Collections.unmodifiableSortedMap(node.properties));
+        Collections.unmodifiableSortedMap(node.properties),
+        node.triggeredByEvent,
+        node.isForCompensation);
   }
 
   private String knownAttachment(NodeBuilder node) {

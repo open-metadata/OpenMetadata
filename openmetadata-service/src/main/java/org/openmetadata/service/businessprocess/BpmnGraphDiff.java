@@ -23,9 +23,11 @@ public final class BpmnGraphDiff {
       String name,
       String laneId,
       String documentation,
-      Map<String, String> properties) {
+      Map<String, String> properties,
+      boolean triggeredByEvent,
+      boolean isForCompensation) {
     static Element unowned(BpmnKind kind, String name, String laneId) {
-      return new Element(kind, null, name, laneId, null, Map.of());
+      return new Element(kind, null, name, laneId, null, Map.of(), false, false);
     }
   }
 
@@ -77,7 +79,9 @@ public final class BpmnGraphDiff {
                         node.name(),
                         node.laneId(),
                         node.documentation(),
-                        node.properties())));
+                        node.properties(),
+                        node.triggeredByEvent(),
+                        node.isForCompensation())));
     graph
         .lanes()
         .forEach(

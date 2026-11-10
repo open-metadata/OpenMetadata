@@ -43,6 +43,10 @@ public interface HttpClient {
    * known charset. A {@code byte[]} request body is sent as it is, with the Content-Type header of
    * {@code options}.
    */
-  byte[] executeForBytes(HttpMethod method, String path, Object requestBody, RequestOptions options)
-      throws OpenMetadataException;
+  default byte[] executeForBytes(
+      HttpMethod method, String path, Object requestBody, RequestOptions options)
+      throws OpenMetadataException {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not implement HttpClient.executeForBytes");
+  }
 }

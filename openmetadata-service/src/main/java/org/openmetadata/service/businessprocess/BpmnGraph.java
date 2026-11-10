@@ -50,7 +50,9 @@ public record BpmnGraph(
       List<String> inputs,
       List<String> outputs,
       String documentation,
-      SortedMap<String, String> properties) {}
+      SortedMap<String, String> properties,
+      boolean triggeredByEvent,
+      boolean isForCompensation) {}
 
   public record Flow(
       String id,

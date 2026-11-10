@@ -168,4 +168,21 @@ class BpmnGraphDiffTest {
             parse(definitions(process + shape.formatted(100))).graph(),
             parse(definitions(process + shape.formatted(420))).graph()));
   }
+
+  @Test
+  void theEventSubProcessAndCompensationFlagsAreChangesOfTheElement() {
+    String plain = "<startEvent id=\"s\"/><subProcess id=\"x\"/><serviceTask id=\"y\"/>";
+    assertEquals(
+        changes(0, 0, 1, 0, 0, 0),
+        diff(
+            plain,
+            plain.replace(
+                "<subProcess id=\"x\"/>", "<subProcess id=\"x\" triggeredByEvent=\"true\"/>")));
+    assertEquals(
+        changes(0, 0, 1, 0, 0, 0),
+        diff(
+            plain,
+            plain.replace(
+                "<serviceTask id=\"y\"/>", "<serviceTask id=\"y\" isForCompensation=\"true\"/>")));
+  }
 }
