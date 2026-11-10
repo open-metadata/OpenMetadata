@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.TreeMap;
 import org.openmetadata.service.businessprocess.BpmnDocumentReader.Facts;
 import org.openmetadata.service.businessprocess.BpmnDocumentReader.Parsed;
@@ -38,6 +39,7 @@ final class GraphAssembler {
     EventDefinition eventDefinition;
     final List<String> inputs = new ArrayList<>();
     final List<String> outputs = new ArrayList<>();
+    final SortedMap<String, String> properties = new TreeMap<>();
 
     void addDocumentation(String value) {
       if (documentation == null && !value.isEmpty()) {
@@ -182,7 +184,8 @@ final class GraphAssembler {
         node.calledElement,
         knownData(node, node.inputs),
         knownData(node, node.outputs),
-        node.documentation);
+        node.documentation,
+        Collections.unmodifiableSortedMap(node.properties));
   }
 
   private String knownAttachment(NodeBuilder node) {

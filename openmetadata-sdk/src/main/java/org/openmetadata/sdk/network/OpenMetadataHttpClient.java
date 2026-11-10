@@ -32,6 +32,8 @@ public class OpenMetadataHttpClient implements HttpClient {
       MediaType.parse("application/json; charset=utf-8");
   private static final MediaType JSON_PATCH_MEDIA_TYPE =
       MediaType.parse("application/json-patch+json; charset=utf-8");
+  private static final String CONTENT_TYPE = "Content-Type";
+  private static final String OCTET_STREAM = "application/octet-stream";
   private final OkHttpClient okHttpClient;
   private final ObjectMapper objectMapper;
   private final OpenMetadataConfig config;
@@ -172,6 +174,19 @@ public class OpenMetadataHttpClient implements HttpClient {
     return future;
   }
 
+  @Override
+  public byte[] executeForBytes(
+      HttpMethod method, String path, Object requestBody, RequestOptions options)
+      throws OpenMetadataException {
+    Request request = buildRequest(method, path, requestBody, options);
+
+    try (Response response = okHttpClient.newCall(request).execute()) {
+      return handleBody(response, ResponseBody::bytes);
+    } catch (IOException e) {
+      throw new OpenMetadataException("Network error: " + e.getMessage(), e);
+    }
+  }
+
   private Request buildRequest(
       HttpMethod method, String path, Object requestBody, RequestOptions options) {
     HttpUrl.Builder urlBuilder = HttpUrl.parse(config.getBaseUrl() + path).newBuilder();
@@ -211,14 +226,12 @@ public class OpenMetadataHttpClient implements HttpClient {
     // Set request body and method
     RequestBody body = null;
     if (requestBody != null) {
-      // Check if this is a string request (for CSV import, etc.)
-      if (requestBody instanceof String) {
+      if (requestBody instanceof byte[] bytes) {
+        body = RequestBody.create(bytes, MediaType.parse(contentType(options, OCTET_STREAM)));
+      } else if (requestBody instanceof String) {
+        // A string request (for CSV import, etc.)
         String stringBody = (String) requestBody;
-        String contentType = "text/plain";
-        // Check if options has a specific Content-Type
-        if (options != null && options.getHeaders() != null) {
-          contentType = options.getHeaders().getOrDefault("Content-Type", contentType);
-        }
+        String contentType = contentType(options, "text/plain");
         // If no explicit content type and the string looks like JSON, use application/json
         if (contentType.equals("text/plain") && stringBody.length() > 0) {
           char firstChar = stringBody.trim().charAt(0);
@@ -280,21 +293,29 @@ public class OpenMetadataHttpClient implements HttpClient {
   }
 
   private String handleStringResponse(Response response) throws OpenMetadataException {
-    if (response.isSuccessful()) {
-      ResponseBody responseBody = response.body();
-      if (responseBody == null) {
-        return null;
-      }
+    return handleBody(response, ResponseBody::string);
+  }
 
-      try {
-        return responseBody.string();
-      } catch (IOException e) {
-        throw new OpenMetadataException("Failed to read response: " + e.getMessage(), e);
-      }
-    } else {
+  @FunctionalInterface
+  private interface BodyReader<T> {
+    T read(ResponseBody body) throws IOException;
+  }
+
+  private <T> T handleBody(Response response, BodyReader<T> reader) throws OpenMetadataException {
+    if (!response.isSuccessful()) {
       handleErrorResponse(response);
-      return null; // This line will never be reached due to exception
     }
+    ResponseBody responseBody = response.body();
+    try {
+      return responseBody == null ? null : reader.read(responseBody);
+    } catch (IOException e) {
+      throw new OpenMetadataException("Failed to read response: " + e.getMessage(), e);
+    }
+  }
+
+  /** The Content-Type a caller asked for in the request's options. */
+  private static String contentType(RequestOptions options, String fallback) {
+    return options == null ? fallback : options.getHeaders().getOrDefault(CONTENT_TYPE, fallback);
   }
 
   private void handleErrorResponse(Response response) throws OpenMetadataException {

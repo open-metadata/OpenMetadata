@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2017 endpoints** across 76 resource packages · 2007 carry a summary.
+**2024 endpoints** across 76 resource packages · 2014 carry a summary.
 
 ## (root)
 
@@ -339,15 +339,22 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/businessProcesses` | Create a business process |
 | `PUT` | `/v1/businessProcesses` | Create or update a business process |
 | `DELETE` | `/v1/businessProcesses/async/{id}` | Delete a business process asynchronously by Id |
+| `GET` | `/v1/businessProcesses/linkedTo/{entityType}/{id}` | List the business processes that use an entity |
 | `DELETE` | `/v1/businessProcesses/name/{fqn}` | Delete a business process by fully qualified name |
 | `GET` | `/v1/businessProcesses/name/{fqn}` | Get a business process by fully qualified name |
 | `PATCH` | `/v1/businessProcesses/name/{fqn}` | Update a business process by name. |
 | `PUT` | `/v1/businessProcesses/restore` | Restore a soft deleted business process |
+| `GET` | `/v1/businessProcesses/{id:[0-9a-fA-F\\-]{36}}/document` | Get the published BPMN document of a business process |
+| `GET` | `/v1/businessProcesses/{id:[0-9a-fA-F\\-]{36}}/draft` | Get the draft of a business process |
+| `PUT` | `/v1/businessProcesses/{id:[0-9a-fA-F\\-]{36}}/draft` | Save the draft of a business process |
+| `GET` | `/v1/businessProcesses/{id:[0-9a-fA-F\\-]{36}}/links` | Get the links of a business process |
+| `PATCH` | `/v1/businessProcesses/{id:[0-9a-fA-F\\-]{36}}/links` | Add and remove links in the draft of a business process |
 | `DELETE` | `/v1/businessProcesses/{id}` | Delete a business process by Id |
 | `GET` | `/v1/businessProcesses/{id}` | Get a business process by Id |
 | `PATCH` | `/v1/businessProcesses/{id}` | Update a business process |
 | `PUT` | `/v1/businessProcesses/{id}/followers` | Add a follower |
 | `DELETE` | `/v1/businessProcesses/{id}/followers/{userId}` | Remove a follower |
+| `PUT` | `/v1/businessProcesses/{id}/publish` | Publish the draft of a business process |
 | `GET` | `/v1/businessProcesses/{id}/versions` | List business process versions |
 | `GET` | `/v1/businessProcesses/{id}/versions/{version}` | Get a version of the business process |
 | `PUT` | `/v1/businessProcesses/{id}/vote` | Update vote for a business process |

@@ -1,0 +1,260 @@
+package org.openmetadata.service.businessprocess;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.graph;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.data.BusinessProcessLinks;
+import org.openmetadata.schema.api.data.BusinessProcessUsage;
+import org.openmetadata.schema.api.data.BusinessProcessUsageList;
+import org.openmetadata.schema.type.BusinessProcessElementLink;
+import org.openmetadata.schema.type.BusinessProcessRestrictedLinks;
+import org.openmetadata.schema.type.BusinessProcessStep;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.businessprocess.ElementLinks.Key;
+import org.openmetadata.service.businessprocess.ElementLinks.Row;
+import org.openmetadata.service.businessprocess.ElementLinks.Scope;
+import org.openmetadata.service.businessprocess.ElementLinks.Target;
+
+class ElementLinksTest {
+  private static final UUID ORDERS = UUID.fromString("00000000-0000-0000-0000-000000000001");
+  private static final UUID INVOICES = UUID.fromString("00000000-0000-0000-0000-000000000002");
+  private static final Target ORDERS_TABLE = new Target(ORDERS, "table");
+  private static final Target INVOICES_TABLE = new Target(INVOICES, "table");
+  private static final String STORE_READ_BY_TWO_TASKS =
+      "<dataStoreReference id=\"store\"/>"
+          + "<task id=\"read\" name=\"Read orders\"><dataInputAssociation id=\"i\">"
+          + "<sourceRef>store</sourceRef></dataInputAssociation></task>"
+          + "<task id=\"write\"><dataOutputAssociation id=\"o\">"
+          + "<targetRef>store</targetRef></dataOutputAssociation></task>";
+
+  private static Key key(String elementId, UUID entityId) {
+    return new Key(elementId, entityId, "table");
+  }
+
+  private static EntityReference table(UUID id, String fullyQualifiedName) {
+    return new EntityReference()
+        .withId(id)
+        .withType("table")
+        .withFullyQualifiedName(fullyQualifiedName);
+  }
+
+  private static Row publishedRow(String... elementIds) {
+    return new Row(List.of(elementIds), List.of(elementIds), List.of(), 0);
+  }
+
+  private static BusinessProcessElementLink link(String elementId, EntityReference entity) {
+    return new BusinessProcessElementLink().withElementId(elementId).withEntity(entity);
+  }
+
+  @Test
+  void stagingAddsAndRemovesElementIdsPerLinkedEntityAndKeepsWhatIsPublic() {
+    Map<Target, Row> rows = Map.of(ORDERS_TABLE, publishedRow("a", "b"));
+
+    assertEquals(
+        Map.of(
+            ORDERS_TABLE,
+            new Row(List.of("a", "c"), List.of("a", "b"), List.of(), 0),
+            INVOICES_TABLE,
+            new Row(List.of("a"), List.of(), List.of(), 0)),
+        ElementLinks.stage(
+            rows, List.of(key("c", ORDERS), key("a", INVOICES)), List.of(key("b", ORDERS))));
+  }
+
+  @Test
+  void stagingALinkThatIsThereOrRemovingOneThatIsNotChangesNothing() {
+    Map<Target, Row> rows = Map.of(ORDERS_TABLE, publishedRow("a"));
+
+    assertEquals(
+        Map.of(), ElementLinks.stage(rows, List.of(key("a", ORDERS)), List.of(key("z", ORDERS))));
+  }
+
+  @Test
+  void aLinkNamedInBothListsEndsUpRemoved() {
+    Map<Target, Row> rows = Map.of(ORDERS_TABLE, publishedRow("a"));
+
+    assertEquals(
+        Map.of(ORDERS_TABLE, new Row(List.of(), List.of("a"), List.of(), 0)),
+        ElementLinks.stage(rows, List.of(key("a", ORDERS)), List.of(key("a", ORDERS))));
+    assertEquals(
+        Map.of(), ElementLinks.stage(rows, List.of(key("n", ORDERS)), List.of(key("n", ORDERS))));
+  }
+
+  @Test
+  void aStagedRowKeepsWhatIsPublicUntilItIsPublished() {
+    BpmnGraph graph = graph(STORE_READ_BY_TWO_TASKS);
+
+    Row staged = Row.EMPTY.staged(Set.of("store"));
+    Row published = staged.published(graph);
+
+    assertEquals(new Row(List.of("store"), List.of(), List.of(), 0), staged);
+    assertTrue(staged.hasUnpublishedEdit());
+    assertEquals(
+        new Row(
+            List.of("store"),
+            List.of("store"),
+            List.of(
+                new BusinessProcessStep()
+                    .withId("read")
+                    .withName("Read orders")
+                    .withAccess(BusinessProcessStep.Access.READS),
+                new BusinessProcessStep()
+                    .withId("write")
+                    .withName("write")
+                    .withAccess(BusinessProcessStep.Access.WRITES)),
+            2),
+        published);
+    assertFalse(published.hasUnpublishedEdit());
+    assertEquals(List.of("store"), published.elementIds(Scope.PUBLISHED));
+    assertEquals(List.of(), staged.elementIds(Scope.PUBLISHED));
+    assertEquals(List.of("store"), staged.elementIds(Scope.DRAFT));
+  }
+
+  @Test
+  void publishingARemovalEmptiesTheRow() {
+    Row removed = new Row(List.of("store"), List.of("store"), List.of(), 0).staged(Set.of());
+
+    assertTrue(removed.hasUnpublishedEdit());
+    assertFalse(removed.holdsNothing());
+    assertTrue(removed.published(graph(STORE_READ_BY_TWO_TASKS)).holdsNothing());
+  }
+
+  @Test
+  void aRowIsStoredAsTheContractNamesItsKeys() {
+    Row row = Row.EMPTY.staged(List.of("b", "a"));
+
+    assertEquals(
+        JsonUtils.readTree(
+            "{\"draft\":[\"a\",\"b\"],\"elementIds\":[],\"steps\":[],\"stepCount\":0}"),
+        JsonUtils.readTree(JsonUtils.pojoToJson(row)));
+    assertEquals(row, Row.read(JsonUtils.pojoToJson(row)));
+    assertEquals(Row.EMPTY, Row.read(null));
+    assertEquals(
+        new Row(List.of(), List.of("a"), List.of(), 0), Row.read("{\"elementIds\":[\"a\"]}"));
+  }
+
+  @Test
+  void aLinkIsValidOnlyOnAnElementOfTheDraftThatMayLinkToThatType() {
+    BpmnGraph graph = graph(STORE_READ_BY_TWO_TASKS + "<startEvent id=\"s\"/>");
+
+    ElementLinks.validate(graph, List.of(key("store", ORDERS)));
+    assertEquals(
+        "Element 'gone' is not in the draft",
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ElementLinks.validate(graph, List.of(key("gone", ORDERS))))
+            .getMessage());
+    assertEquals(
+        "Element 's' (startEvent) cannot carry links",
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ElementLinks.validate(graph, List.of(key("s", ORDERS))))
+            .getMessage());
+    assertEquals(
+        "Element 'read' (task) links to [apiEndpoint, mlmodel, pipeline, storedProcedure], not to 'table'",
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ElementLinks.validate(graph, List.of(key("read", ORDERS))))
+            .getMessage());
+  }
+
+  @Test
+  void aLinkSaysWhenItsElementIsGoneOrItsEntityIsDeleted() {
+    BpmnGraph graph = graph(STORE_READ_BY_TWO_TASKS);
+    EntityReference orders = table(ORDERS, "s.d.orders");
+    EntityReference deleted = table(INVOICES, "s.d.invoices").withDeleted(true);
+    Map<Target, Row> rows =
+        Map.of(
+            ORDERS_TABLE,
+            new Row(List.of("gone", "store"), List.of("store"), List.of(), 0),
+            INVOICES_TABLE,
+            new Row(List.of("store"), List.of(), List.of(), 0));
+    Map<UUID, EntityReference> entities = Map.of(ORDERS, orders, INVOICES, deleted);
+
+    assertEquals(
+        List.of(
+            link("gone", orders).withDangling(true),
+            link("store", deleted).withDeleted(true),
+            link("store", orders)),
+        ElementLinks.links(graph, rows, Scope.DRAFT, entities));
+    assertEquals(
+        List.of(link("store", orders)), ElementLinks.links(graph, rows, Scope.PUBLISHED, entities));
+  }
+
+  @Test
+  void aRowWhoseEntityIsGoneHasNoLinks() {
+    Map<Target, Row> rows = Map.of(ORDERS_TABLE, publishedRow("store"));
+
+    assertEquals(
+        List.of(),
+        ElementLinks.links(graph(STORE_READ_BY_TWO_TASKS), rows, Scope.PUBLISHED, Map.of()));
+  }
+
+  @Test
+  void hiddenLinksAreCountedPerElementAndNeverNamed() {
+    EntityReference orders = table(ORDERS, "s.d.orders");
+    EntityReference invoices = table(INVOICES, "s.d.invoices");
+    UUID payments = UUID.fromString("00000000-0000-0000-0000-000000000003");
+
+    BusinessProcessLinks shown =
+        ElementLinks.shown(
+            List.of(
+                link("a", orders),
+                link("a", invoices),
+                link("a", table(payments, "s.d.payments")),
+                link("b", invoices)),
+            Set.of(INVOICES, payments));
+
+    assertEquals(List.of(link("a", orders)), shown.getLinks());
+    assertEquals(3, shown.getHiddenLinks());
+    assertEquals(
+        List.of(
+            new BusinessProcessRestrictedLinks().withElementId("a").withCount(2),
+            new BusinessProcessRestrictedLinks().withElementId("b").withCount(1)),
+        shown.getRestricted());
+    assertFalse(JsonUtils.pojoToJson(shown).contains("invoices"));
+    assertEquals(ElementLinks.linkTargets(), shown.getLinkTargets());
+  }
+
+  @Test
+  void usagesAreSortedByNameCutToTheLimitAndCountOnlyWhatTheCallerMayView() {
+    Row row = new Row(List.of("store"), List.of("store"), List.of(), 2);
+    UUID hidden = UUID.randomUUID();
+    List<BusinessProcessUsage> usages =
+        List.of(
+            ElementLinks.usage(process(UUID.randomUUID(), "Returns"), row),
+            ElementLinks.usage(process(hidden, "Hidden"), row),
+            ElementLinks.usage(process(UUID.randomUUID(), "Billing"), row),
+            ElementLinks.usage(process(UUID.randomUUID(), "Orders"), row));
+
+    BusinessProcessUsageList shown = ElementLinks.shownUsages(usages, Set.of(hidden), 2);
+
+    assertEquals(3, shown.getTotal());
+    assertEquals(
+        List.of("Billing", "Orders"),
+        shown.getData().stream().map(usage -> usage.getBusinessProcess().getName()).toList());
+    assertEquals(List.of("store"), shown.getData().getFirst().getElementIds());
+    assertEquals(2, shown.getData().getFirst().getStepCount());
+  }
+
+  @Test
+  void aScopeIsReadFromItsLowercaseName() {
+    assertEquals(Scope.PUBLISHED, Scope.of("published"));
+    assertEquals(Scope.DRAFT, Scope.of("draft"));
+    assertEquals(
+        "scope must be 'published' or 'draft'",
+        assertThrows(IllegalArgumentException.class, () -> Scope.of("all")).getMessage());
+  }
+
+  private static EntityReference process(UUID id, String name) {
+    return new EntityReference().withId(id).withType("businessProcess").withName(name);
+  }
+}

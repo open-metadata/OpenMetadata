@@ -26,7 +26,7 @@ public final class ApiAssertions {
     return assertRejected(Response.Status.NOT_FOUND, request, message);
   }
 
-  private static OpenMetadataException assertRejected(
+  public static OpenMetadataException assertRejected(
       Response.Status status, Executable request, String message) {
     OpenMetadataException failure = assertThrows(OpenMetadataException.class, request, message);
     assertEquals(status.getStatusCode(), statusCodeOf(failure), message);

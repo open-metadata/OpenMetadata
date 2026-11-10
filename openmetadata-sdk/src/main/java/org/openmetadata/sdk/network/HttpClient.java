@@ -37,4 +37,12 @@ public interface HttpClient {
 
   CompletableFuture<String> executeForStringAsync(
       HttpMethod method, String path, Object requestBody, RequestOptions options);
+
+  /**
+   * Returns the response body as the bytes the server sent, for content that is not text in a
+   * known charset. A {@code byte[]} request body is sent as it is, with the Content-Type header of
+   * {@code options}.
+   */
+  byte[] executeForBytes(HttpMethod method, String path, Object requestBody, RequestOptions options)
+      throws OpenMetadataException;
 }

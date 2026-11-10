@@ -7,6 +7,7 @@ import org.openmetadata.service.mapper.EntityMapper;
 public class BusinessProcessMapper implements EntityMapper<BusinessProcess, CreateBusinessProcess> {
   @Override
   public BusinessProcess createToEntity(CreateBusinessProcess create, String user) {
-    return copy(new BusinessProcess(), create, user);
+    return copy(new BusinessProcess(), create, user)
+        .withProcessCategory(create.getProcessCategory());
   }
 }

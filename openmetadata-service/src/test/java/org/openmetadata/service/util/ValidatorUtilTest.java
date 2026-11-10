@@ -32,4 +32,15 @@ class ValidatorUtilTest {
     glossary.withName("valid<Name|");
     assertNull(ValidatorUtil.validate(glossary));
   }
+
+  @Test
+  void validateProperty_reportsOnlyTheNamedProperty() {
+    Glossary glossary = new Glossary().withName("invalid::Name");
+
+    assertEquals(
+        "[name must match \"^((?!::)[^>\"\\x00-\\x1f])*$\"]",
+        ValidatorUtil.validateProperty(glossary, "name"));
+    assertEquals("[id must not be null]", ValidatorUtil.validateProperty(glossary, "id"));
+    assertNull(ValidatorUtil.validateProperty(glossary.withName("validName"), "name"));
+  }
 }

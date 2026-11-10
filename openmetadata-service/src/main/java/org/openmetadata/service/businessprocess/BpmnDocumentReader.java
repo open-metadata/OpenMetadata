@@ -1,16 +1,11 @@
 package org.openmetadata.service.businessprocess;
 
-import com.ctc.wstx.api.WstxInputProperties;
-import com.ctc.wstx.stax.WstxInputFactory;
-import java.io.ByteArrayInputStream;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
-import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
@@ -27,8 +22,8 @@ import org.openmetadata.service.businessprocess.GraphAssembler.NodeBuilder;
  * resolves a DTD, entity or external reference, and each limit is enforced while streaming.
  */
 public final class BpmnDocumentReader {
-  public static final int VERSION = 1;
-  public static final int MAX_BYTES = 2 * 1024 * 1024;
+  public static final int VERSION = 2;
+  public static final int MAX_BYTES = 5 * 1024 * 1024;
   public static final int MAX_DOCUMENTATION_CHARS = 8_000;
 
   public static final String DOCUMENT_TOO_LARGE = "document-too-large";
@@ -39,6 +34,7 @@ public final class BpmnDocumentReader {
   public static final String LIMIT_EXCEEDED = "limit-exceeded";
   public static final String MALFORMED_XML = "malformed-xml";
   public static final String DUPLICATE_LINKABLE_ID = "duplicate-linkable-id";
+  public static final String OM_LINKS_IN_DOCUMENT = "om-links-in-document";
 
   static final String MODEL_NS = "http://www.omg.org/spec/BPMN/20100524/MODEL";
   static final String DI_NS = "http://www.omg.org/spec/BPMN/20100524/DI";
@@ -87,10 +83,6 @@ public final class BpmnDocumentReader {
           "supports",
           "standardLoopCharacteristics",
           "multiInstanceLoopCharacteristics");
-  // Woodstox reports a limit hit as a plain XMLStreamException, so the message is the only marker.
-  private static final Pattern LIMIT_MESSAGE =
-      Pattern.compile("^Maximum .* limit \\(\\d+\\) Exceeded");
-  private static final XMLInputFactory FACTORY = newFactory();
 
   public sealed interface Result permits Parsed, Rejected {}
 
@@ -106,7 +98,7 @@ public final class BpmnDocumentReader {
 
   public static Result read(byte[] xml) {
     return xml.length > MAX_BYTES
-        ? new Rejected(List.of(DOCUMENT_TOO_LARGE + ": the limit is 2 MiB"))
+        ? new Rejected(List.of(DOCUMENT_TOO_LARGE + ": the limit is 5 MiB"))
         : readWithinLimit(xml);
   }
 
@@ -116,19 +108,6 @@ public final class BpmnDocumentReader {
     } catch (Rejection rejection) {
       return new Rejected(List.of(rejection.getMessage()));
     }
-  }
-
-  private static XMLInputFactory newFactory() {
-    XMLInputFactory factory = new WstxInputFactory();
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-    factory.setProperty(XMLInputFactory.IS_COALESCING, true);
-    factory.setProperty(WstxInputProperties.P_LAZY_PARSING, false);
-    factory.setProperty(WstxInputProperties.P_MAX_ELEMENT_COUNT, 50_000);
-    factory.setProperty(WstxInputProperties.P_MAX_ELEMENT_DEPTH, 64);
-    factory.setProperty(WstxInputProperties.P_MAX_ATTRIBUTE_SIZE, 65_536);
-    factory.setProperty(WstxInputProperties.P_MAX_TEXT_LENGTH, 1_048_576);
-    return factory;
   }
 
   /** The part of a QName reference after the prefix; ids are matched by their local part. */
@@ -164,6 +143,7 @@ public final class BpmnDocumentReader {
     String processId;
     FlowBuilder openFlow;
     DataBuilder openData;
+    NodeBuilder extensionOwner;
     int skipDepth;
     Consumer<String> textSink;
 
@@ -176,14 +156,14 @@ public final class BpmnDocumentReader {
 
     void streamDocument(byte[] xml) {
       try {
-        reader = FACTORY.createXMLStreamReader(new ByteArrayInputStream(xml));
+        reader = BpmnXmlInput.open(xml);
         encoding = detectEncoding();
         while (reader.hasNext()) {
           dispatch(reader.next());
         }
         reader.close();
       } catch (XMLStreamException e) {
-        throw new Rejection(describe(e));
+        throw new Rejection(BpmnXmlInput.describe(e));
       }
       if (!rootSeen) {
         throw new Rejection(MALFORMED_XML + ": no root element");
@@ -195,14 +175,6 @@ public final class BpmnDocumentReader {
       return declared != null
           ? declared
           : Objects.requireNonNullElse(reader.getEncoding(), "UTF-8");
-    }
-
-    static String describe(XMLStreamException e) {
-      String message =
-          Objects.requireNonNullElse(e.getMessage(), "").lines().findFirst().orElse("");
-      return (LIMIT_MESSAGE.matcher(message).find() ? LIMIT_EXCEEDED : MALFORMED_XML)
-          + ": "
-          + message;
     }
 
     void dispatch(int event) {
@@ -223,10 +195,27 @@ public final class BpmnDocumentReader {
 
     /** Inside a skipped or text-capturing element, every nested start only deepens the count. */
     void start() {
+      String namespace = reader.getNamespaceURI();
+      String name = reader.getLocalName();
+      if (OmExtension.NAMESPACE.equals(namespace)) {
+        startOmElement(name);
+      }
       if (skipDepth > 0) {
         skipDepth++;
       } else {
-        startElement(reader.getNamespaceURI(), reader.getLocalName());
+        startElement(namespace, name);
+      }
+    }
+
+    /** OpenMetadata's own elements are the one thing read inside a skipped subtree. */
+    void startOmElement(String name) {
+      if (OmExtension.DATA_ASSET.equals(name)) {
+        throw new Rejection(
+            OM_LINKS_IN_DOCUMENT + ": om:dataAsset is not allowed, links are saved through /links");
+      }
+      if (OmExtension.PROPERTY.equals(name) && skipDepth == 1 && extensionOwner != null) {
+        OmExtension.addProperty(extensionOwner, attribute(NAME), attribute(OmExtension.VALUE))
+            .ifPresent(assembly::warn);
       }
     }
 
@@ -235,7 +224,10 @@ public final class BpmnDocumentReader {
         openRoot(namespace, name);
       } else if (DI_NS.equals(namespace)) {
         startDiagramElement(name);
-      } else if (!MODEL_NS.equals(namespace) || EXTENSION_ELEMENTS.equals(name)) {
+      } else if (!MODEL_NS.equals(namespace)) {
+        skipDepth = 1;
+      } else if (EXTENSION_ELEMENTS.equals(name)) {
+        extensionOwner = flowNode(frames.peek().name());
         skipDepth = 1;
       } else {
         startModelElement(name);
@@ -247,6 +239,7 @@ public final class BpmnDocumentReader {
         skipDepth--;
         if (skipDepth == 0) {
           finishText();
+          extensionOwner = null;
         }
       } else {
         frames.pop().onClose().run();
@@ -327,10 +320,15 @@ public final class BpmnDocumentReader {
       };
     }
 
-    Consumer<String> documentationSink(String parent) {
+    /** The open flow node when {@code parent} is its element; null under any other parent. */
+    NodeBuilder flowNode(String parent) {
       BpmnKind owner = BpmnKind.ofElement(parent);
-      NodeBuilder node = openNodes.peek();
-      return owner != null && owner.isFlowNode() && node != null ? node::addDocumentation : null;
+      return owner != null && owner.isFlowNode() ? openNodes.peek() : null;
+    }
+
+    Consumer<String> documentationSink(String parent) {
+      NodeBuilder node = flowNode(parent);
+      return node != null ? node::addDocumentation : null;
     }
 
     Consumer<String> conditionSink(String parent) {

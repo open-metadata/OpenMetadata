@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.ROOT;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.bytes;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.definitions;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.parse;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.rejectedErrors;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -22,32 +27,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.service.businessprocess.BpmnDocumentReader.Parsed;
-import org.openmetadata.service.businessprocess.BpmnDocumentReader.Rejected;
 import org.openmetadata.service.businessprocess.BpmnGraph.Access;
 import org.openmetadata.service.businessprocess.BpmnGraph.Step;
 import org.openmetadata.service.businessprocess.BpmnKind.EventDefinition;
 
 class BpmnDocumentReaderTest {
   private static final Path MIWG = Path.of("src/test/resources/bpmn/miwg");
-  private static final String ROOT =
-      "xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
-          + " xmlns:tns=\"http://example.com/t\" targetNamespace=\"http://example.com/t\" id=\"d\"";
-
-  private static byte[] bytes(String xml) {
-    return xml.getBytes(StandardCharsets.UTF_8);
-  }
-
-  private static String definitions(String body) {
-    return "<?xml version=\"1.0\"?>\n<definitions " + ROOT + ">" + body + "</definitions>";
-  }
-
-  private static Parsed parse(String xml) {
-    return assertInstanceOf(Parsed.class, BpmnDocumentReader.read(bytes(xml)));
-  }
-
-  private static List<String> rejectedErrors(byte[] xml) {
-    return assertInstanceOf(Rejected.class, BpmnDocumentReader.read(xml)).errors();
-  }
 
   @ParameterizedTest
   @CsvSource({
@@ -162,7 +147,7 @@ class BpmnDocumentReaderTest {
         bytes("<project xmlns=\"urn:other\"><task id=\"t\"/></project>"),
         BpmnDocumentReader.WRONG_ROOT);
     assertFirstError(
-        hostile("", "x".repeat(2 * 1024 * 1024), "", ""), BpmnDocumentReader.DOCUMENT_TOO_LARGE);
+        hostile("", "x".repeat(5 * 1024 * 1024), "", ""), BpmnDocumentReader.DOCUMENT_TOO_LARGE);
   }
 
   private static byte[] hostile(

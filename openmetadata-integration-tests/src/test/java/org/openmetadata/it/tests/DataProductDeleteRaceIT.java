@@ -14,6 +14,9 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.openmetadata.it.util.RowLocks.awaitBlocked;
+import static org.openmetadata.it.util.RowLocks.holdRow;
+import static org.openmetadata.it.util.RowLocks.release;
 
 import java.time.Duration;
 import java.util.List;
@@ -23,9 +26,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
-import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -57,8 +58,6 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.testcontainers.containers.JdbcDatabaseContainer;
 
 /**
  * An {@code assets/add} that overlaps the hard delete of the same data product must not leave an
@@ -74,13 +73,6 @@ class DataProductDeleteRaceIT {
 
   private static final Duration BLOCKED_WITHIN = Duration.ofSeconds(60);
   private static final String CASCADE_PAUSE_EXTENSION = "dataProduct.cascadePause";
-  private static final String MYSQL_LOCK_WAITS =
-      """
-      SELECT trx_query FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'""";
-  private static final String POSTGRES_LOCK_WAITS =
-      """
-      SELECT query FROM pg_stat_activity
-      WHERE wait_event_type = 'Lock' AND datname = current_database()""";
   private static final String DATA_PRODUCT_ROWS =
       """
       SELECT COUNT(*) FROM data_product_entity WHERE id = :id""";
@@ -88,12 +80,10 @@ class DataProductDeleteRaceIT {
       """
       SELECT COUNT(*) FROM entity_relationship WHERE fromId = :id OR toId = :id""";
   private static ExecutorService requests;
-  private static Jdbi lockProbe;
 
   @BeforeAll
   static void setUp() {
     requests = Executors.newCachedThreadPool();
-    lockProbe = lockProbe();
   }
 
   @AfterAll
@@ -260,49 +250,8 @@ class DataProductDeleteRaceIT {
             Map.of("hardDelete", "true", "recursive", "true"));
   }
 
-  /** Opens a transaction that holds {@code id}'s row in {@code table} until it is released. */
-  private static Handle holdRow(String table, String id) {
-    Handle handle = TestSuiteBootstrap.getJdbi().open();
-    handle.begin();
-    handle
-        .createQuery("SELECT id FROM %s WHERE id = :id FOR UPDATE".formatted(table))
-        .bind("id", id)
-        .mapTo(String.class)
-        .one();
-    return handle;
-  }
-
-  private static void release(Handle holder) {
-    holder.rollback();
-    holder.close();
-  }
-
   private static CompletableFuture<?> async(Runnable request) {
     return CompletableFuture.runAsync(request, requests);
-  }
-
-  /**
-   * Waits until {@code request} has returned or {@code waiters} statements are waiting on a row
-   * lock. MySQL shows the bound values, so its statements are matched on the ids; Postgres shows
-   * placeholders, so its statements are matched on the tables.
-   */
-  private static void awaitBlocked(
-      CompletableFuture<?> request, int waiters, List<String> ids, List<String> tables) {
-    boolean mysql = TestSuiteBootstrap.getConnectionType() == ConnectionType.MYSQL;
-    List<String> needles = mysql ? ids : tables;
-    Awaitility.await("request done or %d statements waiting on a row lock".formatted(waiters))
-        .pollInterval(Duration.ofMillis(50))
-        .atMost(BLOCKED_WITHIN)
-        .until(() -> request.isDone() || lockWaiters(mysql, needles) >= waiters);
-  }
-
-  private static long lockWaiters(boolean mysql, List<String> needles) {
-    String waiting = mysql ? MYSQL_LOCK_WAITS : POSTGRES_LOCK_WAITS;
-    List<String> statements =
-        lockProbe.withHandle(h -> h.createQuery(waiting).mapTo(String.class).list());
-    return statements.stream()
-        .filter(sql -> sql != null && needles.stream().anyMatch(sql::contains))
-        .count();
   }
 
   private static void awaitBoth(CompletableFuture<?> first, CompletableFuture<?> second)
@@ -323,16 +272,5 @@ class DataProductDeleteRaceIT {
   private static long countRows(String query, String id) {
     return TestSuiteBootstrap.getJdbi()
         .withHandle(h -> h.createQuery(query).bind("id", id).mapTo(Long.class).one());
-  }
-
-  /** innodb_trx needs the PROCESS privilege, which the suite's own test user does not have. */
-  private static Jdbi lockProbe() {
-    Jdbi probe = TestSuiteBootstrap.getJdbi();
-    if (TestSuiteBootstrap.getConnectionType() == ConnectionType.MYSQL) {
-      JdbcDatabaseContainer<?> mysql =
-          (JdbcDatabaseContainer<?>) TestSuiteBootstrap.getDatabaseContainer();
-      probe = Jdbi.create(mysql.getJdbcUrl(), "root", mysql.getPassword());
-    }
-    return probe;
   }
 }

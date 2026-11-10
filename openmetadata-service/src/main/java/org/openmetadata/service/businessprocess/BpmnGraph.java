@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -24,6 +25,11 @@ public record BpmnGraph(
     Map<String, Integer> skipped) {
 
   public static final int MAX_STEPS = 25;
+
+  /** A document with nothing in it: what the first published document is compared with. */
+  public static final BpmnGraph EMPTY =
+      new BpmnGraph(
+          List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), Map.of());
 
   public record Participant(String id, String name, String processId) {}
 
@@ -43,7 +49,8 @@ public record BpmnGraph(
       String calledElement,
       List<String> inputs,
       List<String> outputs,
-      String documentation) {}
+      String documentation,
+      SortedMap<String, String> properties) {}
 
   public record Flow(
       String id,
@@ -74,6 +81,11 @@ public record BpmnGraph(
 
   /** At most {@link #MAX_STEPS} steps; {@code total} counts every step before the cut. */
   public record Steps(List<Step> steps, int total) {}
+
+  /** Events, activities and gateways. Data elements, lanes and participants are not steps. */
+  public int stepCount() {
+    return nodes.size();
+  }
 
   /** A data reference resolves to the store or object it names; any other data element to itself. */
   public Optional<DataElement> resolveData(String id) {

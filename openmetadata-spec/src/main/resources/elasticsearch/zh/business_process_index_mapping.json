@@ -508,6 +508,27 @@
       "ownerName": {
         "type": "keyword",
         "normalizer": "lowercase_normalizer"
+      },
+      "publicationStatus": {
+        "type": "keyword"
+      },
+      "published": {
+        "type": "boolean"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "stepCount": {
+        "type": "integer"
+      },
+      "processCategory": {
+        "type": "keyword"
+      },
+      "lastEditedAt": {
+        "type": "long"
+      },
+      "lastEditedBy": {
+        "type": "keyword"
       }
     }
   }

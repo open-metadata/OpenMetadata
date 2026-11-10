@@ -39,6 +39,7 @@ public class ListFilter extends Filter<ListFilter> {
   private static final Pattern ENTITY_TYPE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9]*");
 
   public static final String NULL_PARAM = "null";
+  public static final String BUSINESS_PROCESS_PUBLISHED = "businessProcessPublished";
 
   // Sort metadata is kept off the queryParams map on purpose: ListCountCache hashes queryParams, so
   // holding these as fields keeps the sorted and unsorted listings on a single count-cache entry.
@@ -185,6 +186,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getOntologyChangeSetStateCondition(tableName));
     conditions.add(getMemorySourcedChangeSetCondition(tableName));
     conditions.add(getChangeSetOntologyCondition(tableName));
+    conditions.add(getBusinessProcessPublishedCondition(tableName));
     String condition = addCondition(conditions);
     return condition.isEmpty() ? "WHERE TRUE" : "WHERE " + condition;
   }
@@ -252,6 +254,22 @@ public class ListFilter extends Filter<ListFilter> {
             + "AND entity_relationship.relation = %d "
             + "AND entity_relationship.deleted = FALSE)",
         qualifyColumn(tableName, "id"), Relationship.CONTAINS.ordinal());
+  }
+
+  /**
+   * Keeps the business processes that were published, or with {@code false} the ones that never
+   * were. A business process has the row that names its published document from its first publish.
+   */
+  private String getBusinessProcessPublishedCondition(String tableName) {
+    String published = queryParams.get(BUSINESS_PROCESS_PUBLISHED);
+    return nullOrEmpty(published)
+        ? ""
+        : String.format(
+            "%s %s (SELECT entity_extension.id FROM entity_extension "
+                + "WHERE entity_extension.extension = '%s')",
+            qualifyColumn(tableName, "id"),
+            Boolean.parseBoolean(published) ? "IN" : "NOT IN",
+            BusinessProcessStore.PUBLISHED_EXTENSION);
   }
 
   private static String qualifyColumn(String tableName, String column) {

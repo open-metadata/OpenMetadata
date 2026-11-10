@@ -23,7 +23,15 @@ public class ValidatorUtil {
   }
 
   public static <T> String validate(T entity) {
-    Set<ConstraintViolation<T>> violations = VALIDATOR.validate(entity);
+    return describe(VALIDATOR.validate(entity));
+  }
+
+  /** What {@link #validate} says of one property of {@code entity}, and null when it is valid. */
+  public static <T> String validateProperty(T entity, String property) {
+    return describe(VALIDATOR.validateProperty(entity, property));
+  }
+
+  private static <T> String describe(Set<ConstraintViolation<T>> violations) {
     return violations.isEmpty()
         ? null
         : Arrays.toString(
