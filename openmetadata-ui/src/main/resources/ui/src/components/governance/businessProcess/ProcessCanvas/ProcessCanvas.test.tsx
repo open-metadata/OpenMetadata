@@ -464,6 +464,32 @@ describe('ProcessCanvas edit mode', () => {
     expect(screen.queryByTestId('process-rename')).toBeNull();
   });
 
+  it('ignores canvas shortcuts typed in the rename field and logs no React Aria warning', () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+    focusedNode('taskA');
+    pressOnFocused('Enter');
+    const input = screen.getByTestId('process-rename-input');
+
+    ['Delete', 'Backspace', 'ArrowLeft', 'ArrowDown'].forEach((key) =>
+      fireEvent.keyDown(input, { key })
+    );
+
+    expect(screen.getByTestId('process-rename')).toBeInTheDocument();
+    expect(edit.onDelete).not.toHaveBeenCalled();
+    expect(edit.onNudge).not.toHaveBeenCalled();
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('stopPropagation');
+
+    errors.mockRestore();
+  });
+
   it.each([
     ['Enter', 'Enter'],
     ['Escape', 'Escape'],

@@ -64,7 +64,6 @@ const ElementRename = ({
         onBlur={(e) => finish(() => onCommit(value), !e.relatedTarget)}
         onChange={setValue}
         onKeyDown={(e) => {
-          e.stopPropagation();
           if (e.key === 'Enter') {
             finish(() => onCommit(value), true);
           } else if (e.key === 'Escape') {
