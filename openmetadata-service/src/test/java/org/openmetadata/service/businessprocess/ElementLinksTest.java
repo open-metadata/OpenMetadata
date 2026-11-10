@@ -3,13 +3,17 @@ package org.openmetadata.service.businessprocess;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.businessprocess.BpmnTestDocuments.graph;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.BusinessProcessLinks;
 import org.openmetadata.schema.api.data.BusinessProcessUsage;
@@ -163,6 +167,86 @@ class ElementLinksTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> ElementLinks.validate(graph, List.of(key("read", ORDERS))))
+            .getMessage());
+  }
+
+  private static final Duration SCALE_BUDGET = Duration.ofSeconds(5);
+
+  @Test
+  void validatingAndPublishingManyLinksOnALargeDraftTakesTimeInProportionToTheirNumber() {
+    int tasks = 45_000;
+    StringBuilder body = new StringBuilder();
+    IntStream.range(0, tasks).forEach(i -> body.append("<task id=\"t" + i + "\"/>"));
+    BpmnGraph graph = graph(body.toString());
+    List<Key> adds =
+        IntStream.range(0, tasks).mapToObj(i -> new Key("t" + i, ORDERS, "pipeline")).toList();
+
+    assertTimeoutPreemptively(SCALE_BUDGET, () -> ElementLinks.validate(graph, adds));
+    Row published =
+        assertTimeoutPreemptively(
+            SCALE_BUDGET,
+            () ->
+                new Row(adds.stream().map(Key::elementId).toList(), List.of(), List.of(), 0)
+                    .published(graph));
+    assertEquals(tasks, published.stepCount());
+    assertEquals(BpmnGraph.MAX_STEPS, published.steps().size());
+  }
+
+  @Test
+  void aLaneOfManyNestedLanesIsExpandedOnceNotOncePerLevel() {
+    int depth = 24_000;
+    List<BpmnGraph.Lane> lanes = new ArrayList<>();
+    lanes.add(new BpmnGraph.Lane("lane0", null, "p", null));
+    IntStream.range(1, depth)
+        .forEach(i -> lanes.add(new BpmnGraph.Lane("lane" + i, null, "p", "lane" + (i - 1))));
+    BpmnGraph.Node inDeepest =
+        new BpmnGraph.Node(
+            "deep",
+            null,
+            BpmnKind.TASK,
+            null,
+            "p",
+            "lane" + (depth - 1),
+            null,
+            null,
+            null,
+            List.of(),
+            List.of(),
+            null,
+            new java.util.TreeMap<>(),
+            false,
+            false);
+    BpmnGraph graph =
+        new BpmnGraph(
+            List.of(),
+            List.of(),
+            lanes,
+            List.of(inDeepest),
+            List.of(),
+            List.of(),
+            List.of(),
+            Map.of());
+
+    BpmnGraph.Steps steps =
+        assertTimeoutPreemptively(SCALE_BUDGET, () -> graph.index().steps(List.of("lane0")));
+
+    assertEquals(1, steps.total());
+    assertEquals("deep", steps.steps().getFirst().id());
+  }
+
+  @Test
+  void aChangeNamingMoreLinksThanTheCapIsRefused() {
+    List<Key> adds =
+        IntStream.range(0, ElementLinks.MAX_CHANGES)
+            .mapToObj(i -> new Key("t" + i, ORDERS, "table"))
+            .toList();
+
+    ElementLinks.requireWithinLimit(adds, List.of());
+    assertEquals(
+        "A change may add and remove at most 1000 links; this one names 1001",
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ElementLinks.requireWithinLimit(adds, List.of(key("x", ORDERS))))
             .getMessage());
   }
 

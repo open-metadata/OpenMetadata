@@ -821,8 +821,9 @@ public class BusinessProcessResource
       summary = "Add and remove links in the draft of a business process",
       description =
           "Changes the links of the draft and returns them. Needs EditAll on the business "
-              + "process and EditLineage on every entity named. The links become public with the "
-              + "next publish.",
+              + "process and EditLineage on every entity named. A change adds and removes at most "
+              + "1000 links in total; send a larger edit as several changes. The links become "
+              + "public with the next publish.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -833,7 +834,9 @@ public class BusinessProcessResource
                     schema = @Schema(implementation = BusinessProcessLinks.class))),
         @ApiResponse(
             responseCode = "400",
-            description = "No draft, an unknown element, or an entity type the element cannot use"),
+            description =
+                "No draft, an unknown element, an entity type the element cannot use, or more than "
+                    + "1000 links in one change"),
         @ApiResponse(responseCode = "404", description = "A linked entity does not exist")
       })
   public BusinessProcessLinks changeLinks(

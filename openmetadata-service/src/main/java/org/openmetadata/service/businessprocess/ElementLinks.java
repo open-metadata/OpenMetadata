@@ -46,7 +46,23 @@ public final class ElementLinks {
   private static final Comparator<BusinessProcessUsage> USAGE_ORDER =
       Comparator.comparing(usage -> usage.getBusinessProcess().getName());
 
+  /**
+   * The most links one change may add and remove together. Each change is applied under the
+   * entity's row lock, with a row write per linked entity, so the cap keeps one request short; a
+   * larger edit is sent as several changes.
+   */
+  public static final int MAX_CHANGES = 1_000;
+
   private ElementLinks() {}
+
+  /** Refuses a change that names more links than {@link #MAX_CHANGES}. */
+  public static void requireWithinLimit(Collection<?> adds, Collection<?> removes) {
+    if (adds.size() + removes.size() > MAX_CHANGES) {
+      throw new IllegalArgumentException(
+          "A change may add and remove at most %d links; this one names %d"
+              .formatted(MAX_CHANGES, adds.size() + removes.size()));
+    }
+  }
 
   /** Which of a row's two sets a reader asks for. */
   public enum Scope {
@@ -100,7 +116,7 @@ public final class ElementLinks {
 
     /** The row after a publish of {@code graph}: the draft set becomes public. */
     public Row published(BpmnGraph graph) {
-      Steps used = graph.steps(draft);
+      Steps used = graph.index().steps(draft);
       return new Row(
           draft, draft, used.steps().stream().map(ElementLinks::step).toList(), used.total());
     }
@@ -134,12 +150,13 @@ public final class ElementLinks {
 
   /** Refuses a link the draft cannot carry. A removal is never checked: its element may be gone. */
   public static void validate(BpmnGraph graph, Collection<Key> adds) {
-    adds.forEach(key -> validate(graph, key));
+    BpmnGraph.Index index = graph.index();
+    adds.forEach(key -> validate(index, key));
   }
 
-  private static void validate(BpmnGraph graph, Key key) {
+  private static void validate(BpmnGraph.Index index, Key key) {
     BpmnKind kind =
-        graph
+        index
             .kindOf(key.elementId())
             .orElseThrow(
                 () ->
@@ -206,23 +223,24 @@ public final class ElementLinks {
    */
   public static List<BusinessProcessElementLink> links(
       BpmnGraph graph, Map<Target, Row> rows, Scope scope, Map<UUID, EntityReference> entities) {
+    BpmnGraph.Index index = graph.index();
     return rows.entrySet().stream()
         .filter(row -> entities.containsKey(row.getKey().id()))
         .flatMap(
-            row -> links(graph, entities.get(row.getKey().id()), row.getValue().elementIds(scope)))
+            row -> links(index, entities.get(row.getKey().id()), row.getValue().elementIds(scope)))
         .sorted(LINK_ORDER)
         .toList();
   }
 
   private static Stream<BusinessProcessElementLink> links(
-      BpmnGraph graph, EntityReference entity, Collection<String> elementIds) {
+      BpmnGraph.Index index, EntityReference entity, Collection<String> elementIds) {
     return elementIds.stream()
         .map(
             elementId ->
                 new BusinessProcessElementLink()
                     .withElementId(elementId)
                     .withEntity(entity)
-                    .withDangling(graph.kindOf(elementId).isEmpty())
+                    .withDangling(index.kindOf(elementId).isEmpty())
                     .withDeleted(Boolean.TRUE.equals(entity.getDeleted())));
   }
 

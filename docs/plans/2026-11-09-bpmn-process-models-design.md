@@ -222,7 +222,7 @@ name, lane, documentation, properties, condition or ends differ. Moving it is no
 | `PUT /{id}/publish` | Admin, owner or domain owner. Ownership is set with `EditOwners` and `EditDomains`, which `EditAll` includes, so an editor can become an owner and then publish. To keep publishing to designated owners, deny both operations on `businessProcess` to editors | Publishes the draft and its staged links |
 | `GET /{id}/document[?version=]` | `ViewBasic` | The published bytes, or those of an entity version. 404 when none |
 | `GET /{id}/links[?scope=published\|draft]` | `ViewBasic`, or `EditAll` for `draft` | The links the caller may view, and counts of the others |
-| `PATCH /{id}/links` | `EditAll`, and `EditLineage` on each entity named | Adds and removes links in the draft |
+| `PATCH /{id}/links` | `EditAll`, and `EditLineage` on each entity named | Adds and removes links in the draft. One change names at most 1000 links, adds and removes together, else 400. The change runs under the entity row lock with a row write per linked entity, so the cap keeps one request short. The UI sends a larger edit as several changes |
 | `GET /linkedTo/{entityType}/{id}?limit=25` | `ViewBasic` on the entity | The published processes that use the entity and that the caller may view |
 
 The `id` of the draft, document and links paths is a UUID template, so `GET /name/draft` still reads a

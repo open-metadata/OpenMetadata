@@ -213,6 +213,7 @@ public final class BusinessProcessLifecycle {
    */
   public List<BusinessProcessElementLink> changeLinks(
       UUID id, BusinessProcessLinkChange change, String editedBy) {
+    ElementLinks.requireWithinLimit(listOrEmpty(change.getAdd()), listOrEmpty(change.getRemove()));
     return repository.executeInTransaction(() -> changeLinks(locked(id), change, editedBy));
   }
 

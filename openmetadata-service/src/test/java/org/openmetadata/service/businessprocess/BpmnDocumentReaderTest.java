@@ -409,26 +409,28 @@ class BpmnDocumentReaderTest {
   void stepsDescribeReadsWritesRunsCallsAndPerforms() {
     BpmnGraph graph = parse(definitions(ORDERS)).graph();
 
-    assertEquals("Store", graph.resolveData("Ref").orElseThrow().id());
+    assertEquals("Store", graph.index().resolveData("Ref").orElseThrow().id());
     assertEquals(
         List.of(
             new Step("T1", "Read orders", Access.READS),
             new Step("T2", "Write orders", Access.WRITES)),
-        graph.steps(List.of("Store")).steps());
-    assertEquals(graph.steps(List.of("Store")), graph.steps(List.of("Ref")));
+        graph.index().steps(List.of("Store")).steps());
+    assertEquals(graph.index().steps(List.of("Store")), graph.index().steps(List.of("Ref")));
     assertEquals(
-        List.of(new Step("T1", "Read orders", Access.RUNS)), graph.steps(List.of("T1")).steps());
-    assertEquals(List.of(new Step("C1", "Ship", Access.CALLS)), graph.steps(List.of("C1")).steps());
+        List.of(new Step("T1", "Read orders", Access.RUNS)),
+        graph.index().steps(List.of("T1")).steps());
+    assertEquals(
+        List.of(new Step("C1", "Ship", Access.CALLS)), graph.index().steps(List.of("C1")).steps());
     assertEquals(
         List.of(
             new Step("T1", "Read orders", Access.PERFORMS),
             new Step("T2", "Write orders", Access.PERFORMS)),
-        graph.steps(List.of("L1")).steps());
-    assertEquals(3, graph.steps(List.of("P")).total());
-    assertEquals(Access.PERFORMS, graph.steps(List.of("P")).steps().getLast().access());
+        graph.index().steps(List.of("L1")).steps());
+    assertEquals(3, graph.index().steps(List.of("P")).total());
+    assertEquals(Access.PERFORMS, graph.index().steps(List.of("P")).steps().getLast().access());
     assertEquals("performs", Access.PERFORMS.value());
-    assertEquals(BpmnKind.DATA_STORE_REFERENCE, graph.kindOf("Ref").orElseThrow());
-    assertEquals(BpmnKind.LANE, graph.kindOf("L1").orElseThrow());
+    assertEquals(BpmnKind.DATA_STORE_REFERENCE, graph.index().kindOf("Ref").orElseThrow());
+    assertEquals(BpmnKind.LANE, graph.index().kindOf("L1").orElseThrow());
   }
 
   @Test
@@ -451,8 +453,8 @@ class BpmnDocumentReaderTest {
                         + "</process>"))
             .graph();
 
-    assertEquals(25, graph.steps(List.of("L")).steps().size());
-    assertEquals(30, graph.steps(List.of("L")).total());
+    assertEquals(25, graph.index().steps(List.of("L")).steps().size());
+    assertEquals(30, graph.index().steps(List.of("L")).total());
   }
 
   @Test

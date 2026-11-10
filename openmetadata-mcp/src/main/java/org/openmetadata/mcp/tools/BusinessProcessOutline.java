@@ -103,6 +103,7 @@ final class BusinessProcessOutline {
       String sha256, Integer sizeBytes, Integer revision, String exporter, Boolean hasDiagram) {}
 
   private final BpmnGraph graph;
+  private final BpmnGraph.Index index;
   private final Map<String, List<String>> refsByElement;
   private final Map<String, List<Next>> nextBySource;
   private final Map<String, Lane> laneById;
@@ -110,6 +111,7 @@ final class BusinessProcessOutline {
 
   private BusinessProcessOutline(BpmnGraph graph, List<Link> links) {
     this.graph = graph;
+    this.index = graph.index();
     this.refsByElement =
         links.stream()
             .collect(
@@ -242,7 +244,7 @@ final class BusinessProcessOutline {
 
   private String store(String dataId) {
     return storeOf.computeIfAbsent(
-        dataId, id -> graph.resolveData(id).map(BpmnGraph.DataElement::id).orElse(id));
+        dataId, id -> index.resolveData(id).map(BpmnGraph.DataElement::id).orElse(id));
   }
 
   private List<String> laneChain(String laneId) {
@@ -257,7 +259,7 @@ final class BusinessProcessOutline {
 
   private Set<String> keptSteps(List<Link> links, Options options) {
     Set<String> elements = new HashSet<>();
-    if (graph.kindOf(options.focus()).isPresent()) {
+    if (index.kindOf(options.focus()).isPresent()) {
       elements.add(options.focus());
     } else {
       links.stream()

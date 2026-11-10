@@ -1,6 +1,11 @@
 package org.openmetadata.service.businessprocess;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -8,9 +13,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
-import java.util.function.Function;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.openmetadata.service.businessprocess.BpmnKind.EventDefinition;
 
 /** The semantic content of a BPMN document, without layout. Ids are the document's own. */
@@ -89,103 +94,127 @@ public record BpmnGraph(
     return nodes.size();
   }
 
-  /** A data reference resolves to the store or object it names; any other data element to itself. */
-  public Optional<DataElement> resolveData(String id) {
-    Map<String, DataElement> byId = dataById();
-    DataElement element = byId.get(id);
-    DataElement target =
-        element == null || element.refId() == null ? null : byId.get(element.refId());
-    return Optional.ofNullable(target != null ? target : element);
+  /** Lookups over this graph, built once so that each answer costs the size of the answer. */
+  public Index index() {
+    return new Index(this);
   }
 
-  public Optional<BpmnKind> kindOf(String id) {
-    return Stream.of(
-            nodes.stream().filter(n -> n.id().equals(id)).map(Node::kind),
-            dataElements.stream().filter(d -> d.id().equals(id)).map(DataElement::kind),
-            lanes.stream().filter(l -> l.id().equals(id)).map(l -> BpmnKind.LANE),
-            participants.stream().filter(p -> p.id().equals(id)).map(p -> BpmnKind.PARTICIPANT))
-        .flatMap(Function.identity())
-        .findFirst();
-  }
+  /** A snapshot of one graph's ids; build it once per operation, not once per element. */
+  public static final class Index {
+    private final Map<String, BpmnKind> kinds = new HashMap<>();
+    private final Map<String, DataElement> data = new HashMap<>();
+    private final Map<String, Node> nodeById = new HashMap<>();
+    private final Map<String, String> processOfParticipant = new HashMap<>();
+    private final Set<String> laneIds = new HashSet<>();
+    private final Map<String, List<String>> childLanes = new HashMap<>();
+    private final Map<String, List<Integer>> nodesOfLane = new HashMap<>();
+    private final Map<String, List<Integer>> nodesOfProcess = new HashMap<>();
+    private final Map<String, List<Step>> stepsOfData = new HashMap<>();
+    private final List<Node> nodes;
 
-  /** The steps the linked elements touch, in the order of the given ids and then of the document. */
-  public Steps steps(Collection<String> elementIds) {
-    Map<String, DataElement> data = dataById();
-    Set<Step> steps = new LinkedHashSet<>();
-    for (String id : elementIds) {
-      steps.addAll(stepsOf(id, data));
+    private Index(BpmnGraph graph) {
+      nodes = graph.nodes();
+      graph.dataElements().forEach(d -> data.putIfAbsent(d.id(), d));
+      indexNodes();
+      graph.dataElements().forEach(d -> kinds.putIfAbsent(d.id(), d.kind()));
+      for (Lane lane : graph.lanes()) {
+        kinds.putIfAbsent(lane.id(), BpmnKind.LANE);
+        laneIds.add(lane.id());
+        childLanes.computeIfAbsent(lane.parentId(), k -> new ArrayList<>()).add(lane.id());
+      }
+      for (Participant participant : graph.participants()) {
+        kinds.putIfAbsent(participant.id(), BpmnKind.PARTICIPANT);
+        processOfParticipant.putIfAbsent(participant.id(), participant.processId());
+      }
     }
-    return new Steps(steps.stream().limit(MAX_STEPS).toList(), steps.size());
-  }
 
-  private List<Step> stepsOf(String id, Map<String, DataElement> data) {
-    Optional<DataElement> element = resolveData(id);
-    if (element.isPresent()) {
-      return dataSteps(element.get().id(), data);
+    private void indexNodes() {
+      for (int i = 0; i < nodes.size(); i++) {
+        Node node = nodes.get(i);
+        nodeById.putIfAbsent(node.id(), node);
+        kinds.putIfAbsent(node.id(), node.kind());
+        nodesOfLane.computeIfAbsent(node.laneId(), k -> new ArrayList<>()).add(i);
+        nodesOfProcess.computeIfAbsent(node.processId(), k -> new ArrayList<>()).add(i);
+        touched(node.inputs()).forEach(t -> stepsOfData(t).add(step(node, Access.READS)));
+        touched(node.outputs()).forEach(t -> stepsOfData(t).add(step(node, Access.WRITES)));
+      }
     }
-    return nodes.stream()
-        .filter(n -> n.id().equals(id))
-        .findFirst()
-        .map(n -> List.of(step(n, n.kind() == BpmnKind.CALL_ACTIVITY ? Access.CALLS : Access.RUNS)))
-        .orElseGet(() -> performedSteps(id));
-  }
 
-  private List<Step> dataSteps(String targetId, Map<String, DataElement> data) {
-    return nodes.stream()
-        .flatMap(
-            n ->
-                Stream.of(
-                    touches(n.inputs(), targetId, data) ? step(n, Access.READS) : null,
-                    touches(n.outputs(), targetId, data) ? step(n, Access.WRITES) : null))
-        .filter(s -> s != null)
-        .toList();
-  }
-
-  private boolean touches(List<String> refs, String targetId, Map<String, DataElement> data) {
-    return refs.stream().anyMatch(ref -> targetId.equals(resolveIn(ref, data)));
-  }
-
-  private static String resolveIn(String id, Map<String, DataElement> data) {
-    DataElement element = data.get(id);
-    return element != null && data.containsKey(element.refId()) ? element.refId() : id;
-  }
-
-  private List<Step> performedSteps(String id) {
-    Set<String> laneIds = laneWithDescendants(id);
-    String processId =
-        participants.stream()
-            .filter(p -> p.id().equals(id))
-            .map(Participant::processId)
-            .findFirst()
-            .orElse(null);
-    return nodes.stream()
-        .filter(
-            n ->
-                laneIds.contains(n.laneId())
-                    || (processId != null && processId.equals(n.processId())))
-        .map(n -> step(n, Access.PERFORMS))
-        .toList();
-  }
-
-  private Set<String> laneWithDescendants(String laneId) {
-    Set<String> ids = new LinkedHashSet<>();
-    if (lanes.stream().anyMatch(l -> l.id().equals(laneId))) {
-      ids.add(laneId);
+    private List<Step> stepsOfData(String targetId) {
+      return stepsOfData.computeIfAbsent(targetId, k -> new ArrayList<>());
     }
-    boolean grew = !ids.isEmpty();
-    while (grew) {
-      grew =
-          lanes.stream().filter(l -> ids.contains(l.parentId())).map(Lane::id).anyMatch(ids::add);
+
+    private Set<String> touched(List<String> refs) {
+      return refs.stream()
+          .map(this::resolveRef)
+          .collect(Collectors.toCollection(LinkedHashSet::new));
     }
-    return ids;
+
+    private String resolveRef(String id) {
+      DataElement element = data.get(id);
+      return element != null && data.containsKey(element.refId()) ? element.refId() : id;
+    }
+
+    /** A data reference resolves to the store or object it names; any other data element to itself. */
+    public Optional<DataElement> resolveData(String id) {
+      DataElement element = data.get(id);
+      DataElement target =
+          element == null || element.refId() == null ? null : data.get(element.refId());
+      return Optional.ofNullable(target != null ? target : element);
+    }
+
+    public Optional<BpmnKind> kindOf(String id) {
+      return Optional.ofNullable(kinds.get(id));
+    }
+
+    /** The steps the linked elements touch, in the order of the given ids and then of the document. */
+    public Steps steps(Collection<String> elementIds) {
+      Set<Step> steps = new LinkedHashSet<>();
+      for (String id : elementIds) {
+        steps.addAll(stepsOf(id));
+      }
+      return new Steps(steps.stream().limit(MAX_STEPS).toList(), steps.size());
+    }
+
+    private List<Step> stepsOf(String id) {
+      Optional<DataElement> element = resolveData(id);
+      if (element.isPresent()) {
+        return stepsOfData.getOrDefault(element.get().id(), List.of());
+      }
+      Node node = nodeById.get(id);
+      return node != null
+          ? List.of(step(node, node.kind() == BpmnKind.CALL_ACTIVITY ? Access.CALLS : Access.RUNS))
+          : performedSteps(id);
+    }
+
+    private List<Step> performedSteps(String id) {
+      SortedSet<Integer> performing = new TreeSet<>();
+      lanesWithDescendants(id)
+          .forEach(lane -> performing.addAll(nodesOfLane.getOrDefault(lane, List.of())));
+      String processId = processOfParticipant.get(id);
+      if (processId != null) {
+        performing.addAll(nodesOfProcess.getOrDefault(processId, List.of()));
+      }
+      return performing.stream().map(i -> step(nodes.get(i), Access.PERFORMS)).toList();
+    }
+
+    private Set<String> lanesWithDescendants(String laneId) {
+      Set<String> ids = new LinkedHashSet<>();
+      Deque<String> pending = new ArrayDeque<>();
+      if (laneIds.contains(laneId)) {
+        pending.add(laneId);
+      }
+      while (!pending.isEmpty()) {
+        String lane = pending.poll();
+        if (ids.add(lane)) {
+          pending.addAll(childLanes.getOrDefault(lane, List.of()));
+        }
+      }
+      return ids;
+    }
   }
 
   private static Step step(Node node, Access access) {
     return new Step(node.id(), node.name() != null ? node.name() : node.id(), access);
-  }
-
-  private Map<String, DataElement> dataById() {
-    return dataElements.stream()
-        .collect(Collectors.toMap(DataElement::id, Function.identity(), (a, b) -> a));
   }
 }
