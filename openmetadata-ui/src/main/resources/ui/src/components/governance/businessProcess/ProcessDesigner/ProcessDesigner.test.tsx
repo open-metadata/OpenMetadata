@@ -848,6 +848,44 @@ describe('ProcessDesigner', () => {
       ).toBeInTheDocument();
     });
 
+    it('keeps the hash of a save that landed while the publish was in flight', async () => {
+      let finishPublish: (published: unknown) => void = jest.fn();
+      (publishBusinessProcess as jest.Mock).mockReturnValue(
+        new Promise((resolve) => (finishPublish = resolve))
+      );
+      (putBusinessProcessDraft as jest.Mock)
+        .mockResolvedValueOnce(saved('newer'))
+        .mockResolvedValueOnce(saved('newest'));
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      await waitFor(() => expect(putBusinessProcessDraft).toHaveBeenCalled(), {
+        timeout: 3000,
+      });
+      await act(async () =>
+        finishPublish({
+          ...businessProcess,
+          draft: saved('abc').draft,
+          publicationStatus: PublicationStatus.Published,
+        })
+      );
+      act(() => canvasEdit?.onAdd('task', { x: 500, y: 100 }));
+      await waitFor(
+        () => expect(putBusinessProcessDraft).toHaveBeenCalledTimes(2),
+        { timeout: 3000 }
+      );
+
+      expect((putBusinessProcessDraft as jest.Mock).mock.calls[0][2]).toBe(
+        'abc'
+      );
+      expect((putBusinessProcessDraft as jest.Mock).mock.calls[1][2]).toBe(
+        'newer'
+      );
+    });
+
     it('saves a pending edit before it publishes that draft', async () => {
       (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess);
       renderDesigner();

@@ -461,12 +461,15 @@ const ProcessDesigner = ({
         saved.draft.sha256,
         linksRef.current?.linksRevision
       );
-      adopt({
-        draft: published.draft ?? saved.draft,
-        issues: saved.issues,
-        publicationStatus:
-          published.publicationStatus ?? saved.publicationStatus,
-      } as DraftState);
+      adopt(
+        {
+          draft: published.draft ?? saved.draft,
+          issues: saved.issues,
+          publicationStatus:
+            published.publicationStatus ?? saved.publicationStatus,
+        } as DraftState,
+        saved.draft.sha256
+      );
       onPublished(published);
       showSuccessToast(
         t('message.bpmn-published', {

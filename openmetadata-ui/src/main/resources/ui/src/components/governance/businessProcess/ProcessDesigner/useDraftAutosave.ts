@@ -137,8 +137,14 @@ export const useDraftAutosave = ({
     [write]
   );
 
-  /** Takes the server's word for the draft, as after a publish changed its status. */
-  const adopt = useCallback((state: DraftState) => {
+  /**
+   * Takes the server's word for the draft, as after a publish changed its status, from the answer to a
+   * request that named the draft `named`. A save stored since then answered later, so its word stands.
+   */
+  const adopt = useCallback((state: DraftState, named: string) => {
+    if (sha256.current !== named) {
+      return;
+    }
     sha256.current = state.draft.sha256;
     draftRef.current = state;
     setSaved((current) => ({ ...current, state }));
