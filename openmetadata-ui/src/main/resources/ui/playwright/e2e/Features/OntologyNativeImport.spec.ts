@@ -45,14 +45,11 @@ const openImportTab = async (page: Page) => {
 };
 
 const chooseFile = (page: Page, name: string, content: string) =>
-  page
-    .getByTestId('ontology-native-import-file')
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name,
-      mimeType: 'application/octet-stream',
-      buffer: Buffer.from(content),
-    });
+  page.getByTestId('ontology-native-import-input').setInputFiles({
+    name,
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(content),
+  });
 
 const createFixture = async (name: string) => {
   const api = await getWorkerAdminAPIContext();

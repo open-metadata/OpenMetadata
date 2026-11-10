@@ -235,9 +235,7 @@ describe('BusinessProcessDiagram', () => {
       'orders.bpmn',
       { type: 'application/xml' }
     );
-    const input = (
-      await screen.findByTestId('business-process-dropzone')
-    ).querySelector('input[type="file"]') as HTMLInputElement;
+    const input = await screen.findByTestId('business-process-upload-input');
 
     fireEvent.change(input, { target: { files: [file] } });
 
@@ -268,9 +266,7 @@ describe('BusinessProcessDiagram', () => {
       const file = new File([EXPORTED_ELSEWHERE], 'orders.bpmn', {
         type: 'application/xml',
       });
-      const input = (
-        await screen.findByTestId('business-process-dropzone')
-      ).querySelector('input[type="file"]') as HTMLInputElement;
+      const input = await screen.findByTestId('business-process-upload-input');
       fireEvent.change(input, { target: { files: [file] } });
 
       return screen.findByTestId('business-process-import-submit');

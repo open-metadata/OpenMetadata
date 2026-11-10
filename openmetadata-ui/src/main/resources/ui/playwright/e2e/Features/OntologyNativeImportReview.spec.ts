@@ -157,14 +157,11 @@ const openImport = async (page: Page, ontology: Ontology) => {
 };
 
 const chooseFile = (page: Page, name: string, content: string | Buffer) =>
-  page
-    .getByTestId('ontology-native-import-file')
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name,
-      mimeType: 'application/octet-stream',
-      buffer: Buffer.from(content),
-    });
+  page.getByTestId('ontology-native-import-input').setInputFiles({
+    name,
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(content),
+  });
 
 const parseFile = async (page: Page, name: string, content: string) => {
   await chooseFile(page, name, content);

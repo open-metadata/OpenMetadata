@@ -163,8 +163,7 @@ test.describe(
       await openList(page);
       await page.getByTestId('import-business-process').click();
       await page
-        .getByTestId('business-process-import-dropzone')
-        .locator('input[type="file"]')
+        .getByTestId('business-process-import-input')
         .setInputFiles(MIWG_FILE);
 
       await expect(

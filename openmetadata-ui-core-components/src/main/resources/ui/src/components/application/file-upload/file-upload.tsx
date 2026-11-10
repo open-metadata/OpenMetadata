@@ -230,75 +230,77 @@ export const FileUploadDropZone = ({
   };
 
   return (
-    <div
-      data-dropzone
-      aria-disabled={isDisabled}
-      aria-labelledby={`${id}-label`}
-      className={cx(
-        // Border drawn with outline, not a ring: WebKit does not pixel-snap box-shadow, so
-        // rings thin/vanish in Safari when zoomed out.
-        'tw:relative tw:flex tw:flex-col tw:items-center tw:gap-3 tw:rounded-xl tw:bg-primary tw:px-6 tw:py-4 tw:text-tertiary tw:outline-1 tw:-outline-offset-1 tw:outline-secondary tw:transition tw:duration-100 tw:ease-linear',
-        isDraggingOver && 'tw:outline-2 tw:-outline-offset-2 tw:outline-brand',
-        isDisabled
-          ? 'tw:cursor-not-allowed tw:bg-secondary'
-          : 'tw:cursor-pointer',
-        className
-      )}
-      data-testid={dataTestId}
-      role="button"
-      tabIndex={isDisabled ? -1 : 0}
-      onClick={openFilePicker}
-      onDragEnd={handleDragOut}
-      onDragEnter={handleDragIn}
-      onDragLeave={handleDragOut}
-      onDragOver={handleDragIn}
-      onDrop={handleDrop}
-      onKeyDown={handleKeyDown}>
-      <FeaturedIcon
-        className={cx(isDisabled && 'tw:opacity-50')}
-        color="gray"
-        icon={UploadCloud02}
-        size="md"
-        theme="modern"
-      />
-
-      <div className="tw:flex tw:flex-col tw:gap-1 tw:text-center">
-        <div className="tw:flex tw:justify-center tw:gap-1 tw:text-center">
-          <input
-            aria-hidden
-            accept={accept}
-            className="tw:peer tw:sr-only"
-            data-testid={inputDataTestId}
-            disabled={isDisabled}
-            id={id}
-            multiple={allowsMultiple}
-            ref={inputRef}
-            tabIndex={-1}
-            type="file"
-            onChange={handleInputFileChange}
-            onClick={(e) => e.stopPropagation()}
-          />
-          <span
-            className={cx(
-              'tw:text-sm tw:font-semibold tw:text-brand-secondary',
-              isDisabled && 'tw:opacity-50'
-            )}
-            id={`${id}-label`}>
-            {clickToUploadLabel}
-          </span>
-          <span className="tw:text-sm">{orDragAndDropLabel}</span>
-        </div>
-        {hint && (
-          <p
-            className={cx(
-              'tw:text-xs tw:transition tw:duration-100 tw:ease-linear',
-              isInvalid && 'tw:text-error-primary'
-            )}>
-            {hint}
-          </p>
+    <>
+      <div
+        data-dropzone
+        aria-disabled={isDisabled}
+        aria-labelledby={`${id}-label`}
+        className={cx(
+          // Border drawn with outline, not a ring: WebKit does not pixel-snap box-shadow, so
+          // rings thin/vanish in Safari when zoomed out.
+          'tw:relative tw:flex tw:flex-col tw:items-center tw:gap-3 tw:rounded-xl tw:bg-primary tw:px-6 tw:py-4 tw:text-tertiary tw:outline-1 tw:-outline-offset-1 tw:outline-secondary tw:transition tw:duration-100 tw:ease-linear',
+          isDraggingOver &&
+            'tw:outline-2 tw:-outline-offset-2 tw:outline-brand',
+          isDisabled
+            ? 'tw:cursor-not-allowed tw:bg-secondary'
+            : 'tw:cursor-pointer',
+          className
         )}
+        data-testid={dataTestId}
+        role="button"
+        tabIndex={isDisabled ? -1 : 0}
+        onClick={openFilePicker}
+        onDragEnd={handleDragOut}
+        onDragEnter={handleDragIn}
+        onDragLeave={handleDragOut}
+        onDragOver={handleDragIn}
+        onDrop={handleDrop}
+        onKeyDown={handleKeyDown}>
+        <FeaturedIcon
+          className={cx(isDisabled && 'tw:opacity-50')}
+          color="gray"
+          icon={UploadCloud02}
+          size="md"
+          theme="modern"
+        />
+
+        <div className="tw:flex tw:flex-col tw:gap-1 tw:text-center">
+          <div className="tw:flex tw:justify-center tw:gap-1 tw:text-center">
+            <span
+              className={cx(
+                'tw:text-sm tw:font-semibold tw:text-brand-secondary',
+                isDisabled && 'tw:opacity-50'
+              )}
+              id={`${id}-label`}>
+              {clickToUploadLabel}
+            </span>
+            <span className="tw:text-sm">{orDragAndDropLabel}</span>
+          </div>
+          {hint && (
+            <p
+              className={cx(
+                'tw:text-xs tw:transition tw:duration-100 tw:ease-linear',
+                isInvalid && 'tw:text-error-primary'
+              )}>
+              {hint}
+            </p>
+          )}
+        </div>
       </div>
-    </div>
+      <input
+        aria-hidden
+        accept={accept}
+        className="tw:sr-only"
+        data-testid={inputDataTestId}
+        disabled={isDisabled}
+        id={id}
+        multiple={allowsMultiple}
+        ref={inputRef}
+        tabIndex={-1}
+        type="file"
+        onChange={handleInputFileChange}
+      />
+    </>
   );
 };
 

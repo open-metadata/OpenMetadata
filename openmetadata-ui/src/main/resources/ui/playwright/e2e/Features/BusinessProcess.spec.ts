@@ -153,14 +153,11 @@ const uploadBpmn = async (
   id: string,
   file: { name: string; bpmn: string }
 ) => {
-  await page
-    .getByTestId('business-process-dropzone')
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: file.name,
-      mimeType: 'application/xml',
-      buffer: Buffer.from(file.bpmn),
-    });
+  await page.getByTestId('business-process-upload-input').setInputFiles({
+    name: file.name,
+    mimeType: 'application/xml',
+    buffer: Buffer.from(file.bpmn),
+  });
   const imported = page.waitForResponse(
     (response) =>
       response.url().includes(`/api/v1/businessProcesses/${id}/draft`) &&

@@ -185,14 +185,11 @@ test.describe(
         await expect(
           page.getByTestId('ontology-native-import-target')
         ).toContainText('New ontology');
-        await page
-          .getByTestId('ontology-native-import-file')
-          .locator('input[type="file"]')
-          .setInputFiles({
-            name: 'customer.ttl',
-            mimeType: 'text/turtle',
-            buffer: Buffer.from(TURTLE(namespace)),
-          });
+        await page.getByTestId('ontology-native-import-input').setInputFiles({
+          name: 'customer.ttl',
+          mimeType: 'text/turtle',
+          buffer: Buffer.from(TURTLE(namespace)),
+        });
         await expect(
           page.getByTestId('ontology-native-import-format')
         ).toHaveText('Turtle');

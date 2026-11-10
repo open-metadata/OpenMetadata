@@ -235,6 +235,7 @@ const ImportFileStep = ({
         clickToUploadLabel={t('label.click-to-upload')}
         data-testid="ontology-native-import-file"
         hint={t('message.native-import-supported-formats')}
+        input-data-testid="ontology-native-import-input"
         isDisabled={isDisabled}
         maxSize={NATIVE_IMPORT_MAX_BYTES}
         orDragAndDropLabel={t('label.or-drag-and-drop')}
