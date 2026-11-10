@@ -1212,7 +1212,7 @@
         "openmetadata-sdk/src/main/java/org/openmetadata/sdk/services/governance/BusinessProcessService.java"
       ],
       "tests": [
-        "BusinessProcess*IT"
+        "*BusinessProcess*IT"
       ]
     },
     {
