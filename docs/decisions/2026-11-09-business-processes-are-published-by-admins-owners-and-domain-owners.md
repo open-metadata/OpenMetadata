@@ -1,7 +1,7 @@
 # A business process is published only by an admin, an owner of it, directly or through a team, or an owner of one of its domains
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (what ownership guarantees)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (what ownership guarantees) · v3 2026-11-10 (who edits can change owners)
 - **Deciders:** Harsha. The rule comes from the Business Process Designer spec v0.1 section 7 ("Publish: Owner or domain owner"), which Harsha set as the target. Letting admins publish and checking no extra `EditAll` are defaults chosen during implementation. Harsha did not make those calls.
 - **Guard:** `BusinessProcessPublishIT.anEditorWhoOwnsNothing_cannotPublish`, `BusinessProcessPublishIT.anOwner_publishes`, `BusinessProcessPublishIT.aMemberOfAnOwningTeam_publishes`, `BusinessProcessPublishIT.anOwnerOfTheDomain_publishes`, `useCanPublish.test.ts`
 - **Related:** ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall, ADR:2026-11-09-agents-only-read-published-business-processes
@@ -39,6 +39,18 @@ add a domain they own to `/domains`, and then publish. That is the platform's ow
 every entity, and this record does not change it. v1 said `EditAll` is "neither needed nor
 enough", which holds for one request but not for two.
 
-An administrator who wants only designated owners to publish denies `EditOwners` and `EditDomains`
-on `businessProcess` to editors, through a policy rule with the `Deny` effect. Owners the
-administrator names still publish.
+A paragraph here recommended a policy control; v3 withdraws it.
+
+## Amendment (v3, 2026-11-10): who may edit may also change the owners
+v3 withdraws the policy control that v2 recommended for keeping publishing with the owners an
+administrator names, and states what the publish rule guarantees by itself:
+
+- Publish requires an admin, an owner of the process, directly or through a team, or an owner of
+  one of its domains.
+- Whoever may edit a business process can also change its owners. The version history records
+  every change of owners, with who made it and when.
+
+So the rights to edit and to publish are not separate today: someone who may edit can make
+themselves able to publish, in a change the version history shows. Separating them would need
+publish gated on an operation that edit rights do not include. Whether to add one, and which, is
+open for Harsha to decide.
