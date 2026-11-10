@@ -521,6 +521,21 @@ describe('ProcessDesigner', () => {
     expect(onLinksStored).toHaveBeenCalledWith(linksAt(2, [ORDERS]));
   });
 
+  it('sends no link change when the save before it failed', async () => {
+    const failure = { response: { status: 500 } };
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue(failure);
+    renderDesigner({ links: linksAt(1) });
+    await screen.findByTestId('canvas-xml');
+    act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+    await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+
+    expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).toHaveBeenCalledWith(failure);
+    expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+    expect(canvasEdit?.canUndo).toBe(true);
+  });
+
   describe('links in the undo history', () => {
     const patches = () =>
       (patchBusinessProcessLinks as jest.Mock).mock.calls.map(

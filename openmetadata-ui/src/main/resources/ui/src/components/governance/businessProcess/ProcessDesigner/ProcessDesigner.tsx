@@ -429,7 +429,10 @@ const ProcessDesigner = ({
 
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
-      await saveNow();
+      // the server checks each added link against the saved draft, which must hold the element
+      if (!(await saveNow())) {
+        return;
+      }
       const { links: stored, isComplete } = await sendLinks(change);
       if (isComplete) {
         pushLinks(stored);
