@@ -13,6 +13,10 @@
 
 import { upperFirst } from 'lodash';
 import {
+  declareUtf8,
+  XML_DECLARATION,
+} from '../../../../utils/BpmnDocumentUtils';
+import {
   Bounds,
   BpmnDiagram,
   Point,
@@ -1177,8 +1181,6 @@ export const xmlParseError = (xml: string): string | undefined => {
   return error ? (error.textContent ?? '').trim().slice(0, 300) : undefined;
 };
 
-const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;
-
 /** Runs `edit` on a parsed copy of `xml` and serializes it back, declared as UTF-8 as it is sent. */
 export const editXml = <T>(
   xml: string,
@@ -1191,12 +1193,11 @@ export const editXml = <T>(
   const body = new XMLSerializer()
     .serializeToString(doc)
     .replace(XML_DECLARATION, '');
-  const utf8 = declaration?.replace(
-    /(encoding\s*=\s*)("[^"]*"|'[^']*')/,
-    '$1"UTF-8"'
-  );
 
-  return { xml: utf8 ? `${utf8}\n${body}` : body, result };
+  return {
+    xml: declaration ? `${declareUtf8(declaration)}\n${body}` : body,
+    result,
+  };
 };
 
 /** Moves a shape by `dx`, `dy`; a lane takes the elements inside it along. */

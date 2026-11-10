@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 
+export const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;
 const DECLARED_ENCODING = /^\s*<\?xml[^>]*\sencoding\s*=\s*["']([^"']+)["']/;
+const ENCODING_ATTRIBUTE = /(encoding\s*=\s*)("[^"]*"|'[^']*')/;
 const UTF16_BOMS: ReadonlyArray<[number, number, string]> = [
   [0xff, 0xfe, 'utf-16le'],
   [0xfe, 0xff, 'utf-16be'],
@@ -38,3 +40,12 @@ export const decodeBpmnBytes = (input: ArrayBuffer | Uint8Array): string => {
 
   return new TextDecoder('utf-8').decode(bytes);
 };
+
+/**
+ * `xml` with a declaration that names UTF-8 when it names an encoding. The browser sends a string as
+ * UTF-8 whatever it declares, and the server decodes the bytes by the declaration.
+ */
+export const declareUtf8 = (xml: string): string =>
+  xml.replace(XML_DECLARATION, (declaration) =>
+    declaration.replace(ENCODING_ATTRIBUTE, '$1"UTF-8"')
+  );

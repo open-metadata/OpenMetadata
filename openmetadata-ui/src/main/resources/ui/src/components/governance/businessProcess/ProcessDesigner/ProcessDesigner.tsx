@@ -29,6 +29,7 @@ import { BusinessProcessLinks } from '../../../../generated/api/data/businessPro
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import { useXmlHistory } from '../../../../hooks/useXmlHistory';
 import { publishBusinessProcess } from '../../../../rest/businessProcessAPI';
+import { declareUtf8 } from '../../../../utils/BpmnDocumentUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
@@ -151,8 +152,10 @@ const ProcessDesigner = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id, name, fullyQualifiedName = name } = businessProcess;
-  const [start] = useState(() => initialXml ?? blankDiagramXml());
-  const { xml, canUndo, canRedo, push, undo, redo } = useXmlHistory(start);
+  const { xml, canUndo, canRedo, push, undo, redo } = useXmlHistory(
+    initialXml ?? blankDiagramXml()
+  );
+  const [opened] = useState(xml);
   const [selectedId, setSelectedId] = useState<string>();
   const [routing, setRouting] = useState<Routing>('orthogonal');
   const [isConflict, setIsConflict] = useState(false);
@@ -162,7 +165,7 @@ const ProcessDesigner = ({
     useDraftAutosave({
       id,
       xml,
-      initialXml: initialDraft ? start : '',
+      initialXml: initialDraft ? opened : '',
       initial: initialDraft,
       enabled: canEdit,
       onConflict: () => setIsConflict(true),
@@ -316,9 +319,10 @@ const ProcessDesigner = ({
 
   const replaceXml = useCallback(
     async (next: string) => {
-      push(next);
+      const held = declareUtf8(next);
+      push(held);
 
-      return saveNow(next);
+      return saveNow(held);
     },
     [push, saveNow]
   );
@@ -432,7 +436,7 @@ const ProcessDesigner = ({
               model={model}
               selected={element}
               xml={xml}
-              onApplyXml={(text) => push(editXml(text, () => true).xml)}
+              onApplyXml={push}
               onChangeLinks={handleChangeLinks}
               onEdit={handleEdit}
               onUpdateMeta={handleUpdateMeta}

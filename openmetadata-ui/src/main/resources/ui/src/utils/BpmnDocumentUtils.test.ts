@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { decodeBpmnBytes } from './BpmnDocumentUtils';
+import { declareUtf8, decodeBpmnBytes } from './BpmnDocumentUtils';
 
 const encode = (text: string, encoding: 'latin1' | 'utf-8') =>
   encoding === 'utf-8'
@@ -46,5 +46,25 @@ describe('decodeBpmnBytes', () => {
     const xml = '<?xml version="1.0" encoding="x-nonsense"?><a name="é"/>';
 
     expect(decodeBpmnBytes(encode(xml, 'utf-8').buffer)).toBe(xml);
+  });
+});
+
+describe('declareUtf8', () => {
+  it.each([
+    [
+      '<?xml version="1.0" encoding="ISO-8859-1"?>\n<a name="Caf\u00e9"/>',
+      '<?xml version="1.0" encoding="UTF-8"?>\n<a name="Caf\u00e9"/>',
+    ],
+    [
+      "<?xml version='1.0' encoding='utf-16' standalone='yes'?><a/>",
+      `<?xml version='1.0' encoding="UTF-8" standalone='yes'?><a/>`,
+    ],
+    ['<?xml version="1.0"?><a/>', '<?xml version="1.0"?><a/>'],
+    [
+      '<a note="encoding=&quot;ISO-8859-1&quot;"/>',
+      '<a note="encoding=&quot;ISO-8859-1&quot;"/>',
+    ],
+  ])('turns %s into %s', (xml, expected) => {
+    expect(declareUtf8(xml)).toBe(expected);
   });
 });

@@ -28,6 +28,7 @@ import { BusinessProcess } from '../../../../generated/entity/data/businessProce
 import {
   publishBusinessProcess,
   putBusinessProcessDraft,
+  putBusinessProcessDraftOnExit,
 } from '../../../../rest/businessProcessAPI';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import {
@@ -333,6 +334,93 @@ describe('ProcessDesigner', () => {
     act(() => canvasEdit?.onUndo());
 
     expect(canvasXml()).toBe(XML);
+  });
+
+  describe('a document that declares another encoding', () => {
+    const declared = (encoding: string) =>
+      XML.replace('encoding="UTF-8"', `encoding="${encoding}"`).replace(
+        'name="Work"',
+        'name="kl\u00e4ren"'
+      );
+    const asSent = declared('UTF-8');
+    const editSaveAndUndo = async () => {
+      act(() => canvasEdit?.onRename('Task_1', 'Clarify'));
+      fireEvent.click(screen.getByTestId('business-process-save'));
+      await waitFor(() =>
+        expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1)
+      );
+      act(() => canvasEdit?.onUndo());
+    };
+
+    it.each(['ISO-8859-1', 'UTF-16'])(
+      'saves the %s document it opened as UTF-8 when an undo brings it back',
+      async (encoding) => {
+        renderDesigner({ xml: declared(encoding) });
+        await screen.findByTestId('canvas-xml');
+        await editSaveAndUndo();
+
+        fireEvent.click(screen.getByTestId('business-process-save'));
+        await waitFor(() =>
+          expect(putBusinessProcessDraft).toHaveBeenCalledTimes(2)
+        );
+
+        expect((putBusinessProcessDraft as jest.Mock).mock.calls[1][1]).toBe(
+          asSent
+        );
+      }
+    );
+
+    it('sends the document it opened as UTF-8 when the tab closes after an undo', async () => {
+      renderDesigner({ xml: declared('ISO-8859-1') });
+      await screen.findByTestId('canvas-xml');
+      await editSaveAndUndo();
+
+      window.dispatchEvent(new Event('pagehide'));
+
+      expect(
+        (putBusinessProcessDraftOnExit as jest.Mock).mock.calls[0][1]
+      ).toBe(asSent);
+    });
+
+    it('downloads the document it opened as UTF-8 from the conflict dialog', async () => {
+      (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+        response: { status: 412 },
+      });
+      renderDesigner({ xml: declared('ISO-8859-1') });
+      await screen.findByTestId('canvas-xml');
+      await editSaveAndUndo();
+
+      fireEvent.click(
+        await screen.findByTestId('business-process-download-mine')
+      );
+
+      expect(downloadFile).toHaveBeenCalledWith(
+        asSent,
+        'orders-flow.bpmn',
+        'application/xml'
+      );
+    });
+
+    it('holds and saves an imported document as UTF-8', async () => {
+      let replace: (next: string) => Promise<boolean> = jest.fn();
+      renderDesigner({
+        renderActions: ({ replaceXml }) => {
+          replace = replaceXml;
+
+          return null;
+        },
+      });
+      await screen.findByTestId('canvas-xml');
+
+      await act(async () => {
+        await replace(declared('ISO-8859-1'));
+      });
+
+      expect(canvasXml()).toBe(asSent);
+      expect((putBusinessProcessDraft as jest.Mock).mock.calls[0][1]).toBe(
+        asSent
+      );
+    });
   });
 
   it('mirrors the display name into the process and keeps the entity edit', async () => {

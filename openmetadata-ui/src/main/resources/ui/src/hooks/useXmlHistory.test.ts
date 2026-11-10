@@ -72,6 +72,18 @@ describe('pushXml', () => {
     expect(typed.index).toBe(1);
   });
 
+  it('holds every document as it is sent, with a declaration that names UTF-8', () => {
+    const history = pushXml(
+      startHistory('<?xml version="1.0" encoding="ISO-8859-1"?><a/>'),
+      "<?xml version='1.0' encoding='UTF-16' standalone='no'?><b/>"
+    );
+
+    expect(history.entries).toEqual([
+      '<?xml version="1.0" encoding="UTF-8"?><a/>',
+      `<?xml version='1.0' encoding="UTF-8" standalone='no'?><b/>`,
+    ]);
+  });
+
   it('starts a new step for another field, a pause, or an edit without a key', () => {
     const base = pushXml(startHistory(''), 'a', { key: 'name:T', now: 0 });
 

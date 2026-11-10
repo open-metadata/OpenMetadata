@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useState } from 'react';
+import { declareUtf8 } from '../utils/BpmnDocumentUtils';
 
 /** Undo steps kept; the history holds one more document, the one before the first step. */
 export const MAX_XML_HISTORY_STEPS = 100;
@@ -20,6 +21,7 @@ export const MAX_XML_HISTORY_BYTES = 20 * 1024 * 1024;
 export const XML_COALESCE_WINDOW_MS = 1500;
 
 export interface XmlHistory {
+  /** each document as it is sent: a string goes out as UTF-8, so that is what it declares */
   entries: readonly string[];
   /** UTF-8 size of each entry */
   sizes: readonly number[];
@@ -30,11 +32,11 @@ export interface XmlHistory {
 
 const byteSize = (xml: string) => new Blob([xml]).size;
 
-export const startHistory = (xml: string): XmlHistory => ({
-  entries: [xml],
-  sizes: [byteSize(xml)],
-  index: 0,
-});
+export const startHistory = (xml: string): XmlHistory => {
+  const held = declareUtf8(xml);
+
+  return { entries: [held], sizes: [byteSize(held)], index: 0 };
+};
 
 /**
  * Appends after the current entry, dropping the redo tail, then the oldest
@@ -53,8 +55,9 @@ export const pushXml = (
     last?.key === edit.key &&
     edit.now - last.at < XML_COALESCE_WINDOW_MS;
   const keep = coalesces ? index : index + 1;
-  const entries = [...history.entries.slice(0, keep), xml];
-  const sizes = [...history.sizes.slice(0, keep), byteSize(xml)];
+  const held = declareUtf8(xml);
+  const entries = [...history.entries.slice(0, keep), held];
+  const sizes = [...history.sizes.slice(0, keep), byteSize(held)];
   let total = sizes.reduce((sum, size) => sum + size, 0);
   while (
     entries.length > 1 &&
