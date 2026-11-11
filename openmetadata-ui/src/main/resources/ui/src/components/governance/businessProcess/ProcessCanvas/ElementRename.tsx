@@ -63,6 +63,7 @@ const ElementRename = ({
         value={value}
         onBlur={(e) => finish(() => onCommit(value), !e.relatedTarget)}
         onChange={setValue}
+        onFocus={(e) => e.target.select()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             finish(() => onCommit(value), true);

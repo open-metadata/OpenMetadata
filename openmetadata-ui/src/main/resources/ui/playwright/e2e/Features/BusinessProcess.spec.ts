@@ -485,6 +485,20 @@ test.describe(
       await expect(page.getByTestId('process-flow-ends')).toBeVisible();
     });
 
+    test('rename a task by typing over the selected name', async ({ page }) => {
+      await laned.visitEntityPage(page);
+      const task = page.getByTestId('bpmn-node-Task_1');
+
+      await task.click();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('process-rename-input')).toBeFocused();
+      await page.keyboard.type('Draft quote');
+      await page.keyboard.press('Enter');
+
+      await expect(task).toContainText('Draft quote');
+      await expect(task).not.toContainText('Quote');
+    });
+
     test('move one shape of an uploaded file, save, and keep its extension elements in the XML after a reload', async ({
       page,
     }) => {
