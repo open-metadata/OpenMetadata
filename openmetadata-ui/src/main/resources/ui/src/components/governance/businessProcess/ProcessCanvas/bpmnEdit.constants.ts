@@ -56,6 +56,8 @@ export const CATCH_EVENT_DEFINITIONS = {
 export const TIMER_DEFAULT_DURATION = 'P1D';
 
 export const GRID_SIZE = 10;
+/** Pointer travel in pixels before a press on a shape becomes a drag, so a click with a shaky hand only selects. */
+export const DRAG_THRESHOLD = 4;
 export const NUDGE_STEP = GRID_SIZE;
 export const NUDGE_STEP_LARGE = 50;
 export const MIN_LANE_WIDTH = 300;

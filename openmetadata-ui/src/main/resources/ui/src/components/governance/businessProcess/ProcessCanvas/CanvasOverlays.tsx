@@ -56,7 +56,8 @@ const RENAME_PLACEMENT_CLASS: Record<RenamePlacement, string> = {
 };
 
 interface PadOverlayProps {
-  edit: ProcessCanvasEdit;
+  onAppend: (sourceId: string, kind: AddKind) => void;
+  onDelete: (id: string) => void;
   model: BpmnModel;
   diagram: BpmnDiagram;
   selectedId: string;
@@ -66,7 +67,8 @@ interface PadOverlayProps {
 
 /** The context pad beside the selected shape; edges and elements without a shape have none. */
 export const PadOverlay = ({
-  edit,
+  onAppend,
+  onDelete,
   model,
   diagram,
   selectedId,
@@ -88,9 +90,9 @@ export const PadOverlay = ({
       height={height * viewport[2]}
       right={corner.x}
       top={corner.y}
-      onAppend={(kind: AddKind) => edit.onAppend(selectedId, kind)}
+      onAppend={(kind: AddKind) => onAppend(selectedId, kind)}
       onConnect={onConnect}
-      onDelete={() => edit.onDelete(selectedId)}
+      onDelete={() => onDelete(selectedId)}
       onHandleDown={onHandleDown}
     />
   );
@@ -238,7 +240,9 @@ interface CanvasOverlaysProps {
   renaming?: Renaming;
   isDragging: boolean;
   hostRef: RefObject<HTMLElement>;
+  onAppend: (sourceId: string, kind: AddKind) => void;
   onConnectStart: (from: string) => void;
+  onDelete: (id: string) => void;
   onHandleDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onRenameDone: () => void;
   onRenameFocusReturn: (id: string) => void;
@@ -254,7 +258,9 @@ export const CanvasOverlays = ({
   renaming,
   isDragging,
   hostRef,
+  onAppend,
   onConnectStart,
+  onDelete,
   onHandleDown,
   onRenameDone,
   onRenameFocusReturn,
@@ -266,10 +272,11 @@ export const CanvasOverlays = ({
       {edit && selectedId && isIdle && (
         <PadOverlay
           diagram={diagram}
-          edit={edit}
           model={model}
           selectedId={selectedId}
+          onAppend={onAppend}
           onConnect={() => onConnectStart(selectedId)}
+          onDelete={onDelete}
           onHandleDown={onHandleDown}
         />
       )}

@@ -29,6 +29,9 @@ const leaving = new BusinessProcessClass();
 const pruned = new BusinessProcessClass();
 const laned = new BusinessProcessClass();
 const paneled = new BusinessProcessClass();
+const focused = new BusinessProcessClass();
+const gripped = new BusinessProcessClass();
+const jittered = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -201,6 +204,11 @@ const LANED_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmndi:BPMNDiagram>
 </bpmn:definitions>`;
 
+const OFF_GRID_LANED_BPMN = LANED_BPMN.replace(
+  bounds(180, 100, 100, 80),
+  bounds(183, 97, 100, 80)
+);
+
 const draftSaved = (page: Page, id: string) =>
   page.waitForResponse(
     (response) =>
@@ -254,18 +262,34 @@ test.describe(
           pruned.create(apiContext),
           laned.create(apiContext),
           paneled.create(apiContext),
+          focused.create(apiContext),
+          gripped.create(apiContext),
+          jittered.create(apiContext),
           table.create(apiContext),
         ]);
         const seeded = await Promise.all(
-          [publishable, described, leaving, pruned, laned, paneled].map(
-            (process) =>
-              apiContext.put(
-                `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
-                {
-                  headers: { 'Content-Type': 'application/xml' },
-                  data: process === laned ? LANED_BPMN : PUBLISHABLE_BPMN,
-                }
-              )
+          [
+            publishable,
+            described,
+            leaving,
+            pruned,
+            laned,
+            paneled,
+            focused,
+            gripped,
+            jittered,
+          ].map((process) =>
+            apiContext.put(
+              `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
+              {
+                headers: { 'Content-Type': 'application/xml' },
+                data: [laned, gripped].includes(process)
+                  ? LANED_BPMN
+                  : process === jittered
+                  ? OFF_GRID_LANED_BPMN
+                  : PUBLISHABLE_BPMN,
+              }
+            )
           )
         );
         expect(seeded.every((response) => response.ok())).toBeTruthy();
@@ -290,6 +314,9 @@ test.describe(
           pruned.delete(apiContext),
           laned.delete(apiContext),
           paneled.delete(apiContext),
+          focused.delete(apiContext),
+          gripped.delete(apiContext),
+          jittered.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -582,6 +609,107 @@ test.describe(
       await expect(
         page.locator('.react-flow__node:focus').getByTestId('bpmn-node-End_1')
       ).toHaveCount(1);
+    });
+
+    test('Delete and the arrow keys act at once after a palette add, a pad append and the pad Delete', async ({
+      page,
+    }) => {
+      const nodeOf = (prefix: string) =>
+        page.locator('.react-flow__node').filter({
+          has: page.locator(`[data-testid^="bpmn-node-${prefix}"]`),
+        });
+      await focused.visitEntityPage(page);
+
+      await page
+        .getByTestId('palette-userTask')
+        .dragTo(page.getByTestId('process-canvas'), {
+          targetPosition: { x: 400, y: 300 },
+        });
+      await expect(nodeOf('UserTask_')).toBeFocused();
+      await page.keyboard.press('Delete');
+      await expect(nodeOf('UserTask_')).toHaveCount(0);
+
+      await page.getByTestId('bpmn-node-Task_1').click();
+      await page.getByTestId('pad-append-userTask').click();
+      await expect(nodeOf('UserTask_')).toBeFocused();
+      await page.keyboard.press('Delete');
+      await expect(nodeOf('UserTask_')).toHaveCount(0);
+
+      await page.getByTestId('bpmn-node-Task_1').click();
+      await page.getByTestId('pad-delete').click();
+      await expect(page.getByTestId('bpmn-node-Task_1')).toHaveCount(0);
+      await expect(
+        page.locator(
+          '.react-flow__node:focus, .react-flow__edge:focus, .react-flow__panel button:focus'
+        )
+      ).toHaveCount(1);
+    });
+
+    test('grab the resize handle of a selected lane that lies above another lane and resize it', async ({
+      page,
+    }) => {
+      await gripped.visitEntityPage(page);
+      await page
+        .getByTestId('bpmn-node-Lane_a')
+        .click({ position: { x: 150, y: 20 } });
+      const handle = page.locator(
+        '.react-flow__node[data-id="Lane_a"] .react-flow__resize-control'
+      );
+      const box = await handle.boundingBox();
+      if (!box) {
+        throw new Error('The selected lane has no resize handle');
+      }
+      const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+      expect(
+        await page.evaluate(
+          ({ x, y }) =>
+            Boolean(
+              document
+                .elementFromPoint(x, y)
+                ?.closest('.react-flow__resize-control')
+            ),
+          centre
+        )
+      ).toBe(true);
+
+      const lane = page.getByTestId('bpmn-node-Lane_a');
+      const before = await lane.boundingBox();
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      await page.mouse.move(centre.x, centre.y + 30, { steps: 6 });
+      await page.mouse.up();
+
+      await expect
+        .poll(async () => (await lane.boundingBox())?.height ?? 0)
+        .toBeGreaterThan(before?.height ?? Infinity);
+    });
+
+    test('a click with a pixel of pointer jitter only selects an off-grid shape', async ({
+      page,
+    }) => {
+      await jittered.visitEntityPage(page);
+      const task = page.getByTestId('bpmn-node-Task_1');
+      const box = await task.boundingBox();
+      if (!box) {
+        throw new Error('Task_1 has no box on the canvas');
+      }
+      const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      await page.mouse.move(centre.x + 1, centre.y + 1);
+      await page.mouse.up();
+
+      await expect(page.getByTestId('process-context-pad')).toBeVisible();
+      await expect(page.getByTestId('canvas-undo')).toBeDisabled();
+
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      await page.mouse.move(centre.x + 40, centre.y + 40, { steps: 6 });
+      await page.mouse.up();
+
+      await expect(page.getByTestId('canvas-undo')).toBeEnabled();
     });
 
     test('go back to the list within the autosave delay and find the edit when the process is reopened', async ({

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { RefObject, useEffect, useRef } from 'react';
+import { RefObject, useCallback, useEffect, useRef } from 'react';
 import { BpmnModel } from './bpmn.types';
 import {
   focusAfterDelete,
@@ -61,8 +61,6 @@ const run = (
       return onRename(action.id);
     case 'connect':
       return onConnect(action.id);
-    case 'delete':
-      return edit.onDelete(action.id);
     case 'nudge':
       return edit.onNudge(action.id, action.dx, action.dy);
     default:
@@ -70,11 +68,18 @@ const run = (
 };
 
 /** Keyboard editing on the document; off while typing or with focus outside the canvas, except undo and redo. */
+/** Returns the delete that keeps focus on the canvas, which the context pad calls as the Delete key does. */
 export const useCanvasKeys = (props: CanvasKeys) => {
   const latest = useRef(props);
   latest.current = props;
   const isEditing = Boolean(props.edit);
   const pendingFocus = useRef<FocusSnapshot>();
+
+  const deleteElement = useCallback((id: string) => {
+    const { edit, hostRef } = latest.current;
+    pendingFocus.current = snapshotBeforeDelete(hostRef.current, id);
+    edit?.onDelete(id);
+  }, []);
 
   // The deleted element unmounts with the model change and focus falls to <body>; move it after the re-render.
   useEffect(() => {
@@ -118,20 +123,20 @@ export const useCanvasKeys = (props: CanvasKeys) => {
         ),
       });
       if (action) {
-        if (action.type === 'delete') {
-          pendingFocus.current = snapshotBeforeDelete(
-            hostRef.current,
-            action.id
-          );
-        }
         if (action.type !== 'escape') {
           event.preventDefault();
         }
-        run(action, latest.current);
+        if (action.type === 'delete') {
+          deleteElement(action.id);
+        } else {
+          run(action, latest.current);
+        }
       }
     };
     document.addEventListener('keydown', listener);
 
     return () => document.removeEventListener('keydown', listener);
-  }, [isEditing]);
+  }, [isEditing, deleteElement]);
+
+  return { deleteElement };
 };

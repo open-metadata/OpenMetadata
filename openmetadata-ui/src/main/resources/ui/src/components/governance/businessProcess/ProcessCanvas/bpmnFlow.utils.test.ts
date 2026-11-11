@@ -59,16 +59,16 @@ describe('toFlowGraph', () => {
     expect(Object.fromEntries(nodes.map((n) => [n.id, n.zIndex]))).toEqual({
       poolA: 0,
       poolB: 0,
-      laneBottom: 1,
-      laneTop: 1,
-      sub: 2,
-      taskA: 4,
-      taskB: 4,
-      startA: 4,
-      innerStart: 4,
-      innerTask: 4,
+      laneBottom: 2,
+      laneTop: 2,
+      sub: 4,
+      taskA: 7,
+      taskB: 7,
+      startA: 7,
+      innerStart: 7,
+      innerTask: 7,
     });
-    expect(edges.map((e) => e.zIndex)).toEqual([3, 3, 3, 3]);
+    expect(edges.map((e) => e.zIndex)).toEqual([6, 6, 6, 6]);
   });
 
   it('sizes nodes from the DI bounds and keeps edge waypoints absolute', () => {

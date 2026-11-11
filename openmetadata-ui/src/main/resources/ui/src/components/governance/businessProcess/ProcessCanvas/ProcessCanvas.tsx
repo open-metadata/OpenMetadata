@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 import { Card, Typography } from '@openmetadata/ui-core-components';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactFlow, {
   applyNodeChanges,
@@ -35,6 +42,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 import { BpmnDiagram, BpmnModel } from './bpmn.types';
 import {
+  DRAG_THRESHOLD,
   MAX_FIT_ZOOM,
   MAX_ZOOM,
   MIN_LANE_HEIGHT,
@@ -64,6 +72,7 @@ import { parseFailureText } from './ProcessCanvas.utils';
 import ProcessPalette from './ProcessPalette';
 import { useAddElement } from './useAddElement';
 import { useCanvasKeys } from './useCanvasKeys';
+import { useFocusNewSelection } from './useFocusNewSelection';
 import { useConnect } from './useConnect';
 import { useHeaderDrag } from './useHeaderDrag';
 import { useRename } from './useRename';
@@ -73,6 +82,8 @@ export type { ProcessCanvasEdit, ProcessCanvasProps };
 const HIT_WIDTH = 14;
 const NO_LINKS: Readonly<Record<string, number>> = {};
 const MIN_SHAPE_SIZE = 30;
+/** One level: over the lane beside it, so its resize handle is reachable, and still under the flows. */
+const SELECTED_CONTAINER_LIFT = 1;
 const HIDDEN_HANDLE = 'tw:opacity-0 tw:pointer-events-none';
 
 const sizeSelector =
@@ -246,11 +257,17 @@ const ModelCanvas = ({
     edit
   );
   const connect = useConnect({ edit, selectedElementId, stopTracking });
+  const focusNextSelection = useFocusNewSelection(
+    hostRef,
+    model,
+    selectedElementId
+  );
   const { handleAddAtCenter, handleDrop } = useAddElement({
     edit,
     model,
     diagram,
     selectedElementId,
+    onBeforeAdd: focusNextSelection,
   });
   const handleHeaderDown = useHeaderDrag({
     editRef,
@@ -259,7 +276,7 @@ const ModelCanvas = ({
     setFlowNodes,
     onSelectElement,
   });
-  useCanvasKeys({
+  const { deleteElement } = useCanvasKeys({
     edit,
     hostRef,
     model,
@@ -280,7 +297,18 @@ const ModelCanvas = ({
 
   const nodes = useMemo(
     () =>
-      flowNodes.map((n) => ({ ...n, selected: n.id === selectedElementId })),
+      flowNodes.map((n) => {
+        const isSelected = n.id === selectedElementId;
+        const isLifted = isSelected && isContainerKind(n.data.info.kind);
+
+        return {
+          ...n,
+          selected: isSelected,
+          zIndex: isLifted
+            ? (n.zIndex ?? 0) + SELECTED_CONTAINER_LIFT
+            : n.zIndex,
+        };
+      }),
     [flowNodes, selectedElementId]
   );
   const edges = useMemo(
@@ -319,6 +347,16 @@ const ModelCanvas = ({
       connecting ? finishConnect(node.id) : onSelectElement?.(node.id),
     [connecting, finishConnect, onSelectElement]
   );
+  // A press that moves less than the drag threshold starts no drag, and the browser then sends no click
+  // either, so the release is what selects the shape under the pointer.
+  const handleHostPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const id = (event.target as Element).closest<HTMLElement>(
+      '.react-flow__node'
+    )?.dataset.id;
+    if (id && !isDragging && !connecting) {
+      onSelectElement?.(id);
+    }
+  };
   const handleEdgeClick = useCallback(
     (_: unknown, edge: Edge) => {
       cancelConnect();
@@ -355,7 +393,8 @@ const ModelCanvas = ({
           onDrop={handleDrop}
           onPointerMove={(event) =>
             connect.trackPointerTo({ x: event.clientX, y: event.clientY })
-          }>
+          }
+          onPointerUp={handleHostPointerUp}>
           <ReactFlow
             disableKeyboardA11y
             elementsSelectable
@@ -373,6 +412,7 @@ const ModelCanvas = ({
             maxZoom={MAX_ZOOM}
             minZoom={MIN_ZOOM}
             multiSelectionKeyCode={null}
+            nodeDragThreshold={DRAG_THRESHOLD}
             nodeTypes={nodeTypes}
             nodes={nodes}
             nodesConnectable={false}
@@ -414,7 +454,12 @@ const ModelCanvas = ({
             model={model}
             renaming={renaming}
             selectedId={selectedElementId}
+            onAppend={(sourceId, kind) => {
+              focusNextSelection();
+              edit?.onAppend(sourceId, kind);
+            }}
             onConnectStart={(from) => connect.setConnecting({ from })}
+            onDelete={deleteElement}
             onHandleDown={connect.startHandleDrag}
             onRenameDone={stopRename}
             onRenameFocusReturn={focusRenamed}

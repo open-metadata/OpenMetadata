@@ -27,6 +27,8 @@ interface AddElementOptions {
   model: BpmnModel;
   diagram: BpmnDiagram;
   selectedElementId?: string;
+  /** called just before an element is added, so the owner can follow the new selection */
+  onBeforeAdd?: () => void;
 }
 
 /** A new lane goes into the selected pool when there is one; anything else into the container under the point. */
@@ -51,6 +53,7 @@ export const useAddElement = ({
   model,
   diagram,
   selectedElementId,
+  onBeforeAdd,
 }: AddElementOptions) => {
   const { screenToFlowPosition } = useReactFlow();
   const store = useStoreApi();
@@ -58,13 +61,14 @@ export const useAddElement = ({
   const addAt = useCallback(
     (kind: AddKind, at: Point) => {
       const center = { x: Math.round(at.x), y: Math.round(at.y) };
+      onBeforeAdd?.();
       edit?.onAdd(
         kind,
         center,
         containerFor(model, diagram, selectedElementId, kind, center)
       );
     },
-    [edit, model, diagram, selectedElementId]
+    [edit, model, diagram, selectedElementId, onBeforeAdd]
   );
 
   const handleAddAtCenter = useCallback(

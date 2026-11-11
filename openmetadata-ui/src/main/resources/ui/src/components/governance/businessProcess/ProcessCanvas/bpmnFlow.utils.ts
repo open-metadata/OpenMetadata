@@ -143,6 +143,9 @@ export const drawableEdges = (
  * children carry positions relative to the parent and follow it in the array.
  * Edges keep their absolute waypoints in `data`.
  */
+/** Each container depth owns two z levels: its own, and one above for a selected container. */
+export const CONTAINER_LAYER_STEP = 2;
+
 export const toFlowGraph = (
   model: BpmnModel,
   diagram: BpmnDiagram,
@@ -177,7 +180,7 @@ export const toFlowGraph = (
     -1,
     ...containers.map((c) => depths.get(c.info.id) ?? 0)
   );
-  const edgeLayer = deepestContainer + 1;
+  const edgeLayer = (deepestContainer + 1) * CONTAINER_LAYER_STEP;
 
   const nodes = [...items]
     .sort((a, b) => (depths.get(a.info.id) ?? 0) - (depths.get(b.info.id) ?? 0))
@@ -193,7 +196,7 @@ export const toFlowGraph = (
         parentNode: parentId,
         style: { width, height },
         zIndex: isContainerShape(info, shape)
-          ? depths.get(info.id)
+          ? (depths.get(info.id) ?? 0) * CONTAINER_LAYER_STEP
           : edgeLayer + 1,
         draggable: false,
         data: { info, shape, linkCount: linkCounts[info.id] ?? 0 },
