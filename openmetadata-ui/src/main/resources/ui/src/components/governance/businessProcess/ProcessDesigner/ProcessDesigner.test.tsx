@@ -37,6 +37,10 @@ import {
   putBusinessProcessDraft,
   putBusinessProcessDraftOnExit,
 } from '../../../../rest/businessProcessAPI';
+import {
+  mockCatalogTranslation,
+  restoreKeyTranslation,
+} from '../../../../test/unit/catalogTranslation';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import {
   showErrorToast,
@@ -229,6 +233,73 @@ describe('ProcessDesigner', () => {
     await waitFor(() =>
       expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1)
     );
+  });
+
+  describe('Save draft feedback', () => {
+    afterEach(restoreKeyTranslation);
+
+    it.each([
+      ['en-US', 'Draft saved successfully'],
+      ['ru-RU', 'Объект «Черновик» сохранен'],
+    ] as const)(
+      'confirms in %s after saving an edit',
+      async (language, message) => {
+        await mockCatalogTranslation(language);
+        renderDesigner();
+        await screen.findByTestId('canvas-xml');
+        act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+        fireEvent.click(screen.getByTestId('business-process-save'));
+
+        await waitFor(() =>
+          expect(showSuccessToast).toHaveBeenCalledWith(message)
+        );
+
+        expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('confirms an unchanged draft without a request', async () => {
+      await mockCatalogTranslation('en-US');
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-save'));
+
+      await waitFor(() =>
+        expect(showSuccessToast).toHaveBeenCalledWith(
+          'Draft saved successfully'
+        )
+      );
+
+      expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+    });
+
+    it('reports a failed save and does not confirm it', async () => {
+      (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+        response: { status: 400 },
+      });
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+      fireEvent.click(screen.getByTestId('business-process-save'));
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+
+      expect(showSuccessToast).not.toHaveBeenCalled();
+    });
+
+    it('keeps the autosave silent', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+      await act(async () => jest.advanceTimersByTime(1500));
+
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(showSuccessToast).not.toHaveBeenCalled();
+    });
   });
 
   it('starts a draft without If-Match when none was saved before', async () => {

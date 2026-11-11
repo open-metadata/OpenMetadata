@@ -516,6 +516,15 @@ const ProcessDesigner = ({
     }
   };
 
+  /** an explicit save confirms; a failed one has already said why */
+  const handleSaveDraft = async () => {
+    if (await saveNow()) {
+      showSuccessToast(
+        t('message.entity-saved-successfully', { entity: t('label.draft') })
+      );
+    }
+  };
+
   const status = draft?.publicationStatus ?? businessProcess.publicationStatus;
 
   return (
@@ -539,7 +548,7 @@ const ProcessDesigner = ({
           version={String(businessProcess.version)}
           onNavigateToList={() => navigate(ROUTES.BUSINESS_PROCESSES)}
           onPublish={handlePublish}
-          onSaveDraft={() => void saveNow()}
+          onSaveDraft={() => void handleSaveDraft()}
         />
         <Box className="tw:min-h-0 tw:flex-1" wrap="nowrap">
           <FileDropTarget
