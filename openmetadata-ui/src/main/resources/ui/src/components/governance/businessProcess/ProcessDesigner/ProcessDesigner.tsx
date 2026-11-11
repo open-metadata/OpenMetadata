@@ -228,17 +228,25 @@ const ProcessDesigner = ({
       }
     );
   }, [t]);
-  const { adopt, draft, draftRef, isDirty, isSaving, saveNow, saveThen } =
-    useDraftAutosave({
-      id,
-      xml,
-      initialXml: initialDraft ? opened : '',
-      initial: initialDraft,
-      enabled: canEdit,
-      isHeld: isAutosaveHeld,
-      onConflict: () => setConflict('draft'),
-      unapplied: unappliedXml,
-    });
+  const {
+    abandon,
+    adopt,
+    draft,
+    draftRef,
+    isDirty,
+    isSaving,
+    saveNow,
+    saveThen,
+  } = useDraftAutosave({
+    id,
+    xml,
+    initialXml: initialDraft ? opened : '',
+    initial: initialDraft,
+    enabled: canEdit,
+    isHeld: isAutosaveHeld,
+    onConflict: () => setConflict('draft'),
+    unapplied: unappliedXml,
+  });
 
   const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
   const model = parsed.ok ? parsed.model : undefined;
@@ -678,7 +686,10 @@ const ProcessDesigner = ({
           onDownloadMine={() =>
             downloadFile(xml, `${name}.bpmn`, BPMN_MEDIA_TYPE)
           }
-          onReload={onReload}
+          onReload={() => {
+            abandon();
+            onReload();
+          }}
         />
       )}
     </>

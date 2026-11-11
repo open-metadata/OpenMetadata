@@ -417,6 +417,122 @@ describe('ProcessDesigner', () => {
     expect(showErrorToast).not.toHaveBeenCalled();
   });
 
+  describe('after the dialog of a conflict was closed', () => {
+    const LEFT = 'message.business-process-not-saved-on-leave';
+
+    const closedConflict = async (props = {}) => {
+      (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+        response: { status: 412 },
+      });
+      const view = renderDesigner(props);
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      fireEvent.click(screen.getByTestId('business-process-save'));
+      await screen.findByTestId('business-process-conflict-dialog');
+      fireEvent.keyDown(
+        screen.getByTestId('business-process-conflict-dialog'),
+        {
+          key: 'Escape',
+        }
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('business-process-conflict-dialog')
+        ).toBeNull()
+      );
+      act(() => canvasEdit?.onAdd('task', { x: 400, y: 100 }));
+
+      return view;
+    };
+
+    it('opens the dialog again on Save draft, without a request or a success toast', async () => {
+      await closedConflict();
+
+      fireEvent.click(screen.getByTestId('business-process-save'));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toBeInTheDocument();
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(showSuccessToast).not.toHaveBeenCalled();
+    });
+
+    it('opens the dialog again on Publish, which publishes nothing', async () => {
+      await closedConflict();
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toBeInTheDocument();
+      expect(publishBusinessProcess).not.toHaveBeenCalled();
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens the dialog again on a link change and a metadata change, which send nothing', async () => {
+      await closedConflict({ links: linksAt(1) });
+
+      await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toBeInTheDocument();
+      expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(
+        screen.getByTestId('business-process-conflict-dialog'),
+        {
+          key: 'Escape',
+        }
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('business-process-conflict-dialog')
+        ).toBeNull()
+      );
+      await act(() => panel.onUpdateMeta({ name: 'orderToCash' }));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toBeInTheDocument();
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves nothing on its own, and says on leaving that the edits were not saved', async () => {
+      const { unmount } = await closedConflict();
+
+      await act(async () => jest.advanceTimersByTime(5000));
+
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(showErrorToast).not.toHaveBeenCalled();
+
+      unmount();
+      await act(async () => undefined);
+
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(showErrorToast).toHaveBeenCalledWith(LEFT);
+    });
+
+    it('shows nothing and sends nothing on leaving after Reload, and still downloads mine', async () => {
+      (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+        response: { status: 412 },
+      });
+      const { unmount } = renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      fireEvent.click(screen.getByTestId('business-process-save'));
+      await screen.findByTestId('business-process-conflict-dialog');
+      fireEvent.click(screen.getByTestId('business-process-download-mine'));
+      fireEvent.click(screen.getByTestId('business-process-reload'));
+      unmount();
+      await act(async () => undefined);
+
+      expect(downloadFile).toHaveBeenCalledTimes(1);
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(showErrorToast).not.toHaveBeenCalled();
+    });
+  });
+
   it('shows other save errors as a toast and keeps editing', async () => {
     (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 400 },

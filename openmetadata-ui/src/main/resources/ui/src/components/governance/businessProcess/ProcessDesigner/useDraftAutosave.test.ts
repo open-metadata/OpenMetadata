@@ -276,7 +276,46 @@ describe('useDraftAutosave', () => {
     ).toEqual(['<a>1</a>']);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).toHaveBeenCalledWith(
+      'message.business-process-not-saved-on-leave'
+    );
+  });
+
+  it('shows nothing on leaving once the user chose to open the server draft', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+      response: { status: 412 },
+    });
+    const { rerender, result, unmount } = setup({ xml: '<a/>' });
+    rerender({ xml: '<a>1</a>' });
+    await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS));
+
+    act(() => result.current.abandon());
+    rerender({ xml: '<a>2</a>' });
+    unmount();
+    await act(async () => undefined);
+
+    expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
     expect(showErrorToast).not.toHaveBeenCalled();
+  });
+
+  it('asks again for the choice on an explicit save after a conflict, and sends nothing', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+      response: { status: 412 },
+    });
+    const { rerender, result } = setup({ xml: '<a/>' });
+    rerender({ xml: '<a>1</a>' });
+    await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS));
+    onConflict.mockClear();
+
+    let isSaved: boolean | undefined;
+    await act(async () => {
+      isSaved = await result.current.saveNow();
+    });
+
+    expect(isSaved).toBe(false);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
   });
 
   it('tells the user in a toast when the save made on leaving meets a newer draft', async () => {

@@ -96,6 +96,11 @@ export const useDraftAutosave = ({
   const inFlight = useRef(0);
   // a save met a newer draft: any later save of this document would overwrite it, so none is sent
   const isConflicted = useRef(false);
+  // the user chose to open the server's draft, so the edits left behind are no news
+  const isAbandoned = useRef(false);
+  const abandon = useCallback(() => {
+    isAbandoned.current = true;
+  }, []);
   // the server's draft is known to equal a document only with no save on the wire
   const isUnsaved = useCallback(
     (body: string) => inFlight.current > 0 || body !== savedXml.current,
@@ -111,6 +116,13 @@ export const useDraftAutosave = ({
   const write = useCallback(
     async (body: string, isLeaving = false): Promise<boolean> => {
       if (isConflicted.current) {
+        // an explicit save asks again for the choice the user closed; the editor leaving can only say what was lost
+        if (!isLeaving) {
+          conflict.current();
+        } else if (!isAbandoned.current && body !== savedXml.current) {
+          showErrorToast(t('message.business-process-not-saved-on-leave'));
+        }
+
         return false;
       }
       if (body === savedXml.current) {
@@ -247,6 +259,7 @@ export const useDraftAutosave = ({
   }, [enabled, id, isUnsaved, leavingXml, refreshToken, write]);
 
   return {
+    abandon,
     adopt,
     draft: saved.state,
     draftRef,
