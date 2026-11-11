@@ -47,7 +47,11 @@ const nameClause = (field: string, word: string) =>
     ? { match: { [`${field}.ngram`]: { query: word, operator: 'and' } } }
     : substringOf(`${field}.keyword`, word);
 
-/** One typed word: a substring of a name or description, a description word, or part of a domain or owner name. */
+/**
+ * One typed word: a substring of a name or description, a description word, or part of a domain or owner name.
+ * A display name is searched through its `.keyword` subfield, which folds case and accents; the raw field does
+ * not, so "revenue" would miss "Rëvenue". `domains.name` has no folded subfield and stays raw.
+ */
 const wordClause = (word: string): object => ({
   bool: {
     minimum_should_match: 1,
@@ -57,7 +61,7 @@ const wordClause = (word: string): object => ({
       { match: { description: { query: word, operator: 'and' } } },
       substringOf('description', word),
       substringOf('domains.name', word),
-      substringOf('domains.displayName', word),
+      substringOf('domains.displayName.keyword', word),
       {
         nested: {
           path: 'owners',
@@ -65,7 +69,7 @@ const wordClause = (word: string): object => ({
             bool: {
               should: [
                 substringOf('owners.name', word),
-                substringOf('owners.displayName', word),
+                substringOf('owners.displayName.keyword', word),
               ],
             },
           },

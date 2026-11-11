@@ -74,7 +74,7 @@ describe('buildListQueryFilter', () => {
           },
           {
             wildcard: {
-              'domains.displayName': {
+              'domains.displayName.keyword': {
                 value: '*Orders*',
                 case_insensitive: true,
               },
@@ -96,7 +96,7 @@ describe('buildListQueryFilter', () => {
                     },
                     {
                       wildcard: {
-                        'owners.displayName': {
+                        'owners.displayName.keyword': {
                           value: '*Orders*',
                           case_insensitive: true,
                         },
