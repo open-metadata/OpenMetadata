@@ -12,8 +12,15 @@
  */
 
 import { Typography } from '@openmetadata/ui-core-components';
-import { PointerEvent as ReactPointerEvent } from 'react';
+import {
+  PointerEvent as ReactPointerEvent,
+  RefObject,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
+import { ReactFlowState, useStore } from 'reactflow';
+import { shallow } from 'zustand/shallow';
 import {
   BpmnDiagram,
   BpmnModel,
@@ -36,6 +43,11 @@ import {
 const MIN_RENAME_WIDTH = 160;
 const LANE_RENAME_WIDTH = 200;
 
+const viewportSelector = (state: ReactFlowState): Viewport => state.transform;
+
+/** Only the overlays that place themselves on screen follow the viewport, so a zoom or pan re-renders them alone. */
+const useViewport = () => useStore(viewportSelector, shallow);
+
 const RENAME_PLACEMENT_CLASS: Record<RenamePlacement, string> = {
   center: 'tw:-translate-x-1/2 tw:-translate-y-1/2',
   below: 'tw:-translate-x-1/2 tw:mt-1',
@@ -48,7 +60,6 @@ interface PadOverlayProps {
   model: BpmnModel;
   diagram: BpmnDiagram;
   selectedId: string;
-  viewport: Viewport;
   onConnect: () => void;
   onHandleDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 }
@@ -59,10 +70,10 @@ export const PadOverlay = ({
   model,
   diagram,
   selectedId,
-  viewport,
   onConnect,
   onHandleDown,
 }: PadOverlayProps) => {
+  const viewport = useViewport();
   const shape = diagram.shapes.find((s) => s.elementId === selectedId);
   const info = model.shapes.get(selectedId);
   if (!shape || !info) {
@@ -88,18 +99,22 @@ export const PadOverlay = ({
 interface ConnectOverlayProps {
   connecting: Connecting;
   diagram: BpmnDiagram;
-  viewport: Viewport;
-  host?: DOMRect;
+  hostRef: RefObject<HTMLElement>;
 }
 
 /** While connecting: a line from the source to the pointer and the hint on what to click. */
 export const ConnectOverlay = ({
   connecting,
   diagram,
-  viewport,
-  host,
+  hostRef,
 }: ConnectOverlayProps) => {
   const { t } = useTranslation();
+  const viewport = useViewport();
+  const [host, setHost] = useState<Point>();
+  useLayoutEffect(() => {
+    const rect = hostRef.current?.getBoundingClientRect();
+    setHost(rect && { x: rect.left, y: rect.top });
+  }, [hostRef]);
   const source = diagram.shapes.find((s) => s.elementId === connecting.from);
   const { pointer } = connecting;
   const center: Point | undefined =
@@ -124,9 +139,9 @@ export const ConnectOverlay = ({
             strokeDasharray="4 3"
             strokeWidth={1.5}
             x1={center.x}
-            x2={pointer.x - host.left}
+            x2={pointer.x - host.x}
             y1={center.y}
-            y2={pointer.y - host.top}
+            y2={pointer.y - host.y}
           />
         </svg>
       )}
@@ -143,7 +158,6 @@ interface RenameOverlayProps {
   renaming: Renaming;
   model: BpmnModel;
   diagram: BpmnDiagram;
-  viewport: Viewport;
   onRename: (id: string, name: string) => void;
   onDone: () => void;
   onFocusReturn: (id: string) => void;
@@ -162,11 +176,11 @@ export const RenameOverlay = ({
   renaming,
   model,
   diagram,
-  viewport,
   onRename,
   onDone,
   onFocusReturn,
 }: RenameOverlayProps) => {
+  const viewport = useViewport();
   const anchor = renameAnchor(model, diagram, renaming.id);
   if (!anchor) {
     return null;
@@ -220,11 +234,10 @@ interface CanvasOverlaysProps {
   model: BpmnModel;
   diagram: BpmnDiagram;
   selectedId?: string;
-  viewport: Viewport;
   connecting?: Connecting;
   renaming?: Renaming;
   isDragging: boolean;
-  host?: DOMRect;
+  hostRef: RefObject<HTMLElement>;
   onConnectStart: (from: string) => void;
   onHandleDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onRenameDone: () => void;
@@ -237,11 +250,10 @@ export const CanvasOverlays = ({
   model,
   diagram,
   selectedId,
-  viewport,
   connecting,
   renaming,
   isDragging,
-  host,
+  hostRef,
   onConnectStart,
   onHandleDown,
   onRenameDone,
@@ -257,7 +269,6 @@ export const CanvasOverlays = ({
           edit={edit}
           model={model}
           selectedId={selectedId}
-          viewport={viewport}
           onConnect={() => onConnectStart(selectedId)}
           onHandleDown={onHandleDown}
         />
@@ -266,8 +277,7 @@ export const CanvasOverlays = ({
         <ConnectOverlay
           connecting={connecting}
           diagram={diagram}
-          host={host}
-          viewport={viewport}
+          hostRef={hostRef}
         />
       )}
       {edit && renaming && (
@@ -275,7 +285,6 @@ export const CanvasOverlays = ({
           diagram={diagram}
           model={model}
           renaming={renaming}
-          viewport={viewport}
           onDone={onRenameDone}
           onFocusReturn={onRenameFocusReturn}
           onRename={edit.onRename}

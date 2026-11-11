@@ -33,7 +33,6 @@ import ReactFlow, {
   useStore,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { shallow } from 'zustand/shallow';
 import { BpmnDiagram, BpmnModel } from './bpmn.types';
 import {
   MAX_FIT_ZOOM,
@@ -61,7 +60,7 @@ import {
   snapChange,
 } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit, ProcessCanvasProps } from './ProcessCanvas.types';
-import { parseFailureText, Viewport } from './ProcessCanvas.utils';
+import { parseFailureText } from './ProcessCanvas.utils';
 import ProcessPalette from './ProcessPalette';
 import { useAddElement } from './useAddElement';
 import { useCanvasKeys } from './useCanvasKeys';
@@ -214,10 +213,6 @@ const BpmnFlowEdge = ({ data, selected }: EdgeProps<FlowEdgeData>) => {
 const nodeTypes = { [SHAPE_NODE_TYPE]: BpmnShapeNode };
 const edgeTypes = { [FLOW_EDGE_TYPE]: BpmnFlowEdge };
 
-const viewportSelector = (state: ReactFlowState): Viewport => state.transform;
-
-const useViewport = () => useStore(viewportSelector, shallow);
-
 interface ModelCanvasProps
   extends Omit<ProcessCanvasProps, 'xml' | 'diagramIndex'> {
   model: BpmnModel;
@@ -233,7 +228,6 @@ const ModelCanvas = ({
   onSelectElement,
 }: ModelCanvasProps) => {
   const { t } = useTranslation();
-  const viewport = useViewport();
   const hostRef = useRef<HTMLDivElement>(null);
   const stopTracking = useRef<() => void>();
 
@@ -415,12 +409,11 @@ const ModelCanvas = ({
             connecting={connect.connecting}
             diagram={diagram}
             edit={edit}
-            host={hostRef.current?.getBoundingClientRect()}
+            hostRef={hostRef}
             isDragging={isDragging}
             model={model}
             renaming={renaming}
             selectedId={selectedElementId}
-            viewport={viewport}
             onConnectStart={(from) => connect.setConnecting({ from })}
             onHandleDown={connect.startHandleDrag}
             onRenameDone={stopRename}
