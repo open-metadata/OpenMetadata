@@ -12,6 +12,7 @@
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { afterClosingSave } from '../../../../components/governance/businessProcess/ProcessDesigner/useDraftAutosave';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { searchQuery } from '../../../../rest/searchAPI';
 import {
@@ -39,21 +40,25 @@ export const useBusinessProcessList = ({
 }: ListQuery) => {
   const rowsQuery = useQuery({
     queryKey: [BUSINESS_PROCESS_LIST_KEY, 'rows', tab, text, page, pageSize],
-    queryFn: () =>
-      searchQuery({
+    queryFn: async () => {
+      await afterClosingSave();
+
+      return searchQuery({
         searchIndex: SearchIndex.BUSINESS_PROCESS,
         queryFilter: buildListQueryFilter(tab, text),
         pageNumber: page,
         pageSize,
         trackTotalHits: true,
         ...LIST_SORT,
-      }),
+      });
+    },
     placeholderData: keepPreviousData,
   });
 
   const countsQuery = useQuery({
     queryKey: [BUSINESS_PROCESS_LIST_KEY, 'counts', text],
     queryFn: async () => {
+      await afterClosingSave();
       const totals = await Promise.all(
         BUSINESS_PROCESS_TABS.map((each) =>
           searchQuery({

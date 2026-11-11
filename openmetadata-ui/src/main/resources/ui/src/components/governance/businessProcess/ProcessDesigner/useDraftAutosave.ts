@@ -24,6 +24,20 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 import { PRECONDITION_STATUSES } from '../BusinessProcessDiagram/BusinessProcessDiagram.constants';
 
 export const AUTOSAVE_DELAY_MS = 1000;
+// longer than a normal save of a large document, short enough that a save that hangs never hides the list
+const CLOSING_SAVE_WAIT_MS = 3000;
+
+let closingSave: Promise<unknown> = Promise.resolve();
+
+/**
+ * Settles once the save a designer queued as it closed has, so a list read afterwards sorts that
+ * edit first (AC-1.2).
+ */
+export const afterClosingSave = () =>
+  Promise.race([
+    closingSave,
+    new Promise((resolve) => setTimeout(resolve, CLOSING_SAVE_WAIT_MS)),
+  ]);
 
 export type DraftState = Pick<
   BusinessProcessDraft,
@@ -197,6 +211,7 @@ export const useDraftAutosave = ({
       window.removeEventListener('pagehide', saveOnExit);
       window.removeEventListener('beforeunload', confirmLeave);
       queue.current = queue.current.then(() => write(latestXml.current, true));
+      closingSave = queue.current;
     };
   }, [enabled, id, refreshToken, write]);
 
