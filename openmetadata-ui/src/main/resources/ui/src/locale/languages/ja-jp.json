@@ -1706,7 +1706,7 @@
     "implementation": "実装",
     "implementation-class": "Javaクラス",
     "implementation-expression": "式",
-    "implementation-topic": "外部トピック",
+    "implementation-external": "外部ワーカー（トピック）",
     "import": "インポート",
     "import-a-file": "ファイルをインポート",
     "import-bpmn": "BPMN をインポート",

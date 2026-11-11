@@ -1706,7 +1706,7 @@
     "implementation": "구현",
     "implementation-class": "Java 클래스",
     "implementation-expression": "표현식",
-    "implementation-topic": "외부 토픽",
+    "implementation-external": "외부 워커(토픽)",
     "import": "가져오기",
     "import-a-file": "파일 가져오기",
     "import-bpmn": "BPMN 가져오기",

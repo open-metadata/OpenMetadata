@@ -1706,7 +1706,7 @@
     "implementation": "Implementation",
     "implementation-class": "Java class",
     "implementation-expression": "Expression",
-    "implementation-topic": "External topic",
+    "implementation-external": "External worker (topic)",
     "import": "Import",
     "import-a-file": "Import a file",
     "import-bpmn": "Import BPMN",

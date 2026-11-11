@@ -1706,7 +1706,7 @@
     "implementation": "التنفيذ",
     "implementation-class": "فئة Java",
     "implementation-expression": "تعبير",
-    "implementation-topic": "موضوع خارجي",
+    "implementation-external": "عامل خارجي (موضوع)",
     "import": "استيراد",
     "import-a-file": "استيراد ملف",
     "import-bpmn": "استيراد BPMN",

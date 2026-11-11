@@ -52,6 +52,18 @@ const GATEWAYS_WITH_DEFAULT = ['exclusiveGateway', 'inclusiveGateway'];
 const propertyOf = (details: ElementDetails, name: string) =>
   details.properties[name] ?? '';
 
+/** The known implementations, then the stored value when it is none of them, so it never reads as another option. */
+const implementationOptions = (stored: string, t: (key: string) => string) => {
+  const options = IMPLEMENTATION_TYPES.map((type) => ({
+    label: t(`label.implementation-${type}`),
+    value: type as string,
+  }));
+
+  return options.some(({ value }) => value === stored)
+    ? options
+    : [...options, { label: stored, value: stored }];
+};
+
 const CommonFields = ({
   canEdit,
   details,
@@ -108,6 +120,9 @@ const ActivityFields = ({
   const { id } = element;
   const edit = (name: string) => (value: string) =>
     onEdit({ type: 'property', id, name, value });
+  const storedImplementation =
+    propertyOf(details, OM_PROPERTIES.implementationType) ||
+    IMPLEMENTATION_TYPES[0];
 
   return (
     <>
@@ -133,13 +148,8 @@ const ActivityFields = ({
             data-testid="process-element-implementation-type"
             disabled={!canEdit}
             label={t('label.implementation')}
-            options={IMPLEMENTATION_TYPES.map((type) => ({
-              label: t(`label.implementation-${type}`),
-              value: type,
-            }))}
-            value={
-              propertyOf(details, OM_PROPERTIES.implementationType) || 'class'
-            }
+            options={implementationOptions(storedImplementation, t)}
+            value={storedImplementation}
             onChange={(event) =>
               edit(OM_PROPERTIES.implementationType)(event.target.value)
             }

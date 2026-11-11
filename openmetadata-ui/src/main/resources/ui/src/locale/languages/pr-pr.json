@@ -1706,7 +1706,7 @@
     "implementation": "پیاده‌سازی",
     "implementation-class": "کلاس Java",
     "implementation-expression": "عبارت",
-    "implementation-topic": "موضوع خارجی",
+    "implementation-external": "کارگر خارجی (موضوع)",
     "import": "وارد کردن",
     "import-a-file": "وارد کردن فایل",
     "import-bpmn": "درون‌ریزی BPMN",

@@ -217,4 +217,8 @@ export const OM_PROPERTIES = {
   decisionRef: 'decisionRef',
 } as const;
 
-export const IMPLEMENTATION_TYPES = ['class', 'expression', 'topic'] as const;
+export const IMPLEMENTATION_TYPES = [
+  'class',
+  'expression',
+  'external',
+] as const;

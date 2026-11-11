@@ -1706,7 +1706,7 @@
     "implementation": "实现",
     "implementation-class": "Java 类",
     "implementation-expression": "表达式",
-    "implementation-topic": "外部主题",
+    "implementation-external": "外部工作者（主题）",
     "import": "导入",
     "import-a-file": "导入文件",
     "import-bpmn": "导入 BPMN",

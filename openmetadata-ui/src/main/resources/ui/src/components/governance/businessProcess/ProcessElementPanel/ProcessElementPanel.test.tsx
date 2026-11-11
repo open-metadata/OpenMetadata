@@ -13,6 +13,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
+import {
+  mockCatalogTranslation,
+  restoreKeyTranslation,
+} from '../../../../test/unit/catalogTranslation';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import ProcessElementPanel from './ProcessElementPanel';
 
@@ -37,7 +41,7 @@ jest.mock(
 );
 
 const XML =
-  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
+  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:serviceTask id="SVC_ext" name="Post invoice"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="external"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:serviceTask id="SVC_none" name="Notify"/><bpmn:serviceTask id="SVC_odd" name="Legacy"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="topic"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
 const parsed = parseBpmnXml(XML);
 if (!parsed.ok) {
   throw new Error(parsed.error);
@@ -209,6 +213,62 @@ describe('ProcessElementPanel', () => {
       id: 'U',
       name: 'performer',
       value: 'Finance',
+    });
+  });
+
+  describe('implementation type', () => {
+    afterEach(restoreKeyTranslation);
+
+    const selectOf = () =>
+      screen.getByTestId('process-element-implementation-type');
+    const selectedText = () => {
+      const select = selectOf() as HTMLSelectElement;
+
+      return select.selectedOptions[0]?.textContent;
+    };
+
+    it.each([
+      ['en-US', 'External worker (topic)'],
+      ['ru-RU', 'Внешний исполнитель (тема)'],
+    ] as const)(
+      'shows a stored external implementation as its own option in %s',
+      async (language, label) => {
+        await mockCatalogTranslation(language);
+        renderPanel({ element: shapeOf('SVC_ext') });
+
+        expect(selectOf()).toHaveValue('external');
+        expect(selectedText()).toBe(label);
+      }
+    );
+
+    it('offers the class, expression and external options', async () => {
+      await mockCatalogTranslation('en-US');
+      renderPanel({ element: shapeOf('SVC_ext') });
+
+      expect(
+        Array.from((selectOf() as HTMLSelectElement).options).map(
+          ({ value, textContent }) => [value, textContent]
+        )
+      ).toEqual([
+        ['class', 'Java class'],
+        ['expression', 'Expression'],
+        ['external', 'External worker (topic)'],
+      ]);
+    });
+
+    it('reads Java class when nothing is stored', async () => {
+      await mockCatalogTranslation('en-US');
+      renderPanel({ element: shapeOf('SVC_none') });
+
+      expect(selectedText()).toBe('Java class');
+    });
+
+    it('shows a stored value outside the list as stored, not as another option', async () => {
+      await mockCatalogTranslation('en-US');
+      renderPanel({ element: shapeOf('SVC_odd') });
+
+      expect(selectOf()).toHaveValue('topic');
+      expect(selectedText()).toBe('topic');
     });
   });
 });

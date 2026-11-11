@@ -1706,7 +1706,7 @@
     "implementation": "Uygulama",
     "implementation-class": "Java sınıfı",
     "implementation-expression": "İfade",
-    "implementation-topic": "Harici konu",
+    "implementation-external": "Harici çalışan (konu)",
     "import": "İçe Aktar",
     "import-a-file": "Dosya içe aktar",
     "import-bpmn": "BPMN içe aktar",

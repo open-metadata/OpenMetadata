@@ -1706,7 +1706,7 @@
     "implementation": "Реализация",
     "implementation-class": "Класс Java",
     "implementation-expression": "Выражение",
-    "implementation-topic": "Внешняя тема",
+    "implementation-external": "Внешний исполнитель (тема)",
     "import": "Импорт",
     "import-a-file": "Импортировать файл",
     "import-bpmn": "Импорт BPMN",

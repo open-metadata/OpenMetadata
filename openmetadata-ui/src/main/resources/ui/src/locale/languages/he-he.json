@@ -1706,7 +1706,7 @@
     "implementation": "מימוש",
     "implementation-class": "מחלקת Java",
     "implementation-expression": "ביטוי",
-    "implementation-topic": "נושא חיצוני",
+    "implementation-external": "עובד חיצוני (נושא)",
     "import": "ייבוא",
     "import-a-file": "ייבוא קובץ",
     "import-bpmn": "ייבוא BPMN",

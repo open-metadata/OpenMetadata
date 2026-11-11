@@ -1706,7 +1706,7 @@
     "implementation": "การนำไปใช้งาน",
     "implementation-class": "คลาส Java",
     "implementation-expression": "นิพจน์",
-    "implementation-topic": "หัวข้อภายนอก",
+    "implementation-external": "เวิร์กเกอร์ภายนอก (หัวข้อ)",
     "import": "นำเข้า",
     "import-a-file": "นำเข้าไฟล์",
     "import-bpmn": "นำเข้า BPMN",

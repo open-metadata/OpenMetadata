@@ -1706,7 +1706,7 @@
     "implementation": "Implementering",
     "implementation-class": "Java-klass",
     "implementation-expression": "Uttryck",
-    "implementation-topic": "Externt ämne",
+    "implementation-external": "Extern arbetare (ämne)",
     "import": "Importera",
     "import-a-file": "Importera en fil",
     "import-bpmn": "Importera BPMN",

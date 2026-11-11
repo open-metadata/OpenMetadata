@@ -1706,7 +1706,7 @@
     "implementation": "अंमलबजावणी",
     "implementation-class": "Java क्लास",
     "implementation-expression": "अभिव्यक्ती",
-    "implementation-topic": "बाह्य विषय",
+    "implementation-external": "बाह्य कार्यकर्ता (विषय)",
     "import": "आयात करा",
     "import-a-file": "फाइल आयात करा",
     "import-bpmn": "BPMN आयात करा",
