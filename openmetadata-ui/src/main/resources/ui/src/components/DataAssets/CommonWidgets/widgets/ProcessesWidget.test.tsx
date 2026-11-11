@@ -82,6 +82,45 @@ describe('ProcessesWidget', () => {
     );
   });
 
+  it('shows a badge for each access of one element without a duplicate key', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    (getBusinessProcessesLinkedTo as jest.Mock).mockResolvedValue({
+      total: 1,
+      data: [
+        {
+          businessProcess: {
+            id: 'pm-1',
+            type: 'businessProcess',
+            name: 'orders-flow',
+            fullyQualifiedName: 'orders-flow',
+          },
+          elementIds: ['Task_1'],
+          stepCount: 2,
+          steps: [
+            { id: 'Task_1', name: 'Check order', access: 'reads' },
+            { id: 'Task_1', name: 'Check order', access: 'writes' },
+          ],
+        },
+      ],
+    });
+
+    renderWidget();
+
+    const usage = await screen.findByTestId('process-usage-pm-1');
+
+    expect(usage).toHaveTextContent('Check order · label.reads');
+    expect(usage).toHaveTextContent('Check order · label.writes');
+    expect(
+      consoleError.mock.calls.filter(([message]) =>
+        String(message).includes('same key')
+      )
+    ).toEqual([]);
+
+    consoleError.mockRestore();
+  });
+
   it('says so when no process links to the asset', async () => {
     (getBusinessProcessesLinkedTo as jest.Mock).mockResolvedValue({
       total: 0,

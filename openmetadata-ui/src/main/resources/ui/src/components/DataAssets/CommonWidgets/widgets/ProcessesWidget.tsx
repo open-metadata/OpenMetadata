@@ -45,7 +45,7 @@ const ProcessUsage = ({
       </Link>
       <Box gap={1} wrap="wrap">
         {steps.map(({ id, name, access }) => (
-          <Badge color="gray" key={id} size="sm">
+          <Badge color="gray" key={`${id}:${access}`} size="sm">
             {`${name ?? id} · ${t(PROCESS_ACCESS_LABEL_KEYS[access])}`}
           </Badge>
         ))}
