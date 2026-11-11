@@ -861,6 +861,32 @@ describe('ProcessDesigner', () => {
       expect(canvasEdit?.canRedo).toBe(false);
     });
 
+    it('saves the imported diagram again when the undo of the import cannot change its links', async () => {
+      const failure = { response: { status: 403 } };
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockResolvedValueOnce(linksAt(2, [CUSTOMERS]))
+        .mockRejectedValueOnce(failure);
+      onReloadLinks.mockResolvedValue(linksAt(2, [CUSTOMERS]));
+      const actions = renderWithReplace(linksAt(1, [ORDERS]));
+      await screen.findByTestId('canvas-xml');
+      await act(async () => {
+        await actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]);
+      });
+
+      act(() => canvasEdit?.onUndo());
+      await waitFor(() => expect(onReloadLinks).toHaveBeenCalledTimes(1));
+      await act(async () => jest.advanceTimersByTime(3000));
+
+      expect(canvasXml()).toBe(IMPORTED_XML);
+      expect(canvasEdit?.canRedo).toBe(false);
+      expect(
+        (putBusinessProcessDraft as jest.Mock).mock.calls.map(([, body]) =>
+          body === IMPORTED_XML ? 'imported' : 'original'
+        )
+      ).toEqual(['imported', 'original', 'imported']);
+      expect(onLinksStored).toHaveBeenLastCalledWith(linksAt(2, [CUSTOMERS]));
+    });
+
     it('sends an import of more than 1000 links in parts and reloads the links when a later part fails as a whole', async () => {
       const many = Array.from({ length: 1500 }, (_, i) => ({
         elementId: 'Task_9',
