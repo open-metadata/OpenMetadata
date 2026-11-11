@@ -383,12 +383,12 @@ describe('ProcessElementPanel', () => {
       ]);
     });
 
-    it('shows no value when nothing is stored, and choosing Java class stores it', async () => {
+    it('asks for a value when nothing is stored, and choosing Java class stores it', async () => {
       await mockCatalogTranslation('en-US');
       const { onEdit } = renderPanel({ element: shapeOf('SVC_none') });
 
       expect(selectOf()).toHaveValue('');
-      expect(selectedText()).toBe('');
+      expect(selectedText()).toBe('Select Implementation');
 
       fireEvent.change(selectOf(), { target: { value: 'class' } });
 

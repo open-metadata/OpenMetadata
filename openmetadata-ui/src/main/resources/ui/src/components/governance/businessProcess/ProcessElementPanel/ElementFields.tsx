@@ -17,6 +17,7 @@ import {
   NativeSelect,
   TextArea,
 } from '@openmetadata/ui-core-components';
+import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BpmnModel, ShapeInfo } from '../ProcessCanvas/bpmn.types';
 import {
@@ -55,16 +56,23 @@ const propertyOf = (details: ElementDetails, name: string) =>
 
 /**
  * The known implementations, then the stored value when it is none of them, so it never reads as another
- * option; with nothing stored a disabled blank entry is shown, so no option is already chosen.
+ * option; with nothing stored a disabled prompt is shown, so no option is already chosen.
  */
-const implementationOptions = (stored: string, t: (key: string) => string) => {
+const implementationOptions = (stored: string, t: TFunction) => {
   const options = IMPLEMENTATION_TYPES.map((type) => ({
     label: t(`label.implementation-${type}`),
     value: type as string,
   }));
 
   if (!stored) {
-    return [{ label: '', value: '', disabled: true }, ...options];
+    return [
+      {
+        label: t('label.select-field', { field: t('label.implementation') }),
+        value: '',
+        disabled: true,
+      },
+      ...options,
+    ];
   }
 
   return options.some(({ value }) => value === stored)
