@@ -195,7 +195,9 @@ const BusinessProcessListPage = () => {
                   />
                 ))}
               </Table.Header>
-              <Table.Body items={list.rows}>
+              <Table.Body
+                dependencies={[flagsByFqn, canCreate]}
+                items={list.rows}>
                 {(row) => (
                   <BusinessProcessListRow
                     canCreate={canCreate}
