@@ -172,6 +172,10 @@ const BusinessProcessDiagram = ({
                 const outcome = await replaceXml(next, imported);
                 if (outcome.isSaved) {
                   setOpened((current) => current && 'draw');
+                } else if (outcome.isConflicted) {
+                  // the designer stays, so its conflict dialog can offer the other editor's draft
+                  setIsImportOpen(false);
+                  setDroppedFile(undefined);
                 } else if (opened === 'import') {
                   // the process still has no draft, so it shows its empty state again
                   closeImport();

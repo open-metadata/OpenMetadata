@@ -486,7 +486,9 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   open process is one undo step: it saves the file as the draft, then replaces the old links with the
   imported ones. A save of the file that fails changes nothing and leaves the dialog open. A file
   picked on the empty state of a process with nothing saved opens the import over a blank diagram
-  that is not saved; Cancel, or a save of the file that fails, returns to the empty state. The dialog
+  that is not saved; Cancel, or a save of the file that fails, returns to the empty state. A save
+  refused because someone else saved first (412 or 428) instead closes the dialog and shows the file,
+  unsaved, under the conflict dialog, which offers to reload onto their draft or download the file. The dialog
   cannot be cancelled while its import is being applied. **Duplicate** copies the links the same way.
 - **Duplicate** copies the draft when the caller may read it, else the published document, into a new
   process whose display name is "<name> (copy)".

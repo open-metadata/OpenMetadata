@@ -118,6 +118,11 @@ type DesignerStep = HistoryEntry<LinkStep>;
 export interface ReplaceOutcome {
   /** the draft holds the new document */
   isSaved: boolean;
+  /**
+   * someone else saved the draft first: the designer shows the new document unsaved and asks the
+   * user to reload or download it
+   */
+  isConflicted: boolean;
   /** links of the new document the server refused */
   refused: ElementLink[];
 }
@@ -516,7 +521,8 @@ const ProcessDesigner = ({
    * One step that swaps the diagram and its links, taken only once the draft holds the new document:
    * the old diagram's links the caller may view go and `imported` come. The step records what of
    * that the server stored, so an undo restores what was there and a refused link is not counted as
-   * added. A save that fails leaves the diagram, the history and the links as they were.
+   * added. A save that fails leaves the diagram, the history and the links as they were, except that
+   * after a conflict the new document is shown unsaved, so the dialog offers it for download.
    */
   const replaceXml = useCallback(
     async (
@@ -545,10 +551,15 @@ const ProcessDesigner = ({
           return true;
         })
       );
+      const isLost = isSaved !== true && isConflicted();
+      if (isLost) {
+        push(held);
+      }
 
-      return { isSaved: isSaved === true, refused };
+      return { isSaved: isSaved === true, isConflicted: isLost, refused };
     },
     [
+      isConflicted,
       linksRef,
       push,
       pushChange,

@@ -1198,6 +1198,7 @@ describe('ProcessDesigner', () => {
 
       expect(outcome).toEqual({
         isSaved: true,
+        isConflicted: false,
         refused: [],
       });
       expect(
@@ -1376,6 +1377,7 @@ describe('ProcessDesigner', () => {
 
       expect(outcome).toEqual({
         isSaved: false,
+        isConflicted: false,
         refused: [],
       });
       expect(canvasXml()).toBe(XML);
@@ -1506,6 +1508,56 @@ describe('ProcessDesigner', () => {
       await waitFor(() => expect(canvasEdit?.canRedo).toBe(false));
 
       expect(patches()[2]).toEqual({ remove: [sent(ORDERS)] });
+    });
+
+    it('shows an import someone else saved over first, unsaved, with the conflict dialog, and sends no links', async () => {
+      (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+        response: { status: 428 },
+      });
+      const actions: {
+        replace?: (
+          next: string,
+          links: ElementLink[]
+        ) => Promise<ReplaceOutcome>;
+      } = {};
+      const { unmount } = renderDesigner({
+        initialDraft: undefined,
+        isAutosaveHeld: true,
+        links: linksAt(0),
+        renderActions: ({ replaceXml }) => {
+          actions.replace = replaceXml;
+
+          return null;
+        },
+      });
+      await screen.findByTestId('canvas-xml');
+      let outcome: ReplaceOutcome | undefined;
+
+      await act(async () => {
+        outcome = await actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]);
+      });
+
+      expect(outcome).toEqual({
+        isSaved: false,
+        isConflicted: true,
+        refused: [],
+      });
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toHaveTextContent('message.business-process-saved-by-someone-else');
+      expect(canvasXml()).toBe(IMPORTED_XML);
+
+      fireEvent.click(screen.getByTestId('business-process-download-mine'));
+      unmount();
+      await act(async () => jest.advanceTimersByTime(3000));
+
+      expect(downloadFile).toHaveBeenCalledWith(
+        IMPORTED_XML,
+        'orders-flow.bpmn',
+        expect.any(String)
+      );
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
     });
 
     it('publishes with the revision of the last link change before the owner re-renders', async () => {

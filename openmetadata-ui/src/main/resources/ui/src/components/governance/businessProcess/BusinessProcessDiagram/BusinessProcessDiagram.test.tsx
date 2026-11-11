@@ -65,13 +65,18 @@ interface DesignerProps {
   onLinksStored: (links: { links: unknown[]; linksRevision?: number }) => void;
   onReloadLinks: () => Promise<unknown>;
   onUpdateMeta: (update: Record<string, string>) => Promise<boolean>;
+  onReload: () => void;
   renderActions: (state: {
     isDirty: boolean;
     xml: string;
     replaceXml: (
       xml: string,
       links: unknown[]
-    ) => Promise<{ isSaved: boolean; refused: unknown[] }>;
+    ) => Promise<{
+      isSaved: boolean;
+      isConflicted: boolean;
+      refused: unknown[];
+    }>;
   }) => React.ReactNode;
 }
 let designer: DesignerProps;
@@ -136,7 +141,11 @@ const renderDiagram = (props: { canEdit: boolean; published?: boolean }) =>
 describe('BusinessProcessDiagram', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockReplaceXml.mockResolvedValue({ isSaved: true, refused: [] });
+    mockReplaceXml.mockResolvedValue({
+      isSaved: true,
+      isConflicted: false,
+      refused: [],
+    });
     (getBusinessProcessLinks as jest.Mock).mockResolvedValue({
       hiddenLinks: 0,
       linkTargets: [],
@@ -357,7 +366,11 @@ describe('BusinessProcessDiagram', () => {
     });
 
     it('goes back to the empty state when the draft could not take the import', async () => {
-      mockReplaceXml.mockResolvedValue({ isSaved: false, refused: [] });
+      mockReplaceXml.mockResolvedValue({
+        isSaved: false,
+        isConflicted: false,
+        refused: [],
+      });
       renderDiagram({ canEdit: true });
       const submit = await pick();
       await waitFor(() => expect(submit).toBeEnabled());
@@ -370,6 +383,52 @@ describe('BusinessProcessDiagram', () => {
       expect(mockReplaceXml).toHaveBeenCalledTimes(1);
       expect(screen.queryByTestId('designer')).toBeNull();
     });
+  });
+
+  it('keeps the designer, whose dialog says why, when someone else saved a draft before the import, and reloads onto theirs', async () => {
+    mockReplaceXml.mockResolvedValue({
+      isSaved: false,
+      isConflicted: true,
+      refused: [],
+    });
+    renderDiagram({ canEdit: true });
+    const input = await screen.findByTestId('business-process-upload-input');
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([EXPORTED_ELSEWHERE], 'orders.bpmn', {
+            type: 'application/xml',
+          }),
+        ],
+      },
+    });
+    const submit = await screen.findByTestId('business-process-import-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(screen.queryByTestId('business-process-import-dialog')).toBeNull()
+    );
+
+    expect(screen.getByTestId('designer')).toBeInTheDocument();
+    expect(screen.queryByTestId('business-process-dropzone')).toBeNull();
+    expect(designer.isAutosaveHeld).toBe(true);
+
+    (getBusinessProcessDraft as jest.Mock).mockResolvedValue({
+      draft: { sha256: 'theirs' },
+      issues: [],
+      publicationStatus: 'Draft',
+      xml: '<theirs/>',
+    });
+    act(() => designer.onReload());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('designer')).toHaveTextContent(
+        'true|theirs|<theirs/>'
+      )
+    );
+
+    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
   });
 
   describe('with a draft open', () => {
