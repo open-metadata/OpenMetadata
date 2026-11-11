@@ -34,10 +34,9 @@ operation to the schema and the resource, and change `requirePublisher` and its 
 
 ## Amendment (v2, 2026-11-10): ownership is governed by EditOwners
 Publish requires ownership, and ownership is an ordinary field. `EditAll` includes `EditOwners` and
-`EditDomains`, so an editor who holds `EditAll` can add themselves to `/owners` of the process, and
-add a domain they own to `/domains`, and then publish. That is the platform's ownership model for
-every entity, and this record does not change it. v1 said `EditAll` is "neither needed nor
-enough", which holds for one request but not for two.
+`EditDomains`, so whoever holds `EditAll` on a process may also change its owners and its domains.
+That is the platform's ownership model for every entity, and this record does not change it. v1
+said `EditAll` is "neither needed nor enough", which holds only within a single request.
 
 A paragraph here recommended a policy control; v3 withdraws it.
 
