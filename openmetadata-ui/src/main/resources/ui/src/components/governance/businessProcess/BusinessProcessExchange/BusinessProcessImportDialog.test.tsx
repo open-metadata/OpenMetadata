@@ -41,6 +41,22 @@ const paste = (text: string) =>
   );
 
 describe('BusinessProcessImportDialog', () => {
+  it('names a chosen file with its size as the app writes sizes elsewhere', async () => {
+    renderWithQueryClient(
+      <BusinessProcessImportDialog
+        initialFile={new File([VALID.padEnd(1536)], 'orders.bpmn')}
+        mode="new"
+        onClose={jest.fn()}
+        onDone={jest.fn()}
+        onImport={jest.fn()}
+      />
+    );
+
+    expect(
+      await screen.findByText('orders.bpmn · 1.50 KB')
+    ).toBeInTheDocument();
+  });
+
   it('keeps Import disabled until the input parses', () => {
     renderDialog();
 

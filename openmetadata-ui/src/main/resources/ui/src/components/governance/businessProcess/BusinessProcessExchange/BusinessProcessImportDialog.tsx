@@ -23,6 +23,7 @@ import {
 import { AxiosError } from 'axios';
 import { DragEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { bytesToSize } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { BPMN_FILE_TYPES, MAX_IMPORT_BYTES } from './bpmnExchange.constants';
 import {
@@ -71,9 +72,7 @@ const BusinessProcessImportDialog = ({
   const result = useMemo(() => resultOf(input), [input]);
 
   const readFile = useCallback(async (file: File) => {
-    setFileLabel(
-      `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB`
-    );
+    setFileLabel(`${file.name} · ${bytesToSize(file.size)}`);
     setInput(await readImportFile(file));
   }, []);
 
