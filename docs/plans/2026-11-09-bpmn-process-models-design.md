@@ -438,7 +438,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   what they did to the draft's links: the links of that change the server added and removed, never
   the whole set. Undo sends the inverse of that change and redo the change itself as
   `PATCH .../links`, after saving the document of the step they move to, and the history moves only
-  once the server holds it. An undo of a diagram edit sends no link change, so a link another editor
+  once the server holds it. An undo or redo pressed while a link change is on the wire waits for it,
+  so it acts on the step that change adds and redo keeps every step. An undo of a diagram edit sends no link change, so a link another editor
   added stays, however it reached this designer. A refused change keeps the step, shows the error and
   reloads the links. An editor opens on the draft's links as the server holds them, never a cached
   copy.

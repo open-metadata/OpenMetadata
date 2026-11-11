@@ -201,9 +201,6 @@ const ProcessDesigner = ({
   const navigate = useNavigate();
   const { id, name, fullyQualifiedName = name } = businessProcess;
   const {
-    entry,
-    previous,
-    next,
     xml,
     canUndo,
     canRedo,
@@ -278,7 +275,23 @@ const ProcessDesigner = ({
     onLinksStored,
     onReloadLinks,
   });
-  const isTravelling = useRef(false);
+  // the link change on the wire, which an undo or a redo pressed meanwhile waits for
+  const linksInFlight = useRef<Promise<void>>();
+  const whileLinksChange = useCallback(<T,>(work: Promise<T>) => {
+    const settled = work
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .then(() => {
+        if (linksInFlight.current === settled) {
+          linksInFlight.current = undefined;
+        }
+      });
+    linksInFlight.current = settled;
+
+    return work;
+  }, []);
   const counts = useMemo(() => processCounts(model, links), [model, links]);
 
   const apply = useCallback(
@@ -300,46 +313,46 @@ const ProcessDesigner = ({
   );
 
   /**
-   * Moves to a step of the history. An undo or redo that changes links first saves the document of
-   * the step it moves to, so the elements its links name exist, then sends only the links that step
-   * changed, and moves once the server holds them; a failed change leaves the history where it was.
-   * Links another editor changed are never named, so they stay.
+   * Moves a step back or forward. Pressed while a link change is on the wire, it waits for that
+   * change, so it acts on the step the change adds. An undo or redo that changes links first saves
+   * the document of the step it moves to, so the elements its links name exist, then sends only the
+   * links that step changed, and moves once the server holds them; a failed change leaves the
+   * history where it was. Links another editor changed are never named, so they stay.
    */
   const travel = useCallback(
-    (to: DesignerStep | undefined, step: () => void, links?: LinkStep) => {
-      if (!to || isTravelling.current) {
+    (direction: 'back' | 'forward') => {
+      if (linksInFlight.current) {
+        void linksInFlight.current.then(() => travel(direction));
+
         return;
       }
-      const change = links && changeOfStep(links, to.xml);
+      const { entry, previous, next } = now();
+      const isBack = direction === 'back';
+      const to: DesignerStep | undefined = isBack ? previous : next;
+      const links = isBack
+        ? entry.change && invertStep(entry.change)
+        : next?.change;
+      const change = to && links && changeOfStep(links, to.xml);
       if (!change) {
-        step();
+        isBack ? undo() : redo();
 
         return;
       }
-      isTravelling.current = true;
-      const from = entry;
-      // the move is part of the queued save, so a save queued after it stores the step moved to
-      void saveThen(to.xml, async () => {
-        const sync = await sendLinks(change);
-        if (sync.isComplete) {
-          moveTo(from, to);
-        }
+      void whileLinksChange(
+        saveThen(to.xml, async () => {
+          const sync = await sendLinks(change);
+          if (sync.isComplete) {
+            moveTo(entry, to);
+          }
 
-        return sync;
-      }).finally(() => {
-        isTravelling.current = false;
-      });
+          return sync;
+        })
+      );
     },
-    [entry, moveTo, saveThen, sendLinks]
+    [moveTo, now, redo, saveThen, sendLinks, undo, whileLinksChange]
   );
-  const handleUndo = useCallback(
-    () => travel(previous, undo, entry.change && invertStep(entry.change)),
-    [entry, previous, travel, undo]
-  );
-  const handleRedo = useCallback(
-    () => travel(next, redo, next?.change),
-    [next, redo, travel]
-  );
+  const handleUndo = useCallback(() => travel('back'), [travel]);
+  const handleRedo = useCallback(() => travel('forward'), [travel]);
 
   const selectOrWarn = useCallback(
     (elementId?: string) =>
@@ -497,27 +510,37 @@ const ProcessDesigner = ({
       const held = declareUtf8(nextXml);
       const refused: ElementLink[] = [];
       // the links change runs inside the save queue, so a publish queued after it names its revision
-      const isSaved = await saveThen(held, async () => {
-        const before = linksRef.current?.links;
-        const change = linkChangeTo(before, { xml: held, links: imported });
-        if (!change) {
-          push(held);
+      const isSaved = await whileLinksChange(
+        saveThen(held, async () => {
+          const before = linksRef.current?.links;
+          const change = linkChangeTo(before, { xml: held, links: imported });
+          if (!change) {
+            push(held);
+
+            return true;
+          }
+          const asked: LinkStep = { add: [], remove: [] };
+          pushChange(asked, held);
+          const { links: after } = await sendLinks(change, ({ add = [] }) =>
+            refused.push(...add)
+          );
+          replaceChange(asked, storedStep(change, before, after));
 
           return true;
-        }
-        const asked: LinkStep = { add: [], remove: [] };
-        pushChange(asked, held);
-        const { links: after } = await sendLinks(change, ({ add = [] }) =>
-          refused.push(...add)
-        );
-        replaceChange(asked, storedStep(change, before, after));
-
-        return true;
-      });
+        })
+      );
 
       return { isSaved: isSaved === true, refused };
     },
-    [linksRef, push, pushChange, replaceChange, saveThen, sendLinks]
+    [
+      linksRef,
+      push,
+      pushChange,
+      replaceChange,
+      saveThen,
+      sendLinks,
+      whileLinksChange,
+    ]
   );
 
   /**
@@ -526,18 +549,20 @@ const ProcessDesigner = ({
    */
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
-      await saveThen(undefined, async () => {
-        const before = linksRef.current?.links;
-        const { links: after } = await sendLinks(change);
-        const stored = storedStep(change, before, after);
-        if (stored) {
-          pushChange(stored);
-        }
+      await whileLinksChange(
+        saveThen(undefined, async () => {
+          const before = linksRef.current?.links;
+          const { links: after } = await sendLinks(change);
+          const stored = storedStep(change, before, after);
+          if (stored) {
+            pushChange(stored);
+          }
 
-        return true;
-      });
+          return true;
+        })
+      );
     },
-    [linksRef, pushChange, saveThen, sendLinks]
+    [linksRef, pushChange, saveThen, sendLinks, whileLinksChange]
   );
 
   /**

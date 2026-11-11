@@ -1453,6 +1453,48 @@ describe('ProcessDesigner', () => {
       });
     });
 
+    it('undoes an unlink still on the wire when Ctrl+Z is pressed, not the step before it, and keeps every step for redo', async () => {
+      let land: ((links: BusinessProcessLinks) => void) | undefined;
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockReturnValueOnce(new Promise((resolve) => (land = resolve)))
+        .mockResolvedValueOnce(linksAt(3, [ORDERS]))
+        .mockResolvedValueOnce(linksAt(4));
+      renderDesigner({ links: linksAt(1, [ORDERS]) });
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      const added = canvasXml();
+      let unlinked: Promise<void> | undefined;
+      act(() => {
+        unlinked = panel.onChangeLinks({ remove: [sent(ORDERS)] });
+      });
+
+      act(() => canvasEdit?.onUndo());
+      await act(async () => {
+        land?.(linksAt(2));
+        await unlinked;
+      });
+      await waitFor(() => expect(canvasEdit?.canRedo).toBe(true));
+
+      expect(patches()).toEqual([
+        { remove: [sent(ORDERS)] },
+        { add: [sent(ORDERS)] },
+      ]);
+      expect(canvasXml()).toBe(added);
+
+      act(() => canvasEdit?.onUndo());
+
+      expect(canvasXml()).toBe(XML);
+
+      act(() => canvasEdit?.onRedo());
+
+      expect(canvasXml()).toBe(added);
+
+      act(() => canvasEdit?.onRedo());
+      await waitFor(() => expect(canvasEdit?.canRedo).toBe(false));
+
+      expect(patches()[2]).toEqual({ remove: [sent(ORDERS)] });
+    });
+
     it('publishes with the revision of the last link change before the owner re-renders', async () => {
       (patchBusinessProcessLinks as jest.Mock).mockResolvedValue(
         linksAt(6, [ORDERS])
