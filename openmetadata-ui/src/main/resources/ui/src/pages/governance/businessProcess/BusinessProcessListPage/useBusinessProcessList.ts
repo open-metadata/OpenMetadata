@@ -31,6 +31,14 @@ interface ListQuery {
   pageSize: number;
 }
 
+const listView = (isError: boolean, isEmpty: boolean) => {
+  if (isError) {
+    return 'error';
+  }
+
+  return isEmpty ? 'empty' : 'rows';
+};
+
 /** The page of rows for the tab and search, and the count each tab would show for the same search. */
 export const useBusinessProcessList = ({
   tab,
@@ -93,7 +101,7 @@ export const useBusinessProcessList = ({
   return {
     rows,
     total,
-    isEmpty: hasNoRows && !isPastEnd,
+    view: listView(rowsQuery.isError, hasNoRows && !isPastEnd),
     stepBackTo: isPastEnd
       ? Math.min(page - 1, Math.max(1, Math.ceil(total / pageSize)))
       : undefined,

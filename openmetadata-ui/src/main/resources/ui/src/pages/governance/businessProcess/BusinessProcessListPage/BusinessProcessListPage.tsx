@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useListSearchInput } from '../../../../components/common/atoms/navigation/useListSearchInput';
 import { usePageHeader } from '../../../../components/common/atoms/navigation/usePageHeader';
+import SomethingWentWrongPlaceholder from '../../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import NextPrevious from '../../../../components/common/NextPrevious/NextPrevious';
 import BusinessProcessImportDialog from '../../../../components/governance/businessProcess/BusinessProcessExchange/BusinessProcessImportDialog';
 import PageLayoutV1 from '../../../../components/PageLayoutV1/PageLayoutV1';
@@ -129,7 +130,8 @@ const BusinessProcessListPage = () => {
     ) : undefined,
   });
 
-  const isFirstRun = list.isEmpty && tab === BusinessProcessTab.ALL && !text;
+  const isFirstRun =
+    list.view === 'empty' && tab === BusinessProcessTab.ALL && !text;
 
   useEffect(() => {
     if (list.stepBackTo !== undefined) {
@@ -174,7 +176,14 @@ const BusinessProcessListPage = () => {
             placeholder={t('message.business-process-search-placeholder')}
           />
         </Box>
-        {list.isEmpty ? (
+        {list.view === 'error' && (
+          <div
+            className="tw:relative tw:min-h-70 tw:flex-1"
+            data-testid="business-process-error">
+            <SomethingWentWrongPlaceholder onReload={list.refresh} />
+          </div>
+        )}
+        {list.view === 'empty' && (
           <BusinessProcessListEmpty
             canCreate={canCreate}
             isFirstRun={isFirstRun}
@@ -182,7 +191,8 @@ const BusinessProcessListPage = () => {
             onCreate={actions.create}
             onImport={() => setIsImporting(true)}
           />
-        ) : (
+        )}
+        {list.view === 'rows' && (
           <>
             <Table
               aria-label={t('label.business-process-plural')}

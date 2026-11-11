@@ -394,4 +394,28 @@ describe('BusinessProcessListPage', () => {
     expect(screen.queryByTestId('business-process-empty')).toBeNull();
     expect(screen.queryByTestId('business-process-no-results')).toBeNull();
   });
+
+  it('says something went wrong, not that nothing exists, when the rows cannot be read', async () => {
+    (searchQuery as jest.Mock).mockRejectedValue(new Error('search is down'));
+    renderPage();
+
+    const error = await screen.findByTestId('business-process-error');
+
+    expect(
+      within(error).getByText('message.something-went-wrong')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('business-process-empty')).toBeNull();
+    expect(screen.queryByTestId('business-process-no-results')).toBeNull();
+
+    (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+      pageSize === 1 ? response([], 3) : response(ROWS, 3)
+    );
+    await act(async () => {
+      fireEvent.click(within(error).getByRole('button'));
+    });
+
+    expect(
+      await screen.findByTestId('business-process-row-orders')
+    ).toBeInTheDocument();
+  });
 });
