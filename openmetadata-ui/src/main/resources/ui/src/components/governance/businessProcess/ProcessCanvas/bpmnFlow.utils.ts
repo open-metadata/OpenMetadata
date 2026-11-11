@@ -194,6 +194,10 @@ export const toFlowGraph = (
         type: SHAPE_NODE_TYPE,
         position: { x: x - (parent?.x ?? 0), y: y - (parent?.y ?? 0) },
         parentNode: parentId,
+        // React Flow 11 hides a node that has no width and height until it measures it again, so a rebuilt
+        // graph would blank every shape for a frame and drop focus from the one being edited.
+        width,
+        height,
         style: { width, height },
         zIndex: isContainerShape(info, shape)
           ? (depths.get(info.id) ?? 0) * CONTAINER_LAYER_STEP

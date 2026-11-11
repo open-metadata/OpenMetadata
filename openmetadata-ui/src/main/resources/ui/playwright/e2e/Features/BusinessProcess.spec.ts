@@ -34,6 +34,7 @@ const gripped = new BusinessProcessClass();
 const jittered = new BusinessProcessClass();
 const nested = new BusinessProcessClass();
 const resized = new BusinessProcessClass();
+const steady = new BusinessProcessClass();
 const dragged = new BusinessProcessClass();
 const table = new TableClass();
 
@@ -347,6 +348,7 @@ test.describe(
           jittered.create(apiContext),
           nested.create(apiContext),
           resized.create(apiContext),
+          steady.create(apiContext),
           dragged.create(apiContext),
           table.create(apiContext),
         ]);
@@ -363,6 +365,7 @@ test.describe(
             jittered,
             nested,
             resized,
+            steady,
             dragged,
           ].map((process) =>
             apiContext.put(
@@ -407,6 +410,7 @@ test.describe(
           jittered.delete(apiContext),
           nested.delete(apiContext),
           resized.delete(apiContext),
+          steady.delete(apiContext),
           dragged.delete(apiContext),
           table.delete(apiContext),
         ]);
@@ -871,6 +875,48 @@ test.describe(
       expect(after?.width).toBeGreaterThan(before.width);
       expect(after?.x, 'Task_1 keeps its left edge').toBeCloseTo(before.x, 0);
       expect(after?.y, 'Task_1 keeps its top edge').toBeCloseTo(before.y, 0);
+    });
+
+    test('an edit never hides the shapes on the canvas, so the moved shape keeps focus', async ({
+      page,
+    }) => {
+      await steady.visitEntityPage(page);
+      const task = page.getByTestId('bpmn-node-Task_1');
+      await task.click();
+      await page.evaluate(() => {
+        const hidden: string[] = [];
+        (window as unknown as { hiddenShapes: string[] }).hiddenShapes = hidden;
+        new MutationObserver((records) =>
+          records.forEach(({ target, oldValue }) => {
+            const node = target as HTMLElement;
+            if (
+              node.classList.contains('react-flow__node') &&
+              (node.style.visibility === 'hidden' ||
+                Boolean(oldValue?.includes('visibility: hidden')))
+            ) {
+              hidden.push(node.dataset.id ?? '');
+            }
+          })
+        ).observe(document.querySelector('.react-flow') as Node, {
+          attributeFilter: ['style'],
+          attributeOldValue: true,
+          subtree: true,
+        });
+      });
+      const before = await task.boundingBox();
+      await page.keyboard.press('ArrowRight');
+      await expect
+        .poll(async () => (await task.boundingBox())?.x ?? 0)
+        .toBeGreaterThan(before?.x ?? Infinity);
+
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { hiddenShapes: string[] }).hiddenShapes
+        )
+      ).toEqual([]);
+      await expect(
+        page.locator('.react-flow__node').filter({ has: task })
+      ).toBeFocused();
     });
 
     test('a child lane stays selectable while its parent lane is selected', async ({
