@@ -72,8 +72,8 @@ import { parseFailureText } from './ProcessCanvas.utils';
 import ProcessPalette from './ProcessPalette';
 import { useAddElement } from './useAddElement';
 import { useCanvasKeys } from './useCanvasKeys';
-import { useFocusNewSelection } from './useFocusNewSelection';
 import { useConnect } from './useConnect';
+import { useFocusNewSelection } from './useFocusNewSelection';
 import { useHeaderDrag } from './useHeaderDrag';
 import { useRename } from './useRename';
 
