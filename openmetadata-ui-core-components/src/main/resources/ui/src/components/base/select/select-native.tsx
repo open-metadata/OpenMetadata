@@ -56,7 +56,7 @@ export const NativeSelect = ({
           )}
           id={selectId}>
           {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
+            <option disabled={opt.disabled} key={opt.value} value={opt.value}>
               {opt.label}
             </option>
           ))}

@@ -389,6 +389,11 @@ describe('ProcessElementPanel', () => {
 
       expect(selectOf()).toHaveValue('');
       expect(selectedText()).toBe('Select Implementation');
+      expect(
+        Array.from((selectOf() as HTMLSelectElement).options).map(
+          ({ textContent, disabled }) => [textContent, disabled]
+        )[0]
+      ).toEqual(['Select Implementation', true]);
 
       fireEvent.change(selectOf(), { target: { value: 'class' } });
 
