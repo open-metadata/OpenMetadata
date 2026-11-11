@@ -1,11 +1,9 @@
 package org.openmetadata.service.businessprocess;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -13,8 +11,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
-import java.util.SortedSet;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
 import org.openmetadata.service.businessprocess.BpmnKind.EventDefinition;
 
@@ -101,47 +97,68 @@ public record BpmnGraph(
 
   /** A snapshot of one graph's ids; build it once per operation, not once per element. */
   public static final class Index {
+    private static final Access[] ACCESSES = Access.values();
+
     private final Map<String, BpmnKind> kinds = new HashMap<>();
     private final Map<String, DataElement> data = new HashMap<>();
-    private final Map<String, Node> nodeById = new HashMap<>();
+    private final Map<String, Integer> nodeIndex = new HashMap<>();
     private final Map<String, String> processOfParticipant = new HashMap<>();
-    private final Set<String> laneIds = new HashSet<>();
-    private final Map<String, List<String>> childLanes = new HashMap<>();
-    private final Map<String, List<Integer>> nodesOfLane = new HashMap<>();
-    private final Map<String, List<Integer>> nodesOfProcess = new HashMap<>();
-    private final Map<String, List<Step>> stepsOfData = new HashMap<>();
+    private final Map<String, String> parentOfLane = new HashMap<>();
+    private final Map<String, List<Integer>> stepsOfData = new HashMap<>();
+    private final Map<String, List<Integer>> stepsOfLane = new HashMap<>();
+    private final Map<String, List<Integer>> stepsOfProcess = new HashMap<>();
     private final List<Node> nodes;
 
     private Index(BpmnGraph graph) {
       nodes = graph.nodes();
       graph.dataElements().forEach(d -> data.putIfAbsent(d.id(), d));
+      graph.lanes().forEach(lane -> parentOfLane.putIfAbsent(lane.id(), lane.parentId()));
       indexNodes();
       graph.dataElements().forEach(d -> kinds.putIfAbsent(d.id(), d.kind()));
-      for (Lane lane : graph.lanes()) {
-        kinds.putIfAbsent(lane.id(), BpmnKind.LANE);
-        laneIds.add(lane.id());
-        childLanes.computeIfAbsent(lane.parentId(), k -> new ArrayList<>()).add(lane.id());
-      }
+      graph.lanes().forEach(lane -> kinds.putIfAbsent(lane.id(), BpmnKind.LANE));
       for (Participant participant : graph.participants()) {
         kinds.putIfAbsent(participant.id(), BpmnKind.PARTICIPANT);
         processOfParticipant.putIfAbsent(participant.id(), participant.processId());
       }
     }
 
+    /** Appends each node's steps in document order, so every element's list is in that order. */
     private void indexNodes() {
       for (int i = 0; i < nodes.size(); i++) {
         Node node = nodes.get(i);
-        nodeById.putIfAbsent(node.id(), node);
+        int performs = key(i, Access.PERFORMS);
+        int reads = key(i, Access.READS);
+        int writes = key(i, Access.WRITES);
+        nodeIndex.putIfAbsent(node.id(), i);
         kinds.putIfAbsent(node.id(), node.kind());
-        nodesOfLane.computeIfAbsent(node.laneId(), k -> new ArrayList<>()).add(i);
-        nodesOfProcess.computeIfAbsent(node.processId(), k -> new ArrayList<>()).add(i);
-        touched(node.inputs()).forEach(t -> stepsOfData(t).add(step(node, Access.READS)));
-        touched(node.outputs()).forEach(t -> stepsOfData(t).add(step(node, Access.WRITES)));
+        performedIn(node.laneId(), performs);
+        keys(stepsOfProcess, node.processId()).add(performs);
+        touched(node.inputs()).forEach(t -> keys(stepsOfData, t).add(reads));
+        touched(node.outputs()).forEach(t -> keys(stepsOfData, t).add(writes));
       }
     }
 
-    private List<Step> stepsOfData(String targetId) {
-      return stepsOfData.computeIfAbsent(targetId, k -> new ArrayList<>());
+    /**
+     * A step of a lane is a step of every lane it is nested in. The reader refuses a lane without an
+     * id or with a duplicate one, so the walk ends at the outermost lane.
+     */
+    private void performedIn(String laneId, int key) {
+      for (String lane = laneId; parentOfLane.containsKey(lane); lane = parentOfLane.get(lane)) {
+        keys(stepsOfLane, lane).add(key);
+      }
+    }
+
+    private static List<Integer> keys(Map<String, List<Integer>> stepsOf, String id) {
+      return stepsOf.computeIfAbsent(id, k -> new ArrayList<>());
+    }
+
+    /** A step as one int that sorts in document order, then in the order of {@link Access}. */
+    private static int key(int nodeIndex, Access access) {
+      return nodeIndex * ACCESSES.length + access.ordinal();
+    }
+
+    private Step step(int key) {
+      return BpmnGraph.step(nodes.get(key / ACCESSES.length), ACCESSES[key % ACCESSES.length]);
     }
 
     private Set<String> touched(List<String> refs) {
@@ -169,48 +186,39 @@ public record BpmnGraph(
 
     /** The steps the linked elements touch, in the order of the given ids and then of the document. */
     public Steps steps(Collection<String> elementIds) {
-      Set<Step> steps = new LinkedHashSet<>();
+      BitSet seen = new BitSet();
+      List<Step> first = new ArrayList<>();
       for (String id : elementIds) {
-        steps.addAll(stepsOf(id));
+        stepKeysOf(id).forEach(key -> keepFirst(key, seen, first));
       }
-      return new Steps(steps.stream().limit(MAX_STEPS).toList(), steps.size());
+      return new Steps(List.copyOf(first), seen.cardinality());
     }
 
-    private List<Step> stepsOf(String id) {
+    private void keepFirst(int key, BitSet seen, List<Step> first) {
+      if (!seen.get(key) && first.size() < MAX_STEPS) {
+        first.add(step(key));
+      }
+      seen.set(key);
+    }
+
+    private List<Integer> stepKeysOf(String id) {
       Optional<DataElement> element = resolveData(id);
       if (element.isPresent()) {
         return stepsOfData.getOrDefault(element.get().id(), List.of());
       }
-      Node node = nodeById.get(id);
-      return node != null
-          ? List.of(step(node, node.kind() == BpmnKind.CALL_ACTIVITY ? Access.CALLS : Access.RUNS))
-          : performedSteps(id);
+      Integer node = nodeIndex.get(id);
+      return node != null ? List.of(key(node, runOrCall(nodes.get(node)))) : performedBy(id);
     }
 
-    private List<Step> performedSteps(String id) {
-      SortedSet<Integer> performing = new TreeSet<>();
-      lanesWithDescendants(id)
-          .forEach(lane -> performing.addAll(nodesOfLane.getOrDefault(lane, List.of())));
+    private static Access runOrCall(Node node) {
+      return node.kind() == BpmnKind.CALL_ACTIVITY ? Access.CALLS : Access.RUNS;
+    }
+
+    private List<Integer> performedBy(String id) {
       String processId = processOfParticipant.get(id);
-      if (processId != null) {
-        performing.addAll(nodesOfProcess.getOrDefault(processId, List.of()));
-      }
-      return performing.stream().map(i -> step(nodes.get(i), Access.PERFORMS)).toList();
-    }
-
-    private Set<String> lanesWithDescendants(String laneId) {
-      Set<String> ids = new LinkedHashSet<>();
-      Deque<String> pending = new ArrayDeque<>();
-      if (laneIds.contains(laneId)) {
-        pending.add(laneId);
-      }
-      while (!pending.isEmpty()) {
-        String lane = pending.poll();
-        if (ids.add(lane)) {
-          pending.addAll(childLanes.getOrDefault(lane, List.of()));
-        }
-      }
-      return ids;
+      List<Integer> ofProcess =
+          processId != null ? stepsOfProcess.getOrDefault(processId, List.of()) : List.of();
+      return stepsOfLane.getOrDefault(id, ofProcess);
     }
   }
 

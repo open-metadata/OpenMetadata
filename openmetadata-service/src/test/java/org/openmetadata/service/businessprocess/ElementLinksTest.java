@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.definitions;
 import static org.openmetadata.service.businessprocess.BpmnTestDocuments.graph;
+import static org.openmetadata.service.businessprocess.BpmnTestDocuments.parse;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.BusinessProcessLinks;
@@ -130,6 +133,93 @@ class ElementLinksTest {
     assertTrue(removed.hasUnpublishedEdit());
     assertFalse(removed.holdsNothing());
     assertTrue(removed.published(graph(STORE_READ_BY_TWO_TASKS).index()).holdsNothing());
+  }
+
+  private static final String POOL_WITH_A_NESTED_LANE =
+      "<dataStore id=\"store\" name=\"Orders\"/>"
+          + "<collaboration id=\"c\"><participant id=\"pool\" name=\"Sales\" processRef=\"p\"/>"
+          + "</collaboration><process id=\"p\"><laneSet id=\"ls\"><lane id=\"outer\" name=\"Ops\">"
+          + "<flowNodeRef>start</flowNodeRef><flowNodeRef>check</flowNodeRef>"
+          + "<flowNodeRef>ship</flowNodeRef><flowNodeRef>record</flowNodeRef>"
+          + "<childLaneSet id=\"cls\"><lane id=\"inner\" name=\"Clerks\">"
+          + "<flowNodeRef>check</flowNodeRef><flowNodeRef>record</flowNodeRef>"
+          + "</lane></childLaneSet></lane></laneSet>"
+          + "<dataStoreReference id=\"storeRef\" dataStoreRef=\"store\"/>"
+          + "<startEvent id=\"start\"/>"
+          + "<task id=\"check\" name=\"Check order\"><dataInputAssociation id=\"in\">"
+          + "<sourceRef>storeRef</sourceRef></dataInputAssociation></task>"
+          + "<callActivity id=\"ship\" name=\"Ship\" calledElement=\"tns:shipping\"/>"
+          + "<task id=\"record\" name=\"Record shipment\"><dataOutputAssociation id=\"out\">"
+          + "<targetRef>storeRef</targetRef></dataOutputAssociation></task>"
+          + "<endEvent id=\"end\"/></process>";
+
+  private static BusinessProcessStep step(
+      String id, String name, BusinessProcessStep.Access access) {
+    return new BusinessProcessStep().withId(id).withName(name).withAccess(access);
+  }
+
+  @Test
+  void aPublishedRowListsItsStepsInTheOrderOfItsLinksThenOfTheDocumentEachOnce() {
+    BpmnGraph graph = parse(definitions(POOL_WITH_A_NESTED_LANE)).graph();
+    List<String> links = List.of("check", "inner", "pool", "ship", "storeRef");
+
+    Row published = Row.EMPTY.staged(links).published(graph.index());
+
+    assertEquals(
+        new Row(
+            links,
+            links,
+            List.of(
+                step("check", "Check order", BusinessProcessStep.Access.RUNS),
+                step("check", "Check order", BusinessProcessStep.Access.PERFORMS),
+                step("record", "Record shipment", BusinessProcessStep.Access.PERFORMS),
+                step("start", "start", BusinessProcessStep.Access.PERFORMS),
+                step("ship", "Ship", BusinessProcessStep.Access.PERFORMS),
+                step("end", "end", BusinessProcessStep.Access.PERFORMS),
+                step("ship", "Ship", BusinessProcessStep.Access.CALLS),
+                step("check", "Check order", BusinessProcessStep.Access.READS),
+                step("record", "Record shipment", BusinessProcessStep.Access.WRITES)),
+            9),
+        published);
+  }
+
+  @Test
+  void aPublishedRowKeepsTheFirstStepsOfItsLinksInOrderAndCountsEveryStep() {
+    String early =
+        IntStream.range(0, 20)
+            .mapToObj(i -> "<flowNodeRef>early" + i + "</flowNodeRef>")
+            .collect(Collectors.joining());
+    String late =
+        IntStream.range(0, 20)
+            .mapToObj(i -> "<flowNodeRef>late" + i + "</flowNodeRef>")
+            .collect(Collectors.joining());
+    String tasks =
+        IntStream.range(0, 20)
+                .mapToObj(i -> "<task id=\"early" + i + "\"/>")
+                .collect(Collectors.joining())
+            + IntStream.range(0, 20)
+                .mapToObj(i -> "<task id=\"late" + i + "\"/>")
+                .collect(Collectors.joining());
+    BpmnGraph graph =
+        graph(
+            "<laneSet id=\"ls\"><lane id=\"a\">"
+                + late
+                + "</lane><lane id=\"b\">"
+                + early
+                + "</lane></laneSet>"
+                + tasks);
+
+    Row published = Row.EMPTY.staged(List.of("b", "a")).published(graph.index());
+
+    List<BusinessProcessStep> expected = new ArrayList<>();
+    IntStream.range(0, 20)
+        .forEach(
+            i -> expected.add(step("late" + i, "late" + i, BusinessProcessStep.Access.PERFORMS)));
+    IntStream.range(0, 5)
+        .forEach(
+            i -> expected.add(step("early" + i, "early" + i, BusinessProcessStep.Access.PERFORMS)));
+    assertEquals(expected, published.steps());
+    assertEquals(40, published.stepCount());
   }
 
   @Test
