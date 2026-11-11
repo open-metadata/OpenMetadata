@@ -430,6 +430,38 @@ describe('ProcessCanvas edit mode', () => {
     ]);
   });
 
+  it('moves nothing on a click of an off-grid shape and snaps a real drag of it', () => {
+    const edit = makeEdit();
+    render(
+      <ProcessCanvas
+        edit={edit}
+        xml={COLLABORATION_XML.replace(
+          '<dc:Bounds x="140" y="20" width="100" height="80"/>',
+          '<dc:Bounds x="142" y="23" width="100" height="80"/>'
+        )}
+      />
+    );
+    const task = mockProps.nodes.find((n) => n.id === 'taskA') as Node;
+
+    act(() =>
+      mockProps.onNodeDragStop({}, task, [
+        { ...task, positionAbsolute: { x: 142, y: 23 } },
+      ])
+    );
+
+    expect(edit.onMove).not.toHaveBeenCalled();
+
+    act(() =>
+      mockProps.onNodeDragStop({}, task, [
+        { ...task, positionAbsolute: { x: 187, y: 64 } },
+      ])
+    );
+
+    expect(edit.onMove).toHaveBeenCalledWith([
+      { id: 'taskA', bounds: { x: 190, y: 60, width: 100, height: 80 } },
+    ]);
+  });
+
   it('adds a palette element at the view center inside the container under it', () => {
     const edit = makeEdit();
     render(<ProcessCanvas edit={edit} xml={COLLABORATION_XML} />);

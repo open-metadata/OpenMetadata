@@ -93,7 +93,10 @@ export const snapChange = (
   };
 };
 
-/** The moves a finished drag amounts to: top-level dragged nodes whose snapped position differs from the diagram's. */
+/**
+ * The moves a finished drag amounts to: top-level dragged nodes that left the diagram's position, snapped.
+ * reactflow ends a press without movement as a drag too, and that click must not pull an off-grid shape onto the grid.
+ */
 export const dragMoves = (
   dragged: Node<ShapeNodeData>[],
   nodes: readonly Node[],
@@ -105,8 +108,10 @@ export const dragMoves = (
       const { x, y, width, height } = n.data.shape.bounds;
       const at = absolutePosition(n, nodes);
       const snapped = { x: snapTo(at.x, isSnapOn), y: snapTo(at.y, isSnapOn) };
+      const isUnmoved =
+        (at.x === x && at.y === y) || (snapped.x === x && snapped.y === y);
 
-      return snapped.x === x && snapped.y === y
+      return isUnmoved
         ? []
         : [{ id: n.id, bounds: { ...snapped, width, height } }];
     });
