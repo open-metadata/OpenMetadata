@@ -363,10 +363,11 @@ describe('useDraftAutosave', () => {
   });
 
   it('saves now on request without waiting for the delay', async () => {
-    const { result } = setup({ xml: '<a/>' });
+    const { rerender, result } = setup({ xml: '<a/>' });
+    rerender({ xml: '<a>now</a>' });
 
     await act(async () => {
-      await result.current.saveNow('<a>now</a>');
+      await result.current.saveNow();
     });
 
     expect(putBusinessProcessDraft).toHaveBeenCalledWith(

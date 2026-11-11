@@ -115,10 +115,37 @@ describe('ProcessXmlPanel', () => {
     expect(screen.queryByTestId('process-xml-apply')).not.toBeInTheDocument();
   });
 
+  it('says once the diagram changed after an edit, keeping Discard and Apply, until it is back', () => {
+    const MOVED = XML.replace('id="S"', 'id="S2"');
+    const { rerender } = render(<Panel xml={XML} />);
+    type('<changed/>');
+
+    expect(screen.queryByTestId('process-xml-stale')).not.toBeInTheDocument();
+
+    rerender(<Panel xml={MOVED} />);
+
+    expect(screen.getByTestId('process-xml-stale')).toHaveTextContent(
+      'message.bpmn-xml-edit-stale'
+    );
+    expect(screen.getByRole('textbox', { name: 'label.bpmn-xml' })).toHaveValue(
+      '<changed/>'
+    );
+    expect(screen.getByTestId('process-xml-discard')).toBeInTheDocument();
+    expect(screen.getByTestId('process-xml-apply')).toBeInTheDocument();
+
+    type('<changed again/>');
+
+    expect(screen.getByTestId('process-xml-stale')).toBeInTheDocument();
+
+    rerender(<Panel xml={XML} />);
+
+    expect(screen.queryByTestId('process-xml-stale')).not.toBeInTheDocument();
+  });
+
   it('shows what is wrong with an edit its owner checked', () => {
     render(
       <Panel
-        initialEdit={{ text: '<oops>', problem: 'unclosed tag' }}
+        initialEdit={{ text: '<oops>', base: XML, problem: 'unclosed tag' }}
         xml={XML}
       />
     );
@@ -135,7 +162,7 @@ describe('ProcessXmlPanel', () => {
     const onApply = jest.fn();
     render(
       <Panel
-        initialEdit={{ text: '<oops>', problem: 'unclosed tag' }}
+        initialEdit={{ text: '<oops>', base: XML, problem: 'unclosed tag' }}
         xml={XML}
         onApply={onApply}
       />

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { declareUtf8 } from '../utils/BpmnDocumentUtils';
 
 /** Undo steps kept; the history holds one more document, the one before the first step. */
@@ -151,71 +151,85 @@ export const moveTo = <C>(
     : history;
 };
 
+/** The current step and the steps an undo and a redo would move to. */
+const around = <C>({ entries, index }: XmlHistory<C>) => ({
+  entry: entries[index],
+  previous: entries[index - 1] as HistoryEntry<C> | undefined,
+  next: entries[index + 1] as HistoryEntry<C> | undefined,
+});
+
 /**
  * Undo and redo over serialized XML and what each step changed beside it, bounded by step count and
- * total size.
+ * total size. `now` reads the history as the last change left it, before React renders it, so work
+ * that runs after a change it did not render, such as a save in a queue, sees that change.
  */
 export const useXmlHistory = <C>(initial: string) => {
-  const [history, setHistory] = useState<XmlHistory<C>>(() =>
-    startHistory(initial)
-  );
+  const latest = useRef<XmlHistory<C>>();
+  latest.current ??= startHistory(initial);
+  const [history, setHistory] = useState(latest.current);
 
+  const update = useCallback(
+    (change: (history: XmlHistory<C>) => XmlHistory<C>) => {
+      latest.current = change(latest.current as XmlHistory<C>);
+      setHistory(latest.current);
+    },
+    []
+  );
+  const now = useCallback(() => around(latest.current as XmlHistory<C>), []);
   const push = useCallback(
     (xml: string, key?: string) =>
-      setHistory((h) =>
+      update((h) =>
         pushXml(
           h,
           xml,
           key === undefined ? undefined : { key, now: Date.now() }
         )
       ),
-    []
+    [update]
   );
   const addChange = useCallback(
-    (change: C, xml?: string) => setHistory((h) => pushChange(h, change, xml)),
-    []
+    (change: C, xml?: string) => update((h) => pushChange(h, change, xml)),
+    [update]
   );
   const setChange = useCallback(
-    (from: C, to?: C) => setHistory((h) => replaceChange(h, from, to)),
-    []
+    (from: C, to?: C) => update((h) => replaceChange(h, from, to)),
+    [update]
   );
   const rewrite = useCallback(
-    (change: (xml: string) => string) =>
-      setHistory((h) => rewriteAll(h, change)),
-    []
+    (change: (xml: string) => string) => update((h) => rewriteAll(h, change)),
+    [update]
   );
   const move = useCallback(
     (from: HistoryEntry<C>, to: HistoryEntry<C>) =>
-      setHistory((h) => moveTo(h, from, to)),
-    []
+      update((h) => moveTo(h, from, to)),
+    [update]
   );
   const undo = useCallback(
     () =>
-      setHistory((h) => ({
+      update((h) => ({
         ...h,
         index: Math.max(h.index - 1, 0),
         last: undefined,
       })),
-    []
+    [update]
   );
   const redo = useCallback(
     () =>
-      setHistory((h) => ({
+      update((h) => ({
         ...h,
         index: Math.min(h.index + 1, h.entries.length - 1),
         last: undefined,
       })),
-    []
+    [update]
   );
   const { entries, index } = history;
 
   return {
-    entry: entries[index],
-    previous: entries[index - 1] as HistoryEntry<C> | undefined,
-    next: entries[index + 1] as HistoryEntry<C> | undefined,
+    ...around(history),
     xml: entries[index].xml,
     canUndo: index > 0,
     canRedo: index < entries.length - 1,
+    now,
     push,
     pushChange: addChange,
     replaceChange: setChange,

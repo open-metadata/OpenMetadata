@@ -450,7 +450,15 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   The serialized XML is declared UTF-8, because it is sent as UTF-8. The XML tab refuses malformed
   XML before any edit runs. **Save draft**, **Publish** and leaving the designer first apply a
   well-formed edit of the XML tab as **Apply** does; a malformed one shows the tab with its error and
-  stops **Save draft** and **Publish**, and closing the tab with an unapplied edit asks first.
+  stops **Save draft** and **Publish**, and closing the tab with an unapplied edit asks first. An edit
+  records the document it started from. Once the diagram changes by any other route (a canvas edit,
+  undo, redo or an import) the edit is stale and only **Apply** applies it: **Save draft** and
+  **Publish** show it in the tab with a message that the diagram changed after it, and leaving keeps
+  the diagram and says the edit was not saved. A process rename rewrites the edit as it rewrites the
+  history, so a rename alone does not make it stale.
+- Every save stores the step of the history the user is on as the save runs, read from the history
+  itself rather than from the last render, so an undo whose link change lands between a request and
+  its turn in the save queue never brings back the document from before it.
 - The palette covers the spec's section 5. Every other element in a file is kept, drawn, selectable,
   movable, renamable and deletable. Import converts nothing.
 - `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a

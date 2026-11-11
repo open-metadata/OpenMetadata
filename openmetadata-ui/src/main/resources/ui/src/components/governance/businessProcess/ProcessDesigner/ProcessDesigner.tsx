@@ -75,7 +75,11 @@ import ProcessPropertiesPanel, {
   PanelTab,
 } from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
-import { XmlEdit, xmlProblem } from '../ProcessXmlPanel/ProcessXmlPanel';
+import {
+  isStale,
+  XmlEdit,
+  xmlProblem,
+} from '../ProcessXmlPanel/ProcessXmlPanel';
 import FileDropTarget from './FileDropTarget';
 import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import {
@@ -94,7 +98,11 @@ import {
 import ProcessDesignerHeader from './ProcessDesignerHeader';
 import { countIssues } from './ProcessIssues.utils';
 import ProcessStatusBar from './ProcessStatusBar';
-import { DraftState, useDraftAutosave } from './useDraftAutosave';
+import {
+  DraftState,
+  UnappliedEdit,
+  useDraftAutosave,
+} from './useDraftAutosave';
 import { useDraftLinks } from './useDraftLinks';
 
 const ProcessCanvas = withSuspenseFallback(
@@ -199,6 +207,7 @@ const ProcessDesigner = ({
     xml,
     canUndo,
     canRedo,
+    now,
     push,
     pushChange,
     replaceChange,
@@ -215,19 +224,27 @@ const ProcessDesigner = ({
   const [isPublishing, setIsPublishing] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('properties');
   const [xmlEdit, setXmlEdit] = useState<XmlEdit>();
+  // set with the state, so a save that runs before the next render reads the edit as it is
   const xmlEditRef = useRef(xmlEdit);
-  xmlEditRef.current = xmlEdit;
-  const unappliedXml = useCallback(() => {
+  const changeXmlEdit = useCallback((edit?: XmlEdit) => {
+    xmlEditRef.current = edit;
+    setXmlEdit(edit);
+  }, []);
+  /** the one document every save stores: the step of the history the user is on as the save runs */
+  const diagram = useCallback(() => now().entry.xml, [now]);
+  const unappliedXml = useCallback((): UnappliedEdit | undefined => {
     const pending = xmlEditRef.current;
+    if (!pending) {
+      return undefined;
+    }
+    if (isStale(pending, diagram())) {
+      return { lost: 'message.business-process-xml-edit-stale-not-saved' };
+    }
 
-    return (
-      pending && {
-        xml: xmlProblem(pending.text, t)
-          ? undefined
-          : declareUtf8(pending.text),
-      }
-    );
-  }, [t]);
+    return xmlProblem(pending.text, t)
+      ? { lost: 'message.business-process-xml-edit-not-saved' }
+      : { xml: declareUtf8(pending.text) };
+  }, [diagram, t]);
   const {
     abandon,
     adopt,
@@ -240,6 +257,7 @@ const ProcessDesigner = ({
   } = useDraftAutosave({
     id,
     xml,
+    current: diagram,
     initialXml: initialDraft ? opened : '',
     initial: initialDraft,
     enabled: canEdit,
@@ -261,8 +279,6 @@ const ProcessDesigner = ({
     onReloadLinks,
   });
   const isTravelling = useRef(false);
-  const latestXml = useRef(xml);
-  latestXml.current = xml;
   const counts = useMemo(() => processCounts(model, links), [model, links]);
 
   const apply = useCallback(
@@ -302,11 +318,17 @@ const ProcessDesigner = ({
       }
       isTravelling.current = true;
       const from = entry;
-      void saveThen(to.xml, () => sendLinks(change))
-        .then((sync) => sync?.isComplete && moveTo(from, to))
-        .finally(() => {
-          isTravelling.current = false;
-        });
+      // the move is part of the queued save, so a save queued after it stores the step moved to
+      void saveThen(to.xml, async () => {
+        const sync = await sendLinks(change);
+        if (sync.isComplete) {
+          moveTo(from, to);
+        }
+
+        return sync;
+      }).finally(() => {
+        isTravelling.current = false;
+      });
     },
     [entry, moveTo, saveThen, sendLinks]
   );
@@ -413,6 +435,20 @@ const ProcessDesigner = ({
     [model]
   );
 
+  /** An edit of the XML tab follows a rename, so it neither goes stale nor reverts the rename once applied. */
+  const rewriteXmlEdit = useCallback(
+    (rewrite: (xml: string) => string) => {
+      const pending = xmlEditRef.current;
+      if (pending && !xmlProblem(pending.text, t)) {
+        changeXmlEdit({
+          text: rewrite(pending.text),
+          base: declareUtf8(rewrite(pending.base)),
+        });
+      }
+    },
+    [changeXmlEdit, t]
+  );
+
   /**
    * The entity edit first, so the draft never names a process id the entity does not have. Every step
    * of the history then takes the entity's values, so undo and redo never put the old ones back.
@@ -440,12 +476,11 @@ const ProcessDesigner = ({
 
         return result ? next : current;
       };
-      // an edit made while the entity edit was in flight is kept
-      const next = declareUtf8(mirrored(latestXml.current));
       rewriteAll(mirrored);
-      await saveNow(next);
+      rewriteXmlEdit(mirrored);
+      await saveNow();
     },
-    [canEdit, onUpdateMeta, parsed, rewriteAll, saveNow, t]
+    [canEdit, onUpdateMeta, parsed, rewriteAll, rewriteXmlEdit, saveNow, t]
   );
 
   /**
@@ -506,27 +541,26 @@ const ProcessDesigner = ({
   );
 
   /**
-   * Applies an edit of the XML tab as Apply does, as one undo step (AC-11.2). A malformed edit shows
-   * the XML tab with what is wrong, so whatever was about to store the diagram stops.
+   * Applies an edit of the XML tab as one undo step (AC-11.2), and says whether a save may go on. A
+   * malformed edit, or a stale one that only Apply itself may apply, shows the XML tab instead, so
+   * whatever was about to store the diagram stops.
    */
-  const applyXmlEdit = ():
-    | { isApplied: false }
-    | { isApplied: true; xml?: string } => {
-    if (!xmlEdit) {
-      return { isApplied: true };
+  const applyXmlEdit = (isApply: boolean) => {
+    const pending = xmlEditRef.current;
+    if (!pending) {
+      return true;
     }
-    const problem = xmlProblem(xmlEdit.text, t);
-    if (problem) {
-      setXmlEdit({ text: xmlEdit.text, problem });
+    const problem = xmlProblem(pending.text, t);
+    if (problem || (!isApply && isStale(pending, diagram()))) {
+      changeXmlEdit({ ...pending, problem });
       setPanelTab('xml');
 
-      return { isApplied: false };
+      return false;
     }
-    const applied = declareUtf8(xmlEdit.text);
-    push(applied);
-    setXmlEdit(undefined);
+    push(declareUtf8(pending.text));
+    changeXmlEdit(undefined);
 
-    return { isApplied: true, xml: applied };
+    return true;
   };
 
   const handleSelectIssue = (elementId?: string) => {
@@ -572,13 +606,12 @@ const ProcessDesigner = ({
   };
 
   const handlePublish = async () => {
-    const shown = applyXmlEdit();
-    if (!shown.isApplied) {
+    if (!applyXmlEdit(false)) {
       return;
     }
     setIsPublishing(true);
     try {
-      if (!(await saveNow(shown.xml))) {
+      if (!(await saveNow())) {
         return;
       }
       const saved = draftRef.current;
@@ -600,8 +633,7 @@ const ProcessDesigner = ({
 
   /** an explicit save confirms; a failed one has already said why */
   const handleSaveDraft = async () => {
-    const shown = applyXmlEdit();
-    if (shown.isApplied && (await saveNow(shown.xml))) {
+    if (applyXmlEdit(false) && (await saveNow())) {
       showSuccessToast(
         t('message.entity-saved-successfully', { entity: t('label.draft') })
       );
@@ -659,12 +691,12 @@ const ProcessDesigner = ({
               tab={panelTab}
               xml={xml}
               xmlEdit={xmlEdit}
-              onApplyXml={() => applyXmlEdit()}
+              onApplyXml={() => applyXmlEdit(true)}
               onChangeLinks={handleChangeLinks}
               onEdit={handleEdit}
               onTabChange={setPanelTab}
               onUpdateMeta={handleUpdateMeta}
-              onXmlEditChange={setXmlEdit}
+              onXmlEditChange={changeXmlEdit}
             />
           </div>
         </Box>

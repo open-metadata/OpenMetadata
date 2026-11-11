@@ -28,8 +28,13 @@ import { parseFailureText } from '../ProcessCanvas/ProcessCanvas.utils';
 /** The XML tab's text while it differs from the diagram, and what is wrong with it once checked. */
 export interface XmlEdit {
   text: string;
+  /** the diagram's document the edit started from */
+  base: string;
   problem?: string;
 }
+
+/** The diagram changed after the edit started, so applying it would undo that change. */
+export const isStale = (edit: XmlEdit, xml: string) => edit.base !== xml;
 
 interface ProcessXmlPanelProps {
   xml: string;
@@ -94,8 +99,19 @@ const ProcessXmlPanel = ({
         spellCheck="false"
         textAreaClassName="tw:font-mono tw:whitespace-pre"
         value={text}
-        onChange={(value) => onEditChange({ text: value })}
+        onChange={(value) =>
+          onEditChange({ text: value, base: edit?.base ?? xml })
+        }
       />
+      {edit && isStale(edit, xml) && (
+        <Typography
+          color="warning"
+          data-testid="process-xml-stale"
+          role="status"
+          size="text-xs">
+          {t('message.bpmn-xml-edit-stale')}
+        </Typography>
+      )}
       {problem && (
         <Typography
           color="danger"

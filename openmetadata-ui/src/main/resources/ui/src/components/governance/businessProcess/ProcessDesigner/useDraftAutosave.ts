@@ -40,10 +40,23 @@ export type DraftState = Pick<
   'draft' | 'issues' | 'publicationStatus'
 >;
 
+/** An edit the editor shows but has not applied. */
+export interface UnappliedEdit {
+  /** the document leaving stores, when the edit is one that can be stored */
+  xml?: string;
+  /** the message that says why leaving did not store it, when it cannot be */
+  lost?: string;
+}
+
 interface Options {
   id: string;
-  /** the document as it is in the editor */
+  /** the document as the editor rendered it last, whose change starts the autosave */
   xml: string;
+  /**
+   * the document as the editor holds it when a save runs, which is what a save stores; it can be
+   * ahead of `xml` while a change the editor made has not rendered yet. Without it, `xml`.
+   */
+  current?: () => string;
   /** the document the editor opened with, which the server already has */
   initialXml: string;
   /** absent until the first save of a process that has no draft yet */
@@ -53,11 +66,8 @@ interface Options {
   isHeld?: boolean;
   /** the server has a newer draft than the one this editor started from */
   onConflict: () => void;
-  /**
-   * an edit the editor shows but has not applied: leaving stores its `xml` when that is a document
-   * that can be stored, and the tab asks before it closes
-   */
-  unapplied?: () => { xml?: string } | undefined;
+  /** read when the editor closes: leaving stores its `xml` in place of `current`, and the tab asks first */
+  unapplied?: () => UnappliedEdit | undefined;
 }
 
 /**
@@ -67,6 +77,7 @@ interface Options {
 export const useDraftAutosave = ({
   id,
   xml,
+  current,
   initialXml,
   initial,
   enabled: canSave,
@@ -82,14 +93,21 @@ export const useDraftAutosave = ({
   const savedXml = useRef(initialXml);
   const latestXml = useRef(xml);
   latestXml.current = xml;
+  const reader = useRef(current);
+  reader.current = current;
+  /** the document a save stores, read as the save runs */
+  const currentXml = useCallback(
+    () => reader.current?.() ?? latestXml.current,
+    []
+  );
   const conflict = useRef(onConflict);
   conflict.current = onConflict;
   const pending = useRef(unapplied);
   pending.current = unapplied;
   /** what leaving the page stores: the editor's document, or an edit it shows unapplied */
   const leavingXml = useCallback(
-    () => pending.current?.()?.xml ?? latestXml.current,
-    []
+    () => pending.current?.()?.xml ?? currentXml(),
+    [currentXml]
   );
   const draftRef = useRef(initial);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -173,7 +191,7 @@ export const useDraftAutosave = ({
       next: () => Promise<T>
     ): Promise<T | undefined> => {
       const run = queue.current.then(async () =>
-        (await write(body ?? latestXml.current)) ? next() : undefined
+        (await write(body ?? currentXml())) ? next() : undefined
       );
       queue.current = run.then(
         (result) => result !== undefined,
@@ -182,20 +200,15 @@ export const useDraftAutosave = ({
 
       return run;
     },
-    [write]
+    [currentXml, write]
   );
 
-  /** Saves `body`, or the editor's current document, after any save already running. */
-  const saveNow = useCallback(
-    (body?: string) => {
-      queue.current = queue.current.then(() =>
-        write(body ?? latestXml.current)
-      );
+  /** Saves the editor's document as it is once any save already running is done. */
+  const saveNow = useCallback(() => {
+    queue.current = queue.current.then(() => write(currentXml()));
 
-      return queue.current;
-    },
-    [write]
-  );
+    return queue.current;
+  }, [currentXml, write]);
 
   /**
    * Takes the server's word for the draft, as after a publish changed its status, from the answer to a
@@ -238,7 +251,7 @@ export const useDraftAutosave = ({
     };
     // keepalive bodies are capped near 64 KB, so a large document may not survive; ask before leaving
     const confirmLeave = (event: BeforeUnloadEvent) => {
-      if (isUnsaved(latestXml.current) || pending.current?.()) {
+      if (isUnsaved(currentXml()) || pending.current?.()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -249,18 +262,22 @@ export const useDraftAutosave = ({
     return () => {
       window.removeEventListener('pagehide', saveOnExit);
       window.removeEventListener('beforeunload', confirmLeave);
-      const leaving = pending.current?.();
-      if (leaving && leaving.xml === undefined && !isAbandoned.current) {
-        showErrorToast(t('message.business-process-xml-edit-not-saved'));
-      }
-      queue.current = queue.current.then(() => write(leavingXml(), true));
+      // read when its turn comes, so a change still in flight as the editor closes is what it stores
+      queue.current = queue.current.then(() => {
+        const lost = pending.current?.()?.lost;
+        if (lost && !isAbandoned.current) {
+          showErrorToast(t(lost));
+        }
+
+        return write(leavingXml(), true);
+      });
       // the wait counts from the close, so a save that never answers holds back only the reads right after it
       closingSave = Promise.race([
         queue.current,
         new Promise((resolve) => setTimeout(resolve, CLOSING_SAVE_WAIT_MS)),
       ]);
     };
-  }, [enabled, id, isUnsaved, leavingXml, refreshToken, t, write]);
+  }, [currentXml, enabled, id, isUnsaved, leavingXml, refreshToken, t, write]);
 
   return {
     abandon,

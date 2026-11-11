@@ -74,8 +74,9 @@ jest.mock('../../../../utils/ToastUtils', () => ({
 interface PanelProps {
   selected?: { id: string };
   tab: string;
-  xmlEdit?: { text: string; problem?: string };
-  onXmlEditChange: (edit?: { text: string }) => void;
+  xml: string;
+  xmlEdit?: { text: string; base: string; problem?: string };
+  onXmlEditChange: (edit?: { text: string; base: string }) => void;
   onApplyXml: () => void;
   onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
   onEdit: (change: PropertyChange) => void;
@@ -632,7 +633,7 @@ describe('ProcessDesigner', () => {
       'encoding="ISO-8859-1"'
     ).replace('name="Work"', 'name="Caf\u00e9"');
 
-    act(() => panel.onXmlEditChange({ text: edited }));
+    act(() => panel.onXmlEditChange({ text: edited, base: panel.xml }));
     act(() => panel.onApplyXml());
 
     expect(canvasXml()).toContain('encoding="UTF-8"');
@@ -645,8 +646,11 @@ describe('ProcessDesigner', () => {
 
   describe('an edit in the XML tab not applied yet', () => {
     const EDITED = XML.replace('name="Work"', 'name="Edited"');
+    // as the XML tab does: the edit keeps the document it started from
     const typeXml = (text: string) =>
-      act(() => panel.onXmlEditChange({ text }));
+      act(() =>
+        panel.onXmlEditChange({ text, base: panel.xmlEdit?.base ?? panel.xml })
+      );
     const bodies = () =>
       (putBusinessProcessDraft as jest.Mock).mock.calls.map(([, body]) => body);
 
@@ -755,6 +759,84 @@ describe('ProcessDesigner', () => {
       await act(async () => undefined);
 
       expect(showErrorToast).not.toHaveBeenCalled();
+    });
+
+    describe('once the diagram changed after it', () => {
+      const STALE = 'message.business-process-xml-edit-stale-not-saved';
+      const ROUTES = {
+        'a canvas edit': () => {
+          typeXml(EDITED);
+          act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+        },
+        'an undo': () => {
+          act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+          typeXml(EDITED.replace('name="Work"', 'name="Edited after add"'));
+          act(() => canvasEdit?.onUndo());
+        },
+      };
+      const moveOn = async (route: keyof typeof ROUTES) => {
+        const view = renderDesigner();
+        await screen.findByTestId('canvas-xml');
+        ROUTES[route]();
+        await act(async () => jest.advanceTimersByTime(3000));
+
+        return { ...view, shown: canvasXml() };
+      };
+
+      it.each(Object.keys(ROUTES) as (keyof typeof ROUTES)[])(
+        'after %s, is not stored by leaving, which stores the diagram and says the edit was not saved',
+        async (route) => {
+          const { shown, unmount } = await moveOn(route);
+          const stored = bodies();
+
+          unmount();
+          await act(async () => undefined);
+
+          expect(bodies()).toEqual(stored);
+          expect(stored.at(-1) ?? XML).toBe(shown);
+          expect(showErrorToast).toHaveBeenCalledWith(STALE);
+        }
+      );
+
+      it('stops Save draft and Publish, showing it in the XML tab, and Apply then replaces the diagram as one undo step', async () => {
+        const { shown } = await moveOn('a canvas edit');
+
+        fireEvent.click(screen.getByTestId('business-process-save'));
+        fireEvent.click(screen.getByTestId('business-process-publish'));
+        await act(async () => jest.advanceTimersByTime(3000));
+
+        expect(panel.tab).toBe('xml');
+        expect(panel.xmlEdit?.text).toBe(EDITED);
+        expect(bodies()).toEqual([shown]);
+        expect(publishBusinessProcess).not.toHaveBeenCalled();
+        expect(showSuccessToast).not.toHaveBeenCalled();
+        expect(canvasXml()).toBe(shown);
+
+        act(() => panel.onApplyXml());
+
+        expect(canvasXml()).toBe(EDITED);
+        expect(panel.xmlEdit).toBeUndefined();
+
+        act(() => canvasEdit?.onUndo());
+
+        expect(canvasXml()).toBe(shown);
+      });
+    });
+
+    it('follows a process rename, so Save draft stores it with the new name', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml(EDITED);
+
+      await act(() => panel.onUpdateMeta({ displayName: 'Renamed' }));
+      fireEvent.click(screen.getByTestId('business-process-save'));
+      await waitFor(() => expect(showSuccessToast).toHaveBeenCalled());
+
+      expect(bodies().at(-1)).toContain(
+        '<bpmn:process id="P" name="Renamed"><bpmn:startEvent id="Start_1"/><bpmn:task id="Task_1" name="Edited"/>'
+      );
+      expect(panel.xmlEdit).toBeUndefined();
+      expect(canvasXml()).toBe(bodies().at(-1));
     });
   });
 
@@ -1101,7 +1183,10 @@ describe('ProcessDesigner', () => {
         outcome = await actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]);
       });
 
-      expect(outcome).toEqual({ isSaved: true, refused: [] });
+      expect(outcome).toEqual({
+        isSaved: true,
+        refused: [],
+      });
       expect(
         (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
       ).toBeLessThan(
@@ -1276,7 +1361,10 @@ describe('ProcessDesigner', () => {
       });
       await act(async () => jest.advanceTimersByTime(3000));
 
-      expect(outcome).toEqual({ isSaved: false, refused: [] });
+      expect(outcome).toEqual({
+        isSaved: false,
+        refused: [],
+      });
       expect(canvasXml()).toBe(XML);
       expect(canvasEdit?.canUndo).toBe(false);
       expect(
@@ -1285,6 +1373,84 @@ describe('ProcessDesigner', () => {
         )
       ).toEqual([true]);
       expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+    });
+
+    describe('an undo whose link change is still on the wire', () => {
+      const NAMES = new Map([
+        [IMPORTED_XML, 'imported'],
+        [XML, 'original'],
+      ]);
+      const stored = () =>
+        (putBusinessProcessDraft as jest.Mock).mock.calls.map(
+          ([, body]) => NAMES.get(body) ?? body
+        );
+      const undoImportInFlight = async () => {
+        let land: ((links: BusinessProcessLinks) => void) | undefined;
+        (patchBusinessProcessLinks as jest.Mock)
+          .mockResolvedValueOnce(linksAt(2, [CUSTOMERS]))
+          .mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+        const actions: {
+          replace?: (
+            next: string,
+            links: ElementLink[]
+          ) => Promise<ReplaceOutcome>;
+        } = {};
+        const { unmount } = renderDesigner({
+          links: linksAt(1, [ORDERS]),
+          renderActions: ({ replaceXml }) => {
+            actions.replace = replaceXml;
+
+            return null;
+          },
+        });
+        await screen.findByTestId('canvas-xml');
+        await act(async () => {
+          await actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]);
+        });
+        act(() => canvasEdit?.onUndo());
+        await waitFor(() =>
+          expect(patchBusinessProcessLinks).toHaveBeenCalledTimes(2)
+        );
+
+        return {
+          land: () => act(async () => land?.(linksAt(3, [ORDERS]))),
+          unmount,
+        };
+      };
+
+      it('publishes the document the undo moved to', async () => {
+        (publishBusinessProcess as jest.Mock).mockResolvedValue(
+          businessProcess
+        );
+        const { land } = await undoImportInFlight();
+
+        fireEvent.click(screen.getByTestId('business-process-publish'));
+        await land();
+        await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+
+        expect(stored()).toEqual(['imported', 'original']);
+        expect(canvasXml()).toBe(XML);
+      });
+
+      it('stores the document the undo moved to on Save draft', async () => {
+        const { land } = await undoImportInFlight();
+
+        fireEvent.click(screen.getByTestId('business-process-save'));
+        await land();
+        await waitFor(() => expect(showSuccessToast).toHaveBeenCalled());
+
+        expect(stored()).toEqual(['imported', 'original']);
+      });
+
+      it('stores the document the undo moved to when the designer is left meanwhile', async () => {
+        const { land, unmount } = await undoImportInFlight();
+
+        unmount();
+        await land();
+        await act(async () => jest.advanceTimersByTime(3000));
+
+        expect(stored()).toEqual(['imported', 'original']);
+      });
     });
 
     it('publishes with the revision of the last link change before the owner re-renders', async () => {
