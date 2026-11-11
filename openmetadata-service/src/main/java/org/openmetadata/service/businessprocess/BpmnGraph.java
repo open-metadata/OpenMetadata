@@ -122,14 +122,20 @@ public record BpmnGraph(
       }
     }
 
-    /** Appends each node's steps in document order, so every element's list is in that order. */
+    /**
+     * Appends each node's steps in document order, so every element's list is in that order. A node
+     * whose id an earlier node holds adds nothing: the reader only warns on such ids for events,
+     * gateways and sub-processes, and a step names one element.
+     */
     private void indexNodes() {
       for (int i = 0; i < nodes.size(); i++) {
         Node node = nodes.get(i);
+        if (nodeIndex.putIfAbsent(node.id(), i) != null) {
+          continue;
+        }
         int performs = key(i, Access.PERFORMS);
         int reads = key(i, Access.READS);
         int writes = key(i, Access.WRITES);
-        nodeIndex.putIfAbsent(node.id(), i);
         kinds.putIfAbsent(node.id(), node.kind());
         performedIn(node.laneId(), performs);
         keys(stepsOfProcess, node.processId()).add(performs);

@@ -184,6 +184,27 @@ class ElementLinksTest {
   }
 
   @Test
+  void twoElementsSharingAnIdAreOneStepNamedByTheFirst() {
+    BpmnGraph graph =
+        graph(
+            "<laneSet id=\"ls\"><lane id=\"lane\"><flowNodeRef>s</flowNodeRef>"
+                + "<flowNodeRef>t</flowNodeRef><flowNodeRef>e</flowNodeRef></lane></laneSet>"
+                + "<startEvent id=\"s\" name=\"Order received\"/>"
+                + "<startEvent id=\"s\" name=\"Order resent\"/>"
+                + "<task id=\"t\" name=\"Pick\"/><endEvent id=\"e\"/>");
+
+    Row published = Row.EMPTY.staged(List.of("lane")).published(graph.index());
+
+    assertEquals(
+        List.of(
+            step("s", "Order received", BusinessProcessStep.Access.PERFORMS),
+            step("t", "Pick", BusinessProcessStep.Access.PERFORMS),
+            step("e", "e", BusinessProcessStep.Access.PERFORMS)),
+        published.steps());
+    assertEquals(3, published.stepCount());
+  }
+
+  @Test
   void aPublishedRowKeepsTheFirstStepsOfItsLinksInOrderAndCountsEveryStep() {
     String early =
         IntStream.range(0, 20)
