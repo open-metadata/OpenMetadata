@@ -71,9 +71,3 @@ export const issueSummaryParts = (
     ? parts
     : [{ kind: 'valid', text: t('label.valid-bpmn') }];
 };
-
-/** "1 error · 2 warnings", or "Valid BPMN". */
-export const issueSummary = (issues: readonly Issue[], t: TFunction): string =>
-  issueSummaryParts(issues, t)
-    .map(({ text }) => text)
-    .join(' · ');

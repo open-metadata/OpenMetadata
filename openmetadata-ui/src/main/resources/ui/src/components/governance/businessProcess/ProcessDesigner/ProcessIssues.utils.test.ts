@@ -21,7 +21,11 @@ import {
   mockCatalogTranslation,
   restoreKeyTranslation,
 } from '../../../../test/unit/catalogTranslation';
-import { countIssues, issueSummary, issueText } from './ProcessIssues.utils';
+import {
+  countIssues,
+  issueSummaryParts,
+  issueText,
+} from './ProcessIssues.utils';
 
 let t: TFunction;
 
@@ -72,9 +76,12 @@ describe('issueText', () => {
   });
 });
 
-describe('issueSummary', () => {
+describe('issueSummaryParts', () => {
+  const texts = (issues: Issue[], translate: TFunction) =>
+    issueSummaryParts(issues, translate).map(({ text }) => text);
+
   it('says the diagram is valid when there are no issues', () => {
-    expect(issueSummary([], t)).toBe('Valid BPMN');
+    expect(texts([], t)).toEqual(['Valid BPMN']);
   });
 
   it('counts errors and warnings and leaves out a zero count', () => {
@@ -85,18 +92,18 @@ describe('issueSummary', () => {
     ];
 
     expect(countIssues(issues)).toEqual({ errors: 2, warnings: 1 });
-    expect(issueSummary(issues, t)).toBe('2 errors · 1 warning');
-    expect(issueSummary([warning(Code.NoEndEvent)], t)).toBe('1 warning');
-    expect(issueSummary([error(Code.NoStartEvent)], t)).toBe('1 error');
+    expect(texts(issues, t)).toEqual(['2 errors', '1 warning']);
+    expect(texts([warning(Code.NoEndEvent)], t)).toEqual(['1 warning']);
+    expect(texts([error(Code.NoStartEvent)], t)).toEqual(['1 error']);
   });
 
   it.each([
-    ['ru-RU', 1, 1, '1 ошибка · 1 предупреждение'],
-    ['ru-RU', 2, 3, '2 ошибки · 3 предупреждения'],
-    ['ru-RU', 5, 11, '5 ошибок · 11 предупреждений'],
-    ['ru-RU', 21, 22, '21 ошибка · 22 предупреждения'],
+    ['ru-RU', 1, 1, ['1 ошибка', '1 предупреждение']],
+    ['ru-RU', 2, 3, ['2 ошибки', '3 предупреждения']],
+    ['ru-RU', 5, 11, ['5 ошибок', '11 предупреждений']],
+    ['ru-RU', 21, 22, ['21 ошибка', '22 предупреждения']],
   ] as const)(
-    'reads %s with %i errors and %i warnings as %s',
+    'reads %s with %i errors and %i warnings as %j',
     async (language, errors, warnings, expected) => {
       const localT = await mockCatalogTranslation(language);
       const issues = [
@@ -104,7 +111,7 @@ describe('issueSummary', () => {
         ...Array.from({ length: warnings }, () => warning(Code.NoEndEvent)),
       ];
 
-      expect(issueSummary(issues, localT)).toBe(expected);
+      expect(texts(issues, localT)).toEqual(expected);
     }
   );
 });
