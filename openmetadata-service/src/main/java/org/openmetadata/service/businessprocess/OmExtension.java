@@ -1,6 +1,7 @@
 package org.openmetadata.service.businessprocess;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.truncateAtCodePoint;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -47,6 +48,6 @@ final class OmExtension {
   }
 
   private static String cut(String value) {
-    return BusinessProcessDocuments.cut(value, MAX_VALUE_CHARS);
+    return truncateAtCodePoint(value, MAX_VALUE_CHARS);
   }
 }

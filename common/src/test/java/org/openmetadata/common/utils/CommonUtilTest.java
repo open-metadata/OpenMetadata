@@ -14,6 +14,7 @@ package org.openmetadata.common.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +45,27 @@ class CommonUtilTest {
   private static final Pattern COMMON_UTIL_CLASS_PATTERN =
       Pattern.compile(
           ".*org[/\\\\]openmetadata[/\\\\]common[/\\\\]utils[/\\\\]CommonUtil(?:Test)?\\.class$");
+
+  private static final String EMOJI = "\uD83D\uDE00";
+
+  @Test
+  void truncateAtCodePointCutsBeforeAPairAtTheLimit() {
+    assertEquals("ab", CommonUtil.truncateAtCodePoint("ab" + EMOJI + "c", 2));
+  }
+
+  @Test
+  void truncateAtCodePointLeavesOutAPairAcrossTheLimit() {
+    assertEquals("ab", CommonUtil.truncateAtCodePoint("ab" + EMOJI + "c", 3));
+    assertEquals("ab" + EMOJI, CommonUtil.truncateAtCodePoint("ab" + EMOJI + "c", 4));
+    assertEquals("", CommonUtil.truncateAtCodePoint(EMOJI, 1));
+  }
+
+  @Test
+  void truncateAtCodePointLeavesNullAndShortTextAlone() {
+    assertNull(CommonUtil.truncateAtCodePoint(null, 3));
+    assertEquals("ab", CommonUtil.truncateAtCodePoint("ab", 3));
+    assertEquals("a" + EMOJI, CommonUtil.truncateAtCodePoint("a" + EMOJI, 3));
+  }
 
   @Test
   void getResourcesMatchesDirectClasspathWalk() throws IOException {

@@ -272,6 +272,19 @@ public final class CommonUtil {
     }
   }
 
+  /**
+   * The first {@code maxChars} chars of {@code text}, or one fewer when the cut would split a
+   * surrogate pair. A lone half encodes to bytes a strict UTF-8 decoder refuses. {@code text} itself
+   * when it is null or no longer than {@code maxChars}.
+   */
+  public static String truncateAtCodePoint(String text, int maxChars) {
+    if (text == null || text.length() <= maxChars) {
+      return text;
+    }
+    boolean splitsAPair = maxChars > 0 && Character.isHighSurrogate(text.charAt(maxChars - 1));
+    return text.substring(0, splitsAPair ? maxChars - 1 : maxChars);
+  }
+
   public static String capitalizeFirst(String str) {
     if (str == null || str.isEmpty()) return str;
     return Character.toUpperCase(str.charAt(0)) + str.substring(1);

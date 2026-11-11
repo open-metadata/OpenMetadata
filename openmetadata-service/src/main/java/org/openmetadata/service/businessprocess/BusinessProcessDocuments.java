@@ -1,5 +1,7 @@
 package org.openmetadata.service.businessprocess;
 
+import static org.openmetadata.common.utils.CommonUtil.truncateAtCodePoint;
+
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
@@ -124,14 +126,6 @@ public final class BusinessProcessDocuments {
   }
 
   static String cut(String text) {
-    return cut(text, MAX_TEXT_CHARS);
-  }
-
-  /** The first {@code max} chars of {@code text}, one fewer when the cut would split a pair. */
-  static String cut(String text, int max) {
-    if (text == null || text.length() <= max) {
-      return text;
-    }
-    return text.substring(0, Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max);
+    return truncateAtCodePoint(text, MAX_TEXT_CHARS);
   }
 }

@@ -5,16 +5,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 
 /**
  * Shared payload-trimming primitives for MCP tools. The truncation budgets, the response size cap,
- * the {@code substring(0, n) + "..."} truncate logic and the embedding/vector field list were each
- * copy-pasted across {@code GetLineageTool}, {@code RootCauseAnalysisTool}, {@code
- * SearchMetadataTool} and {@code SemanticSearchTool}. Centralizing them here makes a change to any
- * limit a one-line edit and keeps every tool's trimming behaviour identical.
+ * the truncate-with-ellipsis logic and the embedding/vector field list were each copy-pasted across
+ * {@code GetLineageTool}, {@code RootCauseAnalysisTool}, {@code SearchMetadataTool} and {@code
+ * SemanticSearchTool}. Centralizing them here makes a change to any limit a one-line edit and keeps
+ * every tool's trimming behaviour identical.
  *
  * <p>This holds primitives only — each tool keeps ownership of <em>what</em> to trim. Tools that can
  * trim intelligently (drop whole results, emit an actionable depth hint) do so themselves; {@link
@@ -253,11 +254,14 @@ public final class McpResponseTrim {
     return summary;
   }
 
-  /** Cuts {@code value} to {@code maxLength} characters plus an ellipsis when it is longer. */
+  /**
+   * Cuts {@code value} to at most {@code maxLength} characters, never inside a surrogate pair, plus
+   * an ellipsis when it is longer.
+   */
   public static String truncate(String value, int maxLength) {
     String result = value;
     if (value != null && value.length() > maxLength) {
-      result = value.substring(0, maxLength) + "...";
+      result = CommonUtil.truncateAtCodePoint(value, maxLength) + "...";
     }
     return result;
   }
@@ -271,7 +275,7 @@ public final class McpResponseTrim {
   public static String truncateDescription(String value) {
     String result = value;
     if (value != null && value.length() > DESCRIPTION_MAX_LENGTH) {
-      result = value.substring(0, DESCRIPTION_TRUNCATE_LENGTH) + "...";
+      result = CommonUtil.truncateAtCodePoint(value, DESCRIPTION_TRUNCATE_LENGTH) + "...";
     }
     return result;
   }

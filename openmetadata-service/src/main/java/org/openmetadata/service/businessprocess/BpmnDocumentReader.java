@@ -1,5 +1,7 @@
 package org.openmetadata.service.businessprocess;
 
+import static org.openmetadata.common.utils.CommonUtil.truncateAtCodePoint;
+
 import java.nio.charset.Charset;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -278,7 +280,7 @@ public final class BpmnDocumentReader {
 
     /** A name the graph carries into link rows, outlines and issues; the document keeps it whole. */
     String label(String name) {
-      return BusinessProcessDocuments.cut(attribute(name), MAX_LABEL_CHARS);
+      return truncateAtCodePoint(attribute(name), MAX_LABEL_CHARS);
     }
 
     void registerId(String name) {

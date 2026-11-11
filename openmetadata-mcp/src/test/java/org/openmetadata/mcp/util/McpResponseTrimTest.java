@@ -18,6 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +36,7 @@ import org.openmetadata.service.security.auth.SecurityConfigurationManager;
  * being accidentally unified, which would silently change tool output.
  */
 class McpResponseTrimTest {
+  private static final String EMOJI = "\uD83D\uDE00";
 
   @Test
   void maxResponseCharsFollowsTheMcpSettingAndFallsBackToTheDefault() {
@@ -73,6 +79,43 @@ class McpResponseTrimTest {
     assertThat(truncated).hasSize(McpResponseTrim.DESCRIPTION_TRUNCATE_LENGTH + 3).endsWith("...");
     assertThat(McpResponseTrim.truncateDescription(atThreshold)).isEqualTo(atThreshold);
     assertThat(McpResponseTrim.truncateDescription(null)).isNull();
+  }
+
+  @Test
+  void truncateKeepsAnEmojiAcrossTheCutOutWhole() throws CharacterCodingException {
+    String value = "d".repeat(McpResponseTrim.SQL_MAX_LENGTH - 1) + EMOJI + "after";
+
+    String result = McpResponseTrim.truncate(value, McpResponseTrim.SQL_MAX_LENGTH);
+
+    assertEquals("d".repeat(McpResponseTrim.SQL_MAX_LENGTH - 1) + "...", result);
+    assertEquals(result, strictUtf8RoundTrip(result));
+  }
+
+  @Test
+  void truncateDescriptionKeepsAnEmojiAcrossTheCutOutWhole() throws CharacterCodingException {
+    String value =
+        "d".repeat(McpResponseTrim.DESCRIPTION_TRUNCATE_LENGTH - 1) + EMOJI + "e".repeat(100);
+
+    String result = McpResponseTrim.truncateDescription(value);
+
+    assertEquals("d".repeat(McpResponseTrim.DESCRIPTION_TRUNCATE_LENGTH - 1) + "...", result);
+    assertEquals(result, strictUtf8RoundTrip(result));
+  }
+
+  /** Encodes and decodes with errors reported, as a strict client does, so a lone half throws. */
+  private static String strictUtf8RoundTrip(String text) throws CharacterCodingException {
+    ByteBuffer bytes =
+        StandardCharsets.UTF_8
+            .newEncoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .encode(CharBuffer.wrap(text));
+    return StandardCharsets.UTF_8
+        .newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(bytes)
+        .toString();
   }
 
   @Test

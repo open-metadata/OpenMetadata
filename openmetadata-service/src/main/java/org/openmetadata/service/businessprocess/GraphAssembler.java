@@ -1,5 +1,7 @@
 package org.openmetadata.service.businessprocess;
 
+import static org.openmetadata.common.utils.CommonUtil.truncateAtCodePoint;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -45,8 +47,7 @@ final class GraphAssembler {
 
     void addDocumentation(String value) {
       if (documentation == null && !value.isEmpty()) {
-        documentation =
-            BusinessProcessDocuments.cut(value, BpmnDocumentReader.MAX_DOCUMENTATION_CHARS);
+        documentation = truncateAtCodePoint(value, BpmnDocumentReader.MAX_DOCUMENTATION_CHARS);
       }
     }
 
