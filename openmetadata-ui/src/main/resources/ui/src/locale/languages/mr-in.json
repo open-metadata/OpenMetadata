@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "नाव, वर्णन, डोमेन, मालक किंवा प्रक्रिया आयडीने शोधा",
     "business-process-widget-empty": "कोणतीही प्रकाशित व्यवसाय प्रक्रिया ही मालमत्ता वापरत नाही.",
     "business-process-xml-copied": "BPMN XML क्लिपबोर्डवर कॉपी केले",
+    "business-process-xml-edit-not-saved": "BPMN XML टॅबमधील तुमचे संपादन वैध XML नसल्यामुळे जतन केले गेले नाही.",
     "cache-service-not-configured-message": "Redis किंवा ElastiCache सारखी कॅशे सेवा कॉन्फिगर करा आणि कॅशे वार्मअप सक्षम करण्यासाठी ती पोहोचण्यायोग्य असल्याची खात्री करा.",
     "can-not-add-widget": "आकार निर्बंधांमुळे या विभागात विजेट जोडता येत नाही.",
     "can-you-add-a-description": "तुम्ही वर्णन जोडू शकता का?",

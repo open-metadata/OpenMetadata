@@ -249,6 +249,10 @@ export const useDraftAutosave = ({
     return () => {
       window.removeEventListener('pagehide', saveOnExit);
       window.removeEventListener('beforeunload', confirmLeave);
+      const leaving = pending.current?.();
+      if (leaving && leaving.xml === undefined && !isAbandoned.current) {
+        showErrorToast(t('message.business-process-xml-edit-not-saved'));
+      }
       queue.current = queue.current.then(() => write(leavingXml(), true));
       // the wait counts from the close, so a save that never answers holds back only the reads right after it
       closingSave = Promise.race([
@@ -256,7 +260,7 @@ export const useDraftAutosave = ({
         new Promise((resolve) => setTimeout(resolve, CLOSING_SAVE_WAIT_MS)),
       ]);
     };
-  }, [enabled, id, isUnsaved, leavingXml, refreshToken, write]);
+  }, [enabled, id, isUnsaved, leavingXml, refreshToken, t, write]);
 
   return {
     abandon,

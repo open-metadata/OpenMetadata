@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "Busque por nome, descrição, domínio, proprietário ou id do processo",
     "business-process-widget-empty": "Nenhum processo de negócio publicado usa este ativo.",
     "business-process-xml-copied": "BPMN XML copiado para a área de transferência",
+    "business-process-xml-edit-not-saved": "Sua edição na guia XML do BPMN não foi salva porque não é um XML válido.",
     "cache-service-not-configured-message": "Configure um serviço de cache como Redis ou ElastiCache e certifique-se de que esteja acessível para habilitar o aquecimento de cache.",
     "can-not-add-widget": "Não é possível adicionar o widget a esta seção devido a restrições de tamanho.",
     "can-you-add-a-description": "Você pode adicionar uma descrição?",

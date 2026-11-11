@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "Поиск по названию, описанию, домену, владельцу или ID процесса",
     "business-process-widget-empty": "Ни один опубликованный бизнес-процесс не использует этот актив.",
     "business-process-xml-copied": "BPMN XML скопирован в буфер обмена",
+    "business-process-xml-edit-not-saved": "Ваше изменение на вкладке BPMN XML не сохранено, так как это недопустимый XML.",
     "cache-service-not-configured-message": "Настройте сервис кэша, такой как Redis или ElastiCache, и убедитесь, что он доступен, чтобы включить прогрев кэша.",
     "can-not-add-widget": "Невозможно добавить виджет в этот раздел из-за ограничений по размеру.",
     "can-you-add-a-description": "Можете добавить описание?",

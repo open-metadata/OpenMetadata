@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "이름, 설명, 도메인, 소유자 또는 프로세스 ID로 검색",
     "business-process-widget-empty": "이 자산을 사용하는 게시된 비즈니스 프로세스가 없습니다.",
     "business-process-xml-copied": "BPMN XML을 클립보드에 복사했습니다",
+    "business-process-xml-edit-not-saved": "BPMN XML 탭에서 수정한 내용은 올바른 XML이 아니어서 저장되지 않았습니다.",
     "cache-service-not-configured-message": "Redis 또는 ElastiCache와 같은 캐시 서비스를 구성하고 접근 가능한지 확인하여 캐시 워밍업을 활성화하세요.",
     "can-not-add-widget": "크기 제한으로 인해 이 섹션에 위젯을 추가할 수 없습니다.",
     "can-you-add-a-description": "설명을 추가하시겠습니까?",

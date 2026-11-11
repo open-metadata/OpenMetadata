@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "Sök på namn, beskrivning, domän, ägare eller process-id",
     "business-process-widget-empty": "Ingen publicerad affärsprocess använder den här tillgången.",
     "business-process-xml-copied": "BPMN XML kopierades till urklipp",
+    "business-process-xml-edit-not-saved": "Din redigering i fliken BPMN XML sparades inte eftersom den inte är giltig XML.",
     "cache-service-not-configured-message": "Konfigurera en cachetjänst som Redis eller ElastiCache och se till att den är nåbar för att aktivera cacheuppvärmning.",
     "can-not-add-widget": "Det går inte att lägga till widgeten i det här avsnittet på grund av storleksbegränsningar.",
     "can-you-add-a-description": "Kan du lägga till en beskrivning?",

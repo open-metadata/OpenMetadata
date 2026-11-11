@@ -731,6 +731,31 @@ describe('ProcessDesigner', () => {
 
       expect(event.defaultPrevented).toBe(true);
     });
+
+    it('says in a toast, when the designer is left, that a malformed edit was not saved', async () => {
+      const { unmount } = renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml('<oops>');
+
+      unmount();
+      await act(async () => undefined);
+
+      expect(showErrorToast).toHaveBeenCalledWith(
+        'message.business-process-xml-edit-not-saved'
+      );
+      expect(bodies()).toEqual([]);
+    });
+
+    it('says nothing on leaving when the edit is well-formed, which the closing save stores', async () => {
+      const { unmount } = renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml(EDITED);
+
+      unmount();
+      await act(async () => undefined);
+
+      expect(showErrorToast).not.toHaveBeenCalled();
+    });
   });
 
   describe('a document that declares another encoding', () => {

@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "按名称、描述、域、所有者或流程 ID 搜索",
     "business-process-widget-empty": "没有已发布的业务流程使用此资产。",
     "business-process-xml-copied": "BPMN XML 已复制到剪贴板",
+    "business-process-xml-edit-not-saved": "您在 BPMN XML 选项卡中的编辑未保存，因为它不是有效的 XML。",
     "cache-service-not-configured-message": "请配置 Redis 或 ElastiCache 等缓存服务，并确保其可访问，以启用缓存预热。",
     "can-not-add-widget": "由于大小限制，无法将小部件添加到此部分。",
     "can-you-add-a-description": "您能添加一些描述吗？",

@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "ابحث بالاسم أو الوصف أو النطاق أو المالك أو معرّف العملية",
     "business-process-widget-empty": "لا توجد عملية أعمال منشورة تستخدم هذا الأصل.",
     "business-process-xml-copied": "تم نسخ BPMN XML إلى الحافظة",
+    "business-process-xml-edit-not-saved": "لم يتم حفظ تعديلك في علامة تبويب BPMN XML لأنه ليس XML صالحًا.",
     "cache-service-not-configured-message": "قم بتكوين خدمة ذاكرة تخزين مؤقت مثل Redis أو ElastiCache وتأكد من إمكانية الوصول إليها لتفعيل تسخين الذاكرة المؤقتة.",
     "can-not-add-widget": "لا يمكن إضافة الأداة إلى هذا القسم بسبب قيود الحجم.",
     "can-you-add-a-description": "هل يمكنك إضافة وصف؟",

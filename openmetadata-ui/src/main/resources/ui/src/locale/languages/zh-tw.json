@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "依名稱、描述、網域、擁有者或流程 ID 搜尋",
     "business-process-widget-empty": "沒有已發佈的業務流程使用此資產。",
     "business-process-xml-copied": "BPMN XML 已複製到剪貼簿",
+    "business-process-xml-edit-not-saved": "您在 BPMN XML 索引標籤中的編輯未儲存，因為它不是有效的 XML。",
     "cache-service-not-configured-message": "請設定 Redis 或 ElastiCache 等快取服務並確保其可連線，以啟用快取預熱。",
     "can-not-add-widget": "由於大小限制，無法將小工具新增到此區段。",
     "can-you-add-a-description": "您可以新增描述嗎？",

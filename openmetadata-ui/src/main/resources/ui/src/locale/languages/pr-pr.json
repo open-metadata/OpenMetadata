@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "جست‌وجو بر اساس نام، توضیح، دامنه، مالک یا شناسهٔ فرایند",
     "business-process-widget-empty": "هیچ فرایند کسب‌وکار منتشرشده‌ای از این دارایی استفاده نمی‌کند.",
     "business-process-xml-copied": "BPMN XML در کلیپ‌بورد کپی شد",
+    "business-process-xml-edit-not-saved": "ویرایش شما در تب XML مربوط به BPMN ذخیره نشد زیرا XML معتبر نیست.",
     "cache-service-not-configured-message": "یک سرویس کش مانند Redis یا ElastiCache را پیکربندی کنید و مطمئن شوید قابل دسترس است تا گرم‌سازی کش فعال شود.",
     "can-not-add-widget": "به دلیل محدودیت‌های اندازه، نمی‌توان ویجت را به این بخش اضافه کرد.",
     "can-you-add-a-description": "آیا می‌توانید توضیحی اضافه کنید؟",

@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "ค้นหาตามชื่อ คำอธิบาย โดเมน เจ้าของ หรือรหัสกระบวนการ",
     "business-process-widget-empty": "ไม่มีกระบวนการทางธุรกิจที่เผยแพร่แล้วใช้สินทรัพย์นี้",
     "business-process-xml-copied": "คัดลอก BPMN XML ไปยังคลิปบอร์ดแล้ว",
+    "business-process-xml-edit-not-saved": "การแก้ไขของคุณในแท็บ BPMN XML ไม่ได้รับการบันทึก เนื่องจากไม่ใช่ XML ที่ถูกต้อง",
     "cache-service-not-configured-message": "กำหนดค่าบริการแคช เช่น Redis หรือ ElastiCache และตรวจสอบให้แน่ใจว่าเข้าถึงได้เพื่อเปิดใช้ Cache Warmup",
     "can-not-add-widget": "ไม่สามารถเพิ่มวิดเจ็ตในส่วนนี้ได้เนื่องจากข้อจำกัดขนาด",
     "can-you-add-a-description": "คุณสามารถเพิ่มคำอธิบายได้ไหม?",

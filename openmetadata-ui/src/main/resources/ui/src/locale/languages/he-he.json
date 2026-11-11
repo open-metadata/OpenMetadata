@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "חיפוש לפי שם, תיאור, דומיין, בעלים או מזהה תהליך",
     "business-process-widget-empty": "אף תהליך עסקי שפורסם אינו משתמש בנכס הזה.",
     "business-process-xml-copied": "ה-BPMN XML הועתק ללוח",
+    "business-process-xml-edit-not-saved": "העריכה שלך בלשונית ה-XML של BPMN לא נשמרה כי היא אינה XML תקין.",
     "cache-service-not-configured-message": "הגדר שירות מטמון כגון Redis או ElastiCache וודא שהוא נגיש כדי לאפשר חימום מטמון.",
     "can-not-add-widget": "לא ניתן להוסיף את הווידג'ט לסקשן זה עקב הגבלות בגודל.",
     "can-you-add-a-description": "האם תוכל להוסיף תיאור?",

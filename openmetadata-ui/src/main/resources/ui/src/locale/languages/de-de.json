@@ -4611,6 +4611,7 @@
     "business-process-search-placeholder": "Nach Name, Beschreibung, Domäne, Eigentümer oder Prozess-ID suchen",
     "business-process-widget-empty": "Kein veröffentlichter Geschäftsprozess nutzt dieses Asset.",
     "business-process-xml-copied": "BPMN-XML in die Zwischenablage kopiert",
+    "business-process-xml-edit-not-saved": "Ihre Änderung im Tab „BPMN-XML“ wurde nicht gespeichert, weil sie kein gültiges XML ist.",
     "cache-service-not-configured-message": "Konfigurieren Sie einen Cache-Dienst wie Redis oder ElastiCache und stellen Sie sicher, dass er erreichbar ist, um das Cache-Warmup zu aktivieren.",
     "can-not-add-widget": "Das Widget kann aufgrund von Größenbeschränkungen nicht zu diesem Abschnitt hinzugefügt werden.",
     "can-you-add-a-description": "Können Sie eine Beschreibung hinzufügen?",
