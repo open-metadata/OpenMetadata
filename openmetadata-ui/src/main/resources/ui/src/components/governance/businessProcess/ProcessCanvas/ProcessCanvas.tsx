@@ -47,7 +47,7 @@ import {
   ShapeNodeData,
   SHAPE_NODE_TYPE,
 } from './bpmnFlow.utils';
-import { EdgeGlyph, ShapeGlyph } from './BpmnGlyphs';
+import { EdgeGlyph, GlyphTextContext, ShapeGlyph } from './BpmnGlyphs';
 import { POOL_BAND } from './BpmnGlyphs.constants';
 import { parseBpmnXml } from './bpmnParse.utils';
 import CanvasControls from './CanvasControls';
@@ -462,7 +462,9 @@ const ProcessCanvasBody = ({
 /** BPMN diagram viewer, editable when given `edit`. Load it through `withSuspenseFallback(lazy(...))`. */
 const ProcessCanvas = (props: ProcessCanvasProps) => (
   <ReactFlowProvider>
-    <ProcessCanvasBody {...props} />
+    <GlyphTextContext.Provider value="html">
+      <ProcessCanvasBody {...props} />
+    </GlyphTextContext.Provider>
   </ReactFlowProvider>
 );
 

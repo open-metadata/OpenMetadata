@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { ReactElement } from 'react';
+import { createContext, CSSProperties, ReactElement, useContext } from 'react';
 import {
   Bounds,
   DiShape,
@@ -75,7 +75,56 @@ interface TextBlockProps {
   hasHalo?: boolean;
 }
 
-const TextBlock = ({
+/**
+ * How names are drawn. A standalone drawing (the SVG export) keeps SVG text. The canvas draws HTML inside a
+ * foreignObject: Chrome lays out every SVG text element again whenever an ancestor's transform changes, and
+ * the canvas pans and zooms by transform, so SVG names cost a layout of all of them on every frame. A
+ * rotated name (a pool or lane band) stays SVG text, because WebKit ignores a transform on a foreignObject.
+ */
+export const GlyphTextContext = createContext<'svg' | 'html'>('svg');
+
+const HTML_ALIGN = {
+  start: { textAlign: 'left', translate: '0' },
+  middle: { textAlign: 'center', translate: '-50%' },
+  end: { textAlign: 'right', translate: '-100%' },
+} as const;
+
+/** The same lines as SVG text would draw, with the middle of the first line at the same height. */
+const HtmlTextBlock = ({
+  lines,
+  x,
+  y,
+  anchor = 'middle',
+  hasHalo = false,
+}: TextBlockProps) => {
+  const style: CSSProperties = {
+    color: INK,
+    fontFamily: FONT_FAMILY,
+    fontSize: FONT_SIZE,
+    lineHeight: `${LINE_HEIGHT}px`,
+    textAlign: HTML_ALIGN[anchor].textAlign,
+    translate: HTML_ALIGN[anchor].translate,
+    whiteSpace: 'pre',
+    width: 'max-content',
+    ...(hasHalo && {
+      paintOrder: 'stroke',
+      WebkitTextStroke: `${LABEL_HALO * 2}px ${PAPER}`,
+    }),
+  };
+
+  return (
+    <foreignObject
+      height={1}
+      overflow="visible"
+      width={1}
+      x={x}
+      y={y - FONT_SIZE * 0.35 - LINE_HEIGHT / 2}>
+      <div style={style}>{lines.join('\n')}</div>
+    </foreignObject>
+  );
+};
+
+const SvgTextBlock = ({
   lines,
   x,
   y,
@@ -104,6 +153,13 @@ const TextBlock = ({
     ))}
   </text>
 );
+
+const TextBlock = (props: TextBlockProps) =>
+  useContext(GlyphTextContext) === 'html' && !props.transform ? (
+    <HtmlTextBlock {...props} />
+  ) : (
+    <SvgTextBlock {...props} />
+  );
 
 const centeredLines = (lines: readonly string[], centerY: number) =>
   centerY - ((lines.length - 1) * LINE_HEIGHT) / 2 + FONT_SIZE * 0.35;

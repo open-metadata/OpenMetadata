@@ -12,7 +12,7 @@
  */
 
 import { render } from '@testing-library/react';
-import { EdgeGlyph, ShapeGlyph } from './BpmnGlyphs';
+import { EdgeGlyph, GlyphTextContext, ShapeGlyph } from './BpmnGlyphs';
 import { parseBpmnXml } from './bpmnParse.utils';
 import BpmnSvg from './BpmnSvg';
 import {
@@ -49,6 +49,48 @@ describe('ShapeGlyph', () => {
     expect(user.querySelector('[data-icon="userTask"]')).not.toBeNull();
     expect(user.querySelector('text')?.textContent).toBe('Review');
     expect(plain.querySelector('[data-icon]')).toBeNull();
+  });
+
+  it('draws the name as HTML lines on the canvas and as SVG text elsewhere', () => {
+    const glyph = (
+      <ShapeGlyph
+        info={shapeInfo({ kind: 'task', name: 'Approve the purchase order' })}
+        shape={diShape()}
+      />
+    );
+    const canvas = inSvg(
+      <GlyphTextContext.Provider value="html">
+        {glyph}
+      </GlyphTextContext.Provider>
+    );
+    const drawing = inSvg(glyph);
+
+    expect(canvas.querySelector('text')).toBeNull();
+    expect(canvas.querySelector('foreignObject div')?.textContent).toBe(
+      [...drawing.querySelectorAll('tspan')]
+        .map((t) => t.textContent)
+        .join('\n')
+    );
+    expect(drawing.querySelectorAll('tspan').length).toBeGreaterThan(1);
+    expect(drawing.querySelector('foreignObject')).toBeNull();
+  });
+
+  it('keeps a rotated lane name as SVG text on the canvas, since WebKit does not rotate a foreignObject', () => {
+    const canvas = inSvg(
+      <GlyphTextContext.Provider value="html">
+        <ShapeGlyph
+          info={shapeInfo({ kind: 'lane', name: 'Sales' })}
+          shape={diShape({ bounds: { x: 0, y: 0, width: 600, height: 120 } })}
+        />
+      </GlyphTextContext.Provider>
+    );
+    const name = canvas.querySelector('text');
+
+    expect(canvas.querySelector('foreignObject')).toBeNull();
+    expect(name?.textContent).toBe('Sales');
+    expect(name?.getAttribute('transform')).toBe(
+      'translate(15,60) rotate(-90)'
+    );
   });
 
   it('shows the exclusive gateway X only when the marker is visible', () => {
