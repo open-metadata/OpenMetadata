@@ -24,8 +24,13 @@ import { MIN_LANE_HEIGHT, MIN_LANE_WIDTH } from './bpmnEdit.constants';
 import { isContainerKind } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
 
+/** WCAG 2.5.8 asks for 24 screen pixels; the extra one absorbs the zoom transform's rounding. */
+const HIT_SIZE = 25;
+const DOT_SIZE = 10;
 /** Above every shape and flow, so no child of the container can cover the handle. */
 const HANDLE_LAYER = 10000;
+
+const zoomSelector = (state: ReactFlowState) => state.transform[2];
 
 interface ContainerResizeHandleProps {
   /** The selected shape; the handle shows only for a pool or lane, and only when the canvas is editable. */
@@ -47,6 +52,7 @@ export const ContainerResizeHandle = ({
   const node = useStore(
     useCallback((state: ReactFlowState) => state.nodeInternals.get(id), [id])
   );
+  const zoom = useStore(zoomSelector);
   const at = node?.positionAbsolute;
   if (!edit || !shape || !isContainerKind(shape.kind) || !at) {
     return null;
@@ -78,9 +84,19 @@ export const ContainerResizeHandle = ({
           minWidth={MIN_LANE_WIDTH}
           nodeId={id}
           position="bottom-right"
-          style={{ pointerEvents: 'all' }}
-          onResizeEnd={handleResizeEnd}
-        />
+          style={{
+            width: HIT_SIZE / zoom,
+            height: HIT_SIZE / zoom,
+            border: 'none',
+            background: 'transparent',
+            pointerEvents: 'all',
+          }}
+          onResizeEnd={handleResizeEnd}>
+          <span
+            className="tw:absolute tw:top-1/2 tw:left-1/2 tw:-translate-x-1/2 tw:-translate-y-1/2 tw:rounded-xs tw:border tw:border-solid tw:border-white tw:bg-brand-solid tw:pointer-events-none"
+            style={{ width: DOT_SIZE / zoom, height: DOT_SIZE / zoom }}
+          />
+        </NodeResizeControl>
       </div>
     </EdgeLabelRenderer>
   );

@@ -838,6 +838,28 @@ test.describe(
       );
     });
 
+    test('the resize handle of a container is at least 24 by 24 pixels at every zoom', async ({
+      page,
+    }) => {
+      await gripped.visitEntityPage(page);
+      await page
+        .getByTestId('bpmn-node-Lane_a')
+        .click({ position: { x: 150, y: 20 } });
+      const handle = page.locator('.react-flow__resize-control');
+
+      for (const zoom of ['canvas-zoom-out', 'canvas-zoom-in', 'canvas-fit']) {
+        await page.getByTestId(zoom).click();
+        await page.getByTestId(zoom).click();
+        await expect
+          .poll(async () => {
+            const box = await handle.boundingBox();
+
+            return Math.min(box?.width ?? 0, box?.height ?? 0);
+          }, zoom)
+          .toBeGreaterThanOrEqual(24);
+      }
+    });
+
     test('dragging an unselected shape selects it, so the arrow keys and Delete act on it', async ({
       page,
     }) => {
