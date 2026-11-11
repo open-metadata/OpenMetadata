@@ -497,6 +497,19 @@ describe('ProcessDesigner', () => {
         await screen.findByTestId('business-process-conflict-dialog')
       ).toBeInTheDocument();
       expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+      expect(onUpdateMeta).not.toHaveBeenCalled();
+    });
+
+    it('opens the dialog again on a display name change, which neither the entity nor the draft takes', async () => {
+      await closedConflict();
+
+      await act(() => panel.onUpdateMeta({ displayName: 'Renamed' }));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toBeInTheDocument();
+      expect(onUpdateMeta).not.toHaveBeenCalled();
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
     });
 
     it('saves nothing on its own, and says on leaving that the edits were not saved', async () => {

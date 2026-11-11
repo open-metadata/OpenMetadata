@@ -247,6 +247,7 @@ const ProcessDesigner = ({
     adopt,
     draft,
     draftRef,
+    isConflicted,
     isDirty,
     isSaving,
     saveNow,
@@ -470,6 +471,12 @@ const ProcessDesigner = ({
     async (update: MetaUpdate) => {
       const mirror = metaMirror(update);
       const isMirrored = canEdit && Object.keys(mirror).length > 0;
+      // the draft could not take the mirrored edit, so the entity must not take it either
+      if (isMirrored && isConflicted()) {
+        setConflict('draft');
+
+        return;
+      }
       const isTaken =
         mirror.id !== undefined &&
         parsed.ok &&
@@ -493,7 +500,16 @@ const ProcessDesigner = ({
       rewriteXmlEdit(mirrored);
       await saveNow();
     },
-    [canEdit, onUpdateMeta, parsed, rewriteAll, rewriteXmlEdit, saveNow, t]
+    [
+      canEdit,
+      isConflicted,
+      onUpdateMeta,
+      parsed,
+      rewriteAll,
+      rewriteXmlEdit,
+      saveNow,
+      t,
+    ]
   );
 
   /**

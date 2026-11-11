@@ -467,7 +467,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 - Edits to display name, description and name are mirrored into the draft as the process's `name`,
   `documentation` and `id`, with every reference to the id updated, once the entity took the edit.
   The mirror rewrites every step of the undo history and adds none, so undo and redo never put the
-  old values back. A refused edit leaves the draft as it was.
+  old values back. A refused edit leaves the draft as it was. After a save met a newer draft, such an
+  edit reopens the conflict dialog and goes to neither the entity nor the draft.
 - **Publish** shows for the users `useCanPublish` admits. The server decides.
 - The asset panel links an element with the pickers its kind allows, from `linkTargets`.
 
