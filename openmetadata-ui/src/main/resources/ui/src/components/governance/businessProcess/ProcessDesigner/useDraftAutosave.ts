@@ -31,13 +31,9 @@ let closingSave: Promise<unknown> = Promise.resolve();
 
 /**
  * Settles once the save a designer queued as it closed has, so a list read afterwards sorts that
- * edit first (AC-1.2).
+ * edit first (AC-1.2), or once that save has had its wait since the designer closed.
  */
-export const afterClosingSave = () =>
-  Promise.race([
-    closingSave,
-    new Promise((resolve) => setTimeout(resolve, CLOSING_SAVE_WAIT_MS)),
-  ]);
+export const afterClosingSave = () => closingSave;
 
 export type DraftState = Pick<
   BusinessProcessDraft,
@@ -228,7 +224,11 @@ export const useDraftAutosave = ({
       window.removeEventListener('pagehide', saveOnExit);
       window.removeEventListener('beforeunload', confirmLeave);
       queue.current = queue.current.then(() => write(latestXml.current, true));
-      closingSave = queue.current;
+      // the wait counts from the close, so a save that never answers holds back only the reads right after it
+      closingSave = Promise.race([
+        queue.current,
+        new Promise((resolve) => setTimeout(resolve, CLOSING_SAVE_WAIT_MS)),
+      ]);
     };
   }, [enabled, id, isUnsaved, refreshToken, write]);
 

@@ -15,7 +15,11 @@ import { act, renderHook } from '@testing-library/react';
 import { PublicationStatus } from '../../../../generated/api/data/businessProcessDraft';
 import { putBusinessProcessDraft } from '../../../../rest/businessProcessAPI';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import { AUTOSAVE_DELAY_MS, useDraftAutosave } from './useDraftAutosave';
+import {
+  afterClosingSave,
+  AUTOSAVE_DELAY_MS,
+  useDraftAutosave,
+} from './useDraftAutosave';
 
 jest.mock('../../../../rest/businessProcessAPI', () => ({
   putBusinessProcessDraft: jest.fn(),
@@ -294,6 +298,29 @@ describe('useDraftAutosave', () => {
     expect(showErrorToast).toHaveBeenCalledWith(
       'message.business-process-not-saved-on-leave'
     );
+  });
+
+  it('lets a closing save that never answers delay only the next list read, by at most 3 s', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockReturnValue(
+      new Promise(() => undefined)
+    );
+    const { rerender, unmount } = setup({ xml: '<a/>' });
+    rerender({ xml: '<a>1</a>' });
+    unmount();
+    const settled: string[] = [];
+    const read = (name: string) =>
+      void afterClosingSave().then(() => settled.push(name));
+
+    read('next');
+    await act(async () => jest.advanceTimersByTime(2999));
+
+    expect(settled).toEqual([]);
+
+    await act(async () => jest.advanceTimersByTime(1));
+    read('later');
+    await act(async () => undefined);
+
+    expect(settled).toEqual(['next', 'later']);
   });
 
   it('saves now on request without waiting for the delay', async () => {
