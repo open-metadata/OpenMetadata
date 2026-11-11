@@ -477,7 +477,10 @@ const ProcessDesigner = ({
     [linksRef, push, pushChange, replaceChange, saveThen, sendLinks]
   );
 
-  /** Inside the save queue: the server checks each added link against the saved draft, which must hold the element. */
+  /**
+   * Inside the save queue: the server checks each added link against the saved draft, which must
+   * hold the element, and a publish queued after it names the links revision it produced.
+   */
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
       await saveThen(undefined, async () => {
