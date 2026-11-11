@@ -4580,7 +4580,7 @@
     "business-process-import-links-not-applied": "Süreç içe aktarıldı. Bazı varlık bağlantıları uygulanmadı.",
     "business-process-import-links-refused_few": "{{count}} bağlantı reddedildi. Bunları düzenleme izniniz olmayabilir.",
     "business-process-import-links-refused_many": "{{count}} bağlantı reddedildi. Bunları düzenleme izniniz olmayabilir.",
-    "business-process-import-links-refused_one": "{{count}} bağlantı reddedildi. Bunları düzenleme izniniz olmayabilir.",
+    "business-process-import-links-refused_one": "{{count}} bağlantı reddedildi. Onu düzenleme izniniz olmayabilir.",
     "business-process-import-links-refused_other": "{{count}} bağlantı reddedildi. Bunları düzenleme izniniz olmayabilir.",
     "business-process-import-links-refused_two": "{{count}} bağlantı reddedildi. Bunları düzenleme izniniz olmayabilir.",
     "business-process-import-links-refused_zero": "{{count}} bağlantı reddedildi. Bunları düzenleme izniniz olmayabilir.",

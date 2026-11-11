@@ -4580,7 +4580,7 @@
     "business-process-import-links-not-applied": "فرایند درون‌ریزی شد. برخی پیوندهای دارایی اعمال نشدند.",
     "business-process-import-links-refused_few": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن‌ها را نداشته باشید.",
     "business-process-import-links-refused_many": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن‌ها را نداشته باشید.",
-    "business-process-import-links-refused_one": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن‌ها را نداشته باشید.",
+    "business-process-import-links-refused_one": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن را نداشته باشید.",
     "business-process-import-links-refused_other": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن‌ها را نداشته باشید.",
     "business-process-import-links-refused_two": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن‌ها را نداشته باشید.",
     "business-process-import-links-refused_zero": "{{count}} پیوند رد شد. ممکن است اجازهٔ ویرایش آن‌ها را نداشته باشید.",
