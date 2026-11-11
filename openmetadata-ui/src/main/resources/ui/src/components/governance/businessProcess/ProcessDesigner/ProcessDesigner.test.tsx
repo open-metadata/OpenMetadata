@@ -825,7 +825,7 @@ describe('ProcessDesigner', () => {
       await screen.findByTestId('canvas-xml');
 
       expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
-        'label.errors-count · label.warnings-count'
+        'label.bpmn-error-count · label.bpmn-warning-count'
       );
 
       fireEvent.click(screen.getByTestId('process-validation-toggle'));
@@ -844,19 +844,34 @@ describe('ProcessDesigner', () => {
       );
     });
 
-    it('opens the issue list and says how many errors to fix instead of publishing', async () => {
-      renderDesigner({ initialDraft: saved('abc', [error, warning]) });
-      await screen.findByTestId('canvas-xml');
+    it.each([
+      ['en-US', 1, 'Fix 1 error before publishing.'],
+      ['en-US', 2, 'Fix 2 errors before publishing.'],
+      ['ru-RU', 1, 'Исправьте 1 ошибку перед публикацией.'],
+      ['ru-RU', 2, 'Исправьте 2 ошибки перед публикацией.'],
+      ['ru-RU', 5, 'Исправьте 5 ошибок перед публикацией.'],
+    ] as const)(
+      'opens the issue list and says in %s how many of %i errors to fix instead of publishing',
+      async (language, errorCount, message) => {
+        await mockCatalogTranslation(language);
+        renderDesigner({
+          initialDraft: saved('abc', [
+            ...Array.from({ length: errorCount }, () => error),
+            warning,
+          ]),
+        });
+        await screen.findByTestId('canvas-xml');
 
-      fireEvent.click(screen.getByTestId('business-process-publish'));
+        fireEvent.click(screen.getByTestId('business-process-publish'));
 
-      await screen.findByTestId('process-issue-list');
+        await screen.findByTestId('process-issue-list');
 
-      expect(showWarningToast).toHaveBeenCalledWith(
-        'message.bpmn-publish-blocked'
-      );
-      expect(publishBusinessProcess).not.toHaveBeenCalled();
-    });
+        expect(showWarningToast).toHaveBeenCalledWith(message);
+        expect(publishBusinessProcess).not.toHaveBeenCalled();
+
+        restoreKeyTranslation();
+      }
+    );
 
     it('publishes the saved draft by its hash and reports it', async () => {
       (publishBusinessProcess as jest.Mock).mockResolvedValue({

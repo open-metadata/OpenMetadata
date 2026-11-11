@@ -16,12 +16,17 @@ import {
   AlertCircle,
   CheckCircle,
 } from '@openmetadata/ui-core-components/icons';
+import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Issue,
   Severity,
 } from '../../../../generated/api/data/businessProcessDraft';
-import { countIssues, issueSummary, issueText } from './ProcessIssues.utils';
+import {
+  issueSummaryParts,
+  issueText,
+  SummaryPart,
+} from './ProcessIssues.utils';
 
 interface ProcessStatusBarProps {
   elementCount: number;
@@ -41,6 +46,15 @@ const formatTime = (millis: number) =>
     minute: '2-digit',
   });
 
+const SUMMARY_COLORS: Record<
+  SummaryPart['kind'],
+  'danger' | 'success' | 'warning'
+> = {
+  error: 'danger',
+  warning: 'warning',
+  valid: 'success',
+};
+
 const ISSUE_LIST_CLASS = [
   'tw:absolute tw:bottom-full tw:left-0 tw:z-10 tw:m-0 tw:max-h-64 tw:w-96 tw:max-w-full',
   'tw:list-none tw:overflow-y-auto tw:rounded-lg tw:border tw:border-secondary',
@@ -58,7 +72,6 @@ const ProcessStatusBar = ({
   onSelectIssue,
 }: ProcessStatusBarProps) => {
   const { t } = useTranslation();
-  const { errors } = countIssues(issues ?? []);
   const hasIssues = (issues?.length ?? 0) > 0;
   const Icon = hasIssues ? AlertCircle : CheckCircle;
 
@@ -96,13 +109,20 @@ const ProcessStatusBar = ({
           {issues && (
             <Button
               aria-expanded={isIssueListOpen}
-              color={errors > 0 ? 'link-destructive' : 'link-gray'}
+              color="link-gray"
               data-testid="process-validation-toggle"
               iconLeading={Icon}
               isDisabled={!hasIssues}
               size="sm"
               onPress={() => onIssueListOpenChange(!isIssueListOpen)}>
-              {issueSummary(issues, t)}
+              {issueSummaryParts(issues, t).map(({ kind, text }, index) => (
+                <Fragment key={kind}>
+                  {index > 0 && ' · '}
+                  <Typography color={SUMMARY_COLORS[kind]} size="text-sm">
+                    {text}
+                  </Typography>
+                </Fragment>
+              ))}
             </Button>
           )}
           <Typography color="secondary" size="text-xs">

@@ -17,21 +17,19 @@ import {
   Issue,
   Severity,
 } from '../../../../generated/api/data/businessProcessDraft';
-import en from '../../../../locale/languages/en-us.json';
+import {
+  mockCatalogTranslation,
+  restoreKeyTranslation,
+} from '../../../../test/unit/catalogTranslation';
 import { countIssues, issueSummary, issueText } from './ProcessIssues.utils';
 
-const flat = (namespace: 'label' | 'message') =>
-  Object.fromEntries(
-    Object.entries(en[namespace]).map(([key, value]) => [
-      `${namespace}.${key}`,
-      value as string,
-    ])
-  );
-const EN: Record<string, string> = { ...flat('label'), ...flat('message') };
-const t = ((key: string, options?: Record<string, unknown>) =>
-  EN[key].replace(/{{(\w+)}}/g, (_, name) =>
-    String(options?.[name])
-  )) as TFunction;
+let t: TFunction;
+
+beforeAll(async () => {
+  t = await mockCatalogTranslation('en-US');
+});
+
+afterAll(restoreKeyTranslation);
 
 const error = (code: Code, elementId?: string): Issue => ({
   code,
@@ -87,7 +85,26 @@ describe('issueSummary', () => {
     ];
 
     expect(countIssues(issues)).toEqual({ errors: 2, warnings: 1 });
-    expect(issueSummary(issues, t)).toBe('Errors: 2 · Warnings: 1');
-    expect(issueSummary([warning(Code.NoEndEvent)], t)).toBe('Warnings: 1');
+    expect(issueSummary(issues, t)).toBe('2 errors · 1 warning');
+    expect(issueSummary([warning(Code.NoEndEvent)], t)).toBe('1 warning');
+    expect(issueSummary([error(Code.NoStartEvent)], t)).toBe('1 error');
   });
+
+  it.each([
+    ['ru-RU', 1, 1, '1 ошибка · 1 предупреждение'],
+    ['ru-RU', 2, 3, '2 ошибки · 3 предупреждения'],
+    ['ru-RU', 5, 11, '5 ошибок · 11 предупреждений'],
+    ['ru-RU', 21, 22, '21 ошибка · 22 предупреждения'],
+  ] as const)(
+    'reads %s with %i errors and %i warnings as %s',
+    async (language, errors, warnings, expected) => {
+      const localT = await mockCatalogTranslation(language);
+      const issues = [
+        ...Array.from({ length: errors }, () => error(Code.NoIncomingFlow)),
+        ...Array.from({ length: warnings }, () => warning(Code.NoEndEvent)),
+      ];
+
+      expect(issueSummary(issues, localT)).toBe(expected);
+    }
+  );
 });

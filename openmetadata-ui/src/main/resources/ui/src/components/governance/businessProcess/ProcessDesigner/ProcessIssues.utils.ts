@@ -41,16 +41,39 @@ export const countIssues = (issues: readonly Issue[]) => {
   return { errors: errors.length, warnings: issues.length - errors.length };
 };
 
-/** "Errors: 1 · Warnings: 2", or "Valid BPMN" when there is nothing to report. */
-export const issueSummary = (
+export type SummaryPart = {
+  /** which severity the text counts, or the all-clear */
+  kind: 'error' | 'warning' | 'valid';
+  text: string;
+};
+
+/** "1 error", "2 warnings", or "Valid BPMN" when there is nothing to report, one part each. */
+export const issueSummaryParts = (
   issues: readonly Issue[],
   t: TFunction
-): string => {
+): SummaryPart[] => {
   const { errors, warnings } = countIssues(issues);
-  const parts = [
-    errors > 0 && t('label.errors-count', { value: errors }),
-    warnings > 0 && t('label.warnings-count', { value: warnings }),
-  ].filter(Boolean);
+  const parts: SummaryPart[] = [];
+  if (errors > 0) {
+    parts.push({
+      kind: 'error',
+      text: t('label.bpmn-error-count', { count: errors }),
+    });
+  }
+  if (warnings > 0) {
+    parts.push({
+      kind: 'warning',
+      text: t('label.bpmn-warning-count', { count: warnings }),
+    });
+  }
 
-  return parts.length > 0 ? parts.join(' · ') : t('label.valid-bpmn');
+  return parts.length > 0
+    ? parts
+    : [{ kind: 'valid', text: t('label.valid-bpmn') }];
 };
+
+/** "1 error · 2 warnings", or "Valid BPMN". */
+export const issueSummary = (issues: readonly Issue[], t: TFunction): string =>
+  issueSummaryParts(issues, t)
+    .map(({ text }) => text)
+    .join(' · ');

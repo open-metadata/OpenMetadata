@@ -507,7 +507,7 @@ const ProcessDesigner = ({
       ).errors;
       if (!saved || errors > 0) {
         setIsIssueListOpen(true);
-        showWarningToast(t('message.bpmn-publish-blocked', { value: errors }));
+        showWarningToast(t('message.bpmn-publish-blocked', { count: errors }));
 
         return;
       }
