@@ -588,7 +588,7 @@ const ProcessDesigner = ({
           isIssueListOpen={isIssueListOpen}
           issues={draft?.issues}
           nameOf={nameOf}
-          savedAt={draft?.draft.savedAt}
+          savedAt={isDirty ? undefined : draft?.draft.savedAt}
           onIssueListOpenChange={setIsIssueListOpen}
           onSelectIssue={handleSelectIssue}
         />

@@ -99,6 +99,62 @@ describe('useDraftAutosave', () => {
     );
   });
 
+  describe('an edit back to the document of a save still in flight', () => {
+    const deferredSave = () => {
+      let answer: ((value: ReturnType<typeof saved>) => void) | undefined;
+      (putBusinessProcessDraft as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => (answer = resolve))
+      );
+
+      return (sha256: string) => answer?.(saved(sha256));
+    };
+    const editBackWhileSaving = async () => {
+      const answer = deferredSave();
+      const hook = setup({ xml: '<a/>' });
+      hook.rerender({ xml: '<a>1</a>' });
+      await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS));
+      hook.rerender({ xml: '<a/>' });
+
+      return { ...hook, answer };
+    };
+
+    it('is saved within the delay once that save answers, and counts as unsaved until then', async () => {
+      const { answer, result } = await editBackWhileSaving();
+      (putBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('sha-2'));
+
+      await act(async () => answer('sha-1'));
+
+      expect(result.current.isDirty).toBe(true);
+
+      await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS));
+
+      expect(
+        (putBusinessProcessDraft as jest.Mock).mock.calls.map(
+          ([, body, sha]) => [body, sha]
+        )
+      ).toEqual([
+        ['<a>1</a>', 'sha-0'],
+        ['<a/>', 'sha-1'],
+      ]);
+      expect(result.current.isDirty).toBe(false);
+    });
+
+    it('asks before the tab closes and sends it from the exit save', async () => {
+      const fetchMock = jest.fn().mockResolvedValue({});
+      global.fetch = fetchMock;
+      await editBackWhileSaving();
+      const event = new Event('beforeunload', { cancelable: true });
+
+      window.dispatchEvent(event);
+      window.dispatchEvent(new Event('pagehide'));
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(fetchMock.mock.calls.map(([, init]) => init.body)).toEqual([
+        '<a/>',
+      ]);
+    });
+  });
+
   it('saves a pending edit when the page is left', async () => {
     const { rerender, unmount } = setup({ xml: '<a/>' });
 

@@ -84,6 +84,12 @@ export const useDraftAutosave = ({
   conflict.current = onConflict;
   const draftRef = useRef(initial);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
+  const inFlight = useRef(0);
+  // the server's draft is known to equal the editor's document only with no save on the wire
+  const isUnsaved = useCallback(
+    () => inFlight.current > 0 || latestXml.current !== savedXml.current,
+    []
+  );
   // the exit save cannot await the async token read, so the latest token is held here
   const token = useRef('');
   const refreshToken = useCallback(async () => {
@@ -97,6 +103,7 @@ export const useDraftAutosave = ({
         return true;
       }
       setIsSaving(true);
+      inFlight.current += 1;
       try {
         await refreshToken();
         const { draft, issues, publicationStatus } =
@@ -121,6 +128,7 @@ export const useDraftAutosave = ({
 
         return false;
       } finally {
+        inFlight.current -= 1;
         setIsSaving(false);
       }
     },
@@ -172,14 +180,15 @@ export const useDraftAutosave = ({
     setSaved((current) => ({ ...current, state }));
   }, []);
 
+  // runs again when a save answers, so an edit back to the document before that save is saved too
   useEffect(() => {
-    if (!enabled || xml === savedXml.current) {
+    if (!enabled || xml === saved.xml) {
       return undefined;
     }
     const timer = setTimeout(() => void saveNow(), AUTOSAVE_DELAY_MS);
 
     return () => clearTimeout(timer);
-  }, [enabled, xml, saveNow]);
+  }, [enabled, xml, saved.xml, saveNow]);
 
   useEffect(() => {
     if (!enabled) {
@@ -187,7 +196,7 @@ export const useDraftAutosave = ({
     }
     void refreshToken();
     const saveOnExit = () => {
-      if (latestXml.current !== savedXml.current) {
+      if (isUnsaved()) {
         void putBusinessProcessDraftOnExit(
           id,
           latestXml.current,
@@ -196,10 +205,9 @@ export const useDraftAutosave = ({
         );
       }
     };
-    // keepalive bodies are capped near 64 KB, so a large document may not survive; ask before leaving.
-    // savedXml only advances when a save completes, so this also covers a save in flight.
+    // keepalive bodies are capped near 64 KB, so a large document may not survive; ask before leaving
     const confirmLeave = (event: BeforeUnloadEvent) => {
-      if (latestXml.current !== savedXml.current) {
+      if (isUnsaved()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -213,7 +221,7 @@ export const useDraftAutosave = ({
       queue.current = queue.current.then(() => write(latestXml.current, true));
       closingSave = queue.current;
     };
-  }, [enabled, id, refreshToken, write]);
+  }, [enabled, id, isUnsaved, refreshToken, write]);
 
   return {
     adopt,
