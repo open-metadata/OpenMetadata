@@ -173,6 +173,11 @@ export const toFlowGraph = (
     return parent === undefined ? 0 : depthOf(parent) + 1;
   };
   const depths = new Map(items.map((i) => [i.info.id, depthOf(i.info.id)]));
+  const deepestContainer = Math.max(
+    -1,
+    ...containers.map((c) => depths.get(c.info.id) ?? 0)
+  );
+  const edgeLayer = deepestContainer + 1;
 
   const nodes = [...items]
     .sort((a, b) => (depths.get(a.info.id) ?? 0) - (depths.get(b.info.id) ?? 0))
@@ -187,7 +192,9 @@ export const toFlowGraph = (
         position: { x: x - (parent?.x ?? 0), y: y - (parent?.y ?? 0) },
         parentNode: parentId,
         style: { width, height },
-        zIndex: depths.get(info.id),
+        zIndex: isContainerShape(info, shape)
+          ? depths.get(info.id)
+          : edgeLayer + 1,
         draggable: false,
         data: { info, shape, linkCount: linkCounts[info.id] ?? 0 },
       };
@@ -199,6 +206,7 @@ export const toFlowGraph = (
       type: FLOW_EDGE_TYPE,
       source: sourceNode,
       target: targetNode,
+      zIndex: edgeLayer,
       data: { info, points: di.points, label: di.label },
     })
   );

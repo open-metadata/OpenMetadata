@@ -52,6 +52,25 @@ describe('toFlowGraph', () => {
     });
   });
 
+  it('draws every flow above the pools, lanes and open activities and below the other shapes', () => {
+    const model = collaboration();
+    const { nodes, edges } = toFlowGraph(model, model.diagrams[0]);
+
+    expect(Object.fromEntries(nodes.map((n) => [n.id, n.zIndex]))).toEqual({
+      poolA: 0,
+      poolB: 0,
+      laneBottom: 1,
+      laneTop: 1,
+      sub: 2,
+      taskA: 4,
+      taskB: 4,
+      startA: 4,
+      innerStart: 4,
+      innerTask: 4,
+    });
+    expect(edges.map((e) => e.zIndex)).toEqual([3, 3, 3, 3]);
+  });
+
   it('sizes nodes from the DI bounds and keeps edge waypoints absolute', () => {
     const model = collaboration();
     const { nodes, edges } = toFlowGraph(model, model.diagrams[0]);

@@ -27,6 +27,7 @@ const autosaved = new BusinessProcessClass();
 const described = new BusinessProcessClass();
 const leaving = new BusinessProcessClass();
 const pruned = new BusinessProcessClass();
+const laned = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -139,6 +140,66 @@ const PUBLISHABLE_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmndi:BPMNDiagram>
 </bpmn:definitions>`;
 
+const LANED_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_1" targetNamespace="urn:t">
+  <bpmn:collaboration id="Collab_1">
+    <bpmn:participant id="Pool_1" name="Company" processRef="Process_1"/>
+  </bpmn:collaboration>
+  <bpmn:process id="Process_1">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_a" name="Sales"><bpmn:flowNodeRef>Task_1</bpmn:flowNodeRef><bpmn:flowNodeRef>Task_2</bpmn:flowNodeRef></bpmn:lane>
+      <bpmn:lane id="Lane_b" name="Finance"><bpmn:flowNodeRef>Task_3</bpmn:flowNodeRef></bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:task id="Task_1" name="Quote"/>
+    <bpmn:task id="Task_2" name="Approve"/>
+    <bpmn:task id="Task_3" name="Invoice"/>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Task_1" targetRef="Task_2"/>
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_2" targetRef="Task_3"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_1">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Collab_1">
+      <bpmndi:BPMNShape id="Pool_1_di" bpmnElement="Pool_1" isHorizontal="true">${bounds(
+        100,
+        50,
+        600,
+        400
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_a_di" bpmnElement="Lane_a" isHorizontal="true">${bounds(
+        130,
+        50,
+        570,
+        200
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_b_di" bpmnElement="Lane_b" isHorizontal="true">${bounds(
+        130,
+        250,
+        570,
+        200
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_1_di" bpmnElement="Task_1">${bounds(
+        180,
+        100,
+        100,
+        80
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_2_di" bpmnElement="Task_2">${bounds(
+        460,
+        100,
+        100,
+        80
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_3_di" bpmnElement="Task_3">${bounds(
+        460,
+        310,
+        100,
+        80
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1"><di:waypoint x="280" y="140"/><di:waypoint x="460" y="140"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2"><di:waypoint x="510" y="180"/><di:waypoint x="510" y="310"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>`;
+
 const draftSaved = (page: Page, id: string) =>
   page.waitForResponse(
     (response) =>
@@ -190,15 +251,16 @@ test.describe(
           described.create(apiContext),
           leaving.create(apiContext),
           pruned.create(apiContext),
+          laned.create(apiContext),
           table.create(apiContext),
         ]);
         const seeded = await Promise.all(
-          [publishable, described, leaving, pruned].map((process) =>
+          [publishable, described, leaving, pruned, laned].map((process) =>
             apiContext.put(
               `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
               {
                 headers: { 'Content-Type': 'application/xml' },
-                data: PUBLISHABLE_BPMN,
+                data: process === laned ? LANED_BPMN : PUBLISHABLE_BPMN,
               }
             )
           )
@@ -223,6 +285,7 @@ test.describe(
           described.delete(apiContext),
           leaving.delete(apiContext),
           pruned.delete(apiContext),
+          laned.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -392,6 +455,34 @@ test.describe(
       await expect(page.getByTestId('process-canvas')).toContainText(
         'Validate order'
       );
+    });
+
+    test('select a sequence flow inside a lane with and without the lane selected', async ({
+      page,
+    }) => {
+      await laned.visitEntityPage(page);
+      const hit = page.locator(
+        '[data-testid="rf__edge-Flow_1"] polyline[pointer-events="stroke"]'
+      );
+      await expect(hit).toBeAttached();
+
+      const clickMiddle = async () => {
+        const box = await hit.boundingBox();
+        if (!box) {
+          throw new Error('Flow_1 has no box on the canvas');
+        }
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      };
+
+      await clickMiddle();
+      await expect(page.getByTestId('process-flow-ends')).toBeVisible();
+
+      await page
+        .getByTestId('bpmn-node-Lane_a')
+        .click({ position: { x: 150, y: 20 } });
+      await expect(page.getByTestId('process-flow-ends')).toBeHidden();
+      await clickMiddle();
+      await expect(page.getByTestId('process-flow-ends')).toBeVisible();
     });
 
     test('move one shape of an uploaded file, save, and keep its extension elements in the XML after a reload', async ({

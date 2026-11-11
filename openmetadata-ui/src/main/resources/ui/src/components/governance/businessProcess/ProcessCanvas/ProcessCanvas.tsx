@@ -368,6 +368,7 @@ const ModelCanvas = ({
             deleteKeyCode={null}
             edgeTypes={edgeTypes}
             edges={edges}
+            elevateNodesOnSelect={false}
             fitViewOptions={{ padding: 0.1, maxZoom: MAX_FIT_ZOOM }}
             maxZoom={MAX_ZOOM}
             minZoom={MIN_ZOOM}
