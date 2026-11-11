@@ -397,6 +397,25 @@ describe('ProcessDesigner', () => {
     expect(onReload).toHaveBeenCalled();
   });
 
+  it('opens the server version on Reload after a 412 without another save or a toast', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+      response: { status: 412 },
+    });
+    const { unmount } = renderDesigner();
+    await screen.findByTestId('canvas-xml');
+    act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+    fireEvent.click(screen.getByTestId('business-process-save'));
+    await screen.findByTestId('business-process-conflict-dialog');
+
+    fireEvent.click(screen.getByTestId('business-process-reload'));
+    unmount();
+    await act(async () => jest.advanceTimersByTime(3000));
+
+    expect(onReload).toHaveBeenCalled();
+    expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).not.toHaveBeenCalled();
+  });
+
   it('shows other save errors as a toast and keeps editing', async () => {
     (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 400 },

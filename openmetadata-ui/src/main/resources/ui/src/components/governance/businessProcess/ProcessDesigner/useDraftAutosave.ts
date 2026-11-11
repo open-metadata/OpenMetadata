@@ -85,6 +85,8 @@ export const useDraftAutosave = ({
   const draftRef = useRef(initial);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
   const inFlight = useRef(0);
+  // a save met a newer draft: any later save of this document would overwrite it, so none is sent
+  const isConflicted = useRef(false);
   // the server's draft is known to equal the editor's document only with no save on the wire
   const isUnsaved = useCallback(
     () => inFlight.current > 0 || latestXml.current !== savedXml.current,
@@ -99,6 +101,9 @@ export const useDraftAutosave = ({
   /** `isLeaving`: the editor is gone, so a conflict dialog would never show */
   const write = useCallback(
     async (body: string, isLeaving = false): Promise<boolean> => {
+      if (isConflicted.current) {
+        return false;
+      }
       if (body === savedXml.current) {
         return true;
       }
@@ -118,6 +123,7 @@ export const useDraftAutosave = ({
         const isConflict = PRECONDITION_STATUSES.includes(
           (error as AxiosError).response?.status ?? 0
         );
+        isConflicted.current ||= isConflict;
         if (isConflict && isLeaving) {
           showErrorToast(t('message.business-process-not-saved-on-leave'));
         } else if (isConflict) {
@@ -185,7 +191,7 @@ export const useDraftAutosave = ({
 
   // runs again when a save answers, so an edit back to the document before that save is saved too
   useEffect(() => {
-    if (!enabled || xml === saved.xml) {
+    if (!enabled || xml === saved.xml || isConflicted.current) {
       return undefined;
     }
     const timer = setTimeout(() => void saveNow(), AUTOSAVE_DELAY_MS);
@@ -199,7 +205,7 @@ export const useDraftAutosave = ({
     }
     void refreshToken();
     const saveOnExit = () => {
-      if (isUnsaved()) {
+      if (isUnsaved() && !isConflicted.current) {
         void putBusinessProcessDraftOnExit(
           id,
           latestXml.current,

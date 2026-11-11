@@ -251,6 +251,30 @@ describe('useDraftAutosave', () => {
     expect(showErrorToast).not.toHaveBeenCalled();
   });
 
+  it('saves nothing more once a save met a newer draft: no autosave, closing save or exit save', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({});
+    global.fetch = fetchMock;
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+      response: { status: 412 },
+    });
+    const { rerender, unmount } = setup({ xml: '<a/>' });
+    rerender({ xml: '<a>1</a>' });
+    await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS));
+
+    rerender({ xml: '<a>2</a>' });
+    await act(async () => jest.advanceTimersByTime(AUTOSAVE_DELAY_MS * 3));
+    window.dispatchEvent(new Event('pagehide'));
+    unmount();
+    await act(async () => undefined);
+
+    expect(
+      (putBusinessProcessDraft as jest.Mock).mock.calls.map(([, body]) => body)
+    ).toEqual(['<a>1</a>']);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).not.toHaveBeenCalled();
+  });
+
   it('tells the user in a toast when the save made on leaving meets a newer draft', async () => {
     (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 412 },
