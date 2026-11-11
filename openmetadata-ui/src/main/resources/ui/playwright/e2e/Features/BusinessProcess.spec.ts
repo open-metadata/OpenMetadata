@@ -25,6 +25,7 @@ const vendored = new BusinessProcessClass();
 const publishable = new BusinessProcessClass();
 const autosaved = new BusinessProcessClass();
 const described = new BusinessProcessClass();
+const leaving = new BusinessProcessClass();
 const pruned = new BusinessProcessClass();
 const table = new TableClass();
 
@@ -187,11 +188,12 @@ test.describe(
           publishable.create(apiContext),
           autosaved.create(apiContext),
           described.create(apiContext),
+          leaving.create(apiContext),
           pruned.create(apiContext),
           table.create(apiContext),
         ]);
         const seeded = await Promise.all(
-          [publishable, described, pruned].map((process) =>
+          [publishable, described, leaving, pruned].map((process) =>
             apiContext.put(
               `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
               {
@@ -219,6 +221,7 @@ test.describe(
           publishable.delete(apiContext),
           autosaved.delete(apiContext),
           described.delete(apiContext),
+          leaving.delete(apiContext),
           pruned.delete(apiContext),
           table.delete(apiContext),
         ]);
@@ -466,6 +469,34 @@ test.describe(
       await expect(
         page.locator('.react-flow__node:focus').getByTestId('bpmn-node-End_1')
       ).toHaveCount(1);
+    });
+
+    test('go back to the list within the autosave delay and find the edit when the process is reopened', async ({
+      page,
+    }) => {
+      await leaving.visitEntityPage(page);
+      await page.getByTestId('bpmn-node-Task_1').click();
+
+      await page
+        .getByTestId('process-element-name-input')
+        .fill('Settle invoice');
+      await page
+        .getByTestId('process-designer-title')
+        .waitFor({ state: 'visible' });
+      const left = draftSaved(page, leaving.entityResponseData.id);
+      await page
+        .getByRole('list', { name: 'Breadcrumb' })
+        .getByRole('link', { name: 'Business Processes' })
+        .click();
+      expect((await left).status()).toBe(200);
+
+      await page
+        .getByTestId(`business-process-row-${leaving.entityResponseData.name}`)
+        .click();
+
+      await expect(page.getByTestId('process-canvas')).toContainText(
+        'Settle invoice'
+      );
     });
 
     test('edit the description in the process panel and see it after a reload', async ({
