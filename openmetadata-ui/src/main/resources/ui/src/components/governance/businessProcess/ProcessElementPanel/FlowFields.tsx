@@ -19,9 +19,10 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import { BpmnModel, EdgeInfo } from '../ProcessCanvas/bpmn.types';
+import { BpmnModel, EdgeInfo, ShapeInfo } from '../ProcessCanvas/bpmn.types';
 import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import { ElementDetails } from '../ProcessCanvas/bpmnRead.utils';
+import { accessibleName } from '../ProcessCanvas/ProcessCanvas.utils';
 
 interface FlowFieldsProps {
   canEdit: boolean;
@@ -45,8 +46,10 @@ const FlowFields = ({
   const isFromGateway = Boolean(source?.kind.endsWith('Gateway'));
   const canBeDefault =
     source?.kind === 'exclusiveGateway' || source?.kind === 'inclusiveGateway';
-  const nameOf = (shape?: { name?: string; id: string }, fallback?: string) =>
-    shape?.name || shape?.id || fallback || '';
+  const nameOf = (shape?: ShapeInfo, fallback?: string) =>
+    shape
+      ? shape.name || accessibleName({ ...shape, name: undefined }, t)
+      : fallback ?? '';
 
   return (
     <Box direction="col" gap={3}>

@@ -41,7 +41,7 @@ jest.mock(
 );
 
 const XML =
-  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:serviceTask id="SVC_ext" name="Post invoice"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="external"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:serviceTask id="SVC_none" name="Notify"/><bpmn:serviceTask id="SVC_odd" name="Legacy"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="topic"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
+  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:serviceTask id="SVC_ext" name="Post invoice"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="external"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:serviceTask id="SVC_none" name="Notify"/><bpmn:exclusiveGateway id="GW_merge"/><bpmn:sequenceFlow id="Flow_gw" sourceRef="GW_merge" targetRef="U"/><bpmn:sequenceFlow id="Flow_named" sourceRef="U" targetRef="GW_merge"/><bpmn:serviceTask id="SVC_odd" name="Legacy"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="topic"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
 const parsed = parseBpmnXml(XML);
 if (!parsed.ok) {
   throw new Error(parsed.error);
@@ -51,6 +51,15 @@ const shapeOf = (id: string) => {
   const found = model.shapes.get(id);
   if (!found) {
     throw new Error(`no shape ${id}`);
+  }
+
+  return found;
+};
+
+const edgeOf = (id: string) => {
+  const found = model.edges.get(id);
+  if (!found) {
+    throw new Error(`no edge ${id}`);
   }
 
   return found;
@@ -213,6 +222,32 @@ describe('ProcessElementPanel', () => {
       id: 'U',
       name: 'performer',
       value: 'Finance',
+    });
+  });
+
+  describe('flow ends', () => {
+    afterEach(restoreKeyTranslation);
+
+    it.each([
+      ['en-US', 'Exclusive gateway → Review'],
+      ['ru-RU', 'Исключающий шлюз → Review'],
+    ] as const)(
+      'names an unnamed end by its element type in %s and a named end by its name',
+      async (language, text) => {
+        await mockCatalogTranslation(language);
+        renderPanel({ element: edgeOf('Flow_gw') });
+
+        expect(screen.getByTestId('process-flow-ends')).toHaveTextContent(text);
+      }
+    );
+
+    it('names an unnamed target by its element type', async () => {
+      await mockCatalogTranslation('en-US');
+      renderPanel({ element: edgeOf('Flow_named') });
+
+      expect(screen.getByTestId('process-flow-ends')).toHaveTextContent(
+        'Review → Exclusive gateway'
+      );
     });
   });
 
