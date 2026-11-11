@@ -16,6 +16,7 @@ import {
   AlertCircle,
   CheckCircle,
 } from '@openmetadata/ui-core-components/icons';
+import { TFunction } from 'i18next';
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -53,6 +54,54 @@ const SUMMARY_COLORS: Record<
   error: 'danger',
   warning: 'warning',
   valid: 'success',
+};
+
+/** Only for a catalog whose message lost a placeholder, so the counts still read apart. */
+const FALLBACK_SEPARATOR = ' · ';
+
+interface SummarySegment {
+  text: string;
+  kind?: SummaryPart['kind'];
+}
+
+/**
+ * The summary as the catalog words it, split so each count keeps its colour: with both an error and a
+ * warning count the message places them and the separator, otherwise the one part stands alone.
+ */
+const summarySegments = (
+  parts: SummaryPart[],
+  t: TFunction
+): SummarySegment[] => {
+  if (parts.length < 2) {
+    return parts;
+  }
+  const summary = t('message.bpmn-issue-summary', {
+    errors: parts[0].text,
+    warnings: parts[1].text,
+  });
+  if (parts.some((part) => !summary.includes(part.text))) {
+    return parts.flatMap((part, index) =>
+      index === 0 ? [part] : [{ text: FALLBACK_SEPARATOR }, part]
+    );
+  }
+  const placed = parts
+    .map((part) => ({ part, at: summary.indexOf(part.text) }))
+    .sort((a, b) => a.at - b.at);
+
+  return placed.flatMap(({ part, at }, index) => {
+    const from =
+      index === 0
+        ? 0
+        : placed[index - 1].at + placed[index - 1].part.text.length;
+
+    return [
+      ...(at > from ? [{ text: summary.slice(from, at) }] : []),
+      part,
+      ...(index === placed.length - 1
+        ? [{ text: summary.slice(at + part.text.length) }]
+        : []),
+    ].filter(({ text }) => text !== '');
+  });
 };
 
 const ISSUE_LIST_CLASS = [
@@ -115,14 +164,19 @@ const ProcessStatusBar = ({
               isDisabled={!hasIssues}
               size="sm"
               onPress={() => onIssueListOpenChange(!isIssueListOpen)}>
-              {issueSummaryParts(issues, t).map(({ kind, text }, index) => (
-                <Fragment key={kind}>
-                  {index > 0 && ' · '}
-                  <Typography color={SUMMARY_COLORS[kind]} size="text-sm">
-                    {text}
-                  </Typography>
-                </Fragment>
-              ))}
+              {summarySegments(issueSummaryParts(issues, t), t).map(
+                ({ kind, text }) => (
+                  <Fragment key={`${kind ?? 'text'}-${text}`}>
+                    {kind ? (
+                      <Typography color={SUMMARY_COLORS[kind]} size="text-sm">
+                        {text}
+                      </Typography>
+                    ) : (
+                      text
+                    )}
+                  </Fragment>
+                )
+              )}
             </Button>
           )}
           <Typography color="secondary" size="text-xs">

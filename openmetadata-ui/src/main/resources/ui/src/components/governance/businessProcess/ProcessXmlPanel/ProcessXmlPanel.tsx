@@ -72,9 +72,9 @@ const ProcessXmlPanel = ({
           data-testid="process-xml-status"
           size="text-xs">
           {edited === undefined
-            ? `${t('label.live')} · ${t('label.line-count', {
-                value: text.split('\n').length,
-              })}`
+            ? t('message.bpmn-xml-live-status', {
+                count: text.split('\n').length,
+              })
             : t('label.edited')}
         </Typography>
         <Button

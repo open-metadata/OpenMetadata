@@ -68,14 +68,22 @@ describe('ProcessXmlPanel', () => {
     afterEach(restoreKeyTranslation);
 
     it.each([
-      ['en-US', 'Live · 3 lines'],
-      ['ru-RU', 'В реальном времени · Строк: 3'],
-    ] as const)('reads %s as the live line count', async (language, text) => {
-      await mockCatalogTranslation(language);
-      render(<Panel xml={'a\nb\nc'} />);
+      ['en-US', 'a', 'Live · 1 line'],
+      ['en-US', 'a\nb\nc', 'Live · 3 lines'],
+      ['ru-RU', 'a', 'В реальном времени · 1 строка'],
+      ['ru-RU', 'a\nb\nc', 'В реальном времени · 3 строки'],
+      ['ru-RU', 'a\nb\nc\nd\ne', 'В реальном времени · 5 строк'],
+    ] as const)(
+      'reads %s with %j as the live line count',
+      async (language, xml, text) => {
+        await mockCatalogTranslation(language);
+        render(<Panel xml={xml} />);
 
-      expect(screen.getByTestId('process-xml-status')).toHaveTextContent(text);
-    });
+        expect(screen.getByTestId('process-xml-status')).toHaveTextContent(
+          text
+        );
+      }
+    );
   });
 
   it('shows the live XML with its line count', () => {
@@ -85,7 +93,7 @@ describe('ProcessXmlPanel', () => {
       'a\nb\nc'
     );
     expect(screen.getByTestId('process-xml-status')).toHaveTextContent(
-      'label.line-count'
+      'message.bpmn-xml-live-status'
     );
     expect(screen.queryByTestId('process-xml-apply')).not.toBeInTheDocument();
   });
