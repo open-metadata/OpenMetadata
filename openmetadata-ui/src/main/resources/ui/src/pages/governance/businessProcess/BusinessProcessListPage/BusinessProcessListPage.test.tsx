@@ -307,7 +307,9 @@ describe('BusinessProcessListPage', () => {
     await screen.findByTestId('business-process-row-orders');
 
     (searchQuery as jest.Mock).mockImplementation(async (params) =>
-      params.pageSize === 1 || JSON.stringify(params).includes('zzz')
+      params.pageSize === 1 ||
+      JSON.stringify(params.queryFilter).includes('"published"') ||
+      JSON.stringify(params.queryFilter).includes('zzz')
         ? response([], 0)
         : response(ROWS, 3)
     );
@@ -317,6 +319,11 @@ describe('BusinessProcessListPage', () => {
     fireEvent.change(searchBox(), {
       target: { value: 'zzz' },
     });
+    await waitFor(() =>
+      expect(JSON.stringify((searchQuery as jest.Mock).mock.calls)).toContain(
+        'zzz'
+      )
+    );
 
     const empty = await screen.findByTestId('business-process-no-results');
 
@@ -329,7 +336,13 @@ describe('BusinessProcessListPage', () => {
     expect(
       await screen.findByTestId('business-process-row-orders')
     ).toBeInTheDocument();
-    expect(searchBox()).toHaveValue('');
+
+    await waitFor(() => expect(searchBox()).toHaveValue(''));
+
+    expect(screen.getByTestId('business-process-tab-all')).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
     expect(screen.queryByTestId('business-process-no-results')).toBeNull();
   });
 
