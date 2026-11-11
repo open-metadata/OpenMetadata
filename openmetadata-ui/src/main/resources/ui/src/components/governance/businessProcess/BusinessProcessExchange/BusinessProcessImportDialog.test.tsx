@@ -83,6 +83,30 @@ describe('BusinessProcessImportDialog', () => {
     );
   });
 
+  it('cannot be cancelled or dismissed while the import is being applied', async () => {
+    let finish: ((outcome: undefined) => void) | undefined;
+    const { onDone, onClose } = renderDialog(
+      jest.fn().mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    );
+    paste(VALID);
+    fireEvent.click(screen.getByTestId('business-process-import-submit'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'label.cancel' }));
+    fireEvent.keyDown(screen.getByTestId('business-process-import-dialog'), {
+      key: 'Escape',
+    });
+    screen
+      .queryAllByRole('button', { name: /close/i })
+      .forEach((button) => fireEvent.click(button));
+
+    expect(onClose).not.toHaveBeenCalled();
+
+    finish?.(undefined);
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('stays open with its input when the import did not reach the draft', async () => {
     const { onDone, onClose } = renderDialog(
       jest.fn().mockResolvedValue(NOT_IMPORTED)

@@ -110,15 +110,23 @@ const BusinessProcessImportDialog = ({
     }
   };
 
+  // a save on the wire still lands, so leaving now would hide a draft the server holds
+  const close = () => {
+    if (!isImporting) {
+      onClose();
+    }
+  };
+
   const error = result.ok ? undefined : result.error;
   const summary = result.ok ? result.process.summary : undefined;
   const pastedText = 'text' in input && !fileLabel ? input.text : '';
 
   return (
     <ModalOverlay
-      isDismissable
       isOpen
-      onOpenChange={(open) => !open && onClose()}>
+      isDismissable={!isImporting}
+      isKeyboardDismissDisabled={isImporting}
+      onOpenChange={(open) => !open && close()}>
       <Modal>
         <Dialog
           showCloseButton
@@ -129,7 +137,7 @@ const BusinessProcessImportDialog = ({
               ? t('label.import-business-process')
               : t('label.replace-diagram')
           }
-          onClose={onClose}>
+          onClose={close}>
           <Dialog.Content>
             {report ? (
               <BusinessProcessImportReport report={report} />
@@ -195,7 +203,10 @@ const BusinessProcessImportDialog = ({
               </Button>
             ) : (
               <>
-                <Button color="secondary" onPress={onClose}>
+                <Button
+                  color="secondary"
+                  isDisabled={isImporting}
+                  onPress={close}>
                   {t('label.cancel')}
                 </Button>
                 <Button
