@@ -32,6 +32,7 @@ const paneled = new BusinessProcessClass();
 const focused = new BusinessProcessClass();
 const gripped = new BusinessProcessClass();
 const jittered = new BusinessProcessClass();
+const nested = new BusinessProcessClass();
 const dragged = new BusinessProcessClass();
 const table = new TableClass();
 
@@ -210,6 +211,83 @@ const OFF_GRID_LANED_BPMN = LANED_BPMN.replace(
   bounds(183, 97, 100, 80)
 );
 
+const NESTED_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_1" targetNamespace="urn:t">
+  <bpmn:collaboration id="Collab_1">
+    <bpmn:participant id="Pool_A" name="Company" processRef="Process_1"/>
+  </bpmn:collaboration>
+  <bpmn:process id="Process_1">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_a1" name="Top"><bpmn:flowNodeRef>Start_1</bpmn:flowNodeRef></bpmn:lane>
+      <bpmn:lane id="Lane_a2" name="Bottom">
+        <bpmn:childLaneSet id="LaneSet_2">
+          <bpmn:lane id="Lane_b1" name="Sub one"><bpmn:flowNodeRef>Task_1</bpmn:flowNodeRef></bpmn:lane>
+          <bpmn:lane id="Lane_b2" name="Sub two"><bpmn:flowNodeRef>End_1</bpmn:flowNodeRef></bpmn:lane>
+        </bpmn:childLaneSet>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_1" name="Begin"/>
+    <bpmn:task id="Task_1" name="Work"/>
+    <bpmn:endEvent id="End_1" name="Done"/>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1"/>
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_1" targetRef="End_1"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_1">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Collab_1">
+      <bpmndi:BPMNShape id="Pool_A_di" bpmnElement="Pool_A" isHorizontal="true">${bounds(
+        100,
+        100,
+        800,
+        400
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_a1_di" bpmnElement="Lane_a1" isHorizontal="true">${bounds(
+        130,
+        100,
+        770,
+        150
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_a2_di" bpmnElement="Lane_a2" isHorizontal="true">${bounds(
+        130,
+        250,
+        770,
+        250
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_b1_di" bpmnElement="Lane_b1" isHorizontal="true">${bounds(
+        160,
+        250,
+        740,
+        125
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_b2_di" bpmnElement="Lane_b2" isHorizontal="true">${bounds(
+        160,
+        375,
+        740,
+        125
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_1_di" bpmnElement="Start_1">${bounds(
+        200,
+        157,
+        36,
+        36
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_1_di" bpmnElement="Task_1">${bounds(
+        300,
+        272,
+        100,
+        80
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_1_di" bpmnElement="End_1">${bounds(
+        500,
+        420,
+        36,
+        36
+      )}</bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1"><di:waypoint x="236" y="175"/><di:waypoint x="350" y="175"/><di:waypoint x="350" y="272"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_2_di" bpmnElement="Flow_2"><di:waypoint x="400" y="312"/><di:waypoint x="518" y="312"/><di:waypoint x="518" y="420"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>`;
+
 const draftSaved = (page: Page, id: string) =>
   page.waitForResponse(
     (response) =>
@@ -266,6 +344,7 @@ test.describe(
           focused.create(apiContext),
           gripped.create(apiContext),
           jittered.create(apiContext),
+          nested.create(apiContext),
           dragged.create(apiContext),
           table.create(apiContext),
         ]);
@@ -280,6 +359,7 @@ test.describe(
             focused,
             gripped,
             jittered,
+            nested,
             dragged,
           ].map((process) =>
             apiContext.put(
@@ -288,6 +368,8 @@ test.describe(
                 headers: { 'Content-Type': 'application/xml' },
                 data: [laned, gripped].includes(process)
                   ? LANED_BPMN
+                  : process === nested
+                  ? NESTED_BPMN
                   : process === jittered
                   ? OFF_GRID_LANED_BPMN
                   : PUBLISHABLE_BPMN,
@@ -320,6 +402,7 @@ test.describe(
           focused.delete(apiContext),
           gripped.delete(apiContext),
           jittered.delete(apiContext),
+          nested.delete(apiContext),
           dragged.delete(apiContext),
           table.delete(apiContext),
         ]);
@@ -656,9 +739,7 @@ test.describe(
       await page
         .getByTestId('bpmn-node-Lane_a')
         .click({ position: { x: 150, y: 20 } });
-      const handle = page.locator(
-        '.react-flow__node[data-id="Lane_a"] .react-flow__resize-control'
-      );
+      const handle = page.locator('.react-flow__resize-control');
       const box = await handle.boundingBox();
       if (!box) {
         throw new Error('The selected lane has no resize handle');
@@ -687,6 +768,74 @@ test.describe(
       await expect
         .poll(async () => (await lane.boundingBox())?.height ?? 0)
         .toBeGreaterThan(before?.height ?? Infinity);
+    });
+
+    test('grab and resize the selected pool, the lane with child lanes and the last child lane', async ({
+      page,
+    }) => {
+      const handle = page.locator('.react-flow__resize-control');
+      const selectedId = () =>
+        page.evaluate(
+          () =>
+            document
+              .querySelector('.react-flow__node.selected')
+              ?.getAttribute('data-id') ?? ''
+        );
+
+      for (const id of ['Pool_A', 'Lane_a2', 'Lane_b2']) {
+        await nested.visitEntityPage(page);
+        await page
+          .getByTestId(`bpmn-node-${id}`)
+          .click({ position: { x: 10, y: 60 } });
+        await expect.poll(selectedId).toBe(id);
+        await expect(handle).toHaveCount(1);
+
+        const box = await handle.boundingBox();
+        if (!box) {
+          throw new Error(`${id} has no resize handle`);
+        }
+        const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        expect(
+          await page.evaluate(
+            ({ x, y }) =>
+              Boolean(
+                document
+                  .elementFromPoint(x, y)
+                  ?.closest('.react-flow__resize-control')
+              ),
+            centre
+          ),
+          `the handle of ${id} is covered`
+        ).toBe(true);
+
+        const shape = page.getByTestId(`bpmn-node-${id}`);
+        const before = await shape.boundingBox();
+        await page.mouse.move(centre.x, centre.y);
+        await page.mouse.down();
+        await page.mouse.move(centre.x + 10, centre.y + 30, { steps: 6 });
+        await page.mouse.up();
+
+        await expect
+          .poll(async () => (await shape.boundingBox())?.height ?? 0)
+          .toBeGreaterThan(before?.height ?? Infinity);
+      }
+    });
+
+    test('a child lane stays selectable while its parent lane is selected', async ({
+      page,
+    }) => {
+      await nested.visitEntityPage(page);
+      await page
+        .getByTestId('bpmn-node-Lane_a2')
+        .click({ position: { x: 10, y: 60 } });
+      await page
+        .getByTestId('bpmn-node-Lane_b1')
+        .click({ position: { x: 10, y: 60 } });
+
+      await expect(page.locator('.react-flow__node.selected')).toHaveAttribute(
+        'data-id',
+        'Lane_b1'
+      );
     });
 
     test('dragging an unselected shape selects it, so the arrow keys and Delete act on it', async ({

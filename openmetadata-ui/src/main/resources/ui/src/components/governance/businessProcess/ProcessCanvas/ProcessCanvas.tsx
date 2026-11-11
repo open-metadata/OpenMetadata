@@ -30,7 +30,6 @@ import ReactFlow, {
   Node,
   NodeChange,
   NodeProps,
-  NodeResizeControl,
   NodeResizer,
   Position,
   ReactFlowProvider,
@@ -45,8 +44,6 @@ import {
   DRAG_THRESHOLD,
   MAX_FIT_ZOOM,
   MAX_ZOOM,
-  MIN_LANE_HEIGHT,
-  MIN_LANE_WIDTH,
   MIN_ZOOM,
 } from './bpmnEdit.constants';
 import {
@@ -60,6 +57,7 @@ import { POOL_BAND } from './BpmnGlyphs.constants';
 import { parseBpmnXml } from './bpmnParse.utils';
 import CanvasControls from './CanvasControls';
 import { CanvasOverlays, SelectionAnnouncement } from './CanvasOverlays';
+import { ContainerResizeHandle } from './ContainerResizeHandle';
 import {
   buildGraph,
   dragMoves,
@@ -82,35 +80,11 @@ export type { ProcessCanvasEdit, ProcessCanvasProps };
 const HIT_WIDTH = 14;
 const NO_LINKS: Readonly<Record<string, number>> = {};
 const MIN_SHAPE_SIZE = 30;
-/** One level: over the lane beside it, so its resize handle is reachable, and still under the flows. */
-const SELECTED_CONTAINER_LIFT = 1;
 const HIDDEN_HANDLE = 'tw:opacity-0 tw:pointer-events-none';
 
 const sizeSelector =
   (id: string, key: 'width' | 'height') => (state: ReactFlowState) =>
     state.nodeInternals.get(id)?.[key];
-
-interface ShapeResizerProps {
-  isContainer: boolean;
-  onResizeEnd: (event: unknown, size: ResizeParams) => void;
-}
-
-const ShapeResizer = ({ isContainer, onResizeEnd }: ShapeResizerProps) =>
-  isContainer ? (
-    <NodeResizeControl
-      minHeight={MIN_LANE_HEIGHT}
-      minWidth={MIN_LANE_WIDTH}
-      position="bottom-right"
-      onResizeEnd={onResizeEnd}
-    />
-  ) : (
-    <NodeResizer
-      isVisible
-      minHeight={MIN_SHAPE_SIZE}
-      minWidth={MIN_SHAPE_SIZE}
-      onResizeEnd={onResizeEnd}
-    />
-  );
 
 interface HeaderBandProps {
   id: string;
@@ -157,8 +131,13 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
 
   return (
     <>
-      {isEditable && selected && (
-        <ShapeResizer isContainer={isContainer} onResizeEnd={handleResizeEnd} />
+      {isEditable && selected && !isContainer && (
+        <NodeResizer
+          isVisible
+          minHeight={MIN_SHAPE_SIZE}
+          minWidth={MIN_SHAPE_SIZE}
+          onResizeEnd={handleResizeEnd}
+        />
       )}
       <Handle
         className={HIDDEN_HANDLE}
@@ -297,18 +276,7 @@ const ModelCanvas = ({
 
   const nodes = useMemo(
     () =>
-      flowNodes.map((n) => {
-        const isSelected = n.id === selectedElementId;
-        const isLifted = isSelected && isContainerKind(n.data.info.kind);
-
-        return {
-          ...n,
-          selected: isSelected,
-          zIndex: isLifted
-            ? (n.zIndex ?? 0) + SELECTED_CONTAINER_LIFT
-            : n.zIndex,
-        };
-      }),
+      flowNodes.map((n) => ({ ...n, selected: n.id === selectedElementId })),
     [flowNodes, selectedElementId]
   );
   const edges = useMemo(
@@ -440,6 +408,10 @@ const ModelCanvas = ({
             onNodesChange={edit ? handleNodesChange : undefined}
             onPaneClick={handlePaneClick}>
             <Background />
+            <ContainerResizeHandle
+              edit={edit}
+              shape={model.shapes.get(selectedElementId ?? '')}
+            />
             <CanvasControls
               edit={
                 edit && {
