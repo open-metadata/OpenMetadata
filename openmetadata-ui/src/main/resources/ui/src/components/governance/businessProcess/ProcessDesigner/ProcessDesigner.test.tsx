@@ -886,6 +886,101 @@ describe('ProcessDesigner', () => {
       );
     });
 
+    describe('Publish right after a link change', () => {
+      const deferredPatch = () => {
+        let answer: ((links: BusinessProcessLinks) => void) | undefined;
+        (patchBusinessProcessLinks as jest.Mock).mockReturnValueOnce(
+          new Promise((resolve) => (answer = resolve))
+        );
+
+        return (links: BusinessProcessLinks) => answer?.(links);
+      };
+      /** Publish while the link change is on the wire; resolves to the links revision it names. */
+      const publishBeforeTheAnswer = async (
+        change: () => Promise<unknown>,
+        answer: (links: BusinessProcessLinks) => void,
+        stored: BusinessProcessLinks
+      ) => {
+        let changed: Promise<unknown> = Promise.resolve();
+        act(() => {
+          changed = change();
+        });
+        await waitFor(() =>
+          expect(patchBusinessProcessLinks).toHaveBeenCalled()
+        );
+        fireEvent.click(screen.getByTestId('business-process-publish'));
+        await act(async () => undefined);
+        const isEarly = (publishBusinessProcess as jest.Mock).mock.calls.length;
+
+        await act(async () => {
+          answer(stored);
+          await changed;
+        });
+        await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+
+        return {
+          isEarly: isEarly > 0,
+          revision: (publishBusinessProcess as jest.Mock).mock.calls[0][2],
+        };
+      };
+
+      beforeEach(() =>
+        (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess)
+      );
+
+      it('waits for a link edit and names the links revision it produced', async () => {
+        const answer = deferredPatch();
+        renderDesigner({ links: linksAt(5) });
+        await screen.findByTestId('canvas-xml');
+
+        expect(
+          await publishBeforeTheAnswer(
+            () => panel.onChangeLinks({ add: [sent(ORDERS)] }),
+            answer,
+            linksAt(6, [ORDERS])
+          )
+        ).toEqual({ isEarly: false, revision: 6 });
+      });
+
+      it('waits for an import and names the links revision it produced', async () => {
+        const answer = deferredPatch();
+        const actions = renderWithReplace(linksAt(5, [ORDERS]));
+        await screen.findByTestId('canvas-xml');
+
+        expect(
+          await publishBeforeTheAnswer(
+            async () => actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]),
+            answer,
+            linksAt(6, [CUSTOMERS])
+          )
+        ).toEqual({ isEarly: false, revision: 6 });
+      });
+    });
+
+    it('leaves the diagram, the history and the links as they were when the import cannot be saved', async () => {
+      (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+        response: { status: 500 },
+      });
+      const actions = renderWithReplace(linksAt(1, [ORDERS]));
+      await screen.findByTestId('canvas-xml');
+      let outcome: ReplaceOutcome | undefined;
+
+      await act(async () => {
+        outcome = await actions.replace?.(IMPORTED_XML, [sent(CUSTOMERS)]);
+      });
+      await act(async () => jest.advanceTimersByTime(3000));
+
+      expect(outcome).toEqual({ isSaved: false, refused: [] });
+      expect(canvasXml()).toBe(XML);
+      expect(canvasEdit?.canUndo).toBe(false);
+      expect(
+        (putBusinessProcessDraft as jest.Mock).mock.calls.map(([, body]) =>
+          body.includes('Imported')
+        )
+      ).toEqual([true]);
+      expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+    });
+
     it('publishes with the revision of the last link change before the owner re-renders', async () => {
       (patchBusinessProcessLinks as jest.Mock).mockResolvedValue(
         linksAt(6, [ORDERS])

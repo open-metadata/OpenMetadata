@@ -36,13 +36,21 @@ import BusinessProcessImportPreview from './BusinessProcessImportPreview';
 import BusinessProcessImportReport from './BusinessProcessImportReport';
 import BusinessProcessImportTemplates from './BusinessProcessImportTemplates';
 
+/** An import that did not reach the draft; its caller has said why, so the dialog stays open. */
+export const NOT_IMPORTED = 'notImported';
+
 interface BusinessProcessImportDialogProps {
   /** `new` adds a draft to the list; `replace` swaps the open diagram for the file's */
   mode: 'new' | 'replace';
   /** a file dropped on the canvas or picked on the empty state, read when the dialog opens */
   initialFile?: File;
-  /** Applies the import; the outcome lists links that did not make it, which the dialog shows before `onDone`. */
-  onImport: (imported: ImportedProcess) => Promise<ImportReport | undefined>;
+  /**
+   * Applies the import; the outcome lists links that did not make it, which the dialog shows before
+   * `onDone`, or is {@link NOT_IMPORTED} when nothing was applied.
+   */
+  onImport: (
+    imported: ImportedProcess
+  ) => Promise<ImportReport | typeof NOT_IMPORTED | undefined>;
   /** Called once the import is applied and any link report has been read. */
   onDone: () => void;
   onClose: () => void;
@@ -79,6 +87,9 @@ const BusinessProcessImportDialog = ({
     setIsImporting(true);
     try {
       const outcome = await onImport(imported);
+      if (outcome === NOT_IMPORTED) {
+        return;
+      }
       if (outcome && hasImportIssues(outcome)) {
         setReport(outcome);
       } else {

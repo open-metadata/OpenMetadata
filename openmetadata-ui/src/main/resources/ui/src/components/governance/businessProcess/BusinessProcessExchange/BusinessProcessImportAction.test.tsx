@@ -15,6 +15,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
 import { ImportedProcess } from './bpmnImport.utils';
 import BusinessProcessImportAction from './BusinessProcessImportAction';
+import { NOT_IMPORTED } from './BusinessProcessImportDialog';
 
 const ORDERS = {
   elementId: 'Task_1',
@@ -41,6 +42,7 @@ jest.mock('../../../../utils/EntityByFqnUtils', () => ({
   getEntityByFqnUtil: jest.fn(),
 }));
 jest.mock('./BusinessProcessImportDialog', () => ({
+  ...jest.requireActual('./BusinessProcessImportDialog'),
   __esModule: true,
   default: ({
     onImport,
@@ -107,11 +109,11 @@ describe('BusinessProcessImportAction', () => {
     });
   });
 
-  it('reports nothing when the draft did not take the imported diagram', async () => {
+  it('tells the dialog the import did not happen when the draft did not take the imported diagram', async () => {
     const replaceXml = jest
       .fn()
       .mockResolvedValue({ isSaved: false, refused: [] });
 
-    expect(await importWith(replaceXml)).toBeUndefined();
+    expect(await importWith(replaceXml)).toBe(NOT_IMPORTED);
   });
 });

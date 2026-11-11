@@ -76,6 +76,12 @@ const BusinessProcessDiagram = ({
     setIsImportOpen(true);
   }, []);
 
+  const closeImport = useCallback(() => {
+    setIsImportOpen(false);
+    setDroppedFile(undefined);
+    setOpened((current) => (current === 'import' ? undefined : current));
+  }, []);
+
   const handleSelectFile = useCallback(
     (files: FileList) => {
       const file = files.item(0);
@@ -166,19 +172,16 @@ const BusinessProcessDiagram = ({
                 const outcome = await replaceXml(next, imported);
                 if (outcome.isSaved) {
                   setOpened((current) => current && 'draw');
+                } else if (opened === 'import') {
+                  // the process still has no draft, so it shows its empty state again
+                  closeImport();
                 }
 
                 return outcome;
               }}
-              onOpenChange={(open) => {
-                setIsImportOpen(open);
-                if (!open) {
-                  setDroppedFile(undefined);
-                  setOpened((current) =>
-                    current === 'import' ? undefined : current
-                  );
-                }
-              }}
+              onOpenChange={(open) =>
+                open ? setIsImportOpen(true) : closeImport()
+              }
             />
           )}
           <BusinessProcessExportMenu

@@ -415,9 +415,10 @@ const ProcessDesigner = ({
   );
 
   /**
-   * One step that swaps the diagram and its links: the old diagram's links the caller may view go and
-   * `imported` come, once the draft holds the new document. The step then records what of that the
-   * server stored, so an undo restores what was there and a refused link is not counted as added.
+   * One step that swaps the diagram and its links, taken only once the draft holds the new document:
+   * the old diagram's links the caller may view go and `imported` come. The step records what of
+   * that the server stored, so an undo restores what was there and a refused link is not counted as
+   * added. A save that fails leaves the diagram, the history and the links as they were.
    */
   const replaceXml = useCallback(
     async (
@@ -426,40 +427,45 @@ const ProcessDesigner = ({
     ): Promise<ReplaceOutcome> => {
       const held = declareUtf8(nextXml);
       const refused: ElementLink[] = [];
-      const asked: LinkStep = { add: imported, remove: [] };
-      pushChange(asked, held);
-      const isSaved = await saveNow(held);
-      const before = linksRef.current?.links;
-      const change =
-        isSaved && linkChangeTo(before, { xml: held, links: imported });
-      if (change) {
+      // the links change runs inside the save queue, so a publish queued after it names its revision
+      const isSaved = await saveThen(held, async () => {
+        const before = linksRef.current?.links;
+        const change = linkChangeTo(before, { xml: held, links: imported });
+        if (!change) {
+          push(held);
+
+          return true;
+        }
+        const asked: LinkStep = { add: [], remove: [] };
+        pushChange(asked, held);
         const { links: after } = await sendLinks(change, ({ add = [] }) =>
           refused.push(...add)
         );
         replaceChange(asked, storedStep(change, before, after));
-      } else {
-        replaceChange(asked);
-      }
 
-      return { isSaved, refused };
+        return true;
+      });
+
+      return { isSaved: isSaved === true, refused };
     },
-    [linksRef, pushChange, replaceChange, saveNow, sendLinks]
+    [linksRef, push, pushChange, replaceChange, saveThen, sendLinks]
   );
 
+  /** Inside the save queue: the server checks each added link against the saved draft, which must hold the element. */
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
-      // the server checks each added link against the saved draft, which must hold the element
-      if (!(await saveNow())) {
-        return;
-      }
-      const before = linksRef.current?.links;
-      const { links: after } = await sendLinks(change);
-      const stored = storedStep(change, before, after);
-      if (stored) {
-        pushChange(stored);
-      }
+      await saveThen(undefined, async () => {
+        const before = linksRef.current?.links;
+        const { links: after } = await sendLinks(change);
+        const stored = storedStep(change, before, after);
+        if (stored) {
+          pushChange(stored);
+        }
+
+        return true;
+      });
     },
-    [linksRef, pushChange, saveNow, sendLinks]
+    [linksRef, pushChange, saveThen, sendLinks]
   );
 
   const handleSelectIssue = (elementId?: string) => {

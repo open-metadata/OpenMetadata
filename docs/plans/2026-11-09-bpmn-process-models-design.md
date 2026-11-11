@@ -442,7 +442,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   added stays, however it reached this designer. A refused change keeps the step, shows the error and
   reloads the links. An editor opens on the draft's links as the server holds them, never a cached
   copy.
-- Link changes go out in requests of at most 1,000 links, removals first, one after another. Each
+- Link changes go out in requests of at most 1,000 links, removals first, one after another, inside
+  the save queue, so a save or a publish started meanwhile waits for them. Each
   response replaces the links on screen and with them the `linksRevision` a publish names. A change
   that did not go through in full is followed by a read of the draft's links.
 - Every edit is a function in `bpmnEdit.utils.ts` that `editXml` runs on a parsed copy of the XML.
@@ -470,7 +471,7 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   the `om:owner` the file names when a user or a Group team has that name, beside the importer;
   another owner is reported as not set, and the import goes on. An import into an
   open process is one undo step: it saves the file as the draft, then replaces the old links with the
-  imported ones. A file picked on the empty state of a process with nothing saved opens the
+  imported ones. A save of the file that fails changes nothing and leaves the dialog open. A file picked on the empty state of a process with nothing saved opens the
   import over a blank diagram that is not saved; Cancel, or a save of the file that fails, returns to
   the empty state. **Duplicate** copies the links the same way.
 - **Duplicate** copies the draft when the caller may read it, else the published document, into a new

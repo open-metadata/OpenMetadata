@@ -12,7 +12,9 @@
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
-import BusinessProcessImportDialog from './BusinessProcessImportDialog';
+import BusinessProcessImportDialog, {
+  NOT_IMPORTED,
+} from './BusinessProcessImportDialog';
 
 jest.mock('./bpmnTemplates.constants', () => ({ BPMN_TEMPLATES: [] }));
 
@@ -79,6 +81,24 @@ describe('BusinessProcessImportDialog', () => {
         }),
       })
     );
+  });
+
+  it('stays open with its input when the import did not reach the draft', async () => {
+    const { onDone, onClose } = renderDialog(
+      jest.fn().mockResolvedValue(NOT_IMPORTED)
+    );
+    paste(VALID);
+
+    fireEvent.click(screen.getByTestId('business-process-import-submit'));
+    await waitFor(() =>
+      expect(screen.getByTestId('business-process-import-submit')).toBeEnabled()
+    );
+
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId('business-process-import-preview')
+    ).toBeInTheDocument();
   });
 
   it('shows an owner the draft could not get before continuing', async () => {

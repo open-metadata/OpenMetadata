@@ -22,7 +22,9 @@ import {
   resolveImportedAssets,
   withProcessIdentity,
 } from './businessProcessCreate.utils';
-import BusinessProcessImportDialog from './BusinessProcessImportDialog';
+import BusinessProcessImportDialog, {
+  NOT_IMPORTED,
+} from './BusinessProcessImportDialog';
 
 interface BusinessProcessImportActionProps {
   isOpen: boolean;
@@ -53,8 +55,11 @@ const BusinessProcessImportAction = ({
       found.map(({ link }) => link)
     );
     const report = { unresolved, refused: refusedAssets(found, refused) };
+    if (!isSaved) {
+      return NOT_IMPORTED;
+    }
 
-    return isSaved && hasImportIssues(report) ? report : undefined;
+    return hasImportIssues(report) ? report : undefined;
   };
 
   return (

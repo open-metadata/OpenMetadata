@@ -136,14 +136,17 @@ export const useDraftAutosave = ({
   );
 
   /**
-   * Saves `body` after any save already running and, once it is stored, runs `next` before any later
-   * save starts, so nothing replaces `body` meanwhile. Resolves to what `next` returned, or undefined
-   * when the save failed.
+   * Saves `body`, or the editor's current document, after any save already running and, once it is
+   * stored, runs `next` before any later save or a publish waiting on the queue starts, so nothing
+   * replaces `body` meanwhile. Resolves to what `next` returned, or undefined when the save failed.
    */
   const saveThen = useCallback(
-    <T>(body: string, next: () => Promise<T>): Promise<T | undefined> => {
+    <T>(
+      body: string | undefined,
+      next: () => Promise<T>
+    ): Promise<T | undefined> => {
       const run = queue.current.then(async () =>
-        (await write(body)) ? next() : undefined
+        (await write(body ?? latestXml.current)) ? next() : undefined
       );
       queue.current = run.then(
         (result) => result !== undefined,
