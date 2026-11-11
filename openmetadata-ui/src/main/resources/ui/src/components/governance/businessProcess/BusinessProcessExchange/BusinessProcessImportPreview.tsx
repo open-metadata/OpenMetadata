@@ -57,8 +57,10 @@ const BusinessProcessImportPreview = ({
     <Box data-testid="business-process-import-preview" direction="col" gap={1}>
       <Typography color="success" size="text-sm">
         {t('message.business-process-import-preview', {
-          elements: summary.elements,
-          flows: summary.flows,
+          elements: t('message.bpmn-element-count', {
+            count: summary.elements,
+          }),
+          flows: t('message.bpmn-flow-count', { count: summary.flows }),
           layout: summary.hasLayout
             ? t('message.business-process-layout-included')
             : t('message.business-process-auto-layout'),

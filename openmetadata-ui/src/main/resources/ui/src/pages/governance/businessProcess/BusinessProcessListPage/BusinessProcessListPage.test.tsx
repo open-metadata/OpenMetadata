@@ -20,6 +20,11 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { deleteBusinessProcess } from '../../../../rest/businessProcessAPI';
 import { searchQuery } from '../../../../rest/searchAPI';
+import {
+  CatalogLanguage,
+  mockCatalogTranslation,
+  restoreKeyTranslation,
+} from '../../../../test/unit/catalogTranslation';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import BusinessProcessListPage from './BusinessProcessListPage';
 
@@ -135,6 +140,40 @@ beforeEach(() => {
   (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
     pageSize === 1 ? response([], 3) : response(ROWS, 3)
   );
+});
+
+describe('BusinessProcessListPage count', () => {
+  afterEach(restoreKeyTranslation);
+
+  const readCount = async (
+    language: CatalogLanguage,
+    rows: object[],
+    total: number
+  ) => {
+    await mockCatalogTranslation(language);
+    (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+      pageSize === 1 ? response([], total) : response(rows, total)
+    );
+    renderPage();
+    await screen.findByTestId(`business-process-row-${ROWS[0].name}`);
+
+    return screen.getByTestId('business-process-count').textContent;
+  };
+
+  it.each([
+    [ROWS.slice(0, 1), 1, '1 of 1 business process'],
+    [ROWS, 21, '3 of 21 business processes'],
+  ])('reads case %# in English', async (rows, total, expected) => {
+    expect(await readCount('en-US', rows, total)).toBe(expected);
+  });
+
+  it.each([
+    [ROWS.slice(0, 1), 1, '1 из 1 бизнес-процесса'],
+    [ROWS, 3, '3 из 3 бизнес-процессов'],
+    [ROWS, 5, '3 из 5 бизнес-процессов'],
+  ])('reads case %# in Russian', async (rows, total, expected) => {
+    expect(await readCount('ru-RU', rows, total)).toBe(expected);
+  });
 });
 
 describe('BusinessProcessListPage', () => {

@@ -107,8 +107,10 @@ const ProcessStatusBar = ({
           )}
           <Typography color="secondary" size="text-xs">
             {t('message.bpmn-elements-and-flows', {
-              elements: elementCount,
-              flows: flowCount,
+              elements: t('message.bpmn-element-count', {
+                count: elementCount,
+              }),
+              flows: t('message.bpmn-flow-count', { count: flowCount }),
             })}
           </Typography>
         </Box>

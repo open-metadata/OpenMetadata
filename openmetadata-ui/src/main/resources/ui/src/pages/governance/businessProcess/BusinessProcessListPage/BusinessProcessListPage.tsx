@@ -220,7 +220,7 @@ const BusinessProcessListPage = () => {
                 size="text-sm">
                 {t('message.business-process-count', {
                   shown: list.rows.length,
-                  total: list.total,
+                  count: list.total,
                 })}
               </Typography>
               <NextPrevious
