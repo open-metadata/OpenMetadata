@@ -13,6 +13,10 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TFunction } from 'i18next';
+import {
+  mockCatalogTranslation,
+  restoreKeyTranslation,
+} from '../../../../test/unit/catalogTranslation';
 import ProcessXmlPanel, { xmlProblem } from './ProcessXmlPanel';
 
 const XML =
@@ -34,6 +38,20 @@ jest.mock('../../../../utils/ToastUtils', () => ({
 const t = ((key: string) => key) as unknown as TFunction;
 
 describe('ProcessXmlPanel', () => {
+  describe('live status', () => {
+    afterEach(restoreKeyTranslation);
+
+    it.each([
+      ['en-US', 'Live · 3 lines'],
+      ['ru-RU', 'В реальном времени · Строк: 3'],
+    ] as const)('reads %s as the live line count', async (language, text) => {
+      await mockCatalogTranslation(language);
+      render(<ProcessXmlPanel canEdit xml={'a\nb\nc'} onApply={jest.fn()} />);
+
+      expect(screen.getByTestId('process-xml-status')).toHaveTextContent(text);
+    });
+  });
+
   it('shows the live XML with its line count', () => {
     render(<ProcessXmlPanel canEdit xml={'a\nb\nc'} onApply={jest.fn()} />);
 

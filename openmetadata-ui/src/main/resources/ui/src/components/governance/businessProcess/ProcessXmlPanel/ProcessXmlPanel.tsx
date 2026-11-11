@@ -72,7 +72,9 @@ const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
           data-testid="process-xml-status"
           size="text-xs">
           {edited === undefined
-            ? t('label.line-count', { value: text.split('\n').length })
+            ? `${t('label.live')} · ${t('label.line-count', {
+                value: text.split('\n').length,
+              })}`
             : t('label.edited')}
         </Typography>
         <Button
@@ -90,6 +92,7 @@ const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
         isReadOnly={!canEdit}
         rows={20}
         spellCheck="false"
+        textAreaClassName="tw:font-mono tw:whitespace-pre"
         value={text}
         onChange={(value) => {
           setEdited(value);

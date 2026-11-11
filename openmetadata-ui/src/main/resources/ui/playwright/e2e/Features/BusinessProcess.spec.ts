@@ -665,6 +665,27 @@ test.describe(
       await expect(page.getByTestId('process-xml-apply')).toBeVisible();
     });
 
+    test('read the BPMN XML in a monospace font without wrapping, scrolling sideways', async ({
+      page,
+    }) => {
+      await paneled.visitEntityPage(page);
+      await page.getByTestId('process-tab-xml').click();
+      const editor = page.getByTestId('process-xml-editor').locator('textarea');
+      const style = await editor.evaluate((element) => {
+        const { fontFamily, whiteSpace } = getComputedStyle(element);
+
+        return {
+          fontFamily,
+          whiteSpace,
+          scrollsSideways: element.scrollWidth > element.clientWidth,
+        };
+      });
+
+      expect(style.fontFamily).toMatch(/mono/i);
+      expect(style.whiteSpace).toBe('pre');
+      expect(style.scrollsSideways).toBe(true);
+    });
+
     test('publish, then a viewer without EditAll sees the published diagram and not a later draft edit', async ({
       dataConsumerPage,
       page,
