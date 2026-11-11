@@ -370,13 +370,17 @@ test.describe(
         'Validate order'
       );
 
+      await expect(
+        page.locator('.react-flow__node').filter({ has: userTask })
+      ).toBeFocused();
       const before = await userTask.boundingBox();
-      await page.keyboard.press('ArrowRight');
-      const after = await userTask.boundingBox();
-      if (!before || !after) {
+      if (!before) {
         throw new Error('The user task has no box on the canvas');
       }
-      expect(after.x).toBeGreaterThan(before.x);
+      await page.keyboard.press('ArrowRight');
+      await expect
+        .poll(async () => (await userTask.boundingBox())?.x ?? before.x)
+        .toBeGreaterThan(before.x);
 
       await page.keyboard.press('ControlOrMeta+z');
       await page.keyboard.press('ControlOrMeta+z');
