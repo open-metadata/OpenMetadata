@@ -31,12 +31,15 @@ import searchClassBase from '../../../../utils/SearchClassBase';
 import { UserTeamSelectableList } from '../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { DataAssetOption } from '../../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
 import DataAssetSelectList from '../../../DataAssets/DataAssetSelectList/DataAssetSelectList';
+import { DATA_KINDS } from '../ProcessCanvas/bpmn.types';
 import { ElementLinksProps, LinkRowProps } from './ProcessElementPanel.types';
 import {
   diffLinks,
   isPeopleLinkType,
   isProcessLinkType,
 } from './ProcessElementPanel.utils';
+
+const DATA_ELEMENT_KINDS: ReadonlySet<string> = new Set(DATA_KINDS);
 
 export const LinkRow = ({
   canEdit,
@@ -132,10 +135,37 @@ const LinkButton = ({
   );
 };
 
+const LinksHeading = ({
+  hasAssets,
+  kind,
+}: {
+  hasAssets: boolean;
+  kind: string;
+}) => {
+  const { t } = useTranslation();
+  const hint = DATA_ELEMENT_KINDS.has(kind)
+    ? 'message.bpmn-data-assets-hint'
+    : 'message.bpmn-step-assets-hint';
+
+  return (
+    <Box direction="col">
+      <Typography size="text-sm" weight="semibold">
+        {hasAssets ? t('label.data-asset-plural') : t('label.link-plural')}
+      </Typography>
+      {hasAssets && (
+        <Typography color="secondary" size="text-xs">
+          {t(hint)}
+        </Typography>
+      )}
+    </Box>
+  );
+};
+
 const ElementLinks = ({
   canEdit,
   elementId,
   groups,
+  kind,
   links,
   restrictedCount,
   businessProcessFqn,
@@ -162,11 +192,7 @@ const ElementLinks = ({
 
   return (
     <Box data-testid="process-element-links" direction="col" gap={2}>
-      <Typography size="text-sm" weight="semibold">
-        {groups.assetIndexes.length > 0
-          ? t('label.data-asset-plural')
-          : t('label.link-plural')}
-      </Typography>
+      <LinksHeading hasAssets={groups.assetIndexes.length > 0} kind={kind} />
       {links.map((link) => (
         <LinkRow
           canEdit={canEdit}

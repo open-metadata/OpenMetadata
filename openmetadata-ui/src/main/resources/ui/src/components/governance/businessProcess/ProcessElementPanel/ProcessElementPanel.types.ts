@@ -53,6 +53,8 @@ export interface ElementLinksProps {
   canEdit: boolean;
   elementId: string;
   groups: LinkPickerGroups;
+  /** the BPMN kind of the element, which picks the help line */
+  kind: string;
   links: ElementLink[];
   /** links on this element that the caller may not view, shown as "Restricted asset" */
   restrictedCount: number;

@@ -79,9 +79,10 @@ const FlowFields = ({
       {canBeDefault && sourceId && (
         <Toggle
           data-testid="process-flow-default"
+          hint={t('message.bpmn-default-flow-hint')}
           isDisabled={!canEdit}
           isSelected={element.isDefault}
-          label={t('label.taken-when-no-condition-matches')}
+          label={t('label.default-flow')}
           onChange={(isSelected) =>
             onEdit({
               type: 'defaultFlow',

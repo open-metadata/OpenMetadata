@@ -251,6 +251,64 @@ describe('ProcessElementPanel', () => {
     });
   });
 
+  describe('help lines', () => {
+    afterEach(restoreKeyTranslation);
+
+    const linkable = (kind: string): BusinessProcessLinks => ({
+      hiddenLinks: 0,
+      links: [],
+      linkTargets: [{ kind, entityTypes: ['table'] }],
+    });
+
+    it.each([
+      ['en-US', 'Taken when no other condition matches.'],
+      ['ru-RU', 'Выбирается, если ни одно другое условие не выполнено.'],
+    ] as const)(
+      'explains the default flow toggle of a gateway flow in %s',
+      async (language, hint) => {
+        await mockCatalogTranslation(language);
+        renderPanel({ element: edgeOf('Flow_gw') });
+
+        expect(screen.getByTestId('process-flow-default')).toHaveTextContent(
+          hint
+        );
+      }
+    );
+
+    it.each([
+      [
+        'en-US',
+        'Tables, topics, pipelines and dashboards this step reads or writes.',
+      ],
+      [
+        'ru-RU',
+        'Таблицы, топики, пайплайны и дашборды, которые этот шаг читает или записывает.',
+      ],
+    ] as const)(
+      'explains the data assets of a step in %s',
+      async (language, hint) => {
+        await mockCatalogTranslation(language);
+        renderPanel({
+          element: shapeOf('SVC_none'),
+          links: linkable('serviceTask'),
+        });
+
+        expect(screen.getByTestId('process-element-links')).toHaveTextContent(
+          hint
+        );
+      }
+    );
+
+    it('explains the data assets of a data store', async () => {
+      await mockCatalogTranslation('en-US');
+      renderPanel({ element: shapeOf('DS_1'), links: linkable('dataStore') });
+
+      expect(screen.getByTestId('process-element-links')).toHaveTextContent(
+        'Catalog assets this store or document represents.'
+      );
+    });
+  });
+
   describe('implementation type', () => {
     afterEach(restoreKeyTranslation);
 

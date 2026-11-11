@@ -97,6 +97,7 @@ const ProcessElementPanel = ({
           canEdit={canEditLinks}
           elementId={element.id}
           groups={groups}
+          kind={element.kind}
           links={allLinks.filter(
             ({ elementId, dangling }) => elementId === element.id && !dangling
           )}
