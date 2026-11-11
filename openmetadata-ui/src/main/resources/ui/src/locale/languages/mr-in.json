@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "BPMN XML क्लिपबोर्डवर कॉपी करा",
     "business-process-export-json-hint": "मेटाडेटा आणि पायऱ्यांसह संपूर्ण दस्तऐवज",
     "business-process-export-svg-hint": "आकृतीची स्थिर प्रतिमा",
-    "business-process-hidden-links": "तुम्हाला पाहण्याची परवानगी नसल्यामुळे {{count}} जोडलेले आयटम लपवले आहेत.",
     "business-process-import-dtd": "ही फाइल DTD घोषित करते, जे परवानगी नाही.",
     "business-process-import-file-types": ".bpmn, .xml किंवा .json, कमाल 5 MB",
     "business-process-import-invalid-json": "हे वैध JSON नाही.",

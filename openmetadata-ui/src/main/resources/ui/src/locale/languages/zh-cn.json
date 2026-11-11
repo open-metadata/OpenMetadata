@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "将 BPMN XML 复制到剪贴板",
     "business-process-export-json-hint": "包含元数据和步骤的完整文档",
     "business-process-export-svg-hint": "图表的静态图片",
-    "business-process-hidden-links": "由于您无权查看，{{count}} 个已链接的项目已被隐藏。",
     "business-process-import-dtd": "此文件声明了 DTD，这是不允许的。",
     "business-process-import-file-types": ".bpmn、.xml 或 .json，最大 5 MB",
     "business-process-import-invalid-json": "这不是有效的 JSON。",

@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "Скопировать BPMN XML в буфер обмена",
     "business-process-export-json-hint": "Полный документ с метаданными и шагами",
     "business-process-export-svg-hint": "Статичное изображение диаграммы",
-    "business-process-hidden-links": "Связанных элементов скрыто: {{count}}, так как у вас нет прав на их просмотр.",
     "business-process-import-dtd": "Файл объявляет DTD, что не разрешено.",
     "business-process-import-file-types": ".bpmn, .xml или .json, до 5 МБ",
     "business-process-import-invalid-json": "Это недопустимый JSON.",

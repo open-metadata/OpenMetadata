@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "BPMN XML'i panoya kopyala",
     "business-process-export-json-hint": "Meta verileri ve adımlarıyla tüm belge",
     "business-process-export-svg-hint": "Diyagramın statik bir görüntüsü",
-    "business-process-hidden-links": "Görüntüleme yetkiniz olmadığı için {{count}} bağlı öğe gizlendi.",
     "business-process-import-dtd": "Bu dosya bir DTD bildiriyor; buna izin verilmiyor.",
     "business-process-import-file-types": ".bpmn, .xml veya .json, en fazla 5 MB",
     "business-process-import-invalid-json": "Bu geçerli bir JSON değil.",

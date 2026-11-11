@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "Copy the BPMN XML to the clipboard",
     "business-process-export-json-hint": "The full document with its metadata and steps",
     "business-process-export-svg-hint": "A static picture of the diagram",
-    "business-process-hidden-links": "{{count}} linked item(s) are hidden because you cannot view them.",
     "business-process-import-dtd": "This file declares a DTD, which is not allowed.",
     "business-process-import-file-types": ".bpmn, .xml or .json, up to 5 MB",
     "business-process-import-invalid-json": "This is not valid JSON.",

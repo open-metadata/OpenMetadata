@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "Kopiera BPMN XML till urklipp",
     "business-process-export-json-hint": "Hela dokumentet med metadata och steg",
     "business-process-export-svg-hint": "En statisk bild av diagrammet",
-    "business-process-hidden-links": "{{count}} länkade objekt är dolda eftersom du inte har behörighet att se dem.",
     "business-process-import-dtd": "Filen deklarerar en DTD, vilket inte är tillåtet.",
     "business-process-import-file-types": ".bpmn, .xml eller .json, upp till 5 MB",
     "business-process-import-invalid-json": "Det här är inte giltig JSON.",

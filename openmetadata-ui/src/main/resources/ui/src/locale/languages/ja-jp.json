@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "BPMN XML をクリップボードにコピー",
     "business-process-export-json-hint": "メタデータとステップを含む完全なドキュメント",
     "business-process-export-svg-hint": "図の静的な画像",
-    "business-process-hidden-links": "表示権限がないため、{{count}} 件のリンク先が非表示になっています。",
     "business-process-import-dtd": "このファイルは DTD を宣言しており、許可されていません。",
     "business-process-import-file-types": ".bpmn、.xml、.json（最大 5 MB）",
     "business-process-import-invalid-json": "有効な JSON ではありません。",

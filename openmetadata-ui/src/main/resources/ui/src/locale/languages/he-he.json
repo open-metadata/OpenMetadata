@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "העתקת ה-BPMN XML ללוח",
     "business-process-export-json-hint": "המסמך המלא עם המטא-נתונים והשלבים שלו",
     "business-process-export-svg-hint": "תמונה סטטית של התרשים",
-    "business-process-hidden-links": "{{count}} פריטים מקושרים מוסתרים מכיוון שאין לכם הרשאה להציג אותם.",
     "business-process-import-dtd": "הקובץ מצהיר על DTD, וזה אסור.",
     "business-process-import-file-types": ".bpmn, .xml או .json, עד 5MB",
     "business-process-import-invalid-json": "זה אינו JSON תקין.",

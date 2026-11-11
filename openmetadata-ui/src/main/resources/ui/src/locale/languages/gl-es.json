@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "Copia o BPMN XML no portapapeis",
     "business-process-export-json-hint": "O documento completo cos seus metadatos e pasos",
     "business-process-export-svg-hint": "Unha imaxe estática do diagrama",
-    "business-process-hidden-links": "{{count}} elemento(s) ligado(s) están agochados porque non tes permiso para velos.",
     "business-process-import-dtd": "Este ficheiro declara unha DTD, o que non está permitido.",
     "business-process-import-file-types": ".bpmn, .xml ou .json, ata 5 MB",
     "business-process-import-invalid-json": "Isto non é un JSON válido.",

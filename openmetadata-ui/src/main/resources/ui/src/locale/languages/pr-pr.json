@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "BPMN XML را در کلیپ‌بورد کپی کنید",
     "business-process-export-json-hint": "سند کامل همراه با فراداده و گام‌ها",
     "business-process-export-svg-hint": "تصویری ایستا از نمودار",
-    "business-process-hidden-links": "{{count}} مورد پیوندشده پنهان است زیرا اجازهٔ مشاهدهٔ آن‌ها را ندارید.",
     "business-process-import-dtd": "این فایل یک DTD تعریف می‌کند که مجاز نیست.",
     "business-process-import-file-types": ".bpmn، .xml یا .json، تا ۵ مگابایت",
     "business-process-import-invalid-json": "این JSON معتبر نیست.",

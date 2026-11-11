@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "BPMN XML을 클립보드에 복사",
     "business-process-export-json-hint": "메타데이터와 단계를 포함한 전체 문서",
     "business-process-export-svg-hint": "다이어그램의 정적 이미지",
-    "business-process-hidden-links": "볼 수 있는 권한이 없어 연결된 항목 {{count}}개가 숨겨져 있습니다.",
     "business-process-import-dtd": "이 파일은 DTD를 선언하고 있으며 허용되지 않습니다.",
     "business-process-import-file-types": ".bpmn, .xml 또는 .json, 최대 5MB",
     "business-process-import-invalid-json": "올바른 JSON이 아닙니다.",

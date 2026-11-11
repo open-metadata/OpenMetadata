@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "คัดลอก BPMN XML ไปยังคลิปบอร์ด",
     "business-process-export-json-hint": "เอกสารฉบับเต็มพร้อมเมทาดาทาและขั้นตอน",
     "business-process-export-svg-hint": "ภาพนิ่งของแผนภาพ",
-    "business-process-hidden-links": "มีรายการที่เชื่อมโยง {{count}} รายการถูกซ่อน เนื่องจากคุณไม่มีสิทธิ์ดู",
     "business-process-import-dtd": "ไฟล์นี้ประกาศ DTD ซึ่งไม่อนุญาต",
     "business-process-import-file-types": ".bpmn, .xml หรือ .json ขนาดไม่เกิน 5 MB",
     "business-process-import-invalid-json": "ไม่ใช่ JSON ที่ถูกต้อง",

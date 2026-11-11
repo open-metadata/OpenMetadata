@@ -4543,7 +4543,6 @@
     "business-process-export-copy-hint": "نسخ BPMN XML إلى الحافظة",
     "business-process-export-json-hint": "المستند الكامل مع بياناته الوصفية وخطواته",
     "business-process-export-svg-hint": "صورة ثابتة للمخطط",
-    "business-process-hidden-links": "تم إخفاء {{count}} من العناصر المرتبطة لأنه ليس لديك إذن لعرضها.",
     "business-process-import-dtd": "يعلن هذا الملف عن DTD وهذا غير مسموح.",
     "business-process-import-file-types": ".bpmn أو .xml أو .json، حتى 5 ميغابايت",
     "business-process-import-invalid-json": "هذا ليس JSON صالحاً.",
