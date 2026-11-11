@@ -53,6 +53,11 @@ interface Options {
   isHeld?: boolean;
   /** the server has a newer draft than the one this editor started from */
   onConflict: () => void;
+  /**
+   * an edit the editor shows but has not applied: leaving stores its `xml` when that is a document
+   * that can be stored, and the tab asks before it closes
+   */
+  unapplied?: () => { xml?: string } | undefined;
 }
 
 /**
@@ -67,6 +72,7 @@ export const useDraftAutosave = ({
   enabled: canSave,
   isHeld,
   onConflict,
+  unapplied,
 }: Options) => {
   const enabled = canSave && !isHeld;
   const { t } = useTranslation();
@@ -78,14 +84,21 @@ export const useDraftAutosave = ({
   latestXml.current = xml;
   const conflict = useRef(onConflict);
   conflict.current = onConflict;
+  const pending = useRef(unapplied);
+  pending.current = unapplied;
+  /** what leaving the page stores: the editor's document, or an edit it shows unapplied */
+  const leavingXml = useCallback(
+    () => pending.current?.()?.xml ?? latestXml.current,
+    []
+  );
   const draftRef = useRef(initial);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
   const inFlight = useRef(0);
   // a save met a newer draft: any later save of this document would overwrite it, so none is sent
   const isConflicted = useRef(false);
-  // the server's draft is known to equal the editor's document only with no save on the wire
+  // the server's draft is known to equal a document only with no save on the wire
   const isUnsaved = useCallback(
-    () => inFlight.current > 0 || latestXml.current !== savedXml.current,
+    (body: string) => inFlight.current > 0 || body !== savedXml.current,
     []
   );
   // the exit save cannot await the async token read, so the latest token is held here
@@ -201,10 +214,11 @@ export const useDraftAutosave = ({
     }
     void refreshToken();
     const saveOnExit = () => {
-      if (isUnsaved() && !isConflicted.current) {
+      const body = leavingXml();
+      if (isUnsaved(body) && !isConflicted.current) {
         void putBusinessProcessDraftOnExit(
           id,
-          latestXml.current,
+          body,
           sha256.current,
           token.current
         );
@@ -212,7 +226,7 @@ export const useDraftAutosave = ({
     };
     // keepalive bodies are capped near 64 KB, so a large document may not survive; ask before leaving
     const confirmLeave = (event: BeforeUnloadEvent) => {
-      if (isUnsaved()) {
+      if (isUnsaved(latestXml.current) || pending.current?.()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -223,14 +237,14 @@ export const useDraftAutosave = ({
     return () => {
       window.removeEventListener('pagehide', saveOnExit);
       window.removeEventListener('beforeunload', confirmLeave);
-      queue.current = queue.current.then(() => write(latestXml.current, true));
+      queue.current = queue.current.then(() => write(leavingXml(), true));
       // the wait counts from the close, so a save that never answers holds back only the reads right after it
       closingSave = Promise.race([
         queue.current,
         new Promise((resolve) => setTimeout(resolve, CLOSING_SAVE_WAIT_MS)),
       ]);
     };
-  }, [enabled, id, isUnsaved, refreshToken, write]);
+  }, [enabled, id, isUnsaved, leavingXml, refreshToken, write]);
 
   return {
     adopt,

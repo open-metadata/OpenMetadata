@@ -71,8 +71,11 @@ import {
 } from '../ProcessCanvas/bpmnProperties.utils';
 import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
 import { defaultElementName } from '../ProcessCanvas/ProcessCanvas.utils';
-import ProcessPropertiesPanel from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
+import ProcessPropertiesPanel, {
+  PanelTab,
+} from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
+import { XmlEdit, xmlProblem } from '../ProcessXmlPanel/ProcessXmlPanel';
 import FileDropTarget from './FileDropTarget';
 import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import {
@@ -210,6 +213,21 @@ const ProcessDesigner = ({
   const [conflict, setConflict] = useState<Conflict>();
   const [isIssueListOpen, setIsIssueListOpen] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab>('properties');
+  const [xmlEdit, setXmlEdit] = useState<XmlEdit>();
+  const xmlEditRef = useRef(xmlEdit);
+  xmlEditRef.current = xmlEdit;
+  const unappliedXml = useCallback(() => {
+    const pending = xmlEditRef.current;
+
+    return (
+      pending && {
+        xml: xmlProblem(pending.text, t)
+          ? undefined
+          : declareUtf8(pending.text),
+      }
+    );
+  }, [t]);
   const { adopt, draft, draftRef, isDirty, isSaving, saveNow, saveThen } =
     useDraftAutosave({
       id,
@@ -219,6 +237,7 @@ const ProcessDesigner = ({
       enabled: canEdit,
       isHeld: isAutosaveHeld,
       onConflict: () => setConflict('draft'),
+      unapplied: unappliedXml,
     });
 
   const parsed = useMemo(() => parseBpmnXml(xml), [xml]);
@@ -475,6 +494,30 @@ const ProcessDesigner = ({
     [linksRef, pushChange, saveThen, sendLinks]
   );
 
+  /**
+   * Applies an edit of the XML tab as Apply does, as one undo step (AC-11.2). A malformed edit shows
+   * the XML tab with what is wrong, so whatever was about to store the diagram stops.
+   */
+  const applyXmlEdit = ():
+    | { isApplied: false }
+    | { isApplied: true; xml?: string } => {
+    if (!xmlEdit) {
+      return { isApplied: true };
+    }
+    const problem = xmlProblem(xmlEdit.text, t);
+    if (problem) {
+      setXmlEdit({ text: xmlEdit.text, problem });
+      setPanelTab('xml');
+
+      return { isApplied: false };
+    }
+    const applied = declareUtf8(xmlEdit.text);
+    push(applied);
+    setXmlEdit(undefined);
+
+    return { isApplied: true, xml: applied };
+  };
+
   const handleSelectIssue = (elementId?: string) => {
     if (elementId && nameOf(elementId) !== undefined) {
       setSelectedId(elementId);
@@ -518,9 +561,13 @@ const ProcessDesigner = ({
   };
 
   const handlePublish = async () => {
+    const shown = applyXmlEdit();
+    if (!shown.isApplied) {
+      return;
+    }
     setIsPublishing(true);
     try {
-      if (!(await saveNow())) {
+      if (!(await saveNow(shown.xml))) {
         return;
       }
       const saved = draftRef.current;
@@ -542,7 +589,8 @@ const ProcessDesigner = ({
 
   /** an explicit save confirms; a failed one has already said why */
   const handleSaveDraft = async () => {
-    if (await saveNow()) {
+    const shown = applyXmlEdit();
+    if (shown.isApplied && (await saveNow(shown.xml))) {
       showSuccessToast(
         t('message.entity-saved-successfully', { entity: t('label.draft') })
       );
@@ -597,11 +645,15 @@ const ProcessDesigner = ({
               links={links}
               model={model}
               selected={element}
+              tab={panelTab}
               xml={xml}
-              onApplyXml={push}
+              xmlEdit={xmlEdit}
+              onApplyXml={() => applyXmlEdit()}
               onChangeLinks={handleChangeLinks}
               onEdit={handleEdit}
+              onTabChange={setPanelTab}
               onUpdateMeta={handleUpdateMeta}
+              onXmlEditChange={setXmlEdit}
             />
           </div>
         </Box>

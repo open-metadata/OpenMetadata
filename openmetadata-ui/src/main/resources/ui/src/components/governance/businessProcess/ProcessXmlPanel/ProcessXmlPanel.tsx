@@ -19,18 +19,26 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Copy01 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyText } from '../BusinessProcessExchange/bpmnExport.actions';
 import { xmlParseError } from '../ProcessCanvas/bpmnEdit.utils';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import { parseFailureText } from '../ProcessCanvas/ProcessCanvas.utils';
 
+/** The XML tab's text while it differs from the diagram, and what is wrong with it once checked. */
+export interface XmlEdit {
+  text: string;
+  problem?: string;
+}
+
 interface ProcessXmlPanelProps {
   xml: string;
   canEdit: boolean;
-  /** replaces the diagram with the edited document; the owner records it as one undo step */
-  onApply: (xml: string) => void;
+  /** absent while the tab shows the diagram's document */
+  edit?: XmlEdit;
+  onEditChange: (edit?: XmlEdit) => void;
+  /** replaces the diagram with the edit, or sets its problem; the owner records it as one undo step */
+  onApply: () => void;
 }
 
 /** What is wrong with `xml` as a BPMN document, or undefined when it can replace the diagram. */
@@ -44,25 +52,17 @@ export const xmlProblem = (xml: string, t: TFunction): string | undefined => {
   return parsed.ok ? undefined : parseFailureText(parsed, t);
 };
 
-const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
+const ProcessXmlPanel = ({
+  xml,
+  canEdit,
+  edit,
+  onEditChange,
+  onApply,
+}: ProcessXmlPanelProps) => {
   const { t } = useTranslation();
-  const [edited, setEdited] = useState<string>();
-  const [problem, setProblem] = useState<string>();
+  const edited = edit?.text;
+  const problem = edit?.problem;
   const text = edited ?? xml;
-
-  const discard = () => {
-    setEdited(undefined);
-    setProblem(undefined);
-  };
-
-  const apply = () => {
-    const found = xmlProblem(text, t);
-    setProblem(found);
-    if (!found) {
-      onApply(text);
-      setEdited(undefined);
-    }
-  };
 
   return (
     <Box data-testid="process-xml-panel" direction="col" gap={3}>
@@ -94,10 +94,7 @@ const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
         spellCheck="false"
         textAreaClassName="tw:font-mono tw:whitespace-pre"
         value={text}
-        onChange={(value) => {
-          setEdited(value);
-          setProblem(undefined);
-        }}
+        onChange={(value) => onEditChange({ text: value })}
       />
       {problem && (
         <Typography
@@ -114,14 +111,14 @@ const ProcessXmlPanel = ({ xml, canEdit, onApply }: ProcessXmlPanelProps) => {
             color="secondary"
             data-testid="process-xml-discard"
             size="sm"
-            onPress={discard}>
+            onPress={() => onEditChange(undefined)}>
             {t('label.discard')}
           </Button>
           <Button
             color="primary"
             data-testid="process-xml-apply"
             size="sm"
-            onPress={apply}>
+            onPress={onApply}>
             {t('label.apply')}
           </Button>
         </Box>

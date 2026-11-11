@@ -13,11 +13,12 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TFunction } from 'i18next';
+import { useState } from 'react';
 import {
   mockCatalogTranslation,
   restoreKeyTranslation,
 } from '../../../../test/unit/catalogTranslation';
-import ProcessXmlPanel, { xmlProblem } from './ProcessXmlPanel';
+import ProcessXmlPanel, { XmlEdit, xmlProblem } from './ProcessXmlPanel';
 
 const XML =
   '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/></bpmn:process></bpmn:definitions>';
@@ -37,6 +38,31 @@ jest.mock('../../../../utils/ToastUtils', () => ({
 
 const t = ((key: string) => key) as unknown as TFunction;
 
+/** The panel as the designer holds it: the edit lives with the owner, which Apply hands the text. */
+const Panel = ({
+  xml,
+  canEdit = true,
+  initialEdit,
+  onApply = jest.fn(),
+}: {
+  xml: string;
+  canEdit?: boolean;
+  initialEdit?: XmlEdit;
+  onApply?: (text?: string) => void;
+}) => {
+  const [edit, setEdit] = useState(initialEdit);
+
+  return (
+    <ProcessXmlPanel
+      canEdit={canEdit}
+      edit={edit}
+      xml={xml}
+      onApply={() => onApply(edit?.text)}
+      onEditChange={setEdit}
+    />
+  );
+};
+
 describe('ProcessXmlPanel', () => {
   describe('live status', () => {
     afterEach(restoreKeyTranslation);
@@ -46,14 +72,14 @@ describe('ProcessXmlPanel', () => {
       ['ru-RU', 'В реальном времени · Строк: 3'],
     ] as const)('reads %s as the live line count', async (language, text) => {
       await mockCatalogTranslation(language);
-      render(<ProcessXmlPanel canEdit xml={'a\nb\nc'} onApply={jest.fn()} />);
+      render(<Panel xml={'a\nb\nc'} />);
 
       expect(screen.getByTestId('process-xml-status')).toHaveTextContent(text);
     });
   });
 
   it('shows the live XML with its line count', () => {
-    render(<ProcessXmlPanel canEdit xml={'a\nb\nc'} onApply={jest.fn()} />);
+    render(<Panel xml={'a\nb\nc'} />);
 
     expect(screen.getByRole('textbox', { name: 'label.bpmn-xml' })).toHaveValue(
       'a\nb\nc'
@@ -65,7 +91,7 @@ describe('ProcessXmlPanel', () => {
   });
 
   it('marks an edit as edited and discards it back to the live XML', () => {
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+    render(<Panel xml={XML} />);
 
     type('<changed/>');
 
@@ -81,48 +107,41 @@ describe('ProcessXmlPanel', () => {
     expect(screen.queryByTestId('process-xml-apply')).not.toBeInTheDocument();
   });
 
-  it('refuses malformed XML with an error and leaves the diagram alone', () => {
-    const onApply = jest.fn();
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={onApply} />);
-
-    type('<bpmn:definitions><oops></bpmn:definitions>');
-    fireEvent.click(screen.getByTestId('process-xml-apply'));
+  it('shows what is wrong with an edit its owner checked', () => {
+    render(
+      <Panel
+        initialEdit={{ text: '<oops>', problem: 'unclosed tag' }}
+        xml={XML}
+      />
+    );
 
     expect(screen.getByTestId('process-xml-error')).toHaveTextContent(
       'message.bpmn-xml-invalid'
     );
-    expect(onApply).not.toHaveBeenCalled();
     expect(screen.getByTestId('process-xml-status')).toHaveTextContent(
       'label.edited'
     );
   });
 
-  it('refuses well-formed XML that is not a BPMN document', () => {
+  it('hands its owner the edited text on Apply and drops the problem once typing resumes', () => {
     const onApply = jest.fn();
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={onApply} />);
+    render(
+      <Panel
+        initialEdit={{ text: '<oops>', problem: 'unclosed tag' }}
+        xml={XML}
+        onApply={onApply}
+      />
+    );
 
-    type('<html/>');
+    type('<fixed/>');
     fireEvent.click(screen.getByTestId('process-xml-apply'));
 
-    expect(onApply).not.toHaveBeenCalled();
-    expect(screen.getByTestId('process-xml-error')).toBeInTheDocument();
-  });
-
-  it('applies valid XML once and returns to the live view', () => {
-    const onApply = jest.fn();
-    const next = XML.replace('id="S"', 'id="S2"');
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={onApply} />);
-
-    type(next);
-    fireEvent.click(screen.getByTestId('process-xml-apply'));
-
-    expect(onApply).toHaveBeenCalledTimes(1);
-    expect(onApply).toHaveBeenCalledWith(next);
-    expect(screen.queryByTestId('process-xml-apply')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('process-xml-error')).not.toBeInTheDocument();
+    expect(onApply).toHaveBeenCalledWith('<fixed/>');
   });
 
   it('is read-only without edit permission', () => {
-    render(<ProcessXmlPanel canEdit={false} xml={XML} onApply={jest.fn()} />);
+    render(<Panel canEdit={false} xml={XML} />);
 
     expect(
       screen.getByRole('textbox', { name: 'label.bpmn-xml' })
@@ -176,7 +195,7 @@ describe('ProcessXmlPanel copy', () => {
     onOrigin(true);
     const writeText = jest.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+    render(<Panel xml={XML} />);
     type('<edited/>');
 
     fireEvent.click(screen.getByTestId('process-xml-copy'));
@@ -189,7 +208,7 @@ describe('ProcessXmlPanel copy', () => {
     onOrigin(false);
     Object.assign(navigator, { clipboard: undefined });
     const copied = selectionCopy(true);
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+    render(<Panel xml={XML} />);
     type('<edited/>');
     const copy = screen.getByTestId('process-xml-copy');
     copy.focus();
@@ -209,7 +228,7 @@ describe('ProcessXmlPanel copy', () => {
   it('tells the user when the browser refuses the copy', async () => {
     onOrigin(false);
     selectionCopy(false);
-    render(<ProcessXmlPanel canEdit xml={XML} onApply={jest.fn()} />);
+    render(<Panel xml={XML} />);
 
     fireEvent.click(screen.getByTestId('process-xml-copy'));
     await waitFor(() => expect(mockShowError).toHaveBeenCalled());

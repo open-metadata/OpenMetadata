@@ -73,7 +73,10 @@ jest.mock('../../../../utils/ToastUtils', () => ({
 
 interface PanelProps {
   selected?: { id: string };
-  onApplyXml: (xml: string) => void;
+  tab: string;
+  xmlEdit?: { text: string; problem?: string };
+  onXmlEditChange: (edit?: { text: string }) => void;
+  onApplyXml: () => void;
   onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
   onEdit: (change: PropertyChange) => void;
   onUpdateMeta: (update: Record<string, string>) => Promise<void>;
@@ -515,7 +518,8 @@ describe('ProcessDesigner', () => {
       'encoding="ISO-8859-1"'
     ).replace('name="Work"', 'name="Caf\u00e9"');
 
-    act(() => panel.onApplyXml(edited));
+    act(() => panel.onXmlEditChange({ text: edited }));
+    act(() => panel.onApplyXml());
 
     expect(canvasXml()).toContain('encoding="UTF-8"');
     expect(canvasXml()).toContain('name="Caf\u00e9"');
@@ -523,6 +527,96 @@ describe('ProcessDesigner', () => {
     act(() => canvasEdit?.onUndo());
 
     expect(canvasXml()).toBe(XML);
+  });
+
+  describe('an edit in the XML tab not applied yet', () => {
+    const EDITED = XML.replace('name="Work"', 'name="Edited"');
+    const typeXml = (text: string) =>
+      act(() => panel.onXmlEditChange({ text }));
+    const bodies = () =>
+      (putBusinessProcessDraft as jest.Mock).mock.calls.map(([, body]) => body);
+
+    it('refuses malformed XML on Apply, says why and leaves the diagram alone', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml('<bpmn:definitions><oops></bpmn:definitions>');
+
+      act(() => panel.onApplyXml());
+
+      expect(panel.xmlEdit?.problem).toEqual(expect.any(String));
+      expect(canvasXml()).toBe(XML);
+      expect(canvasEdit?.canUndo).toBe(false);
+    });
+
+    it('is applied as one undo step and saved by Save draft, which then confirms', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml(EDITED);
+
+      fireEvent.click(screen.getByTestId('business-process-save'));
+      await waitFor(() => expect(showSuccessToast).toHaveBeenCalled());
+
+      expect(bodies()).toEqual([EDITED]);
+      expect(canvasXml()).toBe(EDITED);
+      expect(panel.xmlEdit).toBeUndefined();
+
+      act(() => canvasEdit?.onUndo());
+
+      expect(canvasXml()).toBe(XML);
+    });
+
+    it('stops Save draft and Publish when it is malformed, showing the XML tab with what is wrong', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml('<bpmn:definitions><oops></bpmn:definitions>');
+
+      fireEvent.click(screen.getByTestId('business-process-save'));
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await act(async () => jest.advanceTimersByTime(3000));
+
+      expect(panel.tab).toBe('xml');
+      expect(panel.xmlEdit?.problem).toEqual(expect.any(String));
+      expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+      expect(publishBusinessProcess).not.toHaveBeenCalled();
+      expect(showSuccessToast).not.toHaveBeenCalled();
+    });
+
+    it('is applied and saved before Publish publishes', async () => {
+      (publishBusinessProcess as jest.Mock).mockResolvedValue(businessProcess);
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml(EDITED);
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
+
+      expect(bodies()).toEqual([EDITED]);
+      expect((publishBusinessProcess as jest.Mock).mock.calls[0][1]).toBe(
+        'next'
+      );
+    });
+
+    it('is stored by the closing save when the designer is left', async () => {
+      const { unmount } = renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml(EDITED);
+
+      unmount();
+      await act(async () => undefined);
+
+      expect(bodies()).toEqual([EDITED]);
+    });
+
+    it('asks before the tab closes, even when it is malformed', async () => {
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      typeXml('<oops>');
+      const event = new Event('beforeunload', { cancelable: true });
+
+      window.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+    });
   });
 
   describe('a document that declares another encoding', () => {

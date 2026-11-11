@@ -448,7 +448,9 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   that did not go through in full is followed by a read of the draft's links.
 - Every edit is a function in `bpmnEdit.utils.ts` that `editXml` runs on a parsed copy of the XML.
   The serialized XML is declared UTF-8, because it is sent as UTF-8. The XML tab refuses malformed
-  XML before any edit runs.
+  XML before any edit runs. **Save draft**, **Publish** and leaving the designer first apply a
+  well-formed edit of the XML tab as **Apply** does; a malformed one shows the tab with its error and
+  stops **Save draft** and **Publish**, and closing the tab with an unapplied edit asks first.
 - The palette covers the spec's section 5. Every other element in a file is kept, drawn, selectable,
   movable, renamable and deletable. Import converts nothing.
 - `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a

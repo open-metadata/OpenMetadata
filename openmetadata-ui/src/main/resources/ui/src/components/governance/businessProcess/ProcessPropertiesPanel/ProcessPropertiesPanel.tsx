@@ -20,12 +20,14 @@ import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { BpmnModel, EdgeInfo, ShapeInfo } from '../ProcessCanvas/bpmn.types';
 import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import ProcessElementPanel from '../ProcessElementPanel/ProcessElementPanel';
-import ProcessXmlPanel from '../ProcessXmlPanel/ProcessXmlPanel';
+import ProcessXmlPanel, { XmlEdit } from '../ProcessXmlPanel/ProcessXmlPanel';
 import ProcessMetaForm from './ProcessMetaForm';
 import { MetaUpdate, ProcessCounts } from './ProcessPropertiesPanel.types';
 
 const PROPERTIES_TAB = 'properties';
 const XML_TAB = 'xml';
+
+export type PanelTab = typeof PROPERTIES_TAB | typeof XML_TAB;
 
 interface ProcessPropertiesPanelProps {
   businessProcess: BusinessProcess;
@@ -40,7 +42,12 @@ interface ProcessPropertiesPanelProps {
   /** the selected element or flow; the process itself when absent */
   selected?: ShapeInfo | EdgeInfo;
   xml: string;
-  onApplyXml: (xml: string) => void;
+  tab: PanelTab;
+  onTabChange: (tab: PanelTab) => void;
+  /** an edit of the XML tab not applied yet */
+  xmlEdit?: XmlEdit;
+  onXmlEditChange: (edit?: XmlEdit) => void;
+  onApplyXml: () => void;
   onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
   onEdit: (change: PropertyChange) => void;
   onUpdateMeta: (update: MetaUpdate) => Promise<void>;
@@ -55,6 +62,10 @@ const ProcessPropertiesPanel = ({
   model,
   selected,
   xml,
+  tab,
+  onTabChange,
+  xmlEdit,
+  onXmlEditChange,
   onApplyXml,
   onChangeLinks,
   onEdit,
@@ -63,7 +74,9 @@ const ProcessPropertiesPanel = ({
   const { t } = useTranslation();
 
   return (
-    <Tabs defaultSelectedKey={PROPERTIES_TAB}>
+    <Tabs
+      selectedKey={tab}
+      onSelectionChange={(key) => onTabChange(key as PanelTab)}>
       <TabList size="sm" type="underline">
         <Tab data-testid="process-tab-properties" id={PROPERTIES_TAB}>
           {t('label.properties')}
@@ -96,15 +109,13 @@ const ProcessPropertiesPanel = ({
           />
         )}
       </TabPanel>
-      {/* mounted while inactive so an unapplied XML edit survives a tab switch; react-aria only makes it inert */}
-      <TabPanel
-        shouldForceMount
-        className="tw:pt-4 tw:data-[inert]:hidden"
-        id={XML_TAB}>
+      <TabPanel className="tw:pt-4" id={XML_TAB}>
         <ProcessXmlPanel
           canEdit={flags.canEditAll}
+          edit={xmlEdit}
           xml={xml}
           onApply={onApplyXml}
+          onEditChange={onXmlEditChange}
         />
       </TabPanel>
     </Tabs>
