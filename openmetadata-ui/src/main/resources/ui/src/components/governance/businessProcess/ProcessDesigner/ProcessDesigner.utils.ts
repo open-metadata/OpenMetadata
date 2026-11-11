@@ -86,10 +86,67 @@ const asChange = ({ elementId, entity }: ElementLink): ElementLink => ({
   entity: { id: entity.id, type: entity.type },
 });
 
+/** What one step of the undo history did to the draft's links. */
+export interface LinkStep {
+  add: ElementLink[];
+  remove: ElementLink[];
+}
+
+const keysOf = (links: ElementLink[] = []) => new Set(links.map(linkKey));
+
 /**
- * The change that turns the links on screen into the links of `target`, or undefined when there is
- * none or either side is unknown. A link to a deleted entity, or one whose element `target.xml` lacks,
- * cannot be added, so it is left out.
+ * The part of `change` the server holds, from the draft's links before and after it: an added link
+ * that is there now and was not before, and a removed link that was there and is gone. A link
+ * another editor changed meanwhile is not named by `change`, so it is never part of the step.
+ */
+export const storedStep = (
+  change: BusinessProcessLinkChange,
+  before: ElementLink[] = [],
+  after: ElementLink[] = []
+): LinkStep | undefined => {
+  const [added, removed] = [keysOf(change.add), keysOf(change.remove)];
+  const [was, is] = [keysOf(before), keysOf(after)];
+  const add = after.filter(
+    (link) => added.has(linkKey(link)) && !was.has(linkKey(link))
+  );
+  const remove = before.filter(
+    (link) => removed.has(linkKey(link)) && !is.has(linkKey(link))
+  );
+
+  return add.length + remove.length > 0 ? { add, remove } : undefined;
+};
+
+export const invertStep = ({ add, remove }: LinkStep): LinkStep => ({
+  add: remove,
+  remove: add,
+});
+
+/**
+ * `step` as the change to send over the document `xml`, or undefined when nothing is left to send.
+ * A link to a deleted entity, or one whose element `xml` lacks, cannot be added, so it is left out.
+ */
+export const changeOfStep = (
+  { add: adding, remove: removing }: LinkStep,
+  xml: string
+): BusinessProcessLinkChange | undefined => {
+  const live = adding.filter(({ deleted }) => !deleted);
+  const elements =
+    live.length > 0
+      ? elementsById(new DOMParser().parseFromString(xml, 'application/xml'))
+      : undefined;
+  const add = live
+    .filter(({ elementId }) => elements?.has(elementId))
+    .map(asChange);
+  const remove = removing.map(asChange);
+
+  return add.length + remove.length > 0
+    ? { ...(add.length > 0 && { add }), ...(remove.length > 0 && { remove }) }
+    : undefined;
+};
+
+/**
+ * The change that turns the links on screen into `target.links` over the document `target.xml`, or
+ * undefined when there is none or either side is unknown.
  */
 export const linkChangeTo = (
   shown: ElementLink[] | undefined,
@@ -98,25 +155,13 @@ export const linkChangeTo = (
   if (!shown || !target.links) {
     return undefined;
   }
-  const shownKeys = new Set(shown.map(linkKey));
-  const targetKeys = new Set(target.links.map(linkKey));
-  const missing = target.links.filter(
-    (link) => !link.deleted && !shownKeys.has(linkKey(link))
-  );
-  const elements =
-    missing.length > 0
-      ? elementsById(
-          new DOMParser().parseFromString(target.xml, 'application/xml')
-        )
-      : undefined;
-  const add = missing
-    .filter(({ elementId }) => elements?.has(elementId))
-    .map(asChange);
-  const remove = shown
-    .filter((link) => !targetKeys.has(linkKey(link)))
-    .map(asChange);
+  const [shownKeys, targetKeys] = [keysOf(shown), keysOf(target.links)];
 
-  return add.length + remove.length > 0
-    ? { ...(add.length > 0 && { add }), ...(remove.length > 0 && { remove }) }
-    : undefined;
+  return changeOfStep(
+    {
+      add: target.links.filter((link) => !shownKeys.has(linkKey(link))),
+      remove: shown.filter((link) => !targetKeys.has(linkKey(link))),
+    },
+    target.xml
+  );
 };

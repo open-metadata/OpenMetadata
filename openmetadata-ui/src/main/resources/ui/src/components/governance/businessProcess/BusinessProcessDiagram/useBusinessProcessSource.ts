@@ -27,8 +27,9 @@ const isNotFound = (error: unknown) =>
 
 /**
  * What the designer opens on: the draft for people who can edit, the published document for
- * everyone else, with the links of that same version. An editor waits for the draft's links too,
- * because the designer's undo history starts from them.
+ * everyone else, with the links of that same version. An editor waits for the draft's links as the
+ * server holds them now, never the ones cached from an earlier visit, which another editor may have
+ * changed since.
  */
 export const useBusinessProcessSource = (
   { id, document }: Pick<BusinessProcess, 'id' | 'document'>,
@@ -56,6 +57,7 @@ export const useBusinessProcessSource = (
   const linksQuery = useQuery({
     queryKey: linksKey,
     queryFn: () => getBusinessProcessLinks(id, canEdit ? 'draft' : 'published'),
+    ...(canEdit && { gcTime: 0 }),
   });
 
   useEffect(() => {

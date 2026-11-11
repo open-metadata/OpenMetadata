@@ -76,13 +76,17 @@ import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.typ
 import FileDropTarget from './FileDropTarget';
 import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import {
+  changeOfStep,
   countElements,
   countFlows,
   countLinksByElement,
   findElement,
+  invertStep,
   linkChangeTo,
+  LinkStep,
   metaMirror,
   processCounts,
+  storedStep,
 } from './ProcessDesigner.utils';
 import ProcessDesignerHeader from './ProcessDesignerHeader';
 import { countIssues } from './ProcessIssues.utils';
@@ -97,8 +101,8 @@ const ProcessCanvas = withSuspenseFallback(
 
 const NUDGE_KEY = 'nudge';
 
-/** a step of the undo history: the document and the draft's links the caller may view, undefined when not loaded */
-type DesignerStep = HistoryEntry<ElementLink[] | undefined>;
+/** a step of the undo history: the document, and what the step did to the draft's links */
+type DesignerStep = HistoryEntry<LinkStep>;
 
 export interface ReplaceOutcome {
   /** the draft holds the new document */
@@ -193,12 +197,12 @@ const ProcessDesigner = ({
     canUndo,
     canRedo,
     push,
-    pushLinks,
-    replaceLinks,
+    pushChange,
+    replaceChange,
     moveTo,
     undo,
     redo,
-  } = useXmlHistory(initialXml ?? blankDiagramXml(), links?.links);
+  } = useXmlHistory<LinkStep>(initialXml ?? blankDiagramXml());
   const [opened] = useState(xml);
   const [selectedId, setSelectedId] = useState<string>();
   const [routing, setRouting] = useState<Routing>('orthogonal');
@@ -252,16 +256,17 @@ const ProcessDesigner = ({
   );
 
   /**
-   * Moves to a step of the history. A step whose links differ from the ones on screen first saves its
-   * document, so the elements its links name exist, then sends the difference, and moves only once the
-   * server holds it; a failed change leaves the history where it was.
+   * Moves to a step of the history. An undo or redo that changes links first saves the document of
+   * the step it moves to, so the elements its links name exist, then sends only the links that step
+   * changed, and moves once the server holds them; a failed change leaves the history where it was.
+   * Links another editor changed are never named, so they stay.
    */
   const travel = useCallback(
-    (to: DesignerStep | undefined, step: () => void) => {
+    (to: DesignerStep | undefined, step: () => void, links?: LinkStep) => {
       if (!to || isTravelling.current) {
         return;
       }
-      const change = linkChangeTo(linksRef.current?.links, to);
+      const change = links && changeOfStep(links, to.xml);
       if (!change) {
         step();
 
@@ -275,14 +280,14 @@ const ProcessDesigner = ({
           isTravelling.current = false;
         });
     },
-    [entry, linksRef, moveTo, saveThen, sendLinks]
+    [entry, moveTo, saveThen, sendLinks]
   );
   const handleUndo = useCallback(
-    () => travel(previous, undo),
-    [previous, travel, undo]
+    () => travel(previous, undo, entry.change && invertStep(entry.change)),
+    [entry, previous, travel, undo]
   );
   const handleRedo = useCallback(
-    () => travel(next, redo),
+    () => travel(next, redo, next?.change),
     [next, redo, travel]
   );
 
@@ -411,8 +416,8 @@ const ProcessDesigner = ({
 
   /**
    * One step that swaps the diagram and its links: the old diagram's links the caller may view go and
-   * `imported` come, once the draft holds the new document. The step then records the links the server
-   * holds, so an undo restores what was there and a refused link is not counted as added.
+   * `imported` come, once the draft holds the new document. The step then records what of that the
+   * server stored, so an undo restores what was there and a refused link is not counted as added.
    */
   const replaceXml = useCallback(
     async (
@@ -421,21 +426,24 @@ const ProcessDesigner = ({
     ): Promise<ReplaceOutcome> => {
       const held = declareUtf8(nextXml);
       const refused: ElementLink[] = [];
-      pushLinks(imported, held);
-      let stored = linksRef.current?.links;
+      const asked: LinkStep = { add: imported, remove: [] };
+      pushChange(asked, held);
       const isSaved = await saveNow(held);
+      const before = linksRef.current?.links;
       const change =
-        isSaved && linkChangeTo(stored, { xml: held, links: imported });
+        isSaved && linkChangeTo(before, { xml: held, links: imported });
       if (change) {
-        stored = (
-          await sendLinks(change, ({ add = [] }) => refused.push(...add))
-        ).links;
+        const { links: after } = await sendLinks(change, ({ add = [] }) =>
+          refused.push(...add)
+        );
+        replaceChange(asked, storedStep(change, before, after));
+      } else {
+        replaceChange(asked);
       }
-      replaceLinks(imported, stored);
 
       return { isSaved, refused };
     },
-    [linksRef, pushLinks, replaceLinks, saveNow, sendLinks]
+    [linksRef, pushChange, replaceChange, saveNow, sendLinks]
   );
 
   const handleChangeLinks = useCallback(
@@ -444,12 +452,14 @@ const ProcessDesigner = ({
       if (!(await saveNow())) {
         return;
       }
-      const { links: stored, isComplete } = await sendLinks(change);
-      if (isComplete) {
-        pushLinks(stored);
+      const before = linksRef.current?.links;
+      const { links: after } = await sendLinks(change);
+      const stored = storedStep(change, before, after);
+      if (stored) {
+        pushChange(stored);
       }
     },
-    [pushLinks, saveNow, sendLinks]
+    [linksRef, pushChange, saveNow, sendLinks]
   );
 
   const handleSelectIssue = (elementId?: string) => {

@@ -16,19 +16,19 @@ import {
   MAX_XML_HISTORY_BYTES,
   MAX_XML_HISTORY_STEPS,
   moveTo,
-  pushLinks,
+  pushChange,
   pushXml,
-  replaceLinks,
+  replaceChange,
   startHistory,
   useXmlHistory,
   XmlHistory,
   XML_COALESCE_WINDOW_MS,
 } from './useXmlHistory';
 
-const docs = <L>({ entries }: XmlHistory<L>) => entries.map(({ xml }) => xml);
+const docs = <C>({ entries }: XmlHistory<C>) => entries.map(({ xml }) => xml);
 
 const pushAll = (start: string, xmls: string[]) =>
-  xmls.reduce((h, xml) => pushXml(h, xml), startHistory(start, undefined));
+  xmls.reduce((h, xml) => pushXml(h, xml), startHistory(start));
 
 describe('pushXml', () => {
   it('keeps 100 undo steps and drops the oldest document on the 101st edit', () => {
@@ -71,7 +71,7 @@ describe('pushXml', () => {
       { xml: 'New', at: 400 },
     ].reduce(
       (h, { xml, at }) => pushXml(h, xml, { key: 'name:Task_1', now: at }),
-      startHistory('', undefined)
+      startHistory('')
     );
 
     expect(docs(typed)).toEqual(['', 'New']);
@@ -80,10 +80,7 @@ describe('pushXml', () => {
 
   it('holds every document as it is sent, with a declaration that names UTF-8', () => {
     const history = pushXml(
-      startHistory(
-        '<?xml version="1.0" encoding="ISO-8859-1"?><a/>',
-        undefined
-      ),
+      startHistory('<?xml version="1.0" encoding="ISO-8859-1"?><a/>'),
       "<?xml version='1.0' encoding='UTF-16' standalone='no'?><b/>"
     );
 
@@ -94,7 +91,7 @@ describe('pushXml', () => {
   });
 
   it('starts a new step for another field, a pause, or an edit without a key', () => {
-    const base = pushXml(startHistory('', undefined), 'a', {
+    const base = pushXml(startHistory(''), 'a', {
       key: 'name:T',
       now: 0,
     });
@@ -113,7 +110,7 @@ describe('pushXml', () => {
 
 describe('useXmlHistory', () => {
   it('walks back and forward through the pushed documents', () => {
-    const { result } = renderHook(() => useXmlHistory('v0', undefined));
+    const { result } = renderHook(() => useXmlHistory('v0'));
 
     act(() => result.current.push('v1'));
     act(() => result.current.push('v2'));
@@ -135,7 +132,7 @@ describe('useXmlHistory', () => {
   });
 
   it('undoes a typed word in one step and does not merge across an undo', () => {
-    const { result } = renderHook(() => useXmlHistory('v0', undefined));
+    const { result } = renderHook(() => useXmlHistory('v0'));
 
     act(() => result.current.push('N', 'name:T'));
     act(() => result.current.push('Ne', 'name:T'));
@@ -152,48 +149,50 @@ describe('useXmlHistory', () => {
   });
 });
 
-describe('links in the history', () => {
-  const linked = ['Task_1 -> orders'];
-  const imported = ['Task_9 -> customers'];
+describe('changes beside the document', () => {
+  const linked = 'add Task_1 -> orders';
+  const imported = 'swap for Task_9 -> customers';
 
-  it('carries the links of a step through the document edits made on top of it', () => {
-    const history = pushXml(pushLinks(startHistory('a', []), linked), 'b');
-
-    expect(history.entries.map(({ links }) => links)).toEqual([
-      [],
-      linked,
-      linked,
-    ]);
-    expect(docs(history)).toEqual(['a', 'a', 'b']);
-  });
-
-  it('records new links over a new document as one step', () => {
-    const history = pushLinks(startHistory('a', linked), imported, 'b');
+  it('holds a change only in the step that made it, never in the document edits after it', () => {
+    const history = pushXml(pushChange(startHistory<string>('a'), linked), 'b');
 
     expect(history.entries).toEqual([
-      { xml: 'a', links: linked },
-      { xml: 'b', links: imported },
+      { xml: 'a' },
+      { xml: 'a', change: linked },
+      { xml: 'b' },
     ]);
   });
 
-  it('puts the stored links in place of the asked ones in that step and the edits after it', () => {
-    const stored = ['Task_9 -> customers (stored)'];
+  it('records a change over a new document as one step', () => {
+    const history = pushChange(startHistory<string>('a'), imported, 'b');
+
+    expect(history.entries).toEqual([
+      { xml: 'a' },
+      { xml: 'b', change: imported },
+    ]);
+  });
+
+  it('puts the stored change in place of the asked one, or leaves a document edit when nothing was stored', () => {
     const asked = pushXml(
-      pushLinks(startHistory('a', linked), imported, 'b'),
+      pushChange(startHistory<string>('a'), imported, 'b'),
       'c'
     );
-    const history = replaceLinks(asked, imported, stored);
 
-    expect(history.entries.map(({ links }) => links)).toEqual([
-      linked,
-      stored,
-      stored,
+    expect(replaceChange(asked, imported, 'stored').entries).toEqual([
+      { xml: 'a' },
+      { xml: 'b', change: 'stored' },
+      { xml: 'c' },
     ]);
-    expect(history.index).toBe(2);
+    expect(replaceChange(asked, imported).entries).toEqual([
+      { xml: 'a' },
+      { xml: 'b', change: undefined },
+      { xml: 'c' },
+    ]);
+    expect(replaceChange(asked, imported).index).toBe(2);
   });
 
   it('moves to a step only while the step it left from is still the current one', () => {
-    const history = pushXml(startHistory('a', linked), 'b');
+    const history = pushXml(startHistory<string>('a'), 'b');
     const [first, second] = history.entries;
 
     expect(moveTo(history, second, first).index).toBe(0);
@@ -204,20 +203,20 @@ describe('links in the history', () => {
   });
 });
 
-describe('useXmlHistory with links', () => {
-  it('exposes the steps around the current one with their links', () => {
-    const { result } = renderHook(() => useXmlHistory('v0', ['none']));
+describe('useXmlHistory with changes', () => {
+  it('exposes the steps around the current one with their changes', () => {
+    const { result } = renderHook(() => useXmlHistory<string>('v0'));
 
-    act(() => result.current.pushLinks(['one'], 'v1'));
+    act(() => result.current.pushChange('one', 'v1'));
 
-    expect(result.current.previous).toEqual({ xml: 'v0', links: ['none'] });
-    expect(result.current.entry).toEqual({ xml: 'v1', links: ['one'] });
+    expect(result.current.previous).toEqual({ xml: 'v0' });
+    expect(result.current.entry).toEqual({ xml: 'v1', change: 'one' });
     expect(result.current.next).toBeUndefined();
 
     const { entry, previous } = result.current;
     act(() => previous && result.current.moveTo(entry, previous));
 
     expect(result.current.xml).toBe('v0');
-    expect(result.current.next).toEqual({ xml: 'v1', links: ['one'] });
+    expect(result.current.next).toEqual({ xml: 'v1', change: 'one' });
   });
 });

@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   getBusinessProcessDocument,
@@ -176,6 +183,55 @@ describe('BusinessProcessDiagram', () => {
     expect(getBusinessProcessDocument).not.toHaveBeenCalled();
     expect(screen.getByTestId('business-process-import')).toBeInTheDocument();
     expect(screen.getByTestId('business-process-export')).toBeInTheDocument();
+  });
+
+  it('opens an editor again on the links the server holds now, not the ones read when it last opened', async () => {
+    (getBusinessProcessDraft as jest.Mock).mockResolvedValue({
+      draft: { sha256: 'drf' },
+      issues: [],
+      publicationStatus: 'Draft',
+      xml: '<draft/>',
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { gcTime: 30 * 60 * 1000, retry: false } },
+    });
+    const diagram = (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <BusinessProcessDiagram
+            businessProcess={businessProcess as never}
+            flags={editor}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const first = render(diagram);
+
+    expect(await screen.findByTestId('designer')).toHaveTextContent('|1');
+
+    first.unmount();
+    // the list page shows meanwhile
+    act(() => jest.advanceTimersByTime(1000));
+    let answer: ((links: unknown) => void) | undefined;
+    (getBusinessProcessLinks as jest.Mock).mockReturnValue(
+      new Promise((resolve) => (answer = resolve))
+    );
+
+    render(diagram);
+    await waitFor(() =>
+      expect(getBusinessProcessDraft).toHaveBeenCalledTimes(2)
+    );
+    for (const _ of [1, 2, 3]) {
+      await act(async () => jest.advanceTimersByTime(50));
+    }
+
+    expect(screen.queryByTestId('designer')).toBeNull();
+
+    await act(async () =>
+      answer?.({ hiddenLinks: 0, linkTargets: [], links: [{}, {}] })
+    );
+
+    expect(await screen.findByTestId('designer')).toHaveTextContent('|2');
   });
 
   it('opens a process that was just created on the draft it saved, though nothing is published', async () => {

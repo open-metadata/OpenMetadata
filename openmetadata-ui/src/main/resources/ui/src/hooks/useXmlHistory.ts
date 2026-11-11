@@ -20,15 +20,18 @@ export const MAX_XML_HISTORY_BYTES = 20 * 1024 * 1024;
 /** Edits with the same key closer together than this are one undo step. */
 export const XML_COALESCE_WINDOW_MS = 1500;
 
-export interface HistoryEntry<L> {
+export interface HistoryEntry<C> {
   /** the document as it is sent: a string goes out as UTF-8, so that is what it declares */
   xml: string;
-  /** what the step holds beside the document; an edit of the document keeps the step before's */
-  links: L;
+  /**
+   * what the step changed beside the document, which an undo reverts and a redo makes again;
+   * absent for an edit of the document alone
+   */
+  change?: C;
 }
 
-export interface XmlHistory<L> {
-  entries: readonly HistoryEntry<L>[];
+export interface XmlHistory<C> {
+  entries: readonly HistoryEntry<C>[];
   /** UTF-8 size of each entry's document */
   sizes: readonly number[];
   index: number;
@@ -38,10 +41,10 @@ export interface XmlHistory<L> {
 
 const byteSize = (xml: string) => new Blob([xml]).size;
 
-export const startHistory = <L>(xml: string, links: L): XmlHistory<L> => {
+export const startHistory = <C>(xml: string): XmlHistory<C> => {
   const held = declareUtf8(xml);
 
-  return { entries: [{ xml: held, links }], sizes: [byteSize(held)], index: 0 };
+  return { entries: [{ xml: held }], sizes: [byteSize(held)], index: 0 };
 };
 
 /**
@@ -50,11 +53,11 @@ export const startHistory = <L>(xml: string, links: L): XmlHistory<L> => {
  * coalescing window, replaces the current entry instead, so the keystrokes of
  * one field undo together.
  */
-const append = <L>(
-  history: XmlHistory<L>,
-  entry: HistoryEntry<L>,
+const append = <C>(
+  history: XmlHistory<C>,
+  entry: HistoryEntry<C>,
   edit?: { key: string; now: number }
-): XmlHistory<L> => {
+): XmlHistory<C> => {
   const { last, index } = history;
   const coalesces =
     edit !== undefined &&
@@ -81,52 +84,46 @@ const append = <L>(
   };
 };
 
-/** A new document as one step; it keeps the links of the step it follows. */
-export const pushXml = <L>(
-  history: XmlHistory<L>,
+/** A new document as one step that changes nothing beside it. */
+export const pushXml = <C>(
+  history: XmlHistory<C>,
   xml: string,
   edit?: { key: string; now: number }
-): XmlHistory<L> =>
-  append(
-    history,
-    { xml: declareUtf8(xml), links: history.entries[history.index].links },
-    edit
-  );
+): XmlHistory<C> => append(history, { xml: declareUtf8(xml) }, edit);
 
-/** New links as one step, over `xml` or else the same document. */
-export const pushLinks = <L>(
-  history: XmlHistory<L>,
-  links: L,
+/** A change beside the document as one step, over `xml` or else the same document. */
+export const pushChange = <C>(
+  history: XmlHistory<C>,
+  change: C,
   xml?: string
-): XmlHistory<L> =>
+): XmlHistory<C> =>
   append(history, {
     xml:
       xml === undefined ? history.entries[history.index].xml : declareUtf8(xml),
-    links,
+    change,
   });
 
 /**
- * Gives every entry that holds `from` the links `to` instead, without adding a step. Entries hold
- * links by reference and an edit of the document passes them on, so these are the step that took
- * `from` and every edit made on top of it.
+ * Gives the step that holds the change `from` the change `to` instead, without adding a step, as
+ * once the server answered what of `from` it stored; `to` absent leaves that step a document edit.
  */
-export const replaceLinks = <L>(
-  history: XmlHistory<L>,
-  from: L,
-  to: L
-): XmlHistory<L> => ({
+export const replaceChange = <C>(
+  history: XmlHistory<C>,
+  from: C,
+  to?: C
+): XmlHistory<C> => ({
   ...history,
   entries: history.entries.map((entry) =>
-    entry.links === from ? { ...entry, links: to } : entry
+    entry.change === from ? { xml: entry.xml, change: to } : entry
   ),
 });
 
 /** Moves to `to` only while `from` is still the current entry, so an edit made meanwhile is never undone. */
-export const moveTo = <L>(
-  history: XmlHistory<L>,
-  from: HistoryEntry<L>,
-  to: HistoryEntry<L>
-): XmlHistory<L> => {
+export const moveTo = <C>(
+  history: XmlHistory<C>,
+  from: HistoryEntry<C>,
+  to: HistoryEntry<C>
+): XmlHistory<C> => {
   const index = history.entries.indexOf(to);
 
   return history.entries[history.index] === from && index >= 0
@@ -135,12 +132,12 @@ export const moveTo = <L>(
 };
 
 /**
- * Undo and redo over serialized XML and what each step holds beside it, bounded by step count and
+ * Undo and redo over serialized XML and what each step changed beside it, bounded by step count and
  * total size.
  */
-export const useXmlHistory = <L>(initial: string, initialLinks: L) => {
-  const [history, setHistory] = useState<XmlHistory<L>>(() =>
-    startHistory(initial, initialLinks)
+export const useXmlHistory = <C>(initial: string) => {
+  const [history, setHistory] = useState<XmlHistory<C>>(() =>
+    startHistory(initial)
   );
 
   const push = useCallback(
@@ -154,16 +151,16 @@ export const useXmlHistory = <L>(initial: string, initialLinks: L) => {
       ),
     []
   );
-  const addLinks = useCallback(
-    (links: L, xml?: string) => setHistory((h) => pushLinks(h, links, xml)),
+  const addChange = useCallback(
+    (change: C, xml?: string) => setHistory((h) => pushChange(h, change, xml)),
     []
   );
-  const setLinks = useCallback(
-    (from: L, to: L) => setHistory((h) => replaceLinks(h, from, to)),
+  const setChange = useCallback(
+    (from: C, to?: C) => setHistory((h) => replaceChange(h, from, to)),
     []
   );
   const move = useCallback(
-    (from: HistoryEntry<L>, to: HistoryEntry<L>) =>
+    (from: HistoryEntry<C>, to: HistoryEntry<C>) =>
       setHistory((h) => moveTo(h, from, to)),
     []
   );
@@ -189,14 +186,14 @@ export const useXmlHistory = <L>(initial: string, initialLinks: L) => {
 
   return {
     entry: entries[index],
-    previous: entries[index - 1] as HistoryEntry<L> | undefined,
-    next: entries[index + 1] as HistoryEntry<L> | undefined,
+    previous: entries[index - 1] as HistoryEntry<C> | undefined,
+    next: entries[index + 1] as HistoryEntry<C> | undefined,
     xml: entries[index].xml,
     canUndo: index > 0,
     canRedo: index < entries.length - 1,
     push,
-    pushLinks: addLinks,
-    replaceLinks: setLinks,
+    pushChange: addChange,
+    replaceChange: setChange,
     moveTo: move,
     undo,
     redo,

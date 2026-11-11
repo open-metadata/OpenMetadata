@@ -434,10 +434,14 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 
 - `ProcessCanvas` draws on reactflow 11 and loads lazily. Zoom runs from 20 % to 300 % with fit, the
   grid is 10 px, and undo keeps 100 steps and at most 20 MiB of XML, with edits to one field within
-  1,500 ms as one step. Each step also holds the draft's links the caller may view. A link edit in
-  the asset panel and an import are steps. Undo and redo to a step whose links differ save its
-  document first, then send the difference as `PATCH .../links`, and move only once the server holds
-  it. A refused change keeps the step, shows the error and reloads the links.
+  1,500 ms as one step. A link edit in the asset panel and an import are steps that also record
+  what they did to the draft's links: the links of that change the server added and removed, never
+  the whole set. Undo sends the inverse of that change and redo the change itself as
+  `PATCH .../links`, after saving the document of the step they move to, and the history moves only
+  once the server holds it. An undo of a diagram edit sends no link change, so a link another editor
+  added stays, however it reached this designer. A refused change keeps the step, shows the error and
+  reloads the links. An editor opens on the draft's links as the server holds them, never a cached
+  copy.
 - Link changes go out in requests of at most 1,000 links, removals first, one after another. Each
   response replaces the links on screen and with them the `linksRevision` a publish names. A change
   that did not go through in full is followed by a read of the draft's links.

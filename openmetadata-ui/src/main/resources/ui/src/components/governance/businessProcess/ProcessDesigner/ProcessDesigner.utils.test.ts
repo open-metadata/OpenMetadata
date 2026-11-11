@@ -12,9 +12,12 @@
  */
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import {
+  changeOfStep,
   countElements,
   countFlows,
+  invertStep,
   linkChangeTo,
+  storedStep,
 } from './ProcessDesigner.utils';
 
 const QUOTED = 'Q3 "close"';
@@ -58,6 +61,54 @@ describe('linkChangeTo', () => {
     expect(
       linkChangeTo([link(QUOTED, 'orders')], { xml: XML })
     ).toBeUndefined();
+  });
+});
+
+describe('storedStep', () => {
+  const sent = (elementId: string, id: string) => ({
+    elementId,
+    entity: { id, type: 'table' },
+  });
+
+  it('holds only the links the change named that the server stored, not those of another editor', () => {
+    expect(
+      storedStep(
+        {
+          add: [sent(QUOTED, 'orders'), sent(QUOTED, 'refused')],
+          remove: [sent(QUOTED, 'old')],
+        },
+        [link(QUOTED, 'old'), link(QUOTED, 'gone-elsewhere')],
+        [link(QUOTED, 'orders'), link(QUOTED, 'theirs')]
+      )
+    ).toEqual({ add: [link(QUOTED, 'orders')], remove: [link(QUOTED, 'old')] });
+  });
+
+  it('is nothing when the change added a link that was there already', () => {
+    expect(
+      storedStep(
+        { add: [sent(QUOTED, 'orders')] },
+        [link(QUOTED, 'orders')],
+        [link(QUOTED, 'orders')]
+      )
+    ).toBeUndefined();
+  });
+});
+
+describe('changeOfStep', () => {
+  it('sends the inverse of a step, re-adding only links the document can hold to live entities', () => {
+    const step = {
+      add: [link(QUOTED, 'orders')],
+      remove: [
+        link(QUOTED, 'old'),
+        link('Gone', 'dangling'),
+        { ...link(QUOTED, 'gone'), deleted: true },
+      ],
+    };
+
+    expect(changeOfStep(invertStep(step), XML)).toEqual({
+      add: [{ elementId: QUOTED, entity: { id: 'old', type: 'table' } }],
+      remove: [{ elementId: QUOTED, entity: { id: 'orders', type: 'table' } }],
+    });
   });
 });
 

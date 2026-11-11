@@ -703,6 +703,87 @@ describe('ProcessDesigner', () => {
       return actions;
     };
 
+    describe('a link another editor added', () => {
+      const THEIRS = {
+        elementId: 'Task_1',
+        entity: { id: 't-theirs', type: 'table', fullyQualifiedName: 'db.t' },
+      };
+      const designerWith = (links: BusinessProcessLinks) => (
+        <MemoryRouter>
+          <ProcessDesigner
+            canEdit
+            canPublish
+            businessProcess={businessProcess}
+            flags={{
+              canEditAll: true,
+              canEditDomains: true,
+              canEditOwners: true,
+            }}
+            initialDraft={saved('abc')}
+            links={links}
+            xml={XML}
+            onLinksStored={onLinksStored}
+            onPublished={onPublished}
+            onReload={onReload}
+            onReloadLinks={onReloadLinks}
+            onUpdateMeta={onUpdateMeta}
+          />
+        </MemoryRouter>
+      );
+      const undoTwice = async () => {
+        act(() => canvasEdit?.onUndo());
+        await waitFor(() => expect(canvasXml()).toBe(XML));
+        act(() => canvasEdit?.onUndo());
+        await act(async () => undefined);
+      };
+
+      it('stays when the designer opened on cached links and an undo reverts a diagram edit', async () => {
+        const { rerender } = render(designerWith(linksAt(1)));
+        await screen.findByTestId('canvas-xml');
+        rerender(designerWith(linksAt(2, [THEIRS])));
+
+        act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+        act(() => canvasEdit?.onUndo());
+        await waitFor(() => expect(canvasXml()).toBe(XML));
+
+        expect(patchBusinessProcessLinks).not.toHaveBeenCalled();
+      });
+
+      it('stays when it came back in the answer to a link edit that an undo reverts', async () => {
+        (patchBusinessProcessLinks as jest.Mock)
+          .mockResolvedValueOnce(linksAt(2, [ORDERS, THEIRS]))
+          .mockResolvedValueOnce(linksAt(3, [THEIRS]));
+        renderDesigner({ links: linksAt(1) });
+        await screen.findByTestId('canvas-xml');
+        await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+        act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+        await undoTwice();
+        await waitFor(() =>
+          expect(patchBusinessProcessLinks).toHaveBeenCalledTimes(2)
+        );
+
+        expect(patches()[1]).toEqual({ remove: [sent(ORDERS)] });
+      });
+
+      it('stays when a reload after a failed link edit shows it', async () => {
+        (patchBusinessProcessLinks as jest.Mock).mockRejectedValueOnce({
+          response: { status: 500 },
+        });
+        onReloadLinks.mockResolvedValue(linksAt(2, [THEIRS]));
+        renderDesigner({ links: linksAt(1) });
+        await screen.findByTestId('canvas-xml');
+        await act(() => panel.onChangeLinks({ add: [sent(ORDERS)] }));
+        act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+
+        act(() => canvasEdit?.onUndo());
+        await waitFor(() => expect(canvasXml()).toBe(XML));
+
+        expect(patches()).toEqual([{ add: [sent(ORDERS)] }]);
+        expect(canvasEdit?.canUndo).toBe(false);
+      });
+    });
+
     it('undoes a link added in the panel by removing it on the server, and redoes it', async () => {
       (patchBusinessProcessLinks as jest.Mock)
         .mockResolvedValueOnce(linksAt(2, [ORDERS]))
