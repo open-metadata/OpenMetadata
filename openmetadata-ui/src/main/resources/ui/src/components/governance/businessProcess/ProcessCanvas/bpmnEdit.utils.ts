@@ -939,11 +939,16 @@ const fixEdges = (
   delta: Point,
   moved: Moved,
   routing?: Routing
-) =>
+) => {
+  // reversed so that, like find, the first element with an id wins
+  const byId = new Map(
+    semantic(doc)
+      .reverse()
+      .map((e) => [e.getAttribute('id'), e])
+  );
   Array.from(doc.getElementsByTagNameNS(BPMNDI_NS, 'BPMNEdge')).forEach(
     (edgeDi) => {
-      const edge = find(
-        doc,
+      const edge = byId.get(
         localPart(edgeDi.getAttribute('bpmnElement')) ?? ''
       );
       const ends = edge && endsOf(edge);
@@ -957,6 +962,7 @@ const fixEdges = (
       }
     }
   );
+};
 
 /**
  * Sets the absolute bounds of a shape. A pure move carries the shapes inside a
