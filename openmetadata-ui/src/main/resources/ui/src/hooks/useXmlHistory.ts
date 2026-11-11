@@ -118,6 +118,26 @@ export const replaceChange = <C>(
   ),
 });
 
+/**
+ * Rewrites the document of every step in place, adding no step, so undo and redo never bring back
+ * what `rewrite` took out.
+ */
+export const rewriteAll = <C>(
+  history: XmlHistory<C>,
+  rewrite: (xml: string) => string
+): XmlHistory<C> => {
+  const entries = history.entries.map((entry) => ({
+    ...entry,
+    xml: declareUtf8(rewrite(entry.xml)),
+  }));
+
+  return {
+    ...history,
+    entries,
+    sizes: entries.map(({ xml }) => byteSize(xml)),
+  };
+};
+
 /** Moves to `to` only while `from` is still the current entry, so an edit made meanwhile is never undone. */
 export const moveTo = <C>(
   history: XmlHistory<C>,
@@ -159,6 +179,11 @@ export const useXmlHistory = <C>(initial: string) => {
     (from: C, to?: C) => setHistory((h) => replaceChange(h, from, to)),
     []
   );
+  const rewrite = useCallback(
+    (change: (xml: string) => string) =>
+      setHistory((h) => rewriteAll(h, change)),
+    []
+  );
   const move = useCallback(
     (from: HistoryEntry<C>, to: HistoryEntry<C>) =>
       setHistory((h) => moveTo(h, from, to)),
@@ -194,6 +219,7 @@ export const useXmlHistory = <C>(initial: string) => {
     push,
     pushChange: addChange,
     replaceChange: setChange,
+    rewriteAll: rewrite,
     moveTo: move,
     undo,
     redo,

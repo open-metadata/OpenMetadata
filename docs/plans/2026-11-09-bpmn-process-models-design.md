@@ -455,7 +455,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   `keepalive` request. A 412 or 428 opens a dialog that reloads the process.
 - Edits to display name, description and name are mirrored into the draft as the process's `name`,
   `documentation` and `id`, with every reference to the id updated, once the entity took the edit.
-  A refused edit leaves the draft as it was.
+  The mirror rewrites every step of the undo history and adds none, so undo and redo never put the
+  old values back. A refused edit leaves the draft as it was.
 - **Publish** shows for the users `useCanPublish` admits. The server decides.
 - The asset panel links an element with the pickers its kind allows, from `linkTargets`.
 

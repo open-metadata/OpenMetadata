@@ -199,6 +199,7 @@ const ProcessDesigner = ({
     push,
     pushChange,
     replaceChange,
+    rewriteAll,
     moveTo,
     undo,
     redo,
@@ -385,7 +386,10 @@ const ProcessDesigner = ({
     [model]
   );
 
-  /** The entity edit first, so the draft never names a process id the entity does not have. */
+  /**
+   * The entity edit first, so the draft never names a process id the entity does not have. Every step
+   * of the history then takes the entity's values, so undo and redo never put the old ones back.
+   */
   const handleUpdateMeta = useCallback(
     async (update: MetaUpdate) => {
       const mirror = metaMirror(update);
@@ -402,16 +406,19 @@ const ProcessDesigner = ({
       if (!(await onUpdateMeta(update)) || !isMirrored) {
         return;
       }
+      const mirrored = (current: string) => {
+        const { xml: next, result } = editXml(current, (doc) =>
+          setProcessMeta(doc, mirror)
+        );
+
+        return result ? next : current;
+      };
       // an edit made while the entity edit was in flight is kept
-      const { xml: next, result } = editXml(latestXml.current, (doc) =>
-        setProcessMeta(doc, mirror)
-      );
-      if (result) {
-        push(next);
-        await saveNow(next);
-      }
+      const next = declareUtf8(mirrored(latestXml.current));
+      rewriteAll(mirrored);
+      await saveNow(next);
     },
-    [canEdit, onUpdateMeta, parsed, push, saveNow, t]
+    [canEdit, onUpdateMeta, parsed, rewriteAll, saveNow, t]
   );
 
   /**

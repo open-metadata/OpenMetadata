@@ -639,6 +639,34 @@ describe('ProcessDesigner', () => {
     );
   });
 
+  it('keeps the process id, name and documentation of the entity through undo and redo', async () => {
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+    act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+    await act(() =>
+      panel.onUpdateMeta({ name: 'orderToCash', displayName: 'Order to cash' })
+    );
+    const renamed = '<bpmn:process id="orderToCash" name="Order to cash">';
+    const ADDED_TASK = /<bpmn:task id="Task_[0-9a-z]{8}"/;
+
+    act(() => canvasEdit?.onUndo());
+
+    expect(canvasXml()).toContain(renamed);
+    expect(canvasXml()).not.toMatch(ADDED_TASK);
+    expect(canvasEdit?.canUndo).toBe(false);
+
+    await act(async () => jest.advanceTimersByTime(3000));
+
+    expect((putBusinessProcessDraft as jest.Mock).mock.calls.at(-1)[1]).toBe(
+      canvasXml()
+    );
+
+    act(() => canvasEdit?.onRedo());
+
+    expect(canvasXml()).toContain(renamed);
+    expect(canvasXml()).toMatch(ADDED_TASK);
+  });
+
   it('keeps the process id in the draft when the rename is refused', async () => {
     onUpdateMeta.mockResolvedValue(false);
     renderDesigner();

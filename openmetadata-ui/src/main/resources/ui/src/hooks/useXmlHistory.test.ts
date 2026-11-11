@@ -19,6 +19,7 @@ import {
   pushChange,
   pushXml,
   replaceChange,
+  rewriteAll,
   startHistory,
   useXmlHistory,
   XmlHistory,
@@ -146,6 +147,26 @@ describe('useXmlHistory', () => {
 
     expect(result.current.xml).toBe('v0');
     expect(result.current.canUndo).toBe(false);
+  });
+});
+
+describe('rewriteAll', () => {
+  it('rewrites every document in place, keeping the steps, their changes and the position', () => {
+    const history = {
+      ...pushChange(pushAll('<a/>', ['<b/>']), 'linked'),
+      index: 1,
+    };
+
+    const rewritten = rewriteAll(history, (xml) =>
+      xml.replace('/>', ' x="1"/>')
+    );
+
+    expect(rewritten.entries).toEqual([
+      { xml: '<a x="1"/>' },
+      { xml: '<b x="1"/>' },
+      { xml: '<b x="1"/>', change: 'linked' },
+    ]);
+    expect(rewritten.index).toBe(1);
   });
 });
 
