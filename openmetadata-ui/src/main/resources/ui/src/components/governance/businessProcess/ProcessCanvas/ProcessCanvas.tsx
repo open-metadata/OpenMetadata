@@ -330,6 +330,16 @@ const ModelCanvas = ({
     []
   );
 
+  const handleNodeDragStart = useCallback(
+    (_: unknown, node: Node) => {
+      setDragging(true);
+      if (!connect.connecting && node.id !== selectedElementId) {
+        onSelectElement?.(node.id);
+      }
+    },
+    [connect.connecting, selectedElementId, onSelectElement]
+  );
+
   const handleNodeDragStop = useCallback(
     (_: unknown, __: Node, dragged: Node<ShapeNodeData>[]) => {
       setDragging(false);
@@ -425,7 +435,7 @@ const ModelCanvas = ({
             onEdgeDoubleClick={handleRenameRequest}
             onNodeClick={handleNodeClick}
             onNodeDoubleClick={handleRenameRequest}
-            onNodeDragStart={() => setDragging(true)}
+            onNodeDragStart={handleNodeDragStart}
             onNodeDragStop={handleNodeDragStop}
             onNodesChange={edit ? handleNodesChange : undefined}
             onPaneClick={handlePaneClick}>

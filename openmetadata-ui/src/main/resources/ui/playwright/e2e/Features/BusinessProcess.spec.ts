@@ -32,6 +32,7 @@ const paneled = new BusinessProcessClass();
 const focused = new BusinessProcessClass();
 const gripped = new BusinessProcessClass();
 const jittered = new BusinessProcessClass();
+const dragged = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -265,6 +266,7 @@ test.describe(
           focused.create(apiContext),
           gripped.create(apiContext),
           jittered.create(apiContext),
+          dragged.create(apiContext),
           table.create(apiContext),
         ]);
         const seeded = await Promise.all(
@@ -278,6 +280,7 @@ test.describe(
             focused,
             gripped,
             jittered,
+            dragged,
           ].map((process) =>
             apiContext.put(
               `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
@@ -317,6 +320,7 @@ test.describe(
           focused.delete(apiContext),
           gripped.delete(apiContext),
           jittered.delete(apiContext),
+          dragged.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -683,6 +687,36 @@ test.describe(
       await expect
         .poll(async () => (await lane.boundingBox())?.height ?? 0)
         .toBeGreaterThan(before?.height ?? Infinity);
+    });
+
+    test('dragging an unselected shape selects it, so the arrow keys and Delete act on it', async ({
+      page,
+    }) => {
+      await dragged.visitEntityPage(page);
+      const task = page.getByTestId('bpmn-node-Task_1');
+      const box = await task.boundingBox();
+      if (!box) {
+        throw new Error('Task_1 has no box on the canvas');
+      }
+      const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      await page.mouse.move(centre.x + 40, centre.y + 40, { steps: 6 });
+      await page.mouse.up();
+
+      await expect(page.locator('.react-flow__node.selected')).toHaveAttribute(
+        'data-id',
+        'Task_1'
+      );
+      const moved = await task.boundingBox();
+      await page.keyboard.press('ArrowRight');
+      await expect
+        .poll(async () => (await task.boundingBox())?.x ?? 0)
+        .toBeGreaterThan(moved?.x ?? Infinity);
+
+      await page.keyboard.press('Delete');
+      await expect(task).toHaveCount(0);
     });
 
     test('a click with a pixel of pointer jitter only selects an off-grid shape', async ({
