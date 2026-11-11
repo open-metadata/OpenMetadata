@@ -20,7 +20,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Plus, Upload01 } from '@openmetadata/ui-core-components/icons';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useListSearchInput } from '../../../../components/common/atoms/navigation/useListSearchInput';
 import { usePageHeader } from '../../../../components/common/atoms/navigation/usePageHeader';
@@ -129,8 +129,13 @@ const BusinessProcessListPage = () => {
     ) : undefined,
   });
 
-  const isEmpty = !list.isLoading && list.rows.length === 0;
-  const isFirstRun = isEmpty && tab === BusinessProcessTab.ALL && !text;
+  const isFirstRun = list.isEmpty && tab === BusinessProcessTab.ALL && !text;
+
+  useEffect(() => {
+    if (list.stepBackTo !== undefined) {
+      setPage(list.stepBackTo);
+    }
+  }, [list.stepBackTo]);
 
   return (
     <PageLayoutV1 pageTitle={t('label.business-process-plural')}>
@@ -169,7 +174,7 @@ const BusinessProcessListPage = () => {
             placeholder={t('message.business-process-search-placeholder')}
           />
         </Box>
-        {isEmpty ? (
+        {list.isEmpty ? (
           <BusinessProcessListEmpty
             canCreate={canCreate}
             isFirstRun={isFirstRun}

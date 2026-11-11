@@ -75,7 +75,20 @@ jest.mock(
 );
 jest.mock('../../../../components/common/NextPrevious/NextPrevious', () => ({
   __esModule: true,
-  default: () => null,
+  default: ({
+    currentPage,
+    pagingHandler,
+  }: {
+    currentPage: number;
+    pagingHandler: (page: { currentPage: number }) => void;
+  }) => (
+    <button
+      data-testid="next-page"
+      type="button"
+      onClick={() => pagingHandler({ currentPage: currentPage + 1 })}>
+      {`page ${currentPage}`}
+    </button>
+  ),
 }));
 jest.mock(
   '../../../../components/governance/businessProcess/BusinessProcessExchange/BusinessProcessImportDialog',
@@ -347,5 +360,38 @@ describe('BusinessProcessListPage', () => {
     expect(
       within(empty).getByRole('button', { name: 'label.new-business-process' })
     ).toBeInTheDocument();
+  });
+
+  it('steps back to the last page that has rows when its page is past the end, rather than calling the list empty', async () => {
+    let remaining = 16;
+    (searchQuery as jest.Mock).mockImplementation(
+      async ({ pageNumber, pageSize }) => {
+        const start = (pageNumber - 1) * pageSize;
+        const shown =
+          pageSize === 1
+            ? []
+            : ROWS.slice(0, Math.max(0, Math.min(3, remaining - start)));
+
+        return response(shown, remaining);
+      }
+    );
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('next-page'));
+    });
+    await screen.findByText('page 2');
+    remaining = 15;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('next-page'));
+    });
+
+    expect(await screen.findByText('page 1')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('business-process-row-orders')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('business-process-empty')).toBeNull();
+    expect(screen.queryByTestId('business-process-no-results')).toBeNull();
   });
 });

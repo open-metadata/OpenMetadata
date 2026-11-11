@@ -83,9 +83,20 @@ export const useBusinessProcessList = ({
     [rowsQuery.data]
   );
 
+  const total = rowsQuery.data?.hits.total.value ?? 0;
+  const hasNoRows =
+    !rowsQuery.isLoading && !rowsQuery.isPlaceholderData && !rows.length;
+  // Another user's delete, or the user's own delete of the last page's only row, leaves `page`
+  // beyond the rows: that is not an empty list, so step back to a page that has some.
+  const isPastEnd = hasNoRows && page > 1;
+
   return {
     rows,
-    total: rowsQuery.data?.hits.total.value ?? 0,
+    total,
+    isEmpty: hasNoRows && !isPastEnd,
+    stepBackTo: isPastEnd
+      ? Math.min(page - 1, Math.max(1, Math.ceil(total / pageSize)))
+      : undefined,
     counts: countsQuery.data,
     isLoading: rowsQuery.isLoading,
     refresh: async () => {
