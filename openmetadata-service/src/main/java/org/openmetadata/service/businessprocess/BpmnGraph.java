@@ -85,9 +85,9 @@ public record BpmnGraph(
   /** At most {@link #MAX_STEPS} steps; {@code total} counts every step before the cut. */
   public record Steps(List<Step> steps, int total) {}
 
-  /** Events, activities and gateways. Data elements, lanes and participants are not steps. */
+  /** Events, activities and gateways, each id once. Data elements, lanes and participants are not steps. */
   public int stepCount() {
-    return nodes.size();
+    return (int) nodes.stream().map(Node::id).distinct().count();
   }
 
   /** Lookups over this graph, built once so that each answer costs the size of the answer. */
@@ -124,18 +124,17 @@ public record BpmnGraph(
 
     /**
      * Appends each node's steps in document order, so every element's list is in that order. A node
-     * whose id an earlier node holds adds nothing: the reader only warns on such ids for events,
-     * gateways and sub-processes, and a step names one element.
+     * whose id an earlier node holds is that node's step, so its lane, process and data list the
+     * earlier node. The reader only warns on such ids for events, gateways and sub-processes.
      */
     private void indexNodes() {
       for (int i = 0; i < nodes.size(); i++) {
         Node node = nodes.get(i);
-        if (nodeIndex.putIfAbsent(node.id(), i) != null) {
-          continue;
-        }
-        int performs = key(i, Access.PERFORMS);
-        int reads = key(i, Access.READS);
-        int writes = key(i, Access.WRITES);
+        Integer first = nodeIndex.putIfAbsent(node.id(), i);
+        int at = first == null ? i : first;
+        int performs = key(at, Access.PERFORMS);
+        int reads = key(at, Access.READS);
+        int writes = key(at, Access.WRITES);
         kinds.putIfAbsent(node.id(), node.kind());
         performedIn(node.laneId(), performs);
         keys(stepsOfProcess, node.processId()).add(performs);

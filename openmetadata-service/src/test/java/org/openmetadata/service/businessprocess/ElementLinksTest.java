@@ -202,6 +202,44 @@ class ElementLinksTest {
             step("e", "e", BusinessProcessStep.Access.PERFORMS)),
         published.steps());
     assertEquals(3, published.stepCount());
+    assertEquals(3, graph.stepCount());
+  }
+
+  @Test
+  void aSharedIdStepStillCountsForThePoolOfItsLaterElement() {
+    BpmnGraph graph =
+        parse(
+                definitions(
+                    "<collaboration id=\"c\"><participant id=\"sales\" processRef=\"pa\"/>"
+                        + "<participant id=\"warehouse\" processRef=\"pb\"/></collaboration>"
+                        + "<process id=\"pa\"><startEvent id=\"s\" name=\"Sales starts\"/></process>"
+                        + "<process id=\"pb\"><startEvent id=\"s\" name=\"Warehouse starts\"/>"
+                        + "<task id=\"ship\" name=\"Ship\"/></process>"))
+            .graph();
+
+    assertEquals(
+        List.of(
+            step("s", "Sales starts", BusinessProcessStep.Access.PERFORMS),
+            step("ship", "Ship", BusinessProcessStep.Access.PERFORMS)),
+        Row.EMPTY.staged(List.of("warehouse")).published(graph.index()).steps());
+  }
+
+  @Test
+  void aSharedIdStepStillCountsForTheDataItsLaterElementReads() {
+    BpmnGraph graph =
+        graph(
+            "<dataObject id=\"do\"/><dataObjectReference id=\"dor\" dataObjectRef=\"do\"/>"
+                + "<intermediateThrowEvent id=\"ev\" name=\"Notify A\"/>"
+                + "<task id=\"check\" name=\"Check\"><dataInputAssociation id=\"i1\">"
+                + "<sourceRef>dor</sourceRef></dataInputAssociation></task>"
+                + "<intermediateThrowEvent id=\"ev\" name=\"Notify B\"><dataInputAssociation id=\"i2\">"
+                + "<sourceRef>dor</sourceRef></dataInputAssociation></intermediateThrowEvent>");
+
+    assertEquals(
+        List.of(
+            step("check", "Check", BusinessProcessStep.Access.READS),
+            step("ev", "Notify A", BusinessProcessStep.Access.READS)),
+        Row.EMPTY.staged(List.of("dor")).published(graph.index()).steps());
   }
 
   @Test
