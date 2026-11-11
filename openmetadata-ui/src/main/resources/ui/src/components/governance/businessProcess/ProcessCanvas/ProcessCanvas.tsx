@@ -313,24 +313,23 @@ const ModelCanvas = ({
     [edit, flowNodes, isSnapOn]
   );
 
+  const { connecting, finishConnect, cancelConnect } = connect;
   const handleNodeClick = useCallback(
     (_: unknown, node: Node) =>
-      connect.connecting
-        ? connect.finishConnect(node.id)
-        : onSelectElement?.(node.id),
-    [connect, onSelectElement]
+      connecting ? finishConnect(node.id) : onSelectElement?.(node.id),
+    [connecting, finishConnect, onSelectElement]
   );
   const handleEdgeClick = useCallback(
     (_: unknown, edge: Edge) => {
-      connect.cancelConnect();
+      cancelConnect();
       onSelectElement?.(edge.id);
     },
-    [connect, onSelectElement]
+    [cancelConnect, onSelectElement]
   );
   const handlePaneClick = useCallback(() => {
-    connect.cancelConnect();
+    cancelConnect();
     onSelectElement?.(undefined);
-  }, [connect, onSelectElement]);
+  }, [cancelConnect, onSelectElement]);
   const handleRenameRequest = useCallback(
     (_: unknown, element: Node | Edge) => startRename(element.id),
     [startRename]
