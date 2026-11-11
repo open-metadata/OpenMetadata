@@ -33,6 +33,7 @@ const focused = new BusinessProcessClass();
 const gripped = new BusinessProcessClass();
 const jittered = new BusinessProcessClass();
 const nested = new BusinessProcessClass();
+const resized = new BusinessProcessClass();
 const dragged = new BusinessProcessClass();
 const table = new TableClass();
 
@@ -345,6 +346,7 @@ test.describe(
           gripped.create(apiContext),
           jittered.create(apiContext),
           nested.create(apiContext),
+          resized.create(apiContext),
           dragged.create(apiContext),
           table.create(apiContext),
         ]);
@@ -360,6 +362,7 @@ test.describe(
             gripped,
             jittered,
             nested,
+            resized,
             dragged,
           ].map((process) =>
             apiContext.put(
@@ -368,7 +371,7 @@ test.describe(
                 headers: { 'Content-Type': 'application/xml' },
                 data: [laned, gripped].includes(process)
                   ? LANED_BPMN
-                  : process === nested
+                  : [nested, resized].includes(process)
                   ? NESTED_BPMN
                   : process === jittered
                   ? OFF_GRID_LANED_BPMN
@@ -403,6 +406,7 @@ test.describe(
           gripped.delete(apiContext),
           jittered.delete(apiContext),
           nested.delete(apiContext),
+          resized.delete(apiContext),
           dragged.delete(apiContext),
           table.delete(apiContext),
         ]);
@@ -818,7 +822,55 @@ test.describe(
         await expect
           .poll(async () => (await shape.boundingBox())?.height ?? 0)
           .toBeGreaterThan(before?.height ?? Infinity);
+        await expect(page.getByTestId('canvas-undo')).toBeEnabled();
+        const after = await shape.boundingBox();
+
+        expect(after?.x, `${id} keeps its left edge`).toBeCloseTo(
+          before?.x ?? NaN,
+          0
+        );
+        expect(after?.y, `${id} keeps its top edge`).toBeCloseTo(
+          before?.y ?? NaN,
+          0
+        );
       }
+    });
+
+    test('resizing a shape inside a nested lane keeps it in place', async ({
+      page,
+    }) => {
+      await resized.visitEntityPage(page);
+      const shape = page.getByTestId('bpmn-node-Task_1');
+      await shape.click();
+      const corner = page.locator(
+        '.react-flow__resize-control.handle.bottom.right'
+      );
+      const before = await shape.boundingBox();
+      const box = await corner.boundingBox();
+      if (!before || !box) {
+        throw new Error('Task_1 has no bottom-right resize handle');
+      }
+      const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const saved = draftSaved(page, resized.entityResponseData.id);
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      await page.mouse.move(centre.x + 30, centre.y + 20, { steps: 6 });
+      await page.mouse.up();
+
+      const stored =
+        (await saved)
+          .request()
+          .postData()
+          ?.match(/bpmnElement="Task_1"[^>]*>\s*<dc:Bounds([^/]*)\/>/)?.[1] ??
+        '';
+      expect(stored).toContain('x="300"');
+      expect(stored).toContain('y="272"');
+      expect(stored).not.toContain('width="100"');
+      const after = await shape.boundingBox();
+
+      expect(after?.width).toBeGreaterThan(before.width);
+      expect(after?.x, 'Task_1 keeps its left edge').toBeCloseTo(before.x, 0);
+      expect(after?.y, 'Task_1 keeps its top edge').toBeCloseTo(before.y, 0);
     });
 
     test('a child lane stays selectable while its parent lane is selected', async ({

@@ -63,6 +63,7 @@ import {
   dragMoves,
   isContainerKind,
   isLayoutChange,
+  resizedShape,
   snapChange,
 } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit, ProcessCanvasProps } from './ProcessCanvas.types';
@@ -113,7 +114,7 @@ const HeaderBand = ({
 );
 
 const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
-  const { getNode } = useReactFlow();
+  const { getNodes } = useReactFlow();
   const liveWidth = useStore(useMemo(() => sizeSelector(id, 'width'), [id]));
   const liveHeight = useStore(useMemo(() => sizeSelector(id, 'height'), [id]));
   const { bounds } = data.shape;
@@ -122,12 +123,8 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
   const { isEditable = false, onHeaderDown } = data;
   const isContainer = isContainerKind(data.info.kind);
 
-  const handleResizeEnd = (_: unknown, size: ResizeParams) => {
-    const at = getNode(id)?.positionAbsolute;
-    if (at) {
-      data.onResize?.({ id, bounds: { ...at, ...size } });
-    }
-  };
+  const handleResizeEnd = (_: unknown, size: ResizeParams) =>
+    data.onResize?.(resizedShape(id, size, getNodes()));
 
   return (
     <>

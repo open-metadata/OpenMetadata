@@ -21,7 +21,7 @@ import {
 } from 'reactflow';
 import { ShapeInfo } from './bpmn.types';
 import { MIN_LANE_HEIGHT, MIN_LANE_WIDTH } from './bpmnEdit.constants';
-import { isContainerKind } from './ProcessCanvas.graph';
+import { isContainerKind, resizedShape } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
 
 /** WCAG 2.5.8 asks for 24 screen pixels; the extra one absorbs the zoom transform's rounding. */
@@ -48,7 +48,7 @@ export const ContainerResizeHandle = ({
   edit,
 }: ContainerResizeHandleProps) => {
   const id = shape?.id ?? '';
-  const { getNode } = useReactFlow();
+  const { getNodes } = useReactFlow();
   const node = useStore(
     useCallback((state: ReactFlowState) => state.nodeInternals.get(id), [id])
   );
@@ -61,12 +61,8 @@ export const ContainerResizeHandle = ({
     return null;
   }
 
-  const handleResizeEnd = (_: unknown, size: ResizeParams) => {
-    const origin = getNode(id)?.positionAbsolute;
-    if (origin) {
-      edit.onMove([{ id, bounds: { ...origin, ...size } }]);
-    }
-  };
+  const handleResizeEnd = (_: unknown, size: ResizeParams) =>
+    edit.onMove([resizedShape(id, size, getNodes())]);
 
   return (
     <EdgeLabelRenderer>

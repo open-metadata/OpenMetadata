@@ -12,7 +12,7 @@
  */
 
 import { TFunction } from 'i18next';
-import { Node, NodeChange, XYPosition } from 'reactflow';
+import { Node, NodeChange, ResizeParams, XYPosition } from 'reactflow';
 import { BpmnDiagram, BpmnModel, ShapeMove } from './bpmn.types';
 import { absolutePosition, ShapeNodeData, toFlowGraph } from './bpmnFlow.utils';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
@@ -70,6 +70,13 @@ const snapToGrid = (at: XYPosition): XYPosition => ({
   y: snapTo(at.y, true),
 });
 
+const parentOrigin = (id: string, nodes: readonly Node[]): XYPosition => {
+  const parentId = nodes.find((n) => n.id === id)?.parentNode;
+  const parent = nodes.find((n) => n.id === parentId);
+
+  return parent ? absolutePosition(parent, nodes) : { x: 0, y: 0 };
+};
+
 /** A drag keeps absolute positions on the grid, even for a child positioned relative to its container. */
 export const snapChange = (
   change: NodeChange,
@@ -79,9 +86,7 @@ export const snapChange = (
   if (change.type !== 'position' || !change.position || !isSnapOn) {
     return change;
   }
-  const self = nodes.find((n) => n.id === change.id);
-  const parent = nodes.find((n) => n.id === self?.parentNode);
-  const origin = parent ? absolutePosition(parent, nodes) : { x: 0, y: 0 };
+  const origin = parentOrigin(change.id, nodes);
   const snapped = snapToGrid({
     x: origin.x + change.position.x,
     y: origin.y + change.position.y,
@@ -115,3 +120,14 @@ export const dragMoves = (
         ? []
         : [{ id: n.id, bounds: { ...snapped, width, height } }];
     });
+
+/** reactflow reports a resized node's x and y relative to its parent, and the diagram stores absolute bounds. */
+export const resizedShape = (
+  id: string,
+  { x, y, width, height }: ResizeParams,
+  nodes: readonly Node[]
+): ShapeMove => {
+  const origin = parentOrigin(id, nodes);
+
+  return { id, bounds: { x: origin.x + x, y: origin.y + y, width, height } };
+};
