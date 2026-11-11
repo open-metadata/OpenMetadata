@@ -32,6 +32,7 @@ import {
   PropertyChange,
 } from '../ProcessCanvas/bpmnProperties.utils';
 import { ElementDetails } from '../ProcessCanvas/bpmnRead.utils';
+import { shapeLabel } from './ProcessElementPanel.utils';
 
 interface ElementFieldsProps {
   canEdit: boolean;
@@ -52,12 +53,19 @@ const GATEWAYS_WITH_DEFAULT = ['exclusiveGateway', 'inclusiveGateway'];
 const propertyOf = (details: ElementDetails, name: string) =>
   details.properties[name] ?? '';
 
-/** The known implementations, then the stored value when it is none of them, so it never reads as another option. */
+/**
+ * The known implementations, then the stored value when it is none of them, so it never reads as another
+ * option; with nothing stored a disabled blank entry is shown, so no option is already chosen.
+ */
 const implementationOptions = (stored: string, t: (key: string) => string) => {
   const options = IMPLEMENTATION_TYPES.map((type) => ({
     label: t(`label.implementation-${type}`),
     value: type as string,
   }));
+
+  if (!stored) {
+    return [{ label: '', value: '', disabled: true }, ...options];
+  }
 
   return options.some(({ value }) => value === stored)
     ? options
@@ -120,9 +128,10 @@ const ActivityFields = ({
   const { id } = element;
   const edit = (name: string) => (value: string) =>
     onEdit({ type: 'property', id, name, value });
-  const storedImplementation =
-    propertyOf(details, OM_PROPERTIES.implementationType) ||
-    IMPLEMENTATION_TYPES[0];
+  const storedImplementation = propertyOf(
+    details,
+    OM_PROPERTIES.implementationType
+  );
 
   return (
     <>
@@ -248,14 +257,17 @@ const DefaultFlowField = ({
     (edge) => edge.kind === 'sequenceFlow' && edge.sourceId === id
   );
   const flowLabel = (edgeName?: string, targetId?: string) =>
-    `${edgeName || t('label.unlabeled')} → ${
-      (targetId && model.shapes.get(targetId)?.name) || targetId || ''
-    }`;
+    `${edgeName || t('label.unlabeled')} → ${shapeLabel(
+      targetId ? model.shapes.get(targetId) : undefined,
+      targetId,
+      t
+    )}`;
 
   return outgoing.length < 2 ? null : (
     <NativeSelect
       data-testid="process-element-default-flow"
       disabled={!canEdit}
+      hint={t('message.bpmn-default-flow-hint')}
       label={t('label.default-flow')}
       options={[
         { label: t('label.none'), value: '' },

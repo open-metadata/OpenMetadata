@@ -19,10 +19,10 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import { BpmnModel, EdgeInfo, ShapeInfo } from '../ProcessCanvas/bpmn.types';
+import { BpmnModel, EdgeInfo } from '../ProcessCanvas/bpmn.types';
 import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import { ElementDetails } from '../ProcessCanvas/bpmnRead.utils';
-import { accessibleName } from '../ProcessCanvas/ProcessCanvas.utils';
+import { shapeLabel } from './ProcessElementPanel.utils';
 
 interface FlowFieldsProps {
   canEdit: boolean;
@@ -46,10 +46,6 @@ const FlowFields = ({
   const isFromGateway = Boolean(source?.kind.endsWith('Gateway'));
   const canBeDefault =
     source?.kind === 'exclusiveGateway' || source?.kind === 'inclusiveGateway';
-  const nameOf = (shape?: ShapeInfo, fallback?: string) =>
-    shape
-      ? shape.name || accessibleName({ ...shape, name: undefined }, t)
-      : fallback ?? '';
 
   return (
     <Box direction="col" gap={3}>
@@ -57,7 +53,7 @@ const FlowFields = ({
         color="secondary"
         data-testid="process-flow-ends"
         size="text-sm">
-        {nameOf(source, sourceId)} → {nameOf(target, targetId)}
+        {shapeLabel(source, sourceId, t)} → {shapeLabel(target, targetId, t)}
       </Typography>
       <Input
         inputDataTestId="process-flow-label"
@@ -79,7 +75,7 @@ const FlowFields = ({
       {canBeDefault && sourceId && (
         <Toggle
           data-testid="process-flow-default"
-          hint={t('message.bpmn-default-flow-hint')}
+          hint={t('label.taken-when-no-condition-matches')}
           isDisabled={!canEdit}
           isSelected={element.isDefault}
           label={t('label.default-flow')}

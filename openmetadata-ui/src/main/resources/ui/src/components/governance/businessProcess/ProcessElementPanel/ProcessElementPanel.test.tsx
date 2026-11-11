@@ -41,7 +41,7 @@ jest.mock(
 );
 
 const XML =
-  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:serviceTask id="SVC_ext" name="Post invoice"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="external"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:serviceTask id="SVC_none" name="Notify"/><bpmn:exclusiveGateway id="GW_merge"/><bpmn:sequenceFlow id="Flow_gw" sourceRef="GW_merge" targetRef="U"/><bpmn:sequenceFlow id="Flow_named" sourceRef="U" targetRef="GW_merge"/><bpmn:serviceTask id="SVC_odd" name="Legacy"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="topic"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
+  '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:userTask id="U" name="Review"/><bpmn:serviceTask id="SVC_ext" name="Post invoice"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="external"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:serviceTask id="SVC_none" name="Notify"/><bpmn:exclusiveGateway id="GW_merge"/><bpmn:sequenceFlow id="Flow_gw" sourceRef="GW_merge" targetRef="U"/><bpmn:sequenceFlow id="Flow_named" sourceRef="U" targetRef="GW_merge"/><bpmn:task id="T_plain"/><bpmn:sequenceFlow id="Flow_no" name="No" sourceRef="GW_merge" targetRef="T_plain"/><bpmn:serviceTask id="SVC_odd" name="Legacy"><bpmn:extensionElements><om:property xmlns:om="https://open-metadata.org/schema/bpmn" name="implementationType" value="topic"/></bpmn:extensionElements></bpmn:serviceTask><bpmn:dataStore id="DS_1" name="Orders DB"><bpmn:documentation>Holds every order</bpmn:documentation></bpmn:dataStore></bpmn:process></bpmn:definitions>';
 const parsed = parseBpmnXml(XML);
 if (!parsed.ok) {
   throw new Error(parsed.error);
@@ -251,6 +251,40 @@ describe('ProcessElementPanel', () => {
     });
   });
 
+  describe('default flow picker', () => {
+    afterEach(restoreKeyTranslation);
+
+    it.each([
+      ['en-US', ['None', 'Unlabeled → Review', 'No → Task']],
+      ['ru-RU', ['Отсутствует', 'Без метки → Review', 'No → Задача']],
+    ] as const)(
+      'names an unnamed target by its element type in %s',
+      async (language, labels) => {
+        await mockCatalogTranslation(language);
+        renderPanel({ element: shapeOf('GW_merge') });
+
+        expect(
+          Array.from(
+            (
+              screen.getByTestId(
+                'process-element-default-flow'
+              ) as HTMLSelectElement
+            ).options
+          ).map((option) => option.textContent)
+        ).toEqual(labels);
+      }
+    );
+
+    it('explains the picker with the taken-when line', async () => {
+      await mockCatalogTranslation('en-US');
+      renderPanel({ element: shapeOf('GW_merge') });
+
+      expect(
+        screen.getByText('Taken when no other condition matches.')
+      ).toBeInTheDocument();
+    });
+  });
+
   describe('help lines', () => {
     afterEach(restoreKeyTranslation);
 
@@ -261,8 +295,8 @@ describe('ProcessElementPanel', () => {
     });
 
     it.each([
-      ['en-US', 'Taken when no other condition matches.'],
-      ['ru-RU', 'Выбирается, если ни одно другое условие не выполнено.'],
+      ['en-US', 'Taken when no condition matches'],
+      ['ru-RU', 'Выбирается, если ни одно условие не выполнено'],
     ] as const)(
       'explains the default flow toggle of a gateway flow in %s',
       async (language, hint) => {
@@ -349,11 +383,21 @@ describe('ProcessElementPanel', () => {
       ]);
     });
 
-    it('reads Java class when nothing is stored', async () => {
+    it('shows no value when nothing is stored, and choosing Java class stores it', async () => {
       await mockCatalogTranslation('en-US');
-      renderPanel({ element: shapeOf('SVC_none') });
+      const { onEdit } = renderPanel({ element: shapeOf('SVC_none') });
 
-      expect(selectedText()).toBe('Java class');
+      expect(selectOf()).toHaveValue('');
+      expect(selectedText()).toBe('');
+
+      fireEvent.change(selectOf(), { target: { value: 'class' } });
+
+      expect(onEdit).toHaveBeenCalledWith({
+        type: 'property',
+        id: 'SVC_none',
+        name: 'implementationType',
+        value: 'class',
+      });
     });
 
     it('shows a stored value outside the list as stored, not as another option', async () => {

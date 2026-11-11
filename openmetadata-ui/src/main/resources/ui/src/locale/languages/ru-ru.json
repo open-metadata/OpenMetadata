@@ -3742,6 +3742,7 @@
     "tag-your-assets": "Проставьте теги на ваши ресурсы",
     "tagged-on": "Помечено в",
     "tagged-with": "Помечен тегом",
+    "taken-when-no-condition-matches": "Выбирается, если ни одно условие не выполнено",
     "target": "Цель",
     "target-column": "Целевой столбец",
     "target-ontology": "Target ontology",

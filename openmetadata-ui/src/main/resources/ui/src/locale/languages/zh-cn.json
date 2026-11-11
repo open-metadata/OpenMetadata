@@ -3742,6 +3742,7 @@
     "tag-your-assets": "为您的资产添加标签",
     "tagged-on": "标记于",
     "tagged-with": "标签为",
+    "taken-when-no-condition-matches": "无条件匹配时走此流",
     "target": "目标",
     "target-column": "目标列",
     "target-ontology": "Target ontology",

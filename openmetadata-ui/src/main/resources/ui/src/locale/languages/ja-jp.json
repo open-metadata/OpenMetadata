@@ -3742,6 +3742,7 @@
     "tag-your-assets": "アセットにタグを付ける",
     "tagged-on": "タグ付け先",
     "tagged-with": "タグ付け",
+    "taken-when-no-condition-matches": "どの条件にも一致しない場合に進む",
     "target": "ターゲット",
     "target-column": "ターゲットカラム",
     "target-ontology": "Target ontology",

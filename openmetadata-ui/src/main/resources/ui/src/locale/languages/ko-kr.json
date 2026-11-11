@@ -3742,6 +3742,7 @@
     "tag-your-assets": "자산에 태그 지정",
     "tagged-on": "태그 위치",
     "tagged-with": "태그 지정",
+    "taken-when-no-condition-matches": "일치하는 조건이 없을 때 진행",
     "target": "대상",
     "target-column": "대상 열",
     "target-ontology": "Target ontology",

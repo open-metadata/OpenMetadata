@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { TFunction } from 'i18next';
 import { isEqual, pick } from 'lodash';
 import { EntityType } from '../../../../enums/entity.enum';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
@@ -20,6 +21,8 @@ import {
 import { EntityReference } from '../../../../generated/entity/type';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import { DataAssetOption } from '../../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
+import { ShapeInfo } from '../ProcessCanvas/bpmn.types';
+import { accessibleName } from '../ProcessCanvas/ProcessCanvas.utils';
 import { LinkPickerGroups } from './ProcessElementPanel.types';
 
 const ID_AND_TYPE = ['id', 'type'] as const;
@@ -84,3 +87,13 @@ export const diffLinks = (
     remove: toLinks(current.filter((ref) => !has(next, ref))),
   };
 };
+
+/** A shape's name, else its element type, else the id of a shape the diagram no longer has. */
+export const shapeLabel = (
+  shape: ShapeInfo | undefined,
+  fallbackId: string | undefined,
+  t: TFunction
+) =>
+  shape
+    ? shape.name || accessibleName({ ...shape, name: undefined }, t)
+    : fallbackId ?? '';
