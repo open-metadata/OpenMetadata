@@ -76,6 +76,7 @@ import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.typ
 import FileDropTarget from './FileDropTarget';
 import ProcessConflictDialog, { Conflict } from './ProcessConflictDialog';
 import {
+  countElements,
   countFlows,
   countLinksByElement,
   findElement,
@@ -582,7 +583,7 @@ const ProcessDesigner = ({
           </div>
         </Box>
         <ProcessStatusBar
-          elementCount={model?.shapes.size ?? 0}
+          elementCount={countElements(model)}
           flowCount={flowCount}
           isIssueListOpen={isIssueListOpen}
           issues={draft?.issues}

@@ -37,6 +37,21 @@ export const countLinksByElement = (links?: BusinessProcessLinks) =>
 export const findElement = (model?: BpmnModel, id?: string) =>
   id ? model?.shapes.get(id) ?? model?.edges.get(id) : undefined;
 
+/** Root definitions that a data reference points to; they have no shape of their own to count or edit. */
+const DATA_DEFINITIONS: ReadonlySet<string> = new Set([
+  'dataStore',
+  'dataObject',
+]);
+
+/** The one rule for what counts as an element: every shape the user can see, so no data definition. */
+export const drawnShapes = (model?: BpmnModel) =>
+  [...(model?.shapes.values() ?? [])].filter(
+    ({ kind }) => !DATA_DEFINITIONS.has(kind)
+  );
+
+export const countElements = (model?: BpmnModel) => drawnShapes(model).length;
+
+/** The one rule for what counts as a flow: a sequence or message flow. */
 export const countFlows = (model?: BpmnModel) =>
   [...(model?.edges.values() ?? [])].filter(
     ({ kind }) => kind === 'sequenceFlow' || kind === 'messageFlow'

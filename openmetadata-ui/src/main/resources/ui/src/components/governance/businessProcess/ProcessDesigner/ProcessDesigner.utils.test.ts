@@ -10,7 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { linkChangeTo } from './ProcessDesigner.utils';
+import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
+import {
+  countElements,
+  countFlows,
+  linkChangeTo,
+} from './ProcessDesigner.utils';
 
 const QUOTED = 'Q3 "close"';
 const XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -53,5 +58,24 @@ describe('linkChangeTo', () => {
     expect(
       linkChangeTo([link(QUOTED, 'orders')], { xml: XML })
     ).toBeUndefined();
+  });
+});
+
+describe('countElements and countFlows', () => {
+  const DEFINITIONS = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:dataStore id="Store_def" name="Orders"/><bpmn:process id="P"><bpmn:startEvent id="S"/><bpmn:task id="T"/><bpmn:dataStoreReference id="Store_ref" dataStoreRef="Store_def"/><bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T"/></bpmn:process></bpmn:definitions>`;
+
+  it('counts the drawn shapes and flows, not the data definition a reference points to', () => {
+    const parsed = parseBpmnXml(DEFINITIONS);
+    if (!parsed.ok) {
+      throw new Error(parsed.error);
+    }
+
+    expect(countElements(parsed.model)).toBe(3);
+    expect(countFlows(parsed.model)).toBe(1);
+  });
+
+  it('counts nothing for no model', () => {
+    expect(countElements(undefined)).toBe(0);
+    expect(countFlows(undefined)).toBe(0);
   });
 });

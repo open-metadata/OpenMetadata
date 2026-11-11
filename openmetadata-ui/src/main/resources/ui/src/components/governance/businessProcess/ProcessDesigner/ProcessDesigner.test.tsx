@@ -18,6 +18,8 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { MemoryRouter } from 'react-router-dom';
 import {
   Code,
@@ -47,6 +49,7 @@ import {
   showSuccessToast,
   showWarningToast,
 } from '../../../../utils/ToastUtils';
+import { parseImport } from '../BusinessProcessExchange/bpmnImport.utils';
 import type { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import type { ProcessCanvasEdit } from '../ProcessCanvas/ProcessCanvas';
 import ProcessDesigner, { ReplaceOutcome } from './ProcessDesigner';
@@ -233,6 +236,32 @@ describe('ProcessDesigner', () => {
     await waitFor(() =>
       expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1)
     );
+  });
+
+  describe('element and flow counts', () => {
+    afterEach(restoreKeyTranslation);
+
+    it('counts the Order to Cash template as its import preview does', async () => {
+      const orderToCash = readFileSync(
+        join(
+          __dirname,
+          '../BusinessProcessExchange/templates/order-to-cash.bpmn'
+        ),
+        'utf8'
+      );
+      const preview = parseImport(orderToCash);
+      await mockCatalogTranslation('en-US');
+      renderDesigner({ xml: orderToCash });
+      await screen.findByTestId('canvas-xml');
+
+      expect(preview.ok && preview.process.summary).toMatchObject({
+        elements: 17,
+        flows: 13,
+      });
+      expect(screen.getByTestId('process-designer-status')).toHaveTextContent(
+        '17 elements · 13 flows'
+      );
+    });
   });
 
   describe('Save draft feedback', () => {

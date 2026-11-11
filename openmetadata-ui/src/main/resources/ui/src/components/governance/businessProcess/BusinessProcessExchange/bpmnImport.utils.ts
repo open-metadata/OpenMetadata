@@ -21,6 +21,11 @@ import {
   xmlParseError,
 } from '../ProcessCanvas/bpmnEdit.utils';
 import { modelChildren, parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
+import {
+  countElements,
+  countFlows,
+  drawnShapes,
+} from '../ProcessDesigner/ProcessDesigner.utils';
 import { ImportError, MAX_IMPORT_BYTES, OM_NS } from './bpmnExchange.constants';
 
 export interface ImportedAsset {
@@ -55,11 +60,6 @@ export type ImportResult =
   | { ok: true; process: ImportedProcess }
   | { ok: false; error: ImportError };
 
-/** Root definitions that a data reference points to; they have no shape of their own to count or edit. */
-const DATA_DEFINITIONS: ReadonlySet<string> = new Set([
-  'dataStore',
-  'dataObject',
-]);
 const CATEGORIES: readonly string[] = Object.values(ProcessCategory);
 const TIMER_OR_MESSAGE: readonly string[] = ['timer', 'message'];
 const PLAIN_EDITABLE: ReadonlySet<string> = new Set([
@@ -122,19 +122,13 @@ const takeAssets = (doc: Document): ImportedAsset[] =>
 const countSummary = (
   parsed: ReturnType<typeof parseBpmnXml> & { ok: true }
 ): ImportSummary => {
-  const { edges, generatedLayout } = parsed.model;
-  const shapes = [...parsed.model.shapes.values()].filter(
-    ({ kind }) => !DATA_DEFINITIONS.has(kind)
-  );
-  const flows = [...edges.values()].filter(
-    ({ kind }) => kind === 'sequenceFlow' || kind === 'messageFlow'
-  );
+  const { model } = parsed;
 
   return {
-    elements: shapes.length,
-    flows: flows.length,
-    hasLayout: !generatedLayout,
-    keptElements: shapes.filter((s) => !isEditableShape(s)).length,
+    elements: countElements(model),
+    flows: countFlows(model),
+    hasLayout: !model.generatedLayout,
+    keptElements: drawnShapes(model).filter((s) => !isEditableShape(s)).length,
   };
 };
 
