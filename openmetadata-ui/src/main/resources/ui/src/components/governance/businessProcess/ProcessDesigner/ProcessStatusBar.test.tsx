@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { render, screen } from '@testing-library/react';
+import { useTranslation } from 'react-i18next';
 import {
   Code,
   Issue,
@@ -97,6 +98,24 @@ describe('ProcessStatusBar validation summary', () => {
 
     expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
       '2 ошибки · 5 предупреждений'
+    );
+  });
+
+  it('places the counts and the separator where the catalog message puts them', async () => {
+    const catalogT = await mockCatalogTranslation('en-US');
+    const withPattern = ((key: string, options?: Record<string, unknown>) =>
+      key === 'message.bpmn-issue-summary'
+        ? `${options?.warnings} / ${options?.errors}`
+        : catalogT(key, options)) as typeof catalogT;
+    (useTranslation as jest.Mock).mockReturnValue({ t: withPattern });
+    renderBar(3, 2, [issue(Severity.Error), issue(Severity.Warning)]);
+
+    expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
+      '1 warning / 1 error'
+    );
+    expect(screen.getByText('1 error')).toHaveClass('tw:text-error-primary');
+    expect(screen.getByText('1 warning')).toHaveClass(
+      'tw:text-warning-primary'
     );
   });
 });
