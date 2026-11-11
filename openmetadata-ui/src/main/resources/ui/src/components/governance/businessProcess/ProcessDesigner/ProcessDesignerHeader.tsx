@@ -16,6 +16,7 @@ import {
   Box,
   Breadcrumbs,
   Button,
+  Divider,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
@@ -128,9 +129,11 @@ const ProcessDesignerHeader = ({
           )}
         </Box>
       </Box>
-      <Box data-testid="process-designer-actions" gap={2}>
+      <Box align="center" data-testid="process-designer-actions" gap={2}>
+        {actions}
         {canEdit && (
           <>
+            {actions && <Divider className="tw:h-6" orientation="vertical" />}
             <Button
               color="secondary"
               data-testid="business-process-save"
@@ -151,7 +154,6 @@ const ProcessDesignerHeader = ({
             </Button>
           </>
         )}
-        {actions}
       </Box>
     </Box>
   );
