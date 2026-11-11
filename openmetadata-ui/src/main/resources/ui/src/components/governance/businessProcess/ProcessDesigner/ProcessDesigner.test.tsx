@@ -229,18 +229,16 @@ describe('ProcessDesigner', () => {
     expect(body).toMatch(/<bpmn:userTask id="UserTask_[0-9a-z]{8}"/);
   });
 
-  it('shows when the draft was saved only while the server holds the diagram on screen', async () => {
+  it('keeps showing when the draft was last saved while there are unsaved edits', async () => {
     renderDesigner();
     await screen.findByTestId('canvas-xml');
 
     act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
 
-    expect(screen.queryByTestId('process-saved-at')).toBeNull();
-
-    await waitFor(
-      () => expect(screen.getByTestId('process-saved-at')).toBeInTheDocument(),
-      { timeout: 3000 }
+    expect(screen.getByTestId('process-saved-at')).toHaveTextContent(
+      'label.saved-at-time'
     );
+    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
   });
 
   it('saves at once on Save draft', async () => {
