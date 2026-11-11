@@ -20,6 +20,7 @@ import { ButtonUtility } from '@/components/base/buttons/button-utility';
 import { ProgressBar } from '@/components/base/progress-indicators/progress-indicators';
 import { FeaturedIcon } from '@/components/foundations/featured-icon/featured-icon';
 import { cx } from '@/utils/cx';
+import { borderAfter } from '@/utils/tailwindClasses';
 import { FileIcon as FileIconBase } from '@untitledui/file-icons';
 import { CheckCircle, Trash01, UploadCloud02, XCircle } from '../../../icons';
 import type {
@@ -30,6 +31,7 @@ import type {
   KeyboardEvent,
 } from 'react';
 import { useId, useRef, useState } from 'react';
+import { useFocusRing } from 'react-aria';
 import { MdFileIcon } from './icons';
 
 type FileIconProps = ComponentProps<typeof FileIconBase>;
@@ -131,6 +133,8 @@ export const FileUploadDropZone = ({
   onSizeLimitExceed,
 }: FileUploadDropZoneProps) => {
   const id = useId();
+  // WebKit does not match :focus-visible on a tabbed-to div, so the keyboard modality comes from React Aria.
+  const { isFocusVisible, focusProps } = useFocusRing();
   const inputRef = useRef<HTMLInputElement>(null);
   const [isInternalInvalid, setIsInternalInvalid] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -233,14 +237,18 @@ export const FileUploadDropZone = ({
     <>
       <div
         data-dropzone
+        aria-describedby={hint ? `${id}-hint` : undefined}
         aria-disabled={isDisabled}
         aria-labelledby={`${id}-label`}
         className={cx(
-          // Border drawn with outline, not a ring: WebKit does not pixel-snap box-shadow, so
-          // rings thin/vanish in Safari when zoomed out.
-          'tw:relative tw:flex tw:flex-col tw:items-center tw:gap-3 tw:rounded-xl tw:bg-primary tw:px-6 tw:py-4 tw:text-tertiary tw:outline-1 tw:-outline-offset-1 tw:outline-secondary tw:transition tw:duration-100 tw:ease-linear',
-          isDraggingOver &&
-            'tw:outline-2 tw:-outline-offset-2 tw:outline-brand',
+          // The border is drawn on ::after so the element's own outline stays free for the focus
+          // ring; WebKit does not pixel-snap box-shadow, so a ring would thin/vanish in Safari.
+          'tw:relative tw:flex tw:flex-col tw:items-center tw:gap-3 tw:rounded-xl tw:bg-primary tw:px-6 tw:py-4 tw:text-tertiary tw:outline-brand tw:transition tw:duration-100 tw:ease-linear',
+          borderAfter,
+          isFocusVisible && 'tw:outline-2 tw:outline-offset-2',
+          isDraggingOver
+            ? 'tw:after:outline-2 tw:after:-outline-offset-2 tw:after:outline-brand'
+            : 'tw:after:outline-secondary',
           isDisabled
             ? 'tw:cursor-not-allowed tw:bg-secondary'
             : 'tw:cursor-pointer',
@@ -248,6 +256,7 @@ export const FileUploadDropZone = ({
         )}
         data-testid={dataTestId}
         role="button"
+        {...focusProps}
         tabIndex={isDisabled ? -1 : 0}
         onClick={openFilePicker}
         onDragEnd={handleDragOut}
@@ -281,7 +290,8 @@ export const FileUploadDropZone = ({
               className={cx(
                 'tw:text-xs tw:transition tw:duration-100 tw:ease-linear',
                 isInvalid && 'tw:text-error-primary'
-              )}>
+              )}
+              id={`${id}-hint`}>
               {hint}
             </p>
           )}

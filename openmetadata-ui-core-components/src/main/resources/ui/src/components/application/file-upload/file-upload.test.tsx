@@ -112,4 +112,40 @@ describe('FileUploadDropZone', () => {
     expect(onSizeLimitExceed.mock.calls[0][0][0].name).toBe('big.bpmn');
     expect(onDropFiles).not.toHaveBeenCalled();
   });
+
+  it('describes the zone by its hint, so the size limit is announced with the name', () => {
+    renderDropZone({ hint: 'up to 5 MB' });
+
+    const zone = screen.getByRole('button', { name: 'Click to upload' });
+
+    expect(zone).toHaveAccessibleDescription('up to 5 MB');
+  });
+
+  it('has no description when there is no hint', () => {
+    renderDropZone();
+
+    expect(screen.getByTestId('zone')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('draws focus around the zone for keyboard focus only, with the border kept on ::after', async () => {
+    const user = userEvent.setup();
+    renderDropZone();
+    const zone = screen.getByTestId('zone');
+
+    expect(zone.className).not.toContain('tw:outline-2');
+
+    await user.tab();
+
+    expect(zone).toHaveFocus();
+    expect(zone.className).toContain('tw:outline-2');
+    expect(zone.className).toContain('tw:after:outline-secondary');
+
+    await user.tab();
+
+    expect(zone.className).not.toContain('tw:outline-2');
+
+    await user.click(zone);
+
+    expect(zone.className).not.toContain('tw:outline-2');
+  });
 });
