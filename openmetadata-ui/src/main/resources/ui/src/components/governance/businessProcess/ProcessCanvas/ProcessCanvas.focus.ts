@@ -39,6 +39,7 @@ export const elementOn = (host: HTMLElement | null, id: string) =>
 export interface FocusSnapshot {
   ids: string[];
   index: number;
+  deletedId: string;
 }
 
 export const snapshotBeforeDelete = (
@@ -47,7 +48,7 @@ export const snapshotBeforeDelete = (
 ): FocusSnapshot => {
   const ids = allElements(host).flatMap((el) => idOf(el) ?? []);
 
-  return { ids, index: ids.indexOf(deletedId) };
+  return { ids, index: ids.indexOf(deletedId), deletedId };
 };
 
 /**
@@ -70,3 +71,9 @@ export const focusAfterDelete = (
     undefined
   )?.focus();
 };
+
+/** React Flow drops an element a render after the model does, so wait for it to go; the wait is bounded. */
+export const isDeleteRendered = (
+  host: HTMLElement | null,
+  { deletedId }: FocusSnapshot
+) => !elementOn(host, deletedId);

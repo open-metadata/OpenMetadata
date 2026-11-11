@@ -16,6 +16,7 @@ import { BpmnModel } from './bpmn.types';
 import {
   focusAfterDelete,
   FocusSnapshot,
+  isDeleteRendered,
   snapshotBeforeDelete,
 } from './ProcessCanvas.focus';
 import { KeyAction, keyActionOf } from './ProcessCanvas.keys';
@@ -32,6 +33,11 @@ interface CanvasKeys {
   onRename: (id: string) => void;
   onEscape: () => void;
 }
+
+const MAX_FOCUS_FRAMES = 10;
+
+const isFocusLost = () =>
+  !document.activeElement || document.activeElement === document.body;
 
 const run = (
   action: KeyAction,
@@ -77,12 +83,20 @@ export const useCanvasKeys = (props: CanvasKeys) => {
       return undefined;
     }
     pendingFocus.current = undefined;
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (!active || active === document.body) {
-        focusAfterDelete(latest.current.hostRef.current, snapshot);
+    let framesLeft = MAX_FOCUS_FRAMES;
+    // React Flow drops the element, then shows the rest only once it has measured them, and a hidden node
+    // cannot take focus; so retry each frame, bounded, until focus has left <body>.
+    const settle = () => {
+      const host = latest.current.hostRef.current;
+      if (isDeleteRendered(host, snapshot) && isFocusLost()) {
+        focusAfterDelete(host, snapshot);
       }
-    });
+      const isSettled = isDeleteRendered(host, snapshot) && !isFocusLost();
+      if (!isSettled && framesLeft-- > 0) {
+        requestAnimationFrame(settle);
+      }
+    };
+    requestAnimationFrame(settle);
 
     return undefined;
   }, [props.model]);

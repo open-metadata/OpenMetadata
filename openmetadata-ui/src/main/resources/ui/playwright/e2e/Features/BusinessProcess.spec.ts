@@ -25,6 +25,7 @@ const vendored = new BusinessProcessClass();
 const publishable = new BusinessProcessClass();
 const autosaved = new BusinessProcessClass();
 const described = new BusinessProcessClass();
+const pruned = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -186,10 +187,11 @@ test.describe(
           publishable.create(apiContext),
           autosaved.create(apiContext),
           described.create(apiContext),
+          pruned.create(apiContext),
           table.create(apiContext),
         ]);
         const seeded = await Promise.all(
-          [publishable, described].map((process) =>
+          [publishable, described, pruned].map((process) =>
             apiContext.put(
               `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
               {
@@ -217,6 +219,7 @@ test.describe(
           publishable.delete(apiContext),
           autosaved.delete(apiContext),
           described.delete(apiContext),
+          pruned.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -447,6 +450,22 @@ test.describe(
       await expect(page.getByTestId('process-element-performer')).toHaveValue(
         'Finance'
       );
+    });
+
+    test('delete the focused task with the keyboard and keep focus on the next element', async ({
+      page,
+    }) => {
+      await pruned.visitEntityPage(page);
+      const task = page.getByTestId('bpmn-node-Task_1');
+      await page.locator('.react-flow__node').filter({ has: task }).focus();
+      await task.click();
+
+      await page.keyboard.press('Delete');
+
+      await expect(task).toHaveCount(0);
+      await expect(
+        page.locator('.react-flow__node:focus').getByTestId('bpmn-node-End_1')
+      ).toHaveCount(1);
     });
 
     test('edit the description in the process panel and see it after a reload', async ({
