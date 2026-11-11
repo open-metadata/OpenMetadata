@@ -96,7 +96,11 @@ const ProcessPropertiesPanel = ({
           />
         )}
       </TabPanel>
-      <TabPanel shouldForceMount className="tw:pt-4" id={XML_TAB}>
+      {/* mounted while inactive so an unapplied XML edit survives a tab switch; react-aria only makes it inert */}
+      <TabPanel
+        shouldForceMount
+        className="tw:pt-4 tw:data-[inert]:hidden"
+        id={XML_TAB}>
         <ProcessXmlPanel
           canEdit={flags.canEditAll}
           xml={xml}

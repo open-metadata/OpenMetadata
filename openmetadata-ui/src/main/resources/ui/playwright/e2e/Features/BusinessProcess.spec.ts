@@ -28,6 +28,7 @@ const described = new BusinessProcessClass();
 const leaving = new BusinessProcessClass();
 const pruned = new BusinessProcessClass();
 const laned = new BusinessProcessClass();
+const paneled = new BusinessProcessClass();
 const table = new TableClass();
 
 const bounds = (x: number, y: number, width: number, height: number) =>
@@ -252,17 +253,19 @@ test.describe(
           leaving.create(apiContext),
           pruned.create(apiContext),
           laned.create(apiContext),
+          paneled.create(apiContext),
           table.create(apiContext),
         ]);
         const seeded = await Promise.all(
-          [publishable, described, leaving, pruned, laned].map((process) =>
-            apiContext.put(
-              `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
-              {
-                headers: { 'Content-Type': 'application/xml' },
-                data: process === laned ? LANED_BPMN : PUBLISHABLE_BPMN,
-              }
-            )
+          [publishable, described, leaving, pruned, laned, paneled].map(
+            (process) =>
+              apiContext.put(
+                `/api/v1/businessProcesses/${process.entityResponseData.id}/draft`,
+                {
+                  headers: { 'Content-Type': 'application/xml' },
+                  data: process === laned ? LANED_BPMN : PUBLISHABLE_BPMN,
+                }
+              )
           )
         );
         expect(seeded.every((response) => response.ok())).toBeTruthy();
@@ -286,6 +289,7 @@ test.describe(
           leaving.delete(apiContext),
           pruned.delete(apiContext),
           laned.delete(apiContext),
+          paneled.delete(apiContext),
           table.delete(apiContext),
         ]);
         await afterAction();
@@ -633,6 +637,32 @@ test.describe(
       await expect(
         page.getByTestId('process-description').getByRole('textbox')
       ).toHaveValue('Settles approved invoices');
+    });
+
+    test('show the BPMN XML only under its tab and keep an unapplied edit when switching tabs', async ({
+      page,
+    }) => {
+      await paneled.visitEntityPage(page);
+      const xmlPanel = page.getByTestId('process-xml-panel');
+
+      await expect(page.getByTestId('process-description')).toBeVisible();
+      await expect(xmlPanel).toBeHidden();
+
+      await page.getByTestId('process-tab-xml').click();
+      await expect(xmlPanel).toBeVisible();
+      await expect(page.getByTestId('process-description')).toBeHidden();
+
+      const editor = page.getByTestId('process-xml-editor').locator('textarea');
+      await editor.fill(`${await editor.inputValue()}<!-- unapplied -->`);
+      await expect(page.getByTestId('process-xml-apply')).toBeVisible();
+
+      await page.getByTestId('process-tab-properties').click();
+      await expect(xmlPanel).toBeHidden();
+      await expect(page.getByTestId('process-description')).toBeVisible();
+
+      await page.getByTestId('process-tab-xml').click();
+      await expect(editor).toHaveValue(/<!-- unapplied -->$/);
+      await expect(page.getByTestId('process-xml-apply')).toBeVisible();
     });
 
     test('publish, then a viewer without EditAll sees the published diagram and not a later draft edit', async ({
