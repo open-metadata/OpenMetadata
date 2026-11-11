@@ -408,6 +408,41 @@ describe('BusinessProcessListPage', () => {
     expect(screen.queryByTestId('business-process-no-results')).toBeNull();
   });
 
+  it('shows the error, not page 1, when a later page cannot be read, and Reload retries that page', async () => {
+    let isDown = false;
+    (searchQuery as jest.Mock).mockImplementation(
+      async ({ pageNumber, pageSize }) => {
+        if (isDown && pageNumber === 2) {
+          throw new Error('search is down');
+        }
+
+        return pageSize === 1 ? response([], 16) : response(ROWS, 16);
+      }
+    );
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    isDown = true;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('next-page'));
+    });
+
+    const error = await screen.findByTestId('business-process-error');
+
+    expect(screen.queryByText('page 1')).toBeNull();
+    expect(screen.queryByTestId('business-process-row-orders')).toBeNull();
+
+    isDown = false;
+    await act(async () => {
+      fireEvent.click(within(error).getByRole('button'));
+    });
+
+    expect(await screen.findByText('page 2')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('business-process-row-orders')
+    ).toBeInTheDocument();
+  });
+
   it('says something went wrong, not that nothing exists, when the rows cannot be read', async () => {
     (searchQuery as jest.Mock).mockRejectedValue(new Error('search is down'));
     renderPage();

@@ -93,9 +93,13 @@ export const useBusinessProcessList = ({
 
   const total = rowsQuery.data?.hits.total.value ?? 0;
   const hasNoRows =
-    !rowsQuery.isLoading && !rowsQuery.isPlaceholderData && !rows.length;
+    !rowsQuery.isLoading &&
+    !rowsQuery.isPlaceholderData &&
+    !rowsQuery.isError &&
+    !rows.length;
   // Another user's delete, or the user's own delete of the last page's only row, leaves `page`
-  // beyond the rows: that is not an empty list, so step back to a page that has some.
+  // beyond the rows: that is not an empty list, so step back to a page that has some. A failed
+  // read has no rows either, but it says nothing about the page, so it is never "past the end".
   const isPastEnd = hasNoRows && page > 1;
 
   return {
