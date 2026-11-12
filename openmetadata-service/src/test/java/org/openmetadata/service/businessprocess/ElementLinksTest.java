@@ -282,6 +282,35 @@ class ElementLinksTest {
   }
 
   @Test
+  void aPublishedRowCutsItsStepsInDocumentOrderAlsoForASharedIdStep() {
+    BpmnGraph graph =
+        graph(
+            "<dataObject id=\"do\"/><dataObjectReference id=\"dor\" dataObjectRef=\"do\"/>"
+                + "<intermediateThrowEvent id=\"ev\" name=\"Notify A\"/>"
+                + IntStream.range(0, 30)
+                    .mapToObj(i -> "<task id=\"t" + i + "\">" + readsDor("in" + i) + "</task>")
+                    .collect(Collectors.joining())
+                + "<intermediateThrowEvent id=\"ev\" name=\"Notify B\">"
+                + readsDor("inEv")
+                + "</intermediateThrowEvent>");
+
+    Row published = Row.EMPTY.staged(List.of("dor")).published(graph.index());
+
+    List<BusinessProcessStep> expected = new ArrayList<>();
+    expected.add(step("ev", "Notify A", BusinessProcessStep.Access.READS));
+    IntStream.range(0, 24)
+        .forEach(i -> expected.add(step("t" + i, "t" + i, BusinessProcessStep.Access.READS)));
+    assertEquals(expected, published.steps());
+    assertEquals(31, published.stepCount());
+  }
+
+  private static String readsDor(String associationId) {
+    return "<dataInputAssociation id=\""
+        + associationId
+        + "\"><sourceRef>dor</sourceRef></dataInputAssociation>";
+  }
+
+  @Test
   void aRowIsStoredAsTheContractNamesItsKeys() {
     Row row = Row.EMPTY.staged(List.of("b", "a"));
 
