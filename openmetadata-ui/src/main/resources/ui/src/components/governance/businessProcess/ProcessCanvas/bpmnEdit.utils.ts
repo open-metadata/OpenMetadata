@@ -1012,7 +1012,7 @@ export const moveShape = (
     return undefined;
   }
   const bounds = clampedBounds(el, old, args.bounds);
-  // React Flow ends every press on a resize handle with a resize, also one that moved nothing
+  // a move that ends where it started, such as a header dragged out and back, is no edit
   if (isEqual(bounds, old)) {
     return undefined;
   }

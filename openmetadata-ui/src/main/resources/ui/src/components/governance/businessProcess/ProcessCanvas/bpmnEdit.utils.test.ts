@@ -411,7 +411,7 @@ describe('moveShape', () => {
     ).toBeUndefined();
   });
 
-  it('changes nothing for the bounds a shape keeps, as a resize handle released unmoved sends', () => {
+  it('changes nothing for a move that ends where the shape is, also once the lane minimum clamps it', () => {
     const moved = (id: string, bounds: Bounds) =>
       run(PROCESS_XML, (d) => moveShape(d, { id, bounds })).result;
 

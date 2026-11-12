@@ -94,6 +94,19 @@ export const COLLABORATION_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmndi:BPMNDiagram>
 </semantic:definitions>`;
 
+/** A pool and a task whose stored sizes have fractions, as files from modelling tools do. */
+export const FRACTIONAL_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ${NAMESPACES} id="defs">
+  <bpmn:collaboration id="collab"><bpmn:participant id="pool" name="Pool" processRef="proc"/></bpmn:collaboration>
+  <bpmn:process id="proc"><bpmn:task id="task" name="Check"/></bpmn:process>
+  <bpmndi:BPMNDiagram id="d1">
+    <bpmndi:BPMNPlane id="p1" bpmnElement="collab">
+      <bpmndi:BPMNShape id="x1" bpmnElement="pool" isHorizontal="true"><dc:Bounds x="0" y="0" width="300.5" height="200.25"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="x2" bpmnElement="task"><dc:Bounds x="100.5" y="60.25" width="100.4" height="80.6"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>`;
+
 /** A process without any BPMNDI. */
 export const NO_DI_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs">

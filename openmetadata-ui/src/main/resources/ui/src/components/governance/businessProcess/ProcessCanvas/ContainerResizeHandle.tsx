@@ -16,15 +16,15 @@ import {
   NodeResizeControl,
   ReactFlowState,
   ResizeParams,
-  useReactFlow,
   useStore,
   useStoreApi,
 } from 'reactflow';
 import { ShapeInfo } from './bpmn.types';
 import { MIN_LANE_HEIGHT, MIN_LANE_WIDTH } from './bpmnEdit.constants';
 import { elementOn } from './ProcessCanvas.focus';
-import { isContainerKind, resizedShape } from './ProcessCanvas.graph';
+import { isContainerKind } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
+import { useShapeResize } from './useShapeResize';
 
 /** WCAG 2.5.8 asks for 24 screen pixels; the extra one absorbs the zoom transform's rounding. */
 const HIT_SIZE = 25;
@@ -50,8 +50,8 @@ export const ContainerResizeHandle = ({
   edit,
 }: ContainerResizeHandleProps) => {
   const id = shape?.id ?? '';
-  const { getNodes } = useReactFlow();
   const store = useStoreApi();
+  const resize = useShapeResize(id, (move) => edit?.onMove([move]));
   const node = useStore(
     useCallback((state: ReactFlowState) => state.nodeInternals.get(id), [id])
   );
@@ -64,8 +64,8 @@ export const ContainerResizeHandle = ({
     return null;
   }
 
-  const handleResizeEnd = (_: unknown, size: ResizeParams) => {
-    edit.onMove([resizedShape(id, size, getNodes())]);
+  const handleResizeEnd = (event: unknown, size: ResizeParams) => {
+    resize.onResizeEnd(event, size);
     // the press landed outside the node and left focus on the page, where the canvas keys do nothing;
     // without scrolling, since a large pool's corner can be the only part of it in view
     elementOn(store.getState().domNode, id)?.focus({ preventScroll: true });
@@ -94,7 +94,8 @@ export const ContainerResizeHandle = ({
             background: 'transparent',
             pointerEvents: 'all',
           }}
-          onResizeEnd={handleResizeEnd}>
+          onResizeEnd={handleResizeEnd}
+          onResizeStart={resize.onResizeStart}>
           <span
             className="tw:absolute tw:top-1/2 tw:left-1/2 tw:-translate-x-1/2 tw:-translate-y-1/2 tw:rounded-xs tw:border tw:border-solid tw:border-white tw:bg-brand-solid tw:pointer-events-none"
             style={{ width: DOT_SIZE / zoom, height: DOT_SIZE / zoom }}

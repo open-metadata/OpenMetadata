@@ -51,15 +51,17 @@ export const useHeaderDrag = ({
 
   return useCallback(
     (id: string, event: ReactPointerEvent<SVGRectElement>) => {
-      const node = store.getState().nodeInternals.get(id);
+      const node: Node<ShapeNodeData> | undefined = store
+        .getState()
+        .nodeInternals.get(id);
       if (event.button !== 0 || !node) {
         return;
       }
       event.stopPropagation();
       onSelectElement?.(id);
       const zoom = store.getState().transform[2];
-      const absolute = node.positionAbsolute ?? node.position;
-      const size = { width: node.width ?? 0, height: node.height ?? 0 };
+      // the diagram's own bounds, since React Flow's are the browser's measure of the node in whole pixels
+      const { bounds } = node.data.shape;
       const start = { x: event.clientX, y: event.clientY };
       const drag = { delta: { x: 0, y: 0 }, moved: false };
       stopTracking.current = trackPointer(
@@ -87,9 +89,9 @@ export const useHeaderDrag = ({
               {
                 id,
                 bounds: {
-                  x: absolute.x + drag.delta.x,
-                  y: absolute.y + drag.delta.y,
-                  ...size,
+                  ...bounds,
+                  x: bounds.x + drag.delta.x,
+                  y: bounds.y + drag.delta.y,
                 },
               },
             ]);

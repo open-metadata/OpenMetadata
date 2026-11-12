@@ -34,8 +34,6 @@ import ReactFlow, {
   Position,
   ReactFlowProvider,
   ReactFlowState,
-  ResizeParams,
-  useReactFlow,
   useStore,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
@@ -63,7 +61,6 @@ import {
   dragMoves,
   isContainerKind,
   isLayoutChange,
-  resizedShape,
   snapChange,
 } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit, ProcessCanvasProps } from './ProcessCanvas.types';
@@ -75,6 +72,7 @@ import { useConnect } from './useConnect';
 import { useFocusNewSelection } from './useFocusNewSelection';
 import { useHeaderDrag } from './useHeaderDrag';
 import { useRename } from './useRename';
+import { useShapeResize } from './useShapeResize';
 
 export type { ProcessCanvasEdit, ProcessCanvasProps };
 
@@ -114,7 +112,7 @@ const HeaderBand = ({
 );
 
 const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
-  const { getNodes } = useReactFlow();
+  const resize = useShapeResize(id, data.onResize);
   const liveWidth = useStore(useMemo(() => sizeSelector(id, 'width'), [id]));
   const liveHeight = useStore(useMemo(() => sizeSelector(id, 'height'), [id]));
   const { bounds } = data.shape;
@@ -123,9 +121,6 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
   const { isEditable = false, onHeaderDown } = data;
   const isContainer = isContainerKind(data.info.kind);
 
-  const handleResizeEnd = (_: unknown, size: ResizeParams) =>
-    data.onResize?.(resizedShape(id, size, getNodes()));
-
   return (
     <>
       {isEditable && selected && !isContainer && (
@@ -133,7 +128,8 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
           isVisible
           minHeight={MIN_SHAPE_SIZE}
           minWidth={MIN_SHAPE_SIZE}
-          onResizeEnd={handleResizeEnd}
+          onResizeEnd={resize.onResizeEnd}
+          onResizeStart={resize.onResizeStart}
         />
       )}
       <Handle

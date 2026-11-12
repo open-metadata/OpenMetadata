@@ -10,9 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import ProcessCanvas from './ProcessCanvas';
-import { COLLABORATION_XML, makeEdit } from './ProcessCanvas.mock';
+import {
+  COLLABORATION_XML,
+  FRACTIONAL_XML,
+  makeEdit,
+} from './ProcessCanvas.mock';
 
 // The real React Flow, which ProcessCanvas.test.tsx replaces with a recorder. jsdom measures nothing, so
 // the view is never fitted and stays at zoom 1, and a pointer moved n pixels drags n diagram units.
@@ -123,5 +127,119 @@ describe('ProcessCanvas on the real React Flow', () => {
     expect(edit.onMove).toHaveBeenCalledWith([
       { id: 'innerTask', bounds: { x: 203, y: 167, width: 117, height: 93 } },
     ]);
+  });
+
+  describe('once a browser has measured the shapes', () => {
+    const { ResizeObserver } = window;
+    const measures: jest.SpyInstance[] = [];
+
+    /** A browser measures a node once it is laid out, after React commits, by its drawing and in whole pixels. */
+    const drawnSize = (side: 'width' | 'height') =>
+      function (this: HTMLElement) {
+        const drawing = this.matches('.react-flow__node')
+          ? this.querySelector('svg')
+          : null;
+
+        return Math.round(Number(drawing?.getAttribute(side) ?? 0));
+      };
+
+    // React Flow then fits the view, here at its 125 % ceiling, so 25 pixels are 20 units
+    const layOut = () => act(() => Promise.resolve());
+
+    beforeEach(() => {
+      window.ResizeObserver = jest
+        .fn()
+        .mockImplementation(
+          (onResize: (entries: { target: Element }[]) => void) => ({
+            // in a promise, since jsdom's queueMicrotask callbacks had not run by the time act returned
+            observe: (target: Element) =>
+              Promise.resolve().then(() => onResize([{ target }])),
+            unobserve: jest.fn(),
+            disconnect: jest.fn(),
+          })
+        );
+      measures.push(
+        jest
+          .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+          .mockImplementation(drawnSize('width')),
+        jest
+          .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+          .mockImplementation(drawnSize('height'))
+      );
+    });
+
+    afterEach(() => {
+      window.ResizeObserver = ResizeObserver;
+      measures.splice(0).forEach((measure) => measure.mockRestore());
+    });
+
+    it('moves a pool by its header and keeps the size the file stores', async () => {
+      const edit = makeEdit();
+      render(<ProcessCanvas edit={edit} xml={FRACTIONAL_XML} />);
+      await layOut();
+      const press = (target: Element | Window, type: string, x: number) =>
+        fireEvent(
+          target,
+          new MouseEvent(type, { ...pointerAt(x, 100), bubbles: true })
+        );
+
+      press(screen.getByTestId('bpmn-header-pool'), 'pointerdown', 100);
+      press(window, 'pointermove', 125);
+      press(window, 'pointerup', 125);
+
+      expect(jest.mocked(edit.onMove).mock.calls).toEqual([
+        [
+          [
+            {
+              id: 'pool',
+              bounds: { x: 20, y: 0, width: 300.5, height: 200.25 },
+            },
+          ],
+        ],
+      ]);
+    });
+
+    it('stores a resize only when its handle moved', async () => {
+      const edit = makeEdit();
+      const { rerender } = render(
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="pool"
+          xml={FRACTIONAL_XML}
+        />
+      );
+      await layOut();
+      const corner = () =>
+        shapeNode('task').querySelector(
+          '.react-flow__resize-control.handle.bottom.right'
+        );
+
+      drag(
+        screen
+          .getByTestId('bpmn-resize-pool')
+          .querySelector('.react-flow__resize-control'),
+        { x: 0, y: 0 }
+      );
+      rerender(
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="task"
+          xml={FRACTIONAL_XML}
+        />
+      );
+      drag(corner(), { x: 0, y: 0 });
+      drag(corner(), { x: 25, y: 25 });
+
+      expect(jest.mocked(edit.onMove).mock.calls).toEqual([
+        [
+          [
+            {
+              id: 'task',
+              bounds: { x: 100.5, y: 60.25, width: 120, height: 101 },
+            },
+          ],
+        ],
+      ]);
+    });
   });
 });
