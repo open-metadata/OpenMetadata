@@ -242,6 +242,36 @@ describe('ProcessCanvas on the real React Flow', () => {
       ]);
     });
 
+    it('grows a pool from its corner handle by as much as it was dragged', async () => {
+      const edit = makeEdit();
+      render(
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="pool"
+          xml={FRACTIONAL_XML}
+        />
+      );
+      await layOut();
+
+      drag(
+        screen
+          .getByTestId('bpmn-resize-pool')
+          .querySelector('.react-flow__resize-control'),
+        { x: 25, y: 25 }
+      );
+
+      expect(jest.mocked(edit.onMove).mock.calls).toEqual([
+        [
+          [
+            {
+              id: 'pool',
+              bounds: { x: 0, y: 0, width: 320.5, height: 220.25 },
+            },
+          ],
+        ],
+      ]);
+    });
+
     it('keeps the right and bottom edges where the file has them through a resize from the top-left corner', async () => {
       const edit = makeEdit();
       render(
