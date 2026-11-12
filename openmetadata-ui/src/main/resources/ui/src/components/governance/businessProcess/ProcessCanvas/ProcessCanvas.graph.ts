@@ -13,7 +13,7 @@
 
 import { TFunction } from 'i18next';
 import { Node, NodeChange, ResizeParams, XYPosition } from 'reactflow';
-import { BpmnDiagram, BpmnModel, ShapeMove } from './bpmn.types';
+import { Bounds, BpmnDiagram, BpmnModel, ShapeMove } from './bpmn.types';
 import { absolutePosition, ShapeNodeData, toFlowGraph } from './bpmnFlow.utils';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
 import { accessibleName, snapTo } from './ProcessCanvas.utils';
@@ -128,13 +128,25 @@ export const dragMoves = (
         : [{ id: n.id, bounds: { ...snapped, width, height } }];
     });
 
-/** reactflow reports a resized node's x and y relative to its parent, and the diagram stores absolute bounds. */
-export const resizedShape = (
-  id: string,
-  { x, y, width, height }: ResizeParams,
-  nodes: readonly Node[]
-): ShapeMove => {
-  const origin = parentOrigin(id, nodes);
+/**
+ * The diagram's bounds after a resize from `from` to `to`. React Flow sizes a resize from the browser's whole-pixel
+ * measure of the node, so the diagram takes only the change. A dragged edge moves by as much as it was dragged, and an
+ * edge left alone stays where the diagram has it, also the right or bottom edge when the left or top one moves.
+ */
+export const resizedBounds = (
+  bounds: Bounds,
+  from: ResizeParams,
+  to: ResizeParams
+): Bounds => {
+  const grownBy = {
+    width: to.width - from.width,
+    height: to.height - from.height,
+  };
 
-  return { id, bounds: { x: origin.x + x, y: origin.y + y, width, height } };
+  return {
+    x: to.x === from.x ? bounds.x : bounds.x - grownBy.width,
+    y: to.y === from.y ? bounds.y : bounds.y - grownBy.height,
+    width: bounds.width + grownBy.width,
+    height: bounds.height + grownBy.height,
+  };
 };

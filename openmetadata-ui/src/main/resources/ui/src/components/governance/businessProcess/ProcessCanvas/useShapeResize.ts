@@ -14,18 +14,18 @@ import { isEqual } from 'lodash';
 import { useRef } from 'react';
 import { ResizeParams, useReactFlow } from 'reactflow';
 import { ShapeMove } from './bpmn.types';
-import { resizedShape } from './ProcessCanvas.graph';
+import { ShapeNodeData } from './bpmnFlow.utils';
+import { resizedBounds } from './ProcessCanvas.graph';
 
 /**
- * The handlers of a shape's resize handle. React Flow ends every press on a handle with a resize, and
- * sizes it from the browser's whole-pixel measure of the node, so a press that moved nothing would
- * store a fractional size rounded. Only a resize that ends elsewhere than it started is reported.
+ * The handlers of a shape's resize handle. React Flow ends every press on a handle with a resize, so only a resize
+ * that ends elsewhere than it started is reported, as its change to the diagram's own bounds.
  */
 export const useShapeResize = (
   id: string,
   onResize: ((move: ShapeMove) => void) | undefined
 ) => {
-  const { getNodes } = useReactFlow();
+  const { getNode } = useReactFlow<ShapeNodeData>();
   const start = useRef<ResizeParams>();
 
   return {
@@ -33,8 +33,12 @@ export const useShapeResize = (
       start.current = params;
     },
     onResizeEnd: (_: unknown, params: ResizeParams) => {
-      if (!isEqual(params, start.current)) {
-        onResize?.(resizedShape(id, params, getNodes()));
+      const bounds = getNode(id)?.data.shape.bounds;
+      if (bounds && start.current && !isEqual(params, start.current)) {
+        onResize?.({
+          id,
+          bounds: resizedBounds(bounds, start.current, params),
+        });
       }
     },
   };

@@ -435,10 +435,11 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 **Properties** and **BPMN XML** tabs, and a status bar with validation, counts and the last save.
 
 - `ProcessCanvas` draws on reactflow 11 and loads lazily. Zoom runs from 20 % to 300 % with fit.
-  The grid is 10 px. **Snap** puts a dragged shape on it, and a resize keeps the size it was dragged
-  to, in the preview as in the diagram. A press on a resize handle that moves nothing is no undo
-  step, and a pool or lane dragged by its header keeps the size the file stores, fractions included.
-  After a pool or lane resize the canvas keys act on that pool or lane.
+  The grid is 10 px. **Snap** puts a dragged shape on it and leaves a resize where it was dragged,
+  in the preview as in the diagram. A resize moves only the edges the user dragged, by as much as
+  they were dragged, so a fraction the file stores on any other edge stays. A press on a resize
+  handle that moves nothing is no undo step, and a pool or lane dragged by its header keeps its
+  size. After a pool or lane resize the canvas keys act on that pool or lane.
   Undo keeps 100 steps and at most 20 MiB of XML, with edits to one field within
   1,500 ms as one step. A link edit in the asset panel and an import are steps that also record
   what they did to the draft's links: the links of that change the server added and removed, never

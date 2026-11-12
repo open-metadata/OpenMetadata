@@ -10,24 +10,24 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { toFlowGraph } from './bpmnFlow.utils';
-import { parseBpmnXml } from './bpmnParse.utils';
-import { resizedShape } from './ProcessCanvas.graph';
-import { COLLABORATION_XML } from './ProcessCanvas.mock';
+import { resizedBounds } from './ProcessCanvas.graph';
 
-describe('resizedShape', () => {
-  it('stores the absolute bounds of a shape resized inside a sub-process, a lane and a pool', () => {
-    const result = parseBpmnXml(COLLABORATION_XML);
-    if (!result.ok) {
-      throw new Error(result.error);
-    }
-    const { nodes } = toFlowGraph(result.model, result.model.diagrams[0]);
+describe('resizedBounds', () => {
+  it('moves the edges a resize dragged and keeps the fractions of the others', () => {
+    const stored = { x: 100.5, y: 60.25, width: 100.4, height: 80.6 };
+    const measured = { x: 70.5, y: 40.25, width: 100, height: 81 };
 
-    expect(
-      resizedShape('innerTask', { x: 70, y: 40, width: 110, height: 90 }, nodes)
-    ).toEqual({
-      id: 'innerTask',
-      bounds: { x: 210, y: 170, width: 110, height: 90 },
-    });
+    expect([
+      resizedBounds(stored, measured, { ...measured, width: 120 }),
+      resizedBounds(stored, measured, {
+        x: 50.5,
+        y: 20.25,
+        width: 120,
+        height: 101,
+      }),
+    ]).toEqual([
+      { x: 100.5, y: 60.25, width: 120.4, height: 80.6 },
+      { x: 80.5, y: 40.25, width: 120.4, height: 100.6 },
+    ]);
   });
 });

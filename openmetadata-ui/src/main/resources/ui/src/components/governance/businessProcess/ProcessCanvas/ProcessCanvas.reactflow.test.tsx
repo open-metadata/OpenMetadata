@@ -199,7 +199,7 @@ describe('ProcessCanvas on the real React Flow', () => {
       ]);
     });
 
-    it('stores a resize only when its handle moved', async () => {
+    it('stores a resize only when its handle moved, and only the edge it moved', async () => {
       const edit = makeEdit();
       const { rerender } = render(
         <ProcessCanvas
@@ -209,9 +209,9 @@ describe('ProcessCanvas on the real React Flow', () => {
         />
       );
       await layOut();
-      const corner = () =>
+      const rightEdge = () =>
         shapeNode('task').querySelector(
-          '.react-flow__resize-control.handle.bottom.right'
+          '.react-flow__resize-control.line.right'
         );
 
       drag(
@@ -227,15 +227,45 @@ describe('ProcessCanvas on the real React Flow', () => {
           xml={FRACTIONAL_XML}
         />
       );
-      drag(corner(), { x: 0, y: 0 });
-      drag(corner(), { x: 25, y: 25 });
+      drag(rightEdge(), { x: 0, y: 0 });
+      drag(rightEdge(), { x: 25, y: 0 });
 
       expect(jest.mocked(edit.onMove).mock.calls).toEqual([
         [
           [
             {
               id: 'task',
-              bounds: { x: 100.5, y: 60.25, width: 120, height: 101 },
+              bounds: { x: 100.5, y: 60.25, width: 120.4, height: 80.6 },
+            },
+          ],
+        ],
+      ]);
+    });
+
+    it('keeps the right and bottom edges where the file has them through a resize from the top-left corner', async () => {
+      const edit = makeEdit();
+      render(
+        <ProcessCanvas
+          edit={edit}
+          selectedElementId="task"
+          xml={FRACTIONAL_XML}
+        />
+      );
+      await layOut();
+
+      drag(
+        shapeNode('task').querySelector(
+          '.react-flow__resize-control.handle.top.left'
+        ),
+        { x: -25, y: -25 }
+      );
+
+      expect(jest.mocked(edit.onMove).mock.calls).toEqual([
+        [
+          [
+            {
+              id: 'task',
+              bounds: { x: 80.5, y: 40.25, width: 120.4, height: 100.6 },
             },
           ],
         ],
