@@ -494,12 +494,14 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   the `om:owner` the file names when a user or a Group team has that name, beside the importer;
   another owner is reported as not set, and the import goes on. An import into an
   open process is one undo step: it saves the file as the draft, then replaces the old links with the
-  imported ones. A save of the file that fails changes nothing and leaves the dialog open. A file
-  picked on the empty state of a process with nothing saved opens the import over a blank diagram
-  that is not saved; Cancel, or a save of the file that fails, returns to the empty state. A save
-  refused because someone else saved first (412 or 428) instead closes the dialog and shows the file,
-  unsaved, under the conflict dialog, which offers to reload onto their draft or download the file. The dialog
-  cannot be cancelled while its import is being applied. **Duplicate** copies the links the same way.
+  imported ones. A save of the file that fails for another reason changes nothing and leaves the
+  dialog open. A file picked on the empty state of a process with nothing saved opens the import over
+  a blank diagram that is not saved; Cancel, or a save of the file that fails, returns to the empty
+  state. Wherever the import started, a save refused because someone else saved first (412 or 428)
+  closes the dialog and leaves an ordinary designer that shows the file as an unsaved step, under the
+  conflict dialog, which offers to reload onto their draft or download the file. Leaving it then says
+  the edits were not saved, closing the tab asks first, and a later **Import** that is cancelled keeps
+  the file on screen. The dialog cannot be cancelled while its import is being applied. **Duplicate** copies the links the same way.
 - **Duplicate** copies the draft when the caller may read it, else the published document, into a new
   process whose display name is "<name> (copy)".
 - **Export** writes `.bpmn`, the Business process JSON (fields, steps, flows, links and the whole

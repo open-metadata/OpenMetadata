@@ -385,7 +385,7 @@ describe('BusinessProcessDiagram', () => {
     });
   });
 
-  it('keeps the designer, whose dialog says why, when someone else saved a draft before the import, and reloads onto theirs', async () => {
+  it('keeps an ordinary designer with the file unsaved when someone else saved a draft before the import, and reloads onto theirs', async () => {
     mockReplaceXml.mockResolvedValue({
       isSaved: false,
       isConflicted: true,
@@ -412,7 +412,18 @@ describe('BusinessProcessDiagram', () => {
 
     expect(screen.getByTestId('designer')).toBeInTheDocument();
     expect(screen.queryByTestId('business-process-dropzone')).toBeNull();
-    expect(designer.isAutosaveHeld).toBe(true);
+    expect(designer.isAutosaveHeld).toBe(false);
+
+    fireEvent.click(screen.getByTestId('business-process-import'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'label.cancel' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('business-process-import-dialog')).toBeNull()
+    );
+
+    expect(screen.getByTestId('designer')).toBeInTheDocument();
+    expect(screen.queryByTestId('business-process-dropzone')).toBeNull();
 
     (getBusinessProcessDraft as jest.Mock).mockResolvedValue({
       draft: { sha256: 'theirs' },
