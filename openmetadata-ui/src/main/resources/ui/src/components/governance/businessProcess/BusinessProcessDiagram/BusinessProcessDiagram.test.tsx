@@ -442,6 +442,65 @@ describe('BusinessProcessDiagram', () => {
     expect(putBusinessProcessDraft).not.toHaveBeenCalled();
   });
 
+  describe('a rename that lands after the user moved on', () => {
+    let land: (saved: unknown) => void = jest.fn();
+    const renameInFlight = async () => {
+      (getBusinessProcessDraft as jest.Mock).mockResolvedValue({
+        draft: { sha256: 'drf' },
+        issues: [],
+        publicationStatus: 'Draft',
+        xml: '<draft/>',
+      });
+      (patchBusinessProcess as jest.Mock).mockReturnValue(
+        new Promise((resolve) => (land = resolve))
+      );
+      const view = renderDiagram({ canEdit: true, published: true });
+      await screen.findByTestId('designer');
+
+      return { view, renaming: designer.onUpdateMeta({ name: 'orderToCash' }) };
+    };
+    const landRename = (renaming: Promise<boolean>) =>
+      act(async () => {
+        land({
+          ...businessProcess,
+          name: 'orderToCash',
+          fullyQualifiedName: 'orderToCash',
+        });
+        await renaming;
+      });
+
+    it('leaves the user on the page they went to', async () => {
+      const { view, renaming } = await renameInFlight();
+
+      view.unmount();
+      await landRename(renaming);
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('leaves the user on the other process they opened', async () => {
+      const { view, renaming } = await renameInFlight();
+
+      view.rerender(
+        <MemoryRouter>
+          <BusinessProcessDiagram
+            businessProcess={
+              {
+                id: 'pm-2',
+                name: 'billing',
+                fullyQualifiedName: 'billing',
+              } as never
+            }
+            flags={editor}
+          />
+        </MemoryRouter>
+      );
+      await landRename(renaming);
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+  });
+
   describe('with a draft open', () => {
     beforeEach(async () => {
       (getBusinessProcessDraft as jest.Mock).mockResolvedValue({

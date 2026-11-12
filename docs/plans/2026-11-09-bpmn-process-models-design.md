@@ -485,7 +485,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   first and the entity edited only once the draft holds it, so a newer draft refuses the rename
   before the entity takes it. The mirror then rewrites every step of the undo history and adds none,
   so undo and redo never put the old values back. When the entity refuses the edit, the draft is
-  saved back as it was.
+  saved back as it was. A new name moves the page to the process's new address only while that
+  process is still on screen, so a rename that lands after the user left does not bring them back.
 - **Publish** shows for the users `useCanPublish` admits. The server decides.
 - The asset panel links an element with the pickers its kind allows, from `linkTargets`.
 

@@ -13,7 +13,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import {
@@ -64,6 +64,15 @@ const BusinessProcessDiagram = ({
   const { canEditAll: canEdit } = flags;
   const { draft, hasContent, isLoading, links, linksKey, reloadLinks, xml } =
     useBusinessProcessSource(businessProcess, canEdit, generation);
+  // a rename lands after its draft save, when the user may have left for the list or another process
+  const onScreen = useRef<string>();
+  useEffect(() => {
+    onScreen.current = id;
+
+    return () => {
+      onScreen.current = undefined;
+    };
+  }, [id]);
 
   const reload = useCallback(() => {
     setOpened(undefined);
@@ -111,7 +120,10 @@ const BusinessProcessDiagram = ({
           businessProcessQueryKey(merged.fullyQualifiedName ?? merged.name),
           merged
         );
-        if (merged.fullyQualifiedName !== fullyQualifiedName) {
+        if (
+          merged.fullyQualifiedName !== fullyQualifiedName &&
+          onScreen.current === id
+        ) {
           navigate(
             getEntityDetailsPath(
               EntityType.BUSINESS_PROCESS,
