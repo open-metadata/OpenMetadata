@@ -225,7 +225,7 @@ class ElementLinksTest {
   }
 
   @Test
-  void aSharedIdStepStillCountsForTheDataItsLaterElementReads() {
+  void aSharedIdStepStillCountsForTheDataItsLaterElementReadsInDocumentOrder() {
     BpmnGraph graph =
         graph(
             "<dataObject id=\"do\"/><dataObjectReference id=\"dor\" dataObjectRef=\"do\"/>"
@@ -237,8 +237,8 @@ class ElementLinksTest {
 
     assertEquals(
         List.of(
-            step("check", "Check", BusinessProcessStep.Access.READS),
-            step("ev", "Notify A", BusinessProcessStep.Access.READS)),
+            step("ev", "Notify A", BusinessProcessStep.Access.READS),
+            step("check", "Check", BusinessProcessStep.Access.READS)),
         Row.EMPTY.staged(List.of("dor")).published(graph.index()).steps());
   }
 

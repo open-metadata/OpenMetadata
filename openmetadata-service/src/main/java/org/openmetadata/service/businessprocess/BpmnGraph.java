@@ -3,6 +3,7 @@ package org.openmetadata.service.businessprocess;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.openmetadata.service.businessprocess.BpmnKind.EventDefinition;
 
 /** The semantic content of a BPMN document, without layout. Ids are the document's own. */
@@ -114,6 +116,7 @@ public record BpmnGraph(
       graph.dataElements().forEach(d -> data.putIfAbsent(d.id(), d));
       graph.lanes().forEach(lane -> parentOfLane.putIfAbsent(lane.id(), lane.parentId()));
       indexNodes();
+      sortStepsIntoDocumentOrder();
       graph.dataElements().forEach(d -> kinds.putIfAbsent(d.id(), d.kind()));
       graph.lanes().forEach(lane -> kinds.putIfAbsent(lane.id(), BpmnKind.LANE));
       for (Participant participant : graph.participants()) {
@@ -123,9 +126,9 @@ public record BpmnGraph(
     }
 
     /**
-     * Appends each node's steps in document order, so every element's list is in that order. A node
-     * whose id an earlier node holds is that node's step, so its lane, process and data list the
-     * earlier node. The reader only warns on such ids for events, gateways and sub-processes.
+     * Lists each node's step under its lane, process and data. A node whose id an earlier node
+     * holds is that node's step, so its lane, process and data list the earlier node. The reader
+     * only warns on such ids for events, gateways and sub-processes.
      */
     private void indexNodes() {
       for (int i = 0; i < nodes.size(); i++) {
@@ -141,6 +144,13 @@ public record BpmnGraph(
         touched(node.inputs()).forEach(t -> keys(stepsOfData, t).add(reads));
         touched(node.outputs()).forEach(t -> keys(stepsOfData, t).add(writes));
       }
+    }
+
+    /** A node whose id an earlier node holds adds that step after the steps of nodes in between. */
+    private void sortStepsIntoDocumentOrder() {
+      Stream.of(stepsOfData, stepsOfLane, stepsOfProcess)
+          .flatMap(stepsOf -> stepsOf.values().stream())
+          .forEach(Collections::sort);
     }
 
     /**
