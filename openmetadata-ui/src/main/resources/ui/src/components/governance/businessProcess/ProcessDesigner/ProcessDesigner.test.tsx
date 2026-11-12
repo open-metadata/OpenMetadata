@@ -175,6 +175,7 @@ const renderDesigner = (
   );
 
 const canvasXml = () => screen.getByTestId('canvas-xml').textContent ?? '';
+const ADDED_TASK = /<bpmn:task id="Task_[0-9a-z]{8}"/;
 
 describe('ProcessDesigner', () => {
   beforeEach(() => {
@@ -975,7 +976,6 @@ describe('ProcessDesigner', () => {
       panel.onUpdateMeta({ name: 'orderToCash', displayName: 'Order to cash' })
     );
     const renamed = '<bpmn:process id="orderToCash" name="Order to cash">';
-    const ADDED_TASK = /<bpmn:task id="Task_[0-9a-z]{8}"/;
 
     act(() => canvasEdit?.onUndo());
 
@@ -1466,6 +1466,98 @@ describe('ProcessDesigner', () => {
 
         expect(stored()).toEqual(['imported', 'original']);
       });
+
+      it('applies an edit made meanwhile to the document the undo moved to', async () => {
+        const { land } = await undoImportInFlight();
+
+        act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+        await land();
+        await waitFor(() => expect(canvasXml()).toMatch(ADDED_TASK));
+
+        expect(canvasXml()).toContain('<bpmn:task id="Task_1" name="Work"/>');
+        expect(canvasXml()).not.toContain('Imported');
+        expect(canvasEdit?.canRedo).toBe(false);
+
+        await act(async () => jest.advanceTimersByTime(3000));
+
+        expect(stored().at(-1)).toBe(canvasXml());
+        expect(patches()).toHaveLength(2);
+
+        act(() => canvasEdit?.onUndo());
+
+        expect(canvasXml()).toBe(XML);
+      });
+
+      it('edits the document the undo moved to, though the edit comes from a callback rendered before it moved', async () => {
+        const { land } = await undoImportInFlight();
+        const rendered = canvasEdit;
+
+        await land();
+        await waitFor(() => expect(canvasEdit?.canRedo).toBe(true));
+        act(() => rendered?.onRename('Task_9', 'Renamed'));
+
+        expect(canvasXml()).toBe(XML);
+        expect(canvasEdit?.canRedo).toBe(true);
+      });
+    });
+
+    it('moves back once the link change of an undo lands, though the process was renamed meanwhile', async () => {
+      let land: ((links: BusinessProcessLinks) => void) | undefined;
+      (patchBusinessProcessLinks as jest.Mock)
+        .mockResolvedValueOnce(linksAt(2))
+        .mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+      renderDesigner({ links: linksAt(1, [ORDERS]) });
+      await screen.findByTestId('canvas-xml');
+      await act(() => panel.onChangeLinks({ remove: [sent(ORDERS)] }));
+      act(() => canvasEdit?.onUndo());
+      await waitFor(() =>
+        expect(patchBusinessProcessLinks).toHaveBeenCalledTimes(2)
+      );
+
+      await act(async () => {
+        const renamed = panel.onUpdateMeta({ displayName: 'Order to cash' });
+        land?.(linksAt(3, [ORDERS]));
+        await renamed;
+      });
+      await waitFor(() => expect(canvasEdit?.canRedo).toBe(true));
+
+      expect(patches()).toEqual([
+        { remove: [sent(ORDERS)] },
+        { add: [sent(ORDERS)] },
+      ]);
+      expect(canvasXml()).toContain(
+        '<bpmn:process id="P" name="Order to cash">'
+      );
+    });
+
+    it('drops an undo still waiting for a link change when the designer closes, so nothing is sent after the closing save', async () => {
+      let land: ((links: BusinessProcessLinks) => void) | undefined;
+      (patchBusinessProcessLinks as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => (land = resolve))
+      );
+      const { unmount } = renderDesigner({ links: linksAt(1, [ORDERS]) });
+      await screen.findByTestId('canvas-xml');
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      const added = canvasXml();
+      act(() => {
+        void panel.onChangeLinks({ remove: [sent(ORDERS)] });
+      });
+      await waitFor(() =>
+        expect(patchBusinessProcessLinks).toHaveBeenCalledTimes(1)
+      );
+      act(() => canvasEdit?.onUndo());
+      act(() => canvasEdit?.onUndo());
+
+      unmount();
+      await act(async () => land?.(linksAt(2)));
+      await act(async () => jest.advanceTimersByTime(3000));
+
+      expect(patches()).toEqual([{ remove: [sent(ORDERS)] }]);
+      expect(
+        (putBusinessProcessDraft as jest.Mock).mock.calls.map(
+          ([, body]) => body
+        )
+      ).toEqual([added]);
     });
 
     it('undoes an unlink still on the wire when Ctrl+Z is pressed, not the step before it, and keeps every step for redo', async () => {

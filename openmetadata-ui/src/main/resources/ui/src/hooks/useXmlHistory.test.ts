@@ -15,7 +15,6 @@ import { act, renderHook } from '@testing-library/react';
 import {
   MAX_XML_HISTORY_BYTES,
   MAX_XML_HISTORY_STEPS,
-  moveTo,
   pushChange,
   pushXml,
   replaceChange,
@@ -211,17 +210,6 @@ describe('changes beside the document', () => {
     ]);
     expect(replaceChange(asked, imported).index).toBe(2);
   });
-
-  it('moves to a step only while the step it left from is still the current one', () => {
-    const history = pushXml(startHistory<string>('a'), 'b');
-    const [first, second] = history.entries;
-
-    expect(moveTo(history, second, first).index).toBe(0);
-
-    const edited = pushXml(history, 'c');
-
-    expect(moveTo(edited, second, first)).toBe(edited);
-  });
 });
 
 describe('useXmlHistory with changes', () => {
@@ -234,8 +222,7 @@ describe('useXmlHistory with changes', () => {
     expect(result.current.entry).toEqual({ xml: 'v1', change: 'one' });
     expect(result.current.next).toBeUndefined();
 
-    const { entry, previous } = result.current;
-    act(() => previous && result.current.moveTo(entry, previous));
+    act(() => result.current.undo());
 
     expect(result.current.xml).toBe('v0');
     expect(result.current.next).toEqual({ xml: 'v1', change: 'one' });

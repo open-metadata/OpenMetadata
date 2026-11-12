@@ -12,7 +12,15 @@
  */
 import { Box } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import { lazy, ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
@@ -214,7 +222,6 @@ const ProcessDesigner = ({
     pushChange,
     replaceChange,
     rewriteAll,
-    moveTo,
     undo,
     redo,
   } = useXmlHistory<LinkStep>(initialXml ?? blankDiagramXml());
@@ -281,81 +288,105 @@ const ProcessDesigner = ({
     onLinksStored,
     onReloadLinks,
   });
-  // the link change on the wire, which an undo or a redo pressed meanwhile waits for
-  const linksInFlight = useRef<Promise<void>>();
-  const whileLinksChange = useCallback(<T,>(work: Promise<T>) => {
-    const settled = work
-      .then(
-        () => undefined,
-        () => undefined
-      )
-      .then(() => {
-        if (linksInFlight.current === settled) {
-          linksInFlight.current = undefined;
-        }
-      });
-    linksInFlight.current = settled;
-
-    return work;
-  }, []);
   const counts = useMemo(() => processCounts(model, links), [model, links]);
+  // a change of the history that waits for the server: an undo or redo that changes links, an
+  // import, a link change; every other change of the history waits for it in turn
+  const historyJob = useRef<Promise<void>>();
+  const isClosed = useRef(false);
+  useEffect(() => {
+    isClosed.current = false;
 
-  const apply = useCallback(
-    <T,>(change: (doc: XMLDocument) => T, coalesceKey?: string) => {
-      const { xml: next, result } = editXml(xml, change);
-      if (result) {
-        push(next, coalesceKey);
+    return () => {
+      isClosed.current = true;
+    };
+  }, []);
+
+  /**
+   * Runs `work` once no history job is on the wire, so that it acts on the step the last one left;
+   * once the designer has closed, never.
+   */
+  const whenIdle = useCallback(async <T,>(work: () => T) => {
+    while (historyJob.current) {
+      await historyJob.current;
+      if (isClosed.current) {
+        return undefined;
       }
+    }
 
-      return result;
-    },
-    [xml, push]
+    return work();
+  }, []);
+
+  /** Holds every other change of the history until `job` has landed. */
+  const holdHistory = useCallback(<T,>(job: Promise<T>) => {
+    const release = () => {
+      historyJob.current = undefined;
+    };
+    historyJob.current = job.then(release, release);
+
+    return job;
+  }, []);
+
+  /** One undo step that edits the step on screen as the edit runs; `then` gets what the edit returned. */
+  const apply = useCallback(
+    <T,>(
+      change: (doc: XMLDocument) => T,
+      {
+        coalesceKey,
+        then,
+      }: { coalesceKey?: string; then?: (result: T) => void } = {}
+    ) =>
+      void whenIdle(() => {
+        const { xml: next, result } = editXml(diagram(), change);
+        if (result) {
+          push(next, coalesceKey);
+        }
+        then?.(result);
+      }),
+    [diagram, push, whenIdle]
   );
 
   const handleEdit = useCallback(
     (change: PropertyChange) =>
-      apply((doc) => applyChange(doc, change), coalesceKeyOf(change)),
+      apply((doc) => applyChange(doc, change), {
+        coalesceKey: coalesceKeyOf(change),
+      }),
     [apply]
   );
 
   /**
-   * Moves a step back or forward. Pressed while a link change is on the wire, it waits for that
-   * change, so it acts on the step the change adds. An undo or redo that changes links first saves
-   * the document of the step it moves to, so the elements its links name exist, then sends only the
-   * links that step changed, and moves once the server holds them; a failed change leaves the
-   * history where it was. Links another editor changed are never named, so they stay.
+   * Moves a step back or forward. An undo or redo that changes links first saves the document of the
+   * step it moves to, so the elements its links name exist, then sends only the links that step
+   * changed, and moves once the server holds them; a failed change leaves the history where it was.
+   * Links another editor changed are never named, so they stay.
    */
   const travel = useCallback(
-    (direction: 'back' | 'forward') => {
-      if (linksInFlight.current) {
-        void linksInFlight.current.then(() => travel(direction));
+    (direction: 'back' | 'forward') =>
+      void whenIdle(() => {
+        const { entry, previous, next } = now();
+        const isBack = direction === 'back';
+        const move = isBack ? undo : redo;
+        const to: DesignerStep | undefined = isBack ? previous : next;
+        const links = isBack
+          ? entry.change && invertStep(entry.change)
+          : next?.change;
+        const change = to && links && changeOfStep(links, to.xml);
+        if (!change) {
+          move();
 
-        return;
-      }
-      const { entry, previous, next } = now();
-      const isBack = direction === 'back';
-      const to: DesignerStep | undefined = isBack ? previous : next;
-      const links = isBack
-        ? entry.change && invertStep(entry.change)
-        : next?.change;
-      const change = to && links && changeOfStep(links, to.xml);
-      if (!change) {
-        isBack ? undo() : redo();
+          return;
+        }
+        void holdHistory(
+          saveThen(to.xml, async () => {
+            const sync = await sendLinks(change);
+            if (sync.isComplete) {
+              move();
+            }
 
-        return;
-      }
-      void whileLinksChange(
-        saveThen(to.xml, async () => {
-          const sync = await sendLinks(change);
-          if (sync.isComplete) {
-            moveTo(entry, to);
-          }
-
-          return sync;
-        })
-      );
-    },
-    [moveTo, now, redo, saveThen, sendLinks, undo, whileLinksChange]
+            return sync;
+          })
+        );
+      }),
+    [holdHistory, now, redo, saveThen, sendLinks, undo, whenIdle]
   );
   const handleUndo = useCallback(() => travel('back'), [travel]);
   const handleRedo = useCallback(() => travel('forward'), [travel]);
@@ -376,36 +407,38 @@ const ProcessDesigner = ({
             canUndo,
             routing,
             onAdd: (kind, at, containerId) =>
-              selectOrWarn(
-                apply((doc) =>
+              apply(
+                (doc) =>
                   addElement(doc, {
                     kind,
                     at,
                     containerId,
                     name: defaultElementName(kind, t),
-                  })
-                )
+                  }),
+                { then: selectOrWarn }
               ),
             onAppend: (sourceId, kind) =>
-              selectOrWarn(
-                apply((doc) =>
+              apply(
+                (doc) =>
                   appendElement(
                     doc,
                     { sourceId, kind, name: defaultElementName(kind, t) },
                     routing
-                  )
-                )
+                  ),
+                { then: selectOrWarn }
               ),
-            onConnect: (sourceId, targetId) => {
-              const refusal = refusalOf(xml, { sourceId, targetId });
-              if (refusal) {
-                showWarningToast(t(CONNECTION_REFUSAL_MESSAGES[refusal]));
-              } else {
-                selectOrWarn(
-                  apply((doc) => connect(doc, { sourceId, targetId }, routing))
-                );
-              }
-            },
+            onConnect: (sourceId, targetId) =>
+              void whenIdle(() => {
+                const refusal = refusalOf(diagram(), { sourceId, targetId });
+                if (refusal) {
+                  showWarningToast(t(CONNECTION_REFUSAL_MESSAGES[refusal]));
+                } else {
+                  apply(
+                    (doc) => connect(doc, { sourceId, targetId }, routing),
+                    { then: selectOrWarn }
+                  );
+                }
+              }),
             onDelete: (elementId) => {
               apply((doc) => deleteElement(doc, { id: elementId }));
               setSelectedId(undefined);
@@ -417,7 +450,7 @@ const ProcessDesigner = ({
             onNudge: (elementId, dx, dy) =>
               apply(
                 (doc) => nudgeShape(doc, { id: elementId, dx, dy }, routing),
-                `${NUDGE_KEY}:${elementId}`
+                { coalesceKey: `${NUDGE_KEY}:${elementId}` }
               ),
             onRedo: handleRedo,
             onRename: (elementId, newName) =>
@@ -434,12 +467,13 @@ const ProcessDesigner = ({
       canEdit,
       canRedo,
       canUndo,
+      diagram,
       handleRedo,
       handleUndo,
       routing,
       selectOrWarn,
       t,
-      xml,
+      whenIdle,
     ]
   );
 
@@ -532,24 +566,26 @@ const ProcessDesigner = ({
       const held = declareUtf8(nextXml);
       const refused: ElementLink[] = [];
       // the links change runs inside the save queue, so a publish queued after it names its revision
-      const isSaved = await whileLinksChange(
-        saveThen(held, async () => {
-          const before = linksRef.current?.links;
-          const change = linkChangeTo(before, { xml: held, links: imported });
-          if (!change) {
-            push(held);
+      const isSaved = await whenIdle(() =>
+        holdHistory(
+          saveThen(held, async () => {
+            const before = linksRef.current?.links;
+            const change = linkChangeTo(before, { xml: held, links: imported });
+            if (!change) {
+              push(held);
+
+              return true;
+            }
+            const asked: LinkStep = { add: [], remove: [] };
+            pushChange(asked, held);
+            const { links: after } = await sendLinks(change, ({ add = [] }) =>
+              refused.push(...add)
+            );
+            replaceChange(asked, storedStep(change, before, after));
 
             return true;
-          }
-          const asked: LinkStep = { add: [], remove: [] };
-          pushChange(asked, held);
-          const { links: after } = await sendLinks(change, ({ add = [] }) =>
-            refused.push(...add)
-          );
-          replaceChange(asked, storedStep(change, before, after));
-
-          return true;
-        })
+          })
+        )
       );
       const isLost = isSaved !== true && isConflicted();
       if (isLost) {
@@ -559,6 +595,7 @@ const ProcessDesigner = ({
       return { isSaved: isSaved === true, isConflicted: isLost, refused };
     },
     [
+      holdHistory,
       isConflicted,
       linksRef,
       push,
@@ -566,7 +603,7 @@ const ProcessDesigner = ({
       replaceChange,
       saveThen,
       sendLinks,
-      whileLinksChange,
+      whenIdle,
     ]
   );
 
@@ -576,20 +613,22 @@ const ProcessDesigner = ({
    */
   const handleChangeLinks = useCallback(
     async (change: BusinessProcessLinkChange) => {
-      await whileLinksChange(
-        saveThen(undefined, async () => {
-          const before = linksRef.current?.links;
-          const { links: after } = await sendLinks(change);
-          const stored = storedStep(change, before, after);
-          if (stored) {
-            pushChange(stored);
-          }
+      await whenIdle(() =>
+        holdHistory(
+          saveThen(undefined, async () => {
+            const before = linksRef.current?.links;
+            const { links: after } = await sendLinks(change);
+            const stored = storedStep(change, before, after);
+            if (stored) {
+              pushChange(stored);
+            }
 
-          return true;
-        })
+            return true;
+          })
+        )
       );
     },
-    [linksRef, pushChange, saveThen, sendLinks, whileLinksChange]
+    [holdHistory, linksRef, pushChange, saveThen, sendLinks, whenIdle]
   );
 
   /**
@@ -657,40 +696,44 @@ const ProcessDesigner = ({
     }
   };
 
-  const handlePublish = async () => {
-    if (!applyXmlEdit(false)) {
-      return;
-    }
-    setIsPublishing(true);
-    try {
-      if (!(await saveNow())) {
+  const handlePublish = () =>
+    whenIdle(async () => {
+      if (!applyXmlEdit(false)) {
         return;
       }
-      const saved = draftRef.current;
-      const errors = countIssues(
-        saved?.issues.filter(({ severity }) => severity === Severity.Error) ??
-          []
-      ).errors;
-      if (!saved || errors > 0) {
-        setIsIssueListOpen(true);
-        showWarningToast(t('message.bpmn-publish-blocked', { count: errors }));
+      setIsPublishing(true);
+      try {
+        if (!(await saveNow())) {
+          return;
+        }
+        const saved = draftRef.current;
+        const errors = countIssues(
+          saved?.issues.filter(({ severity }) => severity === Severity.Error) ??
+            []
+        ).errors;
+        if (!saved || errors > 0) {
+          setIsIssueListOpen(true);
+          showWarningToast(
+            t('message.bpmn-publish-blocked', { count: errors })
+          );
 
-        return;
+          return;
+        }
+        await publishSaved(saved);
+      } finally {
+        setIsPublishing(false);
       }
-      await publishSaved(saved);
-    } finally {
-      setIsPublishing(false);
-    }
-  };
+    });
 
   /** an explicit save confirms; a failed one has already said why */
-  const handleSaveDraft = async () => {
-    if (applyXmlEdit(false) && (await saveNow())) {
-      showSuccessToast(
-        t('message.entity-saved-successfully', { entity: t('label.draft') })
-      );
-    }
-  };
+  const handleSaveDraft = () =>
+    whenIdle(async () => {
+      if (applyXmlEdit(false) && (await saveNow())) {
+        showSuccessToast(
+          t('message.entity-saved-successfully', { entity: t('label.draft') })
+        );
+      }
+    });
 
   const status = draft?.publicationStatus ?? businessProcess.publicationStatus;
 
@@ -714,7 +757,7 @@ const ProcessDesigner = ({
           title={getEntityName(businessProcess)}
           version={String(businessProcess.version)}
           onNavigateToList={() => navigate(ROUTES.BUSINESS_PROCESSES)}
-          onPublish={handlePublish}
+          onPublish={() => void handlePublish()}
           onSaveDraft={() => void handleSaveDraft()}
         />
         <Box className="tw:min-h-0 tw:flex-1" wrap="nowrap">
@@ -743,7 +786,7 @@ const ProcessDesigner = ({
               tab={panelTab}
               xml={xml}
               xmlEdit={xmlEdit}
-              onApplyXml={() => applyXmlEdit(true)}
+              onApplyXml={() => void whenIdle(() => applyXmlEdit(true))}
               onChangeLinks={handleChangeLinks}
               onEdit={handleEdit}
               onTabChange={setPanelTab}

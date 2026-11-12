@@ -138,19 +138,6 @@ export const rewriteAll = <C>(
   };
 };
 
-/** Moves to `to` only while `from` is still the current entry, so an edit made meanwhile is never undone. */
-export const moveTo = <C>(
-  history: XmlHistory<C>,
-  from: HistoryEntry<C>,
-  to: HistoryEntry<C>
-): XmlHistory<C> => {
-  const index = history.entries.indexOf(to);
-
-  return history.entries[history.index] === from && index >= 0
-    ? { ...history, index, last: undefined }
-    : history;
-};
-
 /** The current step and the steps an undo and a redo would move to. */
 const around = <C>({ entries, index }: XmlHistory<C>) => ({
   entry: entries[index],
@@ -199,11 +186,6 @@ export const useXmlHistory = <C>(initial: string) => {
     (change: (xml: string) => string) => update((h) => rewriteAll(h, change)),
     [update]
   );
-  const move = useCallback(
-    (from: HistoryEntry<C>, to: HistoryEntry<C>) =>
-      update((h) => moveTo(h, from, to)),
-    [update]
-  );
   const undo = useCallback(
     () =>
       update((h) => ({
@@ -234,7 +216,6 @@ export const useXmlHistory = <C>(initial: string) => {
     pushChange: addChange,
     replaceChange: setChange,
     rewriteAll: rewrite,
-    moveTo: move,
     undo,
     redo,
   };

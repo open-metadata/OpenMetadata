@@ -438,8 +438,11 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   what they did to the draft's links: the links of that change the server added and removed, never
   the whole set. Undo sends the inverse of that change and redo the change itself as
   `PATCH .../links`, after saving the document of the step they move to, and the history moves only
-  once the server holds it. An undo or redo pressed while a link change is on the wire waits for it,
-  so it acts on the step that change adds and redo keeps every step. An undo of a diagram edit sends no link change, so a link another editor
+  once the server holds it. While such an undo or redo, an import or a link change in the asset
+  panel waits on the server, every other change of the history waits for it: a canvas or property
+  edit, **Apply** in the XML tab, another undo or redo, **Save draft** and **Publish**. Each then acts
+  on the step the change left, so the server's draft and links are those of one step and redo keeps
+  every step. Closing the designer drops what still waits. An undo of a diagram edit sends no link change, so a link another editor
   added stays, however it reached this designer. A refused change keeps the step, shows the error and
   reloads the links. An editor opens on the draft's links as the server holds them, never a cached
   copy.
@@ -459,7 +462,10 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   history, so a rename alone does not make it stale.
 - Every save stores the step of the history the user is on as the save runs, read from the history
   itself rather than from the last render, so an undo whose link change lands between a request and
-  its turn in the save queue never brings back the document from before it.
+  its turn in the save queue never brings back the document from before it. Two saves store another
+  document: an undo, redo or import that changes links first stores the step it moves to, and leaving
+  with a fresh, well-formed edit in the XML tab stores that edit. Every edit is likewise made on the
+  step the history holds as the edit runs.
 - The palette covers the spec's section 5. Every other element in a file is kept, drawn, selectable,
   movable, renamable and deletable. Import converts nothing.
 - `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a
