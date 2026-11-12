@@ -438,8 +438,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   what they did to the draft's links: the links of that change the server added and removed, never
   the whole set. Undo sends the inverse of that change and redo the change itself as
   `PATCH .../links`, after saving the document of the step they move to, and the history moves only
-  once the server holds it. While such an undo or redo, an import or a link change in the asset
-  panel waits on the server, every other change of the history waits for it: a canvas or property
+  once the server holds it. While such an undo or redo, an import, a link change in the asset panel
+  or a rename waits on the server, every other change of the history waits for it: a canvas or property
   edit, **Apply** in the XML tab, another undo or redo, **Save draft** and **Publish**. Each then acts
   on the step the change left, so the server's draft and links are those of one step and redo keeps
   every step. Closing the designer drops what still waits. An undo of a diagram edit sends no link change, so a link another editor
@@ -469,12 +469,16 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
 - The palette covers the spec's section 5. Every other element in a file is kept, drawn, selectable,
   movable, renamable and deletable. Import converts nothing.
 - `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a
-  `keepalive` request. A 412 or 428 opens a dialog that reloads the process.
+  `keepalive` request. A 412 or 428 opens a dialog that reloads the process. Every request that
+  writes runs in its save queue, one at a time: draft saves, link changes, the entity edit of a
+  rename and a publish. Once a save meets a newer draft, or a publish is refused because someone
+  saved one, none of them is sent again, and an explicit save or a rename reopens the dialog.
 - Edits to display name, description and name are mirrored into the draft as the process's `name`,
-  `documentation` and `id`, with every reference to the id updated, once the entity took the edit.
-  The mirror rewrites every step of the undo history and adds none, so undo and redo never put the
-  old values back. A refused edit leaves the draft as it was. After a save met a newer draft, such an
-  edit reopens the conflict dialog and goes to neither the entity nor the draft.
+  `documentation` and `id`, with every reference to the id updated. The renamed draft is saved
+  first and the entity edited only once the draft holds it, so a newer draft refuses the rename
+  before the entity takes it. The mirror then rewrites every step of the undo history and adds none,
+  so undo and redo never put the old values back. When the entity refuses the edit, the draft is
+  saved back as it was.
 - **Publish** shows for the users `useCanPublish` admits. The server decides.
 - The asset panel links an element with the pickers its kind allows, from `linkTargets`.
 

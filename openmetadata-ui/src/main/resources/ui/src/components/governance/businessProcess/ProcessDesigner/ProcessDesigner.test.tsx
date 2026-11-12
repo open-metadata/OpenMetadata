@@ -954,7 +954,7 @@ describe('ProcessDesigner', () => {
     expect(onUpdateMeta).toHaveBeenCalledWith({ displayName: 'Order to cash' });
   });
 
-  it('saves the renamed process id into the draft once the entity took the new name', async () => {
+  it('saves the renamed process id into the draft before the entity takes the new name', async () => {
     renderDesigner();
     await screen.findByTestId('canvas-xml');
 
@@ -963,9 +963,25 @@ describe('ProcessDesigner', () => {
     expect((putBusinessProcessDraft as jest.Mock).mock.calls[0][1]).toContain(
       '<bpmn:process id="orderToCash">'
     );
-    expect(onUpdateMeta.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(
       (putBusinessProcessDraft as jest.Mock).mock.invocationCallOrder[0]
-    );
+    ).toBeLessThan(onUpdateMeta.mock.invocationCallOrder[0]);
+  });
+
+  it('sends a rename that meets a newer draft to neither the draft nor the entity', async () => {
+    (putBusinessProcessDraft as jest.Mock).mockRejectedValue({
+      response: { status: 412 },
+    });
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    await act(() => panel.onUpdateMeta({ displayName: 'Order to cash' }));
+
+    expect(
+      await screen.findByTestId('business-process-conflict-dialog')
+    ).toHaveTextContent('message.business-process-saved-by-someone-else');
+    expect(onUpdateMeta).not.toHaveBeenCalled();
+    expect(canvasXml()).toBe(XML);
   });
 
   it('keeps the process id, name and documentation of the entity through undo and redo', async () => {
@@ -995,15 +1011,23 @@ describe('ProcessDesigner', () => {
     expect(canvasXml()).toMatch(ADDED_TASK);
   });
 
-  it('keeps the process id in the draft when the rename is refused', async () => {
+  it('puts the process id back into the draft when the entity refuses the rename', async () => {
     onUpdateMeta.mockResolvedValue(false);
     renderDesigner();
     await screen.findByTestId('canvas-xml');
 
     await act(() => panel.onUpdateMeta({ name: 'orderToCash' }));
+    await waitFor(() =>
+      expect(putBusinessProcessDraft).toHaveBeenCalledTimes(2)
+    );
 
     expect(onUpdateMeta).toHaveBeenCalledWith({ name: 'orderToCash' });
-    expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+    expect(
+      (putBusinessProcessDraft as jest.Mock).mock.calls.map(([, body]) =>
+        body.includes('<bpmn:process id="orderToCash">')
+      )
+    ).toEqual([true, false]);
+    expect((putBusinessProcessDraft as jest.Mock).mock.calls[1][1]).toBe(XML);
     expect(canvasXml()).toBe(XML);
     expect(canvasEdit?.canUndo).toBe(false);
   });
@@ -1839,42 +1863,65 @@ describe('ProcessDesigner', () => {
       ).toBeInTheDocument();
     });
 
-    it('keeps the hash of a save that landed while the publish was in flight', async () => {
+    it('saves an edit made while a publish is in flight once the publish answered, naming the draft it returned', async () => {
       let finishPublish: (published: unknown) => void = jest.fn();
       (publishBusinessProcess as jest.Mock).mockReturnValue(
         new Promise((resolve) => (finishPublish = resolve))
       );
-      (putBusinessProcessDraft as jest.Mock)
-        .mockResolvedValueOnce(saved('newer'))
-        .mockResolvedValueOnce(saved('newest'));
       renderDesigner();
       await screen.findByTestId('canvas-xml');
 
       fireEvent.click(screen.getByTestId('business-process-publish'));
       await waitFor(() => expect(publishBusinessProcess).toHaveBeenCalled());
       act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
-      await waitFor(() => expect(putBusinessProcessDraft).toHaveBeenCalled(), {
-        timeout: 3000,
-      });
+      await act(async () => jest.advanceTimersByTime(3000));
+
+      expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+
       await act(async () =>
         finishPublish({
           ...businessProcess,
-          draft: saved('abc').draft,
+          draft: saved('published').draft,
           publicationStatus: PublicationStatus.Published,
         })
       );
-      act(() => canvasEdit?.onAdd('task', { x: 500, y: 100 }));
-      await waitFor(
-        () => expect(putBusinessProcessDraft).toHaveBeenCalledTimes(2),
-        { timeout: 3000 }
+      await waitFor(() =>
+        expect(putBusinessProcessDraft).toHaveBeenCalledTimes(1)
       );
 
       expect((putBusinessProcessDraft as jest.Mock).mock.calls[0][2]).toBe(
-        'abc'
+        'published'
       );
-      expect((putBusinessProcessDraft as jest.Mock).mock.calls[1][2]).toBe(
-        'newer'
+    });
+
+    it('saves nothing more once a publish was refused for a newer draft, not even a rename the entity would take', async () => {
+      (publishBusinessProcess as jest.Mock).mockRejectedValue({
+        response: { status: 412 },
+      });
+      (getBusinessProcessDraft as jest.Mock).mockResolvedValue(saved('theirs'));
+      renderDesigner();
+      await screen.findByTestId('canvas-xml');
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+      await screen.findByTestId('business-process-conflict-dialog');
+      fireEvent.keyDown(
+        screen.getByTestId('business-process-conflict-dialog'),
+        { key: 'Escape' }
       );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('business-process-conflict-dialog')
+        ).toBeNull()
+      );
+
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      await act(async () => jest.advanceTimersByTime(3000));
+      await act(() => panel.onUpdateMeta({ displayName: 'Order to cash' }));
+
+      expect(
+        await screen.findByTestId('business-process-conflict-dialog')
+      ).toHaveTextContent('message.business-process-saved-by-someone-else');
+      expect(putBusinessProcessDraft).not.toHaveBeenCalled();
+      expect(onUpdateMeta).not.toHaveBeenCalled();
     });
 
     it('saves a pending edit before it publishes that draft', async () => {

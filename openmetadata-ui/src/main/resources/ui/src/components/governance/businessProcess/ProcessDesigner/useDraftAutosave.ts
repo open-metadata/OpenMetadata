@@ -183,6 +183,12 @@ export const useDraftAutosave = ({
   /** a save met a newer draft, so nothing this editor holds may be stored over it */
   const isConflicted = useCallback(() => conflicted.current, []);
 
+  /** Another request met a newer draft, which no later save may overwrite either. */
+  const meetConflict = useCallback(() => {
+    conflicted.current = true;
+    conflict.current();
+  }, []);
+
   /**
    * Saves `body`, or the editor's current document, after any save already running and, once it is
    * stored, runs `next` before any later save or a publish waiting on the queue starts, so nothing
@@ -213,14 +219,8 @@ export const useDraftAutosave = ({
     return queue.current;
   }, [currentXml, write]);
 
-  /**
-   * Takes the server's word for the draft, as after a publish changed its status, from the answer to a
-   * request that named the draft `named`. A save stored since then answered later, so its word stands.
-   */
-  const adopt = useCallback((state: DraftState, named: string) => {
-    if (sha256.current !== named) {
-      return;
-    }
+  /** Takes the server's word for the draft, as after a publish changed its status. */
+  const adopt = useCallback((state: DraftState) => {
     sha256.current = state.draft.sha256;
     draftRef.current = state;
     setSaved((current) => ({ ...current, state }));
@@ -290,6 +290,7 @@ export const useDraftAutosave = ({
     isConflicted,
     isDirty: xml !== saved.xml,
     isSaving,
+    meetConflict,
     saveNow,
     saveThen,
   };

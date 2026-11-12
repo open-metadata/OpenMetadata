@@ -12,6 +12,7 @@
  */
 import { Box } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
+import { isEmpty } from 'lodash';
 import {
   lazy,
   ReactNode,
@@ -173,11 +174,8 @@ interface ProcessDesignerProps {
   onReload: () => void;
 }
 
-const refusalOf = (xml: string, args: { sourceId: string; targetId: string }) =>
-  connectionRefusal(
-    new DOMParser().parseFromString(xml, 'application/xml'),
-    args
-  );
+const parseXml = (xml: string) =>
+  new DOMParser().parseFromString(xml, 'application/xml');
 
 /** A publish is refused with 412 for either; the draft it named still being the draft means the links moved on. */
 const publishConflictOf = async (
@@ -262,6 +260,7 @@ const ProcessDesigner = ({
     isConflicted,
     isDirty,
     isSaving,
+    meetConflict,
     saveNow,
     saveThen,
   } = useDraftAutosave({
@@ -290,7 +289,7 @@ const ProcessDesigner = ({
   });
   const counts = useMemo(() => processCounts(model, links), [model, links]);
   // a change of the history that waits for the server: an undo or redo that changes links, an
-  // import, a link change; every other change of the history waits for it in turn
+  // import, a link change or a rename; every other change of the history waits for it in turn
   const historyJob = useRef<Promise<void>>();
   const isClosed = useRef(false);
   useEffect(() => {
@@ -429,7 +428,10 @@ const ProcessDesigner = ({
               ),
             onConnect: (sourceId, targetId) =>
               void whenIdle(() => {
-                const refusal = refusalOf(diagram(), { sourceId, targetId });
+                const refusal = connectionRefusal(parseXml(diagram()), {
+                  sourceId,
+                  targetId,
+                });
                 if (refusal) {
                   showWarningToast(t(CONNECTION_REFUSAL_MESSAGES[refusal]));
                 } else {
@@ -503,29 +505,16 @@ const ProcessDesigner = ({
   );
 
   /**
-   * The entity edit first, so the draft never names a process id the entity does not have. Every step
-   * of the history then takes the entity's values, so undo and redo never put the old ones back.
+   * A rename the draft mirrors saves the renamed draft first, so a newer draft refuses it before the
+   * entity takes it, and saves the draft back when the entity refuses it. Every step of the history
+   * then takes the entity's values, so undo and redo never put the old ones back.
    */
   const handleUpdateMeta = useCallback(
     async (update: MetaUpdate) => {
       const mirror = metaMirror(update);
-      const isMirrored = canEdit && Object.keys(mirror).length > 0;
-      // the draft could not take the mirrored edit, so the entity must not take it either
-      if (isMirrored && isConflicted()) {
-        setConflict('draft');
+      if (!canEdit || isEmpty(mirror)) {
+        await onUpdateMeta(update);
 
-        return;
-      }
-      const isTaken =
-        mirror.id !== undefined &&
-        parsed.ok &&
-        isIdInUse(parsed.doc, mirror.id);
-      if (isMirrored && isTaken) {
-        showErrorToast(t('message.bpmn-process-id-in-use'));
-
-        return;
-      }
-      if (!(await onUpdateMeta(update)) || !isMirrored) {
         return;
       }
       const mirrored = (current: string) => {
@@ -535,19 +524,39 @@ const ProcessDesigner = ({
 
         return result ? next : current;
       };
-      rewriteAll(mirrored);
-      rewriteXmlEdit(mirrored);
-      await saveNow();
+      await whenIdle(() => {
+        const current = diagram();
+        if (mirror.id && isIdInUse(parseXml(current), mirror.id)) {
+          showErrorToast(t('message.bpmn-process-id-in-use'));
+
+          return undefined;
+        }
+
+        return holdHistory(
+          saveThen(mirrored(current), async () => {
+            if (await onUpdateMeta(update)) {
+              rewriteAll(mirrored);
+              rewriteXmlEdit(mirrored);
+            } else {
+              void saveNow();
+            }
+
+            return true;
+          })
+        );
+      });
     },
     [
       canEdit,
-      isConflicted,
+      diagram,
+      holdHistory,
       onUpdateMeta,
-      parsed,
       rewriteAll,
       rewriteXmlEdit,
       saveNow,
+      saveThen,
       t,
+      whenIdle,
     ]
   );
 
@@ -661,22 +670,30 @@ const ProcessDesigner = ({
     }
   };
 
-  const publishSaved = async (saved: DraftState) => {
+  /** Runs in the save queue right after its save, so no other save replaces the draft it names. */
+  const publishSaved = async () => {
+    const saved = draftRef.current;
+    const errors = countIssues(
+      saved?.issues.filter(({ severity }) => severity === Severity.Error) ?? []
+    ).errors;
+    if (!saved || errors > 0) {
+      setIsIssueListOpen(true);
+      showWarningToast(t('message.bpmn-publish-blocked', { count: errors }));
+
+      return;
+    }
     try {
       const published = await publishBusinessProcess(
         id,
         saved.draft.sha256,
         linksRef.current?.linksRevision
       );
-      adopt(
-        {
-          draft: published.draft ?? saved.draft,
-          issues: saved.issues,
-          publicationStatus:
-            published.publicationStatus ?? saved.publicationStatus,
-        } as DraftState,
-        saved.draft.sha256
-      );
+      adopt({
+        draft: published.draft ?? saved.draft,
+        issues: saved.issues,
+        publicationStatus:
+          published.publicationStatus ?? saved.publicationStatus,
+      } as DraftState);
       onPublished(published);
       showSuccessToast(
         t('message.bpmn-published', {
@@ -685,13 +702,17 @@ const ProcessDesigner = ({
       );
     } catch (error) {
       if (
-        PRECONDITION_STATUSES.includes(
+        !PRECONDITION_STATUSES.includes(
           (error as AxiosError).response?.status ?? 0
         )
       ) {
-        setConflict(await publishConflictOf(id, saved.draft.sha256));
-      } else {
         showErrorToast(error as AxiosError);
+      } else if (
+        (await publishConflictOf(id, saved.draft.sha256)) === 'draft'
+      ) {
+        meetConflict();
+      } else {
+        setConflict('links');
       }
     }
   };
@@ -703,23 +724,7 @@ const ProcessDesigner = ({
       }
       setIsPublishing(true);
       try {
-        if (!(await saveNow())) {
-          return;
-        }
-        const saved = draftRef.current;
-        const errors = countIssues(
-          saved?.issues.filter(({ severity }) => severity === Severity.Error) ??
-            []
-        ).errors;
-        if (!saved || errors > 0) {
-          setIsIssueListOpen(true);
-          showWarningToast(
-            t('message.bpmn-publish-blocked', { count: errors })
-          );
-
-          return;
-        }
-        await publishSaved(saved);
+        await saveThen(undefined, publishSaved);
       } finally {
         setIsPublishing(false);
       }
