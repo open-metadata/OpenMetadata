@@ -1471,6 +1471,26 @@ describe('ProcessDesigner', () => {
         expect(canvasXml()).toBe(XML);
       });
 
+      it('shows Publish busy from the press while the undo stores its links, and publishes once however often it is pressed', async () => {
+        (publishBusinessProcess as jest.Mock).mockResolvedValue(
+          businessProcess
+        );
+        const { land } = await undoImportInFlight();
+        const publish = screen.getByTestId('business-process-publish');
+
+        fireEvent.click(publish);
+
+        expect(publish).toHaveAttribute('data-loading', 'true');
+
+        fireEvent.click(publish);
+        await land();
+        await waitFor(() =>
+          expect(publish).not.toHaveAttribute('data-loading')
+        );
+
+        expect(publishBusinessProcess).toHaveBeenCalledTimes(1);
+      });
+
       it('stores the document the undo moved to on Save draft', async () => {
         const { land } = await undoImportInFlight();
 
@@ -1624,6 +1644,41 @@ describe('ProcessDesigner', () => {
       await waitFor(() => expect(canvasEdit?.canRedo).toBe(false));
 
       expect(patches()[2]).toEqual({ remove: [sent(ORDERS)] });
+    });
+
+    it('puts an edit made while an import meets a newer draft on top of the import', async () => {
+      let refuse: (reason: unknown) => void = jest.fn();
+      (putBusinessProcessDraft as jest.Mock).mockReturnValueOnce(
+        new Promise((_, reject) => (refuse = reject))
+      );
+      const actions: {
+        replace?: (
+          next: string,
+          links: ElementLink[]
+        ) => Promise<ReplaceOutcome>;
+      } = {};
+      renderDesigner({
+        links: linksAt(0),
+        renderActions: ({ replaceXml }) => {
+          actions.replace = replaceXml;
+
+          return null;
+        },
+      });
+      await screen.findByTestId('canvas-xml');
+      let importing: Promise<ReplaceOutcome> | undefined;
+
+      act(() => {
+        importing = actions.replace?.(IMPORTED_XML, []);
+      });
+      act(() => canvasEdit?.onAdd('task', { x: 300, y: 100 }));
+      await act(async () => {
+        refuse({ response: { status: 412 } });
+        await importing;
+      });
+
+      expect(canvasXml()).toContain('<bpmn:task id="Task_9" name="Imported"');
+      expect(canvasXml()).toMatch(ADDED_TASK);
     });
 
     it('shows an import someone else saved over first, unsaved, with the conflict dialog, and sends no links', async () => {

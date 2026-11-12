@@ -444,7 +444,8 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   or a rename waits on the server, every other change of the history waits for it: a canvas or property
   edit, **Apply** in the XML tab, another undo or redo, **Save draft** and **Publish**. Each then acts
   on the step the change left, so the server's draft and links are those of one step and redo keeps
-  every step. Closing the designer drops what still waits. An undo of a diagram edit sends no link change, so a link another editor
+  every step. **Publish** shows as busy from the press, and a press while it is busy does nothing.
+  Closing the designer drops what still waits. An undo of a diagram edit sends no link change, so a link another editor
   added stays, however it reached this designer. A refused change keeps the step, shows the error and
   reloads the links. An editor opens on the draft's links as the server holds them, never a cached
   copy.
@@ -474,9 +475,11 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   movable, renamable and deletable. Import converts nothing.
 - `useDraftAutosave` saves 1,000 ms after the last edit, on **Save draft**, and on `pagehide` through a
   `keepalive` request. A 412 or 428 opens a dialog that reloads the process. Every request that
-  writes runs in its save queue, one at a time: draft saves, link changes, the entity edit of a
-  rename and a publish. Once a save meets a newer draft, or a publish is refused because someone
-  saved one, none of them is sent again, and an explicit save or a rename reopens the dialog.
+  writes the draft or its links runs in its save queue, one at a time: draft saves, link changes,
+  the entity edit of a rename and a publish. Once a save meets a newer draft, or a publish is refused
+  because someone saved one, none of them is sent again, and an explicit save or a rename reopens the
+  dialog. An edit of a field the draft does not hold (owners, domains, category) patches the entity
+  directly, and a newer draft does not stop it, because it cannot overwrite that draft.
 - Edits to display name, description and name are mirrored into the draft as the process's `name`,
   `documentation` and `id`, with every reference to the id updated. The renamed draft is saved
   first and the entity edited only once the draft holds it, so a newer draft refuses the rename

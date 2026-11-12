@@ -575,7 +575,7 @@ const ProcessDesigner = ({
       const held = declareUtf8(nextXml);
       const refused: ElementLink[] = [];
       // the links change runs inside the save queue, so a publish queued after it names its revision
-      const isSaved = await whenIdle(() =>
+      const outcome = await whenIdle(() =>
         holdHistory(
           saveThen(held, async () => {
             const before = linksRef.current?.links;
@@ -593,15 +593,19 @@ const ProcessDesigner = ({
             replaceChange(asked, storedStep(change, before, after));
 
             return true;
+          }).then((isSaved) => {
+            // still inside the hold, so an edit that waited for the import lands on top of it
+            const isLost = isSaved !== true && isConflicted();
+            if (isLost) {
+              push(held);
+            }
+
+            return { isSaved: isSaved === true, isConflicted: isLost };
           })
         )
       );
-      const isLost = isSaved !== true && isConflicted();
-      if (isLost) {
-        push(held);
-      }
 
-      return { isSaved: isSaved === true, isConflicted: isLost, refused };
+      return { isSaved: false, isConflicted: false, ...outcome, refused };
     },
     [
       holdHistory,
@@ -717,18 +721,22 @@ const ProcessDesigner = ({
     }
   };
 
-  const handlePublish = () =>
-    whenIdle(async () => {
-      if (!applyXmlEdit(false)) {
-        return;
-      }
-      setIsPublishing(true);
-      try {
-        await saveThen(undefined, publishSaved);
-      } finally {
-        setIsPublishing(false);
-      }
-    });
+  /** Busy from the press, so a publish that waits for a history job is neither silent nor asked for twice. */
+  const handlePublish = async () => {
+    if (isPublishing) {
+      return;
+    }
+    setIsPublishing(true);
+    try {
+      await whenIdle(async () => {
+        if (applyXmlEdit(false)) {
+          await saveThen(undefined, publishSaved);
+        }
+      });
+    } finally {
+      setIsPublishing(false);
+    }
+  };
 
   /** an explicit save confirms; a failed one has already said why */
   const handleSaveDraft = () =>
