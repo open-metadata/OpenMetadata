@@ -13,6 +13,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { afterClosingSave } from '../../../../components/governance/businessProcess/ProcessDesigner/useDraftAutosave';
+import { MAX_RESULT_HITS } from '../../../../constants/explore.constants';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { searchQuery } from '../../../../rest/searchAPI';
 import {
@@ -105,6 +106,11 @@ export const useBusinessProcessList = ({
   return {
     rows,
     total,
+    // search serves no row past its result window, so the pager ends at the last page inside it
+    pagedTotal: Math.min(
+      total,
+      Math.floor(MAX_RESULT_HITS / pageSize) * pageSize
+    ),
     view: listView(rowsQuery.isError, hasNoRows && !isPastEnd),
     stepBackTo: isPastEnd
       ? Math.min(page - 1, Math.max(1, Math.ceil(total / pageSize)))

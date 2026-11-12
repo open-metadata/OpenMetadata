@@ -77,12 +77,15 @@ jest.mock('../../../../components/common/NextPrevious/NextPrevious', () => ({
   __esModule: true,
   default: ({
     currentPage,
+    paging,
     pagingHandler,
   }: {
     currentPage: number;
+    paging: { total: number };
     pagingHandler: (page: { currentPage: number }) => void;
   }) => (
     <button
+      data-paged-total={paging.total}
       data-testid="next-page"
       type="button"
       onClick={() => pagingHandler({ currentPage: currentPage + 1 })}>
@@ -176,6 +179,7 @@ describe('BusinessProcessListPage count', () => {
   it.each([
     [ROWS.slice(0, 1), 1, '1 of 1 business process'],
     [ROWS, 21, '3 of 21 business processes'],
+    [ROWS, 12345, '3 of 12345 business processes'],
   ])('reads case %# in English', async (rows, total, expected) => {
     expect(await readCount('en-US', rows, total)).toBe(expected);
   });
@@ -406,6 +410,19 @@ describe('BusinessProcessListPage', () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId('business-process-empty')).toBeNull();
     expect(screen.queryByTestId('business-process-no-results')).toBeNull();
+  });
+
+  it('pages only through the 10,000 rows search can serve', async () => {
+    (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+      pageSize === 1 ? response([], 12345) : response(ROWS, 12345)
+    );
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    expect(screen.getByTestId('next-page')).toHaveAttribute(
+      'data-paged-total',
+      '9990'
+    );
   });
 
   it('shows the error, not page 1, when a later page cannot be read, and Reload retries that page', async () => {

@@ -244,7 +244,7 @@ const BusinessProcessListPage = () => {
                 isNumberBased
                 currentPage={page}
                 pageSize={savedPageSize}
-                paging={{ total: list.total }}
+                paging={{ total: list.pagedTotal }}
                 pagingHandler={({ currentPage }) => setPage(currentPage)}
               />
             </Box>
