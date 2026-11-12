@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { upperFirst } from 'lodash';
+import { isEqual, upperFirst } from 'lodash';
 import {
   declareUtf8,
   XML_DECLARATION,
@@ -1012,6 +1012,10 @@ export const moveShape = (
     return undefined;
   }
   const bounds = clampedBounds(el, old, args.bounds);
+  // React Flow ends every press on a resize handle with a resize, also one that moved nothing
+  if (isEqual(bounds, old)) {
+    return undefined;
+  }
   const delta = { x: bounds.x - old.x, y: bounds.y - old.y };
   const resized = old.width !== bounds.width || old.height !== bounds.height;
   const moved: Moved = {

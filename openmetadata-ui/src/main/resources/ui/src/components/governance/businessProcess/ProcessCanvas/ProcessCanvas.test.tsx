@@ -20,8 +20,8 @@ import {
 } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { Connection, Edge, Node } from 'reactflow';
-import ProcessCanvas, { ProcessCanvasEdit } from './ProcessCanvas';
-import { COLLABORATION_XML } from './ProcessCanvas.mock';
+import ProcessCanvas from './ProcessCanvas';
+import { COLLABORATION_XML, makeEdit } from './ProcessCanvas.mock';
 
 interface CapturedProps {
   nodes: Node[];
@@ -181,22 +181,6 @@ const pressOnFocused = (key: string) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key });
 
 describe('ProcessCanvas edit mode', () => {
-  const makeEdit = (): ProcessCanvasEdit => ({
-    canRedo: false,
-    canUndo: true,
-    routing: 'orthogonal',
-    onAdd: jest.fn(),
-    onAppend: jest.fn(),
-    onConnect: jest.fn(),
-    onDelete: jest.fn(),
-    onMove: jest.fn(),
-    onNudge: jest.fn(),
-    onRedo: jest.fn(),
-    onRename: jest.fn(),
-    onRoutingChange: jest.fn(),
-    onUndo: jest.fn(),
-  });
-
   it('stays a plain viewer without the edit prop', () => {
     render(<ProcessCanvas xml={COLLABORATION_XML} />);
 

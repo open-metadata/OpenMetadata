@@ -410,6 +410,17 @@ describe('moveShape', () => {
       ).result
     ).toBeUndefined();
   });
+
+  it('changes nothing for the bounds a shape keeps, as a resize handle released unmoved sends', () => {
+    const moved = (id: string, bounds: Bounds) =>
+      run(PROCESS_XML, (d) => moveShape(d, { id, bounds })).result;
+
+    expect([
+      moved('T', { x: 150, y: 20, width: 100, height: 80 }),
+      moved('L2', { x: 0, y: 100, width: 600, height: 50 }),
+      moved('T', { x: 150, y: 20, width: 101, height: 80 }),
+    ]).toEqual([undefined, undefined, 'T']);
+  });
 });
 
 describe('connect', () => {

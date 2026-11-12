@@ -18,9 +18,11 @@ import {
   ResizeParams,
   useReactFlow,
   useStore,
+  useStoreApi,
 } from 'reactflow';
 import { ShapeInfo } from './bpmn.types';
 import { MIN_LANE_HEIGHT, MIN_LANE_WIDTH } from './bpmnEdit.constants';
+import { elementOn } from './ProcessCanvas.focus';
 import { isContainerKind, resizedShape } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit } from './ProcessCanvas.types';
 
@@ -49,6 +51,7 @@ export const ContainerResizeHandle = ({
 }: ContainerResizeHandleProps) => {
   const id = shape?.id ?? '';
   const { getNodes } = useReactFlow();
+  const store = useStoreApi();
   const node = useStore(
     useCallback((state: ReactFlowState) => state.nodeInternals.get(id), [id])
   );
@@ -61,8 +64,12 @@ export const ContainerResizeHandle = ({
     return null;
   }
 
-  const handleResizeEnd = (_: unknown, size: ResizeParams) =>
+  const handleResizeEnd = (_: unknown, size: ResizeParams) => {
     edit.onMove([resizedShape(id, size, getNodes())]);
+    // the press landed outside the node and left focus on the page, where the canvas keys do nothing;
+    // without scrolling, since a large pool's corner can be the only part of it in view
+    elementOn(store.getState().domNode, id)?.focus({ preventScroll: true });
+  };
 
   return (
     <EdgeLabelRenderer>

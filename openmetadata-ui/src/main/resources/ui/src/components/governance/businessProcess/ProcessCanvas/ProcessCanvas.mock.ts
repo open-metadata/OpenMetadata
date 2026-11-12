@@ -12,6 +12,7 @@
  */
 
 import { DiShape, EdgeInfo, ShapeInfo } from './bpmn.types';
+import { ProcessCanvasEdit } from './ProcessCanvas.types';
 
 const NAMESPACES = `xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
   xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
@@ -132,4 +133,20 @@ export const diShape = (overrides: Partial<DiShape> = {}): DiShape => ({
   isHorizontal: true,
   isMarkerVisible: false,
   ...overrides,
+});
+
+export const makeEdit = (): ProcessCanvasEdit => ({
+  canRedo: false,
+  canUndo: true,
+  routing: 'orthogonal',
+  onAdd: jest.fn(),
+  onAppend: jest.fn(),
+  onConnect: jest.fn(),
+  onDelete: jest.fn(),
+  onMove: jest.fn(),
+  onNudge: jest.fn(),
+  onRedo: jest.fn(),
+  onRename: jest.fn(),
+  onRoutingChange: jest.fn(),
+  onUndo: jest.fn(),
 });

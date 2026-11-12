@@ -434,8 +434,11 @@ The process page is the designer. It has a header (breadcrumb, title, status bad
 versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable palette, the canvas,
 **Properties** and **BPMN XML** tabs, and a status bar with validation, counts and the last save.
 
-- `ProcessCanvas` draws on reactflow 11 and loads lazily. Zoom runs from 20 % to 300 % with fit, the
-  grid is 10 px, and undo keeps 100 steps and at most 20 MiB of XML, with edits to one field within
+- `ProcessCanvas` draws on reactflow 11 and loads lazily. Zoom runs from 20 % to 300 % with fit.
+  The grid is 10 px. **Snap** puts a dragged shape on it, and a resize keeps the size it was dragged
+  to, in the preview as in the diagram. A press on a resize handle that moves nothing is no undo
+  step, and after a pool or lane resize the canvas keys act on that pool or lane.
+  Undo keeps 100 steps and at most 20 MiB of XML, with edits to one field within
   1,500 ms as one step. A link edit in the asset panel and an import are steps that also record
   what they did to the draft's links: the links of that change the server added and removed, never
   the whole set. Undo sends the inverse of that change and redo the change itself as

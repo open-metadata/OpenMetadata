@@ -83,7 +83,14 @@ export const snapChange = (
   nodes: readonly Node[],
   isSnapOn: boolean
 ): NodeChange => {
-  if (change.type !== 'position' || !change.position || !isSnapOn) {
+  // React Flow marks a drag's moves with `dragging`. A resize from the top or left moves the shape too, but
+  // it stores the bounds it was dragged to, so a snapped preview would show bounds it does not store.
+  if (
+    change.type !== 'position' ||
+    !change.position ||
+    change.dragging === undefined ||
+    !isSnapOn
+  ) {
     return change;
   }
   const origin = parentOrigin(change.id, nodes);
