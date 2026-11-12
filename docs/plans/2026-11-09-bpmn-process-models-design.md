@@ -380,7 +380,9 @@ copies `draft` to `elementIds` and leaves the revision as it is.
 Steps come from the graph, not from more links. A step with a `dataInputAssociation` from a linked
 data element `reads` the entity, and one with a `dataOutputAssociation` `writes` it. A linked task
 `runs` it, a linked call activity `calls` it, and every flow node in a linked lane or participant
-`performs` for it. A link on a data reference counts the steps of the store or object it names.
+`performs` for it. A link on a data reference counts the steps of the store or object it names. A
+flow node whose id an earlier flow node holds counts as that earlier node's step: its lane, process
+and data list that step, and a document counts each id once.
 
 A separate element-link table would index step-level queries, but it would also need its own delete
 cleanup, RDF handling and readers, which relationship rows already have. The rerun of
@@ -455,11 +457,13 @@ versions, **Import**, an export menu, **Save draft**, **Publish**), a searchable
   XML before any edit runs. **Save draft**, **Publish** and leaving the designer first apply a
   well-formed edit of the XML tab as **Apply** does; a malformed one shows the tab with its error and
   stops **Save draft** and **Publish**, and closing the tab with an unapplied edit asks first. An edit
-  records the document it started from. Once the diagram changes by any other route (a canvas edit,
-  undo, redo or an import) the edit is stale and only **Apply** applies it: **Save draft** and
-  **Publish** show it in the tab with a message that the diagram changed after it, and leaving keeps
-  the diagram and says the edit was not saved. A process rename rewrites the edit as it rewrites the
-  history, so a rename alone does not make it stale.
+  records the document it started from. While the diagram differs from that document (after a canvas
+  edit, an undo, a redo or an import) the edit is stale and only **Apply** applies it: **Save draft**
+  and **Publish** show it in the tab with a message that the diagram changed after it, and leaving
+  keeps the diagram and says the edit was not saved. An undo back to that document makes the edit
+  fresh again. A process rename rewrites a well-formed edit and the document it started from as it
+  rewrites the history, so a rename alone does not make it stale. An edit that does not parse keeps
+  the document it started from, so once fixed it is stale.
 - Every save stores the step of the history the user is on as the save runs, read from the history
   itself rather than from the last render, so an undo whose link change lands between a request and
   its turn in the save queue never brings back the document from before it. Two saves store another
