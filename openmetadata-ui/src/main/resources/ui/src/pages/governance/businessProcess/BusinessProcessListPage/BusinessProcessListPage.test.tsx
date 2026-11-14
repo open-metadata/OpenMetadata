@@ -395,7 +395,7 @@ describe('BusinessProcessListPage', () => {
   });
 
   it('steps back to the last page that has rows when its page is past the end, rather than calling the list empty', async () => {
-    let remaining = 16;
+    let remaining = 31;
     (searchQuery as jest.Mock).mockImplementation(
       async ({ pageNumber, pageSize }) => {
         const start = (pageNumber - 1) * pageSize;
@@ -414,17 +414,32 @@ describe('BusinessProcessListPage', () => {
       fireEvent.click(screen.getByTestId('next-page'));
     });
     await screen.findByText('page 2');
-    remaining = 15;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('next-page'));
+    });
+    await screen.findByText('page 3');
+    remaining = 30;
     await act(async () => {
       fireEvent.click(screen.getByTestId('next-page'));
     });
 
-    expect(await screen.findByText('page 1')).toBeInTheDocument();
+    expect(await screen.findByText('page 2')).toBeInTheDocument();
     expect(
       await screen.findByTestId('business-process-row-orders')
     ).toBeInTheDocument();
     expect(screen.queryByTestId('business-process-empty')).toBeNull();
     expect(screen.queryByTestId('business-process-no-results')).toBeNull();
+  });
+
+  it('shows only the count, with no pager, when every row fits on one page', async () => {
+    (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+      pageSize === 1 ? response([], 3) : response(ROWS, 3)
+    );
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+
+    expect(screen.getByTestId('business-process-count')).toBeInTheDocument();
+    expect(screen.queryByTestId('next-page')).toBeNull();
   });
 
   it('pages only through the 10,000 rows search can serve', async () => {

@@ -10,8 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
-import { BusinessProcess } from '@openmetadata/ui-core-components/icons';
+import { BusinessProcessFlow } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -69,35 +68,28 @@ const BusinessProcessListRow = ({
       onKeyDown={openOnKey}>
       <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-3" role="cell">
         <div className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:text-utility-brand-600">
-          <BusinessProcess className="tw:size-5" />
+          <BusinessProcessFlow className="tw:size-5" />
         </div>
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
-          <Typography
-            ellipsis
-            className="tw:text-primary"
-            data-testid="entity-name"
-            size="text-sm"
-            weight="semibold">
+          <span
+            className="tw:truncate tw:text-sm tw:leading-4 tw:font-semibold tw:text-primary"
+            data-testid="entity-name">
             {getEntityName(row)}
-          </Typography>
-          {row.description && (
-            <span className="tw:truncate tw:text-[13px] tw:text-tertiary">
-              {row.description}
-            </span>
-          )}
+          </span>
+          <span className="tw:truncate tw:text-[13px] tw:leading-4 tw:text-tertiary">
+            {row.description || t('label.no-description')}
+          </span>
         </div>
       </div>
       <span className="tw:truncate tw:text-sm tw:text-secondary" role="cell">
-        {row.domains?.[0] ? getEntityName(row.domains[0]) : '-'}
+        {row.domains?.[0] ? getEntityName(row.domains[0]) : '—'}
       </span>
       <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2" role="cell">
-        {firstOwner && (
-          <span className="tw:flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-utility-gray-100 tw:text-[10px] tw:font-semibold tw:text-secondary">
-            {initialsOf(firstOwner)}
-          </span>
-        )}
+        <span className="tw:flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-utility-gray-100 tw:text-[10px] tw:font-semibold tw:text-secondary">
+          {firstOwner ? initialsOf(firstOwner) : '?'}
+        </span>
         <span className="tw:truncate tw:text-sm tw:text-secondary">
-          {owners || '-'}
+          {owners || t('label.unassigned')}
         </span>
       </div>
       <span
@@ -109,11 +101,11 @@ const BusinessProcessListRow = ({
         <BusinessProcessStatusBadge row={row} />
       </span>
       <div className="tw:flex tw:flex-col tw:gap-0.5" role="cell">
-        <span className="tw:text-sm tw:text-secondary">
+        <span className="tw:text-sm tw:leading-4 tw:text-secondary">
           {formatAgo(row.lastEditedAt ?? row.updatedAt, t)}
         </span>
         {editedBy && (
-          <span className="tw:text-[13px] tw:text-tertiary">
+          <span className="tw:text-[13px] tw:leading-4 tw:text-tertiary">
             {t('label.by-name', { name: editedBy })}
           </span>
         )}

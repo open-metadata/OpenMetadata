@@ -10,12 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Box,
-  Button,
-  Input,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Box, Button, Input } from '@openmetadata/ui-core-components';
 import { Plus, Upload01 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { Tab, TabList, Tabs } from 'react-aria-components';
@@ -39,6 +34,7 @@ import {
   BusinessProcessTab,
   BUSINESS_PROCESS_TABS,
   LIST_GRID_CLASS,
+  LIST_MIN_WIDTH_CLASS,
 } from './BusinessProcessListPage.utils';
 import BusinessProcessListRow from './BusinessProcessListRow';
 import { useBusinessProcessActions } from './useBusinessProcessActions';
@@ -56,7 +52,7 @@ const COLUMNS = [
   { id: 'owner', labelKey: 'label.owner' },
   { id: 'steps', labelKey: 'label.steps' },
   { id: 'status', labelKey: 'label.status' },
-  { id: 'updated', labelKey: 'label.last-updated' },
+  { id: 'updated', labelKey: 'label.last-updated-sentence' },
   { id: 'actions', labelKey: '' },
 ];
 
@@ -103,8 +99,7 @@ const BusinessProcessListPage = () => {
     onSearchChange,
   });
 
-  const isFirstRun =
-    list.view === 'empty' && tab === BusinessProcessTab.ALL && !text;
+  const isFirstRun = tab === BusinessProcessTab.ALL && !text;
 
   useEffect(() => {
     if (list.stepBackTo !== undefined) {
@@ -118,14 +113,10 @@ const BusinessProcessListPage = () => {
         <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-[1280px] tw:flex-col tw:gap-6 tw:px-8 tw:pt-7 tw:pb-12">
           <div className="tw:flex tw:flex-wrap tw:items-end tw:gap-4">
             <div className="tw:flex tw:min-w-65 tw:flex-1 tw:flex-col tw:gap-1">
-              <Typography
-                as="h1"
-                className="tw:text-primary"
-                size="display-xs"
-                weight="semibold">
+              <h1 className="tw:m-0 tw:text-display-xs tw:font-semibold tw:text-primary">
                 {t('label.business-process-plural')}
-              </Typography>
-              <p className="tw:m-0 tw:max-w-[640px] tw:text-sm tw:text-tertiary">
+              </h1>
+              <p className="tw:m-0 tw:max-w-[640px] tw:text-sm tw:text-pretty tw:text-tertiary">
                 {t('message.business-process-list-description')}
               </p>
             </div>
@@ -217,7 +208,7 @@ const BusinessProcessListPage = () => {
                 <div className="tw:overflow-x-auto">
                   <div
                     aria-label={t('label.business-process-plural')}
-                    className="tw:min-w-[1020px]"
+                    className={LIST_MIN_WIDTH_CLASS}
                     data-testid="business-process-table"
                     role="table">
                     <div
@@ -256,13 +247,15 @@ const BusinessProcessListPage = () => {
                       count: list.total,
                     })}
                   </span>
-                  <NextPrevious
-                    isNumberBased
-                    currentPage={page}
-                    pageSize={savedPageSize}
-                    paging={{ total: list.pagedTotal }}
-                    pagingHandler={({ currentPage }) => setPage(currentPage)}
-                  />
+                  {list.pagedTotal > savedPageSize && (
+                    <NextPrevious
+                      isNumberBased
+                      currentPage={page}
+                      pageSize={savedPageSize}
+                      paging={{ total: list.pagedTotal }}
+                      pagingHandler={({ currentPage }) => setPage(currentPage)}
+                    />
+                  )}
                 </Box>
               </>
             )}

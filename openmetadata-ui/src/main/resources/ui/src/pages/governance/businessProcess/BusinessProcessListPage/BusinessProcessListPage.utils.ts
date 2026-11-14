@@ -154,6 +154,13 @@ export const initialsOf = (name: string): string =>
     .map((word) => Array.from(word)[0].toUpperCase())
     .join('');
 
-/** Name, domain, owner, steps, status, last updated and menu: the prototype's column template. */
+/**
+ * The prototype's column template, with lower floors on the three flexible columns: OpenMetadata's side
+ * navigation is about 180px wider than the prototype's, and the prototype's floors would push the row menu
+ * out of view below a 1440px window. From about 1440px up the columns match the prototype's.
+ */
 export const LIST_GRID_CLASS =
-  'tw:grid tw:grid-cols-[minmax(240px,2.4fr)_minmax(120px,1fr)_minmax(170px,1.2fr)_64px_170px_130px_52px] tw:items-center tw:gap-4 tw:px-5';
+  'tw:grid tw:grid-cols-[minmax(160px,2.4fr)_minmax(96px,1fr)_minmax(140px,1.2fr)_64px_170px_130px_52px] tw:items-center tw:gap-4 tw:px-5';
+
+/** The sum of the template's floors, gaps and padding, so row borders and hover span a scrolled table. */
+export const LIST_MIN_WIDTH_CLASS = 'tw:min-w-[948px]';
