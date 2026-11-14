@@ -352,6 +352,18 @@ class ElementLinksTest {
             .getMessage());
   }
 
+  @Test
+  void aTransactionAndAnAdHocSubProcessTakeTheAssetLinksOfASubProcess() {
+    BpmnGraph graph =
+        graph("<subProcess id=\"sub\"/><transaction id=\"tx\"/><adHocSubProcess id=\"adHoc\"/>");
+
+    ElementLinks.validate(
+        graph, List.of(key("sub", ORDERS), key("tx", ORDERS), key("adHoc", ORDERS)));
+    assertEquals(
+        List.of(BpmnKind.SUB_PROCESS.linkTargets(), BpmnKind.SUB_PROCESS.linkTargets()),
+        List.of(BpmnKind.TRANSACTION.linkTargets(), BpmnKind.AD_HOC_SUB_PROCESS.linkTargets()));
+  }
+
   private static final Duration SCALE_BUDGET = Duration.ofSeconds(5);
 
   @Test

@@ -365,7 +365,7 @@ exporter may view. A stored document never holds `om:dataAsset`.
 
 | BPMN element | Can link to |
 |---|---|
-| Any task kind, `subProcess`, `dataStore`, `dataObject`, `dataStoreReference`, `dataObjectReference` | `table`, `topic`, `pipeline`, `dashboard`, `container`, `searchIndex`, `dashboardDataModel`, `apiEndpoint`, `mlmodel`, `storedProcedure`, `file`, `spreadsheet`, `worksheet`. Spec AC-7.1 gives activities and data elements one picker over tables, topics, pipelines and dashboards |
+| Any task kind, `subProcess`, `transaction`, `adHocSubProcess`, `dataStore`, `dataObject`, `dataStoreReference`, `dataObjectReference` | `table`, `topic`, `pipeline`, `dashboard`, `container`, `searchIndex`, `dashboardDataModel`, `apiEndpoint`, `mlmodel`, `storedProcedure`, `file`, `spreadsheet`, `worksheet`. Spec AC-7.1 gives activities and data elements one picker over tables, topics, pipelines and dashboards |
 | `callActivity` | `businessProcess` |
 | `lane`, `participant` | `team`, `user` |
 
