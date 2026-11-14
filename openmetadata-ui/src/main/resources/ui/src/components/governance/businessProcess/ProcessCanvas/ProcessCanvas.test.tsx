@@ -238,6 +238,16 @@ describe('ProcessCanvas edit mode', () => {
     expect(screen.getByTestId('canvas-redo')).toBeDisabled();
   });
 
+  it('names the palette search by the words it shows and keeps browser history out of it', () => {
+    render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
+    const search = screen.getByRole('textbox', {
+      name: 'label.search-elements',
+    });
+
+    expect(search).toHaveAttribute('placeholder', 'label.search-elements');
+    expect(search).toHaveAttribute('autocomplete', 'off');
+  });
+
   it('draws every canvas control with its own glyph', () => {
     render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
     const glyphs = Array.from(

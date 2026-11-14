@@ -64,6 +64,7 @@ const ElementRename = ({
         // eslint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the user's double click or Enter
         autoFocus
         aria-label={t('label.rename')}
+        autoComplete="off"
         className={FIELD}
         data-testid="process-rename-input"
         value={value}

@@ -89,7 +89,8 @@ const ProcessPalette = ({ onAdd }: ProcessPaletteProps) => {
       data-testid="process-palette">
       <div className="tw:px-3.5 tw:pt-3.5 tw:pb-2.5">
         <Input
-          aria-label={t('label.search')}
+          aria-label={t('label.search-elements')}
+          autoComplete="off"
           icon={Search}
           inputDataTestId="process-palette-search"
           placeholder={t('label.search-elements')}

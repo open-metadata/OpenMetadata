@@ -29,4 +29,18 @@ describe('ElementRename', () => {
 
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 15]);
   });
+
+  it('keeps browser history out of the field', () => {
+    render(
+      <ElementRename
+        name="Approve invoice"
+        style={{}}
+        onCancel={jest.fn()}
+        onCommit={jest.fn()}
+        onFocusReturn={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole('textbox')).toHaveAttribute('autocomplete', 'off');
+  });
 });

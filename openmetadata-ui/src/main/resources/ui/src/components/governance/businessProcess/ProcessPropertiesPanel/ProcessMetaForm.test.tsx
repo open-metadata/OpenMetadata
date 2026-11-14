@@ -182,6 +182,19 @@ describe('ProcessMetaForm', () => {
     ).toEqual(['Order to cash', 'Order', 'Sells things']);
   });
 
+  it('keeps browser history out of the display name and id', () => {
+    renderForm({
+      name: 'Order',
+      id: '1',
+      displayName: 'Order to cash',
+    } as BusinessProcess);
+    const [displayName, id] = screen.getAllByRole('textbox');
+
+    expect(
+      [displayName, id].map((box) => box.getAttribute('autocomplete'))
+    ).toEqual(['off', 'off']);
+  });
+
   it('shows a viewer the display name, id and description as plain text, with no textbox', () => {
     renderForm(
       {

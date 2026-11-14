@@ -54,7 +54,7 @@ type InputFieldProps = ComponentProps<typeof Input> & { canEdit: boolean };
 
 export const InputField = ({ canEdit, ...props }: InputFieldProps) =>
   canEdit ? (
-    <Input {...props} />
+    <Input autoComplete="off" {...props} />
   ) : (
     <ReadOnlyValue
       hint={props.hint}
