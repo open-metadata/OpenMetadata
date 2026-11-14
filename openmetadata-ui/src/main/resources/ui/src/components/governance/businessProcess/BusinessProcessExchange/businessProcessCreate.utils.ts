@@ -362,7 +362,7 @@ export const duplicateBusinessProcess = async (
 ): Promise<DuplicateOutcome> => {
   const [full, { xml, scope }] = await Promise.all([
     getBusinessProcessByFqn(source.fullyQualifiedName ?? source.name, {
-      fields: 'tags,domains',
+      fields: 'tags,domains,owners',
     }),
     loadSourceXml(source.id, newBusinessProcessXml(options.startEventName)),
   ]);
@@ -370,7 +370,12 @@ export const duplicateBusinessProcess = async (
     displayName: copyDisplayName(source.displayName || source.name),
     description: full.description,
     domain: full.domains?.[0]?.fullyQualifiedName,
-    owners: [options.owner],
+    // The copier stays an owner: an unowned draft is not editable or publishable by a non-admin
+    owners: [
+      options.owner,
+      ...(full.owners ?? []).filter(({ id }) => id !== options.owner.id),
+    ],
+    name: `${source.name}Copy`,
     category: full.processCategory as ProcessCategory | undefined,
     tags: full.tags,
     xml,

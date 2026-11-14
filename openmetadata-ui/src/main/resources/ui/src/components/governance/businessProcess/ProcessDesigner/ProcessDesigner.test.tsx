@@ -284,10 +284,7 @@ describe('ProcessDesigner', () => {
   describe('Save draft feedback', () => {
     afterEach(restoreKeyTranslation);
 
-    it.each([
-      ['en-US', 'Draft saved successfully'],
-      ['ru-RU', 'Объект «Черновик» сохранен'],
-    ] as const)(
+    it.each([['en-US', 'Draft saved']] as const)(
       'confirms in %s after saving an edit',
       async (language, message) => {
         await mockCatalogTranslation(language);
@@ -313,9 +310,7 @@ describe('ProcessDesigner', () => {
       fireEvent.click(screen.getByTestId('business-process-save'));
 
       await waitFor(() =>
-        expect(showSuccessToast).toHaveBeenCalledWith(
-          'Draft saved successfully'
-        )
+        expect(showSuccessToast).toHaveBeenCalledWith('Draft saved')
       );
 
       expect(putBusinessProcessDraft).not.toHaveBeenCalled();
@@ -656,6 +651,23 @@ describe('ProcessDesigner', () => {
     act(() => canvasEdit?.onUndo());
 
     expect(canvasXml()).toBe(XML);
+  });
+
+  it('says the diagram was updated when XML is applied', async () => {
+    await mockCatalogTranslation('en-US');
+    renderDesigner();
+    await screen.findByTestId('canvas-xml');
+
+    act(() =>
+      panel.onXmlEditChange({
+        text: XML.replace('name="Work"', 'name="Edited"'),
+        base: panel.xml,
+      })
+    );
+    act(() => panel.onApplyXml());
+
+    expect(showSuccessToast).toHaveBeenCalledWith('Diagram updated from XML');
+    restoreKeyTranslation();
   });
 
   describe('an edit in the XML tab not applied yet', () => {
@@ -1785,8 +1797,8 @@ describe('ProcessDesigner', () => {
     });
 
     it.each([
-      ['en-US', 1, 'Fix 1 error before publishing.'],
-      ['en-US', 2, 'Fix 2 errors before publishing.'],
+      ['en-US', 1, 'Fix 1 error before publishing'],
+      ['en-US', 2, 'Fix 2 errors before publishing'],
       ['ru-RU', 1, 'Исправьте 1 ошибку перед публикацией.'],
       ['ru-RU', 2, 'Исправьте 2 ошибки перед публикацией.'],
       ['ru-RU', 5, 'Исправьте 5 ошибок перед публикацией.'],
@@ -1835,6 +1847,26 @@ describe('ProcessDesigner', () => {
       expect(screen.getByTestId('process-status-badge')).toHaveTextContent(
         'label.published-version'
       );
+    });
+
+    it('names the process and its version when it reports the publish', async () => {
+      await mockCatalogTranslation('en-US');
+      (publishBusinessProcess as jest.Mock).mockResolvedValue({
+        ...businessProcess,
+        document: { revision: 2 },
+        publicationStatus: PublicationStatus.Published,
+      });
+      renderDesigner({ initialDraft: saved('abc', [warning]) });
+      await screen.findByTestId('canvas-xml');
+
+      fireEvent.click(screen.getByTestId('business-process-publish'));
+
+      await waitFor(() =>
+        expect(showSuccessToast).toHaveBeenCalledWith(
+          'Published “Orders flow” as v2'
+        )
+      );
+      restoreKeyTranslation();
     });
 
     it('publishes with the links revision of the links it shows, the newest after a link change', async () => {

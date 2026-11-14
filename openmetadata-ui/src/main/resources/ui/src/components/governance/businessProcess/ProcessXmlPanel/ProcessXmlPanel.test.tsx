@@ -30,10 +30,12 @@ const type = (value: string) =>
 
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
+const mockShowWarning = jest.fn();
 
 jest.mock('../../../../utils/ToastUtils', () => ({
   showErrorToast: (...args: unknown[]) => mockShowError(...args),
   showSuccessToast: (...args: unknown[]) => mockShowSuccess(...args),
+  showWarningToast: (...args: unknown[]) => mockShowWarning(...args),
 }));
 
 const t = ((key: string) => key) as unknown as TFunction;
@@ -266,11 +268,12 @@ describe('ProcessXmlPanel copy', () => {
     render(<Panel xml={XML} />);
 
     fireEvent.click(screen.getByTestId('process-xml-copy'));
-    await waitFor(() => expect(mockShowError).toHaveBeenCalled());
+    await waitFor(() => expect(mockShowWarning).toHaveBeenCalled());
 
-    expect(mockShowError).toHaveBeenCalledWith(
+    expect(mockShowWarning).toHaveBeenCalledWith(
       'message.business-process-clipboard-unavailable'
     );
+    expect(mockShowError).not.toHaveBeenCalled();
     expect(mockShowSuccess).not.toHaveBeenCalled();
   });
 });

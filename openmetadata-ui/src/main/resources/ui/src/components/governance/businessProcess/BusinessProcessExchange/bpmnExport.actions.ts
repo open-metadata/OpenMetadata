@@ -14,7 +14,10 @@
 import { TFunction } from 'i18next';
 import { copyToClipboard } from '../../../../utils/ClipboardUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
-import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
+import {
+  showSuccessToast,
+  showWarningToast,
+} from '../../../../utils/ToastUtils';
 import {
   BPMN_XML_MEDIA_TYPE,
   JSON_MEDIA_TYPE,
@@ -37,19 +40,16 @@ const download = (
   mediaType: string,
   t: TFunction
 ) => {
-  downloadFile(
-    content,
-    exportFileName(source.businessProcess, extension),
-    mediaType
-  );
-  showSuccessToast(t('message.export-successful'));
+  const file = exportFileName(source.businessProcess, extension);
+  downloadFile(content, file, mediaType);
+  showSuccessToast(t('message.business-process-exported', { file }));
 };
 
 /** Copies `text` and says whether it worked. */
 export const copyText = async (text: string, t: TFunction) =>
   (await copyToClipboard(text))
     ? showSuccessToast(t('message.business-process-xml-copied'))
-    : showErrorToast(t('message.business-process-clipboard-unavailable'));
+    : showWarningToast(t('message.business-process-clipboard-unavailable'));
 
 /** Writes the chosen export of `source` to a download, or to the clipboard for Copy XML. */
 export const runExport = async (
@@ -73,7 +73,7 @@ export const runExport = async (
 
       return svg
         ? download(source, 'svg', svg, SVG_MEDIA_TYPE, t)
-        : showErrorToast(t('message.business-process-nothing-to-export'));
+        : showWarningToast(t('message.business-process-nothing-to-export'));
     }
     case 'copy':
       return copyText(toBpmnFile(source), t);

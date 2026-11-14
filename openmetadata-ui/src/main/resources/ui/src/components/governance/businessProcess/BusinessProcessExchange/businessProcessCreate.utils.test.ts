@@ -180,6 +180,7 @@ describe('duplicateBusinessProcess', () => {
       description: 'Takes the order',
       processCategory: 'Core',
       domains: [{ fullyQualifiedName: 'Sales' }],
+      owners: [{ id: 'finance', type: 'team' }],
       tags: [],
     });
     (getBusinessProcessDraft as jest.Mock).mockResolvedValue({
@@ -203,7 +204,9 @@ describe('duplicateBusinessProcess', () => {
 
     expect(createBusinessProcess).toHaveBeenCalledWith(
       expect.objectContaining({
+        name: 'Process_srcCopy',
         displayName: 'Order to Cash (copy)',
+        owners: [OWNER, { id: 'finance', type: 'team' }],
         domains: ['Sales'],
         description: 'Takes the order',
       })

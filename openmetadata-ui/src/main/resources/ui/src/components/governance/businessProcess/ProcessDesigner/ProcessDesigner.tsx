@@ -663,6 +663,9 @@ const ProcessDesigner = ({
     }
     push(declareUtf8(pending.text));
     changeXmlEdit(undefined);
+    if (isApply) {
+      showSuccessToast(t('message.business-process-diagram-updated-from-xml'));
+    }
 
     return true;
   };
@@ -701,6 +704,7 @@ const ProcessDesigner = ({
       onPublished(published);
       showSuccessToast(
         t('message.bpmn-published', {
+          name: published.displayName || published.name,
           version: `v${published.document?.revision ?? ''}`,
         })
       );
@@ -742,9 +746,7 @@ const ProcessDesigner = ({
   const handleSaveDraft = () =>
     whenIdle(async () => {
       if (applyXmlEdit(false) && (await saveNow())) {
-        showSuccessToast(
-          t('message.entity-saved-successfully', { entity: t('label.draft') })
-        );
+        showSuccessToast(t('message.business-process-draft-saved'));
       }
     });
 
