@@ -69,7 +69,7 @@ const PanelHeader = ({
   const isShape = 'laneIds' in element;
 
   return (
-    <Box align="start" gap={3}>
+    <Box align="start" className="tw:gap-2.5">
       <span className="tw:flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary">
         {isShape ? (
           <PaletteIcon glyph={paletteGlyph(iconKindOf(element))} />
