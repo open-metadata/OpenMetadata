@@ -124,12 +124,15 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
             tooltip={shortcut(t('label.redo'), 'redo')}
             onPress={edit.onRedo}
           />
-          <div className="tw:mx-1 tw:h-5 tw:w-px tw:bg-border-secondary" />
+          <div
+            aria-hidden
+            className="tw:mx-1 tw:h-5 tw:w-px tw:bg-border-secondary"
+          />
         </>
       )}
       <BarButton
         icon={Minus}
-        label={t('label.zoom-out')}
+        label={t('label.zoom-out-sentence')}
         testId="canvas-zoom-out"
         onPress={() => zoomOut()}
       />
@@ -138,13 +141,13 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
         testId="canvas-zoom-level"
         tooltip={t('label.reset-to-100-percent')}
         onPress={() => zoomTo(1)}>
-        <span className="tw:text-sm tw:font-semibold tw:text-secondary tw:tabular-nums">{`${Math.round(
+        <span className="tw:text-[13px]/5 tw:font-semibold tw:text-secondary tw:tabular-nums">{`${Math.round(
           zoom * 100
         )}%`}</span>
       </BarButton>
       <BarButton
         icon={Plus}
-        label={t('label.zoom-in')}
+        label={t('label.zoom-in-sentence')}
         testId="canvas-zoom-in"
         onPress={() => zoomIn()}
       />

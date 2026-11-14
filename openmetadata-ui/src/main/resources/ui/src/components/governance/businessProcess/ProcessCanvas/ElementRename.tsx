@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 
 const FIELD = [
   'tw:box-border tw:w-full tw:rounded-lg tw:border tw:border-solid tw:border-utility-brand-300 tw:bg-primary',
-  'tw:px-2.5 tw:py-1.5 tw:text-center tw:text-sm tw:font-medium tw:text-primary',
+  'tw:px-2.5 tw:py-1.5 tw:text-center tw:text-[13px]/5 tw:font-medium tw:text-primary',
   'tw:outline-4 tw:outline-utility-brand-100',
 ].join(' ');
 

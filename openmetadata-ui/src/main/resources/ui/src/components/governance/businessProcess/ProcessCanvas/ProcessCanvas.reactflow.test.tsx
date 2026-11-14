@@ -182,6 +182,28 @@ describe('ProcessCanvas on the real React Flow', () => {
       measures.splice(0).forEach((measure) => measure.mockRestore());
     });
 
+    it('brings the view back to the fitted zoom when Fit is pressed after a zoom', async () => {
+      render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
+      await layOut();
+      const level = () => screen.getByTestId('canvas-zoom-level').textContent;
+      const fitted = level();
+
+      const press = async (testId: string) => {
+        fireEvent.click(screen.getByTestId(testId));
+        await act(async () => {
+          jest.advanceTimersByTime(500);
+        });
+      };
+
+      await press('canvas-zoom-level');
+
+      expect(level()).toBe('100%');
+
+      await press('canvas-fit');
+
+      expect(level()).toBe(fitted);
+    });
+
     it('moves a pool by its header and keeps the size the file stores', async () => {
       const edit = makeEdit();
       render(<ProcessCanvas edit={edit} xml={FRACTIONAL_XML} />);

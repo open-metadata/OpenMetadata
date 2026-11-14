@@ -4232,8 +4232,10 @@
     "your-files-ready-for-ai-retrieval": "Your files, ready for AI retrieval",
     "yours-and-followed": "Yours and Followed",
     "z-to-a": "Z to A",
-    "zoom-in": "Zoom in",
-    "zoom-out": "Zoom out"
+    "zoom-in": "Zoom In",
+    "zoom-in-sentence": "Zoom in",
+    "zoom-out": "Zoom Out",
+    "zoom-out-sentence": "Zoom out"
   },
   "message": {
     "accepts-file-up-to-size": "Accepts {{fileType}} up to {{size}}",

@@ -31,6 +31,7 @@ interface CapturedProps {
   onPaneClick: () => void;
   onConnect: (c: Connection) => void;
   onNodeDoubleClick: (e: unknown, n: Node) => void;
+  onNodeMouseEnter: (e: unknown, n: Node) => void;
   onEdgeDoubleClick: (e: unknown, e2: Edge) => void;
   onNodeDragStop: (e: unknown, n: Node, all: Node[]) => void;
   onNodesChange?: unknown;
@@ -57,6 +58,12 @@ jest.mock('reactflow', () => {
     },
   };
 });
+
+const EMPTY_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" id="defs">
+  <bpmn:process id="P"/>
+  <bpmndi:BPMNDiagram id="d"><bpmndi:BPMNPlane id="pl" bpmnElement="P"/></bpmndi:BPMNDiagram>
+</bpmn:definitions>`;
 
 describe('ProcessCanvas', () => {
   it('hands reactflow parents before children and the link and selection state', () => {
@@ -146,6 +153,25 @@ describe('ProcessCanvas', () => {
 
     expect(screen.getByTestId('process-canvas-error')).toHaveTextContent(
       'message.bpmn-root-not-definitions'
+    );
+  });
+
+  it('tells a viewer the diagram is empty without pointing at a palette they do not have', () => {
+    render(<ProcessCanvas xml={EMPTY_XML} />);
+
+    expect(screen.getByTestId('process-canvas-empty')).toHaveTextContent(
+      'label.empty-diagram'
+    );
+    expect(screen.getByTestId('process-canvas-empty')).not.toHaveTextContent(
+      'message.bpmn-empty-diagram'
+    );
+  });
+
+  it('offers an editor the way to fill an empty diagram', () => {
+    render(<ProcessCanvas edit={makeEdit()} xml={EMPTY_XML} />);
+
+    expect(screen.getByTestId('process-canvas-empty')).toHaveTextContent(
+      'message.bpmn-empty-diagram'
     );
   });
 
@@ -325,6 +351,28 @@ describe('ProcessCanvas edit mode', () => {
     fireEvent.keyDown(focusedNode('taskB'), { key: 'Enter' });
 
     expect(edit.onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a hovered node as the connect target only once a connection is being drawn', () => {
+    render(
+      <ProcessCanvas
+        edit={makeEdit()}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+    const taskB = () => mockProps.nodes.find((n) => n.id === 'taskB');
+    const hover = () =>
+      act(() => mockProps.onNodeMouseEnter({}, taskB() as Node));
+
+    hover();
+    fireEvent.click(screen.getByTestId('pad-connect'));
+
+    expect(taskB()?.data.isConnectTarget).toBeUndefined();
+
+    hover();
+
+    expect(taskB()?.data.isConnectTarget).toBe(true);
   });
 
   it('cancels a keyboard connect with Escape', () => {

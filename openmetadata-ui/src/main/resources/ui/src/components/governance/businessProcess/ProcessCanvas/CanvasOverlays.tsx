@@ -42,7 +42,7 @@ import {
 
 const CONNECT_HINT = [
   'tw:pointer-events-none tw:absolute tw:top-3.5 tw:left-1/2 tw:-translate-x-1/2 tw:whitespace-nowrap',
-  'tw:rounded-lg tw:bg-utility-gray-900 tw:px-3 tw:py-1.5 tw:text-sm tw:font-medium tw:text-white tw:shadow-lg',
+  'tw:rounded-lg tw:bg-primary-solid tw:px-3 tw:py-1.5 tw:text-[13px]/5 tw:font-medium tw:text-white tw:shadow-lg',
 ].join(' ');
 const MIN_RENAME_WIDTH = 160;
 const LANE_RENAME_WIDTH = 200;
@@ -214,8 +214,8 @@ export const RenameOverlay = ({
   );
 };
 
-/** What a diagram with no shapes shows, until the first element is dropped or a file is imported. */
-export const EmptyDiagram = () => {
+/** What a diagram with no shapes shows; only an editor is told how to fill it. */
+export const EmptyDiagram = ({ canEdit }: { canEdit: boolean }) => {
   const { t } = useTranslation();
 
   return (
@@ -226,9 +226,11 @@ export const EmptyDiagram = () => {
         <div className="tw:text-md tw:font-semibold tw:text-primary">
           {t('label.empty-diagram')}
         </div>
-        <div className="tw:max-w-75 tw:text-sm tw:text-tertiary">
-          {t('message.bpmn-empty-diagram')}
-        </div>
+        {canEdit && (
+          <div className="tw:max-w-75 tw:text-sm tw:text-tertiary">
+            {t('message.bpmn-empty-diagram')}
+          </div>
+        )}
       </div>
     </div>
   );

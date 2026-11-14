@@ -419,7 +419,9 @@ const ModelCanvas = ({
             onNodeDoubleClick={handleRenameRequest}
             onNodeDragStart={handleNodeDragStart}
             onNodeDragStop={handleNodeDragStop}
-            onNodeMouseEnter={(_, node) => setHoveredId(node.id)}
+            onNodeMouseEnter={(_, node) =>
+              connect.connecting && setHoveredId(node.id)
+            }
             onNodeMouseLeave={() => setHoveredId(undefined)}
             onNodesChange={edit ? handleNodesChange : undefined}
             onPaneClick={handlePaneClick}>
@@ -468,7 +470,9 @@ const ModelCanvas = ({
             onRenameDone={stopRename}
             onRenameFocusReturn={focusRenamed}
           />
-          {diagram.shapes.length === 0 && <EmptyDiagram />}
+          {diagram.shapes.length === 0 && (
+            <EmptyDiagram canEdit={Boolean(edit)} />
+          )}
           <SelectionAnnouncement selected={selected} />
         </div>
       </Card>
