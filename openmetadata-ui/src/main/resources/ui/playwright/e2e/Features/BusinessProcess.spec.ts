@@ -933,6 +933,29 @@ test.describe(
       );
     });
 
+    test('open a process with the whole diagram in view', async ({ page }) => {
+      await laned.visitEntityPage(page);
+      const canvas = page.getByTestId('process-canvas');
+      const pool = page.getByTestId('bpmn-node-Pool_1');
+      const overhang = async () => {
+        const [outer, inner] = await Promise.all([
+          canvas.boundingBox(),
+          pool.boundingBox(),
+        ]);
+
+        return outer && inner
+          ? Math.max(
+              outer.x - inner.x,
+              inner.x + inner.width - outer.x - outer.width,
+              outer.y - inner.y,
+              inner.y + inner.height - outer.y - outer.height
+            )
+          : Number.POSITIVE_INFINITY;
+      };
+
+      await expect.poll(overhang).toBeLessThanOrEqual(0);
+    });
+
     test('the resize handle of a container is at least 24 by 24 pixels at every zoom', async ({
       page,
     }) => {
