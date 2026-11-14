@@ -16,6 +16,7 @@ import {
   Maximize02,
   Minus,
   Plus,
+  SlashDivider,
   WorkflowRedo,
   WorkflowUndo,
 } from '@openmetadata/ui-core-components/icons';
@@ -167,7 +168,7 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
             onPress={() => edit.onSnapChange(!edit.isSnapOn)}
           />
           <BarButton
-            icon={Minus}
+            icon={SlashDivider}
             isSelected={edit.routing === 'straight'}
             label={t('label.straight-connectors')}
             testId="canvas-straight"

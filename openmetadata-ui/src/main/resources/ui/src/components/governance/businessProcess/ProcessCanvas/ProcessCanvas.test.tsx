@@ -238,6 +238,17 @@ describe('ProcessCanvas edit mode', () => {
     expect(screen.getByTestId('canvas-redo')).toBeDisabled();
   });
 
+  it('draws every canvas control with its own glyph', () => {
+    render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
+    const glyphs = Array.from(
+      screen.getByTestId('process-canvas-controls').querySelectorAll('svg'),
+      (svg) => svg.innerHTML
+    );
+
+    expect(glyphs).toHaveLength(7);
+    expect(new Set(glyphs).size).toBe(7);
+  });
+
   it('runs undo and redo from the keyboard and ignores them while typing', () => {
     const edit = { ...makeEdit(), canRedo: true };
     render(
