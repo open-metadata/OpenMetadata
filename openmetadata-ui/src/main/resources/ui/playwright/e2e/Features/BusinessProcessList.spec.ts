@@ -201,7 +201,10 @@ test.describe(
       await page.getByTestId('business-process-action-duplicate').click();
       createdByUi.add((await (await created).json()).fullyQualifiedName);
 
-      await toastNotification(page, /was duplicated as a new draft/);
+      await toastNotification(
+        page,
+        `Duplicated “${duplicated.entity.displayName}”`
+      );
       const copy = page
         .getByRole('row')
         .filter({ hasText: `${duplicated.entity.displayName} (copy)` });
@@ -256,7 +259,10 @@ test.describe(
       await page.getByTestId('business-process-delete-confirm').click();
       expect((await deleted).ok()).toBeTruthy();
 
-      await toastNotification(page, /was deleted/);
+      await toastNotification(
+        page,
+        `Deleted “${removable.entity.displayName}”`
+      );
       await expect(
         page.getByTestId(`business-process-row-${removable.entity.name}`)
       ).toHaveCount(0);
