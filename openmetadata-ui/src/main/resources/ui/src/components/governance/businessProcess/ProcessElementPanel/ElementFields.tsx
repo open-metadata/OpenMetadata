@@ -400,7 +400,10 @@ export const ConfigurationFields = (props: ElementFieldsProps) => {
   return hasConfiguration(props.element, props.model) ? (
     <>
       <Divider />
-      <Typography className="tw:leading-tight" size="text-sm" weight="semibold">
+      <Typography
+        className="tw:leading-[normal]"
+        size="text-sm"
+        weight="semibold">
         {t('label.configuration')}
       </Typography>
       <KindFields {...props} />

@@ -77,7 +77,7 @@ const ProcessXmlPanel = ({
       gap={3}>
       <Box align="center" gap={2} justify="between">
         <Typography
-          className="tw:leading-tight"
+          className="tw:leading-[normal]"
           color={edited === undefined ? 'secondary' : 'warning'}
           data-testid="process-xml-status"
           size="text-xs">
@@ -129,7 +129,7 @@ const ProcessXmlPanel = ({
       />
       {edit && isStale(edit, xml) && (
         <Typography
-          className="tw:leading-tight"
+          className="tw:leading-[normal]"
           color="warning"
           data-testid="process-xml-stale"
           role="status"
@@ -139,7 +139,7 @@ const ProcessXmlPanel = ({
       )}
       {problem && (
         <Typography
-          className="tw:leading-tight"
+          className="tw:leading-[normal]"
           color="danger"
           data-testid="process-xml-error"
           role="alert"

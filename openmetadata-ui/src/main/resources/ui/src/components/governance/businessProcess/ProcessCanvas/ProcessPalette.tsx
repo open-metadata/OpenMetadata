@@ -56,13 +56,13 @@ const PaletteEntry = ({
           <PaletteIcon glyph={paletteGlyph(item.kind)} />
         </span>
         <span className="tw:flex tw:min-w-0 tw:flex-col">
-          <span className="tw:text-sm tw:leading-tight tw:font-medium tw:text-secondary">
+          <span className="tw:text-sm tw:leading-[normal] tw:font-medium tw:text-secondary">
             {t(item.label)}
           </span>
           <Typography
             ellipsis
             as="span"
-            className="tw:leading-tight"
+            className="tw:leading-[normal]"
             color="quaternary"
             size="text-xs">
             {t(item.hint)}
@@ -107,7 +107,7 @@ const ProcessPalette = ({ onAdd }: ProcessPaletteProps) => {
                 would override the props. */}
             <Typography
               as="h3"
-              className="not-prose tw:m-0 tw:px-1.5 tw:pt-1.5 tw:pb-1 tw:leading-tight"
+              className="not-prose tw:m-0 tw:px-1.5 tw:pt-1.5 tw:pb-1 tw:leading-[normal]"
               color="secondary"
               size="text-xs"
               weight="semibold">

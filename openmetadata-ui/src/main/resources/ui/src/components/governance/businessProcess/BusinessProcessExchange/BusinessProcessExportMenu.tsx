@@ -80,13 +80,13 @@ const BusinessProcessExportMenu = ({
               textValue={t(labelKey)}>
               <span className="tw:flex tw:flex-col">
                 <Typography
-                  className="tw:leading-tight"
+                  className="tw:leading-[normal]"
                   size="text-sm"
                   weight="medium">
                   {t(labelKey)}
                 </Typography>
                 <Typography
-                  className="tw:leading-tight"
+                  className="tw:leading-[normal]"
                   color="secondary"
                   size="text-xs">
                   {t(hintKey)}

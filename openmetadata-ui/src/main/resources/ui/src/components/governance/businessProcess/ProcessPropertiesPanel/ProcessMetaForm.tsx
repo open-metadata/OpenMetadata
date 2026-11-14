@@ -107,19 +107,19 @@ const ProcessMetaForm = ({
 
   return (
     <Box
-      className="tw:**:data-label:leading-tight"
+      className="tw:**:data-label:leading-[normal]"
       data-testid="process-meta-form"
       direction="col"
       gap={4}>
       <Box className="tw:gap-0.5" direction="col">
         <Typography
-          className="tw:leading-tight"
+          className="tw:leading-[normal]"
           size="text-md"
           weight="semibold">
           {t('label.business-process')}
         </Typography>
         <Typography
-          className="tw:text-[13px] tw:leading-tight"
+          className="tw:text-[13px] tw:leading-[normal]"
           color="secondary"
           size="text-sm">
           {t('message.bpmn-nothing-selected')}
@@ -217,13 +217,13 @@ const ProcessMetaForm = ({
             data-testid={`process-count-${testId}`}
             key={testId}>
             <Typography
-              className="tw:leading-tight tw:tabular-nums"
+              className="tw:leading-[normal] tw:tabular-nums"
               size="text-lg"
               weight="semibold">
               {value}
             </Typography>
             <Typography
-              className="tw:leading-tight"
+              className="tw:leading-[normal]"
               color="secondary"
               size="text-xs">
               {label}
