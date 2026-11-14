@@ -36,7 +36,7 @@ const ProcessUsage = ({
       direction="col"
       gap={1}>
       <Link
-        className="tw:text-sm tw:font-medium tw:text-brand-secondary"
+        className="tw:text-sm tw:font-semibold tw:text-brand-secondary"
         to={getEntityDetailsPath(
           EntityType.BUSINESS_PROCESS,
           businessProcess.fullyQualifiedName ?? ''
@@ -69,11 +69,11 @@ export const ProcessesWidget: CommonWidgetComponent = ({ entityType }) => {
 
   return (
     <Box
-      className="tw:rounded-[10px] tw:border tw:border-secondary tw:bg-surface tw:p-4"
+      className="tw:rounded-xl tw:border tw:border-secondary tw:bg-primary tw:p-4 tw:shadow-xs"
       data-testid="processes-widget"
       direction="col"
       gap={3}>
-      <Typography size="text-md" weight="semibold">
+      <Typography className="tw:text-primary" size="text-sm" weight="semibold">
         {t('label.used-in-business-processes')}
       </Typography>
       {!isLoading && !usages?.data.length ? (
