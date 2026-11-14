@@ -64,18 +64,18 @@ const FALLBACK_SEPARATOR = ' · ';
 
 const BAR_CLASS = [
   'tw:relative tw:flex tw:h-9 tw:shrink-0 tw:items-center tw:gap-4 tw:border-t tw:border-secondary',
-  'tw:bg-primary tw:px-4 tw:text-xs tw:text-tertiary',
+  'tw:bg-primary tw:px-4 tw:text-xs tw:leading-tight tw:text-tertiary',
 ].join(' ');
 
 const TOGGLE_CLASS = [
   'tw:-ml-2 tw:flex tw:cursor-pointer tw:items-center tw:gap-1.5 tw:rounded-md tw:px-2 tw:py-[3px]',
-  'tw:text-xs tw:font-medium tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2',
+  'tw:text-xs tw:leading-tight tw:font-medium tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2',
 ].join(' ');
 
 const LIST_CLASS = [
   'tw:absolute tw:bottom-[calc(100%+6px)] tw:left-2 tw:z-41 tw:m-0 tw:flex tw:max-h-80 tw:w-95 tw:max-w-full',
   'tw:list-none tw:flex-col tw:overflow-y-auto tw:rounded-[10px] tw:border tw:border-secondary',
-  'tw:bg-floating tw:p-1.5 tw:shadow-lg',
+  'tw:bg-floating tw:p-1.5 tw:leading-tight tw:shadow-lg',
 ].join(' ');
 
 const ISSUE_CLASS = [
@@ -130,7 +130,10 @@ const IssueList = ({ issues, nameOf, onClose, onSelect }: IssueListProps) => {
         className={LIST_CLASS}
         data-testid="process-issue-list">
         <li className="tw:px-2.5 tw:py-2">
-          <Typography size="text-sm" weight="semibold">
+          <Typography
+            className="tw:text-[13px] tw:leading-tight"
+            size="text-sm"
+            weight="semibold">
             {t('label.validation')}
           </Typography>
         </li>
@@ -160,7 +163,10 @@ const IssueList = ({ issues, nameOf, onClose, onSelect }: IssueListProps) => {
         ))}
         {issues.length === 0 && (
           <li className="tw:px-2.5 tw:pt-2 tw:pb-3">
-            <Typography color="secondary" size="text-sm">
+            <Typography
+              className="tw:text-[13px] tw:leading-tight"
+              color="secondary"
+              size="text-sm">
               {t('message.bpmn-no-issues')}
             </Typography>
           </li>
