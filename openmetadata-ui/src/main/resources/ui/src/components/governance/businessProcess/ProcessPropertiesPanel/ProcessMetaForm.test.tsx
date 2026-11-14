@@ -158,6 +158,28 @@ describe('ProcessMetaForm', () => {
     ]);
   });
 
+  it.each([
+    [false, [true, true, true]],
+    [true, [false, false, false]],
+  ])(
+    'with canEditAll %s draws the display name, id and description disabled: %j',
+    (canEditAll, disabled) => {
+      renderForm(undefined, { ...FLAGS, canEditAll });
+
+      expect(
+        [
+          'label.bpmn-display-name',
+          'label.process-id',
+          'label.description',
+        ].map((name) =>
+          screen
+            .getByRole('textbox', { name: (text) => text.startsWith(name) })
+            .hasAttribute('disabled')
+        )
+      ).toEqual(disabled);
+    }
+  );
+
   it('leaves the domain and owner pickers disabled without permission', () => {
     renderForm(undefined, {
       canEditAll: true,

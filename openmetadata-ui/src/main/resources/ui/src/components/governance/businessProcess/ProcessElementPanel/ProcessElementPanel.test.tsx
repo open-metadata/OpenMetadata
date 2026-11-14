@@ -240,6 +240,43 @@ describe('ProcessElementPanel', () => {
     });
   });
 
+  describe('edit rights', () => {
+    const disabledOf = (names: string[]) =>
+      names.map((name) =>
+        screen
+          .getByRole('textbox', { name: (text) => text.startsWith(name) })
+          .hasAttribute('disabled')
+      );
+
+    it.each([
+      [false, [true, true, true]],
+      [true, [false, false, false]],
+    ])(
+      'with canEdit %s draws a step’s text fields disabled: %j',
+      (canEdit, disabled) => {
+        renderPanel({ canEdit, element: shapeOf('U') });
+
+        expect(
+          disabledOf(['label.name', 'label.performer', 'label.documentation'])
+        ).toEqual(disabled);
+      }
+    );
+
+    it.each([
+      [false, [true, true]],
+      [true, [false, false]],
+    ])(
+      'with canEdit %s draws a flow’s text fields disabled: %j',
+      (canEdit, disabled) => {
+        renderPanel({ canEdit, element: edgeOf('Flow_gw') });
+
+        expect(
+          disabledOf(['label.label', 'label.condition-expression'])
+        ).toEqual(disabled);
+      }
+    );
+  });
+
   describe('flow ends', () => {
     afterEach(restoreKeyTranslation);
 

@@ -122,7 +122,7 @@ export const IdentityFields = ({
     <>
       <Input
         inputDataTestId="process-element-name-input"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.name')}
         placeholder={t('label.unnamed')}
         value={details.name}
@@ -167,7 +167,7 @@ export const ActivityFields = ({
     <div className="tw:grid tw:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] tw:gap-3">
       <Input
         inputDataTestId="process-element-performer"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.performer')}
         placeholder={t(
           SYSTEM_PERFORMER_KINDS.includes(element.kind)
@@ -180,7 +180,7 @@ export const ActivityFields = ({
       <Input
         inputClassName="tw:font-mono"
         inputDataTestId="process-element-target-time"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.target-time')}
         placeholder="PT4H"
         value={propertyOf(details, OM_PROPERTIES.targetTime)}
@@ -224,7 +224,7 @@ const ServiceFields = ({
       <Input
         inputClassName="tw:font-mono"
         inputDataTestId="process-element-implementation"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t(
           IMPLEMENTATION_VALUE_LABELS[stored] ??
             DEFAULT_IMPLEMENTATION_VALUE_LABEL
@@ -249,7 +249,7 @@ const ScriptFields = ({
     <>
       <Input
         inputDataTestId="process-element-script-format"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.script-format')}
         placeholder="javascript"
         value={details.scriptFormat}
@@ -257,7 +257,7 @@ const ScriptFields = ({
       />
       <TextArea
         data-testid="process-element-script"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.script')}
         rows={5}
         size="xs"
@@ -283,7 +283,7 @@ const EventFields = ({
       hint={t('label.iso-8601')}
       inputClassName="tw:font-mono"
       inputDataTestId="process-element-timer"
-      isReadOnly={!canEdit}
+      isDisabled={!canEdit}
       label={t('label.wait-duration')}
       placeholder="P3D"
       value={details.timerDuration}
@@ -293,7 +293,7 @@ const EventFields = ({
     <Input
       inputClassName="tw:font-mono"
       inputDataTestId="process-element-message"
-      isReadOnly={!canEdit}
+      isDisabled={!canEdit}
       label={t('label.message-reference')}
       placeholder="Message_ownerResponded"
       value={details.messageName}
@@ -360,7 +360,7 @@ const DecisionFields = ({
     <Input
       inputClassName="tw:font-mono"
       inputDataTestId="process-element-decision-ref"
-      isReadOnly={!canEdit}
+      isDisabled={!canEdit}
       label={t('label.decision-reference')}
       placeholder="decision_tierAssignment"
       value={propertyOf(details, OM_PROPERTIES.decisionRef)}
@@ -418,7 +418,7 @@ export const DocumentationField = ({
       <Divider />
       <TextArea
         data-testid="process-element-documentation-input"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.documentation')}
         placeholder={t('message.bpmn-documentation-hint')}
         rows={3}

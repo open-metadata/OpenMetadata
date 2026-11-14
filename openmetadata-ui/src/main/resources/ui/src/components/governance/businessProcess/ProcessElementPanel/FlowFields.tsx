@@ -60,7 +60,7 @@ const FlowFields = ({
       </div>
       <Input
         inputDataTestId="process-flow-label"
-        isReadOnly={!canEdit}
+        isDisabled={!canEdit}
         label={t('label.label')}
         placeholder={t('message.bpmn-flow-label-hint')}
         value={details.name}
@@ -69,7 +69,7 @@ const FlowFields = ({
       {isFromGateway && (
         <TextArea
           data-testid="process-flow-condition"
-          isReadOnly={!canEdit}
+          isDisabled={!canEdit}
           label={t('label.condition-expression')}
           placeholder="${approved == true}"
           rows={2}

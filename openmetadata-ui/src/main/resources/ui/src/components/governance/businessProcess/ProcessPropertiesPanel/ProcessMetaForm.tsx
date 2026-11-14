@@ -127,7 +127,7 @@ const ProcessMetaForm = ({
       </Box>
       <Input
         inputDataTestId="process-display-name"
-        isReadOnly={!flags.canEditAll}
+        isDisabled={!flags.canEditAll}
         label={t('label.bpmn-display-name')}
         value={draft.displayName}
         onBlur={() => commit('displayName')}
@@ -137,8 +137,8 @@ const ProcessMetaForm = ({
         hint={isIdValid ? undefined : t('message.bpmn-process-id-invalid')}
         inputClassName="tw:font-mono"
         inputDataTestId="process-name"
+        isDisabled={!flags.canEditAll}
         isInvalid={!isIdValid}
-        isReadOnly={!flags.canEditAll}
         label={t('label.process-id')}
         value={draft.name}
         onBlur={() => commit('name')}
@@ -146,7 +146,7 @@ const ProcessMetaForm = ({
       />
       <TextArea
         data-testid="process-description"
-        isReadOnly={!flags.canEditAll}
+        isDisabled={!flags.canEditAll}
         label={t('label.description')}
         rows={3}
         size="sm"
