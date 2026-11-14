@@ -1142,6 +1142,9 @@ test.describe(
       await publishable.visitEntityPage(page);
       await page.getByTestId('bpmn-node-Task_1').click();
 
+      await expect(page.getByTestId('process-palette')).toBeVisible();
+      await expect(page.getByTestId('process-context-pad')).toBeVisible();
+
       const published = page.waitForResponse(
         (response) =>
           response
@@ -1173,6 +1176,35 @@ test.describe(
       ).not.toContainText('Draft only');
       await expect(
         dataConsumerPage.getByTestId('business-process-save')
+      ).toHaveCount(0);
+      await expect(dataConsumerPage.getByTestId('process-palette')).toHaveCount(
+        0
+      );
+      await expect(
+        dataConsumerPage.getByTestId('process-meta-form')
+      ).toContainText(publishable.entity.displayName);
+      await expect(
+        dataConsumerPage.getByTestId('process-meta-form').getByRole('textbox')
+      ).toHaveCount(0);
+      await expect(
+        dataConsumerPage.getByTestId('business-process-export')
+      ).toBeEnabled();
+
+      await dataConsumerPage.getByTestId('bpmn-node-Task_1').click();
+
+      await expect(
+        dataConsumerPage.getByTestId('process-element-panel')
+      ).toContainText('Approve invoice');
+      await expect(
+        dataConsumerPage
+          .getByTestId('process-element-panel')
+          .getByRole('textbox')
+      ).toHaveCount(0);
+      await expect(
+        dataConsumerPage.getByTestId('process-context-pad')
+      ).toHaveCount(0);
+      await expect(
+        dataConsumerPage.locator('.react-flow__resize-control')
       ).toHaveCount(0);
     });
   }
