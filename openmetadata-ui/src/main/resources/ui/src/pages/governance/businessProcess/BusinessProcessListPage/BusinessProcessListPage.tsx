@@ -243,8 +243,9 @@ const BusinessProcessListPage = () => {
                     className="tw:text-[13px] tw:text-tertiary"
                     data-testid="business-process-count">
                     {t('message.business-process-count', {
-                      shown: list.rows.length,
-                      count: list.total,
+                      shown: list.total,
+                      count:
+                        list.counts?.[BusinessProcessTab.ALL] ?? list.total,
                     })}
                   </span>
                   {list.pagedTotal > savedPageSize && (

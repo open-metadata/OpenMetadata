@@ -163,12 +163,12 @@ describe('BusinessProcessListPage count', () => {
 
   const readCount = async (
     language: CatalogLanguage,
-    rows: object[],
-    total: number
+    matching: number,
+    library: number
   ) => {
     await mockCatalogTranslation(language);
     (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
-      pageSize === 1 ? response([], total) : response(rows, total)
+      pageSize === 1 ? response([], library) : response(ROWS, matching)
     );
     renderPage();
     await screen.findByTestId(`business-process-row-${ROWS[0].name}`);
@@ -177,19 +177,19 @@ describe('BusinessProcessListPage count', () => {
   };
 
   it.each([
-    [ROWS.slice(0, 1), 1, '1 of 1 business process'],
-    [ROWS, 21, '3 of 21 business processes'],
-    [ROWS, 12345, '3 of 12345 business processes'],
-  ])('reads case %# in English', async (rows, total, expected) => {
-    expect(await readCount('en-US', rows, total)).toBe(expected);
+    [1, 1, '1 of 1 business process'],
+    [3, 21, '3 of 21 business processes'],
+    [12345, 12345, '12345 of 12345 business processes'],
+  ])('reads case %# in English', async (matching, library, expected) => {
+    expect(await readCount('en-US', matching, library)).toBe(expected);
   });
 
   it.each([
-    [ROWS.slice(0, 1), 1, '1 из 1 бизнес-процесса'],
-    [ROWS, 3, '3 из 3 бизнес-процессов'],
-    [ROWS, 5, '3 из 5 бизнес-процессов'],
-  ])('reads case %# in Russian', async (rows, total, expected) => {
-    expect(await readCount('ru-RU', rows, total)).toBe(expected);
+    [1, 1, '1 из 1 бизнес-процесса'],
+    [3, 3, '3 из 3 бизнес-процессов'],
+    [3, 5, '3 из 5 бизнес-процессов'],
+  ])('reads case %# in Russian', async (matching, library, expected) => {
+    expect(await readCount('ru-RU', matching, library)).toBe(expected);
   });
 });
 
@@ -235,6 +235,36 @@ describe('BusinessProcessListPage', () => {
           },
         })
       )
+    );
+  });
+
+  it('counts the whole library per tab and in the footer while a search narrows the rows', async () => {
+    renderPage();
+    await screen.findByTestId('business-process-row-orders');
+    (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+      pageSize === 1 ? response([], 9) : response(ROWS.slice(0, 1), 1)
+    );
+
+    fireEvent.change(searchBox(), { target: { value: 'order' } });
+    await waitFor(() =>
+      expect(JSON.stringify((searchQuery as jest.Mock).mock.calls)).toContain(
+        'order'
+      )
+    );
+    await screen.findByTestId('business-process-row-orders');
+
+    const countCalls = (searchQuery as jest.Mock).mock.calls.filter(
+      ([params]) => params.pageSize === 1
+    );
+
+    expect(
+      countCalls.some(([params]) => JSON.stringify(params).includes('order'))
+    ).toBe(false);
+    expect(screen.getByTestId('business-process-tab-all')).toHaveTextContent(
+      '3'
+    );
+    expect(screen.getByTestId('business-process-count')).toHaveTextContent(
+      'message.business-process-count'
     );
   });
 

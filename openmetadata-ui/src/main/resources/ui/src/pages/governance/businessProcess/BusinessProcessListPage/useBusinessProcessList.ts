@@ -40,7 +40,7 @@ const listView = (isError: boolean, isEmpty: boolean) => {
   return isEmpty ? 'empty' : 'rows';
 };
 
-/** The page of rows for the tab and search, and the count each tab would show for the same search. */
+/** The page of rows for the tab and search, and the size of each tab over the whole library. */
 export const useBusinessProcessList = ({
   tab,
   text,
@@ -65,14 +65,14 @@ export const useBusinessProcessList = ({
   });
 
   const countsQuery = useQuery({
-    queryKey: [BUSINESS_PROCESS_LIST_KEY, 'counts', text],
+    queryKey: [BUSINESS_PROCESS_LIST_KEY, 'counts'],
     queryFn: async () => {
       await afterClosingSave();
       const totals = await Promise.all(
         BUSINESS_PROCESS_TABS.map((each) =>
           searchQuery({
             searchIndex: SearchIndex.BUSINESS_PROCESS,
-            queryFilter: buildListQueryFilter(each, text),
+            queryFilter: buildListQueryFilter(each, ''),
             pageNumber: 1,
             pageSize: 1,
             trackTotalHits: true,
