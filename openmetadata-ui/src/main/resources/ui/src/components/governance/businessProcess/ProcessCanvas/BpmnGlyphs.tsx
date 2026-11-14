@@ -755,7 +755,7 @@ const ShapeLabel = (props: BodyProps) => {
   );
 };
 
-/** The count of linked assets: a pill at the bottom right of an activity, centred on the corner of any other shape. */
+/** The count of linked assets, a pill at the bottom right of an activity. */
 export const LinkBadge = ({ x, y, count }: Point & { count: number }) => (
   <g data-testid="bpmn-link-badge" pointerEvents="none">
     <rect
@@ -842,12 +842,8 @@ export const ShapeGlyph = ({
     <g color={INK} data-element-id={info.id} data-kind={info.kind}>
       <ShapeBody {...body} />
       <ShapeLabel {...body} />
-      {linkCount > 0 && (
-        <LinkBadge
-          count={linkCount}
-          x={isActivity ? w - 36 : w - 15}
-          y={isActivity ? h - 22 : h - 8}
-        />
+      {isActivity && linkCount > 0 && (
+        <LinkBadge count={linkCount} x={w - 36} y={h - 22} />
       )}
       {(isSelected || isConnectTarget) && (
         <SelectionOutline

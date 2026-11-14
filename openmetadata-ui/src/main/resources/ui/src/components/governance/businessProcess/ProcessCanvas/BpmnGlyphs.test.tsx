@@ -12,6 +12,7 @@
  */
 
 import { render } from '@testing-library/react';
+import { ShapeInfo } from './bpmn.types';
 import { EdgeGlyph, GlyphTextContext, ShapeGlyph } from './BpmnGlyphs';
 import { parseBpmnXml } from './bpmnParse.utils';
 import BpmnSvg from './BpmnSvg';
@@ -266,6 +267,22 @@ describe('ShapeGlyph look', () => {
     expect(
       c.querySelector('[data-testid="bpmn-link-badge"]')?.textContent
     ).toBe('3');
+  });
+
+  it('counts the linked assets of an activity only, as the prototype does, and never of a data store', () => {
+    const badgeOf = (kind: ShapeInfo['kind']) =>
+      inSvg(
+        <ShapeGlyph
+          info={shapeInfo({ kind })}
+          linkCount={2}
+          shape={diShape({ bounds: { x: 0, y: 0, width: 50, height: 50 } })}
+        />
+      ).querySelector('[data-testid="bpmn-link-badge"]')?.textContent;
+
+    expect([badgeOf('task'), badgeOf('dataStoreReference')]).toEqual([
+      '2',
+      undefined,
+    ]);
   });
 
   it('places a gateway name above and left of the diamond', () => {

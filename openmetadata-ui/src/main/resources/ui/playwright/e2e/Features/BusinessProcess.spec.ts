@@ -422,7 +422,7 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('upload a BPMN file, link its data store to a table and see the link badge on the canvas', async ({
+    test('upload a BPMN file, link its task to a table and see the link badge on the task', async ({
       page,
     }) => {
       const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
@@ -436,9 +436,9 @@ test.describe(
       });
 
       await expect(page.getByTestId('process-canvas')).toBeVisible();
-      await page.getByTestId('bpmn-node-DataStoreRef_1').click();
+      await page.getByTestId('bpmn-node-Task_1').click();
       await expect(page.getByTestId('process-element-name-input')).toHaveValue(
-        'Orders DB'
+        'Store order'
       );
 
       await page.getByRole('button', { name: 'Link a data asset…' }).click();
@@ -463,9 +463,7 @@ test.describe(
       ).toBeVisible();
 
       await expect(
-        page
-          .getByTestId('bpmn-node-DataStoreRef_1')
-          .getByTestId('bpmn-link-badge')
+        page.getByTestId('bpmn-node-Task_1').getByTestId('bpmn-link-badge')
       ).toBeVisible();
     });
 
