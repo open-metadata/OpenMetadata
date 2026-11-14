@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
 import {
@@ -102,6 +103,17 @@ const links: BusinessProcessLinks = {
   ],
 };
 
+/** Opens a core select by its test id and lists its options as [id, text] pairs. */
+const openSelect = async (testId: string) => {
+  const user = userEvent.setup({ delay: null });
+  await user.click(within(screen.getByTestId(testId)).getByRole('button'));
+
+  return {
+    user,
+    options: screen.getAllByRole('option'),
+  };
+};
+
 const renderPanel = (props = {}) => {
   const onChangeLinks = jest.fn().mockResolvedValue(undefined);
   const onEdit = jest.fn();
@@ -131,10 +143,10 @@ describe('ProcessElementPanel', () => {
     renderPanel();
 
     expect(screen.getByTestId('process-element-kind')).toHaveTextContent(
-      'label.bpmn-tag: bpmn:dataStore'
+      'bpmn:dataStore · DS_1'
     );
-    expect(screen.getByTestId('process-element-id')).toHaveTextContent(
-      'label.id: DS_1'
+    expect(screen.getByTestId('process-element-bounds')).toHaveTextContent(
+      /^x \d+y \d+\d+ × \d+$/
     );
     expect(screen.getByTestId('process-element-name-input')).toHaveValue(
       'Orders DB'
@@ -170,7 +182,9 @@ describe('ProcessElementPanel', () => {
   it('adds the asset a picker selects with the literal add payload', () => {
     const { onChangeLinks } = renderPanel();
 
-    fireEvent.click(screen.getByRole('button', { name: 'label.link-entity' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'label.link-a-data-asset' })
+    );
 
     expect(onChangeLinks).toHaveBeenCalledWith({
       add: [{ elementId: 'DS_1', entity: { id: 't-2', type: 'table' } }],
@@ -182,7 +196,7 @@ describe('ProcessElementPanel', () => {
     renderPanel({ element: shapeOf('S') });
 
     expect(
-      screen.queryByRole('button', { name: 'label.link-entity' })
+      screen.queryByRole('button', { name: 'label.link-a-data-asset' })
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId('process-link-t-1')).not.toBeInTheDocument();
   });
@@ -192,7 +206,7 @@ describe('ProcessElementPanel', () => {
 
     expect(screen.queryByTestId('unlink-t-1')).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: 'label.link-entity' })
+      screen.queryByRole('button', { name: 'label.link-a-data-asset' })
     ).not.toBeInTheDocument();
   });
 
@@ -228,6 +242,11 @@ describe('ProcessElementPanel', () => {
   describe('flow ends', () => {
     afterEach(restoreKeyTranslation);
 
+    const endsOf = () =>
+      Array.from(
+        screen.getByTestId('process-flow-ends').querySelectorAll('span')
+      ).map((end) => end.textContent);
+
     it.each([
       ['en-US', 'Exclusive gateway → Review'],
       ['ru-RU', 'Исключающий шлюз → Review'],
@@ -237,7 +256,7 @@ describe('ProcessElementPanel', () => {
         await mockCatalogTranslation(language);
         renderPanel({ element: edgeOf('Flow_gw') });
 
-        expect(screen.getByTestId('process-flow-ends')).toHaveTextContent(text);
+        expect(endsOf()).toEqual(text.split(' → '));
       }
     );
 
@@ -245,9 +264,7 @@ describe('ProcessElementPanel', () => {
       await mockCatalogTranslation('en-US');
       renderPanel({ element: edgeOf('Flow_named') });
 
-      expect(screen.getByTestId('process-flow-ends')).toHaveTextContent(
-        'Review → Exclusive gateway'
-      );
+      expect(endsOf()).toEqual(['Review', 'Exclusive gateway']);
     });
   });
 
@@ -262,16 +279,9 @@ describe('ProcessElementPanel', () => {
       async (language, labels) => {
         await mockCatalogTranslation(language);
         renderPanel({ element: shapeOf('GW_merge') });
+        const { options } = await openSelect('process-element-default-flow');
 
-        expect(
-          Array.from(
-            (
-              screen.getByTestId(
-                'process-element-default-flow'
-              ) as HTMLSelectElement
-            ).options
-          ).map((option) => option.textContent)
-        ).toEqual(labels);
+        expect(options.map((option) => option.textContent)).toEqual(labels);
       }
     );
 
@@ -346,13 +356,10 @@ describe('ProcessElementPanel', () => {
   describe('implementation type', () => {
     afterEach(restoreKeyTranslation);
 
-    const selectOf = () =>
-      screen.getByTestId('process-element-implementation-type');
-    const selectedText = () => {
-      const select = selectOf() as HTMLSelectElement;
-
-      return select.selectedOptions[0]?.textContent;
-    };
+    const valueOf = () =>
+      within(
+        screen.getByTestId('process-element-implementation-type')
+      ).getByRole('button').textContent;
 
     it.each([
       ['en-US', 'External worker (topic)'],
@@ -363,23 +370,21 @@ describe('ProcessElementPanel', () => {
         await mockCatalogTranslation(language);
         renderPanel({ element: shapeOf('SVC_ext') });
 
-        expect(selectOf()).toHaveValue('external');
-        expect(selectedText()).toBe(label);
+        expect(valueOf()).toBe(label);
       }
     );
 
     it('offers the class, expression and external options', async () => {
       await mockCatalogTranslation('en-US');
       renderPanel({ element: shapeOf('SVC_ext') });
+      const { options } = await openSelect(
+        'process-element-implementation-type'
+      );
 
-      expect(
-        Array.from((selectOf() as HTMLSelectElement).options).map(
-          ({ value, textContent }) => [value, textContent]
-        )
-      ).toEqual([
-        ['class', 'Java class'],
-        ['expression', 'Expression'],
-        ['external', 'External worker (topic)'],
+      expect(options.map(({ textContent }) => textContent)).toEqual([
+        'Java class',
+        'Expression',
+        'External worker (topic)',
       ]);
     });
 
@@ -387,15 +392,12 @@ describe('ProcessElementPanel', () => {
       await mockCatalogTranslation('en-US');
       const { onEdit } = renderPanel({ element: shapeOf('SVC_none') });
 
-      expect(selectOf()).toHaveValue('');
-      expect(selectedText()).toBe('Select Implementation');
-      expect(
-        Array.from((selectOf() as HTMLSelectElement).options).map(
-          ({ textContent, disabled }) => [textContent, disabled]
-        )[0]
-      ).toEqual(['Select Implementation', true]);
+      expect(valueOf()).toBe('Select Implementation');
 
-      fireEvent.change(selectOf(), { target: { value: 'class' } });
+      const { user, options } = await openSelect(
+        'process-element-implementation-type'
+      );
+      await user.click(options[0]);
 
       expect(onEdit).toHaveBeenCalledWith({
         type: 'property',
@@ -409,8 +411,7 @@ describe('ProcessElementPanel', () => {
       await mockCatalogTranslation('en-US');
       renderPanel({ element: shapeOf('SVC_odd') });
 
-      expect(selectOf()).toHaveValue('topic');
-      expect(selectedText()).toBe('topic');
+      expect(valueOf()).toBe('topic');
     });
   });
 });

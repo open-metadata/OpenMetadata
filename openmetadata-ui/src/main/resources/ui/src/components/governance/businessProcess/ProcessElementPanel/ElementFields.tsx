@@ -12,10 +12,12 @@
  */
 
 import {
-  Box,
+  Divider,
   Input,
-  NativeSelect,
+  Select,
+  SelectItemType,
   TextArea,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -50,37 +52,63 @@ const KIND_LABELS = new Map<AddKind, string>(
   ])
 );
 const GATEWAYS_WITH_DEFAULT = ['exclusiveGateway', 'inclusiveGateway'];
+const SYSTEM_PERFORMER_KINDS = ['serviceTask', 'scriptTask'];
+const NO_FLOW = '';
 
 const propertyOf = (details: ElementDetails, name: string) =>
   details.properties[name] ?? '';
 
+const IMPLEMENTATION_VALUE_LABELS: Record<string, string> = {
+  expression: 'label.expression',
+  external: 'label.topic',
+};
+const DEFAULT_IMPLEMENTATION_VALUE_LABEL = 'label.class-name';
+
 /**
  * The known implementations, then the stored value when it is none of them, so it never reads as another
- * option; with nothing stored a disabled prompt is shown, so no option is already chosen.
+ * option; with nothing stored no option is chosen and the select shows its prompt.
  */
-const implementationOptions = (stored: string, t: TFunction) => {
-  const options = IMPLEMENTATION_TYPES.map((type) => ({
+const implementationItems = (
+  stored: string,
+  t: TFunction
+): SelectItemType[] => {
+  const items = IMPLEMENTATION_TYPES.map((type) => ({
+    id: type as string,
     label: t(`label.implementation-${type}`),
-    value: type as string,
   }));
 
-  if (!stored) {
-    return [
-      {
-        label: t('label.select-field', { field: t('label.implementation') }),
-        value: '',
-        disabled: true,
-      },
-      ...options,
-    ];
-  }
-
-  return options.some(({ value }) => value === stored)
-    ? options
-    : [...options, { label: stored, value: stored }];
+  return !stored || items.some(({ id }) => id === stored)
+    ? items
+    : [...items, { id: stored, label: stored }];
 };
 
-const CommonFields = ({
+const outgoingFlows = (model: BpmnModel, id: string) =>
+  [...model.edges.values()].filter(
+    (edge) => edge.kind === 'sequenceFlow' && edge.sourceId === id
+  );
+
+const CONFIGURED_KINDS: ReadonlySet<string> = new Set([
+  'serviceTask',
+  'businessRuleTask',
+  'scriptTask',
+]);
+
+const isConfiguredCatchEvent = ({ kind, event }: ShapeInfo) =>
+  kind === 'intermediateCatchEvent' &&
+  (event?.definition === 'timer' || event?.definition === 'message');
+
+const hasDefaultFlowChoice = (element: ShapeInfo, model: BpmnModel) =>
+  GATEWAYS_WITH_DEFAULT.includes(element.kind) &&
+  outgoingFlows(model, element.id).length > 1;
+
+/** What the Configuration section holds for an element, which decides whether it shows at all. */
+const hasConfiguration = (element: ShapeInfo, model: BpmnModel) =>
+  CONFIGURED_KINDS.has(element.kind) ||
+  isConfiguredCatchEvent(element) ||
+  hasDefaultFlowChoice(element, model);
+
+/** Name and, for an element that has a family, its type. */
+export const IdentityFields = ({
   canEdit,
   details,
   element,
@@ -96,62 +124,61 @@ const CommonFields = ({
         inputDataTestId="process-element-name-input"
         isReadOnly={!canEdit}
         label={t('label.name')}
+        placeholder={t('label.unnamed')}
         value={details.name}
         onChange={(value) => onEdit({ type: 'name', id, value })}
       />
       {family.length > 0 && (
-        <NativeSelect
+        <Select
           data-testid="process-element-type"
-          disabled={!canEdit}
-          label={t('label.element-type')}
-          options={family.map((option) => ({
+          isDisabled={!canEdit}
+          items={family.map((option) => ({
+            id: option as string,
             label: t(KIND_LABELS.get(option) ?? ''),
-            value: option,
           }))}
-          value={addKindOf(element)}
-          onChange={(event) =>
-            onEdit({ type: 'kind', id, kind: event.target.value as AddKind })
-          }
-        />
+          label={t('label.element-type')}
+          selectedKey={addKindOf(element) ?? null}
+          onSelectionChange={(key) =>
+            onEdit({ type: 'kind', id, kind: key as AddKind })
+          }>
+          {(item) => (
+            <Select.Item id={item.id} key={item.id}>
+              {item.label}
+            </Select.Item>
+          )}
+        </Select>
       )}
-      <TextArea
-        data-testid="process-element-documentation-input"
-        isReadOnly={!canEdit}
-        label={t('label.documentation')}
-        rows={3}
-        value={details.documentation}
-        onChange={(value) => onEdit({ type: 'documentation', id, value })}
-      />
     </>
   );
 };
 
-const ActivityFields = ({
+/** An activity's performer and target time, side by side. */
+export const ActivityFields = ({
   canEdit,
   details,
   element,
   onEdit,
 }: Omit<ElementFieldsProps, 'model'>) => {
   const { t } = useTranslation();
-  const { id } = element;
   const edit = (name: string) => (value: string) =>
-    onEdit({ type: 'property', id, name, value });
-  const storedImplementation = propertyOf(
-    details,
-    OM_PROPERTIES.implementationType
-  );
+    onEdit({ type: 'property', id: element.id, name, value });
 
-  return (
-    <>
+  return ACTIVITY_KINDS.has(element.kind) ? (
+    <div className="tw:grid tw:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] tw:gap-3">
       <Input
         inputDataTestId="process-element-performer"
         isReadOnly={!canEdit}
         label={t('label.performer')}
-        placeholder={t('message.bpmn-performer-hint')}
+        placeholder={t(
+          SYSTEM_PERFORMER_KINDS.includes(element.kind)
+            ? 'message.bpmn-performer-hint-system'
+            : 'message.bpmn-performer-hint'
+        )}
         value={propertyOf(details, OM_PROPERTIES.performer)}
         onChange={edit(OM_PROPERTIES.performer)}
       />
       <Input
+        inputClassName="tw:font-mono"
         inputDataTestId="process-element-target-time"
         isReadOnly={!canEdit}
         label={t('label.target-time')}
@@ -159,36 +186,52 @@ const ActivityFields = ({
         value={propertyOf(details, OM_PROPERTIES.targetTime)}
         onChange={edit(OM_PROPERTIES.targetTime)}
       />
-      {element.kind === 'serviceTask' && (
-        <>
-          <NativeSelect
-            data-testid="process-element-implementation-type"
-            disabled={!canEdit}
-            label={t('label.implementation')}
-            options={implementationOptions(storedImplementation, t)}
-            value={storedImplementation}
-            onChange={(event) =>
-              edit(OM_PROPERTIES.implementationType)(event.target.value)
-            }
-          />
-          <Input
-            aria-label={t('label.implementation')}
-            inputDataTestId="process-element-implementation"
-            isReadOnly={!canEdit}
-            value={propertyOf(details, OM_PROPERTIES.implementation)}
-            onChange={edit(OM_PROPERTIES.implementation)}
-          />
-        </>
-      )}
-      {element.kind === 'businessRuleTask' && (
-        <Input
-          inputDataTestId="process-element-decision-ref"
-          isReadOnly={!canEdit}
-          label={t('label.decision-reference')}
-          value={propertyOf(details, OM_PROPERTIES.decisionRef)}
-          onChange={edit(OM_PROPERTIES.decisionRef)}
-        />
-      )}
+    </div>
+  ) : null;
+};
+
+const ServiceFields = ({
+  canEdit,
+  details,
+  element,
+  onEdit,
+}: Omit<ElementFieldsProps, 'model'>) => {
+  const { t } = useTranslation();
+  const edit = (name: string) => (value: string) =>
+    onEdit({ type: 'property', id: element.id, name, value });
+  const stored = propertyOf(details, OM_PROPERTIES.implementationType);
+
+  return (
+    <>
+      <Select
+        data-testid="process-element-implementation-type"
+        isDisabled={!canEdit}
+        items={implementationItems(stored, t)}
+        label={t('label.implementation')}
+        placeholder={t('label.select-field', {
+          field: t('label.implementation'),
+        })}
+        selectedKey={stored || null}
+        onSelectionChange={(key) =>
+          edit(OM_PROPERTIES.implementationType)(String(key))
+        }>
+        {(item) => (
+          <Select.Item id={item.id} key={item.id}>
+            {item.label}
+          </Select.Item>
+        )}
+      </Select>
+      <Input
+        inputClassName="tw:font-mono"
+        inputDataTestId="process-element-implementation"
+        isReadOnly={!canEdit}
+        label={t(
+          IMPLEMENTATION_VALUE_LABELS[stored] ??
+            DEFAULT_IMPLEMENTATION_VALUE_LABEL
+        )}
+        value={propertyOf(details, OM_PROPERTIES.implementation)}
+        onChange={edit(OM_PROPERTIES.implementation)}
+      />
     </>
   );
 };
@@ -216,7 +259,8 @@ const ScriptFields = ({
         data-testid="process-element-script"
         isReadOnly={!canEdit}
         label={t('label.script')}
-        rows={4}
+        rows={5}
+        textAreaClassName="tw:font-mono"
         value={details.script}
         onChange={(script) => onEdit({ type: 'script', id, script })}
       />
@@ -235,18 +279,22 @@ const EventFields = ({
 
   return element.event?.definition === 'timer' ? (
     <Input
+      hint={t('label.iso-8601')}
+      inputClassName="tw:font-mono"
       inputDataTestId="process-element-timer"
       isReadOnly={!canEdit}
       label={t('label.wait-duration')}
-      placeholder="PT1H"
+      placeholder="P3D"
       value={details.timerDuration}
       onChange={(value) => onEdit({ type: 'timer', id, value })}
     />
   ) : (
     <Input
+      inputClassName="tw:font-mono"
       inputDataTestId="process-element-message"
       isReadOnly={!canEdit}
       label={t('label.message-reference')}
+      placeholder="Message_ownerResponded"
       value={details.messageName}
       onChange={(value) => onEdit({ type: 'message', id, value })}
     />
@@ -261,9 +309,7 @@ const DefaultFlowField = ({
 }: Omit<ElementFieldsProps, 'details'>) => {
   const { t } = useTranslation();
   const { id } = element;
-  const outgoing = [...model.edges.values()].filter(
-    (edge) => edge.kind === 'sequenceFlow' && edge.sourceId === id
-  );
+  const outgoing = outgoingFlows(model, id);
   const flowLabel = (edgeName?: string, targetId?: string) =>
     `${edgeName || t('label.unlabeled')} → ${shapeLabel(
       targetId ? model.shapes.get(targetId) : undefined,
@@ -272,45 +318,114 @@ const DefaultFlowField = ({
     )}`;
 
   return outgoing.length < 2 ? null : (
-    <NativeSelect
+    <Select
       data-testid="process-element-default-flow"
-      disabled={!canEdit}
       hint={t('message.bpmn-default-flow-hint')}
-      label={t('label.default-flow')}
-      options={[
-        { label: t('label.none'), value: '' },
+      isDisabled={!canEdit}
+      items={[
+        { id: NO_FLOW, label: t('label.none') },
         ...outgoing.map((edge) => ({
+          id: edge.id,
           label: flowLabel(edge.name, edge.targetId),
-          value: edge.id,
         })),
       ]}
-      value={outgoing.find((edge) => edge.isDefault)?.id ?? ''}
-      onChange={(event) =>
+      label={t('label.default-flow')}
+      selectedKey={outgoing.find((edge) => edge.isDefault)?.id ?? NO_FLOW}
+      onSelectionChange={(key) =>
         onEdit({
           type: 'defaultFlow',
           gatewayId: id,
-          flowId: event.target.value || undefined,
+          flowId: key ? String(key) : undefined,
+        })
+      }>
+      {(item) => (
+        <Select.Item id={item.id} key={item.id}>
+          {item.label}
+        </Select.Item>
+      )}
+    </Select>
+  );
+};
+
+const DecisionFields = ({
+  canEdit,
+  details,
+  element,
+  onEdit,
+}: Omit<ElementFieldsProps, 'model'>) => {
+  const { t } = useTranslation();
+
+  return (
+    <Input
+      inputClassName="tw:font-mono"
+      inputDataTestId="process-element-decision-ref"
+      isReadOnly={!canEdit}
+      label={t('label.decision-reference')}
+      placeholder="decision_tierAssignment"
+      value={propertyOf(details, OM_PROPERTIES.decisionRef)}
+      onChange={(value) =>
+        onEdit({
+          type: 'property',
+          id: element.id,
+          name: OM_PROPERTIES.decisionRef,
+          value,
         })
       }
     />
   );
 };
 
-const ElementFields = (props: ElementFieldsProps) => {
-  const { kind, event } = props.element;
-  const isCatchEvent =
-    kind === 'intermediateCatchEvent' &&
-    (event?.definition === 'timer' || event?.definition === 'message');
+const KindFields = (props: ElementFieldsProps) => {
+  const { kind } = props.element;
 
   return (
-    <Box direction="col" gap={3}>
-      <CommonFields {...props} />
-      {ACTIVITY_KINDS.has(kind) && <ActivityFields {...props} />}
+    <>
+      {kind === 'serviceTask' && <ServiceFields {...props} />}
+      {kind === 'businessRuleTask' && <DecisionFields {...props} />}
       {kind === 'scriptTask' && <ScriptFields {...props} />}
-      {isCatchEvent && <EventFields {...props} />}
+      {isConfiguredCatchEvent(props.element) && <EventFields {...props} />}
       {GATEWAYS_WITH_DEFAULT.includes(kind) && <DefaultFlowField {...props} />}
-    </Box>
+    </>
   );
 };
 
-export default ElementFields;
+/** The kind specific fields, under a "Configuration" heading, which an element with none leaves out. */
+export const ConfigurationFields = (props: ElementFieldsProps) => {
+  const { t } = useTranslation();
+
+  return hasConfiguration(props.element, props.model) ? (
+    <>
+      <Divider />
+      <Typography size="text-sm" weight="semibold">
+        {t('label.configuration')}
+      </Typography>
+      <KindFields {...props} />
+    </>
+  ) : null;
+};
+
+export const DocumentationField = ({
+  canEdit,
+  details,
+  element,
+  onEdit,
+}: Omit<ElementFieldsProps, 'model'>) => {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <Divider />
+      <TextArea
+        data-testid="process-element-documentation-input"
+        isReadOnly={!canEdit}
+        label={t('label.documentation')}
+        placeholder={t('message.bpmn-documentation-hint')}
+        rows={3}
+        value={details.documentation}
+        onChange={(value) =>
+          onEdit({ type: 'documentation', id: element.id, value })
+        }
+      />
+    </>
+  );
+};

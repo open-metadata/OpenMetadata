@@ -11,13 +11,8 @@
  *  limitations under the License.
  */
 
-import {
-  Box,
-  Input,
-  TextArea,
-  Toggle,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Input, TextArea, Toggle } from '@openmetadata/ui-core-components';
+import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { BpmnModel, EdgeInfo } from '../ProcessCanvas/bpmn.types';
 import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
@@ -48,17 +43,26 @@ const FlowFields = ({
     source?.kind === 'exclusiveGateway' || source?.kind === 'inclusiveGateway';
 
   return (
-    <Box direction="col" gap={3}>
-      <Typography
-        color="secondary"
-        data-testid="process-flow-ends"
-        size="text-sm">
-        {shapeLabel(source, sourceId, t)} → {shapeLabel(target, targetId, t)}
-      </Typography>
+    <>
+      <div
+        className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2.5 tw:text-[13px] tw:text-secondary"
+        data-testid="process-flow-ends">
+        <span className="tw:truncate tw:font-medium">
+          {shapeLabel(source, sourceId, t)}
+        </span>
+        <ArrowRight
+          aria-hidden
+          className="tw:size-4 tw:shrink-0 tw:text-fg-quaternary"
+        />
+        <span className="tw:truncate tw:font-medium">
+          {shapeLabel(target, targetId, t)}
+        </span>
+      </div>
       <Input
         inputDataTestId="process-flow-label"
         isReadOnly={!canEdit}
         label={t('label.label')}
+        placeholder={t('message.bpmn-flow-label-hint')}
         value={details.name}
         onChange={(value) => onEdit({ type: 'name', id, value })}
       />
@@ -67,7 +71,9 @@ const FlowFields = ({
           data-testid="process-flow-condition"
           isReadOnly={!canEdit}
           label={t('label.condition-expression')}
+          placeholder="${approved == true}"
           rows={2}
+          textAreaClassName="tw:font-mono"
           value={details.condition}
           onChange={(value) => onEdit({ type: 'condition', flowId: id, value })}
         />
@@ -88,7 +94,7 @@ const FlowFields = ({
           }
         />
       )}
-    </Box>
+    </>
   );
 };
 

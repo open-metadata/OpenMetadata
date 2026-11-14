@@ -40,6 +40,8 @@ export interface ProcessElementPanelProps {
   businessProcessFqn: string;
   onChangeLinks: ChangeLinks;
   onEdit: (change: PropertyChange) => void;
+  /** deletes the selected element or flow */
+  onDelete?: (elementId: string) => void;
 }
 
 export interface LinkRowProps {

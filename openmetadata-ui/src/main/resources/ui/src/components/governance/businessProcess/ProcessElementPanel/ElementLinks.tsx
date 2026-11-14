@@ -14,20 +14,27 @@
 import {
   Badge,
   Box,
-  Button,
   ButtonUtility,
+  Divider,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Lock01, Plus, XClose } from '@openmetadata/ui-core-components/icons';
+import {
+  ChevronSelectorVertical,
+  Lock01,
+  Plus,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import { castArray, compact, noop } from 'lodash';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
-import { EntityIconSize } from '../../../../utils/EntityIconUtils';
+import {
+  EntityIconSize,
+  getEntityIcon,
+} from '../../../../utils/EntityIconUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
-import searchClassBase from '../../../../utils/SearchClassBase';
 import { UserTeamSelectableList } from '../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { DataAssetOption } from '../../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
 import DataAssetSelectList from '../../../DataAssets/DataAssetSelectList/DataAssetSelectList';
@@ -52,57 +59,60 @@ export const LinkRow = ({
   const name = `${showElement ? `${elementId}: ` : ''}${getEntityName(entity)}`;
 
   return (
-    <Box align="center" gap={2} justify="between">
-      <Box align="center" className="tw:min-w-0" gap={2}>
-        {searchClassBase.getEntityIconWithBg(
+    <div className="tw:flex tw:items-center tw:gap-2.5 tw:rounded-lg tw:border tw:border-secondary tw:py-2 tw:pr-2 tw:pl-2.5">
+      <span className="tw:flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-utility-brand-50">
+        {getEntityIcon(
           entity.type,
+          'tw:text-utility-brand-600',
+          undefined,
           EntityIconSize.Size16
         )}
-        <Box className="tw:min-w-0" direction="col">
-          {link.deleted ? (
-            <Typography ellipsis size="text-sm">
-              {name}
-            </Typography>
-          ) : (
-            <Link
-              className="tw:truncate tw:text-sm tw:text-brand-secondary"
-              data-testid={`process-link-${entity.id}`}
-              to={getEntityDetailsPath(
-                entity.type as EntityType,
-                entity.fullyQualifiedName ?? ''
-              )}>
-              {name}
-            </Link>
-          )}
-          <Typography ellipsis color="secondary" size="text-xs">
-            {entity.fullyQualifiedName}
+      </span>
+      <Box className="tw:min-w-0 tw:flex-1" direction="col">
+        {link.deleted ? (
+          <Typography ellipsis size="text-sm" weight="semibold">
+            {name}
           </Typography>
-        </Box>
-      </Box>
-      <Box align="center" gap={1}>
-        {link.deleted && (
-          <Badge
-            color="warning"
-            data-testid={`deleted-asset-${entity.id}`}
-            size="sm">
-            {t('label.deleted-asset')}
-          </Badge>
+        ) : (
+          <Link
+            className="tw:truncate tw:text-[13px] tw:font-semibold tw:text-primary tw:hover:underline"
+            data-testid={`process-link-${entity.id}`}
+            to={getEntityDetailsPath(
+              entity.type as EntityType,
+              entity.fullyQualifiedName ?? ''
+            )}>
+            {name}
+          </Link>
         )}
-        <Badge color="gray" size="sm">
-          {entity.type}
+        <Typography
+          ellipsis
+          className="tw:font-mono tw:text-[11px]"
+          color="secondary">
+          {entity.fullyQualifiedName}
+        </Typography>
+      </Box>
+      {link.deleted && (
+        <Badge
+          color="warning"
+          data-testid={`deleted-asset-${entity.id}`}
+          size="sm">
+          {t('label.deleted-asset')}
         </Badge>
-        {canEdit && (
-          <ButtonUtility
-            color="tertiary"
-            data-testid={`unlink-${entity.id}`}
-            icon={XClose}
-            size="xs"
-            tooltip={t('label.unlink')}
-            onClick={() => onChangeLinks({ remove: [link] })}
-          />
-        )}
-      </Box>
-    </Box>
+      )}
+      <Badge color="gray" size="sm">
+        {entity.type}
+      </Badge>
+      {canEdit && (
+        <ButtonUtility
+          color="tertiary"
+          data-testid={`unlink-${entity.id}`}
+          icon={XClose}
+          size="md"
+          tooltip={t('label.unlink')}
+          onClick={() => onChangeLinks({ remove: [link] })}
+        />
+      )}
+    </div>
   );
 };
 
@@ -119,21 +129,30 @@ const RestrictedRow = () => {
   );
 };
 
-const LinkButton = ({
+const LINK_TRIGGER_CLASS = [
+  'tw:flex tw:w-full tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-lg tw:bg-primary tw:px-3 tw:py-2',
+  'tw:text-left tw:text-sm tw:font-medium tw:text-brand-secondary tw:shadow-xs',
+  'tw:outline-1 tw:-outline-offset-1 tw:outline-primary',
+  'tw:focus-visible:outline-2 tw:focus-visible:-outline-offset-2 tw:focus-visible:outline-brand',
+].join(' ');
+
+/** Drawn like the prototype's select, for a picker that opens its own list. */
+const LinkTrigger = ({
   label,
   onPress,
 }: {
   label: string;
   onPress: () => void;
-}) => {
-  const { t } = useTranslation();
-
-  return (
-    <Button color="link-color" iconLeading={Plus} size="sm" onPress={onPress}>
-      {t('label.link-entity', { entity: label })}
-    </Button>
-  );
-};
+}) => (
+  <button className={LINK_TRIGGER_CLASS} type="button" onClick={onPress}>
+    <Plus aria-hidden className="tw:size-4 tw:shrink-0" />
+    <span className="tw:flex-1 tw:truncate">{label}</span>
+    <ChevronSelectorVertical
+      aria-hidden
+      className="tw:size-4 tw:shrink-0 tw:text-fg-quaternary"
+    />
+  </button>
+);
 
 const LinksHeading = ({
   hasAssets,
@@ -148,12 +167,12 @@ const LinksHeading = ({
     : 'message.bpmn-step-assets-hint';
 
   return (
-    <Box direction="col">
+    <Box className="tw:gap-0.5" direction="col">
       <Typography size="text-sm" weight="semibold">
-        {hasAssets ? t('label.data-asset-plural') : t('label.link-plural')}
+        {hasAssets ? t('label.bpmn-data-assets') : t('label.link-plural')}
       </Typography>
       {hasAssets && (
-        <Typography color="secondary" size="text-xs">
+        <Typography color="secondary" size="text-sm">
           {t(hint)}
         </Typography>
       )}
@@ -191,61 +210,73 @@ const ElementLinks = ({
   ]).join(' / ');
 
   return (
-    <Box data-testid="process-element-links" direction="col" gap={2}>
-      <LinksHeading hasAssets={groups.assetIndexes.length > 0} kind={kind} />
-      {links.map((link) => (
-        <LinkRow
-          canEdit={canEdit}
-          key={link.entity.id}
-          link={link}
-          onChangeLinks={onChangeLinks}
-        />
-      ))}
-      {Array.from({ length: restrictedCount }, (_, index) => (
-        <RestrictedRow key={index} />
-      ))}
-      {canEdit && groups.assetIndexes.length > 0 && (
-        <DataAssetSelectList
-          filterFqns={linkedFqns}
-          popoverPlacement="bottom start"
-          renderTrigger={({ open }) => (
-            <LinkButton label={t('label.asset')} onPress={open} />
-          )}
-          searchIndex={groups.assetIndexes}
-          selectionMode="single"
-          onChange={add}
-        />
-      )}
-      {canEdit && groups.canLinkProcesses && (
-        <DataAssetSelectList
-          filterFqns={[
-            businessProcessFqn,
-            ...links
-              .filter(({ entity }) => isProcessLinkType(entity.type))
-              .flatMap(({ entity }) => compact([entity.fullyQualifiedName])),
-          ]}
-          popoverPlacement="bottom start"
-          renderTrigger={({ open }) => (
-            <LinkButton label={t('label.process')} onPress={open} />
-          )}
-          searchIndex={SearchIndex.BUSINESS_PROCESS}
-          selectionMode="single"
-          onChange={add}
-        />
-      )}
-      {canEdit && peopleLabel && (
-        <UserTeamSelectableList
-          hasPermission
-          multiple={{ user: groups.canLinkUsers, team: groups.canLinkTeams }}
-          owner={people}
-          showTeamsTab={groups.canLinkTeams}
-          onUpdate={(selected) =>
-            onChangeLinks(diffLinks(elementId, people, selected ?? []))
-          }>
-          <LinkButton label={peopleLabel} onPress={noop} />
-        </UserTeamSelectableList>
-      )}
-    </Box>
+    <>
+      <Divider />
+      <Box data-testid="process-element-links" direction="col" gap={2}>
+        <LinksHeading hasAssets={groups.assetIndexes.length > 0} kind={kind} />
+        {links.map((link) => (
+          <LinkRow
+            canEdit={canEdit}
+            key={link.entity.id}
+            link={link}
+            onChangeLinks={onChangeLinks}
+          />
+        ))}
+        {Array.from({ length: restrictedCount }, (_, index) => (
+          <RestrictedRow key={index} />
+        ))}
+        {canEdit && groups.assetIndexes.length > 0 && (
+          <DataAssetSelectList
+            filterFqns={linkedFqns}
+            popoverPlacement="bottom start"
+            renderTrigger={({ open }) => (
+              <LinkTrigger
+                label={t('label.link-a-data-asset')}
+                onPress={open}
+              />
+            )}
+            searchIndex={groups.assetIndexes}
+            selectionMode="single"
+            onChange={add}
+          />
+        )}
+        {canEdit && groups.canLinkProcesses && (
+          <DataAssetSelectList
+            filterFqns={[
+              businessProcessFqn,
+              ...links
+                .filter(({ entity }) => isProcessLinkType(entity.type))
+                .flatMap(({ entity }) => compact([entity.fullyQualifiedName])),
+            ]}
+            popoverPlacement="bottom start"
+            renderTrigger={({ open }) => (
+              <LinkTrigger
+                label={t('label.link-entity', { entity: t('label.process') })}
+                onPress={open}
+              />
+            )}
+            searchIndex={SearchIndex.BUSINESS_PROCESS}
+            selectionMode="single"
+            onChange={add}
+          />
+        )}
+        {canEdit && peopleLabel && (
+          <UserTeamSelectableList
+            hasPermission
+            multiple={{ user: groups.canLinkUsers, team: groups.canLinkTeams }}
+            owner={people}
+            showTeamsTab={groups.canLinkTeams}
+            onUpdate={(selected) =>
+              onChangeLinks(diffLinks(elementId, people, selected ?? []))
+            }>
+            <LinkTrigger
+              label={t('label.link-entity', { entity: peopleLabel })}
+              onPress={noop}
+            />
+          </UserTeamSelectableList>
+        )}
+      </Box>
+    </>
   );
 };
 
