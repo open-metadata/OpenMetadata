@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { Tooltip } from '@openmetadata/ui-core-components';
 import { ArrowRight, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -59,6 +60,7 @@ const PAD_BUTTON =
 
 interface PadButtonProps {
   label: string;
+  tooltip?: string;
   testId: string;
   colorClass: string;
   onPress: () => void;
@@ -67,19 +69,25 @@ interface PadButtonProps {
 
 const PadButton = ({
   label,
+  tooltip = label,
   testId,
   colorClass,
   onPress,
   children,
 }: PadButtonProps) => (
-  <button
-    aria-label={label}
-    className={`${PAD_BUTTON} ${colorClass}`}
-    data-testid={testId}
-    type="button"
-    onClick={onPress}>
-    {children}
-  </button>
+  <Tooltip
+    excludeTriggerFromTabOrder
+    title={tooltip}
+    triggerClassName="tw:flex">
+    <button
+      aria-label={label}
+      className={`${PAD_BUTTON} ${colorClass}`}
+      data-testid={testId}
+      type="button"
+      onClick={onPress}>
+      {children}
+    </button>
+  </Tooltip>
 );
 
 interface ContextPadProps {
@@ -179,6 +187,7 @@ const ContextPad = ({
             colorClass="tw:text-utility-gray-600"
             label={t('label.connect')}
             testId="pad-connect"
+            tooltip={t('label.connect-to')}
             onPress={onConnect}>
             <ArrowRight className="tw:size-5" />
           </PadButton>

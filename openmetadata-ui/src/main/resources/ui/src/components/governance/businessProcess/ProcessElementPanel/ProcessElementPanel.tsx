@@ -25,6 +25,7 @@ import { ADD_KIND_SIZES, AddKind } from '../ProcessCanvas/bpmnEdit.constants';
 import { addKindOf } from '../ProcessCanvas/bpmnProperties.utils';
 import { readDetails } from '../ProcessCanvas/bpmnRead.utils';
 import PaletteIcon from '../ProcessCanvas/PaletteIcon';
+import { withShortcut } from '../ProcessCanvas/ProcessCanvas.shortcuts';
 import { accessibleName } from '../ProcessCanvas/ProcessCanvas.utils';
 import {
   ActivityFields,
@@ -101,11 +102,12 @@ const PanelHeader = ({
       </Box>
       {canDelete && onDelete && (
         <ButtonUtility
+          aria-label={t('label.delete')}
           color="secondary-destructive"
           data-testid="process-element-delete"
           icon={Trash01}
           size="lg"
-          tooltip={t('label.delete')}
+          tooltip={withShortcut(t, t('label.delete'), 'delete')}
           onClick={() => onDelete(element.id)}
         />
       )}

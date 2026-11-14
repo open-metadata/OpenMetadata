@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
@@ -20,6 +20,13 @@ import {
 } from '../../../../test/unit/catalogTranslation';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import ProcessElementPanel from './ProcessElementPanel';
+
+const mockIsAppleDevice = jest.fn();
+
+jest.mock('@react-aria/utils', () => ({
+  ...jest.requireActual('@react-aria/utils'),
+  isAppleDevice: () => mockIsAppleDevice(),
+}));
 
 jest.mock(
   '../../../DataAssets/DataAssetSelectList/DataAssetSelectList',
@@ -451,5 +458,47 @@ describe('ProcessElementPanel', () => {
 
       expect(valueOf()).toBe('topic');
     });
+  });
+
+  describe('delete control', () => {
+    afterEach(() => {
+      restoreKeyTranslation();
+      jest.useRealTimers();
+    });
+
+    it.each([
+      [true, 'Delete (⌫)'],
+      [false, 'Delete (Del)'],
+    ])(
+      'names the delete shortcut on Apple devices %s',
+      async (isApple, expected) => {
+        jest.useFakeTimers();
+        mockIsAppleDevice.mockReturnValue(isApple);
+        await mockCatalogTranslation('en-US');
+        const onDelete = jest.fn();
+        renderPanel({ onDelete });
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        const button = screen.getByTestId('process-element-delete');
+        const settle = () =>
+          act(async () => {
+            jest.advanceTimersByTime(1000);
+          });
+
+        await user.hover(button);
+        await settle();
+        await user.unhover(button);
+        await user.hover(button);
+        await settle();
+
+        expect(screen.getByRole('tooltip')).toHaveTextContent(expected);
+        expect(button).toHaveAccessibleName('Delete');
+
+        await user.click(button);
+
+        expect(onDelete).toHaveBeenCalledWith('DS_1');
+      }
+    );
   });
 });

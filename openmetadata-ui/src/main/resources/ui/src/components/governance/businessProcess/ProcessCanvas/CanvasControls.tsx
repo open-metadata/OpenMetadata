@@ -19,10 +19,12 @@ import {
   WorkflowRedo,
   WorkflowUndo,
 } from '@openmetadata/ui-core-components/icons';
+import { Tooltip } from '@openmetadata/ui-core-components';
 import { ComponentType, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Panel, useReactFlow, useStore } from 'reactflow';
 import { Routing } from './bpmnEdit.constants';
+import { ShortcutAction, withShortcut } from './ProcessCanvas.shortcuts';
 
 export interface CanvasControlsProps {
   /** brings the whole diagram into view */
@@ -51,6 +53,7 @@ const BAR_BUTTON = [
 
 interface BarButtonProps {
   label: string;
+  tooltip?: string;
   testId: string;
   onPress: () => void;
   icon?: ComponentType<{ className?: string }>;
@@ -61,6 +64,7 @@ interface BarButtonProps {
 
 const BarButton = ({
   label,
+  tooltip = label,
   testId,
   onPress,
   icon: Icon,
@@ -68,22 +72,31 @@ const BarButton = ({
   isSelected,
   children,
 }: BarButtonProps) => (
-  <button
-    aria-label={label}
-    aria-pressed={isSelected}
-    className={`${BAR_BUTTON} ${Icon ? 'tw:w-8' : 'tw:min-w-13 tw:px-2'} ${
-      isSelected ? 'tw:bg-secondary tw:text-primary' : ''
-    }`}
-    data-testid={testId}
-    disabled={isDisabled}
-    type="button"
-    onClick={onPress}>
-    {Icon ? <Icon className="tw:size-4.5" /> : children}
-  </button>
+  // Out of the tab order: the button is the one stop, and wrapping it in the
+  // default focusable trigger would nest a button in a button.
+  <Tooltip
+    excludeTriggerFromTabOrder
+    title={tooltip}
+    triggerClassName="tw:flex">
+    <button
+      aria-label={label}
+      aria-pressed={isSelected}
+      className={`${BAR_BUTTON} ${Icon ? 'tw:w-8' : 'tw:min-w-13 tw:px-2'} ${
+        isSelected ? 'tw:bg-secondary tw:text-primary' : ''
+      }`}
+      data-testid={testId}
+      disabled={isDisabled}
+      type="button"
+      onClick={onPress}>
+      {Icon ? <Icon className="tw:size-4.5" /> : children}
+    </button>
+  </Tooltip>
 );
 
 const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
   const { t } = useTranslation();
+  const shortcut = (label: string, action: ShortcutAction) =>
+    withShortcut(t, label, action);
   const { zoomIn, zoomOut, zoomTo } = useReactFlow();
   const zoom = useStore(zoomSelector);
 
@@ -100,6 +113,7 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
             isDisabled={!edit.canUndo}
             label={t('label.undo')}
             testId="canvas-undo"
+            tooltip={shortcut(t('label.undo'), 'undo')}
             onPress={edit.onUndo}
           />
           <BarButton
@@ -107,6 +121,7 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
             isDisabled={!edit.canRedo}
             label={t('label.redo')}
             testId="canvas-redo"
+            tooltip={shortcut(t('label.redo'), 'redo')}
             onPress={edit.onRedo}
           />
           <div className="tw:mx-1 tw:h-5 tw:w-px tw:bg-border-secondary" />
@@ -121,6 +136,7 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
       <BarButton
         label={t('label.reset-zoom')}
         testId="canvas-zoom-level"
+        tooltip={t('label.reset-to-100-percent')}
         onPress={() => zoomTo(1)}>
         <span className="tw:text-sm tw:font-semibold tw:text-secondary tw:tabular-nums">{`${Math.round(
           zoom * 100

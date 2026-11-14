@@ -695,6 +695,7 @@
     "conflicts-with-published-value": "Conflicts with the published value",
     "connect": "Connect",
     "connect-a-data-source": "Connect a data source",
+    "connect-to": "Connect to…",
     "connected": "Connected",
     "connection": "Connection",
     "connection-condition": "Connection Condition",
@@ -3122,6 +3123,7 @@
     "reset-default-layout": "Reset Default Layout",
     "reset-entity": "Reset {{entity}}",
     "reset-position": "Reset to Center",
+    "reset-to-100-percent": "Reset to 100%",
     "reset-to-default": "Reset to default",
     "reset-view": "Reset view",
     "reset-your-password": "Reset your Password",
@@ -4189,6 +4191,7 @@
     "widget-plural": "Widgets",
     "widget-style": "Widget style",
     "with-issues": "with issues",
+    "with-shortcut": "{{label}} ({{shortcut}})",
     "with-value-first": "With value first",
     "withdraw-request": "Withdraw request",
     "withdraw-revision": "Withdraw revision",
@@ -4229,8 +4232,8 @@
     "your-files-ready-for-ai-retrieval": "Your files, ready for AI retrieval",
     "yours-and-followed": "Yours and Followed",
     "z-to-a": "Z to A",
-    "zoom-in": "Zoom In",
-    "zoom-out": "Zoom Out"
+    "zoom-in": "Zoom in",
+    "zoom-out": "Zoom out"
   },
   "message": {
     "accepts-file-up-to-size": "Accepts {{fileType}} up to {{size}}",
@@ -4490,6 +4493,7 @@
     "bpmn-issue-summary": "{{errors}} · {{warnings}}",
     "bpmn-no-issues": "No problems found. This diagram is ready to publish.",
     "bpmn-nothing-selected": "Nothing selected — editing the process definition.",
+    "bpmn-palette-entry-hint": "Drag onto the canvas or click to add",
     "bpmn-performer-hint": "Role or team",
     "bpmn-performer-hint-system": "System",
     "bpmn-process-id-in-use": "Another element already uses this ID.",

@@ -43,6 +43,7 @@ const BusinessProcessRowMenu = ({
       <Dropdown.DotsButton
         aria-label={t('label.action-plural')}
         data-testid={`business-process-actions-${name}`}
+        tooltip={t('label.more-actions')}
       />
       <Dropdown.Popover>
         <Dropdown.Menu

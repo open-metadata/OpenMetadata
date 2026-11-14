@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Input, Typography } from '@openmetadata/ui-core-components';
+import { Input, Tooltip, Typography } from '@openmetadata/ui-core-components';
 import { Search } from '@openmetadata/ui-core-components/icons';
 import { DragEvent, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -40,31 +40,36 @@ const PaletteEntry = ({
 
   return (
     // Native button: react-aria's Button drops `draggable`, and the entry is both a click and a drag source.
-    <button
-      draggable
-      className={`tw:flex tw:w-full tw:cursor-grab tw:items-center tw:gap-2.5 tw:rounded-lg tw:p-1.5 tw:text-left
-        tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2`}
-      data-testid={`palette-${item.kind}`}
-      type="button"
-      onClick={() => onAdd(item.kind)}
-      onDragStart={handleDragStart}>
-      <span className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:bg-primary">
-        <PaletteIcon kind={item.kind} />
-      </span>
-      <span className="tw:flex tw:min-w-0 tw:flex-col">
-        <span className="tw:text-sm tw:leading-tight tw:font-medium tw:text-secondary">
-          {t(item.label)}
+    <Tooltip
+      excludeTriggerFromTabOrder
+      title={t('message.bpmn-palette-entry-hint')}
+      triggerClassName="tw:block">
+      <button
+        draggable
+        className={`tw:flex tw:w-full tw:cursor-grab tw:items-center tw:gap-2.5 tw:rounded-lg tw:p-1.5 tw:text-left
+          tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2`}
+        data-testid={`palette-${item.kind}`}
+        type="button"
+        onClick={() => onAdd(item.kind)}
+        onDragStart={handleDragStart}>
+        <span className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:bg-primary">
+          <PaletteIcon kind={item.kind} />
         </span>
-        <Typography
-          ellipsis
-          as="span"
-          className="tw:leading-tight"
-          color="quaternary"
-          size="text-xs">
-          {t(item.hint)}
-        </Typography>
-      </span>
-    </button>
+        <span className="tw:flex tw:min-w-0 tw:flex-col">
+          <span className="tw:text-sm tw:leading-tight tw:font-medium tw:text-secondary">
+            {t(item.label)}
+          </span>
+          <Typography
+            ellipsis
+            as="span"
+            className="tw:leading-tight"
+            color="quaternary"
+            size="text-xs">
+            {t(item.hint)}
+          </Typography>
+        </span>
+      </button>
+    </Tooltip>
   );
 };
 
