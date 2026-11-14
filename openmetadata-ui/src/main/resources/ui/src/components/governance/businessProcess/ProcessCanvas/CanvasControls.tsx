@@ -13,7 +13,7 @@
 
 import {
   Grid01,
-  Maximize01,
+  Maximize02,
   Minus,
   Plus,
   WorkflowRedo,
@@ -152,7 +152,7 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
         onPress={() => zoomIn()}
       />
       <BarButton
-        icon={Maximize01}
+        icon={Maximize02}
         label={t('label.fit-to-screen')}
         testId="canvas-fit"
         onPress={onFit}
