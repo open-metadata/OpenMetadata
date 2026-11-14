@@ -20,22 +20,20 @@ import {
   TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EntityType } from '../../../../enums/entity.enum';
 import {
   BusinessProcess,
   ProcessCategory,
 } from '../../../../generated/entity/data/businessProcess';
-import { EntityReference } from '../../../../generated/entity/type';
-import { getDomainList } from '../../../../rest/domainAPI';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { getEntityReferenceFromEntity } from '../../../../utils/EntityReferenceUtils';
 import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import {
+  useDomainOptions,
+  useUserTeamOptions,
+} from '../../../Glossary/hooks/useEntityReferenceOptions';
 import { isXmlName } from '../ProcessCanvas/bpmnProperties.utils';
 import { MetaUpdate, ProcessCounts } from './ProcessPropertiesPanel.types';
-import { useProcessOwnerOptions } from './useProcessOwnerOptions';
+import ReferenceComboBox from './ReferenceComboBox';
 
 interface ProcessMetaFormProps {
   businessProcess: BusinessProcess;
@@ -53,13 +51,7 @@ const CATEGORY_LABELS: Record<ProcessCategory, string> = {
   [ProcessCategory.Supporting]: 'label.process-category-supporting',
 };
 const CATEGORIES = Object.values(ProcessCategory);
-const DOMAIN_OPTION_LIMIT = 1000;
 const NO_VALUE = '';
-
-const itemOf = (reference: EntityReference): SelectItemType => ({
-  id: reference.id,
-  label: getEntityName(reference),
-});
 
 const ProcessMetaForm = ({
   businessProcess,
@@ -73,57 +65,14 @@ const ProcessMetaForm = ({
   const isIdValid = isXmlName(draft.name);
   const [domain] = businessProcess.domains ?? [];
   const [owner] = businessProcess.owners ?? [];
-  const ownerName = owner ? getEntityName(owner) : '';
-  const [ownerInput, setOwnerInput] = useState(ownerName);
 
   useEffect(
     () => setDraft({ displayName, name, description }),
     [displayName, name, description]
   );
-  useEffect(() => setOwnerInput(ownerName), [ownerName]);
 
-  const { data: domains } = useQuery({
-    queryKey: ['business-process-domain-options'],
-    queryFn: () => getDomainList({ limit: DOMAIN_OPTION_LIMIT }),
-    enabled: flags.canEditDomains,
-    select: ({ data }) =>
-      data.map((entry) =>
-        getEntityReferenceFromEntity(entry, EntityType.DOMAIN)
-      ),
-  });
-  const ownerOptions = useProcessOwnerOptions(
-    ownerInput === ownerName ? '' : ownerInput,
-    flags.canEditOwners
-  );
-
-  const domainReferences = useMemo(
-    () => [...(domain ? [domain] : []), ...(domains ?? [])],
-    [domain, domains]
-  );
-  const domainItems = useMemo(
-    () => [
-      { id: NO_VALUE, label: t('label.no-domain') },
-      ...domainReferences
-        .filter(
-          ({ id }, index, all) => all.findIndex((r) => r.id === id) === index
-        )
-        .map(itemOf),
-    ],
-    [domainReferences, t]
-  );
-  const ownerReferences = useMemo(
-    () => [...(owner ? [owner] : []), ...ownerOptions],
-    [owner, ownerOptions]
-  );
-  const ownerItems = useMemo(
-    () =>
-      ownerReferences
-        .filter(
-          ({ id }, index, all) => all.findIndex((r) => r.id === id) === index
-        )
-        .map(itemOf),
-    [ownerReferences]
-  );
+  const domainPicker = useDomainOptions();
+  const ownerPicker = useUserTeamOptions();
 
   const commit = (field: 'displayName' | 'name' | 'description') => {
     const value = draft[field];
@@ -157,12 +106,22 @@ const ProcessMetaForm = ({
   ];
 
   return (
-    <Box data-testid="process-meta-form" direction="col" gap={4}>
+    <Box
+      className="tw:**:data-label:leading-tight"
+      data-testid="process-meta-form"
+      direction="col"
+      gap={4}>
       <Box className="tw:gap-0.5" direction="col">
-        <Typography size="text-md" weight="semibold">
+        <Typography
+          className="tw:leading-tight"
+          size="text-md"
+          weight="semibold">
           {t('label.business-process')}
         </Typography>
-        <Typography color="secondary" size="text-sm">
+        <Typography
+          className="tw:text-[13px] tw:leading-tight"
+          color="secondary"
+          size="text-sm">
           {t('message.bpmn-nothing-selected')}
         </Typography>
       </Box>
@@ -190,28 +149,22 @@ const ProcessMetaForm = ({
         isReadOnly={!flags.canEditAll}
         label={t('label.description')}
         rows={3}
+        size="sm"
         value={draft.description}
         onBlur={() => commit('description')}
         onChange={edit('description')}
       />
       <Divider />
       <div className="tw:grid tw:grid-cols-2 tw:gap-3">
-        <Select
-          data-testid="process-domain"
+        <ReferenceComboBox
           isDisabled={!flags.canEditDomains}
-          items={domainItems}
           label={t('label.domain')}
-          selectedKey={domain?.id ?? NO_VALUE}
-          onSelectionChange={(key) => {
-            const next = domainReferences.find(({ id }) => id === key);
-            void onUpdate({ domains: next ? [next] : [] });
-          }}>
-          {(item) => (
-            <Select.Item id={item.id} key={item.id}>
-              {item.label}
-            </Select.Item>
-          )}
-        </Select>
+          noneLabel={t('label.no-domain')}
+          picker={domainPicker}
+          selected={domain}
+          testId="process-domain"
+          onChange={(next) => void onUpdate({ domains: next ? [next] : [] })}
+        />
         <Select
           data-testid="process-category"
           isDisabled={!flags.canEditAll}
@@ -232,32 +185,15 @@ const ProcessMetaForm = ({
           )}
         </Select>
       </div>
-      <Select.ComboBox
-        allowsEmptyCollection
-        data-testid="process-owners"
-        defaultFilter={() => true}
-        inputValue={ownerInput}
+      <ReferenceComboBox
         isDisabled={!flags.canEditOwners}
-        items={ownerItems}
         label={t('label.process-owner')}
-        placeholder={t('label.unassigned')}
-        selectedKey={owner?.id ?? null}
-        shortcut={false}
-        onInputChange={setOwnerInput}
-        onSelectionChange={(key) => {
-          const next = ownerReferences.find(({ id }) => id === key);
-          if (next) {
-            void onUpdate({ owners: [next] });
-          } else if (!key && owner) {
-            void onUpdate({ owners: [] });
-          }
-        }}>
-        {(item) => (
-          <Select.Item id={item.id} key={item.id}>
-            {item.label}
-          </Select.Item>
-        )}
-      </Select.ComboBox>
+        noneLabel={t('label.unassigned')}
+        picker={ownerPicker}
+        selected={owner}
+        testId="process-owners"
+        onChange={(next) => void onUpdate({ owners: next ? [next] : [] })}
+      />
       <Divider />
       <div
         className="tw:grid tw:grid-cols-3 tw:gap-2"
@@ -268,12 +204,15 @@ const ProcessMetaForm = ({
             data-testid={`process-count-${testId}`}
             key={testId}>
             <Typography
-              className="tw:tabular-nums"
+              className="tw:leading-tight tw:tabular-nums"
               size="text-lg"
               weight="semibold">
               {value}
             </Typography>
-            <Typography color="secondary" size="text-xs">
+            <Typography
+              className="tw:leading-tight"
+              color="secondary"
+              size="text-xs">
               {label}
             </Typography>
           </div>

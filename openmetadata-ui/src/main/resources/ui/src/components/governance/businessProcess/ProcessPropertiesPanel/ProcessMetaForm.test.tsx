@@ -17,11 +17,11 @@ import userEvent from '@testing-library/user-event';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import ProcessMetaForm from './ProcessMetaForm';
 
-const mockGetDomainList = jest.fn();
+const mockSearchDomains = jest.fn();
 const mockSearchQuery = jest.fn();
 
 jest.mock('../../../../rest/domainAPI', () => ({
-  getDomainList: (...args: unknown[]) => mockGetDomainList(...args),
+  searchDomains: (...args: unknown[]) => mockSearchDomains(...args),
 }));
 jest.mock('../../../../rest/searchAPI', () => ({
   searchQuery: (...args: unknown[]) => mockSearchQuery(...args),
@@ -49,6 +49,13 @@ const renderForm = (
   return onUpdate;
 };
 
+const openCombobox = async (testId: string) => {
+  const user = userEvent.setup({ delay: null });
+  await user.click(within(screen.getByTestId(testId)).getByRole('combobox'));
+
+  return { user, options: await screen.findAllByRole('option') };
+};
+
 const openSelect = async (testId: string) => {
   const user = userEvent.setup({ delay: null });
   await user.click(within(screen.getByTestId(testId)).getByRole('button'));
@@ -57,9 +64,9 @@ const openSelect = async (testId: string) => {
 };
 
 beforeEach(() => {
-  mockGetDomainList.mockResolvedValue({
-    data: [{ id: 'd-1', name: 'Sales', displayName: 'Sales' }],
-  });
+  mockSearchDomains.mockResolvedValue([
+    { id: 'd-1', name: 'Sales', displayName: 'Sales' },
+  ]);
   mockSearchQuery.mockResolvedValue(NO_HITS);
 });
 
@@ -78,7 +85,7 @@ describe('ProcessMetaForm', () => {
 
   it('offers the domains of the catalog and stores the one chosen as a reference', async () => {
     const onUpdate = renderForm();
-    const { user, options } = await openSelect('process-domain');
+    const { user, options } = await openCombobox('process-domain');
 
     expect(options.map((option) => option.textContent)).toEqual([
       'label.no-domain',
@@ -109,15 +116,12 @@ describe('ProcessMetaForm', () => {
       })
     );
     const onUpdate = renderForm();
-    const user = userEvent.setup({ delay: null });
-    await user.click(
-      within(screen.getByTestId('process-owners')).getByRole('combobox')
-    );
-    const options = await screen.findAllByRole('option');
+    const { user, options } = await openCombobox('process-owners');
 
     expect(options.map((option) => option.textContent)).toEqual([
-      'Revenue',
+      'label.unassigned',
       'ana',
+      'Revenue',
     ]);
 
     await user.click(options[1]);
@@ -125,6 +129,19 @@ describe('ProcessMetaForm', () => {
     expect(onUpdate).toHaveBeenCalledWith({
       owners: [expect.objectContaining({ id: 'u-1', type: 'user' })],
     });
+  });
+
+  it('clears the owner when the unassigned choice is picked', async () => {
+    const onUpdate = renderForm({
+      name: 'P',
+      id: '1',
+      owners: [{ id: 'u-1', name: 'ana', type: 'user' }],
+    } as BusinessProcess);
+    const { user, options } = await openCombobox('process-owners');
+
+    await user.click(options[0]);
+
+    expect(onUpdate).toHaveBeenCalledWith({ owners: [] });
   });
 
   it('shows the three counts of the process as cards', () => {
@@ -149,7 +166,7 @@ describe('ProcessMetaForm', () => {
     });
 
     expect(
-      within(screen.getByTestId('process-domain')).getByRole('button')
+      within(screen.getByTestId('process-domain')).getByRole('combobox')
     ).toBeDisabled();
     expect(
       within(screen.getByTestId('process-owners')).getByRole('combobox')
