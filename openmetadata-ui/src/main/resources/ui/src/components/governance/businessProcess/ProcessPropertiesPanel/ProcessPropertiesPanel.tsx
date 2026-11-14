@@ -50,6 +50,7 @@ interface ProcessPropertiesPanelProps {
   onApplyXml: () => void;
   onChangeLinks: (change: BusinessProcessLinkChange) => Promise<void>;
   onEdit: (change: PropertyChange) => void;
+  onDelete?: (elementId: string) => void;
   onUpdateMeta: (update: MetaUpdate) => Promise<void>;
 }
 
@@ -69,23 +70,29 @@ const ProcessPropertiesPanel = ({
   onApplyXml,
   onChangeLinks,
   onEdit,
+  onDelete,
   onUpdateMeta,
 }: ProcessPropertiesPanelProps) => {
   const { t } = useTranslation();
 
   return (
     <Tabs
+      className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col"
       selectedKey={tab}
       onSelectionChange={(key) => onTabChange(key as PanelTab)}>
-      <TabList size="sm" type="underline">
-        <Tab data-testid="process-tab-properties" id={PROPERTIES_TAB}>
-          {t('label.properties')}
-        </Tab>
-        <Tab data-testid="process-tab-xml" id={XML_TAB}>
-          {t('label.bpmn-xml')}
-        </Tab>
-      </TabList>
-      <TabPanel className="tw:pt-4" id={PROPERTIES_TAB}>
+      <div className="tw:px-3.5 tw:pt-2.5">
+        <TabList size="sm" type="underline">
+          <Tab data-testid="process-tab-properties" id={PROPERTIES_TAB}>
+            {t('label.properties')}
+          </Tab>
+          <Tab data-testid="process-tab-xml" id={XML_TAB}>
+            {t('label.bpmn-xml')}
+          </Tab>
+        </TabList>
+      </div>
+      <TabPanel
+        className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-4"
+        id={PROPERTIES_TAB}>
         {selected && doc && model ? (
           <ProcessElementPanel
             businessProcessFqn={
@@ -98,6 +105,7 @@ const ProcessPropertiesPanel = ({
             links={links}
             model={model}
             onChangeLinks={onChangeLinks}
+            onDelete={onDelete}
             onEdit={onEdit}
           />
         ) : (
@@ -109,7 +117,7 @@ const ProcessPropertiesPanel = ({
           />
         )}
       </TabPanel>
-      <TabPanel className="tw:pt-4" id={XML_TAB}>
+      <TabPanel className="tw:min-h-0 tw:flex-1" id={XML_TAB}>
         <ProcessXmlPanel
           canEdit={flags.canEditAll}
           edit={xmlEdit}

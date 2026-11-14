@@ -11,39 +11,148 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import ProcessMetaForm from './ProcessMetaForm';
 
-jest.mock(
-  '../../../common/DomainSelectableList/DomainSelectableList.component',
-  () => ({ __esModule: true, default: () => null })
-);
-jest.mock(
-  '../../../common/UserTeamSelectableList/UserTeamSelectableList.component',
-  () => ({ UserTeamSelectableList: () => null })
-);
+const mockGetDomainList = jest.fn();
+const mockSearchQuery = jest.fn();
+
+jest.mock('../../../../rest/domainAPI', () => ({
+  getDomainList: (...args: unknown[]) => mockGetDomainList(...args),
+}));
+jest.mock('../../../../rest/searchAPI', () => ({
+  searchQuery: (...args: unknown[]) => mockSearchQuery(...args),
+}));
+
+const FLAGS = { canEditAll: true, canEditDomains: true, canEditOwners: true };
+const NO_HITS = { hits: { hits: [], total: { value: 0 } } };
+
+const renderForm = (
+  businessProcess = { name: 'P', id: '1' } as BusinessProcess,
+  flags = FLAGS
+) => {
+  const onUpdate = jest.fn().mockResolvedValue(undefined);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ProcessMetaForm
+        businessProcess={businessProcess}
+        counts={{ steps: 4, lanes: 2, dataAssets: 7 }}
+        flags={flags}
+        onUpdate={onUpdate}
+      />
+    </QueryClientProvider>
+  );
+
+  return onUpdate;
+};
+
+const openSelect = async (testId: string) => {
+  const user = userEvent.setup({ delay: null });
+  await user.click(within(screen.getByTestId(testId)).getByRole('button'));
+
+  return { user, options: await screen.findAllByRole('option') };
+};
+
+beforeEach(() => {
+  mockGetDomainList.mockResolvedValue({
+    data: [{ id: 'd-1', name: 'Sales', displayName: 'Sales' }],
+  });
+  mockSearchQuery.mockResolvedValue(NO_HITS);
+});
 
 describe('ProcessMetaForm', () => {
-  it('labels the process categories through the translations, not their enum values', () => {
-    render(
-      <ProcessMetaForm
-        businessProcess={{ name: 'P', id: '1' } as BusinessProcess}
-        counts={{ elements: 0, flows: 0, links: 0 } as never}
-        flags={{ canEditAll: true, canEditDomains: true, canEditOwners: true }}
-        onUpdate={jest.fn()}
-      />
+  it('labels the process categories through the translations, not their enum values', async () => {
+    renderForm();
+    const { options } = await openSelect('process-category');
+
+    expect(options.map((option) => option.textContent)).toEqual([
+      'label.none',
+      'label.process-category-core',
+      'label.process-category-management',
+      'label.process-category-supporting',
+    ]);
+  });
+
+  it('offers the domains of the catalog and stores the one chosen as a reference', async () => {
+    const onUpdate = renderForm();
+    const { user, options } = await openSelect('process-domain');
+
+    expect(options.map((option) => option.textContent)).toEqual([
+      'label.no-domain',
+      'Sales',
+    ]);
+
+    await user.click(options[1]);
+
+    expect(onUpdate).toHaveBeenCalledWith({
+      domains: [expect.objectContaining({ id: 'd-1', type: 'domain' })],
+    });
+  });
+
+  it('lists users and teams for the owner and stores the one chosen', async () => {
+    mockSearchQuery.mockImplementation(({ searchIndex }) =>
+      Promise.resolve({
+        hits: {
+          hits:
+            searchIndex === 'user'
+              ? [{ _source: { id: 'u-1', name: 'ana', entityType: 'user' } }]
+              : [
+                  {
+                    _source: { id: 'g-1', name: 'Revenue', entityType: 'team' },
+                  },
+                ],
+          total: { value: 1 },
+        },
+      })
     );
+    const onUpdate = renderForm();
+    const user = userEvent.setup({ delay: null });
+    await user.click(
+      within(screen.getByTestId('process-owners')).getByRole('combobox')
+    );
+    const options = await screen.findAllByRole('option');
+
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Revenue',
+      'ana',
+    ]);
+
+    await user.click(options[1]);
+
+    expect(onUpdate).toHaveBeenCalledWith({
+      owners: [expect.objectContaining({ id: 'u-1', type: 'user' })],
+    });
+  });
+
+  it('shows the three counts of the process as cards', () => {
+    renderForm();
 
     expect(
-      Array.from(
-        screen.getByTestId('process-category').querySelectorAll('option')
-      ).map((option) => [option.value, option.textContent])
+      ['steps', 'lanes', 'data-assets'].map(
+        (key) => screen.getByTestId(`process-count-${key}`).textContent
+      )
     ).toEqual([
-      ['', 'label.none'],
-      ['Core', 'label.process-category-core'],
-      ['Management', 'label.process-category-management'],
-      ['Supporting', 'label.process-category-supporting'],
+      '4label.step-plural',
+      '2label.lane-plural',
+      '7label.bpmn-data-assets',
     ]);
+  });
+
+  it('leaves the domain and owner pickers disabled without permission', () => {
+    renderForm(undefined, {
+      canEditAll: true,
+      canEditDomains: false,
+      canEditOwners: false,
+    });
+
+    expect(
+      within(screen.getByTestId('process-domain')).getByRole('button')
+    ).toBeDisabled();
+    expect(
+      within(screen.getByTestId('process-owners')).getByRole('combobox')
+    ).toBeDisabled();
   });
 });

@@ -104,7 +104,7 @@ describe('ProcessXmlPanel', () => {
     type('<changed/>');
 
     expect(screen.getByTestId('process-xml-status')).toHaveTextContent(
-      'label.edited'
+      'message.bpmn-xml-edited-status'
     );
 
     fireEvent.click(screen.getByTestId('process-xml-discard'));
@@ -154,7 +154,7 @@ describe('ProcessXmlPanel', () => {
       'message.bpmn-xml-invalid'
     );
     expect(screen.getByTestId('process-xml-status')).toHaveTextContent(
-      'label.edited'
+      'message.bpmn-xml-edited-status'
     );
   });
 

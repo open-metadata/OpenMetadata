@@ -785,8 +785,8 @@ const ProcessDesigner = ({
               onSelectElement={setSelectedId}
             />
           </FileDropTarget>
-          <div
-            className="tw:w-80 tw:shrink-0 tw:overflow-y-auto tw:border-l tw:border-secondary tw:p-4"
+          <aside
+            className="tw:flex tw:min-h-0 tw:w-[clamp(280px,26vw,340px)] tw:shrink-0 tw:flex-col tw:border-l tw:border-secondary tw:bg-primary"
             data-testid="process-designer-panel">
             <ProcessPropertiesPanel
               businessProcess={businessProcess}
@@ -801,12 +801,13 @@ const ProcessDesigner = ({
               xmlEdit={xmlEdit}
               onApplyXml={() => void whenIdle(() => applyXmlEdit(true))}
               onChangeLinks={handleChangeLinks}
+              onDelete={edit?.onDelete}
               onEdit={handleEdit}
               onTabChange={setPanelTab}
               onUpdateMeta={handleUpdateMeta}
               onXmlEditChange={changeXmlEdit}
             />
-          </div>
+          </aside>
         </Box>
         <ProcessStatusBar
           elementCount={countElements(model)}

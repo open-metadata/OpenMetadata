@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Box,
-  Button,
-  TextArea,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import { Copy01 } from '@openmetadata/ui-core-components/icons';
+import { Box, Button, Typography } from '@openmetadata/ui-core-components';
 import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { copyText } from '../BusinessProcessExchange/bpmnExport.actions';
@@ -57,6 +51,12 @@ export const xmlProblem = (xml: string, t: TFunction): string | undefined => {
   return parsed.ok ? undefined : parseFailureText(parsed, t);
 };
 
+const XML_EDITOR_CLASS = [
+  'tw:min-h-0 tw:w-full tw:flex-1 tw:resize-none tw:overflow-auto tw:whitespace-pre',
+  'tw:rounded-lg tw:border tw:border-primary tw:bg-secondary_subtle tw:p-3',
+  'tw:font-mono tw:text-[11.5px]/[17px] tw:text-secondary tw:outline-none tw:focus:border-brand-subtle',
+].join(' ');
+
 const ProcessXmlPanel = ({
   xml,
   canEdit,
@@ -70,8 +70,12 @@ const ProcessXmlPanel = ({
   const text = edited ?? xml;
 
   return (
-    <Box data-testid="process-xml-panel" direction="col" gap={3}>
-      <Box align="center" justify="between">
+    <Box
+      className="tw:h-full tw:p-3.5"
+      data-testid="process-xml-panel"
+      direction="col"
+      gap={3}>
+      <Box align="center" gap={2} justify="between">
         <Typography
           color={edited === undefined ? 'secondary' : 'warning'}
           data-testid="process-xml-status"
@@ -80,27 +84,46 @@ const ProcessXmlPanel = ({
             ? t('message.bpmn-xml-live-status', {
                 count: text.split('\n').length,
               })
-            : t('label.edited')}
+            : t('message.bpmn-xml-edited-status')}
         </Typography>
-        <Button
-          color="tertiary"
-          data-testid="process-xml-copy"
-          iconLeading={Copy01}
-          size="sm"
-          onPress={() => copyText(text, t)}>
-          {t('label.copy')}
-        </Button>
+        <Box className="tw:gap-1.5">
+          <Button
+            color="secondary"
+            data-testid="process-xml-copy"
+            size="sm"
+            onPress={() => copyText(text, t)}>
+            {t('label.copy')}
+          </Button>
+          {edited !== undefined && (
+            <>
+              <Button
+                color="secondary"
+                data-testid="process-xml-discard"
+                size="sm"
+                onPress={() => onEditChange(undefined)}>
+                {t('label.discard')}
+              </Button>
+              <Button
+                color="primary"
+                data-testid="process-xml-apply"
+                size="sm"
+                onPress={onApply}>
+                {t('label.apply')}
+              </Button>
+            </>
+          )}
+        </Box>
       </Box>
-      <TextArea
+      {/* Native textarea: the core TextArea draws a white field, the prototype a subtle one that fills the panel. */}
+      <textarea
         aria-label={t('label.bpmn-xml')}
+        className={XML_EDITOR_CLASS}
         data-testid="process-xml-editor"
-        isReadOnly={!canEdit}
-        rows={20}
+        readOnly={!canEdit}
         spellCheck="false"
-        textAreaClassName="tw:font-mono tw:whitespace-pre"
         value={text}
-        onChange={(value) =>
-          onEditChange({ text: value, base: edit?.base ?? xml })
+        onChange={(event) =>
+          onEditChange({ text: event.target.value, base: edit?.base ?? xml })
         }
       />
       {edit && isStale(edit, xml) && (
@@ -120,24 +143,6 @@ const ProcessXmlPanel = ({
           size="text-xs">
           {t('message.bpmn-xml-invalid', { error: problem })}
         </Typography>
-      )}
-      {edited !== undefined && (
-        <Box gap={2} justify="end">
-          <Button
-            color="secondary"
-            data-testid="process-xml-discard"
-            size="sm"
-            onPress={() => onEditChange(undefined)}>
-            {t('label.discard')}
-          </Button>
-          <Button
-            color="primary"
-            data-testid="process-xml-apply"
-            size="sm"
-            onPress={onApply}>
-            {t('label.apply')}
-          </Button>
-        </Box>
       )}
     </Box>
   );
