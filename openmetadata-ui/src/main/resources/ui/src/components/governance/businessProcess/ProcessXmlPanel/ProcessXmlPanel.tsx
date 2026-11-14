@@ -71,10 +71,9 @@ const ProcessXmlPanel = ({
 
   return (
     <Box
-      className="tw:h-full tw:p-3.5"
+      className="tw:h-full tw:gap-2.5 tw:p-3.5"
       data-testid="process-xml-panel"
-      direction="col"
-      gap={3}>
+      direction="col">
       <Box align="center" gap={2} justify="between">
         <Typography
           className="tw:leading-[normal]"
