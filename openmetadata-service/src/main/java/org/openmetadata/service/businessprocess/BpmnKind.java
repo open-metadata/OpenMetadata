@@ -18,16 +18,16 @@ public enum BpmnKind {
   INTERMEDIATE_CATCH_EVENT("intermediateCatchEvent", Group.EVENT),
   INTERMEDIATE_THROW_EVENT("intermediateThrowEvent", Group.EVENT),
   BOUNDARY_EVENT("boundaryEvent", Group.EVENT),
-  TASK("task", Group.TASK, Targets.TASK),
-  USER_TASK("userTask", Group.TASK, Targets.TASK),
-  SERVICE_TASK("serviceTask", Group.TASK, Targets.TASK),
-  SEND_TASK("sendTask", Group.TASK, Targets.TASK),
-  RECEIVE_TASK("receiveTask", Group.TASK, Targets.TASK),
-  MANUAL_TASK("manualTask", Group.TASK, Targets.TASK),
-  BUSINESS_RULE_TASK("businessRuleTask", Group.TASK, Targets.TASK),
-  SCRIPT_TASK("scriptTask", Group.TASK, Targets.TASK),
+  TASK("task", Group.TASK, Targets.ASSETS),
+  USER_TASK("userTask", Group.TASK, Targets.ASSETS),
+  SERVICE_TASK("serviceTask", Group.TASK, Targets.ASSETS),
+  SEND_TASK("sendTask", Group.TASK, Targets.ASSETS),
+  RECEIVE_TASK("receiveTask", Group.TASK, Targets.ASSETS),
+  MANUAL_TASK("manualTask", Group.TASK, Targets.ASSETS),
+  BUSINESS_RULE_TASK("businessRuleTask", Group.TASK, Targets.ASSETS),
+  SCRIPT_TASK("scriptTask", Group.TASK, Targets.ASSETS),
   CALL_ACTIVITY("callActivity", Group.CALL, Set.of(Entity.BUSINESS_PROCESS)),
-  SUB_PROCESS("subProcess", Group.SUB_PROCESS),
+  SUB_PROCESS("subProcess", Group.SUB_PROCESS, Targets.ASSETS),
   TRANSACTION("transaction", Group.SUB_PROCESS),
   AD_HOC_SUB_PROCESS("adHocSubProcess", Group.SUB_PROCESS),
   EXCLUSIVE_GATEWAY("exclusiveGateway", Group.GATEWAY),
@@ -35,10 +35,10 @@ public enum BpmnKind {
   PARALLEL_GATEWAY("parallelGateway", Group.GATEWAY),
   EVENT_BASED_GATEWAY("eventBasedGateway", Group.GATEWAY),
   COMPLEX_GATEWAY("complexGateway", Group.GATEWAY),
-  DATA_STORE("dataStore", Group.DATA, Targets.DATA),
-  DATA_OBJECT("dataObject", Group.DATA, Targets.DATA),
-  DATA_STORE_REFERENCE("dataStoreReference", Group.DATA, Targets.DATA),
-  DATA_OBJECT_REFERENCE("dataObjectReference", Group.DATA, Targets.DATA),
+  DATA_STORE("dataStore", Group.DATA, Targets.ASSETS),
+  DATA_OBJECT("dataObject", Group.DATA, Targets.ASSETS),
+  DATA_STORE_REFERENCE("dataStoreReference", Group.DATA, Targets.ASSETS),
+  DATA_OBJECT_REFERENCE("dataObjectReference", Group.DATA, Targets.ASSETS),
   DATA_INPUT("dataInput", Group.DATA),
   DATA_OUTPUT("dataOutput", Group.DATA),
   LANE("lane", Group.PARTICIPANT, Targets.PEOPLE),
@@ -86,10 +86,11 @@ public enum BpmnKind {
   }
 
   private static final class Targets {
-    static final Set<String> DATA =
+    static final Set<String> ASSETS =
         Set.of(
             Entity.TABLE,
             Entity.TOPIC,
+            Entity.PIPELINE,
             Entity.CONTAINER,
             Entity.SEARCH_INDEX,
             Entity.DASHBOARD,
@@ -100,8 +101,6 @@ public enum BpmnKind {
             Entity.FILE,
             Entity.SPREADSHEET,
             Entity.WORKSHEET);
-    static final Set<String> TASK =
-        Set.of(Entity.PIPELINE, Entity.API_ENDPOINT, Entity.STORED_PROCEDURE, Entity.MLMODEL);
     static final Set<String> PEOPLE = Set.of(Entity.TEAM, Entity.USER);
   }
 

@@ -1,7 +1,7 @@
 # Business process links are USES rows staged with the draft and filtered per caller, never stored in the XML
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-13 (activities link the same asset types as data elements)
 - **Deciders:** Harsha. Harsha chose EditLineage on the linked entity as the right a link needs. Keeping links out of the stored XML, staging them with the draft and the per-caller filter are defaults chosen to meet the Business Process Designer spec v0.1 section 7 ("Restricted asset"). Harsha did not make those calls.
 - **Guard:** `BusinessProcessLinksIT` (all cases, including `withoutEditLineageOnTheLinkedEntity_403`, `aLinkToATableTheCallerCannotView_isOnlyCounted`, `aRemovedLink_staysPublicUntilThePublish`), `BusinessProcessDraftIT.aDocumentThatCarriesLinks_400`, `ElementLinksTest`, `BpmnDocumentReaderTest.linkAllowlistFollowsTheDesignTable`, `RdfRestorePlannerTest.aBusinessProcessLinkIsNotRestoredAsAnEdgeWhileOtherUsesRowsAre`
 - **Related:** ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view, ADR:2026-11-09-business-process-publication-status-is-derived-and-draft-reads-need-editall, ADR:2026-11-09-business-processes-are-not-lineage-graph-nodes-in-v1, ADR:2026-11-09-business-process-writers-lock-the-entity-row-first
@@ -25,11 +25,10 @@ event. The spec also says viewers keep seeing the last published version until t
   `draft.linksChanged` when the staged and published sets differ. It needs `EditAll` on the process
   and `EditLineage` on every entity it names, the right a lineage edge to that entity needs.
 - An add must name an element of the draft whose kind may link to that entity type (`BpmnKind`):
-  data stores, data objects and their references link to `table`, `topic`, `container`,
-  `searchIndex`, `dashboard`, `dashboardDataModel`, `apiEndpoint`, `mlmodel`, `storedProcedure`,
-  `file`, `spreadsheet` or `worksheet`. Any task links to `pipeline`, `apiEndpoint`,
-  `storedProcedure` or `mlmodel`. A `callActivity` links to `businessProcess`, and a lane or
-  participant to `team` or `user`.
+  every task kind, a `subProcess`, data stores, data objects and their references link to `table`,
+  `topic`, `pipeline`, `dashboard`, `container`, `searchIndex`, `dashboardDataModel`,
+  `apiEndpoint`, `mlmodel`, `storedProcedure`, `file`, `spreadsheet` or `worksheet`. A
+  `callActivity` links to `businessProcess`, and a lane or participant to `team` or `user`.
   Otherwise 400. An unknown or soft-deleted entity is 404. A removal is never checked against the
   draft, so a link whose element is gone can be removed. A process with neither a draft nor a
   published document takes no link (400).
@@ -52,3 +51,12 @@ The `uses` readers already name the far-side type or start from a type a process
 `RdfRelationshipScope` and four in `BusinessProcessStore`. Teams and users are linked with `uses`, not
 `assignedTo`, so one reader and one writer cover every link. An asset page lists processes from the row json and never parses a document. Separate read and
 write relationships would fix the RDF meaning at the cost of a second row per entity.
+
+## Amendment
+
+v2, 2026-11-13. Tasks linked only `pipeline`, `apiEndpoint`, `storedProcedure` and `mlmodel`, and a
+sub-process linked nothing. Spec AC-7.1 says activities, data objects and data stores share one
+picker over tables, topics, pipelines and dashboards, and the prototype links tables to user,
+service and receive tasks. Harsha asked for the designer to follow the spec and prototype exactly,
+so every activity, the sub-process included, now takes the data elements' set plus `pipeline`.
+The union of linkable types is unchanged, so the asset pages that list processes are the same.

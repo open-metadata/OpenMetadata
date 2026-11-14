@@ -165,15 +165,17 @@ public class BusinessProcessLinksIT {
   @Test
   void aLinkTheDraftCannotCarry_400(TestNamespace ns) {
     EntityReference table = table(ns);
-    UUID id = drafted(ns, "refused", ORDER).getId();
+    BusinessProcess process = drafted(ns, "refused", ORDER);
+    UUID id = process.getId();
 
     assertRefused(id, link("missing", table), "Element 'missing' is not in the draft");
     assertRefused(id, link("start", table), "Element 'start' (startEvent) cannot carry links");
     assertRefused(
         id,
-        link("check", table),
-        "Element 'check' (task) links to [apiEndpoint, mlmodel, pipeline, storedProcedure], "
-            + "not to 'table'");
+        link("check", process.getEntityReference()),
+        "Element 'check' (task) links to "
+            + "[apiEndpoint, container, dashboard, dashboardDataModel, file"
+            + ", mlmodel, pipeline, searchIndex, spreadsheet, storedProcedure, table, topic, worksheet], not to 'businessProcess'");
     assertEquals(List.of(), shown(processes().getDraftLinks(id)));
   }
 

@@ -341,11 +341,14 @@ class ElementLinksTest {
                 IllegalArgumentException.class,
                 () -> ElementLinks.validate(graph, List.of(key("s", ORDERS))))
             .getMessage());
+    ElementLinks.validate(graph, List.of(key("read", ORDERS)));
     assertEquals(
-        "Element 'read' (task) links to [apiEndpoint, mlmodel, pipeline, storedProcedure], not to 'table'",
+        "Element 'read' (task) links to "
+            + "[apiEndpoint, container, dashboard, dashboardDataModel, file"
+            + ", mlmodel, pipeline, searchIndex, spreadsheet, storedProcedure, table, topic, worksheet], not to 'user'",
         assertThrows(
                 IllegalArgumentException.class,
-                () -> ElementLinks.validate(graph, List.of(key("read", ORDERS))))
+                () -> ElementLinks.validate(graph, List.of(new Key("read", ORDERS, "user"))))
             .getMessage());
   }
 

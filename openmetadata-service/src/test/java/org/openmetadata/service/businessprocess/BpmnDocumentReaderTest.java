@@ -576,12 +576,26 @@ class BpmnDocumentReaderTest {
 
   @Test
   void linkAllowlistFollowsTheDesignTable() {
-    assertEquals(
-        java.util.Set.of("pipeline", "apiEndpoint", "storedProcedure", "mlmodel"),
-        BpmnKind.SERVICE_TASK.linkTargets());
+    java.util.Set<String> assets =
+        java.util.Set.of(
+            "table",
+            "topic",
+            "pipeline",
+            "dashboard",
+            "container",
+            "searchIndex",
+            "dashboardDataModel",
+            "apiEndpoint",
+            "mlmodel",
+            "storedProcedure",
+            "file",
+            "spreadsheet",
+            "worksheet");
+    assertEquals(assets, BpmnKind.SERVICE_TASK.linkTargets());
+    assertEquals(assets, BpmnKind.SUB_PROCESS.linkTargets());
+    assertEquals(assets, BpmnKind.DATA_STORE.linkTargets());
     assertEquals(java.util.Set.of("businessProcess"), BpmnKind.CALL_ACTIVITY.linkTargets());
     assertEquals(java.util.Set.of("team", "user"), BpmnKind.LANE.linkTargets());
-    assertEquals(12, BpmnKind.DATA_STORE.linkTargets().size());
     assertTrue(BpmnKind.START_EVENT.linkTargets().isEmpty());
     assertEquals(22, Arrays.stream(BpmnKind.values()).filter(BpmnKind::isFlowNode).count());
   }
