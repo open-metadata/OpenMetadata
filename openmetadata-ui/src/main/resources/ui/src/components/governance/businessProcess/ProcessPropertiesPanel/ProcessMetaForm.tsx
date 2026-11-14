@@ -126,18 +126,18 @@ const ProcessMetaForm = ({
         </Typography>
       </Box>
       <InputField
-        inputDataTestId="process-display-name"
         canEdit={flags.canEditAll}
+        inputDataTestId="process-display-name"
         label={t('label.bpmn-display-name')}
         value={draft.displayName}
         onBlur={() => commit('displayName')}
         onChange={edit('displayName')}
       />
       <InputField
+        canEdit={flags.canEditAll}
         hint={isIdValid ? undefined : t('message.bpmn-process-id-invalid')}
         inputClassName="tw:font-mono"
         inputDataTestId="process-name"
-        canEdit={flags.canEditAll}
         isInvalid={!isIdValid}
         label={t('label.process-id')}
         value={draft.name}
@@ -145,8 +145,8 @@ const ProcessMetaForm = ({
         onChange={edit('name')}
       />
       <TextAreaField
-        data-testid="process-description"
         canEdit={flags.canEditAll}
+        data-testid="process-description"
         label={t('label.description')}
         rows={3}
         size="sm"
@@ -166,8 +166,8 @@ const ProcessMetaForm = ({
           onChange={(next) => void onUpdate({ domains: next ? [next] : [] })}
         />
         <SelectField
-          data-testid="process-category"
           canEdit={flags.canEditAll}
+          data-testid="process-category"
           items={categoryItems}
           label={t('label.process-type')}
           selectedKey={businessProcess.processCategory ?? NO_VALUE}

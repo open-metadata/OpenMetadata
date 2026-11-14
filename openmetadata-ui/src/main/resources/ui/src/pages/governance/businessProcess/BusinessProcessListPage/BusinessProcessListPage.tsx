@@ -153,7 +153,7 @@ const BusinessProcessListPage = () => {
                   setPage(1);
                 }}>
                 <TabList
-                  aria-label={t('label.business-process-plural')}
+                  aria-label={t('label.filter-plural')}
                   className="tw:flex tw:overflow-hidden tw:rounded-lg tw:border tw:border-primary tw:shadow-xs">
                   {BUSINESS_PROCESS_TABS.map((each) => (
                     <Tab
@@ -216,7 +216,13 @@ const BusinessProcessListPage = () => {
                       role="row">
                       {COLUMNS.map(({ id, labelKey }) => (
                         <span key={id} role="columnheader">
-                          {labelKey && t(labelKey)}
+                          {labelKey ? (
+                            t(labelKey)
+                          ) : (
+                            <span className="tw:sr-only">
+                              {t('label.actions')}
+                            </span>
+                          )}
                         </span>
                       ))}
                     </div>

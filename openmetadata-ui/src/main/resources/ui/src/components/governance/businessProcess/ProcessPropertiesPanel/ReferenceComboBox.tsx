@@ -84,8 +84,8 @@ const ReferenceComboBox = ({
       data-testid={testId}
       defaultFilter={() => true}
       fontSize="sm"
-      inputValue={inputValue}
       hint={hint}
+      inputValue={inputValue}
       items={items}
       label={label}
       selectedKey={selected?.id ?? NONE}

@@ -215,6 +215,7 @@ describe('ProcessStatusBar issue list', () => {
 
       expect(screen.getAllByRole('listitem')).toHaveLength(3);
       expect(consoleError).not.toHaveBeenCalled();
+
       consoleError.mockRestore();
     });
   });

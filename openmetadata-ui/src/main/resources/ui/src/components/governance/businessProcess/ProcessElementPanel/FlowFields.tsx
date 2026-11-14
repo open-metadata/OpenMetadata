@@ -32,6 +32,46 @@ interface FlowFieldsProps {
   onEdit: (change: PropertyChange) => void;
 }
 
+interface DefaultFlowToggleProps
+  extends Pick<FlowFieldsProps, 'canEdit' | 'onEdit'> {
+  flowId: string;
+  gatewayId: string;
+  isDefault?: boolean;
+}
+
+const DefaultFlowToggle = ({
+  canEdit,
+  flowId,
+  gatewayId,
+  isDefault,
+  onEdit,
+}: DefaultFlowToggleProps) => {
+  const { t } = useTranslation();
+
+  return canEdit ? (
+    <Toggle
+      data-testid="process-flow-default"
+      hint={t('label.taken-when-no-condition-matches')}
+      isSelected={isDefault}
+      label={t('label.default-flow')}
+      onChange={(isSelected) =>
+        onEdit({
+          type: 'defaultFlow',
+          gatewayId,
+          flowId: isSelected ? flowId : undefined,
+        })
+      }
+    />
+  ) : (
+    <ReadOnlyValue
+      hint={t('label.taken-when-no-condition-matches')}
+      label={t('label.default-flow')}
+      testId="process-flow-default"
+      value={t(isDefault ? 'label.yes' : 'label.no')}
+    />
+  );
+};
+
 const FlowFields = ({
   canEdit,
   details,
@@ -64,8 +104,8 @@ const FlowFields = ({
         </span>
       </div>
       <InputField
-        inputDataTestId="process-flow-label"
         canEdit={canEdit}
+        inputDataTestId="process-flow-label"
         label={t('label.label')}
         placeholder={t('message.bpmn-flow-label-hint')}
         value={details.name}
@@ -73,8 +113,8 @@ const FlowFields = ({
       />
       {isFromGateway && (
         <TextAreaField
-          data-testid="process-flow-condition"
           canEdit={canEdit}
+          data-testid="process-flow-condition"
           label={t('label.condition-expression')}
           placeholder="${approved == true}"
           rows={2}
@@ -84,27 +124,13 @@ const FlowFields = ({
           onChange={(value) => onEdit({ type: 'condition', flowId: id, value })}
         />
       )}
-      {canBeDefault && sourceId && canEdit && (
-        <Toggle
-          data-testid="process-flow-default"
-          hint={t('label.taken-when-no-condition-matches')}
-          isSelected={element.isDefault}
-          label={t('label.default-flow')}
-          onChange={(isSelected) =>
-            onEdit({
-              type: 'defaultFlow',
-              gatewayId: sourceId,
-              flowId: isSelected ? id : undefined,
-            })
-          }
-        />
-      )}
-      {canBeDefault && sourceId && !canEdit && (
-        <ReadOnlyValue
-          hint={t('label.taken-when-no-condition-matches')}
-          label={t('label.default-flow')}
-          testId="process-flow-default"
-          value={t(element.isDefault ? 'label.yes' : 'label.no')}
+      {canBeDefault && sourceId && (
+        <DefaultFlowToggle
+          canEdit={canEdit}
+          flowId={id}
+          gatewayId={sourceId}
+          isDefault={element.isDefault}
+          onEdit={onEdit}
         />
       )}
     </>

@@ -193,10 +193,13 @@ const BusinessProcessImportDialog = ({
                 <label
                   className="tw:flex tw:flex-col tw:gap-1.5"
                   htmlFor={pasteId}>
-                  <span className="tw:text-sm tw:font-medium tw:text-secondary">
+                  <span
+                    className="tw:text-sm tw:font-medium tw:text-secondary"
+                    id={`${pasteId}-label`}>
                     {t('label.or-paste-xml-slash-json')}
                   </span>
                   <textarea
+                    aria-labelledby={`${pasteId}-label`}
                     className={classNames(
                       'tw:w-full tw:resize-y tw:rounded-lg tw:border tw:border-primary tw:bg-secondary_subtle',
                       'tw:px-3 tw:py-2.5 tw:font-mono tw:text-xs tw:leading-[17px] tw:whitespace-pre tw:text-primary',

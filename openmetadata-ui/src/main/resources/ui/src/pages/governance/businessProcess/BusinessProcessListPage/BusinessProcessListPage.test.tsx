@@ -238,34 +238,54 @@ describe('BusinessProcessListPage', () => {
     );
   });
 
-  it('counts the whole library per tab and in the footer while a search narrows the rows', async () => {
+  describe('whole-library counts', () => {
+    afterEach(restoreKeyTranslation);
+
+    it('counts the whole library per tab and in the footer while a search narrows the rows', async () => {
+      await mockCatalogTranslation('en-US');
+      (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+        pageSize === 1 ? response([], 9) : response(ROWS, 3)
+      );
+      renderPage();
+      await screen.findByTestId('business-process-row-orders');
+      (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
+        pageSize === 1 ? response([], 9) : response(ROWS.slice(0, 1), 1)
+      );
+
+      fireEvent.change(searchBox(), { target: { value: 'order' } });
+      await waitFor(() =>
+        expect(screen.queryByTestId('business-process-row-refunds')).toBeNull()
+      );
+
+      const countCalls = (searchQuery as jest.Mock).mock.calls.filter(
+        ([params]) => params.pageSize === 1
+      );
+
+      expect(
+        countCalls.some(([params]) => JSON.stringify(params).includes('order'))
+      ).toBe(false);
+      expect(screen.getByTestId('business-process-tab-all')).toHaveTextContent(
+        '9'
+      );
+      expect(screen.getByTestId('business-process-count')).toHaveTextContent(
+        /^1 of 9 business process(es)?$/
+      );
+    });
+  });
+
+  it('names the tab list apart from the table and the actions column', async () => {
     renderPage();
     await screen.findByTestId('business-process-row-orders');
-    (searchQuery as jest.Mock).mockImplementation(async ({ pageSize }) =>
-      pageSize === 1 ? response([], 9) : response(ROWS.slice(0, 1), 1)
-    );
 
-    fireEvent.change(searchBox(), { target: { value: 'order' } });
-    await waitFor(() =>
-      expect(JSON.stringify((searchQuery as jest.Mock).mock.calls)).toContain(
-        'order'
-      )
+    expect(screen.getByRole('tablist')).toHaveAccessibleName(
+      'label.filter-plural'
     );
-    await screen.findByTestId('business-process-row-orders');
-
-    const countCalls = (searchQuery as jest.Mock).mock.calls.filter(
-      ([params]) => params.pageSize === 1
+    expect(screen.getByRole('table')).toHaveAccessibleName(
+      'label.business-process-plural'
     );
-
     expect(
-      countCalls.some(([params]) => JSON.stringify(params).includes('order'))
-    ).toBe(false);
-    expect(screen.getByTestId('business-process-tab-all')).toHaveTextContent(
-      '3'
-    );
-    expect(screen.getByTestId('business-process-count')).toHaveTextContent(
-      'message.business-process-count'
-    );
+      screen.getByRole('columnheader', { name: 'label.actions' })
+    ).toBeInTheDocument();
   });
 
   it('opens the designer when a row is clicked', async () => {
@@ -286,6 +306,19 @@ describe('BusinessProcessListPage', () => {
       {
         key: 'Enter',
       }
+    );
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/businessProcess/orders')
+    );
+  });
+
+  it('opens the designer when Space is pressed on a focused row', async () => {
+    renderPage();
+
+    fireEvent.keyDown(
+      await screen.findByTestId('business-process-row-orders'),
+      { key: ' ' }
     );
 
     await waitFor(() =>

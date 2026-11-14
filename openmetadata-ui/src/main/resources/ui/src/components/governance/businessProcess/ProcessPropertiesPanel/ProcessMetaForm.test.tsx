@@ -56,6 +56,15 @@ const openCombobox = async (testId: string) => {
   return { user, options: await screen.findAllByRole('option') };
 };
 
+const optionNamed = (options: HTMLElement[], name: string) => {
+  const found = options.find((option) => option.textContent === name);
+  if (!found) {
+    throw new Error(`no option ${name}`);
+  }
+
+  return found;
+};
+
 const openSelect = async (testId: string) => {
   const user = userEvent.setup({ delay: null });
   await user.click(within(screen.getByTestId(testId)).getByRole('button'));
@@ -245,7 +254,7 @@ describe('ProcessMetaForm', () => {
       const onUpdate = renderForm(TWO_OWNERS);
       const { user, options } = await openCombobox('process-owners');
 
-      await user.click(options.find((option) => option.textContent === 'cy')!);
+      await user.click(optionNamed(options, 'cy'));
 
       expect(onUpdate).toHaveBeenCalledWith({
         owners: [
@@ -281,7 +290,7 @@ describe('ProcessMetaForm', () => {
       const onUpdate = renderForm(TWO_OWNERS);
       const { user, options } = await openCombobox('process-owners');
 
-      await user.click(options.find((option) => option.textContent === 'bo')!);
+      await user.click(optionNamed(options, 'bo'));
 
       expect(onUpdate).toHaveBeenCalledWith({
         owners: [expect.objectContaining({ id: 'u-2' })],

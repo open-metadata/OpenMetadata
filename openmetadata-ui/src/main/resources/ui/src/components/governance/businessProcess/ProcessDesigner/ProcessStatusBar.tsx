@@ -102,6 +102,19 @@ const summaryOf = (issues: readonly Issue[], t: TFunction) => {
   };
 };
 
+/** Two issues can share a code and an element, so the repeat number keeps their keys apart. */
+const issueKeys = (issues: readonly Issue[]) => {
+  const seen = new Map<string, number>();
+
+  return issues.map((issue) => {
+    const base = `${issue.code}-${issue.elementId ?? ''}`;
+    const repeat = seen.get(base) ?? 0;
+    seen.set(base, repeat + 1);
+
+    return { issue, key: `${base}-${repeat}` };
+  });
+};
+
 interface IssueListProps extends Pick<ProcessStatusBarProps, 'nameOf'> {
   id: string;
   issues: readonly Issue[];
@@ -154,8 +167,8 @@ const IssueList = ({
             {t('label.validation')}
           </Typography>
         </li>
-        {issues.map((issue, index) => (
-          <li key={`${index}-${issue.code}`}>
+        {issueKeys(issues).map(({ issue, key }, index) => (
+          <li key={key}>
             <button
               className={ISSUE_CLASS}
               data-testid={`process-issue-${index}`}
