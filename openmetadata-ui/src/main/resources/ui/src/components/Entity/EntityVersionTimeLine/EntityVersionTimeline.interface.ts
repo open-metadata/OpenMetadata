@@ -21,6 +21,8 @@ export type EntityVersionTimelineProps = {
   versionHandler: (v: string) => void;
   onBack: () => void;
   entityType?: EntityType;
+  /** Labels shown in place of some version numbers, with the number kept beside the label. */
+  versionLabels?: ReadonlyMap<number, string>;
 };
 
 export type EntityVersionButtonProps = {
@@ -35,5 +37,6 @@ export type EntityVersionButtonProps = {
   selected: boolean;
   isMajorVersion: boolean;
   className?: string;
+  label?: string;
   summary?: ReactNode;
 };

@@ -33,14 +33,19 @@ jest.mock(
     __esModule: true,
     default: ({
       displayName,
+      version,
       onVersionClick,
     }: {
       displayName: string;
+      version?: string;
       onVersionClick: () => void;
     }) => (
-      <button data-testid="version-header" onClick={onVersionClick}>
-        {displayName}
-      </button>
+      <>
+        <button data-testid="version-header" onClick={onVersionClick}>
+          {displayName}
+        </button>
+        <span data-testid="version-header-version">{version}</span>
+      </>
     ),
   })
 );
@@ -155,5 +160,31 @@ describe('BusinessProcessVersion', () => {
     expect(getBusinessProcessDocument).not.toHaveBeenCalled();
     expect(screen.queryByTestId('canvas')).toBeNull();
     expect(backHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the publish a version made in the header and leaves other versions as numbers', () => {
+    const versionList = {
+      versions: [
+        { version: 0.3, document: { revision: 1 } },
+        { version: 0.2, document: { revision: 1 } },
+        { version: 0.1 },
+      ].map((v) => JSON.stringify(v)),
+    } as never;
+
+    const { rerender } = renderWithQueryClient(
+      <BusinessProcessVersion {...props({ versionList, version: '0.2' })} />
+    );
+
+    expect(screen.getByTestId('version-header-version')).toHaveTextContent(
+      'v1 · 0.2'
+    );
+
+    rerender(
+      <BusinessProcessVersion {...props({ versionList, version: '0.3' })} />
+    );
+
+    expect(screen.getByTestId('version-header-version')).toHaveTextContent(
+      /^0\.3$/
+    );
   });
 });

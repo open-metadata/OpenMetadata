@@ -14,6 +14,7 @@
 import {
   declareUtf8,
   decodeBpmnBytes,
+  publishLabels,
   revisionLabel,
 } from './BpmnDocumentUtils';
 
@@ -77,5 +78,32 @@ describe('revisionLabel', () => {
   it('reads a publish count as v<n>, defaulting to v1', () => {
     expect(revisionLabel(4)).toBe('v4');
     expect(revisionLabel(undefined)).toBe('v1');
+  });
+});
+
+describe('publishLabels', () => {
+  const history = (...versions: object[]) =>
+    ({ versions: versions.map((v) => JSON.stringify(v)) } as never);
+
+  it('labels only the versions whose revision differs from the version before', () => {
+    const labels = publishLabels(
+      history(
+        { version: 0.4, document: { revision: 2 } },
+        { version: 0.3, document: { revision: 1 } },
+        { version: 0.2, document: { revision: 1 } },
+        { version: 0.1 }
+      )
+    );
+
+    expect([...labels]).toEqual([
+      [0.2, 'v1'],
+      [0.4, 'v2'],
+    ]);
+  });
+
+  it('labels a process created and published in one step', () => {
+    expect([
+      ...publishLabels(history({ version: 0.1, document: { revision: 1 } })),
+    ]).toEqual([[0.1, 'v1']]);
   });
 });

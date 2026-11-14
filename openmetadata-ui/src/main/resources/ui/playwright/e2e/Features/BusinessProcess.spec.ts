@@ -1166,6 +1166,14 @@ test.describe(
         'Unpublished changes'
       );
 
+      await page.getByTestId('process-status-badge').click();
+
+      await expect(page.getByTestId('version-button')).toHaveText('v1 · 0.2');
+      await expect(page.getByRole('button', { name: 'v1 0.2' })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'v0.1', exact: true })
+      ).toBeVisible();
+
       await publishable.visitEntityPage(dataConsumerPage);
 
       await expect(

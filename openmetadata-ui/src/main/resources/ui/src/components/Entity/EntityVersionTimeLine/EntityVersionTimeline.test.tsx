@@ -62,6 +62,24 @@ describe('VersionButton', () => {
     expect(versionNumber).toBeInTheDocument();
   });
 
+  it('shows the label with the version number beside it', () => {
+    render(
+      <VersionButton
+        isMajorVersion={isMajorVersion}
+        label="v4"
+        selected={selected}
+        version={{ ...version, version: '0.5' }}
+        onVersionSelect={onVersionSelect}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'v4 0.5' })).toBeInTheDocument();
+    expect(screen.getByText('v4')).toBeInTheDocument();
+    expect(screen.getByText('0.5')).toBeInTheDocument();
+    expect(screen.queryByText('v0.5')).toBeNull();
+    expect(screen.getByTestId('version-entry-v0.5')).toBeInTheDocument();
+  });
+
   it('renders change description', () => {
     render(
       <VersionButton

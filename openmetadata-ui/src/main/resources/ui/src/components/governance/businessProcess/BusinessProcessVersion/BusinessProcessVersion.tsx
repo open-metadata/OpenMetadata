@@ -22,6 +22,7 @@ import {
 import { EntityHistory } from '../../../../generated/type/entityHistory';
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { getBusinessProcessDocument } from '../../../../rest/businessProcessAPI';
+import { publishLabels } from '../../../../utils/BpmnDocumentUtils';
 import {
   getCommonExtraInfoForVersionDetails,
   getEntityVersionByField,
@@ -86,6 +87,9 @@ const BusinessProcessVersion: FC<BusinessProcessVersionProps> = ({
     .map(([field, key]) => t(key, { value: documentChanges?.[field] }))
     .join(' · ');
 
+  const labels = useMemo(() => publishLabels(versionList), [versionList]);
+  const label = labels.get(Number(version));
+
   const { data: xml } = useQuery({
     queryKey: ['businessProcessDocument', currentVersionData.id, sha256],
     queryFn: () => getBusinessProcessDocument(currentVersionData.id, version),
@@ -132,7 +136,7 @@ const BusinessProcessVersion: FC<BusinessProcessVersionProps> = ({
             ownerDisplayName={ownerDisplayName}
             ownerRef={ownerRef}
             tierDisplayName={tierDisplayName}
-            version={version}
+            version={label ? `${label} · ${version}` : version}
             onVersionClick={backHandler}
           />
           <Description
@@ -168,6 +172,7 @@ const BusinessProcessVersion: FC<BusinessProcessVersionProps> = ({
         currentVersion={version ?? ''}
         entityType={EntityType.BUSINESS_PROCESS}
         versionHandler={versionHandler}
+        versionLabels={labels}
         versionList={versionList}
         onBack={backHandler}
       />

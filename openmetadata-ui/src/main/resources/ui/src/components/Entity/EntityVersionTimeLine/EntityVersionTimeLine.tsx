@@ -33,6 +33,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
   versionHandler,
   onBack,
   entityType,
+  versionLabels,
 }) => {
   const { t } = useTranslation();
 
@@ -67,7 +68,12 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
         ) : null}
 
         {versions?.map((v) => {
-          return renderVersionButton(v, currentVersion, versionHandler);
+          return renderVersionButton(
+            v,
+            currentVersion,
+            versionHandler,
+            versionLabels
+          );
         })}
         {hiddenVersions?.length > 0 ? (
           <>
@@ -77,7 +83,12 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
               triggerClassName="tw:block">
               <div className="version-hidden">
                 {hiddenVersions.map((v) =>
-                  renderVersionButton(v, currentVersion, versionHandler)
+                  renderVersionButton(
+                    v,
+                    currentVersion,
+                    versionHandler,
+                    versionLabels
+                  )
                 )}
               </div>
             </Tooltip>
@@ -100,7 +111,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
         ) : null}
       </div>
     );
-  }, [versionList, currentVersion, versionHandler]);
+  }, [versionList, currentVersion, versionHandler, versionLabels]);
 
   return (
     <aside

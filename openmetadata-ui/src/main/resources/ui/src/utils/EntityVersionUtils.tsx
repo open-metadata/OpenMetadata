@@ -176,7 +176,7 @@ export const renderVersionButton = (
   version: string,
   current: string,
   versionHandler: (version: string) => void,
-  className?: string
+  versionLabels?: ReadonlyMap<number, string>
 ) => {
   const currV = JSON.parse(version);
 
@@ -192,8 +192,8 @@ export const renderVersionButton = (
   return (
     <Fragment key={currV.version}>
       <VersionButton
-        className={className}
         isMajorVersion={majorVersionChecks()}
+        label={versionLabels?.get(Number(currV.version))}
         selected={toString(currV.version) === current}
         summary={getSummary({
           changeDescription: currV.changeDescription,

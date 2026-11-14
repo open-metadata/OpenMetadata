@@ -29,7 +29,15 @@ export const VersionButton = forwardRef<
   EntityVersionButtonProps
 >(
   (
-    { version, onVersionSelect, selected, isMajorVersion, className, summary },
+    {
+      version,
+      onVersionSelect,
+      selected,
+      isMajorVersion,
+      className,
+      label,
+      summary,
+    },
     ref
   ) => {
     const { t } = useTranslation();
@@ -40,11 +48,12 @@ export const VersionButton = forwardRef<
       name: updatedBy,
     });
 
-    const versionText = `v${parseFloat(versionNumber).toFixed(1)}`;
+    const number = parseFloat(versionNumber).toFixed(1);
+    const versionText = `v${number}`;
 
     return (
       <div
-        aria-label={versionText}
+        aria-label={label ? `${label} ${number}` : versionText}
         className={classNames(
           'timeline-content p-b-md cursor-pointer',
           className
@@ -79,7 +88,14 @@ export const VersionButton = forwardRef<
             className={classNames('d-flex font-medium', {
               'text-primary': selected,
             })}>
-            <span>{versionText}</span>
+            <span>
+              {label ?? versionText}
+              {label ? (
+                <span className="tw:ml-1.5 tw:text-xs tw:font-normal tw:text-tertiary">
+                  {number}
+                </span>
+              ) : null}
+            </span>
             {isMajorVersion ? (
               <span
                 className="m-l-xs text-xs font-medium text-grey-body tw-bg-tag p-x-xs p-y-xss bg-grey rounded-4"

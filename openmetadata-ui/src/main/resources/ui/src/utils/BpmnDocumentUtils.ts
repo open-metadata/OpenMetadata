@@ -12,6 +12,8 @@
  */
 
 import { MODEL_NS } from '../components/governance/businessProcess/ProcessCanvas/bpmnParse.utils';
+import { BusinessProcess } from '../generated/entity/data/businessProcess';
+import { EntityHistory } from '../generated/type/entityHistory';
 
 export const XML_DECLARATION = /^\s*<\?xml[^>]*\?>/;
 const DECLARED_ENCODING = /^\s*<\?xml[^>]*\sencoding\s*=\s*["']([^"']+)["']/;
@@ -69,4 +71,29 @@ export const elementsById = (doc: Document): Map<string, Element> => {
   });
 
   return byId;
+};
+
+/**
+ * Entity version number to the label of the publish that version made. A version is a publish when
+ * its revision differs from the next older version's: an owner or description edit after a publish
+ * keeps the revision it carried.
+ */
+export const publishLabels = ({
+  versions = [],
+}: EntityHistory): ReadonlyMap<number, string> => {
+  const snapshots = versions
+    .map((v) => JSON.parse(v) as Pick<BusinessProcess, 'version' | 'document'>)
+    .sort((a, b) => (a.version ?? 0) - (b.version ?? 0));
+
+  return new Map(
+    snapshots.flatMap(({ version, document }, i) => {
+      const revision = document?.revision;
+
+      return version !== undefined &&
+        revision !== undefined &&
+        revision !== snapshots[i - 1]?.document?.revision
+        ? [[version, revisionLabel(revision)] as const]
+        : [];
+    })
+  );
 };
