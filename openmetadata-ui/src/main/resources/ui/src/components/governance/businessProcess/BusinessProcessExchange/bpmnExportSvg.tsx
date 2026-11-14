@@ -12,15 +12,19 @@
  */
 
 import { renderToStaticMarkup } from 'react-dom/server';
+import { resolveCssColor } from '../../../../utils/common/cssColor.utils';
 import { parseBpmnXml } from '../ProcessCanvas/bpmnParse.utils';
 import BpmnSvg from '../ProcessCanvas/BpmnSvg';
 
 const CSS_VARIABLE = /var\(--[\w-]+,\s*([^)]+)\)/g;
+const resolveVariable = (variable: string, fallback: string) =>
+  resolveCssColor(variable, fallback.trim());
 const TEST_ID = / data-testid="[^"]*"/g;
 
 /**
  * The static diagram as a standalone file: no selection or link badges, and
- * every theme variable resolved to its fallback colour.
+ * every theme variable resolved to the colour the canvas shows, or to its
+ * fallback when the page cannot resolve it.
  */
 export const toSvgFile = (xml: string): string | undefined => {
   const parsed = parseBpmnXml(xml);
@@ -30,6 +34,6 @@ export const toSvgFile = (xml: string): string | undefined => {
   const markup = renderToStaticMarkup(<BpmnSvg model={parsed.model} />);
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n${markup
-    .replace(CSS_VARIABLE, '$1')
+    .replace(CSS_VARIABLE, resolveVariable)
     .replace(TEST_ID, '')}`;
 };

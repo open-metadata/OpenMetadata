@@ -182,6 +182,27 @@ describe('toSvgFile', () => {
     expect(parseBpmnXml(XML).ok).toBe(true);
   });
 
+  describe('theme colours', () => {
+    const STEP = '--tw-color-utility-success-50';
+
+    afterEach(() => {
+      document.documentElement.removeAttribute('style');
+    });
+
+    it('carries the colour the page resolves for a theme variable', () => {
+      document.documentElement.style.setProperty(STEP, 'rgb(236, 253, 243)');
+
+      expect(toSvgFile(XML)).toContain('rgb(236, 253, 243)');
+    });
+
+    it('keeps the fallback colour when the variable resolves to nothing', () => {
+      const svg = toSvgFile(XML) ?? '';
+
+      expect(svg).toContain('green');
+      expect(svg).not.toContain('rgb(236, 253, 243)');
+    });
+  });
+
   it('gives nothing for a document that does not parse', () => {
     expect(toSvgFile('<nope')).toBeUndefined();
   });
