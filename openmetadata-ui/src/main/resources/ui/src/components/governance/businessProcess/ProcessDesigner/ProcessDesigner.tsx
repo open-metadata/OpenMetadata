@@ -35,7 +35,10 @@ import {
   getBusinessProcessDraft,
   publishBusinessProcess,
 } from '../../../../rest/businessProcessAPI';
-import { declareUtf8 } from '../../../../utils/BpmnDocumentUtils';
+import {
+  declareUtf8,
+  revisionLabel,
+} from '../../../../utils/BpmnDocumentUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
@@ -712,7 +715,7 @@ const ProcessDesigner = ({
       showSuccessToast(
         t('message.bpmn-published', {
           name: getEntityName(published),
-          version: `v${published.document?.revision ?? ''}`,
+          version: revisionLabel(published.document?.revision),
         })
       );
     } catch (error) {

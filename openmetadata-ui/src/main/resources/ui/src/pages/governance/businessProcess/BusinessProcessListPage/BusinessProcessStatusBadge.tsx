@@ -13,6 +13,7 @@
 import { BadgeWithDot } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { BusinessProcessSearchSource } from '../../../../interface/search.interface';
+import { revisionLabel } from '../../../../utils/BpmnDocumentUtils';
 import { statusOf } from './BusinessProcessListPage.utils';
 
 const BusinessProcessStatusBadge = ({
@@ -26,7 +27,7 @@ const BusinessProcessStatusBadge = ({
     draft: t('label.draft'),
     unpublishedChanges: t('label.unpublished-changes'),
     published: t('label.published-version', {
-      version: `v${row.revision ?? 1}`,
+      version: revisionLabel(row.revision),
     }),
   }[status];
   const color = {

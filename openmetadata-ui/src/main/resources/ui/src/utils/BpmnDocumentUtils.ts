@@ -22,6 +22,9 @@ const UTF16_BOMS: ReadonlyArray<[number, number, string]> = [
 ];
 const DECLARATION_SCAN_BYTES = 200;
 
+/** How a publish count reads in the UI. */
+export const revisionLabel = (revision = 1) => `v${revision}`;
+
 /** Decodes a BPMN file by its byte-order mark or declared encoding, falling back to UTF-8. */
 export const decodeBpmnBytes = (input: ArrayBuffer | Uint8Array): string => {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);

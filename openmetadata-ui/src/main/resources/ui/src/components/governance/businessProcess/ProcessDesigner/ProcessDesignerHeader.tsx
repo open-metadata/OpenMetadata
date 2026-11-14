@@ -23,6 +23,7 @@ import { Link } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { PublicationStatus } from '../../../../generated/entity/data/businessProcess';
+import { revisionLabel } from '../../../../utils/BpmnDocumentUtils';
 import { getVersionPath } from '../../../../utils/RouterUtils';
 
 interface ProcessDesignerHeaderProps {
@@ -54,7 +55,7 @@ const StatusBadge = ({
   if (status === 'Published') {
     return (
       <BadgeWithDot color="success" size="sm" type="pill-color">
-        {t('label.published-version', { version: `v${revision ?? 1}` })}
+        {t('label.published-version', { version: revisionLabel(revision) })}
       </BadgeWithDot>
     );
   }

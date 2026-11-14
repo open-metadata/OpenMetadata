@@ -11,7 +11,11 @@
  *  limitations under the License.
  */
 
-import { declareUtf8, decodeBpmnBytes } from './BpmnDocumentUtils';
+import {
+  declareUtf8,
+  decodeBpmnBytes,
+  revisionLabel,
+} from './BpmnDocumentUtils';
 
 const encode = (text: string, encoding: 'latin1' | 'utf-8') =>
   encoding === 'utf-8'
@@ -66,5 +70,12 @@ describe('declareUtf8', () => {
     ],
   ])('turns %s into %s', (xml, expected) => {
     expect(declareUtf8(xml)).toBe(expected);
+  });
+});
+
+describe('revisionLabel', () => {
+  it('reads a publish count as v<n>, defaulting to v1', () => {
+    expect(revisionLabel(4)).toBe('v4');
+    expect(revisionLabel(undefined)).toBe('v1');
   });
 });
