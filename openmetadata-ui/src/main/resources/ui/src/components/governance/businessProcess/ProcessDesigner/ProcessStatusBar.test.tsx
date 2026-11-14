@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { useTranslation } from 'react-i18next';
 import {
   Code,
@@ -67,26 +67,32 @@ const issue = (severity: Severity): Issue => ({
 });
 
 describe('ProcessStatusBar validation summary', () => {
-  it('reads one error and one warning, each in its own colour', async () => {
+  it('reads one error and one warning in the colour of the worst one', async () => {
     await mockCatalogTranslation('en-US');
     renderBar(3, 2, [issue(Severity.Error), issue(Severity.Warning)]);
+    const toggle = screen.getByTestId('process-validation-toggle');
 
-    expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
-      '1 error · 1 warning'
-    );
-    expect(screen.getByText('1 error')).toHaveClass('tw:text-error-primary');
-    expect(screen.getByText('1 warning')).toHaveClass(
-      'tw:text-warning-primary'
-    );
+    expect(toggle).toHaveTextContent('1 error · 1 warning');
+    expect(toggle).toHaveClass('tw:text-utility-error-600');
+  });
+
+  it('reads warnings alone in the warning colour', async () => {
+    await mockCatalogTranslation('en-US');
+    renderBar(3, 2, [issue(Severity.Warning), issue(Severity.Warning)]);
+    const toggle = screen.getByTestId('process-validation-toggle');
+
+    expect(toggle).toHaveTextContent('2 warnings');
+    expect(toggle).toHaveClass('tw:text-utility-warning-600');
   });
 
   it('reads Valid BPMN in the success colour', async () => {
     await mockCatalogTranslation('en-US');
     renderBar(3, 2, []);
 
-    expect(screen.getByText('Valid BPMN')).toHaveClass(
-      'tw:text-success-primary'
+    expect(screen.getByTestId('process-validation-toggle')).toHaveClass(
+      'tw:text-utility-success-600'
     );
+    expect(screen.getByText('Valid BPMN')).toBeInTheDocument();
   });
 
   it('reads the summary in Russian with the plural form of each count', async () => {
@@ -113,9 +119,46 @@ describe('ProcessStatusBar validation summary', () => {
     expect(screen.getByTestId('process-validation-toggle')).toHaveTextContent(
       '1 warning / 1 error'
     );
-    expect(screen.getByText('1 error')).toHaveClass('tw:text-error-primary');
-    expect(screen.getByText('1 warning')).toHaveClass(
-      'tw:text-warning-primary'
+  });
+});
+
+describe('ProcessStatusBar issue list', () => {
+  const renderOpen = (issues: readonly Issue[], onSelect = jest.fn()) =>
+    render(
+      <ProcessStatusBar
+        isIssueListOpen
+        elementCount={1}
+        flowCount={0}
+        issues={issues}
+        nameOf={() => 'Start'}
+        onIssueListOpenChange={jest.fn()}
+        onSelectIssue={onSelect}
+      />
     );
+
+  it('says the diagram is ready to publish when nothing is wrong', async () => {
+    await mockCatalogTranslation('en-US');
+    renderOpen([]);
+
+    expect(screen.getByTestId('process-issue-list')).toHaveTextContent(
+      'No problems found. This diagram is ready to publish.'
+    );
+  });
+
+  it('lists each issue under a Validation heading and selects the element it names', async () => {
+    await mockCatalogTranslation('en-US');
+    const onSelect = jest.fn();
+    renderOpen(
+      [{ ...issue(Severity.Warning), elementId: 'S1' }, issue(Severity.Error)],
+      onSelect
+    );
+    const list = screen.getByTestId('process-issue-list');
+
+    expect(list).toHaveTextContent('Validation');
+    expect(screen.getByTestId('process-issue-1')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('process-issue-0'));
+
+    expect(onSelect).toHaveBeenCalledWith('S1');
   });
 });

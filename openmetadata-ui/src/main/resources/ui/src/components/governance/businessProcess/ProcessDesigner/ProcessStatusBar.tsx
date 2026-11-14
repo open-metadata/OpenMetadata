@@ -11,13 +11,13 @@
  *  limitations under the License.
  */
 
-import { Box, Button, Typography } from '@openmetadata/ui-core-components';
+import { Typography } from '@openmetadata/ui-core-components';
 import {
   AlertCircle,
   CheckCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
-import { Fragment } from 'react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Issue,
@@ -43,72 +43,132 @@ interface ProcessStatusBarProps {
 
 const formatTime = (millis: number) =>
   new Date(millis).toLocaleTimeString([], {
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
   });
 
-const SUMMARY_COLORS: Record<
-  SummaryPart['kind'],
-  'danger' | 'success' | 'warning'
-> = {
-  error: 'danger',
-  warning: 'warning',
-  valid: 'success',
+/** One colour for the whole summary: the worst severity it counts. */
+const SUMMARY_COLORS: Record<SummaryPart['kind'], string> = {
+  error: 'tw:text-utility-error-600',
+  warning: 'tw:text-utility-warning-600',
+  valid: 'tw:text-utility-success-600',
+};
+
+const DOT_COLORS: Record<Severity, string> = {
+  [Severity.Error]: 'tw:bg-utility-error-500',
+  [Severity.Warning]: 'tw:bg-utility-warning-500',
 };
 
 /** Only for a catalog whose message lost a placeholder, so the counts still read apart. */
 const FALLBACK_SEPARATOR = ' · ';
 
-interface SummarySegment {
-  text: string;
-  kind?: SummaryPart['kind'];
-}
+const BAR_CLASS = [
+  'tw:relative tw:flex tw:h-9 tw:shrink-0 tw:items-center tw:gap-4 tw:border-t tw:border-secondary',
+  'tw:bg-primary tw:px-4 tw:text-xs tw:text-tertiary',
+].join(' ');
 
-/**
- * The summary as the catalog words it, split so each count keeps its colour: with both an error and a
- * warning count the message places them and the separator, otherwise the one part stands alone.
- */
-const summarySegments = (
-  parts: SummaryPart[],
-  t: TFunction
-): SummarySegment[] => {
-  if (parts.length < 2) {
-    return parts;
-  }
-  const summary = t('message.bpmn-issue-summary', {
-    errors: parts[0].text,
-    warnings: parts[1].text,
-  });
-  if (parts.some((part) => !summary.includes(part.text))) {
-    return parts.flatMap((part, index) =>
-      index === 0 ? [part] : [{ text: FALLBACK_SEPARATOR }, part]
-    );
-  }
-  const placed = parts
-    .map((part) => ({ part, at: summary.indexOf(part.text) }))
-    .sort((a, b) => a.at - b.at);
+const TOGGLE_CLASS = [
+  'tw:-ml-2 tw:flex tw:cursor-pointer tw:items-center tw:gap-1.5 tw:rounded-md tw:px-2 tw:py-[3px]',
+  'tw:text-xs tw:font-medium tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2',
+].join(' ');
 
-  return placed.flatMap(({ part, at }, index) => {
-    const from =
-      index === 0
-        ? 0
-        : placed[index - 1].at + placed[index - 1].part.text.length;
+const LIST_CLASS = [
+  'tw:absolute tw:bottom-[calc(100%+6px)] tw:left-2 tw:z-41 tw:m-0 tw:flex tw:max-h-80 tw:w-95 tw:max-w-full',
+  'tw:list-none tw:flex-col tw:overflow-y-auto tw:rounded-[10px] tw:border tw:border-secondary',
+  'tw:bg-floating tw:p-1.5 tw:shadow-lg',
+].join(' ');
 
-    return [
-      ...(at > from ? [{ text: summary.slice(from, at) }] : []),
-      part,
-      ...(index === placed.length - 1
-        ? [{ text: summary.slice(at + part.text.length) }]
-        : []),
-    ].filter(({ text }) => text !== '');
-  });
+const ISSUE_CLASS = [
+  'tw:flex tw:w-full tw:cursor-pointer tw:items-start tw:gap-2 tw:rounded-md tw:px-2.5 tw:py-2',
+  'tw:text-left tw:text-[13px] tw:text-secondary tw:outline-focus-ring tw:hover:bg-secondary',
+  'tw:focus-visible:outline-2 tw:disabled:cursor-default',
+].join(' ');
+
+const summaryOf = (issues: readonly Issue[], t: TFunction) => {
+  const parts = issueSummaryParts(issues, t);
+  const placed =
+    parts.length > 1
+      ? t('message.bpmn-issue-summary', {
+          errors: parts[0].text,
+          warnings: parts[1].text,
+        })
+      : parts[0].text;
+
+  return {
+    kind: parts[0].kind,
+    text: parts.every(({ text }) => placed.includes(text))
+      ? placed
+      : parts.map(({ text }) => text).join(FALLBACK_SEPARATOR),
+  };
 };
 
-const ISSUE_LIST_CLASS = [
-  'tw:absolute tw:bottom-full tw:left-0 tw:z-10 tw:m-0 tw:max-h-64 tw:w-96 tw:max-w-full',
-  'tw:list-none tw:overflow-y-auto tw:rounded-lg tw:border tw:border-secondary',
-  'tw:bg-floating tw:p-2 tw:shadow-lg',
-].join(' ');
+interface IssueListProps extends Pick<ProcessStatusBarProps, 'nameOf'> {
+  issues: readonly Issue[];
+  onClose: () => void;
+  onSelect: (elementId?: string) => void;
+}
+
+const IssueList = ({ issues, nameOf, onClose, onSelect }: IssueListProps) => {
+  const { t } = useTranslation();
+
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    document.addEventListener('keydown', close);
+
+    return () => document.removeEventListener('keydown', close);
+  }, [onClose]);
+
+  return (
+    <>
+      <div
+        aria-hidden
+        className="tw:fixed tw:inset-0 tw:z-40"
+        onClick={onClose}
+      />
+      <ul
+        aria-label={t('label.issue-plural')}
+        className={LIST_CLASS}
+        data-testid="process-issue-list">
+        <li className="tw:px-2.5 tw:py-2">
+          <Typography size="text-sm" weight="semibold">
+            {t('label.validation')}
+          </Typography>
+        </li>
+        {issues.map((issue, index) => (
+          <li key={`${issue.code}-${issue.elementId ?? index}`}>
+            <button
+              className={ISSUE_CLASS}
+              data-testid={`process-issue-${index}`}
+              disabled={!issue.elementId}
+              type="button"
+              onClick={() => onSelect(issue.elementId)}>
+              <span
+                aria-hidden
+                className={`tw:mt-1.25 tw:size-2 tw:shrink-0 tw:rounded-full ${
+                  DOT_COLORS[issue.severity]
+                }`}
+              />
+              <span className="tw:sr-only">
+                {issue.severity === Severity.Error
+                  ? t('label.error')
+                  : t('label.warning')}
+                {': '}
+              </span>
+              {issueText(issue, nameOf(issue.elementId), t)}
+            </button>
+          </li>
+        ))}
+        {issues.length === 0 && (
+          <li className="tw:px-2.5 tw:pt-2 tw:pb-3">
+            <Typography color="secondary" size="text-sm">
+              {t('message.bpmn-no-issues')}
+            </Typography>
+          </li>
+        )}
+      </ul>
+    </>
+  );
+};
 
 const ProcessStatusBar = ({
   elementCount,
@@ -121,87 +181,43 @@ const ProcessStatusBar = ({
   onSelectIssue,
 }: ProcessStatusBarProps) => {
   const { t } = useTranslation();
-  const hasIssues = (issues?.length ?? 0) > 0;
-  const Icon = hasIssues ? AlertCircle : CheckCircle;
+  const Icon = issues?.length ? AlertCircle : CheckCircle;
+  const summary = issues && summaryOf(issues, t);
 
   return (
-    <div
-      className="tw:relative tw:border-t tw:border-secondary"
-      data-testid="process-designer-status">
-      {isIssueListOpen && hasIssues && (
-        <ul
-          aria-label={t('label.issue-plural')}
-          className={ISSUE_LIST_CLASS}
-          data-testid="process-issue-list">
-          {issues?.map((issue, index) => (
-            <li key={`${issue.code}-${issue.elementId ?? index}`}>
-              <Button
-                wrap
-                color="link-gray"
-                data-testid={`process-issue-${index}`}
-                iconLeading={AlertCircle}
-                isDisabled={!issue.elementId}
-                size="sm"
-                onPress={() => onSelectIssue(issue.elementId)}>
-                {issue.severity === Severity.Error
-                  ? t('label.error')
-                  : t('label.warning')}
-                {': '}
-                {issueText(issue, nameOf(issue.elementId), t)}
-              </Button>
-            </li>
-          ))}
-        </ul>
+    <div className={BAR_CLASS} data-testid="process-designer-status">
+      {summary && (
+        <button
+          aria-expanded={isIssueListOpen}
+          className={`${TOGGLE_CLASS} ${SUMMARY_COLORS[summary.kind]}`}
+          data-testid="process-validation-toggle"
+          type="button"
+          onClick={() => onIssueListOpenChange(!isIssueListOpen)}>
+          <Icon aria-hidden className="tw:size-3.5" />
+          {summary.text}
+        </button>
       )}
-      <Box align="center" className="tw:px-4 tw:py-2" gap={4} justify="between">
-        <Box align="center" gap={4}>
-          {issues && (
-            <Button
-              aria-expanded={isIssueListOpen}
-              color="link-gray"
-              data-testid="process-validation-toggle"
-              iconLeading={Icon}
-              isDisabled={!hasIssues}
-              size="sm"
-              onPress={() => onIssueListOpenChange(!isIssueListOpen)}>
-              {summarySegments(issueSummaryParts(issues, t), t).map(
-                ({ kind, text }) => (
-                  <Fragment key={`${kind ?? 'text'}-${text}`}>
-                    {kind ? (
-                      <Typography color={SUMMARY_COLORS[kind]} size="text-sm">
-                        {text}
-                      </Typography>
-                    ) : (
-                      text
-                    )}
-                  </Fragment>
-                )
-              )}
-            </Button>
-          )}
-          <Typography color="secondary" size="text-xs">
-            {t('message.bpmn-elements-and-flows', {
-              elements: t('message.bpmn-element-count', {
-                count: elementCount,
-              }),
-              flows: t('message.bpmn-flow-count', { count: flowCount }),
-            })}
-          </Typography>
-        </Box>
-        <Box align="center" gap={4}>
-          {savedAt !== undefined && (
-            <Typography
-              color="secondary"
-              data-testid="process-saved-at"
-              size="text-xs">
-              {t('label.saved-at-time', { time: formatTime(savedAt) })}
-            </Typography>
-          )}
-          <Typography color="secondary" size="text-xs">
-            {t('label.bpmn-version')}
-          </Typography>
-        </Box>
-      </Box>
+      <span>
+        {t('message.bpmn-elements-and-flows', {
+          elements: t('message.bpmn-element-count', { count: elementCount }),
+          flows: t('message.bpmn-flow-count', { count: flowCount }),
+        })}
+      </span>
+      <span className="tw:flex-1" />
+      {savedAt !== undefined && (
+        <span data-testid="process-saved-at">
+          {t('label.saved-at-time', { time: formatTime(savedAt) })}
+        </span>
+      )}
+      <span className="tw:font-mono">{t('label.bpmn-version')}</span>
+      {issues && isIssueListOpen && (
+        <IssueList
+          issues={issues}
+          nameOf={nameOf}
+          onClose={() => onIssueListOpenChange(false)}
+          onSelect={onSelectIssue}
+        />
+      )}
     </div>
   );
 };
