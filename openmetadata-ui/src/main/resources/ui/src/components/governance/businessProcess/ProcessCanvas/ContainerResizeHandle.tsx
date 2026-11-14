@@ -28,7 +28,9 @@ import { useShapeResize } from './useShapeResize';
 
 /** WCAG 2.5.8 asks for 24 screen pixels; the extra one absorbs the zoom transform's rounding. */
 const HIT_SIZE = 25;
-const DOT_SIZE = 10;
+/** The prototype's 12px square, centred 2px inside the corner. */
+const DOT_SIZE = 12;
+const DOT_INSET = 2;
 /** Above every shape and flow, so no child of the container can cover the handle. */
 const HANDLE_LAYER = 10000;
 
@@ -97,8 +99,17 @@ export const ContainerResizeHandle = ({
           onResizeEnd={handleResizeEnd}
           onResizeStart={resize.onResizeStart}>
           <span
-            className="tw:absolute tw:top-1/2 tw:left-1/2 tw:-translate-x-1/2 tw:-translate-y-1/2 tw:rounded-xs tw:border tw:border-solid tw:border-white tw:bg-brand-solid tw:pointer-events-none"
-            style={{ width: DOT_SIZE / zoom, height: DOT_SIZE / zoom }}
+            className="tw:absolute tw:top-1/2 tw:left-1/2 tw:border-solid tw:border-utility-brand-600 tw:bg-primary tw:pointer-events-none"
+            style={{
+              borderRadius: 3 / zoom,
+              borderWidth: 1.5 / zoom,
+              boxSizing: 'border-box',
+              height: DOT_SIZE / zoom,
+              transform: `translate(calc(-50% - ${
+                DOT_INSET / zoom
+              }px), calc(-50% - ${DOT_INSET / zoom}px))`,
+              width: DOT_SIZE / zoom,
+            }}
           />
         </NodeResizeControl>
       </div>

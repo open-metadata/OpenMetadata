@@ -143,8 +143,14 @@ describe('ProcessCanvas on the real React Flow', () => {
         return Math.round(Number(drawing?.getAttribute(side) ?? 0));
       };
 
-    // React Flow then fits the view, here at its 125 % ceiling, so 25 pixels are 20 units
-    const layOut = () => act(() => Promise.resolve());
+    // The canvas then fits the view, here in a 2000 x 1500 pane at its 125 % ceiling, so 25 pixels are 20 units
+    const layOut = async () => {
+      await act(() => Promise.resolve());
+      // React Flow is ready a millisecond after it mounts; the canvas fits the view then, on the next frame
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+      });
+    };
 
     beforeEach(() => {
       window.ResizeObserver = jest
@@ -159,6 +165,9 @@ describe('ProcessCanvas on the real React Flow', () => {
           })
         );
       measures.push(
+        jest
+          .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+          .mockReturnValue(new DOMRect(0, 0, 2000, 1500)),
         jest
           .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
           .mockImplementation(drawnSize('width')),

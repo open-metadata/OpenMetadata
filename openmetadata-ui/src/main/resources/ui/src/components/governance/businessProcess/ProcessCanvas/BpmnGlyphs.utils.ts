@@ -14,8 +14,16 @@
 import { Point } from './bpmn.types';
 import { CHAR_WIDTH, CORNER_RADIUS } from './BpmnGlyphs.constants';
 
-export const wrapText = (text: string, maxWidth: number): string[] => {
-  const perLine = Math.max(4, Math.floor(maxWidth / CHAR_WIDTH));
+/** Breaks `text` into lines of at most `maxWidth` pixels, estimating a character's width from the 11px base. */
+export const wrapText = (
+  text: string,
+  maxWidth: number,
+  fontSize = 11
+): string[] => {
+  const perLine = Math.max(
+    4,
+    Math.floor(maxWidth / ((CHAR_WIDTH * fontSize) / 11))
+  );
   const lines: string[] = [];
   text.split('\n').forEach((paragraph) => {
     let current = '';
@@ -90,6 +98,48 @@ export const directionAway = (
   const length = Math.hypot(to.x - from.x, to.y - from.y);
 
   return { dx: (to.x - from.x) / length, dy: (to.y - from.y) / length };
+};
+
+/**
+ * The edge's label spot: the middle of its longest segment, or beside it when that runs vertically.
+ * A segment out of a gateway counts triple, so the label stays by the branch.
+ */
+export const edgeLabelSpot = (
+  points: readonly Point[],
+  isFromGateway: boolean
+): { x: number; y: number; anchor: 'middle' | 'start' } => {
+  let best = 0;
+  let bestLength = -1;
+  for (let i = 0; i < points.length - 1; i++) {
+    const length = Math.hypot(
+      points[i + 1].x - points[i].x,
+      points[i + 1].y - points[i].y
+    );
+    const weighted =
+      i === 0 && isFromGateway && length > 30 ? length * 3 : length;
+    if (weighted > bestLength) {
+      bestLength = weighted;
+      best = i;
+    }
+  }
+  const [a, b] = [points[best], points[best + 1] ?? points[best]];
+
+  return Math.abs(b.y - a.y) < Math.abs(b.x - a.x)
+    ? { x: (a.x + b.x) / 2, y: a.y - 7, anchor: 'middle' }
+    : { x: a.x + 8, y: (a.y + b.y) / 2 + 4, anchor: 'start' };
+};
+
+/** The default-flow slash: 12px along the first segment, 6px long across it. */
+export const defaultSlash = (points: readonly Point[]): string => {
+  const [p0, p1] = [points[0], points[1] ?? points[0]];
+  const length = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
+  const [ux, uy] = [(p1.x - p0.x) / length, (p1.y - p0.y) / length];
+  const [nx, ny] = [-uy, ux];
+  const [cx, cy] = [p0.x + ux * 12, p0.y + uy * 12];
+
+  return `M${cx - ux * 3 - nx * 5},${cy - uy * 3 - ny * 5} L${
+    cx + ux * 3 + nx * 5
+  },${cy + uy * 3 + ny * 5}`;
 };
 
 export const arrowPoints = (

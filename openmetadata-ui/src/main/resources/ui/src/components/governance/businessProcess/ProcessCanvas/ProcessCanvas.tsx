@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import ReactFlow, {
   applyNodeChanges,
   Background,
+  BackgroundVariant,
   ConnectionMode,
   Edge,
   EdgeProps,
@@ -38,12 +39,7 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { BpmnDiagram, BpmnModel } from './bpmn.types';
-import {
-  DRAG_THRESHOLD,
-  MAX_FIT_ZOOM,
-  MAX_ZOOM,
-  MIN_ZOOM,
-} from './bpmnEdit.constants';
+import { DRAG_THRESHOLD, MAX_ZOOM, MIN_ZOOM } from './bpmnEdit.constants';
 import {
   FlowEdgeData,
   FLOW_EDGE_TYPE,
@@ -51,10 +47,14 @@ import {
   SHAPE_NODE_TYPE,
 } from './bpmnFlow.utils';
 import { EdgeGlyph, GlyphTextContext, ShapeGlyph } from './BpmnGlyphs';
-import { POOL_BAND } from './BpmnGlyphs.constants';
+import { BRAND_600, GRAY_300, PAPER, POOL_BAND } from './BpmnGlyphs.constants';
 import { parseBpmnXml } from './bpmnParse.utils';
 import CanvasControls from './CanvasControls';
-import { CanvasOverlays, SelectionAnnouncement } from './CanvasOverlays';
+import {
+  CanvasOverlays,
+  EmptyDiagram,
+  SelectionAnnouncement,
+} from './CanvasOverlays';
 import { ContainerResizeHandle } from './ContainerResizeHandle';
 import {
   buildGraph,
@@ -64,11 +64,12 @@ import {
   snapChange,
 } from './ProcessCanvas.graph';
 import { ProcessCanvasEdit, ProcessCanvasProps } from './ProcessCanvas.types';
-import { parseFailureText } from './ProcessCanvas.utils';
+import { connectTargetId, parseFailureText } from './ProcessCanvas.utils';
 import ProcessPalette from './ProcessPalette';
 import { useAddElement } from './useAddElement';
 import { useCanvasKeys } from './useCanvasKeys';
 import { useConnect } from './useConnect';
+import { useFitDiagram } from './useFitDiagram';
 import { useFocusNewSelection } from './useFocusNewSelection';
 import { useHeaderDrag } from './useHeaderDrag';
 import { useRename } from './useRename';
@@ -80,6 +81,16 @@ const HIT_WIDTH = 14;
 const NO_LINKS: Readonly<Record<string, number>> = {};
 const MIN_SHAPE_SIZE = 30;
 const HIDDEN_HANDLE = 'tw:opacity-0 tw:pointer-events-none';
+const GRID_GAP = 20;
+const DOT_SIZE = 2;
+const RESIZE_HANDLE_STYLE = {
+  background: PAPER,
+  border: `1.5px solid ${BRAND_600}`,
+  borderRadius: 2,
+  height: 8,
+  width: 8,
+};
+const RESIZE_LINE_STYLE = { borderColor: 'transparent' };
 
 const sizeSelector =
   (id: string, key: 'width' | 'height') => (state: ReactFlowState) =>
@@ -126,6 +137,8 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
       {isEditable && selected && !isContainer && (
         <NodeResizer
           isVisible
+          handleStyle={RESIZE_HANDLE_STYLE}
+          lineStyle={RESIZE_LINE_STYLE}
           minHeight={MIN_SHAPE_SIZE}
           minWidth={MIN_SHAPE_SIZE}
           onResizeEnd={resize.onResizeEnd}
@@ -151,6 +164,7 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
         width={width}>
         <ShapeGlyph
           info={data.info}
+          isConnectTarget={data.isConnectTarget}
           isSelected={selected}
           linkCount={data.linkCount}
           shape={{ ...data.shape, bounds: { ...bounds, width, height } }}
@@ -178,8 +192,8 @@ const BpmnFlowEdge = ({ data, selected }: EdgeProps<FlowEdgeData>) => {
     <g data-testid={`bpmn-edge-${data.info.id}`}>
       <EdgeGlyph
         info={data.info}
+        isFromGateway={data.isFromGateway}
         isSelected={selected}
-        label={data.label}
         points={data.points}
       />
       <polyline
@@ -216,6 +230,7 @@ const ModelCanvas = ({
 
   const [isSnapOn, setSnapOn] = useState(true);
   const [isDragging, setDragging] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string>();
   const [flowNodes, setFlowNodes] = useState<Node<ShapeNodeData>[]>([]);
 
   const isSnapOnRef = useRef(isSnapOn);
@@ -267,10 +282,15 @@ const ModelCanvas = ({
   );
   useEffect(() => setFlowNodes(graph.nodes), [graph.nodes]);
 
+  const targetId = connectTargetId(connect.connecting, hoveredId);
   const nodes = useMemo(
     () =>
-      flowNodes.map((n) => ({ ...n, selected: n.id === selectedElementId })),
-    [flowNodes, selectedElementId]
+      flowNodes.map((n) => ({
+        ...n,
+        selected: n.id === selectedElementId,
+        data: n.id === targetId ? { ...n.data, isConnectTarget: true } : n.data,
+      })),
+    [flowNodes, selectedElementId, targetId]
   );
   const edges = useMemo(
     () =>
@@ -344,6 +364,8 @@ const ModelCanvas = ({
     [startRename]
   );
 
+  const fit = useFitDiagram(hostRef, diagram);
+
   const selected =
     model.shapes.get(selectedElementId ?? '') ??
     model.edges.get(selectedElementId ?? '');
@@ -354,10 +376,10 @@ const ModelCanvas = ({
       data-testid="process-canvas-layout">
       {edit && <ProcessPalette onAdd={handleAddAtCenter} />}
       <Card
-        className="tw:relative tw:min-w-0 tw:flex-1 tw:h-full tw:overflow-hidden tw:bg-surface"
+        className="tw:relative tw:min-w-0 tw:flex-1 tw:h-full tw:overflow-hidden"
         data-testid="process-canvas">
         <div
-          className="tw:relative tw:size-full"
+          className="tw:relative tw:size-full tw:bg-secondary_subtle"
           ref={hostRef}
           role="presentation"
           onDragOver={(event) => edit && event.preventDefault()}
@@ -369,7 +391,6 @@ const ModelCanvas = ({
           <ReactFlow
             disableKeyboardA11y
             elementsSelectable
-            fitView
             panOnDrag
             panOnScroll
             zoomOnPinch
@@ -379,7 +400,6 @@ const ModelCanvas = ({
             edgeTypes={edgeTypes}
             edges={edges}
             elevateNodesOnSelect={false}
-            fitViewOptions={{ padding: 0.1, maxZoom: MAX_FIT_ZOOM }}
             maxZoom={MAX_ZOOM}
             minZoom={MIN_ZOOM}
             multiSelectionKeyCode={null}
@@ -394,13 +414,21 @@ const ModelCanvas = ({
             zoomOnScroll={false}
             onEdgeClick={handleEdgeClick}
             onEdgeDoubleClick={handleRenameRequest}
+            onInit={fit}
             onNodeClick={handleNodeClick}
             onNodeDoubleClick={handleRenameRequest}
             onNodeDragStart={handleNodeDragStart}
             onNodeDragStop={handleNodeDragStop}
+            onNodeMouseEnter={(_, node) => setHoveredId(node.id)}
+            onNodeMouseLeave={() => setHoveredId(undefined)}
             onNodesChange={edit ? handleNodesChange : undefined}
             onPaneClick={handlePaneClick}>
-            <Background />
+            <Background
+              color={GRAY_300}
+              gap={GRID_GAP}
+              size={DOT_SIZE}
+              variant={BackgroundVariant.Dots}
+            />
             <ContainerResizeHandle
               edit={edit}
               shape={model.shapes.get(selectedElementId ?? '')}
@@ -418,6 +446,7 @@ const ModelCanvas = ({
                   onUndo: edit.onUndo,
                 }
               }
+              onFit={() => fit()}
             />
           </ReactFlow>
           <CanvasOverlays
@@ -439,6 +468,7 @@ const ModelCanvas = ({
             onRenameDone={stopRename}
             onRenameFocusReturn={focusRenamed}
           />
+          {diagram.shapes.length === 0 && <EmptyDiagram />}
           <SelectionAnnouncement selected={selected} />
         </div>
       </Card>

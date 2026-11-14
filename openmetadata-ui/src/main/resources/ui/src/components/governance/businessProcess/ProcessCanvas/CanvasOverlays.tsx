@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
 import {
   PointerEvent as ReactPointerEvent,
   RefObject,
@@ -29,6 +28,7 @@ import {
   ShapeInfo,
 } from './bpmn.types';
 import { AddKind, FLOW_NODE_KINDS } from './bpmnEdit.constants';
+import { BRAND_500 } from './BpmnGlyphs.constants';
 import ContextPad from './ContextPad';
 import ElementRename from './ElementRename';
 import { Connecting, ProcessCanvasEdit, Renaming } from './ProcessCanvas.types';
@@ -40,6 +40,10 @@ import {
   Viewport,
 } from './ProcessCanvas.utils';
 
+const CONNECT_HINT = [
+  'tw:pointer-events-none tw:absolute tw:top-3.5 tw:left-1/2 tw:-translate-x-1/2 tw:whitespace-nowrap',
+  'tw:rounded-lg tw:bg-utility-gray-900 tw:px-3 tw:py-1.5 tw:text-sm tw:font-medium tw:text-white tw:shadow-lg',
+].join(' ');
 const MIN_RENAME_WIDTH = 160;
 const LANE_RENAME_WIDTH = 200;
 
@@ -90,6 +94,7 @@ export const PadOverlay = ({
       height={height * viewport[2]}
       right={corner.x}
       top={corner.y}
+      zoom={viewport[2]}
       onAppend={(kind: AddKind) => onAppend(selectedId, kind)}
       onConnect={onConnect}
       onDelete={() => onDelete(selectedId)}
@@ -137,8 +142,8 @@ export const ConnectOverlay = ({
           className="tw:pointer-events-none tw:absolute tw:inset-0 tw:size-full"
           data-testid="process-connect-preview">
           <line
-            stroke="currentColor"
-            strokeDasharray="4 3"
+            stroke={BRAND_500}
+            strokeDasharray="5 4"
             strokeWidth={1.5}
             x1={center.x}
             x2={pointer.x - host.x}
@@ -147,10 +152,8 @@ export const ConnectOverlay = ({
           />
         </svg>
       )}
-      <div
-        className="tw:pointer-events-none tw:absolute tw:top-3 tw:left-1/2 tw:-translate-x-1/2 tw:rounded-md tw:bg-primary tw:px-3 tw:py-1 tw:shadow-lg"
-        data-testid="process-connect-hint">
-        <Typography size="text-xs">{t('message.bpmn-connect-hint')}</Typography>
+      <div className={CONNECT_HINT} data-testid="process-connect-hint">
+        {t('message.bpmn-connect-hint')}
       </div>
     </>
   );
@@ -208,6 +211,26 @@ export const RenameOverlay = ({
       }}
       onFocusReturn={() => onFocusReturn(renaming.id)}
     />
+  );
+};
+
+/** What a diagram with no shapes shows, until the first element is dropped or a file is imported. */
+export const EmptyDiagram = () => {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      className="tw:pointer-events-none tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
+      data-testid="process-canvas-empty">
+      <div className="tw:flex tw:flex-col tw:items-center tw:gap-1.5 tw:text-center">
+        <div className="tw:text-md tw:font-semibold tw:text-primary">
+          {t('label.empty-diagram')}
+        </div>
+        <div className="tw:max-w-75 tw:text-sm tw:text-tertiary">
+          {t('message.bpmn-empty-diagram')}
+        </div>
+      </div>
+    </div>
   );
 };
 

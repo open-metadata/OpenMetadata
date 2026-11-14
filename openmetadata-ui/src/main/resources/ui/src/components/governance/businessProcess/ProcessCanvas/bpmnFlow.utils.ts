@@ -20,6 +20,7 @@ import {
   DiEdge,
   DiShape,
   EdgeInfo,
+  GATEWAY_KINDS,
   Point,
   ShapeInfo,
   ShapeMove,
@@ -31,6 +32,8 @@ export interface ShapeNodeData {
   shape: DiShape;
   linkCount: number;
   isEditable?: boolean;
+  /** the pointer is over this shape while a connection is drawn */
+  isConnectTarget?: boolean;
   /** called when a resize of this node ends */
   onResize?: (move: ShapeMove) => void;
   /** a press on the header band of a pool or lane, which moves it with its contents */
@@ -40,7 +43,8 @@ export interface ShapeNodeData {
 export interface FlowEdgeData {
   info: EdgeInfo;
   points: readonly Point[];
-  label?: Bounds;
+  /** the flow leaves a gateway */
+  isFromGateway: boolean;
 }
 
 export const SHAPE_NODE_TYPE = 'bpmnShape';
@@ -111,6 +115,7 @@ export interface DrawableEdge {
   /** shape ids at both ends; an association that ends on a flow resolves to that flow's source shape */
   sourceNode: string;
   targetNode: string;
+  isFromGateway: boolean;
 }
 
 /** Edges whose two ends are drawn; files that omit a shape's DI leave its edges dangling. */
@@ -131,8 +136,13 @@ export const drawableEdges = (
     const sourceNode = endNode(info?.sourceId);
     const targetNode = endNode(info?.targetId);
 
+    const sourceKind = sourceNode && model.shapes.get(sourceNode)?.kind;
+    const isFromGateway = Boolean(
+      sourceKind && (GATEWAY_KINDS as readonly string[]).includes(sourceKind)
+    );
+
     return info && sourceNode && targetNode
-      ? [{ info, di, sourceNode, targetNode }]
+      ? [{ info, di, sourceNode, targetNode, isFromGateway }]
       : [];
   });
 };
@@ -208,13 +218,19 @@ export const toFlowGraph = (
     });
 
   const edges = drawableEdges(model, diagram).map(
-    ({ info, di, sourceNode, targetNode }): Edge<FlowEdgeData> => ({
+    ({
+      info,
+      di,
+      sourceNode,
+      targetNode,
+      isFromGateway,
+    }): Edge<FlowEdgeData> => ({
       id: info.id,
       type: FLOW_EDGE_TYPE,
       source: sourceNode,
       target: targetNode,
       zIndex: edgeLayer,
-      data: { info, points: di.points, label: di.label },
+      data: { info, points: di.points, isFromGateway },
     })
   );
 

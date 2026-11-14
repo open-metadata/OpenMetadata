@@ -63,12 +63,12 @@ const BpmnSvg = ({
           />
         </g>
       ))}
-      {drawableEdges(model, diagram).map(({ info, di }) => (
+      {drawableEdges(model, diagram).map(({ info, di, isFromGateway }) => (
         <EdgeGlyph
           info={info}
+          isFromGateway={isFromGateway}
           isSelected={info.id === selectedElementId}
           key={info.id}
-          label={di.label}
           points={di.points}
         />
       ))}

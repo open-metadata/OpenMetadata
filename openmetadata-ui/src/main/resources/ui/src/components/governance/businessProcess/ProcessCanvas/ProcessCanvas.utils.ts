@@ -14,6 +14,7 @@
 import { TFunction } from 'i18next';
 import { startCase } from 'lodash';
 import {
+  Bounds,
   BpmnDiagram,
   BpmnModel,
   BpmnParseResult,
@@ -21,7 +22,13 @@ import {
   Point,
   ShapeInfo,
 } from './bpmn.types';
-import { AddKind, GRID_SIZE, PALETTE_GROUPS } from './bpmnEdit.constants';
+import {
+  AddKind,
+  GRID_SIZE,
+  MAX_FIT_ZOOM,
+  MIN_FIT_ZOOM,
+  PALETTE_GROUPS,
+} from './bpmnEdit.constants';
 import { polylineMidpoint } from './BpmnGlyphs.utils';
 
 const KIND_LABELS: Record<string, string> = {
@@ -180,3 +187,47 @@ export const defaultElementName = (
 
   return label ? t(label) : undefined;
 };
+
+export interface ViewportBox {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/**
+ * The viewport that shows every box with a margin of 90px left, 20px top and right, 26px below. The zoom stays
+ * between 0.3 and 1.25, and the diagram sits centered across and in the area above a 40px strip at the bottom.
+ */
+export const fitViewport = (
+  boxes: readonly Bounds[],
+  size: { width: number; height: number }
+): ViewportBox => {
+  if (boxes.length === 0) {
+    return { x: size.width / 2, y: size.height / 2, zoom: 1 };
+  }
+  const left = Math.min(...boxes.map((b) => b.x - 90));
+  const top = Math.min(...boxes.map((b) => b.y - 20));
+  const right = Math.max(...boxes.map((b) => b.x + b.width + 20));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height + 26));
+  const zoom = Math.max(
+    MIN_FIT_ZOOM,
+    Math.min(
+      MAX_FIT_ZOOM,
+      (size.width - 96) / (right - left),
+      (size.height - 140) / (bottom - top)
+    )
+  );
+
+  return {
+    x: (size.width - (right - left) * zoom) / 2 - left * zoom,
+    y: (size.height - 40 - (bottom - top) * zoom) / 2 - top * zoom,
+    zoom,
+  };
+};
+
+/** The shape under the pointer that a connection being drawn would end on: anything but its own source. */
+export const connectTargetId = (
+  connecting: { from: string } | undefined,
+  hoveredId: string | undefined
+): string | undefined =>
+  connecting && hoveredId !== connecting.from ? hoveredId : undefined;

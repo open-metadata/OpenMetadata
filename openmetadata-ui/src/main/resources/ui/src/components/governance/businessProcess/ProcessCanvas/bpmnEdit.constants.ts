@@ -66,6 +66,7 @@ export const MIN_LANE_HEIGHT = 100;
 export const MIN_ZOOM = 0.2;
 export const MAX_ZOOM = 3;
 export const MAX_FIT_ZOOM = 1.25;
+export const MIN_FIT_ZOOM = 0.3;
 
 export const FLOW_NODE_KINDS: ReadonlySet<string> = new Set([
   ...EVENT_KINDS,

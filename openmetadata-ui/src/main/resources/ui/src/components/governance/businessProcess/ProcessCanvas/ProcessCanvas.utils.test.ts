@@ -17,6 +17,7 @@ import { COLLABORATION_XML } from './ProcessCanvas.mock';
 import {
   accessibleName,
   defaultElementName,
+  fitViewport,
   renameAnchor,
   snapTo,
   toScreen,
@@ -132,5 +133,31 @@ describe('defaultElementName', () => {
   it('leaves events and gateways unnamed', () => {
     expect(defaultElementName('endEvent', t)).toBeUndefined();
     expect(defaultElementName('exclusiveGateway', t)).toBeUndefined();
+  });
+});
+
+describe('fitViewport', () => {
+  const size = { width: 1000, height: 640 };
+
+  it('centres an empty diagram at 100%', () => {
+    expect(fitViewport([], size)).toEqual({ x: 500, y: 320, zoom: 1 });
+  });
+
+  it('caps the zoom at 125% and centres the margin box above a 40px strip', () => {
+    const box = { x: 100, y: 100, width: 100, height: 60 };
+    const { x, y, zoom } = fitViewport([box], size);
+
+    expect(zoom).toBe(1.25);
+    // the margin box is 210 x 106 in diagram units: 90 left, 20 right, 20 top, 26 below
+    expect(x).toBeCloseTo((1000 - 210 * 1.25) / 2 - 10 * 1.25);
+    expect(y).toBeCloseTo((600 - 106 * 1.25) / 2 - 80 * 1.25);
+  });
+
+  it('shrinks a wide diagram to fit the width less 96px, but not below 30%', () => {
+    const wide = { x: 0, y: 0, width: 2000, height: 100 };
+    const huge = { x: 0, y: 0, width: 30000, height: 100 };
+
+    expect(fitViewport([wide], size).zoom).toBeCloseTo(904 / 2110);
+    expect(fitViewport([huge], size).zoom).toBe(0.3);
   });
 });

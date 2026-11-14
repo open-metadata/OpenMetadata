@@ -67,9 +67,7 @@ describe('ShapeGlyph', () => {
 
     expect(canvas.querySelector('text')).toBeNull();
     expect(canvas.querySelector('foreignObject div')?.textContent).toBe(
-      [...drawing.querySelectorAll('tspan')]
-        .map((t) => t.textContent)
-        .join('\n')
+      'Approve the purchase order'
     );
     expect(drawing.querySelectorAll('tspan').length).toBeGreaterThan(1);
     expect(drawing.querySelector('foreignObject')).toBeNull();
@@ -89,7 +87,7 @@ describe('ShapeGlyph', () => {
     expect(canvas.querySelector('foreignObject')).toBeNull();
     expect(name?.textContent).toBe('Sales');
     expect(name?.getAttribute('transform')).toBe(
-      'translate(15,60) rotate(-90)'
+      'translate(19,60) rotate(-90)'
     );
   });
 
@@ -185,7 +183,7 @@ describe('ShapeGlyph', () => {
     expect(c.querySelector('[data-marker="collection"]')).not.toBeNull();
     expect(
       c.querySelector('[data-direction="dataInput"]')?.getAttribute('fill')
-    ).toContain('--tw-background-color-surface');
+    ).toContain('--tw-background-color-primary');
   });
 
   it('uses only theme variables with named fallbacks for color', () => {
@@ -203,6 +201,90 @@ describe('ShapeGlyph', () => {
   });
 });
 
+describe('ShapeGlyph look', () => {
+  const ring = (kind: string) =>
+    inSvg(
+      <ShapeGlyph
+        info={shapeInfo({ kind: kind as 'startEvent' })}
+        shape={diShape({ bounds: { x: 0, y: 0, width: 36, height: 36 } })}
+      />
+    ).querySelector('circle');
+
+  it('draws start and end events with their own stroke colour and width', () => {
+    expect(ring('startEvent')?.getAttribute('stroke')).toContain(
+      '--tw-color-utility-success-600'
+    );
+    expect(ring('startEvent')?.getAttribute('stroke-width')).toBe('2');
+    expect(ring('endEvent')?.getAttribute('stroke')).toContain(
+      '--tw-color-utility-error-600'
+    );
+    expect(ring('endEvent')?.getAttribute('stroke-width')).toBe('3.5');
+    expect(ring('endEvent')?.getAttribute('r')).toBe('18');
+  });
+
+  it('outlines a selected shape 6px out, and a connect target solid in green', () => {
+    const outline = (props: {
+      isSelected?: boolean;
+      isConnectTarget?: boolean;
+    }) =>
+      inSvg(
+        <ShapeGlyph
+          info={shapeInfo({ kind: 'task' })}
+          shape={diShape({ bounds: { x: 0, y: 0, width: 100, height: 80 } })}
+          {...props}
+        />
+      ).querySelector('[data-marker="selection"]');
+
+    expect(outline({})).toBeNull();
+    expect(outline({ isSelected: true })?.getAttribute('x')).toBe('-6');
+    expect(outline({ isSelected: true })?.getAttribute('width')).toBe('112');
+    expect(
+      outline({ isSelected: true })?.getAttribute('stroke-dasharray')
+    ).toBe('4 3');
+    expect(
+      outline({ isConnectTarget: true })?.getAttribute('stroke-dasharray')
+    ).toBeNull();
+    expect(
+      outline({ isConnectTarget: true })?.getAttribute('stroke')
+    ).toContain('--tw-color-utility-success-500');
+  });
+
+  it('puts the asset count in a pill at the bottom right of an activity', () => {
+    const c = inSvg(
+      <ShapeGlyph
+        info={shapeInfo({ kind: 'task' })}
+        linkCount={3}
+        shape={diShape({ bounds: { x: 0, y: 0, width: 132, height: 76 } })}
+      />
+    );
+    const pill = c.querySelector('[data-testid="bpmn-link-badge"] rect');
+
+    expect([pill?.getAttribute('x'), pill?.getAttribute('y')]).toEqual([
+      '96',
+      '54',
+    ]);
+    expect(
+      c.querySelector('[data-testid="bpmn-link-badge"]')?.textContent
+    ).toBe('3');
+  });
+
+  it('places a gateway name above and left of the diamond', () => {
+    const c = inSvg(
+      <ShapeGlyph
+        info={shapeInfo({ kind: 'exclusiveGateway', name: 'Paid?' })}
+        shape={diShape({ bounds: { x: 0, y: 0, width: 50, height: 50 } })}
+      />
+    );
+    const tspan = c.querySelector('tspan');
+
+    expect(c.querySelector('text')?.getAttribute('text-anchor')).toBe('end');
+    expect([tspan?.getAttribute('x'), tspan?.getAttribute('y')]).toEqual([
+      '17',
+      '-6',
+    ]);
+  });
+});
+
 describe('EdgeGlyph', () => {
   it('draws a message flow dashed with an open circle start and a hollow arrow', () => {
     const c = inSvg(
@@ -217,7 +299,7 @@ describe('EdgeGlyph', () => {
     expect(c.querySelector('[data-marker="message-start"]')).not.toBeNull();
     expect(
       c.querySelector('[data-marker="arrow-end"] polygon')?.getAttribute('fill')
-    ).toContain('--tw-background-color-surface');
+    ).toContain('--tw-background-color-primary');
   });
 
   it('draws a sequence flow solid with a filled arrow, a slash when default, a diamond when conditional', () => {
@@ -244,7 +326,7 @@ describe('EdgeGlyph', () => {
       plain
         .querySelector('[data-marker="arrow-end"] polygon')
         ?.getAttribute('fill')
-    ).toBe('currentColor');
+    ).toContain('--tw-color-utility-gray-600');
     expect(plain.querySelector('[data-marker="default"]')).toBeNull();
     expect(marked.querySelector('[data-marker="default"]')).not.toBeNull();
     expect(
@@ -278,19 +360,61 @@ describe('EdgeGlyph', () => {
     ).toBe(0);
   });
 
-  it('places the label at the DI label bounds', () => {
+  it('puts the label above the middle of a horizontal segment', () => {
     const c = inSvg(
       <EdgeGlyph
         info={edgeInfo({ kind: 'sequenceFlow', name: 'yes' })}
-        label={{ x: 10, y: 20, width: 40, height: 14 }}
         points={line}
       />
     );
     const text = c.querySelector('text');
 
     expect(text?.getAttribute('text-anchor')).toBe('middle');
-    expect(c.querySelector('tspan')?.getAttribute('x')).toBe('30');
-    expect(c.querySelector('tspan')?.getAttribute('y')).toBe('31');
+    expect(c.querySelector('tspan')?.getAttribute('x')).toBe('50');
+    expect(c.querySelector('tspan')?.getAttribute('y')).toBe('-7');
+  });
+
+  it('puts the label beside the first segment out of a gateway, and beside a vertical one', () => {
+    const bend = [
+      { x: 0, y: 0 },
+      { x: 0, y: 60 },
+      { x: 100, y: 60 },
+    ];
+    const label = (isFromGateway: boolean) =>
+      inSvg(
+        <EdgeGlyph
+          info={edgeInfo({ kind: 'sequenceFlow', name: 'no' })}
+          isFromGateway={isFromGateway}
+          points={bend}
+        />
+      ).querySelector('tspan');
+
+    expect(label(true)?.getAttribute('x')).toBe('8');
+    expect(label(true)?.getAttribute('y')).toBe('34');
+    expect(label(false)?.getAttribute('x')).toBe('50');
+    expect(label(false)?.getAttribute('y')).toBe('53');
+  });
+
+  it('draws a selected flow in brand blue at 2px and an unselected one in gray at 1.5px', () => {
+    const edge = (isSelected: boolean) =>
+      inSvg(
+        <EdgeGlyph
+          info={edgeInfo({ kind: 'sequenceFlow' })}
+          isSelected={isSelected}
+          points={line}
+        />
+      );
+    const line_ = (c: HTMLElement) =>
+      c.querySelector('[data-testid="bpmn-edge-line"]');
+
+    expect(line_(edge(true))?.getAttribute('stroke-width')).toBe('2');
+    expect(edge(true).querySelector('g')?.getAttribute('color')).toContain(
+      '--tw-color-utility-brand-600'
+    );
+    expect(line_(edge(false))?.getAttribute('stroke-width')).toBe('1.5');
+    expect(edge(false).querySelector('g')?.getAttribute('color')).toContain(
+      '--tw-color-utility-gray-500'
+    );
   });
 });
 
@@ -311,7 +435,7 @@ describe('BpmnSvg', () => {
 
     expect(lines.map((line) => line.textContent)).toEqual(['Order received']);
     expect(lines[0].getAttribute('x')).toBe('18');
-    expect(lines[0].getAttribute('y')).toBe('50');
+    expect(lines[0].getAttribute('y')).toBe('53');
   });
 
   it('sets the viewBox from the diagram bounds and a margin', () => {

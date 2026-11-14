@@ -11,9 +11,14 @@
  *  limitations under the License.
  */
 
-import { Input } from '@openmetadata/ui-core-components';
 import { CSSProperties, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
+const FIELD = [
+  'tw:box-border tw:w-full tw:rounded-lg tw:border tw:border-solid tw:border-utility-brand-300 tw:bg-primary',
+  'tw:px-2.5 tw:py-1.5 tw:text-center tw:text-sm tw:font-medium tw:text-primary',
+  'tw:outline-4 tw:outline-utility-brand-100',
+].join(' ');
 
 interface ElementRenameProps {
   name: string;
@@ -55,14 +60,15 @@ const ElementRename = ({
       className={`tw:absolute tw:z-20 ${className}`}
       data-testid="process-rename"
       style={style}>
-      <Input
+      <input
         // eslint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the user's double click or Enter
         autoFocus
         aria-label={t('label.rename')}
-        inputDataTestId="process-rename-input"
+        className={FIELD}
+        data-testid="process-rename-input"
         value={value}
         onBlur={(e) => finish(() => onCommit(value), !e.relatedTarget)}
-        onChange={setValue}
+        onChange={(e) => setValue(e.target.value)}
         onFocus={(e) => e.target.select()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {

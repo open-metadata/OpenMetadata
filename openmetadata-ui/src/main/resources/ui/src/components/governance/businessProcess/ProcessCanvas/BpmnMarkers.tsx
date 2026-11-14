@@ -13,7 +13,7 @@
 
 import { ReactElement } from 'react';
 import { EventDefinitionKind, LoopKind, TaskKind } from './bpmn.types';
-import { PAPER, THIN } from './BpmnGlyphs.constants';
+import { GLYPH_WIDTH, GRAY_600, PAPER, THIN } from './BpmnGlyphs.constants';
 
 const PENTAGON = 'M0,-9 L8.6,-2.8 L5.3,7.3 H-5.3 L-8.6,-2.8 Z';
 const PLUS = 'M-2.5,-9 H2.5 V-2.5 H9 V2.5 H2.5 V9 H-2.5 V2.5 H-9 V-2.5 H-2.5 Z';
@@ -122,98 +122,36 @@ export const EventMarker = ({
   );
 };
 
-const GEAR_TEETH = Array.from({ length: 8 }, (_, i) => i * 45);
+const TASK_GLYPHS: Record<TaskKind, string | null> = {
+  task: null,
+  userTask:
+    'M8 7.5a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5zM2.5 14.5c.5-2.7 2.7-4.3 5.5-4.3s5 1.6 5.5 4.3',
+  serviceTask:
+    'M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4',
+  scriptTask: 'M4.5 1.5h7l2 2v11h-9zM6.5 5.5h5M6.5 8.5h5M6.5 11.5h3',
+  businessRuleTask: 'M1.5 2.5h13v11h-13zM1.5 6h13M5.5 6v7.5',
+  manualTask:
+    'M4.5 8V4a1 1 0 0 1 2 0v3.5M6.5 7V2.8a1 1 0 0 1 2 0V7M8.5 7V3.5a1 1 0 0 1 2 0V8M10.5 8V5.5a1 1 0 0 1 2 0V10c0 2.6-1.9 4.5-4.5 4.5S3.5 12.6 3.5 10V8.5a1 1 0 0 1 1-1',
+  sendTask: 'M1.5 4h13v9h-13zM1.5 4L8 9l6.5-5',
+  receiveTask: 'M1.5 4h13v9h-13zM1.5 4L8 9l6.5-5M1.5 13l5-4.3M14.5 13l-5-4.3',
+};
 
 /** Task type pictograms in a 16 unit box. */
 export const TaskTypeIcon = ({ kind }: { kind: TaskKind }) => {
-  const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 };
-  const icons: Record<TaskKind, ReactElement | null> = {
-    task: null,
-    userTask: (
-      <>
-        <circle cx="8" cy="4.5" r="3" {...line} fill={PAPER} />
-        <path
-          d="M2,15.5 V12 Q2,8.5 8,8.5 Q14,8.5 14,12 V15.5 Z"
-          {...line}
-          fill={PAPER}
-        />
-      </>
-    ),
-    serviceTask: (
-      <g transform="translate(8,8)">
-        {GEAR_TEETH.map((angle) => (
-          <rect
-            fill="currentColor"
-            height="3"
-            key={angle}
-            transform={`rotate(${angle})`}
-            width="3"
-            x="-1.5"
-            y="-7.5"
-          />
-        ))}
-        <circle fill={PAPER} r="5" stroke="currentColor" strokeWidth={1.2} />
-        <circle fill="none" r="1.8" stroke="currentColor" strokeWidth={1.2} />
-      </g>
-    ),
-    scriptTask: (
-      <>
-        <path
-          d="M4,1.5 H14.5 V12.5 Q14.5,15 12,15 H2.5 Q4.5,15 4.5,12.5 V1.5 Z"
-          {...line}
-          fill={PAPER}
-        />
-        <path d="M7,5 H12 M7,8 H12 M7,11 H11" {...line} />
-      </>
-    ),
-    sendTask: (
-      <>
-        <rect
-          height="10"
-          width="15"
-          x="0.5"
-          y="3"
-          {...line}
-          fill="currentColor"
-        />
-        <path
-          d="M0.5,3 L8,9.5 L15.5,3"
-          fill="none"
-          stroke={PAPER}
-          strokeWidth={1.2}
-        />
-      </>
-    ),
-    receiveTask: (
-      <>
-        <rect height="10" width="15" x="0.5" y="3" {...line} fill={PAPER} />
-        <path d="M0.5,3 L8,9.5 L15.5,3" {...line} />
-      </>
-    ),
-    manualTask: (
-      <path
-        d="M2,9 V6.5 Q2,5.5 3,5.5 Q4,5.5 4,6.5 V3.5 Q4,2.5 5.2,2.5 Q6.4,2.5 6.4,3.5 V3 Q6.4,2 7.6,2 Q8.8,2 8.8,3 V3.8 Q8.8,3 10,3 Q11.2,3 11.2,4 V10.5 Q11.2,14.5 7.2,14.5 Q3.5,14.5 2.6,11 Z"
-        {...line}
-        fill={PAPER}
-      />
-    ),
-    businessRuleTask: (
-      <>
-        <rect height="12" width="15" x="0.5" y="2" {...line} fill={PAPER} />
-        <rect
-          height="4"
-          width="15"
-          x="0.5"
-          y="2"
-          {...line}
-          fill="currentColor"
-        />
-        <path d="M0.5,10 H15.5 M6,6 V14" {...line} />
-      </>
-    ),
-  };
+  const d = TASK_GLYPHS[kind];
 
-  return icons[kind] ? <g data-icon={kind}>{icons[kind]}</g> : null;
+  return d ? (
+    <g data-icon={kind}>
+      <path
+        d={d}
+        fill="none"
+        stroke={GRAY_600}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={GLYPH_WIDTH}
+      />
+    </g>
+  ) : null;
 };
 
 export type ActivityMarkerKind =
@@ -222,14 +160,20 @@ export type ActivityMarkerKind =
   | 'compensation'
   | `loop-${Exclude<LoopKind, 'none'>}`;
 
-const line = { fill: 'none', stroke: 'currentColor', strokeWidth: THIN };
+const line = {
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  strokeWidth: GLYPH_WIDTH,
+};
 
 /** Bottom-center activity markers in a 14 unit box. */
 export const ActivityMarker = ({ kind }: { kind: ActivityMarkerKind }) => {
   const icons: Record<ActivityMarkerKind, ReactElement> = {
     collapsed: (
       <>
-        <rect height="14" width="14" {...line} fill={PAPER} />
+        <rect height="14" width="14" {...line} />
         <path d="M7,3 V11 M3,7 H11" {...line} />
       </>
     ),
@@ -265,5 +209,9 @@ export const ActivityMarker = ({ kind }: { kind: ActivityMarkerKind }) => {
     ),
   };
 
-  return <g data-marker={kind}>{icons[kind]}</g>;
+  return (
+    <g color={GRAY_600} data-marker={kind}>
+      {icons[kind]}
+    </g>
+  );
 };

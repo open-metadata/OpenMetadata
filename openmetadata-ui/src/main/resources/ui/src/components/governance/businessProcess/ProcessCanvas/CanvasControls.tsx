@@ -11,21 +11,22 @@
  *  limitations under the License.
  */
 
-import { Button, ButtonUtility } from '@openmetadata/ui-core-components';
 import {
   Grid01,
   Maximize01,
   Minus,
+  Plus,
   WorkflowRedo,
   WorkflowUndo,
-  ZoomIn,
-  ZoomOut,
 } from '@openmetadata/ui-core-components/icons';
+import { ComponentType, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Panel, useReactFlow, useStore } from 'reactflow';
-import { MAX_FIT_ZOOM, Routing } from './bpmnEdit.constants';
+import { Routing } from './bpmnEdit.constants';
 
 export interface CanvasControlsProps {
+  /** brings the whole diagram into view */
+  onFit: () => void;
   /** the editing controls; absent for a viewer */
   edit?: {
     canRedo: boolean;
@@ -42,81 +43,115 @@ export interface CanvasControlsProps {
 const zoomSelector = (state: { transform: [number, number, number] }) =>
   state.transform[2];
 
-const CanvasControls = ({ edit }: CanvasControlsProps) => {
+const BAR_BUTTON = [
+  'tw:flex tw:h-8 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-md tw:text-tertiary',
+  'tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2',
+  'tw:disabled:cursor-default tw:disabled:opacity-40 tw:disabled:hover:bg-transparent',
+].join(' ');
+
+interface BarButtonProps {
+  label: string;
+  testId: string;
+  onPress: () => void;
+  icon?: ComponentType<{ className?: string }>;
+  isDisabled?: boolean;
+  isSelected?: boolean;
+  children?: ReactNode;
+}
+
+const BarButton = ({
+  label,
+  testId,
+  onPress,
+  icon: Icon,
+  isDisabled,
+  isSelected,
+  children,
+}: BarButtonProps) => (
+  <button
+    aria-label={label}
+    aria-pressed={isSelected}
+    className={`${BAR_BUTTON} ${Icon ? 'tw:w-8' : 'tw:min-w-13 tw:px-2'} ${
+      isSelected ? 'tw:bg-secondary tw:text-primary' : ''
+    }`}
+    data-testid={testId}
+    disabled={isDisabled}
+    type="button"
+    onClick={onPress}>
+    {Icon ? <Icon className="tw:size-4.5" /> : children}
+  </button>
+);
+
+const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
   const { t } = useTranslation();
-  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
+  const { zoomIn, zoomOut, zoomTo } = useReactFlow();
   const zoom = useStore(zoomSelector);
 
   return (
     <Panel
-      className="tw:flex tw:items-center tw:gap-1 tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:p-1 tw:shadow-lg"
+      className="tw:flex tw:items-center tw:gap-0.5 tw:rounded-[10px] tw:border tw:border-secondary tw:bg-primary tw:p-1 tw:shadow-md"
       data-testid="process-canvas-controls"
-      position="bottom-left">
+      position="bottom-left"
+      style={{ margin: 16 }}>
       {edit && (
         <>
-          <ButtonUtility
-            aria-label={t('label.undo')}
-            data-testid="canvas-undo"
+          <BarButton
             icon={WorkflowUndo}
             isDisabled={!edit.canUndo}
-            tooltip={t('label.undo')}
+            label={t('label.undo')}
+            testId="canvas-undo"
             onPress={edit.onUndo}
           />
-          <ButtonUtility
-            aria-label={t('label.redo')}
-            data-testid="canvas-redo"
+          <BarButton
             icon={WorkflowRedo}
             isDisabled={!edit.canRedo}
-            tooltip={t('label.redo')}
+            label={t('label.redo')}
+            testId="canvas-redo"
             onPress={edit.onRedo}
           />
+          <div className="tw:mx-1 tw:h-5 tw:w-px tw:bg-border-secondary" />
         </>
       )}
-      <ButtonUtility
-        aria-label={t('label.zoom-out')}
-        data-testid="canvas-zoom-out"
-        icon={ZoomOut}
-        tooltip={t('label.zoom-out')}
+      <BarButton
+        icon={Minus}
+        label={t('label.zoom-out')}
+        testId="canvas-zoom-out"
         onPress={() => zoomOut()}
       />
-      <Button
-        aria-label={t('label.reset-zoom')}
-        color="tertiary"
-        data-testid="canvas-zoom-level"
-        size="sm"
+      <BarButton
+        label={t('label.reset-zoom')}
+        testId="canvas-zoom-level"
         onPress={() => zoomTo(1)}>
-        {`${Math.round(zoom * 100)}%`}
-      </Button>
-      <ButtonUtility
-        aria-label={t('label.zoom-in')}
-        data-testid="canvas-zoom-in"
-        icon={ZoomIn}
-        tooltip={t('label.zoom-in')}
+        <span className="tw:text-sm tw:font-semibold tw:text-secondary tw:tabular-nums">{`${Math.round(
+          zoom * 100
+        )}%`}</span>
+      </BarButton>
+      <BarButton
+        icon={Plus}
+        label={t('label.zoom-in')}
+        testId="canvas-zoom-in"
         onPress={() => zoomIn()}
       />
-      <ButtonUtility
-        aria-label={t('label.fit-to-screen')}
-        data-testid="canvas-fit"
+      <BarButton
         icon={Maximize01}
-        tooltip={t('label.fit-to-screen')}
-        onPress={() => fitView({ padding: 0.1, maxZoom: MAX_FIT_ZOOM })}
+        label={t('label.fit-to-screen')}
+        testId="canvas-fit"
+        onPress={onFit}
       />
       {edit && (
         <>
-          <ButtonUtility
-            aria-label={t('label.snap-to-grid')}
-            data-testid="canvas-snap"
+          <BarButton
             icon={Grid01}
             isSelected={edit.isSnapOn}
-            tooltip={t('label.snap-to-grid')}
+            label={t('label.snap-to-grid')}
+            testId="canvas-snap"
             onPress={() => edit.onSnapChange(!edit.isSnapOn)}
           />
-          <ButtonUtility
-            aria-label={t('label.straight-connectors')}
-            data-testid="canvas-straight"
+          <BarButton
             icon={Minus}
             isSelected={edit.routing === 'straight'}
-            tooltip={t('label.straight-connectors')}
+            label={t('label.straight-connectors')}
+            testId="canvas-straight"
             onPress={() =>
               edit.onRoutingChange(
                 edit.routing === 'straight' ? 'orthogonal' : 'straight'
