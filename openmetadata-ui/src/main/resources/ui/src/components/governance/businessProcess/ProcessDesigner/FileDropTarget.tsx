@@ -46,7 +46,7 @@ const FileDropTarget = ({
       onDragLeave={() => setIsOver(false)}
       onDragOver={(event) => {
         event.preventDefault();
-        setIsOver(true);
+        setIsOver(event.dataTransfer.types.includes('Files'));
       }}
       onDrop={handleDrop}
       onDropCapture={() => setIsOver(false)}>
