@@ -12,24 +12,27 @@
  */
 
 import { AddKind } from './bpmnEdit.constants';
-import { ShapeGlyph } from './BpmnGlyphs';
 import { paletteGlyph } from './ProcessPalette.utils';
 
-const PAD = 4;
-
-/** A palette entry drawn as a small BPMN glyph. */
-const PaletteIcon = ({ kind, size = 32 }: { kind: AddKind; size?: number }) => {
-  const { info, shape } = paletteGlyph(kind);
-  const { width, height } = shape.bounds;
+/** An element kind drawn as the prototype's stroke icon in a 24 box. */
+const PaletteIcon = ({ kind, size = 22 }: { kind: AddKind; size?: number }) => {
+  const { d, strokeWidth, strokeClass, transform } = paletteGlyph(kind);
 
   return (
     <svg
       aria-hidden
       className="tw:shrink-0"
       height={size}
-      viewBox={`${-PAD} ${-PAD} ${width + PAD * 2} ${height + PAD * 2}`}
+      viewBox="0 0 24 24"
       width={size}>
-      <ShapeGlyph info={info} shape={shape} />
+      <path
+        className={`tw:fill-none ${strokeClass}`}
+        d={d}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+        transform={transform}
+      />
     </svg>
   );
 };

@@ -49,22 +49,21 @@ describe('filterPalette', () => {
 });
 
 describe('paletteGlyph', () => {
-  it('draws a timer and a message catch event as intermediate catch events with their definition', () => {
-    expect(paletteGlyph('intermediateTimer').info).toMatchObject({
-      kind: 'intermediateCatchEvent',
-      event: { definition: 'timer' },
-    });
-    expect(paletteGlyph('intermediateMessage').info).toMatchObject({
-      kind: 'intermediateCatchEvent',
-      event: { definition: 'message' },
+  it('draws a task marker inside the 24 box and a start event in green', () => {
+    expect(paletteGlyph('userTask').transform).toBe(
+      'translate(2 2) scale(1.25)'
+    );
+    expect(paletteGlyph('startEvent')).toMatchObject({
+      strokeWidth: 1.6,
+      strokeClass: 'tw:stroke-utility-success-600',
     });
   });
 
-  it('gives a task its default size and a start event no definition', () => {
-    expect(paletteGlyph('task').shape.bounds).toMatchObject({
-      width: 132,
-      height: 76,
-    });
-    expect(paletteGlyph('startEvent').info.event?.definition).toBe('none');
+  it('draws every palette entry', () => {
+    const kinds = PALETTE_GROUPS.flatMap((group) =>
+      group.items.map(({ kind }) => kind)
+    );
+
+    expect(kinds.filter((kind) => !paletteGlyph(kind).d)).toEqual([]);
   });
 });
