@@ -64,7 +64,7 @@ const BusinessProcessExportMenu = ({
         iconLeading={Download01}
         iconTrailing={ChevronDown}
         isDisabled={isDisabled}
-        size="sm">
+        size="md">
         {t('label.export')}
       </Button>
       <Dropdown.Popover className="tw:w-70">

@@ -68,7 +68,7 @@ const BusinessProcessImportAction = ({
         color="secondary"
         data-testid="business-process-import"
         iconLeading={Upload01}
-        size="sm"
+        size="md"
         onPress={() => onOpenChange(true)}>
         {t('label.import')}
       </Button>

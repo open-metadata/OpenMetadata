@@ -139,7 +139,7 @@ const ProcessDesignerHeader = ({
               color="secondary"
               data-testid="business-process-save"
               isLoading={isSaving}
-              size="sm"
+              size="md"
               onPress={onSaveDraft}>
               {t('label.save-draft')}
             </Button>
@@ -148,7 +148,7 @@ const ProcessDesignerHeader = ({
               data-testid="business-process-publish"
               isDisabled={Boolean(publishBlockedReason)}
               isLoading={isPublishing}
-              size="sm"
+              size="md"
               tooltip={publishBlockedReason}
               onPress={onPublish}>
               {t('label.publish')}
