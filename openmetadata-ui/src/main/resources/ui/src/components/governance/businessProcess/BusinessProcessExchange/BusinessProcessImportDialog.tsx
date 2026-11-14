@@ -14,18 +14,25 @@
 import {
   Button,
   Dialog,
-  FileUploadDropZone,
   Modal,
   ModalOverlay,
-  TextArea,
-  Typography,
 } from '@openmetadata/ui-core-components';
+import { Upload01, XClose } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { DragEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  DragEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from 'react';
+import classNames from 'classnames';
+import { Heading } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { bytesToSize } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import { BPMN_FILE_TYPES, MAX_IMPORT_BYTES } from './bpmnExchange.constants';
+import { BPMN_FILE_TYPES } from './bpmnExchange.constants';
 import {
   ImportedProcess,
   ImportInput,
@@ -33,6 +40,7 @@ import {
   resultOf,
 } from './bpmnImport.utils';
 import { hasImportIssues, ImportReport } from './businessProcessCreate.utils';
+import BusinessProcessImportDropZone from './BusinessProcessImportDropZone';
 import BusinessProcessImportPreview from './BusinessProcessImportPreview';
 import BusinessProcessImportReport from './BusinessProcessImportReport';
 import BusinessProcessImportTemplates from './BusinessProcessImportTemplates';
@@ -65,6 +73,7 @@ const BusinessProcessImportDialog = ({
   onClose,
 }: BusinessProcessImportDialogProps) => {
   const { t } = useTranslation();
+  const pasteId = useId();
   const [input, setInput] = useState<ImportInput>({ text: '' });
   const [fileLabel, setFileLabel] = useState<string>();
   const [isImporting, setIsImporting] = useState(false);
@@ -128,62 +137,84 @@ const BusinessProcessImportDialog = ({
       onOpenChange={(open) => !open && close()}>
       <Modal>
         <Dialog
-          showCloseButton
           data-testid="business-process-import-dialog"
-          dividers="scroll"
-          title={
-            mode === 'new'
-              ? t('label.import-business-process')
-              : t('label.replace-diagram')
-          }
+          width={560}
           onClose={close}>
-          <Dialog.Content>
+          <div className="tw:flex tw:items-start tw:gap-3.5 tw:px-6 tw:pt-5.5">
+            <div
+              className={classNames(
+                'tw:flex tw:size-11 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-[10px]',
+                'tw:border tw:border-secondary tw:text-secondary tw:shadow-xs'
+              )}>
+              <Upload01 aria-hidden="true" className="tw:size-5.5" />
+            </div>
+            <div className="tw:flex tw:flex-1 tw:flex-col tw:gap-1">
+              <Heading
+                className="tw:text-lg tw:font-semibold tw:text-primary"
+                data-testid="dialog-title"
+                slot="title">
+                {mode === 'new'
+                  ? t('label.import-business-process')
+                  : t('label.replace-diagram')}
+              </Heading>
+              <p className="tw:m-0 tw:text-sm tw:text-tertiary">
+                {mode === 'new'
+                  ? t('message.business-process-import-new-intro')
+                  : t('message.business-process-import-replace-intro')}
+              </p>
+            </div>
+            <button
+              aria-label={t('label.close')}
+              className={classNames(
+                'tw:flex tw:size-9 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-lg tw:text-utility-gray-400',
+                'tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2'
+              )}
+              type="button"
+              onClick={close}>
+              <XClose aria-hidden="true" className="tw:size-5" />
+            </button>
+          </div>
+          <Dialog.Content className="tw:gap-3.5 tw:py-5">
             {report ? (
               <BusinessProcessImportReport report={report} />
             ) : (
               <div
-                className="tw:flex tw:flex-col tw:gap-4"
+                className="tw:flex tw:flex-col tw:gap-3.5"
                 role="presentation"
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={handleDrop}>
-                <Typography as="p" color="secondary" size="text-sm">
-                  {mode === 'new'
-                    ? t('message.business-process-import-new-description')
-                    : t('message.business-process-import-replace-description')}
-                </Typography>
-                <FileUploadDropZone
+                <BusinessProcessImportDropZone
                   accept={BPMN_FILE_TYPES.join(',')}
-                  allowsMultiple={false}
-                  clickToUploadLabel={t('label.upload')}
-                  data-testid="business-process-import-dropzone"
                   hint={
                     fileLabel ?? t('message.business-process-import-file-types')
                   }
-                  input-data-testid="business-process-import-input"
-                  maxSize={MAX_IMPORT_BYTES}
-                  orDragAndDropLabel={t('label.or-drag-and-drop')}
-                  onDropFiles={(files) => {
-                    const file = files.item(0);
-                    if (file) {
-                      readFile(file);
-                    }
-                  }}
-                  onSizeLimitExceed={() => {
-                    setFileLabel(undefined);
-                    setInput({ error: { code: 'tooLarge' } });
-                  }}
+                  onFile={readFile}
                 />
-                <TextArea
-                  data-testid="business-process-import-text"
-                  label={t('label.or-paste-xml-or-json')}
-                  placeholder="<bpmn:definitions …>"
-                  rows={5}
-                  value={pastedText}
-                  onChange={(text) => {
-                    setFileLabel(undefined);
-                    setInput({ text });
-                  }}
-                />
+                <label
+                  className="tw:flex tw:flex-col tw:gap-1.5"
+                  htmlFor={pasteId}>
+                  <span className="tw:text-sm tw:font-medium tw:text-secondary">
+                    {t('label.or-paste-xml-slash-json')}
+                  </span>
+                  <textarea
+                    aria-label={t('label.or-paste-xml-slash-json')}
+                    className={classNames(
+                      'tw:w-full tw:resize-y tw:rounded-lg tw:border tw:border-primary tw:bg-secondary_subtle',
+                      'tw:px-3 tw:py-2.5 tw:font-mono tw:text-xs tw:leading-[17px] tw:whitespace-pre tw:text-primary',
+                      'tw:outline-4 tw:outline-transparent tw:focus:border-utility-brand-300 tw:focus:outline-utility-brand-100'
+                    )}
+                    data-testid="business-process-import-text"
+                    id={pasteId}
+                    placeholder="<bpmn:definitions …>"
+                    rows={7}
+                    spellCheck={false}
+                    value={pastedText}
+                    onChange={(event) => {
+                      setFileLabel(undefined);
+                      setInput({ text: event.target.value });
+                    }}
+                  />
+                </label>
                 <BusinessProcessImportPreview error={error} summary={summary} />
                 <BusinessProcessImportTemplates
                   isDisabled={isImporting}
@@ -192,33 +223,39 @@ const BusinessProcessImportDialog = ({
               </div>
             )}
           </Dialog.Content>
-          <Dialog.Footer>
+          <div className="tw:flex tw:gap-3 tw:px-6 tw:pb-5.5">
             {report ? (
               <Button
+                className="tw:flex-1"
                 color="primary"
                 data-testid="business-process-import-continue"
+                size="lg"
                 onPress={onDone}>
                 {t('label.continue')}
               </Button>
             ) : (
               <>
                 <Button
+                  className="tw:flex-1"
                   color="secondary"
                   isDisabled={isImporting}
+                  size="lg"
                   onPress={close}>
                   {t('label.cancel')}
                 </Button>
                 <Button
+                  className="tw:flex-1"
                   color="primary"
                   data-testid="business-process-import-submit"
                   isDisabled={!result.ok}
                   isLoading={isImporting}
+                  size="lg"
                   onPress={() => result.ok && handleImport(result.process)}>
                   {t('label.import')}
                 </Button>
               </>
             )}
-          </Dialog.Footer>
+          </div>
         </Dialog>
       </Modal>
     </ModalOverlay>

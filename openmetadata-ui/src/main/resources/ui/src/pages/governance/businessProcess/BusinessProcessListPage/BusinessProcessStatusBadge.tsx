@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Badge } from '@openmetadata/ui-core-components';
+import { BadgeWithDot } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { BusinessProcessSearchSource } from '../../../../interface/search.interface';
 import { statusOf } from './BusinessProcessListPage.utils';
@@ -36,9 +36,9 @@ const BusinessProcessStatusBadge = ({
   }[status] as 'gray' | 'warning' | 'success';
 
   return (
-    <Badge color={color} size="sm" type="pill-color">
+    <BadgeWithDot color={color} size="sm" type="pill-color">
       {label}
-    </Badge>
+    </BadgeWithDot>
   );
 };
 

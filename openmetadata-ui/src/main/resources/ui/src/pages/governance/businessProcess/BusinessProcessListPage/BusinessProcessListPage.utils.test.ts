@@ -12,6 +12,8 @@
  */
 import {
   buildListQueryFilter,
+  formatAgo,
+  initialsOf,
   BusinessProcessTab,
   LIST_SORT,
   statusOf,
@@ -167,5 +169,37 @@ describe('statusOf', () => {
     ],
   ])('%j is %s', (row, status) => {
     expect(statusOf(row)).toBe(status);
+  });
+});
+
+describe('formatAgo and initialsOf', () => {
+  const NOW = Date.UTC(2026, 10, 13, 12, 0, 0);
+  const t = (key: string, options?: Record<string, unknown>) =>
+    `${key}:${options?.count ?? ''}`;
+
+  it.each([
+    [30_000, 'label.just-now:'],
+    [5 * 60_000, 'label.n-min-ago-short:5'],
+    [4 * 3_600_000, 'label.n-h-ago-short:4'],
+    [3 * 86_400_000, 'label.n-days-ago:3'],
+  ])('writes an age of %i ms as %s', (age, expected) => {
+    expect(formatAgo(NOW - age, t, NOW)).toBe(expected);
+  });
+
+  it('writes a week or more as a short date', () => {
+    expect(formatAgo(NOW - 8 * 86_400_000, t, NOW)).toMatch(/2026/);
+  });
+
+  it('is empty without a timestamp', () => {
+    expect(formatAgo(undefined, t, NOW)).toBe('');
+  });
+
+  it.each([
+    ['Priya Nair', 'PN'],
+    ['marcus', 'M'],
+    ['Ana Maria Lopez', 'AM'],
+    ['', ''],
+  ])('reads the initials of %p as %p', (name, expected) => {
+    expect(initialsOf(name)).toBe(expected);
   });
 });

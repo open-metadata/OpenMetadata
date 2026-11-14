@@ -26,25 +26,25 @@ export const BPMN_TEMPLATES: readonly BpmnTemplate[] = [
   {
     key: 'orderToCash',
     labelKey: 'label.template-order-to-cash',
-    hintKey: 'message.template-order-to-cash-hint',
+    hintKey: 'message.template-order-to-cash-tagline',
     load: loader('order-to-cash.bpmn'),
   },
   {
     key: 'procureToPay',
     labelKey: 'label.template-procure-to-pay',
-    hintKey: 'message.template-procure-to-pay-hint',
+    hintKey: 'message.template-procure-to-pay-tagline',
     load: loader('procure-to-pay.bpmn'),
   },
   {
     key: 'employeeOnboarding',
     labelKey: 'label.template-employee-onboarding',
-    hintKey: 'message.template-employee-onboarding-hint',
+    hintKey: 'message.template-employee-onboarding-tagline',
     load: loader('employee-onboarding.bpmn'),
   },
   {
     key: 'blank',
     labelKey: 'label.template-blank',
-    hintKey: 'message.template-blank-hint',
+    hintKey: 'message.template-blank-tagline',
     load: loader('blank.bpmn'),
   },
 ];

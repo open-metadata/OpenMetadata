@@ -10,10 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Button } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import CreatePlaceholder from '../../../../components/common/EmptyPlaceholder/CreatePlaceholder';
-import NoDataPlaceholder from '../../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
-import NoFilteredResultsPlaceholder from '../../../../components/common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
 
 interface BusinessProcessListEmptyProps {
   /** nothing exists yet, as opposed to nothing matching the tab and search */
@@ -32,55 +30,46 @@ const BusinessProcessListEmpty = ({
   onClearFilters,
 }: BusinessProcessListEmptyProps) => {
   const { t } = useTranslation();
-
-  const placeholder = () => {
-    if (!isFirstRun) {
-      return (
-        <NoFilteredResultsPlaceholder
-          description={t('message.business-process-no-match-description')}
-          title={t('message.business-process-no-match-title')}
-          onClearFilters={onClearFilters}
-        />
-      );
-    }
-    // Not an access error: the viewer can read the list, and it is empty.
-    if (!canCreate) {
-      return (
-        <NoDataPlaceholder title={t('message.business-process-empty-title')} />
-      );
-    }
-
-    return (
-      <CreatePlaceholder
-        actions={[
-          {
-            key: 'import',
-            label: t('label.import-bpmn'),
-            color: 'secondary',
-            size: 'md',
-            onPress: onImport,
-          },
-          {
-            key: 'create',
-            label: t('label.new-business-process'),
-            color: 'primary',
-            size: 'md',
-            onPress: onCreate,
-          },
-        ]}
-        description={t('message.business-process-empty-description')}
-        title={t('message.business-process-empty-title')}
-      />
-    );
-  };
+  // Not an access error: a viewer can read the list, and it is empty. The hint names create actions they lack.
+  const showHint = !isFirstRun || canCreate;
 
   return (
     <div
-      className="tw:relative tw:min-h-70 tw:flex-1"
+      className="tw:flex tw:flex-col tw:items-center tw:gap-1.5 tw:px-5 tw:py-12 tw:text-center"
       data-testid={
         isFirstRun ? 'business-process-empty' : 'business-process-no-results'
       }>
-      {placeholder()}
+      <div className="tw:text-md tw:font-semibold tw:text-primary">
+        {isFirstRun
+          ? t('message.business-process-empty-title')
+          : t('message.business-process-no-matching-title')}
+      </div>
+      {showHint && (
+        <div className="tw:max-w-90 tw:text-sm tw:text-tertiary">
+          {isFirstRun
+            ? t('message.business-process-empty-hint')
+            : t('message.business-process-no-matching-hint')}
+        </div>
+      )}
+      {!isFirstRun && (
+        <Button
+          className="tw:mt-3"
+          color="secondary"
+          size="md"
+          onPress={onClearFilters}>
+          {t('label.clear-filter-plural')}
+        </Button>
+      )}
+      {isFirstRun && canCreate && (
+        <div className="tw:mt-3 tw:flex tw:gap-2">
+          <Button color="secondary" size="md" onPress={onImport}>
+            {t('label.import-bpmn')}
+          </Button>
+          <Button color="primary" size="md" onPress={onCreate}>
+            {t('label.new-business-process')}
+          </Button>
+        </div>
+      )}
     </div>
   );
 };

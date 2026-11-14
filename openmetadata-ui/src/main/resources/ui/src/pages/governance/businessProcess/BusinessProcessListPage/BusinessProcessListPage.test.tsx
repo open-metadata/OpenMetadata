@@ -248,6 +248,21 @@ describe('BusinessProcessListPage', () => {
     );
   });
 
+  it('opens the designer when Enter is pressed on a focused row', async () => {
+    renderPage();
+
+    fireEvent.keyDown(
+      await screen.findByTestId('business-process-row-orders'),
+      {
+        key: 'Enter',
+      }
+    );
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/businessProcess/orders')
+    );
+  });
+
   it('does not open the row when its actions menu is opened or an action is chosen', async () => {
     (deleteBusinessProcess as jest.Mock).mockResolvedValue(undefined);
     renderPage();

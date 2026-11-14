@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Typography } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { ImportError } from './bpmnExchange.constants';
 import { ImportSummary } from './bpmnImport.utils';
@@ -40,13 +39,12 @@ const BusinessProcessImportPreview = ({
 
   if (error && errorKey) {
     return (
-      <Typography
-        as="p"
-        color="danger"
+      <div
+        className="tw:rounded-lg tw:border tw:border-utility-error-300 tw:bg-utility-error-50 tw:px-3 tw:py-2.5 tw:text-[13px] tw:text-utility-error-700"
         data-testid="business-process-import-error"
-        size="text-sm">
+        role="alert">
         {t(errorKey, { detail: error.detail })}
-      </Typography>
+      </div>
     );
   }
   if (!summary) {
@@ -54,8 +52,10 @@ const BusinessProcessImportPreview = ({
   }
 
   return (
-    <Box data-testid="business-process-import-preview" direction="col" gap={1}>
-      <Typography color="success" size="text-sm">
+    <div
+      className="tw:flex tw:flex-col tw:gap-1 tw:rounded-lg tw:border tw:border-utility-success-300 tw:bg-utility-success-50 tw:px-3 tw:py-2.5 tw:text-[13px] tw:text-utility-success-700"
+      data-testid="business-process-import-preview">
+      <span>
         {t('message.business-process-import-preview', {
           elements: t('message.bpmn-element-count', {
             count: summary.elements,
@@ -65,15 +65,15 @@ const BusinessProcessImportPreview = ({
             ? t('message.business-process-layout-included')
             : t('message.business-process-auto-layout'),
         })}
-      </Typography>
+      </span>
       {summary.keptElements > 0 && (
-        <Typography color="secondary" size="text-xs">
+        <span>
           {t('message.business-process-import-kept', {
             count: summary.keptElements,
           })}
-        </Typography>
+        </span>
       )}
-    </Box>
+    </div>
   );
 };
 

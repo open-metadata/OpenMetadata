@@ -11,6 +11,13 @@
  *  limitations under the License.
  */
 import { Dropdown } from '@openmetadata/ui-core-components';
+import {
+  Copy01,
+  Download01,
+  Edit01,
+  Trash01,
+} from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import { Key } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -44,30 +51,48 @@ const BusinessProcessRowMenu = ({
           onAction={(key: Key) => onAction(key as RowAction)}>
           <Dropdown.Item
             data-testid="business-process-action-open"
+            icon={Edit01}
             id="open"
-            textValue={t('label.open-in-designer')}>
-            {t('label.open-in-designer')}
-          </Dropdown.Item>
+            label={t('label.open-in-designer')}
+            textValue={t('label.open-in-designer')}
+          />
           {canCreate && (
             <Dropdown.Item
               data-testid="business-process-action-duplicate"
+              icon={Copy01}
               id="duplicate"
-              textValue={t('label.duplicate')}>
-              {t('label.duplicate')}
-            </Dropdown.Item>
+              label={t('label.duplicate')}
+              textValue={t('label.duplicate')}
+            />
           )}
           <Dropdown.Item
             data-testid="business-process-action-export"
+            icon={Download01}
             id="export"
-            textValue={t('label.export-bpmn')}>
-            {t('label.export-bpmn')}
-          </Dropdown.Item>
+            label={t('label.export-bpmn')}
+            textValue={t('label.export-bpmn')}
+          />
           {canDelete && (
             <Dropdown.Item
+              unstyled
               data-testid="business-process-action-delete"
               id="delete"
               textValue={t('label.delete')}>
-              {t('label.delete')}
+              {({ isFocused }) => (
+                <div
+                  className={classNames(
+                    'tw:flex tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-md tw:px-4 tw:py-2 tw:text-sm tw:text-utility-error-600 tw:hover:bg-primary_hover',
+                    isFocused && 'tw:bg-primary_hover'
+                  )}>
+                  <Trash01
+                    aria-hidden="true"
+                    className="tw:size-5 tw:shrink-0"
+                  />
+                  <span className="tw:grow tw:truncate">
+                    {t('label.delete')}
+                  </span>
+                </div>
+              )}
             </Dropdown.Item>
           )}
         </Dropdown.Menu>

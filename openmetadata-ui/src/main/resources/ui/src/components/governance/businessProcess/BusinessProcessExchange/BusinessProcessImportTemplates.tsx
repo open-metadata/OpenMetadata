@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Button, Typography } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ImportedProcess, resultOf } from './bpmnImport.utils';
@@ -41,30 +41,34 @@ const BusinessProcessImportTemplates = ({
   };
 
   return (
-    <Box direction="col" gap={2}>
-      <Typography color="secondary" size="text-xs" weight="medium">
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <span className="tw:text-sm tw:font-medium tw:text-secondary">
         {t('label.or-start-from-a-template')}
-      </Typography>
+      </span>
       <div className="tw:grid tw:grid-cols-2 tw:gap-2">
         {BPMN_TEMPLATES.map((template, index) => (
-          <Button
-            className="tw:justify-start"
-            color="secondary"
+          <button
+            className={classNames(
+              'tw:flex tw:cursor-pointer tw:flex-col tw:items-start tw:gap-0.5 tw:rounded-lg tw:border tw:border-secondary tw:bg-primary',
+              'tw:px-3 tw:py-2.5 tw:text-left tw:outline-focus-ring tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2',
+              'tw:hover:border-utility-brand-300 tw:hover:bg-utility-brand-50',
+              'tw:disabled:cursor-not-allowed tw:disabled:opacity-50'
+            )}
             data-testid={`business-process-template-${template.key}`}
-            isDisabled={isDisabled || !templates[index]}
+            disabled={isDisabled || !templates[index]}
             key={template.key}
-            size="sm"
-            onPress={() => pick(index)}>
-            <span className="tw:flex tw:flex-col tw:items-start">
-              <span>{t(template.labelKey)}</span>
-              <span className="tw:text-xs tw:font-normal tw:text-tertiary">
-                {t(template.hintKey)}
-              </span>
+            type="button"
+            onClick={() => pick(index)}>
+            <span className="tw:text-[13px] tw:font-semibold tw:text-primary">
+              {t(template.labelKey)}
             </span>
-          </Button>
+            <span className="tw:text-xs tw:text-tertiary">
+              {t(template.hintKey)}
+            </span>
+          </button>
         ))}
       </div>
-    </Box>
+    </div>
   );
 };
 
