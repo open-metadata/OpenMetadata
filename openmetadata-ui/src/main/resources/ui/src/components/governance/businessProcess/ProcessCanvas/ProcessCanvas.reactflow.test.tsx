@@ -58,6 +58,14 @@ describe('ProcessCanvas on the real React Flow', () => {
     ).toEqual(Array(10).fill('visible'));
   });
 
+  it('shows no React Flow attribution on the canvas, as the prototype has none', () => {
+    render(<ProcessCanvas edit={makeEdit()} xml={COLLABORATION_XML} />);
+
+    expect(
+      screen.queryByRole('link', { name: 'React Flow attribution' })
+    ).toBeNull();
+  });
+
   it('selects a shape the user starts to drag', () => {
     const onSelectElement = jest.fn();
     render(

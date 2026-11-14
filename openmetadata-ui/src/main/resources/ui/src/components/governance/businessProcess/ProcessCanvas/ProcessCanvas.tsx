@@ -209,6 +209,7 @@ const BpmnFlowEdge = ({ data, selected }: EdgeProps<FlowEdgeData>) => {
 
 const nodeTypes = { [SHAPE_NODE_TYPE]: BpmnShapeNode };
 const edgeTypes = { [FLOW_EDGE_TYPE]: BpmnFlowEdge };
+const proOptions = { hideAttribution: true };
 
 interface ModelCanvasProps
   extends Omit<ProcessCanvasProps, 'xml' | 'diagramIndex'> {
@@ -408,6 +409,7 @@ const ModelCanvas = ({
             nodes={nodes}
             nodesConnectable={false}
             nodesDraggable={Boolean(edit)}
+            proOptions={proOptions}
             selectionKeyCode={null}
             zoomActivationKeyCode={['Meta', 'Control']}
             zoomOnDoubleClick={false}
