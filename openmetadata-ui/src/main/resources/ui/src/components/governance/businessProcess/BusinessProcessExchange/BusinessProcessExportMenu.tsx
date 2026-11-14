@@ -67,7 +67,7 @@ const BusinessProcessExportMenu = ({
         size="sm">
         {t('label.export')}
       </Button>
-      <Dropdown.Popover className="tw:w-72">
+      <Dropdown.Popover className="tw:w-70">
         <Dropdown.Menu
           aria-label={t('label.export')}
           selectionMode="none"

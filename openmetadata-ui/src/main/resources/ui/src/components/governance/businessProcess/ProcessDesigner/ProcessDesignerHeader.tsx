@@ -12,9 +12,8 @@
  */
 
 import {
-  Badge,
+  BadgeWithDot,
   Box,
-  Breadcrumbs,
   Button,
   Divider,
   Typography,
@@ -55,20 +54,20 @@ const StatusBadge = ({
   const { t } = useTranslation();
   if (status === 'Published') {
     return (
-      <Badge color="success" size="sm">
+      <BadgeWithDot color="success" size="sm" type="pill-color">
         {t('label.published-version', { version: `v${revision ?? 1}` })}
-      </Badge>
+      </BadgeWithDot>
     );
   }
 
   return status === 'UnpublishedChanges' ? (
-    <Badge color="warning" size="sm">
+    <BadgeWithDot color="warning" size="sm" type="pill-color">
       {t('label.unpublished-changes')}
-    </Badge>
+    </BadgeWithDot>
   ) : (
-    <Badge color="gray" size="sm">
+    <BadgeWithDot color="gray" size="sm" type="pill-color">
       {t('label.draft')}
-    </Badge>
+    </BadgeWithDot>
   );
 };
 
@@ -90,27 +89,23 @@ const ProcessDesignerHeader = ({
   const { t } = useTranslation();
 
   return (
-    <Box
-      align="center"
-      className="tw:border-b tw:border-secondary tw:px-4 tw:py-3"
-      gap={4}
-      justify="between"
-      wrap="nowrap">
-      <Box className="tw:min-w-0" direction="col" gap={1}>
-        <Breadcrumbs
-          items={[
-            { id: 'list', label: t('label.business-process-plural') },
-            { id: 'current', label: title },
-          ]}
-          size="sm"
-          onAction={onNavigateToList}
-        />
-        <Box align="center" gap={3}>
+    <header className="tw:flex tw:flex-wrap tw:items-center tw:gap-4 tw:border-b tw:border-secondary tw:bg-primary tw:px-5 tw:py-3.5">
+      <Box className="tw:min-w-0 tw:flex-1" direction="col" gap={1}>
+        {/* Native button: the prototype's breadcrumb is one 13px link, which no core Breadcrumbs size draws. */}
+        <button
+          className="tw:w-fit tw:cursor-pointer tw:border-0 tw:bg-transparent tw:p-0 tw:text-[13px] tw:font-medium tw:text-brand-secondary tw:hover:underline"
+          data-testid="process-designer-breadcrumb"
+          type="button"
+          onClick={onNavigateToList}>
+          {t('label.business-process-plural')}
+        </button>
+        <Box align="center" className="tw:gap-2.5">
           <Typography
             ellipsis
             as="h1"
+            className="tw:leading-7"
             data-testid="process-designer-title"
-            size="text-lg"
+            size="text-xl"
             weight="semibold">
             {title}
           </Typography>
@@ -129,11 +124,17 @@ const ProcessDesignerHeader = ({
           )}
         </Box>
       </Box>
-      <Box align="center" data-testid="process-designer-actions" gap={2}>
+      <Box
+        align="center"
+        data-testid="process-designer-actions"
+        gap={2}
+        wrap="wrap">
         {actions}
         {canEdit && (
           <>
-            {actions && <Divider className="tw:h-6" orientation="vertical" />}
+            {actions && (
+              <Divider className="tw:mx-1 tw:h-6" orientation="vertical" />
+            )}
             <Button
               color="secondary"
               data-testid="business-process-save"
@@ -155,7 +156,7 @@ const ProcessDesignerHeader = ({
           </>
         )}
       </Box>
-    </Box>
+    </header>
   );
 };
 

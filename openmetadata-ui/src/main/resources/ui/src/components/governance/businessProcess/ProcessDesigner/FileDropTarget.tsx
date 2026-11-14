@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { DragEvent, ReactNode } from 'react';
+import { DragEvent, ReactNode, useState } from 'react';
 
 interface FileDropTargetProps {
   children: ReactNode;
@@ -25,9 +25,11 @@ const FileDropTarget = ({
   className,
   onDropFile,
 }: FileDropTargetProps) => {
+  const [isOver, setIsOver] = useState(false);
   const handleDrop = (event: DragEvent) => {
     const file = event.dataTransfer.files.item(0);
     event.preventDefault();
+    setIsOver(false);
     if (file) {
       onDropFile?.(file);
     }
@@ -35,10 +37,19 @@ const FileDropTarget = ({
 
   return onDropFile ? (
     <div
-      className={className}
+      className={`${className ?? ''} ${
+        isOver
+          ? 'tw:outline-2 tw:-outline-offset-2 tw:outline-dashed tw:outline-utility-brand-400'
+          : ''
+      }`}
       role="presentation"
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={handleDrop}>
+      onDragLeave={() => setIsOver(false)}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setIsOver(true);
+      }}
+      onDrop={handleDrop}
+      onDropCapture={() => setIsOver(false)}>
       {children}
     </div>
   ) : (
