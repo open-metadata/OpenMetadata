@@ -16,6 +16,8 @@ import { ArrowRight, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AddKind, APPEND_ACTIONS } from './bpmnEdit.constants';
+import PaletteIcon from './PaletteIcon';
+import { padGlyph } from './ProcessPalette.utils';
 
 /** The pad sits 30px right of the shape; the connect handle's centre is 16px (at zoom 1) right of it. */
 const HANDLE_OFFSET = 16;
@@ -23,37 +25,7 @@ const HANDLE_HIT = 24;
 const PAD_GAP = 30;
 const PAD_RAISE = 8;
 
-interface PadGlyph {
-  d: string;
-  strokeWidth: number;
-  colorClass: string;
-}
-
 const NEUTRAL = 'tw:text-utility-gray-700';
-
-/** The notation drawn on each append button, in the 24 unit frame of the palette. */
-const PAD_GLYPHS: Partial<Record<AddKind, PadGlyph>> = {
-  task: {
-    d: 'M4 6h16a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 20 18H4a2.5 2.5 0 0 1-2.5-2.5v-7A2.5 2.5 0 0 1 4 6z',
-    strokeWidth: 1.6,
-    colorClass: NEUTRAL,
-  },
-  userTask: {
-    d: 'M4 6h16a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 20 18H4a2.5 2.5 0 0 1-2.5-2.5v-7A2.5 2.5 0 0 1 4 6zM12 11.2a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4zM9 15.5c.4-1.5 1.5-2.4 3-2.4s2.6.9 3 2.4',
-    strokeWidth: 1.5,
-    colorClass: NEUTRAL,
-  },
-  exclusiveGateway: {
-    d: 'M12 2.5L21.5 12 12 21.5 2.5 12zM9.6 9.6l4.8 4.8M14.4 9.6l-4.8 4.8',
-    strokeWidth: 1.6,
-    colorClass: 'tw:text-utility-warning-600',
-  },
-  endEvent: {
-    d: 'M12 5a7 7 0 1 1 0 14 7 7 0 0 1 0-14z',
-    strokeWidth: 3,
-    colorClass: 'tw:text-utility-error-600',
-  },
-};
 
 const PAD_BUTTON =
   'tw:flex tw:size-8 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-md tw:outline-focus-ring tw:hover:bg-secondary tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2';
@@ -157,31 +129,16 @@ const ContextPad = ({
         role="toolbar"
         style={{ left: right + PAD_GAP, top: top - PAD_RAISE }}>
         {canConnect &&
-          APPEND_ACTIONS.map(({ kind, label }) => {
-            const glyph = PAD_GLYPHS[kind];
-
-            return (
-              <PadButton
-                colorClass={glyph?.colorClass ?? NEUTRAL}
-                key={kind}
-                label={t(label)}
-                testId={`pad-append-${kind}`}
-                onPress={() => onAppend(kind)}>
-                {glyph && (
-                  <svg aria-hidden height="20" viewBox="0 0 24 24" width="20">
-                    <path
-                      d={glyph.d}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={glyph.strokeWidth}
-                    />
-                  </svg>
-                )}
-              </PadButton>
-            );
-          })}
+          APPEND_ACTIONS.map(({ kind, label }) => (
+            <PadButton
+              colorClass={NEUTRAL}
+              key={kind}
+              label={t(label)}
+              testId={`pad-append-${kind}`}
+              onPress={() => onAppend(kind)}>
+              <PaletteIcon glyph={padGlyph(kind)} size={20} />
+            </PadButton>
+          ))}
         {canConnect && (
           <PadButton
             colorClass="tw:text-utility-gray-600"

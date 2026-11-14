@@ -11,30 +11,31 @@
  *  limitations under the License.
  */
 
-import { AddKind } from './bpmnEdit.constants';
-import { paletteGlyph } from './ProcessPalette.utils';
+import { PaletteGlyph } from './ProcessPalette.utils';
 
-/** An element kind drawn as the prototype's stroke icon in a 24 box. */
-const PaletteIcon = ({ kind, size = 22 }: { kind: AddKind; size?: number }) => {
-  const { d, strokeWidth, strokeClass, transform } = paletteGlyph(kind);
-
-  return (
-    <svg
-      aria-hidden
-      className="tw:shrink-0"
-      height={size}
-      viewBox="0 0 24 24"
-      width={size}>
-      <path
-        className={`tw:fill-none ${strokeClass}`}
-        d={d}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={strokeWidth}
-        transform={transform}
-      />
-    </svg>
-  );
-};
+/** One of the prototype's stroke icons, drawn in a 24 box. */
+const PaletteIcon = ({
+  glyph: { d, strokeWidth, strokeClass, transform },
+  size = 22,
+}: {
+  glyph: PaletteGlyph;
+  size?: number;
+}) => (
+  <svg
+    aria-hidden
+    className="tw:shrink-0"
+    height={size}
+    viewBox="0 0 24 24"
+    width={size}>
+    <path
+      className={`tw:fill-none ${strokeClass}`}
+      d={d}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={strokeWidth}
+      transform={transform}
+    />
+  </svg>
+);
 
 export default PaletteIcon;

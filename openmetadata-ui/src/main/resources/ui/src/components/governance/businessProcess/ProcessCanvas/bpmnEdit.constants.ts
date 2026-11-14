@@ -161,12 +161,14 @@ export const PALETTE_GROUPS: readonly PaletteGroup[] = [
 ];
 
 /** The context pad's append actions, in the order they are shown. */
-export const APPEND_ACTIONS: ReadonlyArray<{ kind: AddKind; label: string }> = [
+export const APPEND_ACTIONS = [
   { kind: 'task', label: 'label.append-task' },
   { kind: 'userTask', label: 'label.append-user-task' },
   { kind: 'exclusiveGateway', label: 'label.append-exclusive-gateway' },
   { kind: 'endEvent', label: 'label.append-end-event' },
-];
+] as const satisfies ReadonlyArray<{ kind: AddKind; label: string }>;
+
+export type AppendKind = (typeof APPEND_ACTIONS)[number]['kind'];
 
 export type ConnectionRefusal =
   | 'selfLoop'

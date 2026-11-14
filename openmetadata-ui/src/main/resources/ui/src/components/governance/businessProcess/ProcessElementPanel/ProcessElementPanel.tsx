@@ -25,6 +25,7 @@ import { ADD_KIND_SIZES, AddKind } from '../ProcessCanvas/bpmnEdit.constants';
 import { addKindOf } from '../ProcessCanvas/bpmnProperties.utils';
 import { readDetails } from '../ProcessCanvas/bpmnRead.utils';
 import PaletteIcon from '../ProcessCanvas/PaletteIcon';
+import { paletteGlyph } from '../ProcessCanvas/ProcessPalette.utils';
 import { withShortcut } from '../ProcessCanvas/ProcessCanvas.shortcuts';
 import { accessibleName } from '../ProcessCanvas/ProcessCanvas.utils';
 import {
@@ -71,7 +72,7 @@ const PanelHeader = ({
     <Box align="start" gap={3}>
       <span className="tw:flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary">
         {isShape ? (
-          <PaletteIcon kind={iconKindOf(element)} />
+          <PaletteIcon glyph={paletteGlyph(iconKindOf(element))} />
         ) : (
           <svg aria-hidden height={20} viewBox="0 0 24 24" width={20}>
             <path

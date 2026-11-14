@@ -409,6 +409,27 @@ describe('ProcessCanvas edit mode', () => {
     expect(edit.onDelete).toHaveBeenCalledWith('taskA');
   });
 
+  it("draws the pad's user task inside a task body and its task and gateway at stroke 1.6, as the prototype's pad does", () => {
+    render(
+      <ProcessCanvas
+        edit={makeEdit()}
+        selectedElementId="taskA"
+        xml={COLLABORATION_XML}
+      />
+    );
+    const pathOf = (kind: string) =>
+      screen.getByTestId(`pad-append-${kind}`).querySelector('path');
+
+    expect(pathOf('userTask')?.getAttribute('d')).toBe(
+      'M4 6h16a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 20 18H4a2.5 2.5 0 0 1-2.5-2.5v-7A2.5 2.5 0 0 1 4 6zM12 11.2a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4zM9 15.5c.4-1.5 1.5-2.4 3-2.4s2.6.9 3 2.4'
+    );
+    expect(
+      ['task', 'userTask', 'exclusiveGateway', 'endEvent'].map((kind) =>
+        pathOf(kind)?.getAttribute('stroke-width')
+      )
+    ).toEqual(['1.6', '1.5', '1.6', '3']);
+  });
+
   it('announces the selection and names each element by type and name', () => {
     render(<ProcessCanvas selectedElementId="taskA" xml={COLLABORATION_XML} />);
 

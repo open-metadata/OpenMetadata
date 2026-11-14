@@ -17,7 +17,7 @@ import { DragEvent, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AddKind, PaletteItem, PALETTE_GROUPS } from './bpmnEdit.constants';
 import PaletteIcon from './PaletteIcon';
-import { filterPalette } from './ProcessPalette.utils';
+import { filterPalette, paletteGlyph } from './ProcessPalette.utils';
 
 export const PALETTE_DRAG_TYPE = 'application/x-bpmn-kind';
 
@@ -53,7 +53,7 @@ const PaletteEntry = ({
         onClick={() => onAdd(item.kind)}
         onDragStart={handleDragStart}>
         <span className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:bg-primary">
-          <PaletteIcon kind={item.kind} />
+          <PaletteIcon glyph={paletteGlyph(item.kind)} />
         </span>
         <span className="tw:flex tw:min-w-0 tw:flex-col">
           <span className="tw:text-sm tw:leading-tight tw:font-medium tw:text-secondary">

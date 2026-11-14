@@ -12,7 +12,7 @@
  */
 
 import { TFunction } from 'i18next';
-import { AddKind, PaletteGroup } from './bpmnEdit.constants';
+import { AddKind, AppendKind, PaletteGroup } from './bpmnEdit.constants';
 
 /** The groups with only the items whose label or hint contains the query, ignoring case. */
 export const filterPalette = (
@@ -137,3 +137,16 @@ const PALETTE_GLYPHS: Record<AddKind, PaletteGlyph> = {
 /** What a palette entry, a context pad action or the panel header draws for an element kind. */
 export const paletteGlyph = (kind: AddKind): PaletteGlyph =>
   PALETTE_GLYPHS[kind];
+
+/** The prototype's context pad draws heavier task and gateway strokes, and its user task inside a task body. */
+const PAD_GLYPHS: Record<AppendKind, PaletteGlyph> = {
+  task: { ...PALETTE_GLYPHS.task, strokeWidth: 1.6 },
+  userTask: glyph(
+    `${TASK_BODY}M12 11.2a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4zM9 15.5c.4-1.5 1.5-2.4 3-2.4s2.6.9 3 2.4`,
+    1.5
+  ),
+  exclusiveGateway: { ...PALETTE_GLYPHS.exclusiveGateway, strokeWidth: 1.6 },
+  endEvent: PALETTE_GLYPHS.endEvent,
+};
+
+export const padGlyph = (kind: AppendKind): PaletteGlyph => PAD_GLYPHS[kind];
