@@ -116,6 +116,7 @@ export const useBusinessProcessList = ({
       ? Math.min(page - 1, Math.max(1, Math.ceil(total / pageSize)))
       : undefined,
     counts: countsQuery.data,
+    libraryTotal: countsQuery.data?.[BusinessProcessTab.ALL] ?? total,
     isLoading: rowsQuery.isLoading,
     refresh: async () => {
       await Promise.all([rowsQuery.refetch(), countsQuery.refetch()]);

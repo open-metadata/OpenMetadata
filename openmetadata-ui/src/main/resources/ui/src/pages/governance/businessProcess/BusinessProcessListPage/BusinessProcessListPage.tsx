@@ -244,8 +244,7 @@ const BusinessProcessListPage = () => {
                     data-testid="business-process-count">
                     {t('message.business-process-count', {
                       shown: list.total,
-                      count:
-                        list.counts?.[BusinessProcessTab.ALL] ?? list.total,
+                      count: list.libraryTotal,
                     })}
                   </span>
                   {list.pagedTotal > savedPageSize && (

@@ -188,6 +188,7 @@ describe('import errors', () => {
     const result = parseImport('<a><b></a>');
 
     expect(result.ok).toBe(false);
+
     const detail = (result as { error: { detail: string } }).error.detail;
 
     expect(detail).not.toContain('\n');

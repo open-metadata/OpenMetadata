@@ -663,12 +663,22 @@ const ProcessDesigner = ({
     }
     push(declareUtf8(pending.text));
     changeXmlEdit(undefined);
-    if (isApply) {
-      showSuccessToast(t('message.business-process-diagram-updated-from-xml'));
-    }
 
     return true;
   };
+
+  const handleApplyXml = () =>
+    whenIdle(() => {
+      const hadEdit = Boolean(xmlEditRef.current);
+      const isApplied = applyXmlEdit(true);
+      if (hadEdit && isApplied) {
+        showSuccessToast(
+          t('message.business-process-diagram-updated-from-xml')
+        );
+      }
+
+      return isApplied;
+    });
 
   const handleSelectIssue = (elementId?: string) => {
     if (elementId && nameOf(elementId) !== undefined) {
@@ -704,7 +714,7 @@ const ProcessDesigner = ({
       onPublished(published);
       showSuccessToast(
         t('message.bpmn-published', {
-          name: published.displayName || published.name,
+          name: getEntityName(published),
           version: `v${published.document?.revision ?? ''}`,
         })
       );
@@ -801,7 +811,7 @@ const ProcessDesigner = ({
               tab={panelTab}
               xml={xml}
               xmlEdit={xmlEdit}
-              onApplyXml={() => void whenIdle(() => applyXmlEdit(true))}
+              onApplyXml={() => void handleApplyXml()}
               onChangeLinks={handleChangeLinks}
               onDelete={edit?.onDelete}
               onEdit={handleEdit}

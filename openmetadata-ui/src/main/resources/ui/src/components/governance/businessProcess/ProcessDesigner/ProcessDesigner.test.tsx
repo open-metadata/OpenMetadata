@@ -667,6 +667,7 @@ describe('ProcessDesigner', () => {
     act(() => panel.onApplyXml());
 
     expect(showSuccessToast).toHaveBeenCalledWith('Diagram updated from XML');
+
     restoreKeyTranslation();
   });
 
