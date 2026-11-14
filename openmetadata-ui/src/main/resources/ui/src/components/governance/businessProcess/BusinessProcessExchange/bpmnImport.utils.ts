@@ -15,6 +15,7 @@ import { isEmpty } from 'lodash';
 import { ProcessCategory } from '../../../../generated/api/data/createBusinessProcess';
 import { decodeBpmnBytes } from '../../../../utils/BpmnDocumentUtils';
 import { ShapeInfo } from '../ProcessCanvas/bpmn.types';
+import { OM_NS } from '../ProcessCanvas/bpmnEdit.constants';
 import {
   editXml,
   writeGeneratedDiagram,
@@ -26,7 +27,7 @@ import {
   countFlows,
   drawnShapes,
 } from '../ProcessDesigner/ProcessDesigner.utils';
-import { ImportError, MAX_IMPORT_BYTES, OM_NS } from './bpmnExchange.constants';
+import { ImportError, MAX_IMPORT_BYTES } from './bpmnExchange.constants';
 
 export interface ImportedAsset {
   elementId: string;

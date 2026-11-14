@@ -11,8 +11,6 @@
  *  limitations under the License.
  */
 
-export const OM_NS = 'https://open-metadata.org/schema/bpmn';
-
 /** Spec NFR-4: a larger file is refused with a message and never read. */
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 

@@ -189,6 +189,7 @@ export const CONNECTION_REFUSAL_MESSAGES: Record<ConnectionRefusal, string> = {
 export type Routing = 'orthogonal' | 'straight';
 
 export const OM_NS = 'https://open-metadata.org/schema/bpmn';
+export const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 
 /** The palette kinds an element can be switched between without leaving its family. */
 export const KIND_FAMILIES: ReadonlyArray<readonly AddKind[]> = [

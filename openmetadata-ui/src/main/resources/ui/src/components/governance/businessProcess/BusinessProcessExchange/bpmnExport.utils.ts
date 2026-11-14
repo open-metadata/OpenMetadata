@@ -20,15 +20,14 @@ import {
   SUB_PROCESS_KINDS,
   TASK_KINDS,
 } from '../ProcessCanvas/bpmn.types';
+import { OM_NS, XMLNS_NS } from '../ProcessCanvas/bpmnEdit.constants';
 import { editXml } from '../ProcessCanvas/bpmnEdit.utils';
 import {
   modelChildren,
   MODEL_NS,
   parseBpmnXml,
 } from '../ProcessCanvas/bpmnParse.utils';
-import { OM_NS } from './bpmnExchange.constants';
 
-const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 const STEP_KINDS: ReadonlySet<string> = new Set([
   ...EVENT_KINDS,
   ...TASK_KINDS,

@@ -38,6 +38,7 @@ import {
   OM_NS,
   Routing,
   TIMER_DEFAULT_DURATION,
+  XMLNS_NS,
 } from './bpmnEdit.constants';
 import { area, containsCenter } from './bpmnFlow.utils';
 import {
@@ -52,7 +53,6 @@ import {
   parseBpmnXml,
 } from './bpmnParse.utils';
 
-const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 const PREFIXES: Record<string, string> = {
   [OM_NS]: 'om',
   [MODEL_NS]: 'bpmn',
