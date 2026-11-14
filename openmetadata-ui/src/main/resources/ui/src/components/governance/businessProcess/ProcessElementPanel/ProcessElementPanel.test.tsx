@@ -248,40 +248,51 @@ describe('ProcessElementPanel', () => {
   });
 
   describe('edit rights', () => {
-    const disabledOf = (names: string[]) =>
-      names.map((name) =>
+    it('shows an editor the step’s fields as inputs', () => {
+      renderPanel({ canEdit: true, element: shapeOf('DS_1') });
+
+      expect(
         screen
-          .getByRole('textbox', { name: (text) => text.startsWith(name) })
-          .hasAttribute('disabled')
+          .getAllByRole('textbox')
+          .map((box) => (box as HTMLInputElement).value)
+      ).toEqual(['Orders DB', 'Holds every order']);
+    });
+
+    it('shows a viewer the step’s values as plain text, with no textbox', () => {
+      renderPanel({ canEdit: false, element: shapeOf('DS_1') });
+
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId('process-element-name-input')
+      ).toHaveTextContent('Orders DB');
+      expect(
+        screen.getByTestId('process-element-documentation-input')
+      ).toHaveTextContent('Holds every order');
+    });
+
+    it('shows a viewer an empty value as a placeholder dash', () => {
+      renderPanel({ canEdit: false, element: shapeOf('U') });
+
+      expect(screen.getByTestId('process-element-performer')).toHaveTextContent(
+        '--'
       );
+    });
 
-    it.each([
-      [false, [true, true, true]],
-      [true, [false, false, false]],
-    ])(
-      'with canEdit %s draws a step’s text fields disabled: %j',
-      (canEdit, disabled) => {
-        renderPanel({ canEdit, element: shapeOf('U') });
+    it('shows a viewer the flow’s label and default choice as plain text', () => {
+      renderPanel({ canEdit: false, element: edgeOf('Flow_no') });
 
-        expect(
-          disabledOf(['label.name', 'label.performer', 'label.documentation'])
-        ).toEqual(disabled);
-      }
-    );
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(screen.getByTestId('process-flow-label')).toHaveTextContent('No');
+      expect(screen.getByTestId('process-flow-default')).toHaveTextContent(
+        'label.no'
+      );
+    });
 
-    it.each([
-      [false, [true, true]],
-      [true, [false, false]],
-    ])(
-      'with canEdit %s draws a flow’s text fields disabled: %j',
-      (canEdit, disabled) => {
-        renderPanel({ canEdit, element: edgeOf('Flow_gw') });
+    it('shows an editor the flow’s fields as inputs', () => {
+      renderPanel({ canEdit: true, element: edgeOf('Flow_no') });
 
-        expect(
-          disabledOf(['label.label', 'label.condition-expression'])
-        ).toEqual(disabled);
-      }
-    );
+      expect(screen.getAllByRole('textbox')).toHaveLength(2);
+    });
   });
 
   describe('flow ends', () => {

@@ -13,10 +13,8 @@
 
 import {
   Divider,
-  Input,
   Select,
   SelectItemType,
-  TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { TFunction } from 'i18next';
@@ -35,6 +33,11 @@ import {
   PropertyChange,
 } from '../ProcessCanvas/bpmnProperties.utils';
 import { ElementDetails } from '../ProcessCanvas/bpmnRead.utils';
+import {
+  InputField,
+  SelectField,
+  TextAreaField,
+} from '../ProcessPropertiesPanel/PanelFields';
 import { shapeLabel } from './ProcessElementPanel.utils';
 
 interface ElementFieldsProps {
@@ -120,18 +123,18 @@ export const IdentityFields = ({
 
   return (
     <>
-      <Input
+      <InputField
         inputDataTestId="process-element-name-input"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.name')}
         placeholder={t('label.unnamed')}
         value={details.name}
         onChange={(value) => onEdit({ type: 'name', id, value })}
       />
       {family.length > 0 && (
-        <Select
+        <SelectField
           data-testid="process-element-type"
-          isDisabled={!canEdit}
+          canEdit={canEdit}
           items={family.map((option) => ({
             id: option as string,
             label: t(KIND_LABELS.get(option) ?? ''),
@@ -146,7 +149,7 @@ export const IdentityFields = ({
               {item.label}
             </Select.Item>
           )}
-        </Select>
+        </SelectField>
       )}
     </>
   );
@@ -165,9 +168,9 @@ export const ActivityFields = ({
 
   return ACTIVITY_KINDS.has(element.kind) ? (
     <div className="tw:grid tw:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] tw:gap-3">
-      <Input
+      <InputField
         inputDataTestId="process-element-performer"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.performer')}
         placeholder={t(
           SYSTEM_PERFORMER_KINDS.includes(element.kind)
@@ -177,10 +180,10 @@ export const ActivityFields = ({
         value={propertyOf(details, OM_PROPERTIES.performer)}
         onChange={edit(OM_PROPERTIES.performer)}
       />
-      <Input
+      <InputField
         inputClassName="tw:font-mono"
         inputDataTestId="process-element-target-time"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.target-time')}
         placeholder="PT4H"
         value={propertyOf(details, OM_PROPERTIES.targetTime)}
@@ -203,9 +206,9 @@ const ServiceFields = ({
 
   return (
     <>
-      <Select
+      <SelectField
         data-testid="process-element-implementation-type"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         items={implementationItems(stored, t)}
         label={t('label.implementation')}
         placeholder={t('label.select-field', {
@@ -220,11 +223,11 @@ const ServiceFields = ({
             {item.label}
           </Select.Item>
         )}
-      </Select>
-      <Input
+      </SelectField>
+      <InputField
         inputClassName="tw:font-mono"
         inputDataTestId="process-element-implementation"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t(
           IMPLEMENTATION_VALUE_LABELS[stored] ??
             DEFAULT_IMPLEMENTATION_VALUE_LABEL
@@ -247,17 +250,17 @@ const ScriptFields = ({
 
   return (
     <>
-      <Input
+      <InputField
         inputDataTestId="process-element-script-format"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.script-format')}
         placeholder="javascript"
         value={details.scriptFormat}
         onChange={(format) => onEdit({ type: 'script', id, format })}
       />
-      <TextArea
+      <TextAreaField
         data-testid="process-element-script"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.script')}
         rows={5}
         size="xs"
@@ -279,21 +282,21 @@ const EventFields = ({
   const { id } = element;
 
   return element.event?.definition === 'timer' ? (
-    <Input
+    <InputField
       hint={t('label.iso-8601')}
       inputClassName="tw:font-mono"
       inputDataTestId="process-element-timer"
-      isDisabled={!canEdit}
+      canEdit={canEdit}
       label={t('label.wait-duration')}
       placeholder="P3D"
       value={details.timerDuration}
       onChange={(value) => onEdit({ type: 'timer', id, value })}
     />
   ) : (
-    <Input
+    <InputField
       inputClassName="tw:font-mono"
       inputDataTestId="process-element-message"
-      isDisabled={!canEdit}
+      canEdit={canEdit}
       label={t('label.message-reference')}
       placeholder="Message_ownerResponded"
       value={details.messageName}
@@ -319,10 +322,10 @@ const DefaultFlowField = ({
     )}`;
 
   return outgoing.length < 2 ? null : (
-    <Select
+    <SelectField
       data-testid="process-element-default-flow"
       hint={t('message.bpmn-default-flow-hint')}
-      isDisabled={!canEdit}
+      canEdit={canEdit}
       items={[
         { id: NO_FLOW, label: t('label.none') },
         ...outgoing.map((edge) => ({
@@ -344,7 +347,7 @@ const DefaultFlowField = ({
           {item.label}
         </Select.Item>
       )}
-    </Select>
+    </SelectField>
   );
 };
 
@@ -357,10 +360,10 @@ const DecisionFields = ({
   const { t } = useTranslation();
 
   return (
-    <Input
+    <InputField
       inputClassName="tw:font-mono"
       inputDataTestId="process-element-decision-ref"
-      isDisabled={!canEdit}
+      canEdit={canEdit}
       label={t('label.decision-reference')}
       placeholder="decision_tierAssignment"
       value={propertyOf(details, OM_PROPERTIES.decisionRef)}
@@ -416,9 +419,9 @@ export const DocumentationField = ({
   return (
     <>
       <Divider />
-      <TextArea
+      <TextAreaField
         data-testid="process-element-documentation-input"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.documentation')}
         placeholder={t('message.bpmn-documentation-hint')}
         rows={3}

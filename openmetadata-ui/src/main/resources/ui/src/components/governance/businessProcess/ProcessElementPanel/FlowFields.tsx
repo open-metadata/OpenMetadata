@@ -11,12 +11,17 @@
  *  limitations under the License.
  */
 
-import { Input, TextArea, Toggle } from '@openmetadata/ui-core-components';
+import { Toggle } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { BpmnModel, EdgeInfo } from '../ProcessCanvas/bpmn.types';
 import { PropertyChange } from '../ProcessCanvas/bpmnProperties.utils';
 import { ElementDetails } from '../ProcessCanvas/bpmnRead.utils';
+import {
+  InputField,
+  ReadOnlyValue,
+  TextAreaField,
+} from '../ProcessPropertiesPanel/PanelFields';
 import { shapeLabel } from './ProcessElementPanel.utils';
 
 interface FlowFieldsProps {
@@ -58,18 +63,18 @@ const FlowFields = ({
           {shapeLabel(target, targetId, t)}
         </span>
       </div>
-      <Input
+      <InputField
         inputDataTestId="process-flow-label"
-        isDisabled={!canEdit}
+        canEdit={canEdit}
         label={t('label.label')}
         placeholder={t('message.bpmn-flow-label-hint')}
         value={details.name}
         onChange={(value) => onEdit({ type: 'name', id, value })}
       />
       {isFromGateway && (
-        <TextArea
+        <TextAreaField
           data-testid="process-flow-condition"
-          isDisabled={!canEdit}
+          canEdit={canEdit}
           label={t('label.condition-expression')}
           placeholder="${approved == true}"
           rows={2}
@@ -79,11 +84,10 @@ const FlowFields = ({
           onChange={(value) => onEdit({ type: 'condition', flowId: id, value })}
         />
       )}
-      {canBeDefault && sourceId && (
+      {canBeDefault && sourceId && canEdit && (
         <Toggle
           data-testid="process-flow-default"
           hint={t('label.taken-when-no-condition-matches')}
-          isDisabled={!canEdit}
           isSelected={element.isDefault}
           label={t('label.default-flow')}
           onChange={(isSelected) =>
@@ -93,6 +97,14 @@ const FlowFields = ({
               flowId: isSelected ? id : undefined,
             })
           }
+        />
+      )}
+      {canBeDefault && sourceId && !canEdit && (
+        <ReadOnlyValue
+          hint={t('label.taken-when-no-condition-matches')}
+          label={t('label.default-flow')}
+          testId="process-flow-default"
+          value={t(element.isDefault ? 'label.yes' : 'label.no')}
         />
       )}
     </>

@@ -4495,6 +4495,7 @@
     "bpmn-issue-summary": "{{errors}} · {{warnings}}",
     "bpmn-no-issues": "No problems found. This diagram is ready to publish.",
     "bpmn-nothing-selected": "Nothing selected — editing the process definition.",
+    "bpmn-other-owners": "Also owned by {{owners}}",
     "bpmn-palette-entry-hint": "Drag onto the canvas or click to add",
     "bpmn-performer-hint": "Role or team",
     "bpmn-performer-hint-system": "System",

@@ -158,40 +158,134 @@ describe('ProcessMetaForm', () => {
     ]);
   });
 
-  it.each([
-    [false, [true, true, true]],
-    [true, [false, false, false]],
-  ])(
-    'with canEditAll %s draws the display name, id and description disabled: %j',
-    (canEditAll, disabled) => {
-      renderForm(undefined, { ...FLAGS, canEditAll });
+  it('shows an editor the display name, id and description as inputs', () => {
+    renderForm({
+      name: 'Order',
+      id: '1',
+      displayName: 'Order to cash',
+      description: 'Sells things',
+    } as BusinessProcess);
 
-      expect(
-        [
-          'label.bpmn-display-name',
-          'label.process-id',
-          'label.description',
-        ].map((name) =>
-          screen
-            .getByRole('textbox', { name: (text) => text.startsWith(name) })
-            .hasAttribute('disabled')
-        )
-      ).toEqual(disabled);
-    }
-  );
+    expect(
+      screen
+        .getAllByRole('textbox')
+        .map((box) => (box as HTMLInputElement).value)
+    ).toEqual(['Order to cash', 'Order', 'Sells things']);
+  });
 
-  it('leaves the domain and owner pickers disabled without permission', () => {
-    renderForm(undefined, {
-      canEditAll: true,
-      canEditDomains: false,
-      canEditOwners: false,
+  it('shows a viewer the display name, id and description as plain text, with no textbox', () => {
+    renderForm(
+      {
+        name: 'Order',
+        id: '1',
+        displayName: 'Order to cash',
+        description: 'Sells things',
+      } as BusinessProcess,
+      { ...FLAGS, canEditAll: false }
+    );
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByTestId('process-display-name')).toHaveTextContent(
+      'Order to cash'
+    );
+    expect(screen.getByTestId('process-name')).toHaveTextContent('Order');
+    expect(screen.getByTestId('process-description')).toHaveTextContent(
+      'Sells things'
+    );
+  });
+
+  it('shows the domain, type and owner as plain text without permission', () => {
+    renderForm(
+      {
+        name: 'P',
+        id: '1',
+        processCategory: 'Core',
+        domains: [{ id: 'd-1', name: 'Sales', type: 'domain' }],
+        owners: [{ id: 'u-1', name: 'ana', type: 'user' }],
+      } as BusinessProcess,
+      { canEditAll: false, canEditDomains: false, canEditOwners: false }
+    );
+
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByTestId('process-domain')).toHaveTextContent('Sales');
+    expect(screen.getByTestId('process-category')).toHaveTextContent(
+      'label.process-category-core'
+    );
+    expect(screen.getByTestId('process-owners')).toHaveTextContent('ana');
+  });
+
+  describe('with two owners', () => {
+    const TWO_OWNERS = {
+      name: 'P',
+      id: '1',
+      owners: [
+        { id: 'u-1', name: 'ana', type: 'user' },
+        { id: 'u-2', name: 'bo', type: 'user' },
+      ],
+    } as BusinessProcess;
+
+    it('names the other owner in the hint', () => {
+      renderForm(TWO_OWNERS);
+
+      expect(screen.getByText('message.bpmn-other-owners')).toBeInTheDocument();
     });
 
-    expect(
-      within(screen.getByTestId('process-domain')).getByRole('combobox')
-    ).toBeDisabled();
-    expect(
-      within(screen.getByTestId('process-owners')).getByRole('combobox')
-    ).toBeDisabled();
+    it('replaces only the primary owner when another is chosen', async () => {
+      mockSearchQuery.mockImplementation(({ searchIndex }) =>
+        Promise.resolve({
+          hits: {
+            hits:
+              searchIndex === 'user'
+                ? [{ _source: { id: 'u-3', name: 'cy', entityType: 'user' } }]
+                : [],
+            total: { value: 1 },
+          },
+        })
+      );
+      const onUpdate = renderForm(TWO_OWNERS);
+      const { user, options } = await openCombobox('process-owners');
+
+      await user.click(options.find((option) => option.textContent === 'cy')!);
+
+      expect(onUpdate).toHaveBeenCalledWith({
+        owners: [
+          expect.objectContaining({ id: 'u-3' }),
+          expect.objectContaining({ id: 'u-2' }),
+        ],
+      });
+    });
+
+    it('keeps the other owner once when the primary is made unassigned', async () => {
+      const onUpdate = renderForm(TWO_OWNERS);
+      const { user, options } = await openCombobox('process-owners');
+
+      await user.click(options[0]);
+
+      expect(onUpdate).toHaveBeenCalledWith({
+        owners: [expect.objectContaining({ id: 'u-2' })],
+      });
+    });
+
+    it('does not repeat the other owner when it is chosen as the primary', async () => {
+      mockSearchQuery.mockImplementation(({ searchIndex }) =>
+        Promise.resolve({
+          hits: {
+            hits:
+              searchIndex === 'user'
+                ? [{ _source: { id: 'u-2', name: 'bo', entityType: 'user' } }]
+                : [],
+            total: { value: 1 },
+          },
+        })
+      );
+      const onUpdate = renderForm(TWO_OWNERS);
+      const { user, options } = await openCombobox('process-owners');
+
+      await user.click(options.find((option) => option.textContent === 'bo')!);
+
+      expect(onUpdate).toHaveBeenCalledWith({
+        owners: [expect.objectContaining({ id: 'u-2' })],
+      });
+    });
   });
 });

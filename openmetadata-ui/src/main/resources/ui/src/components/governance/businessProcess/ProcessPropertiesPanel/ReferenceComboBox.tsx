@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { EntityReference } from '../../../../generated/entity/type';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { EntityReferencePicker } from '../../../Glossary/hooks/useEntityReferenceOptions';
+import { ReadOnlyValue } from './PanelFields';
 
 interface ReferenceComboBoxProps {
   label: string;
@@ -23,7 +24,8 @@ interface ReferenceComboBoxProps {
   noneLabel: string;
   picker: EntityReferencePicker;
   selected?: EntityReference;
-  isDisabled: boolean;
+  canEdit: boolean;
+  hint?: string;
   testId: string;
   onChange: (reference?: EntityReference) => void;
 }
@@ -36,7 +38,8 @@ const ReferenceComboBox = ({
   noneLabel,
   picker,
   selected,
-  isDisabled,
+  canEdit,
+  hint,
   testId,
   onChange,
 }: ReferenceComboBoxProps) => {
@@ -68,14 +71,21 @@ const ReferenceComboBox = ({
     [noneLabel, references]
   );
 
-  return (
+  return !canEdit ? (
+    <ReadOnlyValue
+      hint={hint}
+      label={label}
+      testId={testId}
+      value={selected ? selectedLabel : undefined}
+    />
+  ) : (
     <Select.ComboBox
       allowsEmptyCollection
       data-testid={testId}
       defaultFilter={() => true}
       fontSize="sm"
       inputValue={inputValue}
-      isDisabled={isDisabled}
+      hint={hint}
       items={items}
       label={label}
       selectedKey={selected?.id ?? NONE}

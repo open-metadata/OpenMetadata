@@ -14,10 +14,8 @@
 import {
   Box,
   Divider,
-  Input,
   Select,
   SelectItemType,
-  TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { useEffect, useState } from 'react';
@@ -26,6 +24,7 @@ import {
   BusinessProcess,
   ProcessCategory,
 } from '../../../../generated/entity/data/businessProcess';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import {
   useDomainOptions,
@@ -33,6 +32,7 @@ import {
 } from '../../../Glossary/hooks/useEntityReferenceOptions';
 import { isXmlName } from '../ProcessCanvas/bpmnProperties.utils';
 import { MetaUpdate, ProcessCounts } from './ProcessPropertiesPanel.types';
+import { InputField, SelectField, TextAreaField } from './PanelFields';
 import ReferenceComboBox from './ReferenceComboBox';
 
 interface ProcessMetaFormProps {
@@ -64,7 +64,7 @@ const ProcessMetaForm = ({
   const [draft, setDraft] = useState({ displayName, name, description });
   const isIdValid = isXmlName(draft.name);
   const [domain] = businessProcess.domains ?? [];
-  const [owner] = businessProcess.owners ?? [];
+  const [owner, ...otherOwners] = businessProcess.owners ?? [];
 
   useEffect(
     () => setDraft({ displayName, name, description }),
@@ -125,28 +125,28 @@ const ProcessMetaForm = ({
           {t('message.bpmn-nothing-selected')}
         </Typography>
       </Box>
-      <Input
+      <InputField
         inputDataTestId="process-display-name"
-        isDisabled={!flags.canEditAll}
+        canEdit={flags.canEditAll}
         label={t('label.bpmn-display-name')}
         value={draft.displayName}
         onBlur={() => commit('displayName')}
         onChange={edit('displayName')}
       />
-      <Input
+      <InputField
         hint={isIdValid ? undefined : t('message.bpmn-process-id-invalid')}
         inputClassName="tw:font-mono"
         inputDataTestId="process-name"
-        isDisabled={!flags.canEditAll}
+        canEdit={flags.canEditAll}
         isInvalid={!isIdValid}
         label={t('label.process-id')}
         value={draft.name}
         onBlur={() => commit('name')}
         onChange={edit('name')}
       />
-      <TextArea
+      <TextAreaField
         data-testid="process-description"
-        isDisabled={!flags.canEditAll}
+        canEdit={flags.canEditAll}
         label={t('label.description')}
         rows={3}
         size="sm"
@@ -157,7 +157,7 @@ const ProcessMetaForm = ({
       <Divider />
       <div className="tw:grid tw:grid-cols-2 tw:gap-3">
         <ReferenceComboBox
-          isDisabled={!flags.canEditDomains}
+          canEdit={flags.canEditDomains}
           label={t('label.domain')}
           noneLabel={t('label.no-domain')}
           picker={domainPicker}
@@ -165,9 +165,9 @@ const ProcessMetaForm = ({
           testId="process-domain"
           onChange={(next) => void onUpdate({ domains: next ? [next] : [] })}
         />
-        <Select
+        <SelectField
           data-testid="process-category"
-          isDisabled={!flags.canEditAll}
+          canEdit={flags.canEditAll}
           items={categoryItems}
           label={t('label.process-type')}
           selectedKey={businessProcess.processCategory ?? NO_VALUE}
@@ -183,16 +183,29 @@ const ProcessMetaForm = ({
               {item.label}
             </Select.Item>
           )}
-        </Select>
+        </SelectField>
       </div>
       <ReferenceComboBox
-        isDisabled={!flags.canEditOwners}
+        canEdit={flags.canEditOwners}
+        hint={
+          otherOwners.length > 0
+            ? t('message.bpmn-other-owners', {
+                owners: otherOwners.map(getEntityName).join(', '),
+              })
+            : undefined
+        }
         label={t('label.process-owner')}
         noneLabel={t('label.unassigned')}
         picker={ownerPicker}
         selected={owner}
         testId="process-owners"
-        onChange={(next) => void onUpdate({ owners: next ? [next] : [] })}
+        onChange={(next) =>
+          void onUpdate({
+            owners: next
+              ? [next, ...otherOwners.filter(({ id }) => id !== next.id)]
+              : otherOwners,
+          })
+        }
       />
       <Divider />
       <div
