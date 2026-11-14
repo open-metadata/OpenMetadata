@@ -183,6 +183,30 @@ describe('parseImport', () => {
   });
 });
 
+describe('import errors', () => {
+  it('keeps the first line of the parser error, cut at 140 characters', () => {
+    const result = parseImport('<a><b></a>');
+
+    expect(result.ok).toBe(false);
+    const detail = (result as { error: { detail: string } }).error.detail;
+
+    expect(detail).not.toContain('\n');
+    expect(detail.length).toBeLessThanOrEqual(140);
+    expect(detail.length).toBeGreaterThan(0);
+  });
+
+  it('refuses a BPMN document that holds no process', () => {
+    const result = parseImport(
+      NO_DIAGRAM.replace(/<bpmn:process[\s\S]*<\/bpmn:process>/, '')
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: 'notBpmn' }),
+    });
+  });
+});
+
 describe('reading a file', () => {
   it('decodes bytes by the declared encoding and saves UTF-8', async () => {
     const latin1 = Uint8Array.from(

@@ -132,13 +132,21 @@ const countSummary = (
   };
 };
 
+const ERROR_DETAIL_LENGTH = 140;
+
 const importXml = (text: string): ImportResult => {
   if (/<!DOCTYPE/i.test(text)) {
     return { ok: false, error: { code: 'dtd' } };
   }
   const malformed = xmlParseError(text);
   if (malformed) {
-    return { ok: false, error: { code: 'malformedXml', detail: malformed } };
+    return {
+      ok: false,
+      error: {
+        code: 'malformedXml',
+        detail: malformed.split('\n')[0].slice(0, ERROR_DETAIL_LENGTH),
+      },
+    };
   }
   const parsed = parseBpmnXml(text);
   if (!parsed.ok) {
@@ -168,6 +176,9 @@ const importXml = (text: string): ImportResult => {
 
     return takeAssets(doc);
   });
+  if (meta.processId === undefined) {
+    return { ok: false, error: { code: 'notBpmn' } };
+  }
 
   return {
     ok: true,

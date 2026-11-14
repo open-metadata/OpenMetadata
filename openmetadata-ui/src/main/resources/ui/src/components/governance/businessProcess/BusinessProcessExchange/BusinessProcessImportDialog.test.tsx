@@ -11,6 +11,10 @@
  *  limitations under the License.
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import {
+  mockCatalogTranslation,
+  restoreKeyTranslation,
+} from '../../../../test/unit/catalogTranslation';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import BusinessProcessImportDialog, {
   NOT_IMPORTED,
@@ -68,6 +72,27 @@ describe('BusinessProcessImportDialog', () => {
       screen.getByTestId('business-process-import-error')
     ).toHaveTextContent('message.business-process-import-malformed-xml');
     expect(screen.getByTestId('business-process-import-submit')).toBeDisabled();
+  });
+
+  describe('error wording', () => {
+    afterEach(restoreKeyTranslation);
+
+    it('says a file is not well-formed with the parser line, and a file without a process has none', async () => {
+      await mockCatalogTranslation('en-US');
+      renderDialog();
+
+      paste('<not xml');
+
+      expect(
+        screen.getByTestId('business-process-import-error').textContent
+      ).toMatch(/^Not well-formed XML\. \S/);
+
+      paste(VALID.replace(/<bpmn:process[\s\S]*<\/bpmn:process>/, ''));
+
+      expect(
+        screen.getByTestId('business-process-import-error')
+      ).toHaveTextContent('No <bpmn:process> element found in this file.');
+    });
   });
 
   it('previews a parsed document and imports it', async () => {
