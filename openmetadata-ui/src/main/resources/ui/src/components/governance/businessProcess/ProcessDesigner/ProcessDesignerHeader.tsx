@@ -16,7 +16,6 @@ import {
   Box,
   Button,
   Divider,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -100,15 +99,12 @@ const ProcessDesignerHeader = ({
           {t('label.business-process-plural')}
         </button>
         <Box align="center" className="tw:gap-2.5">
-          <Typography
-            ellipsis
-            as="h1"
-            className="tw:leading-7"
-            data-testid="process-designer-title"
-            size="text-xl"
-            weight="semibold">
+          {/* Plain h1: Typography as="h1" sits in .prose, whose unlayered h1 size beats the size utility. */}
+          <h1
+            className="tw:m-0 tw:min-w-0 tw:truncate tw:text-[20px] tw:leading-7 tw:font-semibold tw:text-primary"
+            data-testid="process-designer-title">
             {title}
-          </Typography>
+          </h1>
           {version ? (
             <Link
               data-testid="process-status-badge"
