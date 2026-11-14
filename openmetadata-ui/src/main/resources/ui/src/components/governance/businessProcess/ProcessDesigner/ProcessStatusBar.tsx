@@ -17,7 +17,7 @@ import {
   CheckCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
-import { useEffect } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Issue,
@@ -103,13 +103,27 @@ const summaryOf = (issues: readonly Issue[], t: TFunction) => {
 };
 
 interface IssueListProps extends Pick<ProcessStatusBarProps, 'nameOf'> {
+  id: string;
   issues: readonly Issue[];
   onClose: () => void;
   onSelect: (elementId?: string) => void;
 }
 
-const IssueList = ({ issues, nameOf, onClose, onSelect }: IssueListProps) => {
+const IssueList = ({
+  id,
+  issues,
+  nameOf,
+  onClose,
+  onSelect,
+}: IssueListProps) => {
   const { t } = useTranslation();
+  const listRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    const list = listRef.current;
+    const first = list?.querySelector<HTMLButtonElement>('button:enabled');
+    (first ?? list)?.focus();
+  }, []);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
@@ -128,7 +142,10 @@ const IssueList = ({ issues, nameOf, onClose, onSelect }: IssueListProps) => {
       <ul
         aria-label={t('label.issue-plural')}
         className={LIST_CLASS}
-        data-testid="process-issue-list">
+        data-testid="process-issue-list"
+        id={id}
+        ref={listRef}
+        tabIndex={-1}>
         <li className="tw:px-2.5 tw:py-2">
           <Typography
             className="tw:text-[13px] tw:leading-tight"
@@ -138,7 +155,7 @@ const IssueList = ({ issues, nameOf, onClose, onSelect }: IssueListProps) => {
           </Typography>
         </li>
         {issues.map((issue, index) => (
-          <li key={`${issue.code}-${issue.elementId ?? index}`}>
+          <li key={`${index}-${issue.code}`}>
             <button
               className={ISSUE_CLASS}
               data-testid={`process-issue-${index}`}
@@ -189,14 +206,22 @@ const ProcessStatusBar = ({
   const { t } = useTranslation();
   const Icon = issues?.length ? AlertCircle : CheckCircle;
   const summary = issues && summaryOf(issues, t);
+  const listId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const closeList = () => {
+    onIssueListOpenChange(false);
+    toggleRef.current?.focus();
+  };
 
   return (
     <div className={BAR_CLASS} data-testid="process-designer-status">
       {summary && (
         <button
+          aria-controls={isIssueListOpen ? listId : undefined}
           aria-expanded={isIssueListOpen}
           className={`${TOGGLE_CLASS} ${SUMMARY_COLORS[summary.kind]}`}
           data-testid="process-validation-toggle"
+          ref={toggleRef}
           type="button"
           onClick={() => onIssueListOpenChange(!isIssueListOpen)}>
           <Icon aria-hidden className="tw:size-3.5" />
@@ -218,9 +243,10 @@ const ProcessStatusBar = ({
       <span className="tw:font-mono">{t('label.bpmn-version')}</span>
       {issues && isIssueListOpen && (
         <IssueList
+          id={listId}
           issues={issues}
           nameOf={nameOf}
-          onClose={() => onIssueListOpenChange(false)}
+          onClose={closeList}
           onSelect={onSelectIssue}
         />
       )}

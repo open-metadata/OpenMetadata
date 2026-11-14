@@ -370,10 +370,13 @@ export const duplicateBusinessProcess = async (
     displayName: copyDisplayName(source.displayName || source.name),
     description: full.description,
     domain: full.domains?.[0]?.fullyQualifiedName,
-    // The copier stays an owner: an unowned draft is not editable or publishable by a non-admin
+    // The copier stays an owner: an unowned draft is not editable or publishable by a non-admin.
+    // Inherited owners are left out so the copy keeps following its domain.
     owners: [
       options.owner,
-      ...(full.owners ?? []).filter(({ id }) => id !== options.owner.id),
+      ...(full.owners ?? []).filter(
+        ({ id, inherited }) => !inherited && id !== options.owner.id
+      ),
     ],
     name: `${source.name}Copy`,
     category: full.processCategory as ProcessCategory | undefined,

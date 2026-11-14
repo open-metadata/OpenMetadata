@@ -76,14 +76,16 @@ const BusinessProcessRowMenu = ({
           {canDelete && (
             <Dropdown.Item
               unstyled
+              className="tw:px-1.5 tw:py-px tw:outline-hidden"
               data-testid="business-process-action-delete"
               id="delete"
               textValue={t('label.delete')}>
-              {({ isFocused }) => (
+              {({ isFocused, isFocusVisible }) => (
                 <div
                   className={classNames(
-                    'tw:flex tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-md tw:px-4 tw:py-2 tw:text-sm tw:text-utility-error-600 tw:hover:bg-primary_hover',
-                    isFocused && 'tw:bg-primary_hover'
+                    'tw:flex tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-md tw:px-2.5 tw:py-2 tw:text-sm tw:text-utility-error-600 tw:outline-focus-ring tw:hover:bg-primary_hover',
+                    isFocused && 'tw:bg-primary_hover',
+                    isFocusVisible && 'tw:outline-2 tw:-outline-offset-2'
                   )}>
                   <Trash01
                     aria-hidden="true"

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Code,
@@ -160,5 +161,61 @@ describe('ProcessStatusBar issue list', () => {
     fireEvent.click(screen.getByTestId('process-issue-0'));
 
     expect(onSelect).toHaveBeenCalledWith('S1');
+  });
+
+  describe('keyboard focus', () => {
+    const TwinIssues = [
+      { ...issue(Severity.Warning), elementId: 'S1' },
+      { ...issue(Severity.Warning), elementId: 'S1' },
+    ];
+
+    const StatefulBar = () => {
+      const [isOpen, setOpen] = useState(false);
+
+      return (
+        <ProcessStatusBar
+          elementCount={1}
+          flowCount={0}
+          isIssueListOpen={isOpen}
+          issues={TwinIssues}
+          nameOf={() => undefined}
+          onIssueListOpenChange={setOpen}
+          onSelectIssue={jest.fn()}
+        />
+      );
+    };
+
+    it('moves focus to the first issue on open and back to the toggle on Escape', async () => {
+      await mockCatalogTranslation('en-US');
+      render(<StatefulBar />);
+      const toggle = screen.getByTestId('process-validation-toggle');
+
+      fireEvent.click(toggle);
+
+      expect(screen.getByTestId('process-issue-0')).toHaveFocus();
+      expect(toggle).toHaveAttribute(
+        'aria-controls',
+        screen.getByTestId('process-issue-list').id
+      );
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+
+      expect(screen.queryByTestId('process-issue-list')).toBeNull();
+      expect(toggle).toHaveFocus();
+    });
+
+    it('renders two identical issues on one element without a duplicate key warning', async () => {
+      await mockCatalogTranslation('en-US');
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      render(<StatefulBar />);
+
+      fireEvent.click(screen.getByTestId('process-validation-toggle'));
+
+      expect(screen.getAllByRole('listitem')).toHaveLength(3);
+      expect(consoleError).not.toHaveBeenCalled();
+      consoleError.mockRestore();
+    });
   });
 });

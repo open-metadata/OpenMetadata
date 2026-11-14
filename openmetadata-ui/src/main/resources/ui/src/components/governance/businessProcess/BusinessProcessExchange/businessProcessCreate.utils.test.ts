@@ -223,6 +223,30 @@ describe('duplicateBusinessProcess', () => {
     expect(outcome).toMatchObject({ failed: [], restricted: 2 });
   });
 
+  it('copies only the explicit owners, not the ones inherited from the domain', async () => {
+    (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
+      owners: [
+        { id: 'finance', type: 'team' },
+        { id: 'domain-owner', type: 'user', inherited: true },
+      ],
+    });
+    (getBusinessProcessLinks as jest.Mock).mockResolvedValue({
+      links: [],
+      hiddenLinks: 0,
+    });
+
+    await duplicateBusinessProcess(source, {
+      owner: OWNER,
+      startEventName: 'Start',
+    });
+
+    expect(createBusinessProcess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owners: [OWNER, { id: 'finance', type: 'team' }],
+      })
+    );
+  });
+
   it('falls back to the published document when the draft is forbidden', async () => {
     (getBusinessProcessDraft as jest.Mock).mockRejectedValue({
       response: { status: 403 },

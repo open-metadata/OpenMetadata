@@ -174,7 +174,7 @@ const BusinessProcessImportDialog = ({
               <XClose aria-hidden="true" className="tw:size-5" />
             </button>
           </div>
-          <Dialog.Content className="tw:gap-3.5 tw:py-5">
+          <Dialog.Content className="tw:gap-3.5">
             {report ? (
               <BusinessProcessImportReport report={report} />
             ) : (
@@ -197,7 +197,6 @@ const BusinessProcessImportDialog = ({
                     {t('label.or-paste-xml-slash-json')}
                   </span>
                   <textarea
-                    aria-label={t('label.or-paste-xml-slash-json')}
                     className={classNames(
                       'tw:w-full tw:resize-y tw:rounded-lg tw:border tw:border-primary tw:bg-secondary_subtle',
                       'tw:px-3 tw:py-2.5 tw:font-mono tw:text-xs tw:leading-[17px] tw:whitespace-pre tw:text-primary',

@@ -63,7 +63,11 @@ const BusinessProcessImportDropZone = ({
         role="button"
         tabIndex={0}
         onClick={openPicker}
-        onDragLeave={() => setIsDragging(false)}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+            setIsDragging(false);
+          }
+        }}
         onDragOver={(event) => {
           event.preventDefault();
           setIsDragging(true);
