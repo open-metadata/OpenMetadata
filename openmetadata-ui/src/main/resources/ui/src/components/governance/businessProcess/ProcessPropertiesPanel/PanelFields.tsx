@@ -11,12 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Input,
-  Select,
-  TextArea,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Input, Select, TextArea } from '@openmetadata/ui-core-components';
 import { ComponentProps, ReactNode } from 'react';
 import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
 
@@ -29,7 +24,8 @@ interface ReadOnlyValueProps {
 }
 
 /**
- * A viewer's field: plain text, so it can be focused, selected and copied, which a disabled input cannot.
+ * A viewer's field: plain text in the core label and hint styles, so it can be
+ * selected and copied, which a disabled input cannot.
  */
 export const ReadOnlyValue = ({
   label,
@@ -39,28 +35,15 @@ export const ReadOnlyValue = ({
   testId,
 }: ReadOnlyValueProps) => (
   <dl className="tw:m-0 tw:flex tw:min-w-0 tw:flex-col tw:gap-1.5">
-    <Typography
-      as="dt"
-      className="tw:leading-tight tw:text-secondary"
-      data-label="true"
-      size="text-sm"
-      weight="medium">
-      {label}
-    </Typography>
-    <Typography
-      as="dd"
-      className={`tw:m-0 tw:break-words tw:whitespace-pre-wrap ${
+    <dt className="tw:text-sm tw:font-medium tw:text-secondary">{label}</dt>
+    <dd
+      className={`tw:m-0 tw:text-sm tw:break-words tw:whitespace-pre-wrap tw:text-primary ${
         isMono ? 'tw:font-mono' : ''
       }`}
-      data-testid={testId}
-      size="text-sm">
+      data-testid={testId}>
       {value || NO_DATA_PLACEHOLDER}
-    </Typography>
-    {hint && (
-      <Typography as="dd" className="tw:m-0" color="secondary" size="text-sm">
-        {hint}
-      </Typography>
-    )}
+    </dd>
+    {hint && <dd className="tw:m-0 tw:text-sm tw:text-tertiary">{hint}</dd>}
   </dl>
 );
 
@@ -108,9 +91,6 @@ export const SelectField = ({ canEdit, ...props }: SelectFieldProps) =>
       hint={props.hint}
       label={props.label}
       testId={(props as { 'data-testid'?: string })['data-testid']}
-      value={
-        props.items?.find(({ id }) => id === props.selectedKey)?.label ??
-        undefined
-      }
+      value={props.items?.find(({ id }) => id === props.selectedKey)?.label}
     />
   );
