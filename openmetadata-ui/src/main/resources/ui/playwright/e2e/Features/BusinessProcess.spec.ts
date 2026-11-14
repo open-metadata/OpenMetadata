@@ -656,10 +656,7 @@ test.describe(
 
       await page.reload();
       await page.getByTestId('process-tab-xml').click();
-      const xml = await page
-        .getByTestId('process-xml-editor')
-        .locator('textarea')
-        .inputValue();
+      const xml = await page.getByTestId('process-xml-editor').inputValue();
 
       expect(xml).toContain(VENDOR_META);
       expect(xml).toContain('<vendor:unknown id="U1">keep me</vendor:unknown>');
@@ -1083,7 +1080,7 @@ test.describe(
       await expect(xmlPanel).toBeVisible();
       await expect(page.getByTestId('process-description')).toBeHidden();
 
-      const editor = page.getByTestId('process-xml-editor').locator('textarea');
+      const editor = page.getByTestId('process-xml-editor');
       await editor.fill(`${await editor.inputValue()}<!-- unapplied -->`);
       await expect(page.getByTestId('process-xml-apply')).toBeVisible();
 
@@ -1101,7 +1098,7 @@ test.describe(
     }) => {
       await paneled.visitEntityPage(page);
       await page.getByTestId('process-tab-xml').click();
-      const editor = page.getByTestId('process-xml-editor').locator('textarea');
+      const editor = page.getByTestId('process-xml-editor');
       const style = await editor.evaluate((element) => {
         const { fontFamily, whiteSpace } = getComputedStyle(element);
 
