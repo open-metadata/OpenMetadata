@@ -441,7 +441,7 @@ test.describe(
         'Orders DB'
       );
 
-      await page.getByRole('button', { name: 'Link Asset' }).click();
+      await page.getByRole('button', { name: 'Link a data asset…' }).click();
       const picker = page.getByTestId('picker-popover');
       const searchResponse = page.waitForResponse('/api/v1/search/query?*');
       await picker.getByRole('textbox').fill(table.entityResponseData.name);
@@ -1029,7 +1029,7 @@ test.describe(
         .waitFor({ state: 'visible' });
       const left = draftSaved(page, leaving.entityResponseData.id);
       await page
-        .getByRole('list', { name: 'Breadcrumb' })
+        .getByRole('navigation', { name: 'Breadcrumb' })
         .getByRole('link', { name: 'Business Processes' })
         .click();
       expect((await left).status()).toBe(200);

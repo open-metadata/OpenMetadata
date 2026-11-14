@@ -20,6 +20,7 @@ import {
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { ROUTES } from '../../../../constants/constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { PublicationStatus } from '../../../../generated/entity/data/businessProcess';
 import { getVersionPath } from '../../../../utils/RouterUtils';
@@ -39,7 +40,6 @@ interface ProcessDesignerHeaderProps {
   /** why the current user cannot publish, or undefined when they can */
   publishBlockedReason?: string;
   actions?: ReactNode;
-  onNavigateToList: () => void;
   onSaveDraft: () => void;
   onPublish: () => void;
 }
@@ -81,7 +81,6 @@ const ProcessDesignerHeader = ({
   isPublishing,
   publishBlockedReason,
   actions,
-  onNavigateToList,
   onSaveDraft,
   onPublish,
 }: ProcessDesignerHeaderProps) => {
@@ -90,14 +89,19 @@ const ProcessDesignerHeader = ({
   return (
     <header className="tw:flex tw:flex-wrap tw:items-center tw:gap-4 tw:border-b tw:border-secondary tw:bg-primary tw:px-5 tw:py-3.5">
       <Box className="tw:min-w-0 tw:flex-1" direction="col" gap={1}>
-        {/* Native button: the prototype's breadcrumb is one 13px link, which no core Breadcrumbs size draws. */}
-        <button
-          className="tw:w-fit tw:cursor-pointer tw:border-0 tw:bg-transparent tw:p-0 tw:text-[13px] tw:font-medium tw:text-brand-secondary tw:hover:underline"
-          data-testid="process-designer-breadcrumb"
-          type="button"
-          onClick={onNavigateToList}>
-          {t('label.business-process-plural')}
-        </button>
+        <nav aria-label={t('label.breadcrumb')}>
+          <ol className="tw:m-0 tw:list-none tw:p-0">
+            <li>
+              {/* Core Breadcrumbs has no size that draws the prototype's single 13px brand link. */}
+              <Link
+                className="tw:w-fit tw:text-[13px] tw:font-medium tw:text-brand-secondary tw:hover:underline"
+                data-testid="process-designer-breadcrumb"
+                to={ROUTES.BUSINESS_PROCESSES}>
+                {t('label.business-process-plural')}
+              </Link>
+            </li>
+          </ol>
+        </nav>
         <Box align="center" className="tw:gap-2.5">
           {/* Plain h1: Typography as="h1" sits in .prose, whose unlayered h1 size beats the size utility. */}
           <h1

@@ -23,8 +23,6 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import { ROUTES } from '../../../../constants/constants';
 import { Severity } from '../../../../generated/api/data/businessProcessDraft';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
 import {
@@ -209,7 +207,6 @@ const ProcessDesigner = ({
   onReload,
 }: ProcessDesignerProps) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { id, name, fullyQualifiedName = name } = businessProcess;
   const {
     xml,
@@ -781,7 +778,6 @@ const ProcessDesigner = ({
           revision={businessProcess.document?.revision}
           title={getEntityName(businessProcess)}
           version={String(businessProcess.version)}
-          onNavigateToList={() => navigate(ROUTES.BUSINESS_PROCESSES)}
           onPublish={() => void handlePublish()}
           onSaveDraft={() => void handleSaveDraft()}
         />

@@ -13,6 +13,7 @@
 
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { ROUTES } from '../../../../constants/constants';
 import ProcessDesignerHeader from './ProcessDesignerHeader';
 
 const renderHeader = (canEdit: boolean) =>
@@ -30,7 +31,6 @@ const renderHeader = (canEdit: boolean) =>
         isPublishing={false}
         isSaving={false}
         title="Orders flow"
-        onNavigateToList={jest.fn()}
         onPublish={jest.fn()}
         onSaveDraft={jest.fn()}
       />
@@ -73,5 +73,15 @@ describe('ProcessDesignerHeader actions', () => {
 
     expect(buttonNames()).toEqual(['Import', 'Export']);
     expect(screen.queryByRole('separator')).toBeNull();
+  });
+
+  it('links the breadcrumb back to the list inside a labelled navigation landmark', () => {
+    renderHeader(true);
+
+    expect(
+      within(
+        screen.getByRole('navigation', { name: 'label.breadcrumb' })
+      ).getByRole('link', { name: 'label.business-process-plural' })
+    ).toHaveAttribute('href', ROUTES.BUSINESS_PROCESSES);
   });
 });
