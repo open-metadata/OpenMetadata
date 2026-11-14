@@ -46,7 +46,7 @@ import {
   END_WIDTH,
   ERROR_50,
   ERROR_600,
-  FLOW_ARROW,
+  FLOW_ARROW_PER_STROKE,
   FONT_FAMILY,
   GLYPH_WIDTH,
   GRAY_300,
@@ -139,6 +139,7 @@ const HtmlTextBlock = ({
     ...textStyle(text),
     textAlign: HTML_ALIGN[anchor].textAlign,
     translate: HTML_ALIGN[anchor].translate,
+    pointerEvents: 'none',
     whiteSpace: 'pre',
     width: 'max-content',
     ...(hasHalo && {
@@ -878,14 +879,22 @@ const EDGE_STYLE: Record<EdgeInfo['kind'], EdgeStyle> = {
 const toPoints = (points: readonly Point[]) =>
   points.map((p) => `${p.x},${p.y}`).join(' ');
 
-/** The prototype's marker: a 7px triangle, its tip 0.7px beyond the end of the line. */
-const flowArrow = (tip: Point, dir: Direction): Point[] => {
-  const end = { x: tip.x + dir.dx * 0.7, y: tip.y + dir.dy * 0.7 };
-  const base = {
-    x: end.x - dir.dx * FLOW_ARROW,
-    y: end.y - dir.dy * FLOW_ARROW,
+/** The prototype's marker: 7 stroke widths of triangle, its tip a tenth of that beyond the end of the line. */
+const flowArrow = (
+  tip: Point,
+  dir: Direction,
+  strokeWidth: number
+): Point[] => {
+  const size = FLOW_ARROW_PER_STROKE * strokeWidth;
+  const end = {
+    x: tip.x + dir.dx * size * 0.1,
+    y: tip.y + dir.dy * size * 0.1,
   };
-  const half = FLOW_ARROW / 2;
+  const base = {
+    x: end.x - dir.dx * size,
+    y: end.y - dir.dy * size,
+  };
+  const half = size / 2;
 
   return [
     { x: base.x - dir.dy * half, y: base.y + dir.dx * half },
@@ -1042,9 +1051,10 @@ export const EdgeGlyph = ({
       : style.head;
   const isDotted = style.dash === DASH_DOTTED;
   const towardEnd = { dx: -endDir.dx, dy: -endDir.dy };
+  const strokeWidth = isSelected ? 2 : THIN;
   const headPoints =
     head === 'filled'
-      ? flowArrow(last, towardEnd)
+      ? flowArrow(last, towardEnd, strokeWidth)
       : arrowPoints(last, towardEnd, ARROW_SIZE);
 
   return (
@@ -1060,7 +1070,7 @@ export const EdgeGlyph = ({
         strokeDasharray={style.dash}
         strokeLinecap={isDotted ? 'round' : undefined}
         strokeLinejoin="round"
-        strokeWidth={isSelected ? 2 : THIN}
+        strokeWidth={strokeWidth}
       />
       <EdgeStartMarks dir={startDir} info={info} points={points} />
       <g data-marker="arrow-end">

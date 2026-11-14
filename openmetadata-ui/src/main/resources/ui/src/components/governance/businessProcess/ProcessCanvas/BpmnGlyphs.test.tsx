@@ -395,6 +395,44 @@ describe('EdgeGlyph', () => {
     expect(label(false)?.getAttribute('y')).toBe('53');
   });
 
+  it('draws the arrow 7 stroke widths long: 10.5px on a 1.5px flow and 14px on a selected 2px one', () => {
+    const arrowLength = (isSelected: boolean) => {
+      const points = inSvg(
+        <EdgeGlyph
+          info={edgeInfo({ kind: 'sequenceFlow' })}
+          isSelected={isSelected}
+          points={line}
+        />
+      )
+        .querySelector('[data-marker="arrow-end"] polygon')
+        ?.getAttribute('points')
+        ?.split(' ')
+        .map((p) => Number(p.split(',')[0]));
+
+      return Math.max(...(points ?? [])) - Math.min(...(points ?? []));
+    };
+
+    expect(arrowLength(false)).toBeCloseTo(10.5);
+    expect(arrowLength(true)).toBeCloseTo(14);
+  });
+
+  it('lets a click on an HTML label reach the shape under it', () => {
+    const canvas = inSvg(
+      <GlyphTextContext.Provider value="html">
+        <EdgeGlyph
+          info={edgeInfo({ kind: 'sequenceFlow', name: 'Yes' })}
+          points={line}
+        />
+      </GlyphTextContext.Provider>
+    );
+
+    expect(canvas.querySelector('foreignObject div')?.textContent).toBe('Yes');
+    expect(
+      (canvas.querySelector('foreignObject div') as HTMLElement).style
+        .pointerEvents
+    ).toBe('none');
+  });
+
   it('draws a selected flow in brand blue at 2px and an unselected one in gray at 1.5px', () => {
     const edge = (isSelected: boolean) =>
       inSvg(

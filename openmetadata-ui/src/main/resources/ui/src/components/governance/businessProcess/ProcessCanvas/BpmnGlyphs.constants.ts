@@ -112,9 +112,8 @@ export const DASH_EVENT_SUB_PROCESS = '1 4';
 export const DASH_GROUP = '10 5 2 5';
 
 export const ARROW_SIZE = 9;
-/** The sequence flow arrow of the prototype: a 7px triangle whose tip is 0.7px past the line's end. */
-export const FLOW_ARROW = 7;
-export const DEFAULT_LABEL_WIDTH = 90;
+/** The prototype's marker is 7 stroke widths wide, and its tip is a tenth of that past the line's end. */
+export const FLOW_ARROW_PER_STROKE = 7;
 
 export const CORNER_RADIUS = 8;
 export const SELECTION_GAP = 6;
