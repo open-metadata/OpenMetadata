@@ -85,14 +85,14 @@ const PanelHeader = ({
       </span>
       <Box className="tw:min-w-0 tw:flex-1 tw:gap-0.5" direction="col">
         <Typography
+          className="tw:leading-tight"
           data-testid="process-element-type-label"
           size="text-md"
           weight="semibold">
           {accessibleName({ ...element, name: undefined }, t)}
         </Typography>
         <Typography
-          ellipsis
-          className="tw:font-mono"
+          className="tw:font-mono tw:leading-tight tw:break-words"
           color="secondary"
           data-testid="process-element-kind"
           size="text-xs">
@@ -115,7 +115,7 @@ const PanelHeader = ({
 
 const BoundsFooter = ({ bounds }: { bounds: Bounds }) => (
   <Typography
-    className="tw:flex tw:gap-2 tw:tabular-nums"
+    className="tw:flex tw:gap-2 tw:leading-tight tw:tabular-nums"
     color="quaternary"
     data-testid="process-element-bounds"
     size="text-xs">
@@ -159,6 +159,7 @@ const ProcessElementPanel = ({
 
   return (
     <Box
+      className="tw:**:data-label:leading-tight"
       data-testid="process-element-panel"
       direction="col"
       gap={4}
@@ -201,7 +202,10 @@ const ProcessElementPanel = ({
         <>
           <Divider />
           <Box data-testid="process-dangling-links" direction="col" gap={2}>
-            <Typography size="text-sm" weight="semibold">
+            <Typography
+              className="tw:leading-tight"
+              size="text-sm"
+              weight="semibold">
               {t('label.removed-element-plural')}
             </Typography>
             {danglingLinks.map((link) => (

@@ -33,7 +33,10 @@ import {
   EntityIconSize,
   getEntityIcon,
 } from '../../../../utils/EntityIconUtils';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  getEntityName,
+  getEntityNameLabel,
+} from '../../../../utils/EntityNameUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { UserTeamSelectableList } from '../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { DataAssetOption } from '../../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
@@ -70,12 +73,16 @@ export const LinkRow = ({
       </span>
       <Box className="tw:min-w-0 tw:flex-1" direction="col">
         {link.deleted ? (
-          <Typography ellipsis size="text-sm" weight="semibold">
+          <Typography
+            ellipsis
+            className="tw:leading-tight"
+            size="text-sm"
+            weight="semibold">
             {name}
           </Typography>
         ) : (
           <Link
-            className="tw:truncate tw:text-[13px] tw:font-semibold tw:text-primary tw:hover:underline"
+            className="tw:truncate tw:text-[13px] tw:leading-tight tw:font-semibold tw:text-primary tw:hover:underline"
             data-testid={`process-link-${entity.id}`}
             to={getEntityDetailsPath(
               entity.type as EntityType,
@@ -86,7 +93,7 @@ export const LinkRow = ({
         )}
         <Typography
           ellipsis
-          className="tw:font-mono tw:text-[11px]"
+          className="tw:font-mono tw:text-[11px] tw:leading-tight"
           color="secondary">
           {entity.fullyQualifiedName}
         </Typography>
@@ -100,7 +107,7 @@ export const LinkRow = ({
         </Badge>
       )}
       <Badge color="gray" size="sm">
-        {entity.type}
+        {getEntityNameLabel(entity.type)}
       </Badge>
       {canEdit && (
         <ButtonUtility
@@ -122,7 +129,7 @@ const RestrictedRow = () => {
   return (
     <Box align="center" data-testid="restricted-asset" gap={2}>
       <Lock01 className="tw:size-4 tw:text-fg-quaternary" />
-      <Typography color="secondary" size="text-sm">
+      <Typography className="tw:leading-tight" color="secondary" size="text-sm">
         {t('label.restricted-asset')}
       </Typography>
     </Box>
@@ -131,7 +138,7 @@ const RestrictedRow = () => {
 
 const LINK_TRIGGER_CLASS = [
   'tw:flex tw:w-full tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-lg tw:bg-primary tw:px-3 tw:py-2',
-  'tw:text-left tw:text-sm tw:font-medium tw:text-brand-secondary tw:shadow-xs',
+  'tw:text-left tw:text-sm tw:leading-tight tw:font-medium tw:text-brand-secondary tw:shadow-xs',
   'tw:outline-1 tw:-outline-offset-1 tw:outline-primary',
   'tw:focus-visible:outline-2 tw:focus-visible:-outline-offset-2 tw:focus-visible:outline-brand',
 ].join(' ');
@@ -168,11 +175,14 @@ const LinksHeading = ({
 
   return (
     <Box className="tw:gap-0.5" direction="col">
-      <Typography size="text-sm" weight="semibold">
+      <Typography className="tw:leading-tight" size="text-sm" weight="semibold">
         {hasAssets ? t('label.bpmn-data-assets') : t('label.link-plural')}
       </Typography>
       {hasAssets && (
-        <Typography color="secondary" size="text-sm">
+        <Typography
+          className="tw:text-[13px] tw:leading-tight"
+          color="secondary"
+          size="text-sm">
           {t(hint)}
         </Typography>
       )}

@@ -45,7 +45,7 @@ const FlowFields = ({
   return (
     <>
       <div
-        className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2.5 tw:text-[13px] tw:text-secondary"
+        className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2.5 tw:text-[13px] tw:leading-tight tw:text-secondary"
         data-testid="process-flow-ends">
         <span className="tw:truncate tw:font-medium">
           {shapeLabel(source, sourceId, t)}
@@ -73,6 +73,7 @@ const FlowFields = ({
           label={t('label.condition-expression')}
           placeholder="${approved == true}"
           rows={2}
+          size="xs"
           textAreaClassName="tw:font-mono"
           value={details.condition}
           onChange={(value) => onEdit({ type: 'condition', flowId: id, value })}

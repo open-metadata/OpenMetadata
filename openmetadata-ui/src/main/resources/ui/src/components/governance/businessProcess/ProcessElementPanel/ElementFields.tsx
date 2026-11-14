@@ -260,6 +260,7 @@ const ScriptFields = ({
         isReadOnly={!canEdit}
         label={t('label.script')}
         rows={5}
+        size="xs"
         textAreaClassName="tw:font-mono"
         value={details.script}
         onChange={(script) => onEdit({ type: 'script', id, script })}
@@ -396,7 +397,7 @@ export const ConfigurationFields = (props: ElementFieldsProps) => {
   return hasConfiguration(props.element, props.model) ? (
     <>
       <Divider />
-      <Typography size="text-sm" weight="semibold">
+      <Typography className="tw:leading-tight" size="text-sm" weight="semibold">
         {t('label.configuration')}
       </Typography>
       <KindFields {...props} />
@@ -421,6 +422,7 @@ export const DocumentationField = ({
         label={t('label.documentation')}
         placeholder={t('message.bpmn-documentation-hint')}
         rows={3}
+        size="sm"
         value={details.documentation}
         onChange={(value) =>
           onEdit({ type: 'documentation', id: element.id, value })

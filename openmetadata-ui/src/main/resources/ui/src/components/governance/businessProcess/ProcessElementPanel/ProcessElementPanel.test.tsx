@@ -152,6 +152,7 @@ describe('ProcessElementPanel', () => {
       'Orders DB'
     );
     expect(screen.getByTestId('process-link-t-1')).toHaveTextContent('orders');
+    expect(screen.getAllByText('label.table').length).toBeGreaterThan(0);
     expect(screen.getByTestId('deleted-asset-t-3')).toBeInTheDocument();
     expect(screen.getAllByTestId('restricted-asset')).toHaveLength(2);
     expect(screen.getByTestId('process-dangling-links')).toHaveTextContent(
