@@ -108,43 +108,6 @@ export const statusOf = ({
     : 'published';
 };
 
-const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
-const WEEK_MS = 7 * DAY_MS;
-
-type Translate = (key: string, options?: Record<string, unknown>) => string;
-
-/** The list's compact age: "Just now", "5 min ago", "4 h ago", "3 days ago", then a short date. */
-export const formatAgo = (
-  timestamp: number | undefined,
-  t: Translate,
-  now = Date.now()
-): string => {
-  if (timestamp === undefined) {
-    return '';
-  }
-  const age = now - timestamp;
-  if (age < MINUTE_MS) {
-    return t('label.just-now');
-  }
-  if (age < HOUR_MS) {
-    return t('label.n-min-ago-short', { count: Math.round(age / MINUTE_MS) });
-  }
-  if (age < DAY_MS) {
-    return t('label.n-h-ago-short', { count: Math.round(age / HOUR_MS) });
-  }
-  if (age < WEEK_MS) {
-    return t('label.n-days-ago', { count: Math.round(age / DAY_MS) });
-  }
-
-  return new Date(timestamp).toLocaleDateString([], {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-};
-
 /** Up to two capitals, from the first two words of a name. */
 export const initialsOf = (name: string): string =>
   name

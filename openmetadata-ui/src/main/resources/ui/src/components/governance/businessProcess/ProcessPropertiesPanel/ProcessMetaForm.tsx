@@ -31,8 +31,10 @@ import {
   useUserTeamOptions,
 } from '../../../Glossary/hooks/useEntityReferenceOptions';
 import { isXmlName } from '../ProcessCanvas/bpmnProperties.utils';
-import { MetaUpdate, ProcessCounts } from './ProcessPropertiesPanel.types';
 import { InputField, SelectField, TextAreaField } from './PanelFields';
+import ProcessCountCards from './ProcessCountCards';
+import { CATEGORY_LABELS } from './ProcessPropertiesPanel.constants';
+import { MetaUpdate, ProcessCounts } from './ProcessPropertiesPanel.types';
 import ReferenceComboBox from './ReferenceComboBox';
 
 interface ProcessMetaFormProps {
@@ -45,11 +47,6 @@ interface ProcessMetaFormProps {
   onUpdate: (update: MetaUpdate) => Promise<void>;
 }
 
-const CATEGORY_LABELS: Record<ProcessCategory, string> = {
-  [ProcessCategory.Core]: 'label.process-category-core',
-  [ProcessCategory.Management]: 'label.process-category-management',
-  [ProcessCategory.Supporting]: 'label.process-category-supporting',
-};
 const CATEGORIES = Object.values(ProcessCategory);
 const NO_VALUE = '';
 
@@ -94,15 +91,6 @@ const ProcessMetaForm = ({
       id: category,
       label: t(CATEGORY_LABELS[category]),
     })),
-  ];
-  const stats = [
-    { label: t('label.step-plural'), value: counts.steps, testId: 'steps' },
-    { label: t('label.lane-plural'), value: counts.lanes, testId: 'lanes' },
-    {
-      label: t('label.bpmn-data-assets'),
-      value: counts.dataAssets,
-      testId: 'data-assets',
-    },
   ];
 
   return (
@@ -208,29 +196,7 @@ const ProcessMetaForm = ({
         }
       />
       <Divider />
-      <div
-        className="tw:grid tw:grid-cols-3 tw:gap-2"
-        data-testid="process-counts">
-        {stats.map(({ label, value, testId }) => (
-          <div
-            className="tw:flex tw:flex-col tw:gap-0.5 tw:rounded-lg tw:border tw:border-secondary tw:p-2.5"
-            data-testid={`process-count-${testId}`}
-            key={testId}>
-            <Typography
-              className="tw:leading-[normal] tw:tabular-nums"
-              size="text-lg"
-              weight="semibold">
-              {value}
-            </Typography>
-            <Typography
-              className="tw:leading-[normal]"
-              color="secondary"
-              size="text-xs">
-              {label}
-            </Typography>
-          </div>
-        ))}
-      </div>
+      <ProcessCountCards counts={counts} />
     </Box>
   );
 };

@@ -15,12 +15,9 @@ import classNames from 'classnames';
 import { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BusinessProcessSearchSource } from '../../../../interface/search.interface';
+import { formatAgo } from '../../../../utils/BpmnDocumentUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import {
-  formatAgo,
-  initialsOf,
-  LIST_GRID_CLASS,
-} from './BusinessProcessListPage.utils';
+import { initialsOf, LIST_GRID_CLASS } from './BusinessProcessListPage.utils';
 import BusinessProcessRowMenu, { RowAction } from './BusinessProcessRowMenu';
 import BusinessProcessStatusBadge from './BusinessProcessStatusBadge';
 
