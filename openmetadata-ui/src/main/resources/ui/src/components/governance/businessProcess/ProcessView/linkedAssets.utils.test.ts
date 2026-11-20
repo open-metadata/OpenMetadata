@@ -100,22 +100,22 @@ describe('groupAssetLinks', () => {
 });
 
 describe('countTests', () => {
-  it('sums the test cases of each asset and counts the failed ones', () => {
+  it('sums the test cases of each asset and counts the failed ones, as the report spells them', () => {
     expect(
       countTests([
         {
           originEntityFQN: 'svc.db.orders',
-          'testCaseResult.testCaseStatus': 'Success',
+          'testCaseResult.testCaseStatus': 'success',
           document_count: '12',
         },
         {
           originEntityFQN: 'svc.db.orders',
-          'testCaseResult.testCaseStatus': 'Failed',
+          'testCaseResult.testCaseStatus': 'failed',
           document_count: '2',
         },
         {
           originEntityFQN: 'svc.db.users',
-          'testCaseResult.testCaseStatus': 'Aborted',
+          'testCaseResult.testCaseStatus': 'aborted',
           document_count: '1',
         },
       ])

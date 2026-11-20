@@ -16,6 +16,7 @@ import {
   BusinessProcessLinks,
   EntityReference,
 } from '../../../../generated/api/data/businessProcessLinks';
+import { TestCaseStatus } from '../../../../generated/tests/testCase';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
   DataHealth,
@@ -99,6 +100,9 @@ export const groupAssetLinks = (
 
 export type TestStatusRow = Record<string, string>;
 
+// The report's status buckets come from a lowercase-normalised keyword field.
+const FAILED = TestCaseStatus.Failed.toLowerCase();
+
 /** Test counts by asset FQN, from the rows of a report aggregated by origin entity and status. */
 export const countTests = (rows: readonly TestStatusRow[]) =>
   rows.reduce<Record<string, TestCounts>>((counts, row) => {
@@ -111,7 +115,9 @@ export const countTests = (rows: readonly TestStatusRow[]) =>
       [fqn]: {
         failed:
           current.failed +
-          (row['testCaseResult.testCaseStatus'] === 'Failed' ? count : 0),
+          (row['testCaseResult.testCaseStatus']?.toLowerCase() === FAILED
+            ? count
+            : 0),
         total: current.total + count,
       },
     };
