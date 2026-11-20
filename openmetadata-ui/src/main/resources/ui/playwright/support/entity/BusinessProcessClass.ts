@@ -57,6 +57,20 @@ export class BusinessProcessClass extends EntityClass {
     });
   }
 
+  /** The designer, which the process page's Edit opens; the process page itself is the read-only view. */
+  async visitDesigner(page: Page) {
+    const fqn = encodeURIComponent(
+      this.entityResponseData?.fullyQualifiedName ?? this.entity.name
+    );
+    const loaded = page.waitForResponse(
+      `/api/v1/businessProcesses/name/${fqn}?**`
+    );
+    await page.goto(`/businessProcess/${fqn}/edit`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await loaded;
+  }
+
   async delete(apiContext: APIRequestContext) {
     const entityResponse = await deleteFixtureEntity(
       apiContext,

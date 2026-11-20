@@ -172,6 +172,7 @@ test.describe(
       await page.getByTestId('business-process-import-submit').click();
 
       await expect(page.getByTestId('process-canvas')).toBeVisible();
+      await expect(page).toHaveURL(/\/edit$/);
       rememberCreated(page);
       await expect(page.getByTestId('process-canvas')).toContainText('Task 1');
     });
@@ -285,6 +286,14 @@ test.describe(
       await expect(
         page.getByTestId(`process-usage-${duplicated.entityResponseData.id}`)
       ).toHaveCount(0);
+
+      await usage.getByRole('link').click();
+
+      await expect(page.getByTestId('process-view')).toBeVisible();
+      await expect(page.getByTestId('process-view-step')).toContainText(
+        'Store order'
+      );
+      await expect(page.getByTestId('linked-data-legend')).toBeVisible();
     });
   }
 );

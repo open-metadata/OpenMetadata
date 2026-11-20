@@ -22,6 +22,7 @@ import {
   importAsNewDraft,
   newBusinessProcessXml,
 } from '../../../../components/governance/businessProcess/BusinessProcessExchange/businessProcessCreate.utils';
+import { DESIGNER_TAB } from '../../../../components/governance/businessProcess/ProcessView/ProcessView.constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ProcessCategory } from '../../../../generated/api/data/createBusinessProcess';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
@@ -37,10 +38,15 @@ import {
 import { exportRowAsBpmn } from './BusinessProcessListPage.actions';
 import { RowAction } from './BusinessProcessRowMenu';
 
-const pathOf = (target: { name: string; fullyQualifiedName?: string }) =>
+/** The process page, or with the designer tab its designer, where a new process starts. */
+const pathOf = (
+  target: { name: string; fullyQualifiedName?: string },
+  tab?: typeof DESIGNER_TAB
+) =>
   getEntityDetailsPath(
     EntityType.BUSINESS_PROCESS,
-    target.fullyQualifiedName ?? target.name
+    target.fullyQualifiedName ?? target.name,
+    tab
   );
 
 /** What the list does to a process: open, create, import, duplicate, export and delete. */
@@ -69,7 +75,7 @@ export const useBusinessProcessActions = (onChanged: () => Promise<void>) => {
         category: ProcessCategory.Core,
         xml: newBusinessProcessXml(t('label.start')),
       });
-      navigate(pathOf(created));
+      navigate(pathOf(created, DESIGNER_TAB));
     } catch (error) {
       fail(error);
       setIsCreating(false);
@@ -82,7 +88,7 @@ export const useBusinessProcessActions = (onChanged: () => Promise<void>) => {
       importer,
       t('label.untitled-business-process')
     );
-    importedPath.current = pathOf(businessProcess);
+    importedPath.current = pathOf(businessProcess, DESIGNER_TAB);
 
     return hasImportIssues(report) ? report : undefined;
   };

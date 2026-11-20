@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   getBusinessProcessByFqn,
   restoreBusinessProcess,
@@ -51,6 +51,15 @@ jest.mock(
     ),
   })
 );
+jest.mock(
+  '../../../../components/governance/businessProcess/ProcessView/ProcessView',
+  () => ({
+    __esModule: true,
+    default: ({ canEdit }: { canEdit: boolean }) => (
+      <div data-testid="view">{String(canEdit)}</div>
+    ),
+  })
+);
 jest.mock('../../../../components/common/DocumentTitle/DocumentTitle', () => ({
   __esModule: true,
   default: () => null,
@@ -63,10 +72,16 @@ const grant = (permissions: Record<string, boolean>) =>
     ...getDerivedPermissionFlags(permissions as never, false),
   });
 
-const renderPage = () =>
+const renderPage = (path = '/businessProcess/orders-flow') =>
   renderWithQueryClient(
-    <MemoryRouter>
-      <BusinessProcessPage />
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route element={<BusinessProcessPage />} path="/businessProcess/:fqn" />
+        <Route
+          element={<BusinessProcessPage />}
+          path="/businessProcess/:fqn/:tab"
+        />
+      </Routes>
     </MemoryRouter>
   );
 
@@ -97,7 +112,7 @@ describe('BusinessProcessPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders the diagram, editable only with EditAll', async () => {
+  it('opens the process page in view mode, offering Edit to an editor', async () => {
     grant({ ViewBasic: true, EditAll: true });
     (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
       id: 'pm-1',
@@ -107,7 +122,8 @@ describe('BusinessProcessPage', () => {
 
     renderPage();
 
-    expect(await screen.findByTestId('diagram')).toHaveTextContent('true');
+    expect(await screen.findByTestId('view')).toHaveTextContent('true');
+    expect(screen.queryByTestId('diagram')).toBeNull();
     expect(getBusinessProcessByFqn).toHaveBeenCalledWith('orders-flow', {
       fields:
         'owners,followers,tags,domains,dataProducts,votes,document,publicationStatus,draft',
@@ -127,7 +143,7 @@ describe('BusinessProcessPage', () => {
     expect(
       await screen.findByTestId('business-process-deleted')
     ).toBeInTheDocument();
-    expect(screen.getByTestId('diagram')).toHaveTextContent('false');
+    expect(screen.getByTestId('view')).toHaveTextContent('false');
   });
 
   it('offers Restore on a deleted process to someone who may edit it, and restores it', async () => {
@@ -161,15 +177,29 @@ describe('BusinessProcessPage', () => {
     expect(screen.queryByTestId('business-process-restore')).toBeNull();
   });
 
-  it('is read-only without EditAll', async () => {
+  it('opens the designer on the edit tab for an editor', async () => {
+    grant({ ViewBasic: true, EditAll: true });
+    (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
+      id: 'pm-1',
+      name: 'orders-flow',
+    });
+
+    renderPage('/businessProcess/orders-flow/edit');
+
+    expect(await screen.findByTestId('diagram')).toHaveTextContent('true');
+    expect(screen.queryByTestId('view')).toBeNull();
+  });
+
+  it('sends someone without EditAll from the edit tab to the read-only view', async () => {
     grant({ ViewBasic: true });
     (getBusinessProcessByFqn as jest.Mock).mockResolvedValue({
       id: 'pm-1',
       name: 'orders-flow',
     });
 
-    renderPage();
+    renderPage('/businessProcess/orders-flow/edit');
 
-    expect(await screen.findByTestId('diagram')).toHaveTextContent('false');
+    expect(await screen.findByTestId('view')).toHaveTextContent('false');
+    expect(screen.queryByTestId('diagram')).toBeNull();
   });
 });

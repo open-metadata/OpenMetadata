@@ -14,6 +14,7 @@ import { Card, Typography } from '@openmetadata/ui-core-components';
 import {
   PointerEvent as ReactPointerEvent,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -56,6 +57,8 @@ import {
   SelectionAnnouncement,
 } from './CanvasOverlays';
 import { ContainerResizeHandle } from './ContainerResizeHandle';
+import { LinkedDataContext } from './linkedData.constants';
+import { LinkedDataMark } from './LinkedDataMark';
 import {
   buildGraph,
   dragMoves,
@@ -131,6 +134,7 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
   const height = liveHeight ?? bounds.height;
   const { isEditable = false, onHeaderDown } = data;
   const isContainer = isContainerKind(data.info.kind);
+  const mark = useContext(LinkedDataContext)?.get(id);
 
   return (
     <>
@@ -179,6 +183,9 @@ const BpmnShapeNode = ({ data, id, selected }: NodeProps<ShapeNodeData>) => {
           />
         )}
       </svg>
+      {mark && (
+        <LinkedDataMark height={height} kind={data.info.kind} mark={mark} />
+      )}
     </>
   );
 };
@@ -221,6 +228,8 @@ const ModelCanvas = ({
   model,
   diagram,
   linkCounts = NO_LINKS,
+  linkedData,
+  linkedDataToggle,
   selectedElementId,
   edit,
   onSelectElement,
@@ -389,70 +398,73 @@ const ModelCanvas = ({
             connect.trackPointerTo({ x: event.clientX, y: event.clientY })
           }
           onPointerUp={handleHostPointerUp}>
-          <ReactFlow
-            disableKeyboardA11y
-            elementsSelectable
-            panOnDrag
-            panOnScroll
-            zoomOnPinch
-            connectOnClick={false}
-            connectionMode={ConnectionMode.Loose}
-            deleteKeyCode={null}
-            edgeTypes={edgeTypes}
-            edges={edges}
-            elevateNodesOnSelect={false}
-            maxZoom={MAX_ZOOM}
-            minZoom={MIN_ZOOM}
-            multiSelectionKeyCode={null}
-            nodeDragThreshold={DRAG_THRESHOLD}
-            nodeTypes={nodeTypes}
-            nodes={nodes}
-            nodesConnectable={false}
-            nodesDraggable={Boolean(edit)}
-            proOptions={proOptions}
-            selectionKeyCode={null}
-            zoomActivationKeyCode={['Meta', 'Control']}
-            zoomOnDoubleClick={false}
-            zoomOnScroll={false}
-            onEdgeClick={handleEdgeClick}
-            onEdgeDoubleClick={handleRenameRequest}
-            onInit={fit}
-            onNodeClick={handleNodeClick}
-            onNodeDoubleClick={handleRenameRequest}
-            onNodeDragStart={handleNodeDragStart}
-            onNodeDragStop={handleNodeDragStop}
-            onNodeMouseEnter={(_, node) =>
-              connect.connecting && setHoveredId(node.id)
-            }
-            onNodeMouseLeave={() => setHoveredId(undefined)}
-            onNodesChange={edit ? handleNodesChange : undefined}
-            onPaneClick={handlePaneClick}>
-            <Background
-              color={GRAY_300}
-              gap={GRID_GAP}
-              size={DOT_SIZE}
-              variant={BackgroundVariant.Dots}
-            />
-            <ContainerResizeHandle
-              edit={edit}
-              shape={model.shapes.get(selectedElementId ?? '')}
-            />
-            <CanvasControls
-              edit={
-                edit && {
-                  canRedo: edit.canRedo,
-                  canUndo: edit.canUndo,
-                  isSnapOn,
-                  routing: edit.routing,
-                  onRedo: edit.onRedo,
-                  onRoutingChange: edit.onRoutingChange,
-                  onSnapChange: setSnapOn,
-                  onUndo: edit.onUndo,
-                }
+          <LinkedDataContext.Provider value={linkedData}>
+            <ReactFlow
+              disableKeyboardA11y
+              elementsSelectable
+              panOnDrag
+              panOnScroll
+              zoomOnPinch
+              connectOnClick={false}
+              connectionMode={ConnectionMode.Loose}
+              deleteKeyCode={null}
+              edgeTypes={edgeTypes}
+              edges={edges}
+              elevateNodesOnSelect={false}
+              maxZoom={MAX_ZOOM}
+              minZoom={MIN_ZOOM}
+              multiSelectionKeyCode={null}
+              nodeDragThreshold={DRAG_THRESHOLD}
+              nodeTypes={nodeTypes}
+              nodes={nodes}
+              nodesConnectable={false}
+              nodesDraggable={Boolean(edit)}
+              proOptions={proOptions}
+              selectionKeyCode={null}
+              zoomActivationKeyCode={['Meta', 'Control']}
+              zoomOnDoubleClick={false}
+              zoomOnScroll={false}
+              onEdgeClick={handleEdgeClick}
+              onEdgeDoubleClick={handleRenameRequest}
+              onInit={fit}
+              onNodeClick={handleNodeClick}
+              onNodeDoubleClick={handleRenameRequest}
+              onNodeDragStart={handleNodeDragStart}
+              onNodeDragStop={handleNodeDragStop}
+              onNodeMouseEnter={(_, node) =>
+                connect.connecting && setHoveredId(node.id)
               }
-              onFit={() => fit()}
-            />
-          </ReactFlow>
+              onNodeMouseLeave={() => setHoveredId(undefined)}
+              onNodesChange={edit ? handleNodesChange : undefined}
+              onPaneClick={handlePaneClick}>
+              <Background
+                color={GRAY_300}
+                gap={GRID_GAP}
+                size={DOT_SIZE}
+                variant={BackgroundVariant.Dots}
+              />
+              <ContainerResizeHandle
+                edit={edit}
+                shape={model.shapes.get(selectedElementId ?? '')}
+              />
+              <CanvasControls
+                edit={
+                  edit && {
+                    canRedo: edit.canRedo,
+                    canUndo: edit.canUndo,
+                    isSnapOn,
+                    routing: edit.routing,
+                    onRedo: edit.onRedo,
+                    onRoutingChange: edit.onRoutingChange,
+                    onSnapChange: setSnapOn,
+                    onUndo: edit.onUndo,
+                  }
+                }
+                linkedData={linkedDataToggle}
+                onFit={() => fit()}
+              />
+            </ReactFlow>
+          </LinkedDataContext.Provider>
           <CanvasOverlays
             connecting={connect.connecting}
             diagram={diagram}

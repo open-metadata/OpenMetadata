@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { BusinessProcessLinks } from '../../../../generated/api/data/businessProcessLinks';
 import { BusinessProcess } from '../../../../generated/entity/data/businessProcess';
 import { elementsById } from '../../../../utils/BpmnDocumentUtils';
 import { slugify } from '../../../../utils/StringUtils';
@@ -52,6 +53,19 @@ export interface ExportSource {
     Partial<Pick<BusinessProcess, 'processCategory'>>;
   links: readonly ExportLink[];
 }
+
+/** What an export of the open process writes: its document, and the links that still resolve to an asset. */
+export const exportSourceOf = (
+  xml: string,
+  businessProcess: ExportSource['businessProcess'],
+  links?: BusinessProcessLinks
+): ExportSource => ({
+  xml,
+  businessProcess,
+  links: (links?.links ?? []).filter(
+    ({ dangling, deleted }) => !dangling && !deleted
+  ),
+});
 
 export interface ExportedAsset {
   fullyQualifiedName: string;

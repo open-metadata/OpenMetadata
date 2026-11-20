@@ -427,7 +427,7 @@ test.describe(
     }) => {
       const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
 
-      await businessProcess.visitEntityPage(page);
+      await businessProcess.visitDesigner(page);
       await expect(page.getByTestId('business-process-empty')).toBeVisible();
 
       await uploadBpmn(page, businessProcess.entityResponseData.id, {
@@ -473,7 +473,7 @@ test.describe(
       const task = page.locator('[data-testid^="bpmn-node-Task_"]');
       const start = page.locator('[data-testid^="bpmn-node-StartEvent_"]');
 
-      await drawn.visitEntityPage(page);
+      await drawn.visitDesigner(page);
       await page.getByRole('button', { name: 'Draw' }).click();
       await page.getByTestId('palette-startEvent').click();
       const canvas = page.getByTestId('process-canvas');
@@ -532,7 +532,7 @@ test.describe(
       const userTask = page.locator('[data-testid^="bpmn-node-UserTask_"]');
       const endEvent = page.locator('[data-testid^="bpmn-node-EndEvent_"]');
 
-      await designed.visitEntityPage(page);
+      await designed.visitDesigner(page);
       await page.getByRole('button', { name: 'Draw' }).click();
       await expect(page.getByTestId('process-designer-status')).toContainText(
         'BPMN 2.0'
@@ -584,7 +584,7 @@ test.describe(
     test('select a sequence flow inside a lane with and without the lane selected', async ({
       page,
     }) => {
-      await laned.visitEntityPage(page);
+      await laned.visitDesigner(page);
       const hit = page.locator(
         '[data-testid="rf__edge-Flow_1"] polyline[pointer-events="stroke"]'
       );
@@ -610,7 +610,7 @@ test.describe(
     });
 
     test('rename a task by typing over the selected name', async ({ page }) => {
-      await laned.visitEntityPage(page);
+      await laned.visitDesigner(page);
       const task = page.getByTestId('bpmn-node-Task_1');
 
       await task.click();
@@ -626,7 +626,7 @@ test.describe(
     test('move one shape of an uploaded file, save, and keep its extension elements in the XML after a reload', async ({
       page,
     }) => {
-      await vendored.visitEntityPage(page);
+      await vendored.visitDesigner(page);
       await uploadBpmn(page, vendored.entityResponseData.id, {
         name: 'vendor.bpmn',
         bpmn: VENDOR_PROCESS_BPMN,
@@ -666,7 +666,7 @@ test.describe(
     test('edit a performer, wait for the autosave and see it after a reload', async ({
       page,
     }) => {
-      await autosaved.visitEntityPage(page);
+      await autosaved.visitDesigner(page);
       await uploadBpmn(page, autosaved.entityResponseData.id, {
         name: 'invoice.bpmn',
         bpmn: PUBLISHABLE_BPMN,
@@ -688,7 +688,7 @@ test.describe(
     test('delete the focused task with the keyboard and keep focus on the next element', async ({
       page,
     }) => {
-      await pruned.visitEntityPage(page);
+      await pruned.visitDesigner(page);
       const task = page.getByTestId('bpmn-node-Task_1');
       await page.locator('.react-flow__node').filter({ has: task }).focus();
       await task.click();
@@ -708,7 +708,7 @@ test.describe(
         page.locator('.react-flow__node').filter({
           has: page.locator(`[data-testid^="bpmn-node-${prefix}"]`),
         });
-      await focused.visitEntityPage(page);
+      await focused.visitDesigner(page);
 
       await page
         .getByTestId('palette-userTask')
@@ -738,7 +738,7 @@ test.describe(
     test('grab the resize handle of a selected lane that lies above another lane and resize it', async ({
       page,
     }) => {
-      await gripped.visitEntityPage(page);
+      await gripped.visitDesigner(page);
       await page
         .getByTestId('bpmn-node-Lane_a')
         .click({ position: { x: 150, y: 20 } });
@@ -786,7 +786,7 @@ test.describe(
         );
 
       for (const id of ['Pool_A', 'Lane_a2', 'Lane_b2']) {
-        await nested.visitEntityPage(page);
+        await nested.visitDesigner(page);
         await page
           .getByTestId(`bpmn-node-${id}`)
           .click({ position: { x: 10, y: 60 } });
@@ -838,7 +838,7 @@ test.describe(
     test('resizing a shape inside a nested lane keeps it in place', async ({
       page,
     }) => {
-      await resized.visitEntityPage(page);
+      await resized.visitDesigner(page);
       const shape = page.getByTestId('bpmn-node-Task_1');
       await shape.click();
       const corner = page.locator(
@@ -875,7 +875,7 @@ test.describe(
     test('an edit never hides the shapes on the canvas, so the moved shape keeps focus', async ({
       page,
     }) => {
-      await steady.visitEntityPage(page);
+      await steady.visitDesigner(page);
       const task = page.getByTestId('bpmn-node-Task_1');
       await task.click();
       await page.evaluate(() => {
@@ -917,7 +917,7 @@ test.describe(
     test('a child lane stays selectable while its parent lane is selected', async ({
       page,
     }) => {
-      await nested.visitEntityPage(page);
+      await nested.visitDesigner(page);
       await page
         .getByTestId('bpmn-node-Lane_a2')
         .click({ position: { x: 10, y: 60 } });
@@ -932,7 +932,7 @@ test.describe(
     });
 
     test('open a process with the whole diagram in view', async ({ page }) => {
-      await laned.visitEntityPage(page);
+      await laned.visitDesigner(page);
       const canvas = page.getByTestId('process-canvas');
       const pool = page.getByTestId('bpmn-node-Pool_1');
       const overhang = async () => {
@@ -957,7 +957,7 @@ test.describe(
     test('the resize handle of a container is at least 24 by 24 pixels at every zoom', async ({
       page,
     }) => {
-      await gripped.visitEntityPage(page);
+      await gripped.visitDesigner(page);
       await page
         .getByTestId('bpmn-node-Lane_a')
         .click({ position: { x: 150, y: 20 } });
@@ -979,7 +979,7 @@ test.describe(
     test('dragging an unselected shape selects it, so the arrow keys and Delete act on it', async ({
       page,
     }) => {
-      await dragged.visitEntityPage(page);
+      await dragged.visitDesigner(page);
       const task = page.getByTestId('bpmn-node-Task_1');
       const box = await task.boundingBox();
       if (!box) {
@@ -1009,7 +1009,7 @@ test.describe(
     test('a click with a pixel of pointer jitter only selects an off-grid shape', async ({
       page,
     }) => {
-      await jittered.visitEntityPage(page);
+      await jittered.visitDesigner(page);
       const task = page.getByTestId('bpmn-node-Task_1');
       const box = await task.boundingBox();
       if (!box) {
@@ -1036,7 +1036,7 @@ test.describe(
     test('go back to the list within the autosave delay and find the edit when the process is reopened', async ({
       page,
     }) => {
-      await leaving.visitEntityPage(page);
+      await leaving.visitDesigner(page);
       await page.getByTestId('bpmn-node-Task_1').click();
 
       await page
@@ -1064,7 +1064,7 @@ test.describe(
     test('edit the description in the process panel and see it after a reload', async ({
       page,
     }) => {
-      await described.visitEntityPage(page);
+      await described.visitDesigner(page);
       const description = page
         .getByTestId('process-description')
         .getByRole('textbox');
@@ -1091,7 +1091,7 @@ test.describe(
     test('show the BPMN XML only under its tab and keep an unapplied edit when switching tabs', async ({
       page,
     }) => {
-      await paneled.visitEntityPage(page);
+      await paneled.visitDesigner(page);
       const xmlPanel = page.getByTestId('process-xml-panel');
 
       await expect(page.getByTestId('process-description')).toBeVisible();
@@ -1117,7 +1117,7 @@ test.describe(
     test('read the BPMN XML in a monospace font without wrapping, scrolling sideways', async ({
       page,
     }) => {
-      await paneled.visitEntityPage(page);
+      await paneled.visitDesigner(page);
       await page.getByTestId('process-tab-xml').click();
       const editor = page.getByTestId('process-xml-editor');
       const style = await editor.evaluate((element) => {
@@ -1135,11 +1135,11 @@ test.describe(
       expect(style.scrollsSideways).toBe(true);
     });
 
-    test('publish, then a viewer without EditAll sees the published diagram and not a later draft edit', async ({
+    test('publish, then a viewer without EditAll gets the read-only process page with the published diagram, not a later draft edit', async ({
       dataConsumerPage,
       page,
     }) => {
-      await publishable.visitEntityPage(page);
+      await publishable.visitDesigner(page);
       await page.getByTestId('bpmn-node-Task_1').click();
 
       await expect(page.getByTestId('process-palette')).toBeVisible();
@@ -1174,8 +1174,10 @@ test.describe(
         page.getByRole('button', { name: 'v0.1', exact: true })
       ).toBeVisible();
 
-      await publishable.visitEntityPage(dataConsumerPage);
+      await publishable.visitDesigner(dataConsumerPage);
 
+      await expect(dataConsumerPage).not.toHaveURL(/\/edit$/);
+      await expect(dataConsumerPage.getByTestId('process-view')).toBeVisible();
       await expect(
         dataConsumerPage.getByTestId('process-canvas')
       ).toContainText('Approve invoice');
@@ -1189,24 +1191,25 @@ test.describe(
         0
       );
       await expect(
-        dataConsumerPage.getByTestId('process-meta-form')
-      ).toContainText(publishable.entity.displayName);
-      await expect(
-        dataConsumerPage.getByTestId('process-meta-form').getByRole('textbox')
+        dataConsumerPage.getByTestId('process-view-edit')
       ).toHaveCount(0);
       await expect(
-        dataConsumerPage.getByTestId('business-process-export')
+        dataConsumerPage.getByTestId('process-designer-title')
+      ).toContainText(publishable.entity.displayName);
+      await expect(
+        dataConsumerPage.getByTestId('process-view-export')
       ).toBeEnabled();
+      await expect(
+        dataConsumerPage.getByTestId('process-version-v1')
+      ).toContainText('Published');
 
       await dataConsumerPage.getByTestId('bpmn-node-Task_1').click();
 
       await expect(
-        dataConsumerPage.getByTestId('process-element-panel')
+        dataConsumerPage.getByTestId('process-view-step')
       ).toContainText('Approve invoice');
       await expect(
-        dataConsumerPage
-          .getByTestId('process-element-panel')
-          .getByRole('textbox')
+        dataConsumerPage.getByTestId('process-view-panel').getByRole('textbox')
       ).toHaveCount(0);
       await expect(
         dataConsumerPage.getByTestId('process-context-pad')

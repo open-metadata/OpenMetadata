@@ -20,6 +20,7 @@ import { getBusinessProcessesLinkedTo } from '../../../../rest/businessProcessAP
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
+import { STEP_PARAM } from '../../../governance/businessProcess/ProcessView/ProcessView.constants';
 import { CommonWidgetComponent, GenericEntity } from '../CommonWidgets.types';
 import { PROCESS_ACCESS_LABEL_KEYS } from './ProcessesWidget.constants';
 
@@ -37,10 +38,15 @@ const ProcessUsage = ({
       gap={1}>
       <Link
         className="tw:text-sm tw:font-semibold tw:text-brand-secondary"
-        to={getEntityDetailsPath(
-          EntityType.BUSINESS_PROCESS,
-          businessProcess.fullyQualifiedName ?? ''
-        )}>
+        to={{
+          pathname: getEntityDetailsPath(
+            EntityType.BUSINESS_PROCESS,
+            businessProcess.fullyQualifiedName ?? ''
+          ),
+          search: steps[0]
+            ? `?${STEP_PARAM}=${encodeURIComponent(steps[0].id)}`
+            : '',
+        }}>
         {getEntityName(businessProcess)}
       </Link>
       <Box gap={1} wrap="wrap">

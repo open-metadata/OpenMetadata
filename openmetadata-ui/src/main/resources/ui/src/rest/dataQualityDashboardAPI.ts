@@ -350,3 +350,20 @@ export const fetchTestCaseResultByTestSuiteId = (
 
   return getDataQualityReport(params);
 };
+
+/** How many test cases of each status every one of the given tables or other assets has. */
+export const fetchTestCaseStatusByEntity = (entityFqns: string[]) =>
+  batchedDataQualityReport({
+    q: JSON.stringify({
+      query: {
+        bool: {
+          must: [
+            { terms: { originEntityFQN: entityFqns } },
+            { term: { deleted: false } },
+          ],
+        },
+      },
+    }),
+    aggregationQuery: `bucketName=entities:aggType=terms:field=originEntityFQN&size=${entityFqns.length},bucketName=statuses:aggType=terms:field=testCaseResult.testCaseStatus`,
+    index: 'testCase',
+  });

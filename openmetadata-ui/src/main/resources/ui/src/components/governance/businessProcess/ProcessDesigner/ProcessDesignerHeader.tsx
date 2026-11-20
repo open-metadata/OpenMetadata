@@ -26,6 +26,9 @@ import { PublicationStatus } from '../../../../generated/entity/data/businessPro
 import { revisionLabel } from '../../../../utils/BpmnDocumentUtils';
 import { getVersionPath } from '../../../../utils/RouterUtils';
 
+const CRUMB =
+  'tw:w-fit tw:font-medium tw:text-brand-secondary tw:hover:underline';
+
 interface ProcessDesignerHeaderProps {
   title: string;
   fullyQualifiedName: string;
@@ -34,15 +37,19 @@ interface ProcessDesignerHeaderProps {
   /** publishes so far, shown as v1, v2, ... */
   revision?: number;
   publicationStatus?: `${PublicationStatus}`;
-  /** editors only; viewers get the title and the status */
+  /** a line under the title, such as the domain, owner and process type */
+  subtitle?: string;
+  /** the process page the designer was opened from, as a second breadcrumb */
+  viewPath?: string;
+  /** shows Save draft and Publish; viewers and the process page get the title and the status */
   canEdit: boolean;
-  isSaving: boolean;
-  isPublishing: boolean;
+  isSaving?: boolean;
+  isPublishing?: boolean;
   /** why the current user cannot publish, or undefined when they can */
   publishBlockedReason?: string;
   actions?: ReactNode;
-  onSaveDraft: () => void;
-  onPublish: () => void;
+  onSaveDraft?: () => void;
+  onPublish?: () => void;
 }
 
 const StatusBadge = ({
@@ -77,6 +84,8 @@ const ProcessDesignerHeader = ({
   version,
   revision,
   publicationStatus = 'Draft',
+  subtitle,
+  viewPath,
   canEdit,
   isSaving,
   isPublishing,
@@ -91,16 +100,31 @@ const ProcessDesignerHeader = ({
     <header className="tw:flex tw:flex-wrap tw:items-center tw:gap-4 tw:border-b tw:border-secondary tw:bg-primary tw:px-5 tw:py-3.5">
       <Box className="tw:min-w-0 tw:flex-1" direction="col" gap={1}>
         <nav aria-label={t('label.breadcrumb')}>
-          <ol className="tw:m-0 tw:list-none tw:p-0">
+          <ol className="tw:m-0 tw:flex tw:list-none tw:items-center tw:gap-1.5 tw:p-0 tw:text-[13px]">
             <li>
-              {/* Core Breadcrumbs has no size that draws the prototype's single 13px brand link. */}
+              {/* Core Breadcrumbs has no size that draws the prototype's 13px brand links. */}
               <Link
-                className="tw:w-fit tw:text-[13px] tw:font-medium tw:text-brand-secondary tw:hover:underline"
+                className={CRUMB}
                 data-testid="process-designer-breadcrumb"
                 to={ROUTES.BUSINESS_PROCESSES}>
                 {t('label.business-process-plural')}
               </Link>
             </li>
+            {viewPath && (
+              <>
+                <li aria-hidden className="tw:text-quaternary">
+                  /
+                </li>
+                <li>
+                  <Link
+                    className={CRUMB}
+                    data-testid="process-page-breadcrumb"
+                    to={viewPath}>
+                    {t('label.process-page')}
+                  </Link>
+                </li>
+              </>
+            )}
           </ol>
         </nav>
         <Box align="center" className="tw:gap-2.5">
@@ -124,6 +148,13 @@ const ProcessDesignerHeader = ({
             <StatusBadge revision={revision} status={publicationStatus} />
           )}
         </Box>
+        {subtitle && (
+          <span
+            className="tw:text-[13px] tw:text-tertiary"
+            data-testid="process-subtitle">
+            {subtitle}
+          </span>
+        )}
       </Box>
       <Box
         align="center"

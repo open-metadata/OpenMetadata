@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { MemoryRouter } from 'react-router-dom';
@@ -43,6 +37,7 @@ import {
   mockCatalogTranslation,
   restoreKeyTranslation,
 } from '../../../../test/unit/catalogTranslation';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import {
   showErrorToast,
@@ -155,7 +150,7 @@ const onReload = jest.fn();
 const renderDesigner = (
   props: Partial<Parameters<typeof ProcessDesigner>[0]> = {}
 ) =>
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <ProcessDesigner
         canEdit
@@ -1149,7 +1144,7 @@ describe('ProcessDesigner', () => {
       };
 
       it('stays when the designer opened on cached links and an undo reverts a diagram edit', async () => {
-        const { rerender } = render(designerWith(linksAt(1)));
+        const { rerender } = renderWithQueryClient(designerWith(linksAt(1)));
         await screen.findByTestId('canvas-xml');
         rerender(designerWith(linksAt(2, [THEIRS])));
 

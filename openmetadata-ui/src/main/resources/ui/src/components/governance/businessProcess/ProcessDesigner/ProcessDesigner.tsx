@@ -23,6 +23,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EntityType } from '../../../../enums/entity.enum';
 import { Severity } from '../../../../generated/api/data/businessProcessDraft';
 import { BusinessProcessLinkChange } from '../../../../generated/api/data/businessProcessLinkChange';
 import {
@@ -42,6 +43,7 @@ import {
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../../utils/Export/ExportUtils';
 import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import {
   showErrorToast,
   showSuccessToast,
@@ -85,6 +87,8 @@ import ProcessPropertiesPanel, {
   PanelTab,
 } from '../ProcessPropertiesPanel/ProcessPropertiesPanel';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
+import { marksByElement } from '../ProcessView/linkedAssets.utils';
+import { useLinkedAssets } from '../ProcessView/useLinkedAssets';
 import {
   isStale,
   XmlEdit,
@@ -231,6 +235,7 @@ const ProcessDesigner = ({
   const [isPublishing, setIsPublishing] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('properties');
   const [xmlEdit, setXmlEdit] = useState<XmlEdit>();
+  const [isDataShown, setIsDataShown] = useState(false);
   // set with the state, so a save that runs before the next render reads the edit as it is
   const xmlEditRef = useRef(xmlEdit);
   const changeXmlEdit = useCallback((edit?: XmlEdit) => {
@@ -281,6 +286,11 @@ const ProcessDesigner = ({
   const activeId = element ? selectedId : undefined;
   const flowCount = countFlows(model);
   const linkCounts = useMemo(() => countLinksByElement(links), [links]);
+  const assets = useLinkedAssets(isDataShown ? links : undefined);
+  const marks = useMemo(
+    () => (isDataShown ? marksByElement(assets ?? []) : undefined),
+    [isDataShown, assets]
+  );
   const { shown: linksRef, sendLinks } = useDraftLinks({
     id,
     links,
@@ -781,6 +791,10 @@ const ProcessDesigner = ({
           revision={businessProcess.document?.revision}
           title={getEntityName(businessProcess)}
           version={String(businessProcess.version)}
+          viewPath={getEntityDetailsPath(
+            EntityType.BUSINESS_PROCESS,
+            fullyQualifiedName
+          )}
           onPublish={() => void handlePublish()}
           onSaveDraft={() => void handleSaveDraft()}
         />
@@ -791,6 +805,11 @@ const ProcessDesigner = ({
             <ProcessCanvas
               edit={edit}
               linkCounts={linkCounts}
+              linkedData={marks}
+              linkedDataToggle={{
+                isOn: isDataShown,
+                onToggle: () => setIsDataShown((on) => !on),
+              }}
               selectedElementId={activeId}
               xml={xml}
               onSelectElement={setSelectedId}

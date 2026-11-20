@@ -59,7 +59,9 @@ describe('useBusinessProcessActions', () => {
       finishImport();
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith('/businessProcess/order_flow');
+    expect(mockNavigate).toHaveBeenCalledWith(
+      '/businessProcess/order_flow/edit'
+    );
   });
 
   it('hands the dialog an owner the imported draft could not get', async () => {

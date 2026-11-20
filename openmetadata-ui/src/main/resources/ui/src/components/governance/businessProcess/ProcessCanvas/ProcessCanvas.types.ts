@@ -20,11 +20,23 @@ export interface ProcessCanvasProps {
   diagramIndex?: number;
   /** how many assets each element links to, drawn as a count badge on the element */
   linkCounts?: Readonly<Record<string, number>>;
+  /** the health of the data each element links, drawn as a ring around it and named chips under it */
+  linkedData?: ReadonlyMap<string, LinkedDataMark>;
+  /** shows the switch that turns `linkedData` on and off in the canvas controls */
+  linkedDataToggle?: { isOn: boolean; onToggle: () => void };
   selectedElementId?: string;
   /** called with the element id, or undefined when the background is clicked */
   onSelectElement?: (elementId: string | undefined) => void;
   /** turns on the edit mode; every change is reported here and applied to `xml` by the owner */
   edit?: ProcessCanvasEdit;
+}
+
+export type DataHealth = 'pass' | 'warn' | 'fail';
+
+export interface LinkedDataMark {
+  /** the worst health among the element's assets */
+  health: DataHealth;
+  assets: readonly { id: string; name: string; health: DataHealth }[];
 }
 
 export interface ProcessCanvasEdit {

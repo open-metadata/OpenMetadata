@@ -15,12 +15,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import DocumentTitle from '../../../../components/common/DocumentTitle/DocumentTitle';
 import NoDataPlaceholder from '../../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import EntityDetailsPageSkeleton from '../../../../components/Entity/EntityDetailsPageSkeleton/EntityDetailsPageSkeleton';
 import BusinessProcessDiagram from '../../../../components/governance/businessProcess/BusinessProcessDiagram/BusinessProcessDiagram';
+import ProcessView from '../../../../components/governance/businessProcess/ProcessView/ProcessView';
+import { DESIGNER_TAB } from '../../../../components/governance/businessProcess/ProcessView/ProcessView.constants';
 import { ROUTES } from '../../../../constants/constants';
 import { ClientErrors } from '../../../../enums/Axios.enum';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -36,12 +38,14 @@ import { getEntityMissingError } from '../../../../utils/EntityDisplayPureUtils'
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { addToRecentViewed } from '../../../../utils/RecentActivityUtils';
+import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 
 const BusinessProcessPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { fqn } = useFqn();
+  const isDesigner = useParams<{ tab?: string }>().tab === DESIGNER_TAB;
 
   const {
     permissions,
@@ -149,6 +153,27 @@ const BusinessProcessPage = () => {
     return <EntityDetailsPageSkeleton />;
   }
 
+  // The process page is the view; its edit tab is the designer, which only an editor can open.
+  const renderBody = () => {
+    if (!isDesigner) {
+      return (
+        <ProcessView
+          businessProcess={businessProcess}
+          canEdit={flags.canEditAll}
+        />
+      );
+    }
+
+    return flags.canEditAll ? (
+      <BusinessProcessDiagram businessProcess={businessProcess} flags={flags} />
+    ) : (
+      <Navigate
+        replace
+        to={getEntityDetailsPath(EntityType.BUSINESS_PROCESS, fqn)}
+      />
+    );
+  };
+
   return (
     <div className="tw:h-[calc(100vh-var(--navbar-height))] tw:flex tw:flex-col">
       <DocumentTitle title={getEntityName(businessProcess)} />
@@ -175,7 +200,7 @@ const BusinessProcessPage = () => {
           )}
         </Box>
       )}
-      <BusinessProcessDiagram businessProcess={businessProcess} flags={flags} />
+      {renderBody()}
     </div>
   );
 };

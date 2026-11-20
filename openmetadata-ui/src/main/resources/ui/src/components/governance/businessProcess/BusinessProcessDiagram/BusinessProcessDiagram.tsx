@@ -31,11 +31,13 @@ import { DerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
+import { exportSourceOf } from '../BusinessProcessExchange/bpmnExport.utils';
 import BusinessProcessExportMenu from '../BusinessProcessExchange/BusinessProcessExportMenu';
 import BusinessProcessImportAction from '../BusinessProcessExchange/BusinessProcessImportAction';
 import ProcessDesigner from '../ProcessDesigner/ProcessDesigner';
 import { useCanPublish } from '../ProcessDesigner/useCanPublish';
 import { MetaUpdate } from '../ProcessPropertiesPanel/ProcessPropertiesPanel.types';
+import { DESIGNER_TAB } from '../ProcessView/ProcessView.constants';
 import BusinessProcessEmpty from './BusinessProcessEmpty';
 import { useBusinessProcessSource } from './useBusinessProcessSource';
 
@@ -127,7 +129,8 @@ const BusinessProcessDiagram = ({
           navigate(
             getEntityDetailsPath(
               EntityType.BUSINESS_PROCESS,
-              merged.fullyQualifiedName ?? merged.name
+              merged.fullyQualifiedName ?? merged.name,
+              DESIGNER_TAB
             ),
             { replace: true }
           );
@@ -201,13 +204,7 @@ const BusinessProcessDiagram = ({
             />
           )}
           <BusinessProcessExportMenu
-            getSource={() => ({
-              xml: current,
-              businessProcess,
-              links: (links?.links ?? []).filter(
-                ({ dangling, deleted }) => !dangling && !deleted
-              ),
-            })}
+            getSource={() => exportSourceOf(current, businessProcess, links)}
             isDisabled={!current}
           />
         </>

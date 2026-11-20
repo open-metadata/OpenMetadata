@@ -78,7 +78,7 @@ describe('ProcessesWidget', () => {
     expect(usage).toHaveTextContent('label.plus-count-more');
     expect(screen.getByRole('link', { name: 'orders-flow' })).toHaveAttribute(
       'href',
-      '/businessProcess/orders-flow'
+      '/businessProcess/orders-flow?step=Task_1'
     );
   });
 

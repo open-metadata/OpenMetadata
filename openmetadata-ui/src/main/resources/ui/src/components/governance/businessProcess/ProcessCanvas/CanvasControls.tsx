@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 
+import { Tooltip } from '@openmetadata/ui-core-components';
 import {
+  Database01,
   Grid01,
   Maximize02,
   Minus,
@@ -20,7 +22,6 @@ import {
   WorkflowRedo,
   WorkflowUndo,
 } from '@openmetadata/ui-core-components/icons';
-import { Tooltip } from '@openmetadata/ui-core-components';
 import { ComponentType, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Panel, useReactFlow, useStore } from 'reactflow';
@@ -41,6 +42,8 @@ export interface CanvasControlsProps {
     onRoutingChange: (routing: Routing) => void;
     onUndo: () => void;
   };
+  /** the switch for the linked data marks; absent where they are always on or never shown */
+  linkedData?: { isOn: boolean; onToggle: () => void };
 }
 
 const zoomSelector = (state: { transform: [number, number, number] }) =>
@@ -94,7 +97,11 @@ const BarButton = ({
   </Tooltip>
 );
 
-const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
+const Separator = () => (
+  <div aria-hidden className="tw:mx-1 tw:h-5 tw:w-px tw:bg-border-secondary" />
+);
+
+const CanvasControls = ({ edit, linkedData, onFit }: CanvasControlsProps) => {
   const { t } = useTranslation();
   const shortcut = (label: string, action: ShortcutAction) =>
     withShortcut(t, label, action);
@@ -125,10 +132,7 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
             tooltip={shortcut(t('label.redo'), 'redo')}
             onPress={edit.onRedo}
           />
-          <div
-            aria-hidden
-            className="tw:mx-1 tw:h-5 tw:w-px tw:bg-border-secondary"
-          />
+          <Separator />
         </>
       )}
       <BarButton
@@ -178,6 +182,29 @@ const CanvasControls = ({ edit, onFit }: CanvasControlsProps) => {
               )
             }
           />
+        </>
+      )}
+      {linkedData && (
+        <>
+          <Separator />
+          <Tooltip
+            excludeTriggerFromTabOrder
+            title={t('message.bpmn-show-linked-data')}
+            triggerClassName="tw:flex">
+            <button
+              aria-pressed={linkedData.isOn}
+              className={`${BAR_BUTTON} tw:gap-1.5 tw:px-2.5 tw:text-[13px] tw:font-semibold ${
+                linkedData.isOn
+                  ? 'tw:bg-utility-brand-50 tw:text-brand-secondary'
+                  : ''
+              }`}
+              data-testid="canvas-linked-data"
+              type="button"
+              onClick={linkedData.onToggle}>
+              <Database01 aria-hidden className="tw:size-4" />
+              {t('label.data')}
+            </button>
+          </Tooltip>
         </>
       )}
     </Panel>
