@@ -37,7 +37,7 @@ public final class OntologyBindingRules {
   public static final int MAX_FILTER_TEXT_LENGTH = TypedValues.MAX_TEXT_LENGTH;
   private static final int MAX_PATH_DEPTH = 32;
   private static final int MAX_SEGMENT_LENGTH = 256;
-  private static final long MAX_REVISION = 9_007_199_254_740_991L;
+  static final long MAX_REVISION = 9_007_199_254_740_991L;
   private static final Set<OntologyPropertyKind> BINDABLE_KINDS =
       Set.of(OntologyPropertyKind.DATA, OntologyPropertyKind.OBJECT);
 

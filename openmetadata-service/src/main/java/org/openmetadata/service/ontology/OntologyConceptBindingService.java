@@ -22,6 +22,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.schema.type.OntologyAssetConceptLink;
 import org.openmetadata.schema.type.OntologyAssetConceptLinks;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
@@ -56,6 +57,20 @@ public final class OntologyConceptBindingService {
   private final OntologyTableBindingChecks tableChecks;
 
   public record Access(UriInfo uriInfo, SecurityContext securityContext) {}
+
+  /**
+   * How a changed write proves that it saw the bindings it replaces. It is asked under the ontology
+   * lock, after the writer's rights on the concept and the asset are checked and before the checks
+   * of a table binding, with the concept's current revision and the stored binding of the asset, if
+   * any. It returns the revision the write commits or refuses the write.
+   */
+  @FunctionalInterface
+  public interface RevisionGuard {
+    long next(long current, BindingRow existing);
+  }
+
+  /** One binding to write and the guard that admits it. */
+  private record Replacement(OntologyAssetBinding asset, RevisionGuard guard) {}
 
   public OntologyConceptBindingService(
       final OntologyConceptBindingStore store,
@@ -141,13 +156,35 @@ public final class OntologyConceptBindingService {
       throw new BadRequestException("A binding update is required");
     }
     OntologyBindingRules.requireRevision(request.getExpectedRevision());
-    OntologyBindingRules.validate(request.getAsset());
+    final RevisionGuard sawExpectedRevision =
+        (current, existing) ->
+            OntologyBindingRules.nextRevision(current, request.getExpectedRevision());
+    return firstPage(
+        access, write(access, conceptId, new Replacement(request.getAsset(), sawExpectedRevision)));
+  }
+
+  /**
+   * Adds or replaces the binding of one asset as {@code access} and keeps the concept's other
+   * bindings. It is {@link #put} without the page it answers with, for a writer that names its own
+   * guard. Called inside a transaction, it joins that transaction and the ontology lock it holds.
+   */
+  public void replace(
+      final Access access,
+      final UUID conceptId,
+      final OntologyAssetBinding asset,
+      final RevisionGuard guard) {
+    write(access, conceptId, new Replacement(asset, guard));
+  }
+
+  private OntologyConcept write(
+      final Access access, final UUID conceptId, final Replacement replacement) {
+    OntologyBindingRules.validate(replacement.asset());
     final var concept = concept(access, conceptId, MetadataOperation.EDIT_ALL);
     store.update(
         concept,
         (lockedConcept, locked, current) ->
-            replace(access, lockedConcept, locked, current, request));
-    return firstPage(access, concept);
+            replace(access, lockedConcept, locked, current, replacement));
+    return concept;
   }
 
   public OntologyConceptBindingsResponse remove(
@@ -180,9 +217,9 @@ public final class OntologyConceptBindingService {
       final OntologyConcept concept,
       final OntologyConceptBindingStore locked,
       final long current,
-      final UpdateOntologyConceptBinding request) {
+      final Replacement replacement) {
     concept(access, concept.getId(), MetadataOperation.EDIT_ALL);
-    final var asset = request.getAsset();
+    final var asset = replacement.asset();
     final var target =
         targets.authorized(
             access, asset.getAssetType().value(), asset.getAssetId(), MetadataOperation.VIEW_BASIC);
@@ -190,7 +227,7 @@ public final class OntologyConceptBindingService {
     if (existing != null && OntologyBindingRules.sameBinding(existing, asset)) {
       return current;
     }
-    final long next = OntologyBindingRules.nextRevision(current, request.getExpectedRevision());
+    final long next = replacement.guard().next(current, existing);
     final int retained = prune(locked, concept.getId(), asset.getAssetId());
     OntologyBindingRules.requireColumnCapacity(retained + listOrEmpty(asset.getColumns()).size());
     if (target instanceof Table table) {

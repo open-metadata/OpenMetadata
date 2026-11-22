@@ -42,8 +42,33 @@ public final class OntologyChangeSetValidator {
     } else {
       validateOperations(operations, cursor, plannedTermIds(operations));
     }
+    operations.forEach(OntologyChangeSetValidator::normalizeSupport);
     changeSet.setOperations(operations);
     changeSet.setUndoCursor(cursor);
+  }
+
+  /**
+   * What an operation may carry beside its payload. A basis says where a shape comes from, so only
+   * a shape operation takes one. The count of withheld evidence belongs to a read and is dropped,
+   * so it is never stored. An empty evidence list is stored as no evidence, so the two never
+   * differ in a recorded change.
+   */
+  private static void normalizeSupport(final OntologyChangeOperation operation) {
+    if (operation.getBasis() != null
+        && operation.getOperationType() != OntologyChangeOperationType.UPSERT_SHAPE) {
+      throw invalid(operation, "only a shape operation carries a basis");
+    }
+    final boolean incomplete =
+        listOrEmpty(operation.getEvidence()).stream()
+            .anyMatch(
+                entry -> entry == null || entry.getTableId() == null || entry.getKind() == null);
+    if (incomplete) {
+      throw invalid(operation, "every evidence entry names a table and a kind");
+    }
+    if (listOrEmpty(operation.getEvidence()).isEmpty()) {
+      operation.setEvidence(null);
+    }
+    operation.setWithheldEvidenceCount(null);
   }
 
   private static void validateOperations(
@@ -162,6 +187,8 @@ public final class OntologyChangeSetValidator {
     count += operation.getAxiom() == null ? 0 : 1;
     count += operation.getConcept() == null ? 0 : 1;
     count += operation.getProperty() == null ? 0 : 1;
+    count += operation.getBinding() == null ? 0 : 1;
+    count += operation.getShape() == null ? 0 : 1;
     return count;
   }
 
@@ -299,11 +326,13 @@ public final class OntologyChangeSetValidator {
               UPSERT_AXIOM,
               DELETE_AXIOM -> throw new BadRequestException(
               "Axioms must be authored in an ontology, not a glossary change set");
+          case UPSERT_BINDING, UPSERT_SHAPE -> throw new BadRequestException(
+              "Bindings and shapes must be authored in an ontology, not a glossary change set");
         };
     return payloadKind;
   }
 
-  private static BadRequestException invalid(
+  static BadRequestException invalid(
       final OntologyChangeOperation operation, final String message) {
     return new BadRequestException(
         "Ontology operation '" + operation.getId() + "' is invalid: " + message);

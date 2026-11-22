@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
@@ -29,6 +30,7 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.ConceptAssetCount;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.LiveAsset;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
+import org.openmetadata.service.jdbi3.RdfInfraDAOs.OntologyMemberDAO;
 import org.openmetadata.service.ontology.OntologyClassHierarchy;
 import org.openmetadata.service.ontology.OntologyWriteClosureLimits;
 import org.openmetadata.service.util.FreshReadScope;
@@ -132,18 +134,27 @@ public final class OntologyConceptBindingStore {
 
   /** The live properties of one ontology declared with these IRIs, in one statement. */
   public List<OntologyProperty> liveProperties(final UUID ontologyId, final Collection<URI> iris) {
-    final var properties = dao.ontologyPropertyDAO();
+    return declared(dao.ontologyPropertyDAO(), ontologyId, iris);
+  }
+
+  /** The live concepts of one ontology declared with these IRIs, in one statement. */
+  public List<OntologyConcept> liveConcepts(final UUID ontologyId, final Collection<URI> iris) {
+    return declared(dao.ontologyConceptDAO(), ontologyId, iris);
+  }
+
+  private static <T extends OntologyDefinition> List<T> declared(
+      final OntologyMemberDAO<T> members, final UUID ontologyId, final Collection<URI> iris) {
     return iris.isEmpty()
         ? List.of()
-        : properties
+        : members
             .findDeclarations(
-                properties.getTableName(),
+                members.getTableName(),
                 ontologyId,
                 iris.stream().map(iri -> DigestUtils.md5Hex(iri.toString())).toList(),
                 iris.size(),
                 "")
             .stream()
-            .map(json -> JsonUtils.readValue(json, OntologyProperty.class))
+            .map(json -> JsonUtils.readValue(json, members.getEntityClass()))
             .toList();
   }
 
