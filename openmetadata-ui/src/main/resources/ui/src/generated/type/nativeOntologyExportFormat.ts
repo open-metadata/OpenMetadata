@@ -12,13 +12,15 @@
  */
 /**
  * Serializations and concept projections available for sealed native ontology releases.
- * SKOS and SKOS-XL are written as Turtle, and CSV is the native ontology spreadsheet.
+ * SKOS and SKOS-XL are written as Turtle, CSV is the native ontology spreadsheet, and SHACL
+ * is the ontology's shapes written as Turtle.
  */
 export enum NativeOntologyExportFormat {
     CSV = "csv",
     Jsonld = "jsonld",
     Ntriples = "ntriples",
     Rdfxml = "rdfxml",
+    Shacl = "shacl",
     Skos = "skos",
     SkosXl = "skos-xl",
     Turtle = "turtle",

@@ -43,7 +43,16 @@ export interface Ontology {
      */
     iri:    string;
     layer?: Layer;
-    name:   string;
+    /**
+     * The one database whose tables this ontology's classes bind. Once it is set, every table
+     * binding written for a class of this ontology must sit in this database. Bindings written
+     * earlier are left as they are and listed by the mapping health read. It is operational
+     * metadata. A change of it records no new version of the ontology, and releases and their
+     * digests leave it out. Setting, changing or clearing it requires EditAll on the ontology.
+     * Request it with `fields=mappingSource`.
+     */
+    mappingSource?: EntityReference;
+    name:           string;
     /**
      * Absolute namespace used to mint persistent IRIs for native definitions.
      */
@@ -170,12 +179,19 @@ export enum Layer {
 }
 
 /**
- * This schema defines the EntityReferenceList type used for referencing an entity.
+ * The one database whose tables this ontology's classes bind. Once it is set, every table
+ * binding written for a class of this ontology must sit in this database. Bindings written
+ * earlier are left as they are and listed by the mapping health read. It is operational
+ * metadata. A change of it records no new version of the ontology, and releases and their
+ * digests leave it out. Setting, changing or clearing it requires EditAll on the ontology.
+ * Request it with `fields=mappingSource`.
+ *
+ * This schema defines the EntityReference type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
  *
- * This schema defines the EntityReference type used for referencing an entity.
+ * This schema defines the EntityReferenceList type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.

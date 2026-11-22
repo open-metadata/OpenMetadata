@@ -31,7 +31,9 @@ export interface OntologyConceptQuery {
      */
     serviceType?: string;
     /**
-     * Generated SELECT with LIMIT 50. Set by the server.
+     * Generated SELECT limited to 50 rows. It applies the row filter of each table it reads.
+     * Every colon is written as a backslash and a colon, so a consumer that reads `:name` as a
+     * bind parameter finds none. Set by the server.
      */
     sql?: string;
     /**
@@ -58,7 +60,8 @@ export enum Dialect {
 export interface Hop {
     direction: Direction;
     /**
-     * Relation label written as the JOIN comment. Set by the server.
+     * Relation label of the hop. It is returned beside the SQL and is never part of it. Set by
+     * the server.
      */
     label?: string;
     /**

@@ -64,6 +64,24 @@ export interface Asset {
      */
     columnCount: number;
     /**
+     * Time the asset's latest stored profile was taken. Present only for a table the caller may
+     * view the data profile of that has a stored profile.
+     */
+    profiledAt?: number;
+    /**
+     * Row count of the asset's latest stored profile, always measured on the whole table.
+     * Present only for a table the caller may view the data profile of, whose latest profile
+     * records a row count.
+     */
+    rowCount?: number;
+    /**
+     * True when that profile's column metrics were computed on a sample, as the profile itself
+     * records through its profileSample and profileSampleType. Nothing else is read, so a
+     * profile computed on a partition or a custom query reports false. Present exactly when
+     * profiledAt is.
+     */
+    sampled?: boolean;
+    /**
      * Service type of the asset, for asset types that record one.
      */
     serviceType?: string;

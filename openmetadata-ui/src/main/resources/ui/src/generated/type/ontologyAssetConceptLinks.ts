@@ -28,8 +28,17 @@ export interface Link {
 export interface ColumnBinding {
     column?:    Column;
     columnPath: string[];
-    property?:  EntityReference;
-    propertyId: string;
+    /**
+     * The join as stored, so a client can send the binding back unchanged.
+     */
+    join?: ColumnJoin;
+    /**
+     * The join's target table. Absent when the column has no join, or when the table is deleted
+     * or hidden from the reader.
+     */
+    joinTarget?: EntityReference;
+    property?:   EntityReference;
+    propertyId:  string;
     /**
      * Unresolved when the exact column is missing or the property is unavailable or no longer
      * applicable. No rename inference is performed.
@@ -139,6 +148,42 @@ export enum DataType {
 }
 
 /**
+ * The join as stored, so a client can send the binding back unchanged.
+ *
+ * How a column bound to an OBJECT property reaches the table that holds the related
+ * records. A key of several columns takes one pair per column.
+ */
+export interface ColumnJoin {
+    on:     JoinColumnPair[];
+    status: JoinStatus;
+    /**
+     * The table that holds the related records. It sits in the same database as the bound table.
+     */
+    targetAssetId: string;
+}
+
+/**
+ * One equality of a join. `child` is a column of the bound table and `parent` is a column
+ * of the target table.
+ */
+export interface JoinColumnPair {
+    child:  string[];
+    parent: string[];
+}
+
+/**
+ * Whether a person has confirmed a join. An `inferred` join is a proposal, for example one
+ * read from a declared foreign key.
+ */
+export enum JoinStatus {
+    Confirmed = "confirmed",
+    Inferred = "inferred",
+}
+
+/**
+ * The join's target table. Absent when the column has no join, or when the table is deleted
+ * or hidden from the reader.
+ *
  * This schema defines the EntityReference type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
