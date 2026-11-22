@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -44,6 +45,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyJoinStatus;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
@@ -289,6 +291,36 @@ class IndependentOntologyMappingHealthIT extends BaseOntologyApprovalIT {
           List.of("noIdentityTable Order -", "unassignedBinding Order owned_orders"),
           summary(health(reader, ontology, "").getEntries()));
       assertEquals(3, health(admin(), ontology, "").getEntries().size());
+    }
+  }
+
+  @Test
+  void aReaderWhoCannotViewTheIdentityTableSeesNeitherAMissingIdentityNorItsName(
+      final TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var order = declareClass(ontology, "Order", ORDER);
+    final var schema = schema(ns);
+    final Table orders = orders(schema);
+    put(admin(), order, binding(orders, OntologyBindingRole.IDENTITY, "tenant", "order_id"), 0L);
+    try (var fixtures = new RdfAccessFixtures("hiddenIdentity" + ns.shortPrefix())) {
+      final var reader = OntologyBindingFixtures.ownerReader(fixtures, Entity.TABLE);
+      final Table shipments =
+          OntologyMappingFixtures.ownedTable(
+              schema,
+              "owned_shipments",
+              OntologyBindingFixtures.readerReference(reader),
+              column("order_ref", ColumnDataType.BIGINT));
+      put(admin(), order, binding(shipments, OntologyBindingRole.CONTRIBUTING, "order_ref"), 1L);
+
+      final var seen = health(reader, ontology, "");
+
+      assertEquals(List.of(), seen.getEntries());
+      final String body = JsonUtils.pojoToJson(seen);
+      assertFalse(body.contains(orders.getName()), body);
+      assertFalse(body.contains(orders.getId().toString()), body);
+      assertEquals(
+          List.of("keyLengthMismatch Order owned_shipments"),
+          summary(health(admin(), ontology, "").getEntries()));
     }
   }
 
