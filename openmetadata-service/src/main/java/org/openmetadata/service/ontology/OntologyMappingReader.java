@@ -16,6 +16,7 @@ package org.openmetadata.service.ontology;
 import static org.openmetadata.service.ontology.OntologyRecordMapping.conflict;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,10 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
+import org.openmetadata.service.ontology.OntologyRelationPath.End;
+import org.openmetadata.service.ontology.OntologyRelationPath.Ends;
+import org.openmetadata.service.ontology.OntologyRelationPath.Held;
+import org.openmetadata.service.ontology.OntologyRelationPath.StoredJoin;
 import org.openmetadata.service.security.AuthorizationException;
 
 /**
@@ -154,5 +159,27 @@ final class OntologyMappingReader {
           "Class %s binds more than %d contributing tables", type, MAX_CONTRIBUTING_TABLES);
     }
     return rows.stream().filter(tables::holds).toList();
+  }
+
+  /**
+   * The confirmed join of a relation from the tables of its subject class onto the identity table
+   * of its object class. Both classes have an identity table. When a contributing table holds the
+   * join, a reader who may not view that table is refused without it being named.
+   */
+  static Held join(final Ends ends, final Bindings bindings, final Tables tables) {
+    final End subject = ends.subject();
+    final List<BindingRow> holders =
+        new ArrayList<>(List.of(bindings.identity().get(subject.id())));
+    holders.addAll(contributing(subject.iri(), bindings.contributing().get(subject.id()), tables));
+    final StoredJoin stored =
+        OntologyRelationPath.choose(
+            ends, holders, bindings.identity().get(ends.object().id()).assetId());
+    if (stored.isLink() && !tables.shows(stored.holder())) {
+      throw new AuthorizationException(
+          String.format(
+              "The table that links class %s to class %s for relation %s is not visible to you",
+              subject.iri(), ends.object().iri(), ends.relation()));
+    }
+    return new Held(stored.join(), stored.isLink() ? tables.mapped(stored.holder()) : null);
   }
 }

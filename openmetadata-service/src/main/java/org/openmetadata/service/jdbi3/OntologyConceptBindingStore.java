@@ -161,6 +161,23 @@ public final class OntologyConceptBindingStore {
     return dao.ontologyConceptBindingDAO().listContributingRows(conceptId, limit);
   }
 
+  /** The live concepts of one ontology declared with these IRIs, in one statement. */
+  public List<OntologyConcept> liveConcepts(final UUID ontologyId, final Collection<URI> iris) {
+    final var concepts = dao.ontologyConceptDAO();
+    return iris.isEmpty()
+        ? List.of()
+        : concepts
+            .findDeclarations(
+                concepts.getTableName(),
+                ontologyId,
+                iris.stream().map(iri -> DigestUtils.md5Hex(iri.toString())).toList(),
+                iris.size(),
+                "")
+            .stream()
+            .map(json -> JsonUtils.readValue(json, OntologyConcept.class))
+            .toList();
+  }
+
   /** One page of an ontology's table rows in concept then asset id order, after a position. */
   public List<BindingRow> tableRows(
       final UUID ontologyId, final BindingPosition after, final int limit) {

@@ -34,6 +34,7 @@ import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedClass;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 import org.openmetadata.service.ontology.OntologyRecordMapping.PropertyColumn;
+import org.openmetadata.service.ontology.OntologyRelationPath.Joined;
 import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 import org.openmetadata.service.ontology.sql.TypedRowFilter;
 import org.openmetadata.service.ontology.sql.TypedStatement;
@@ -48,15 +49,16 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * first table writes every name and every value
  * (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
  *
- * <p>{@link #find} and {@link #open} are about records. A record is a row of the identity table
- * whose subject key holds no null, and each of these statements starts from that table
- * (ADR:2026-11-22-record-statements-start-from-the-identity-table). {@link #generate} lists the
- * rows that search-around hops reach
+ * <p>{@link #find}, {@link #open} and {@link #expand} are about records. A record is a row of the
+ * identity table whose subject key holds no null, and each of these statements starts from that
+ * table (ADR:2026-11-22-record-statements-start-from-the-identity-table). {@link #generate} lists
+ * the rows that search-around hops reach
  * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
  */
 public final class OntologyConceptSqlGenerator {
   public static final int ROW_LIMIT = 50;
   public static final int FIND_ROWS = 25;
+  public static final int EXPAND_ROWS = 25;
   public static final int OPEN_ROWS = 100;
   static final String NO_VISIBLE_TABLE =
       "has no bound table you can view among its first "
@@ -236,6 +238,24 @@ public final class OntologyConceptSqlGenerator {
   }
 
   /**
+   * The records that one record relates to: the key of the start record, then the key and the
+   * display name of each related record. It asks for one row more than a page holds.
+   */
+  static RecordStatement expand(final OntologyRelationPath path, final List<?> key) {
+    final MappedTable identity = path.start().identity();
+    final List<TypedValue> values = TypedValues.key(identity.key(), key);
+    final String last = alias(path.joins().size());
+    final Draft draft = new Draft(identity);
+    draft.list.key(path.start(), FIRST).key(path.related(), last).displayName(path.related(), last);
+    draft.list.writeTo(draft.select.select(EXPAND_ROWS + 1));
+    chain(draft, path);
+    keyEquals(draft.select, identity, values);
+    chainFilters(draft.select, path);
+    draft.select.limit(EXPAND_ROWS + 1);
+    return draft.finished(EXPAND_ROWS, true);
+  }
+
+  /**
    * Text with no uppercase letter matches without regard to case. Text with an uppercase letter
    * matches as written, because the text reaches the statement only as the pattern that {@link
    * TypedValues#searchText} parsed and is never rewritten on the way.
@@ -272,6 +292,35 @@ public final class OntologyConceptSqlGenerator {
       filter.appendTo(on.sql(" AND "), alias);
     }
     draft.read.add(table);
+  }
+
+  /** The start table, then one inner join for each table of the path. */
+  private static void chain(final Draft draft, final OntologyRelationPath path) {
+    draft.select.from(path.start().identity().fullyQualifiedName(), FIRST);
+    for (int index = 0; index < path.joins().size(); index++) {
+      final Joined joined = path.joins().get(index);
+      requireSameDatabase(path.start(), joined.table());
+      equalColumns(
+          draft.select.join(INNER_JOIN, joined.table().fullyQualifiedName(), alias(index + 1)),
+          joined.on(),
+          alias(index),
+          alias(index + 1));
+      draft.read.add(joined.table());
+    }
+  }
+
+  /** The row filter of every table on the path, and a related key that holds no null. */
+  private static void chainFilters(
+      final OntologySelectText select, final OntologyRelationPath path) {
+    rowFilter(select, path.start().identity(), FIRST);
+    final int last = path.joins().size() - 1;
+    for (int index = 0; index <= last; index++) {
+      final MappedTable table = path.joins().get(index).table();
+      if (index == last) {
+        keyIsSet(select, table, alias(index + 1));
+      }
+      rowFilter(select, table, alias(index + 1));
+    }
   }
 
   private static void equalColumns(

@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
 import org.openmetadata.schema.api.data.OntologyConceptDeleteImpact;
 import org.openmetadata.schema.api.data.OntologyConceptQuery;
+import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
 import org.openmetadata.schema.api.data.OntologyFindStatementRequest;
 import org.openmetadata.schema.api.data.OntologyOpenStatementRequest;
 import org.openmetadata.schema.api.data.OntologyStatementPlan;
@@ -281,6 +282,22 @@ public class OntologyConceptResource
       @PathParam("id") final UUID id,
       @Valid @NotNull final OntologyOpenStatementRequest request) {
     return statements.open(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @POST
+  @Path("/{id}/statements/expand")
+  @Operation(
+      operationId = "generateOntologyExpandStatement",
+      summary = "Generate the SELECT that lists the records one record relates to",
+      description =
+          "Returns one SELECT that follows a confirmed join of the relation and asks for one row"
+              + " more than a page of 25. Nothing runs and nothing is stored.")
+  public OntologyStatementPlan expandStatement(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid @NotNull final OntologyExpandStatementRequest request) {
+    return statements.expand(new Access(uriInfo, securityContext), id, request);
   }
 
   @GET

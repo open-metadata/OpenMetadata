@@ -36,7 +36,7 @@ import org.openmetadata.service.ontology.OntologyStatementGoldens.Golden;
  */
 class OntologyStatementGoldenTest {
   private static final int FAMILIES = 9;
-  private static final int STATEMENTS_OF_THE_SHAPES = 17;
+  private static final int STATEMENTS_OF_THE_SHAPES = 22;
 
   static List<Golden> goldens() {
     return OntologyStatementGoldens.all();

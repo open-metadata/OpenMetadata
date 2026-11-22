@@ -26,6 +26,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.Table;
@@ -43,10 +44,13 @@ import org.openmetadata.service.ontology.OntologyMappingReader.Tables;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Ask;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedClass;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
+import org.openmetadata.service.ontology.OntologyRelationPath.End;
+import org.openmetadata.service.ontology.OntologyRelationPath.Ends;
 
 /**
  * One mapping shape as the generator reads it: its tables on a service of one type, its binding
@@ -125,6 +129,8 @@ final class OntologyMappingShapeModel {
       case FIND -> OntologyConceptSqlGenerator.find(mapped(ask.type()), ask.matchText());
       case OPEN -> OntologyConceptSqlGenerator.open(
           mapped(ask.type()), contributing(ask.type()), ask.key());
+      case EXPAND -> OntologyConceptSqlGenerator.expand(
+          path(ask.type(), ask.relation(), ask.direction()), ask.key());
       default -> throw new IllegalArgumentException("No statement of kind " + ask.kind());
     };
   }
@@ -146,6 +152,27 @@ final class OntologyMappingShapeModel {
         .filter(catalog::shows)
         .map(catalog::mapped)
         .toList();
+  }
+
+  OntologyRelationPath path(
+      final String type, final String relation, final OntologyStatementDirection direction) {
+    final PropertySpec spec = shape.property(relation);
+    final boolean forward = direction == OntologyStatementDirection.FORWARD;
+    final String related = forward ? spec.range() : spec.domain();
+    final MappedClass start = mapped(type);
+    final MappedClass end = mapped(related);
+    final Ends ends =
+        new Ends(
+            id(relation),
+            iri(relation),
+            new End(id(spec.domain()), iri(spec.domain())),
+            new End(id(spec.range()), iri(spec.range())));
+    return OntologyRelationPath.of(
+        properties().get(id(relation)),
+        direction,
+        start,
+        end,
+        OntologyMappingReader.join(ends, bindings(), catalog()));
   }
 
   Bindings bindings() {

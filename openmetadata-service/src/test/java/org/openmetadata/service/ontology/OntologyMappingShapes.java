@@ -396,6 +396,8 @@ public final class OntologyMappingShapes {
 
   private static final List<String> ORDER_WITH_TOTAL =
       columns("key Order part 0", "property Order orderTotal");
+  private static final List<String> CUSTOMER_THEN_ORDER =
+      columns("key Customer part 0", "key Order part 0");
 
   /** 5. A relation held in one column of the table of the class that binds it. */
   public static final Shape COLUMN_RELATION =
@@ -437,7 +439,39 @@ public final class OntologyMappingShapes {
                   null,
                   ORDER_WITH_TOTAL,
                   orderRows()),
-              open("open", "Order", List.of(31), ORDER_WITH_TOTAL, texts("31", "25.50"))));
+              open("open", "Order", List.of(31), ORDER_WITH_TOTAL, texts("31", "25.50")),
+              expand(
+                  "expand-forward",
+                  "Order",
+                  List.of(31),
+                  "placedBy",
+                  OntologyStatementDirection.FORWARD,
+                  columns(
+                      "key Order part 0",
+                      "key Customer part 0",
+                      "displayName Customer customerName"),
+                  texts("31", "2", "Grace Hopper")),
+              expand(
+                  "expand-inverse",
+                  "Customer",
+                  List.of(2),
+                  "placedBy",
+                  OntologyStatementDirection.INVERSE,
+                  CUSTOMER_THEN_ORDER,
+                  texts("2", "31"),
+                  texts("2", "32")),
+              new Ask(
+                  "expand-inverse-page",
+                  OntologyStatementKind.EXPAND,
+                  "Customer",
+                  null,
+                  List.of(1),
+                  "placedBy",
+                  OntologyStatementDirection.INVERSE,
+                  CUSTOMER_THEN_ORDER,
+                  IntStream.rangeClosed(1, ORDERS_OF_FIRST_CUSTOMER)
+                      .mapToObj(order -> texts("1", String.valueOf(order)))
+                      .toList())));
 
   /** 6. A relation held in a link table between two classes. */
   public static final Shape LINK_TABLE =
@@ -500,7 +534,27 @@ public final class OntologyMappingShapes {
                       "property Order itemQuantity"),
                   texts("1", "web", "2"),
                   texts("1", "web", "1"),
-                  texts("1", "web", "5"))));
+                  texts("1", "web", "5")),
+              expand(
+                  "expand-forward",
+                  "Order",
+                  List.of(1),
+                  "contains",
+                  OntologyStatementDirection.FORWARD,
+                  columns(
+                      "key Order part 0", "key Product part 0", "displayName Product productTitle"),
+                  texts("1", "A-1", "Anvil"),
+                  texts("1", "B-2", "Bolt"),
+                  texts("1", "C-3", "Crate")),
+              expand(
+                  "expand-inverse",
+                  "Product",
+                  List.of("A-1"),
+                  "contains",
+                  OntologyStatementDirection.INVERSE,
+                  columns("key Product part 0", "key Order part 0"),
+                  texts("A-1", "1"),
+                  texts("A-1", "2"))));
 
   public static List<Shape> all() {
     return List.of(
@@ -636,5 +690,26 @@ public final class OntologyMappingShapes {
       final List<String>... rows) {
     return new Ask(
         name, OntologyStatementKind.OPEN, type, null, key, null, null, columns, List.of(rows));
+  }
+
+  @SafeVarargs
+  private static Ask expand(
+      final String name,
+      final String type,
+      final List<Object> key,
+      final String relation,
+      final OntologyStatementDirection direction,
+      final List<String> columns,
+      final List<String>... rows) {
+    return new Ask(
+        name,
+        OntologyStatementKind.EXPAND,
+        type,
+        null,
+        key,
+        relation,
+        direction,
+        columns,
+        List.of(rows));
   }
 }

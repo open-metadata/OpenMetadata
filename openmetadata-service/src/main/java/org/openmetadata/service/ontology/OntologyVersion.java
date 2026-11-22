@@ -49,6 +49,9 @@ sealed interface OntologyVersion {
   /** The class as this version declares it. */
   OntologyConcept type(OntologyConcept working);
 
+  /** The relation as this version declares it. */
+  OntologyProperty relation(OntologyProperty working);
+
   /** The properties among {@code working} that this version declares, by id. */
   Map<UUID, OntologyProperty> properties(Collection<OntologyProperty> working);
 
@@ -86,6 +89,11 @@ sealed interface OntologyVersion {
     }
 
     @Override
+    public OntologyProperty relation(final OntologyProperty working) {
+      return working;
+    }
+
+    @Override
     public Map<UUID, OntologyProperty> properties(final Collection<OntologyProperty> working) {
       return working.stream()
           .collect(Collectors.toMap(OntologyProperty::getId, Function.identity()));
@@ -96,6 +104,7 @@ sealed interface OntologyVersion {
   record Release(CollectionDAO dao, OntologyRelease release, String ontologyName)
       implements OntologyVersion {
     private static final String CLASS = "Class";
+    private static final String RELATION = "Relation";
 
     @Override
     public OntologyStatementVersionRead read() {
@@ -109,6 +118,12 @@ sealed interface OntologyVersion {
     @Override
     public OntologyConcept type(final OntologyConcept working) {
       return (OntologyConcept) member(MemberKind.CONCEPT, working.getId(), CLASS, working.getIri());
+    }
+
+    @Override
+    public OntologyProperty relation(final OntologyProperty working) {
+      return (OntologyProperty)
+          member(MemberKind.PROPERTY, working.getId(), RELATION, working.getIri());
     }
 
     @Override
