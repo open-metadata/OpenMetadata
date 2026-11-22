@@ -43,8 +43,9 @@ public final class TypedValue {
   }
 
   /**
-   * The text the value arrived as: a string as it was written, and a number or a boolean as JSON
-   * writes it. It can differ from the parsed value, as {@code -0} differs from zero.
+   * The text the value arrived as: a string as it was written, a number in plain decimal form, and
+   * a boolean as {@code true} or {@code false}. It can differ from the parsed value, as {@code -0}
+   * differs from zero.
    */
   public String source() {
     return source;
