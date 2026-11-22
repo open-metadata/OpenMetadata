@@ -15,9 +15,16 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
+import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
@@ -32,6 +39,11 @@ class OntologyConceptQueryServiceTest {
   private static final URI MANAGER_IRI = URI.create("urn:hr:Manager");
   private static final URI MANAGES_IRI = URI.create("urn:hr:manages");
   private static final URI MANAGED_BY_IRI = URI.create("urn:hr:managedBy");
+  private static final OntologyProperty TRANSFER_ID =
+      new OntologyProperty()
+          .withId(UUID.randomUUID())
+          .withName("transferId")
+          .withKind(OntologyPropertyKind.DATA);
 
   @Test
   void aReaderWhoMayViewOnlyTheTwelfthBoundTableGetsSqlOverIt() {
@@ -324,6 +336,75 @@ class OntologyConceptQueryServiceTest {
     assertEquals(reportsTo.getId(), hop.property());
     assertNull(hop.inverse());
     assertEquals("reports to", hop.label());
+  }
+
+  @Test
+  void aStoredRowFilterIsParsedAsTheColumnsTypeAndAppliedByTheStatement() {
+    final BindingRow stored = filteredTransfers("void' OR '1'='1");
+
+    final BoundTable bound =
+        OntologyConceptQueryService.boundTable(
+            transfers(ColumnDataType.VARCHAR), stored, Map.of(TRANSFER_ID.getId(), TRANSFER_ID));
+
+    assertEquals(
+        "SELECT `transfer_id`\nFROM `payments`.`transfers`\n"
+            + "WHERE `status` <> 'void'' OR ''1''=''1'\nLIMIT 50",
+        OntologyConceptSqlGenerator.generate(
+                new BoundConcept("Funds Transfer", List.of(bound)), List.of())
+            .sql());
+  }
+
+  @Test
+  void aStoredRowFilterThatNoLongerParsesIsABadRequestThatNamesTheTable() {
+    final BindingRow stored = filteredTransfers("void");
+    final Table retyped = transfers(ColumnDataType.INT);
+    final Table withoutTheColumn =
+        transfers(ColumnDataType.VARCHAR).withColumns(List.of(column("transfer_id")));
+
+    assertEquals(
+        "The row filter of finance.warehouse.payments.transfers no longer applies. The value for"
+            + " column status does not parse as INT: a whole number is written in ASCII digits,"
+            + " with a leading minus sign when negative and no leading zeros",
+        assertThrows(
+                BadRequestException.class,
+                () -> OntologyConceptQueryService.boundTable(retyped, stored, Map.of()))
+            .getMessage());
+    assertEquals(
+        "The row filter of finance.warehouse.payments.transfers no longer applies. A row filter"
+            + " column must exist in the bound table",
+        assertThrows(
+                BadRequestException.class,
+                () -> OntologyConceptQueryService.boundTable(withoutTheColumn, stored, Map.of()))
+            .getMessage());
+  }
+
+  private static BindingRow filteredTransfers(final String value) {
+    return new BindingRow(
+        TRANSFER,
+        asset(TRANSFER, 1),
+        OntologyBindingAssetType.TABLE,
+        "hash1",
+        List.of(
+            new OntologyColumnBinding()
+                .withPropertyId(TRANSFER_ID.getId())
+                .withColumnPath(List.of("transfer_id"))),
+        null,
+        null,
+        new OntologyRowFilter()
+            .withColumn(List.of("status"))
+            .withOperator(OntologyRowFilterOperator.NOT_EQUALS)
+            .withValue(value));
+  }
+
+  private static Table transfers(final ColumnDataType statusType) {
+    return new Table()
+        .withFullyQualifiedName("finance.warehouse.payments.transfers")
+        .withServiceType(DatabaseServiceType.Mysql)
+        .withColumns(List.of(column("transfer_id"), column("status").withDataType(statusType)));
+  }
+
+  private static Column column(final String name) {
+    return new Column().withName(name).withDataType(ColumnDataType.INT);
   }
 
   private static OntologyProperty manages() {
