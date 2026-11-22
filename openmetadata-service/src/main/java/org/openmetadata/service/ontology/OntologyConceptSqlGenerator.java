@@ -109,7 +109,10 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
-  /** A concept and the tables it binds that the reader may view, in asset id order. */
+  /**
+   * A concept and the tables it binds that the reader may view, in asset id order. The concept a
+   * statement starts from holds one table, its identity table.
+   */
   public record BoundConcept(String label, List<BoundTable> tables) {}
 
   /**
@@ -410,15 +413,13 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
+  /** The one table a statement starts from, which its caller found as the identity table. */
   private static BoundTable rootTable(final BoundConcept root) {
     final List<BoundTable> tables = listOrEmpty(root.tables());
     if (tables.isEmpty()) {
       throw new BadRequestException(String.format("Concept %s %s", root.label(), NO_VISIBLE_TABLE));
     }
-    return tables.stream()
-        .filter(table -> !table.columns().isEmpty())
-        .findFirst()
-        .orElse(tables.getFirst());
+    return tables.getFirst();
   }
 
   /**
