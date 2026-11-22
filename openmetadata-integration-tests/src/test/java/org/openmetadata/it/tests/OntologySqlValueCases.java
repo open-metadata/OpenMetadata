@@ -32,9 +32,19 @@ final class OntologySqlValueCases {
 
   /** Every case whose outcome is of {@code kind}, in the order of the file. */
   static List<JsonNode> withOutcome(final String kind) {
+    return all().stream()
+        .filter(json -> kind.equals(json.at("/expectedOutcome/kind").asText()))
+        .toList();
+  }
+
+  /** Every case that gives a value on {@code path}, whatever must happen to it. */
+  static List<JsonNode> onPath(final String path) {
+    return all().stream().filter(json -> path.equals(json.get("path").asText())).toList();
+  }
+
+  private static List<JsonNode> all() {
     try (InputStream cases = OntologySqlValueCases.class.getResourceAsStream(CASES)) {
       return StreamSupport.stream(JsonUtils.getObjectMapper().readTree(cases).spliterator(), false)
-          .filter(json -> kind.equals(json.at("/expectedOutcome/kind").asText()))
           .toList();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
