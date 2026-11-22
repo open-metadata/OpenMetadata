@@ -221,6 +221,34 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  void theDisplayNameFlagComesFromTheVersionThatARequestNames(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "displayNameVersions");
+    final Ask find = UNFILTERED_IDENTITY.ask("find");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, UNFILTERED_IDENTITY)) {
+      fixture.bindAll();
+      activate(ns, ontology);
+      final String name = fixture.property("customerName").getId().toString();
+      admin()
+          .ontologyProperties()
+          .update(name, admin().ontologyProperties().get(name).withIsDisplayName(false));
+
+      assertEquals(
+          List.of(
+              "0 key Customer part 0",
+              "1 displayName Customer customerName",
+              "2 property Customer customerEmail"),
+          columnPlan(fixture.ask(admin(), find, OntologyStatementVersion.RELEASE).getColumns()));
+      assertEquals(
+          List.of(
+              "0 key Customer part 0",
+              "1 property Customer customerEmail",
+              "2 property Customer customerName"),
+          columnPlan(fixture.ask(admin(), find, OntologyStatementVersion.DRAFT).getColumns()));
+    }
+  }
+
+  @Test
   void aBindingWriteMovesTheBindingRevisionOfTheNextPlan(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "revisions");
     final Ask find = UNFILTERED_IDENTITY.ask("find");

@@ -388,6 +388,39 @@ class OntologyStatementRefusalIT extends BaseOntologyApprovalIT {
     }
   }
 
+  @Test
+  void anInverseRequestNamesTheRelatedClassWhenTheDomainNamesSeveral(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "relatedDomain");
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, COLUMN_RELATION)) {
+      fixture.bindAll();
+      final UUID order = fixture.type("Order").getId();
+      final UUID customer = fixture.type("Customer").getId();
+      final OntologyProperty placedBy = fixture.property("placedBy");
+      final String toTheOrders = fixture.golden(COLUMN_RELATION.ask("expand-inverse"));
+
+      assertEquals(toTheOrders, expandBack(customer, placedBy, null).getSql() + "\n");
+      final String id = placedBy.getId().toString();
+      admin()
+          .ontologyProperties()
+          .update(
+              id,
+              admin()
+                  .ontologyProperties()
+                  .get(id)
+                  .withDomain(List.of(URI.create(ORDER), URI.create(CUSTOMER))));
+
+      assertRefused(
+          400,
+          "Relation "
+              + PLACED_BY
+              + " names 2 classes in its domain, so the request must name the related class",
+          () -> expandBack(customer, placedBy, null));
+      final OntologyStatementPlan named = expandBack(customer, placedBy, order);
+      assertEquals(toTheOrders, named.getSql() + "\n");
+      assertEquals(URI.create(ORDER), named.getRelation().getRelatedClassIri());
+    }
+  }
+
   /** Asks the expand statement of order 31 with a request that can name the related class. */
   private static OntologyStatementPlan expand(
       final UUID type, final OntologyProperty relation, final UUID relatedClass) {
@@ -399,6 +432,20 @@ class OntologyStatementRefusalIT extends BaseOntologyApprovalIT {
             .withKey(List.of(31))
             .withRelation(relation.getId())
             .withDirection(OntologyStatementDirection.FORWARD)
+            .withRelatedClass(relatedClass));
+  }
+
+  /** Asks for the orders of customer 2, against the relation that the orders hold. */
+  private static OntologyStatementPlan expandBack(
+      final UUID type, final OntologyProperty relation, final UUID relatedClass) {
+    return post(
+        type,
+        "expand",
+        new OntologyExpandStatementRequest()
+            .withVersion(DRAFT)
+            .withKey(List.of(2))
+            .withRelation(relation.getId())
+            .withDirection(OntologyStatementDirection.INVERSE)
             .withRelatedClass(relatedClass));
   }
 
