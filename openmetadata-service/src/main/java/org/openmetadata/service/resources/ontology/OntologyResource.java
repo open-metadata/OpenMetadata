@@ -62,6 +62,7 @@ import org.openmetadata.schema.api.data.NativeOntologyImportDetection;
 import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
 import org.openmetadata.schema.api.data.NativeOntologyImportPreview;
 import org.openmetadata.schema.api.data.NativeOntologyImportSummary;
+import org.openmetadata.schema.api.data.OntologyMappingHealth;
 import org.openmetadata.schema.api.data.OntologyPackInstallJob;
 import org.openmetadata.schema.api.data.OntologyProfileReport;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
@@ -98,6 +99,7 @@ import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyDraftQuery;
 import org.openmetadata.service.ontology.OntologyFormatDetector;
+import org.openmetadata.service.ontology.OntologyMappingHealthService;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
 import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
@@ -160,6 +162,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           bindingStore,
           new OntologyConceptBindingService(bindingStore, authorizer, Entity::getEntityRepository),
           NativeOntologyTopologyCursorCodec.forServerKeys(Fernet.getInstance().getCachedKeys()));
+  private final OntologyMappingHealthService mappingHealth =
+      new OntologyMappingHealthService(bindingStore, authorizer, Entity::getEntityRepository);
 
   public OntologyResource(final Authorizer authorizer, final Limits limits) {
     super(Entity.ONTOLOGY, authorizer, limits);
@@ -631,6 +635,27 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @Valid final NativeOntologyDataGraphPageRequest request) {
     getInternal(uriInfo, securityContext, id, "", Include.NON_DELETED, null);
     return dataGraphPages.page(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @GET
+  @Path("/{id}/mappingHealth")
+  @Operation(
+      operationId = "getOntologyMappingHealth",
+      summary =
+          "List what the table bindings of an ontology's classes still need before their rows can be read as records, from catalog metadata alone")
+  public OntologyMappingHealth getMappingHealth(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @QueryParam("limit")
+          @DefaultValue("50")
+          @Min(1)
+          @Max(OntologyMappingHealthService.MAX_PAGE_SIZE)
+          final int limit,
+      @QueryParam("after") final String after) {
+    final Ontology ontology =
+        getInternal(uriInfo, securityContext, id, MAPPING_SOURCE, Include.NON_DELETED, null);
+    return mappingHealth.page(new Access(uriInfo, securityContext), ontology, after, limit);
   }
 
   @GET
