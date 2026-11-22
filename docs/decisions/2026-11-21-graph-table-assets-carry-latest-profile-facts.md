@@ -1,7 +1,7 @@
 # Table assets in a native graph page carry the facts of their latest stored profile
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-21 (initial)
+- **Revisions:** v1 2026-11-21 (initial); v2 2026-11-21 (pages of a concept's bindings carry the same facts)
 - **Deciders:** Ontology Studio team
 - **Guard:** `TableProfileFactsTest`, `NativeOntologyDataGraphProfileIT`
 
@@ -27,7 +27,15 @@ reports `false`. A row sample is compared with the stored row count as it is, wh
 
 When one table has several latest profiles with the same timestamp, the one with the larger row
 count wins (a missing count is smallest), then a sampled one over a whole one, so the result does
-not depend on read order.
+not depend on read order. Sampled wins the last tie because a sampled claim made when the server
+cannot tell which profile is current only warns the client that the metrics may be partial.
+
+Each table of a page of a concept's bindings carries the same three values (`rowCount`,
+`profiledAt`, `sampled`) on its hydrated asset binding, under the same rules: the same stored-profile
+reading, the same per-table `ViewDataProfile` check and the same tie rule. A page reads them with
+the same single batched query, issued only when the page holds a table the caller may view the
+profile of. They are filled on pages of the graph page endpoint only. The concept's own bindings
+endpoint returns the same asset type and leaves the three fields absent, so its cost does not change.
 
 ## Consequences
 One extra read per page, constant in the number of tables. A client tells "no profile" from "not

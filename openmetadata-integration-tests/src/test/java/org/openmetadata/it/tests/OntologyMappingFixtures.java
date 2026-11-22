@@ -198,16 +198,12 @@ final class OntologyMappingFixtures {
   static Ontology setMappingSource(
       final OpenMetadataClient client, final Ontology ontology, final EntityReference database) {
     final var patch = JsonUtils.getObjectMapper().createArrayNode();
-    patch
-        .addObject()
-        .put("op", "add")
-        .put("path", "/mappingSource")
-        .set(
-            "value",
-            JsonUtils.getObjectMapper()
-                .createObjectNode()
-                .put("id", database.getId().toString())
-                .put("type", database.getType()));
+    final var value =
+        JsonUtils.getObjectMapper().createObjectNode().put("type", database.getType());
+    if (database.getId() != null) {
+      value.put("id", database.getId().toString());
+    }
+    patch.addObject().put("op", "add").put("path", "/mappingSource").set("value", value);
     return patch(client, ontology.getId(), patch);
   }
 
