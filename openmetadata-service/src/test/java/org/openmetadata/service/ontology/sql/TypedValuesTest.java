@@ -192,6 +192,28 @@ class TypedValuesTest {
   }
 
   @Test
+  void aNumberTakesTheLengthCapOfAStringBeforeItsDigitsAreWrittenOut() {
+    final Column status = column("status", ColumnDataType.VARCHAR);
+    final Column amount = column("amount", ColumnDataType.DECIMAL);
+
+    assertEquals(
+        new ParsedValue.Text("9".repeat(1024)),
+        TypedValues.value(status, new BigInteger("9".repeat(1024))).parsed());
+    assertRefused(
+        "The value for column status must have at most 1024 characters",
+        () -> TypedValues.value(status, new BigInteger("9".repeat(1025))));
+    assertRefused(
+        "The value for column amount must have at most 1024 characters",
+        () -> TypedValues.value(amount, new BigDecimal("1E+2000000000")));
+    assertRefused(
+        "The value for column amount must have at most 1024 characters",
+        () -> TypedValues.value(amount, new BigDecimal("1E-2000000000")));
+    assertEquals(
+        new ParsedValue.DecimalNumber(new BigDecimal("1000")),
+        TypedValues.value(amount, new BigDecimal("1E+3")).parsed());
+  }
+
+  @Test
   void aNullValueIsRefused() {
     assertRefused(
         "The value for column qty is null",

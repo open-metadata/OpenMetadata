@@ -185,7 +185,7 @@ public enum SqlEngineFamily {
 
   /** The pattern a driver binds for a search. Its wildcards are escaped and the driver quotes it. */
   private TypedValue bindable(final TypedValue searched) {
-    return new TypedValue(searched.type(), new ParsedValue.Text(pattern(searched)));
+    return TypedValues.pattern(searched, pattern(searched));
   }
 
   private String pattern(final TypedValue searched) {

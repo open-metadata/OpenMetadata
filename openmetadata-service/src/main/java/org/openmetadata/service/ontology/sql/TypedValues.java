@@ -190,6 +190,11 @@ public final class TypedValues {
     return new TypedRowFilter(filter.getColumn(), filter.getOperator(), values);
   }
 
+  /** The search text of {@code searched} as the pattern a driver binds, its wildcards escaped. */
+  static TypedValue pattern(final TypedValue searched, final String escaped) {
+    return new TypedValue(searched.type(), new ParsedValue.Text(escaped));
+  }
+
   static boolean holdsControlCharacter(final String text) {
     return text.codePoints().anyMatch(Character::isISOControl);
   }
@@ -220,29 +225,39 @@ public final class TypedValues {
 
   /**
    * The text a value arrives as: a string as written, a JSON number in plain decimal form, and
-   * null for anything else.
+   * null for anything else. A number takes the length cap of a string.
    */
   private static String textOf(final Column column, final Object raw) {
-    return switch (raw) {
-      case String string -> bounded(column, string);
-      case BigDecimal number -> number.toPlainString();
-      case Double number -> plain(number, number.toString());
-      case Float number -> plain(number, number.toString());
-      case Number number -> number.toString();
-      default -> null;
-    };
+    final String text =
+        switch (raw) {
+          case String string -> string;
+          case BigDecimal number -> plain(column, number);
+          case Double number -> floating(column, number, number.toString());
+          case Float number -> floating(column, number, number.toString());
+          case Number number -> number.toString();
+          default -> null;
+        };
+    return text == null ? null : bounded(column, text);
   }
 
-  private static String plain(final double number, final String written) {
-    return Double.isFinite(number) ? new BigDecimal(written).toPlainString() : written;
+  private static String floating(final Column column, final double number, final String written) {
+    return Double.isFinite(number) ? plain(column, new BigDecimal(written)) : written;
+  }
+
+  /**
+   * Plain decimal form. An exponent writes one digit for each power of ten, so a number whose
+   * exponent passes the length cap is refused before its digits are written out.
+   */
+  private static String plain(final Column column, final BigDecimal number) {
+    if (Math.abs((long) number.scale()) > MAX_TEXT_LENGTH) {
+      throw tooLong(column);
+    }
+    return number.toPlainString();
   }
 
   private static String bounded(final Column column, final String text) {
     if (text.length() > MAX_TEXT_LENGTH) {
-      throw new BadRequestException(
-          String.format(
-              "The value for column %s must have at most %d characters",
-              column.getName(), MAX_TEXT_LENGTH));
+      throw tooLong(column);
     }
     if (holdsControlCharacter(text)) {
       throw new BadRequestException(
@@ -330,6 +345,13 @@ public final class TypedValues {
 
   private static String counted(final int count, final String noun) {
     return count + " " + noun + (count == 1 ? "" : "s");
+  }
+
+  private static BadRequestException tooLong(final Column column) {
+    return new BadRequestException(
+        String.format(
+            "The value for column %s must have at most %d characters",
+            column.getName(), MAX_TEXT_LENGTH));
   }
 
   private static BadRequestException unparsed(final Column column, final String expected) {

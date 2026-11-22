@@ -49,8 +49,9 @@ names the column, the data type, and what the data type expects.
 | `UUID` | 32 hexadecimal digits in groups of 8, 4, 4, 4, and 12 | a string in lowercase |
 
 A column of any other data type takes no value. The request is a 400, "SQL generation does not
-support column type <type> of column <name>". A string takes at most 1,024 characters, a list at
-most 100 values, and search text at most 256 characters. No value holds an ISO control character.
+support column type <type> of column <name>". A value takes at most 1,024 characters, whether it
+arrives as a string or as a number. A list takes at most 100 values, and search text at most 256
+characters. No value holds an ISO control character.
 
 **A statement is a `TypedStatement`.** It is an ordered list of parts of four kinds: text that the
 code wrote, names that the catalog holds, typed values, and text to search for. Statement text
