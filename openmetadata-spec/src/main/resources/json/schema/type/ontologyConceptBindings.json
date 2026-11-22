@@ -45,7 +45,7 @@
       "enum": ["equals", "notEquals", "lessThan", "lessThanOrEquals", "greaterThan", "greaterThanOrEquals", "in", "isNull", "isNotNull"]
     },
     "rowFilter": {
-      "description": "One comparison on one column of the bound table that says which rows belong to the class. It is stored as written and is not checked against the column's data type here.",
+      "description": "One comparison on one column of the bound table that says which rows belong to the class. A write that sets or changes it parses each value as the data type of the column and refuses a value that does not parse. The value is stored as written.",
       "type": "object",
       "javaType": "org.openmetadata.schema.type.OntologyRowFilter",
       "properties": {
