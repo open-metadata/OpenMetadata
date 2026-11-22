@@ -33,7 +33,15 @@
           "enum": ["resolved", "unresolved"]
         },
         "property": { "$ref": "entityReference.json" },
-        "column": { "$ref": "#/definitions/column" }
+        "column": { "$ref": "#/definitions/column" },
+        "join": {
+          "description": "The join as stored, so a client can send the binding back unchanged.",
+          "$ref": "ontologyConceptBindings.json#/definitions/columnJoin"
+        },
+        "joinTarget": {
+          "description": "The join's target table. Absent when the column has no join, or when the table is deleted or hidden from the reader.",
+          "$ref": "entityReference.json"
+        }
       },
       "required": ["propertyId", "columnPath", "state"],
       "additionalProperties": false
@@ -49,6 +57,9 @@
           "description": "Service type of the asset, for asset types that record one.",
           "type": "string"
         },
+        "role": { "$ref": "ontologyConceptBindings.json#/definitions/role" },
+        "subjectKey": { "$ref": "ontologyConceptBindings.json#/definitions/subjectKey" },
+        "rowFilter": { "$ref": "ontologyConceptBindings.json#/definitions/rowFilter" },
         "columns": {
           "type": "array",
           "items": { "$ref": "#/definitions/columnBinding" },

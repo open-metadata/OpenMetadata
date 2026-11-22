@@ -3273,6 +3273,10 @@ om:manifest a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "manifest" .
 
+om:mappingSource a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "mappingSource" .
+
 om:maximumMessageSize a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "maximumMessageSize" .

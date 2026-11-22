@@ -1,6 +1,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.net.URI;
 import java.util.Collection;
@@ -18,16 +19,20 @@ import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyConceptBindings;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingPosition;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.ConceptAssetCount;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.LiveAsset;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
 import org.openmetadata.service.ontology.OntologyClassHierarchy;
 import org.openmetadata.service.ontology.OntologyWriteClosureLimits;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.JsonStorageUtils;
 
 /**
  * Operational catalog associations share the ontology lock without advancing semantic revisions.
@@ -42,6 +47,9 @@ public final class OntologyConceptBindingStore {
    * (ADR:2026-10-19-native-concept-bindings-remain-operational-metadata).
    */
   public static final int SCAN_PAGE_SIZE = 500;
+
+  /** How an ontology points at its mapping source database. */
+  public static final Relationship MAPPING_SOURCE_RELATION = Relationship.MAPPED_TO;
 
   private static final String SCHEMA = "ontologyConceptBindings";
   private static final String FIRST_PAGE = "";
@@ -139,6 +147,46 @@ public final class OntologyConceptBindingStore {
             .toList();
   }
 
+  /** The identity table rows of these concepts, whether or not their tables still exist. */
+  public List<BindingRow> identityRows(final Collection<UUID> conceptIds) {
+    return conceptIds.isEmpty()
+        ? List.of()
+        : EntityDAO.queryInChunks(
+            conceptIds.stream().map(UUID::toString).distinct().toList(),
+            chunk -> dao.ontologyConceptBindingDAO().listIdentityRows(chunk));
+  }
+
+  /** One page of an ontology's table rows in concept then asset id order, after a position. */
+  public List<BindingRow> tableRows(
+      final UUID ontologyId, final BindingPosition after, final int limit) {
+    return dao.ontologyConceptBindingDAO()
+        .listTablesForOntologyAfter(
+            ontologyId,
+            after != null,
+            after == null ? FIRST_PAGE : after.conceptId().toString(),
+            after == null ? FIRST_PAGE : after.assetId().toString(),
+            limit);
+  }
+
+  /**
+   * The database an ontology names as its mapping source, or null when it names none. A binding
+   * write reads it under the ontology lock that a change of the mapping source also takes.
+   */
+  public UUID mappingSource(final UUID ontologyId) {
+    return mappingSource(dao, ontologyId);
+  }
+
+  /** The stored mapping source of an ontology, read from its relationship row. */
+  public static UUID mappingSource(final CollectionDAO dao, final UUID ontologyId) {
+    return dao
+        .relationshipDAO()
+        .findTo(ontologyId, Entity.ONTOLOGY, MAPPING_SOURCE_RELATION.ordinal(), Entity.DATABASE)
+        .stream()
+        .map(EntityRelationshipRecord::getId)
+        .findFirst()
+        .orElse(null);
+  }
+
   public List<BindingRow> firstTables(final Collection<UUID> conceptIds, final int perConcept) {
     return conceptIds.isEmpty()
         ? List.of()
@@ -202,11 +250,19 @@ public final class OntologyConceptBindingStore {
   public void save(final UUID conceptId, final OntologyAssetBinding asset, final String fqnHash) {
     dao.ontologyConceptBindingDAO()
         .upsert(
-            conceptId,
-            asset.getAssetId(),
-            asset.getAssetType().value(),
-            fqnHash,
-            JsonUtils.pojoToJson(listOrEmpty(asset.getColumns())));
+            new StoredBinding(
+                conceptId.toString(),
+                asset.getAssetId().toString(),
+                asset.getAssetType().value(),
+                fqnHash,
+                storedJson(listOrEmpty(asset.getColumns())),
+                asset.getRole() == null ? null : asset.getRole().value(),
+                nullOrEmpty(asset.getSubjectKey()) ? null : storedJson(asset.getSubjectKey()),
+                asset.getRowFilter() == null ? null : storedJson(asset.getRowFilter())));
+  }
+
+  private static String storedJson(final Object value) {
+    return JsonStorageUtils.sanitizeNulCharacters(JsonUtils.pojoToJson(value));
   }
 
   public void remove(final UUID conceptId, final UUID assetId) {

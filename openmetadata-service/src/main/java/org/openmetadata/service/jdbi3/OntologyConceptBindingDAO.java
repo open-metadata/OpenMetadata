@@ -16,6 +16,7 @@ package org.openmetadata.service.jdbi3;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -28,31 +29,56 @@ import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
+import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyColumnBinding;
+import org.openmetadata.schema.type.OntologyRowFilter;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
-import org.openmetadata.service.util.jdbi.BindJson;
 import org.openmetadata.service.util.jdbi.BindUUID;
 
 /** One row per native concept and bound catalog asset, ordered by asset id within a concept. */
 public interface OntologyConceptBindingDAO {
-  String COLUMNS = "conceptId, assetId, assetType, assetFqnHash, columnBindings";
+  String COLUMNS =
+      "conceptId, assetId, assetType, assetFqnHash, columnBindings, bindingRole, subjectKey, "
+          + "rowFilter";
+  String BINDING_COLUMNS =
+      "binding.conceptId, binding.assetId, binding.assetType, binding.assetFqnHash, "
+          + "binding.columnBindings, binding.bindingRole, binding.subjectKey, binding.rowFilter";
+  String IDENTITY_ROLE = "identity";
   String BOUND_CONCEPTS =
       "FROM ontology_concept_binding binding "
           + "JOIN ontology_concept_entity concept ON concept.id = binding.conceptId "
           + "WHERE concept.ontologyId = :ontologyId AND concept.deleted = FALSE";
 
+  /**
+   * {@code role}, {@code subjectKey} and {@code rowFilter} are null on every asset that is not a
+   * table and on table rows nobody has assigned, which includes every row written before they
+   * existed.
+   */
   record BindingRow(
       UUID conceptId,
       UUID assetId,
       OntologyBindingAssetType assetType,
       String assetFqnHash,
-      List<OntologyColumnBinding> columns) {
+      List<OntologyColumnBinding> columns,
+      OntologyBindingRole role,
+      List<List<String>> subjectKey,
+      OntologyRowFilter rowFilter) {
+    public BindingRow(
+        final UUID conceptId,
+        final UUID assetId,
+        final OntologyBindingAssetType assetType,
+        final String assetFqnHash,
+        final List<OntologyColumnBinding> columns) {
+      this(conceptId, assetId, assetType, assetFqnHash, columns, null, null, null);
+    }
+
     public static Map<OntologyBindingAssetType, List<UUID>> assetIdsByType(
         final List<BindingRow> rows) {
       final Map<OntologyBindingAssetType, List<UUID>> ids =
@@ -64,6 +90,17 @@ public interface OntologyConceptBindingDAO {
     }
   }
 
+  /** One row as the values its columns take, with each JSON column already serialized. */
+  record StoredBinding(
+      String conceptId,
+      String assetId,
+      String assetType,
+      String assetFqnHash,
+      String columnBindings,
+      String bindingRole,
+      String subjectKey,
+      String rowFilter) {}
+
   record ConceptAssetCount(UUID conceptId, long assetCount) {}
 
   record BindingPosition(UUID conceptId, UUID assetId) {}
@@ -74,25 +111,26 @@ public interface OntologyConceptBindingDAO {
       value =
           "INSERT INTO ontology_concept_binding("
               + COLUMNS
-              + ") VALUES (:conceptId, :assetId, :assetType, :assetFqnHash, :columnBindings) "
+              + ") VALUES (:conceptId, :assetId, :assetType, :assetFqnHash, :columnBindings, "
+              + ":bindingRole, :subjectKey, :rowFilter) "
               + "ON DUPLICATE KEY UPDATE assetType = VALUES(assetType), "
-              + "assetFqnHash = VALUES(assetFqnHash), columnBindings = VALUES(columnBindings)",
+              + "assetFqnHash = VALUES(assetFqnHash), columnBindings = VALUES(columnBindings), "
+              + "bindingRole = VALUES(bindingRole), subjectKey = VALUES(subjectKey), "
+              + "rowFilter = VALUES(rowFilter)",
       connectionType = MYSQL)
   @ConnectionAwareSqlUpdate(
       value =
           "INSERT INTO ontology_concept_binding("
               + COLUMNS
               + ") VALUES (:conceptId, :assetId, :assetType, :assetFqnHash, "
-              + "(:columnBindings :: jsonb)) "
+              + "(:columnBindings :: jsonb), :bindingRole, (:subjectKey :: jsonb), "
+              + "(:rowFilter :: jsonb)) "
               + "ON CONFLICT (conceptId, assetId) DO UPDATE SET assetType = EXCLUDED.assetType, "
-              + "assetFqnHash = EXCLUDED.assetFqnHash, columnBindings = EXCLUDED.columnBindings",
+              + "assetFqnHash = EXCLUDED.assetFqnHash, columnBindings = EXCLUDED.columnBindings, "
+              + "bindingRole = EXCLUDED.bindingRole, subjectKey = EXCLUDED.subjectKey, "
+              + "rowFilter = EXCLUDED.rowFilter",
       connectionType = POSTGRES)
-  void upsert(
-      @BindUUID("conceptId") UUID conceptId,
-      @BindUUID("assetId") UUID assetId,
-      @Bind("assetType") String assetType,
-      @Bind("assetFqnHash") String assetFqnHash,
-      @BindJson("columnBindings") String columnBindings);
+  void upsert(@BindMethods StoredBinding binding);
 
   @SqlUpdate(
       "DELETE FROM ontology_concept_binding WHERE conceptId = :conceptId AND assetId = :assetId")
@@ -162,6 +200,35 @@ public interface OntologyConceptBindingDAO {
   List<BindingRow> listFirstTablesForConcepts(
       @BindList("conceptIds") List<String> conceptIds, @Bind("perConcept") int perConcept);
 
+  /** The identity table rows of these concepts. A concept holds at most one live identity table. */
+  @SqlQuery(
+      "SELECT "
+          + COLUMNS
+          + " FROM ontology_concept_binding WHERE conceptId IN (<conceptIds>) "
+          + "AND bindingRole = '"
+          + IDENTITY_ROLE
+          + "' ORDER BY conceptId ASC, assetId ASC")
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listIdentityRows(@BindList("conceptIds") List<String> conceptIds);
+
+  /** One page of the table rows of an ontology's live concepts, in concept then asset id order. */
+  @SqlQuery(
+      "SELECT "
+          + BINDING_COLUMNS
+          + " "
+          + BOUND_CONCEPTS
+          + " AND binding.assetType = 'table' "
+          + "AND (:hasAfter = FALSE OR binding.conceptId > :afterConceptId "
+          + "OR (binding.conceptId = :afterConceptId AND binding.assetId > :afterAssetId)) "
+          + "ORDER BY binding.conceptId ASC, binding.assetId ASC LIMIT :limit")
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listTablesForOntologyAfter(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @Bind("hasAfter") boolean hasAfter,
+      @Bind("afterConceptId") String afterConceptId,
+      @Bind("afterAssetId") String afterAssetId,
+      @Bind("limit") int limit);
+
   @SqlQuery(
       "SELECT binding.conceptId, COUNT(*) AS assetCount "
           + BOUND_CONCEPTS
@@ -191,6 +258,8 @@ public interface OntologyConceptBindingDAO {
   List<LiveAsset> findLiveAssets(@Define("table") String table, @BindList("ids") List<String> ids);
 
   class BindingRowMapper implements RowMapper<BindingRow> {
+    private static final TypeReference<List<List<String>>> SUBJECT_KEY = new TypeReference<>() {};
+
     @Override
     public BindingRow map(final ResultSet rs, final StatementContext ctx) throws SQLException {
       return new BindingRow(
@@ -198,7 +267,22 @@ public interface OntologyConceptBindingDAO {
           UUID.fromString(rs.getString("assetId")),
           OntologyBindingAssetType.fromValue(rs.getString("assetType")),
           rs.getString("assetFqnHash"),
-          JsonUtils.readObjects(rs.getString("columnBindings"), OntologyColumnBinding.class));
+          JsonUtils.readObjects(rs.getString("columnBindings"), OntologyColumnBinding.class),
+          role(rs.getString("bindingRole")),
+          subjectKey(rs.getString("subjectKey")),
+          rowFilter(rs.getString("rowFilter")));
+    }
+
+    private static OntologyBindingRole role(final String stored) {
+      return stored == null ? null : OntologyBindingRole.fromValue(stored);
+    }
+
+    private static List<List<String>> subjectKey(final String stored) {
+      return stored == null ? null : JsonUtils.readValue(stored, SUBJECT_KEY);
+    }
+
+    private static OntologyRowFilter rowFilter(final String stored) {
+      return stored == null ? null : JsonUtils.readValue(stored, OntologyRowFilter.class);
     }
   }
 
