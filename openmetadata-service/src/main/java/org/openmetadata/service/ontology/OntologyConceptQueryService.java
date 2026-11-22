@@ -55,7 +55,6 @@ import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundConcep
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundTable;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Generated;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Hop;
-import org.openmetadata.service.ontology.sql.TypedRowFilter;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
@@ -281,7 +280,7 @@ public final class OntologyConceptQueryService {
     for (final OntologyConcept concept : concepts) {
       final List<BoundTable> conceptTables =
           visible.getOrDefault(concept.getId(), List.of()).stream()
-              .map(row -> boundTable(tables.get(row.assetId()), row, properties))
+              .map(row -> OntologyBoundTables.of(tables.get(row.assetId()), row, properties))
               .toList();
       bound.put(concept.getId(), new BoundConcept(label(concept), conceptTables));
     }
@@ -373,76 +372,6 @@ public final class OntologyConceptQueryService {
             .collect(Collectors.toMap(OntologyProperty::getId, Function.identity()));
   }
 
-  static BoundTable boundTable(
-      final Table table, final BindingRow row, final Map<UUID, OntologyProperty> properties) {
-    final List<OntologyColumnBinding> resolved =
-        row.columns().stream()
-            .filter(binding -> properties.containsKey(binding.getPropertyId()))
-            .filter(
-                binding ->
-                    OntologyBindingRules.resolveColumn(table, binding.getColumnPath()) != null)
-            .toList();
-    return new BoundTable(
-        table.getFullyQualifiedName(),
-        table.getServiceType() == null ? null : table.getServiceType().value(),
-        resolved.stream().map(OntologyColumnBinding::getColumnPath).toList(),
-        objectColumns(resolved, properties),
-        identifierColumn(resolved, properties),
-        listOrEmpty(table.getTableConstraints()),
-        rowFilter(table, row));
-  }
-
-  /**
-   * The stored row filter, parsed again. The filter column may have changed its data type or left
-   * the table since the binding was saved, and a filter that no longer applies is a 400 that names
-   * the table.
-   */
-  private static TypedRowFilter rowFilter(final Table table, final BindingRow row) {
-    if (row.rowFilter() == null) {
-      return null;
-    }
-    try {
-      return OntologyTableBindingChecks.typedRowFilter(table, row.rowFilter());
-    } catch (final BadRequestException refused) {
-      throw new BadRequestException(
-          String.format(
-              "The row filter of %s no longer applies. %s",
-              table.getFullyQualifiedName(), refused.getMessage()));
-    }
-  }
-
-  /** The column each object property is bound to, the first binding winning. */
-  private static Map<UUID, List<String>> objectColumns(
-      final List<OntologyColumnBinding> resolved, final Map<UUID, OntologyProperty> properties) {
-    return resolved.stream()
-        .filter(binding -> kindOf(properties, binding) == OntologyPropertyKind.OBJECT)
-        .collect(
-            Collectors.toMap(
-                OntologyColumnBinding::getPropertyId,
-                OntologyColumnBinding::getColumnPath,
-                (first, ignored) -> first,
-                LinkedHashMap::new));
-  }
-
-  private static List<String> identifierColumn(
-      final List<OntologyColumnBinding> resolved, final Map<UUID, OntologyProperty> properties) {
-    return resolved.stream()
-        .filter(binding -> isIdentifier(properties.get(binding.getPropertyId())))
-        .findFirst()
-        .map(OntologyColumnBinding::getColumnPath)
-        .orElse(List.of());
-  }
-
-  private static OntologyPropertyKind kindOf(
-      final Map<UUID, OntologyProperty> properties, final OntologyColumnBinding binding) {
-    return properties.get(binding.getPropertyId()).getKind();
-  }
-
-  private static boolean isIdentifier(final OntologyProperty property) {
-    return property.getKind() == OntologyPropertyKind.DATA
-        && Boolean.TRUE.equals(property.getIsIdentifier());
-  }
-
   private <T extends EntityInterface<?>> Map<UUID, T> authorizedAll(
       final Access access, final String type, final Set<UUID> ids, final Class<T> kind) {
     final EntityRepository<?> repository = repositories.apply(type);
@@ -496,7 +425,7 @@ public final class OntologyConceptQueryService {
       final Generated generated, final List<OntologyConceptQueryHop> hops) {
     return new OntologyConceptQuery()
         .withHops(hops)
-        .withSql(generated.sql())
+        .withSql(generated.escapedSql())
         .withDialect(generated.dialect())
         .withService(generated.service())
         .withServiceType(generated.serviceType())

@@ -156,6 +156,11 @@ public final class OntologyConceptBindingStore {
             chunk -> dao.ontologyConceptBindingDAO().listIdentityRows(chunk));
   }
 
+  /** The first {@code limit} contributing table rows of one concept, in asset id order. */
+  public List<BindingRow> contributingRows(final UUID conceptId, final int limit) {
+    return dao.ontologyConceptBindingDAO().listContributingRows(conceptId, limit);
+  }
+
   /** One page of an ontology's table rows in concept then asset id order, after a position. */
   public List<BindingRow> tableRows(
       final UUID ontologyId, final BindingPosition after, final int limit) {

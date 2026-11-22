@@ -343,7 +343,7 @@ class OntologyConceptQueryServiceTest {
     final BindingRow stored = filteredTransfers("void' OR '1'='1");
 
     final BoundTable bound =
-        OntologyConceptQueryService.boundTable(
+        OntologyBoundTables.of(
             transfers(ColumnDataType.VARCHAR), stored, Map.of(TRANSFER_ID.getId(), TRANSFER_ID));
 
     assertEquals(
@@ -365,17 +365,61 @@ class OntologyConceptQueryServiceTest {
         "The row filter of finance.warehouse.payments.transfers no longer applies. The value for"
             + " column status does not parse as INT: a whole number is written in ASCII digits,"
             + " with a leading minus sign when negative and no leading zeros",
-        assertThrows(
-                BadRequestException.class,
-                () -> OntologyConceptQueryService.boundTable(retyped, stored, Map.of()))
-            .getMessage());
+        assertThrows(BadRequestException.class, () -> statementOver(retyped, stored)).getMessage());
     assertEquals(
         "The row filter of finance.warehouse.payments.transfers no longer applies. A row filter"
             + " column must exist in the bound table",
-        assertThrows(
-                BadRequestException.class,
-                () -> OntologyConceptQueryService.boundTable(withoutTheColumn, stored, Map.of()))
+        assertThrows(BadRequestException.class, () -> statementOver(withoutTheColumn, stored))
             .getMessage());
+  }
+
+  @Test
+  void theRowFilterOfATableTheStatementDoesNotReadIsNeverParsed() {
+    final BoundTable stale =
+        OntologyBoundTables.of(transfers(ColumnDataType.INT), filteredTransfers("void"), Map.of());
+    final BoundTable customers =
+        new BoundTable(
+            "finance.warehouse.payments.customers",
+            "Mysql",
+            List.of(List.of("customer_id")),
+            Map.of(),
+            List.of(),
+            List.of());
+    final BoundTable settled =
+        new BoundTable(
+            "finance.warehouse.payments.settled_transfers",
+            "Mysql",
+            List.of(List.of("transfer_id")),
+            Map.of(),
+            List.of(),
+            List.of(
+                new TableConstraint()
+                    .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                    .withColumns(List.of("customer_id"))
+                    .withReferredColumns(
+                        List.of("finance.warehouse.payments.customers.customer_id"))));
+
+    assertEquals(
+        "SELECT t1.`transfer_id`\nFROM `payments`.`customers` t0\n"
+            + "JOIN `payments`.`settled_transfers` t1 ON t0.`customer_id` = t1.`customer_id`\n"
+            + "LIMIT 50",
+        OntologyConceptSqlGenerator.generate(
+                new BoundConcept("Customer", List.of(customers)),
+                List.of(
+                    new Hop(
+                        UUID.randomUUID(),
+                        null,
+                        "sent",
+                        new BoundConcept("Funds Transfer", List.of(stale, settled)))))
+            .sql());
+  }
+
+  private static String statementOver(final Table table, final BindingRow stored) {
+    return OntologyConceptSqlGenerator.generate(
+            new BoundConcept(
+                "Funds Transfer", List.of(OntologyBoundTables.of(table, stored, Map.of()))),
+            List.of())
+        .sql();
   }
 
   private static BindingRow filteredTransfers(final String value) {

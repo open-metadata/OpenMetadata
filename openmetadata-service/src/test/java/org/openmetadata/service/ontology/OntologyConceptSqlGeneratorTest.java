@@ -952,37 +952,46 @@ class OntologyConceptSqlGeneratorTest {
     return Stream.of(
         Arguments.of(
             "Postgres",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = E'a''b\\\\c:d'\nLIMIT 50",
             "SELECT transfer_id\nFROM payments.transfers\nWHERE status = E'a''b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Redshift",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\\\c:d'\nLIMIT 50",
             "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Trino",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\c:d'\nLIMIT 50",
             "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Mysql",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c:d'\nLIMIT 50",
             "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Clickhouse",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c:d'\nLIMIT 50",
             "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "BigQuery",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c:d'\nLIMIT 50",
             "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Snowflake",
+            "SELECT \"transfer_id\"\nFROM \"payments\".\"transfers\"\nWHERE \"status\" = 'a''b\\\\c:d'\nLIMIT 50",
             "SELECT \"transfer_id\"\nFROM \"payments\".\"transfers\"\nWHERE \"status\" = 'a''b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Databricks",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c:d'\nLIMIT 50",
             "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c\\:d'\nLIMIT 50"),
         Arguments.of(
             "Mssql",
+            "SELECT TOP 50 [transfer_id]\nFROM [payments].[transfers]\nWHERE [status] = N'a''b\\c:d'",
             "SELECT TOP 50 [transfer_id]\nFROM [payments].[transfers]\nWHERE [status] = N'a''b\\c\\:d'"));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("filteredStatements")
   void aRowFilterValueIsWrittenAsTheEngineOfTheServiceReadsItAndNeverAsItArrived(
-      final String serviceType, final String sql) {
+      final String serviceType, final String sql, final String escapedSql) {
     final String arrived = "a'b\\c:d";
     final BoundTable transfers =
         filtered(
@@ -994,6 +1003,7 @@ class OntologyConceptSqlGeneratorTest {
         OntologyConceptSqlGenerator.generate(concept("Funds Transfer", transfers), List.of());
 
     assertEquals(sql, generated.sql());
+    assertEquals(escapedSql, generated.escapedSql());
     assertFalse(generated.sql().contains(arrived), generated::sql);
   }
 
@@ -1074,10 +1084,16 @@ class OntologyConceptSqlGeneratorTest {
   }
 
   @Test
-  void aColonInANameIsEscapedSoThatItNeverReadsAsAParameter() {
+  void aColonInANameIsBareForAPersonAndEscapedForAReaderOfParameters() {
+    final Generated generated =
+        OntologyConceptSqlGenerator.generate(
+            concept(
+                "Funds Transfer", table("finance.warehouse.payments.t:1", "Postgres", "a:b", ":c")),
+            List.of());
+
+    assertEquals("SELECT \"a:b\", \":c\"\nFROM payments.\"t:1\"\nLIMIT 50", generated.sql());
     assertEquals(
-        "SELECT \"a\\:b\", \"\\:c\"\nFROM payments.\"t\\:1\"\nLIMIT 50",
-        sqlFor("finance.warehouse.payments.t:1", "Postgres", "a:b", ":c"));
+        "SELECT \"a\\:b\", \"\\:c\"\nFROM payments.\"t\\:1\"\nLIMIT 50", generated.escapedSql());
   }
 
   @Test
@@ -1239,7 +1255,7 @@ class OntologyConceptSqlGeneratorTest {
         table.objectColumns(),
         table.identifier(),
         table.constraints(),
-        TypedValues.rowFilter(column, filter));
+        () -> TypedValues.rowFilter(column, filter));
   }
 
   private static BoundTable table(

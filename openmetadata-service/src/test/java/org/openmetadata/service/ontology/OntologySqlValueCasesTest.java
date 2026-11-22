@@ -245,8 +245,11 @@ class OntologySqlValueCasesTest {
     return OntologyTableBindingChecks.typedRowFilter(table(run), filter);
   }
 
-  /** What a statement runs on a stored binding: the filter is parsed again, with no shape rule. */
-  private static BoundTable builtFromStored(final Run run) {
+  /**
+   * What a statement runs on a stored binding when it reads the table: the filter is parsed again,
+   * with no shape rule.
+   */
+  private static TypedRowFilter builtFromStored(final Run run) {
     final BindingRow stored =
         new BindingRow(
             UUID.randomUUID(),
@@ -257,7 +260,7 @@ class OntologySqlValueCasesTest {
             null,
             null,
             filter(run));
-    return OntologyConceptQueryService.boundTable(table(run), stored, Map.of());
+    return OntologyBoundTables.of(table(run), stored, Map.of()).rowFilter().get();
   }
 
   private static OntologyRowFilter filter(final Run run) {

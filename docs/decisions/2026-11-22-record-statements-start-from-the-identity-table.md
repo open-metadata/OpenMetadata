@@ -1,0 +1,137 @@
+# A statement about the records of a class starts from its identity table
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-11-22 (initial)
+- **Deciders:** Ontology Studio maintainers
+- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`
+- **Related:** ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles and the subject key that a statement reads), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (amended by this record), ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (three of its rules are replaced here), ADR:2026-11-21-a-class-has-at-most-one-display-name-property
+
+## Context
+
+The server writes the `SELECT` that the table bindings of a concept describe and never runs it.
+One endpoint did that, for search-around hops. It started from the first bound table that the
+reader may view, so two readers could get rows of different tables for one concept, and a row had
+no id that another statement could name.
+
+A table binding now says how its rows become records
+(ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records). One table of a class is its
+identity table, and the subject key of that table identifies a record. A client that lists
+records, opens one, follows a relation from one, or counts them needs the same record id in every
+statement. It also needs to know what each result column holds without reading the SQL.
+
+## Decision
+
+**Four endpoints each return one statement about the records of a class.** Each takes its own
+request and returns an `OntologyStatementPlan`: one `SELECT` and a column plan.
+
+| Endpoint under `POST /v1/ontologyConcepts/{id}/statements` | Request | Result columns | Rows |
+|---|---|---|---|
+| `/find` | optional `matchText` | the key, the display name, then the other bound columns of the identity table | 25 |
+| `/open` | `key` | the same, then the bound columns of each contributing table | 100, and one more |
+| `/expand` | `key`, `relation`, `direction` | the key of the start record, then the key and the display name of each related record | 25, and one more |
+| `/aggregate` | nothing | the number of records | 1 |
+| `/aggregate` | `relation`, `direction` | the key and the display name of the records that relate to the most records, each with its count | 8 |
+
+**A record is a row of the identity table.** Its subject key holds no null, and the row filter of
+the binding keeps it. Its id is the class IRI with the key values in key order. A request names a
+record by a `key`, a list with one JSON value for each key column. Two rows with one key are one
+record, so the class count counts distinct keys.
+
+**Every statement starts from the identity table of its class.** A class without one is a 409 that
+names the class. A reader who may not view the identity table gets a 403 that names the class and
+never the table. A statement never starts from another table because of who asks, so the id of a
+record does not depend on the reader. Every table a statement reads is in the database of that
+identity table, and a table in another database is a 409.
+
+**`open` joins each contributing table on the subject key.** The keys pair by position. The join
+is a `LEFT JOIN` that also carries the row filter of the contributing table, so a record with no
+contributing row still opens. Several contributing rows for one key give several result rows. A
+contributing table that the reader may not view leaves the statement and the plan, and no response
+names it. A class that binds more than 32 contributing tables is a 409.
+
+**`expand` and the relation count follow the stored join of the relation.** The class that binds
+the relation stores the join, on its identity table or on a contributing table that links the two
+classes. The join names the identity table of the other class. The server follows only a join with
+the status `confirmed`. A join that is only `inferred` is a 409 that says the join is not
+confirmed, and no join is a 409 that says so. Which join the server follows never depends on the
+reader. The identity table of the other class and the link table follow the rule of the start
+table: a reader who may not view one gets a 403 that names the classes and never the table. A
+related record takes its key from the identity table of its class and never from the join column.
+`forward` goes from a record of the class that binds the relation to the records it names, and
+`inverse` goes back. A request can name `relatedClass`. Without it, the related class is the one
+class in the range of the relation going forward, or in its domain going back.
+
+**Values reach the text only as typed values.** `TypedValues.key` parses a key and
+`TypedValues.searchText` parses match text
+(ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text). Nothing else that a client
+sends reaches the text. Match text with no uppercase letter matches the display name without regard
+to case. Match text with an uppercase letter is compared as the engine compares the column, because
+the pattern is written once from the parsed text and never rewritten. No label, comment, or name of
+an ontology term is part of a statement.
+
+**A statement applies the row filter of each table it reads, and parses only those filters.** A
+stored filter that no longer parses is a 400 only for a statement that reads its table.
+
+**Each statement carries its own row limit.** T-SQL writes `SELECT TOP n` and every other dialect
+writes `LIMIT n`. The plan gives the limit as `rowCap` and `extraRow`. `open` and `expand` ask for
+one row more than `rowCap`, and that row says only that more rows exist.
+
+**A request names the version to read.** `release` is the default and reads the active release.
+`draft` reads the working draft and takes `EditAll` on the ontology. The class, its properties, the
+display name flag, and the relations come from that version. A class or a relation that the active
+release lacks is a 404 that names its IRI, and an ontology with no active release is a 404 that
+says so. Bindings sit outside versions and are always current. The server checks `ViewBasic` on the
+working class, relation, and properties.
+
+**The plan says what the statement is and what it was built from.** `sql` is the statement for a
+person to read and `escapedSql` is the form to run through a reader of `:name` parameters. `columns`
+gives each result column its index, its kind (`key`, `displayName`, `property`, or `count`), its
+class IRI, and its key part or its property IRI. The plan also gives the engine family, the dialect,
+the tables in join order, the version it read, and the binding revision of each class whose
+bindings it read. The server reads the binding revisions, then the binding rows, then the revisions
+again. A binding write commits its rows and its revision in one transaction, so two equal reads mean
+that the rows belong to those revisions. After three unequal reads the request is a 409 that asks
+the client to send it again.
+
+**`POST /v1/ontologyConcepts/{id}/query` starts from the identity table too.** One generator writes
+its statement and the four above. Its `sql` writes every colon as a colon again, and it gains
+`escapedSql`.
+
+**This record replaces three rules of
+ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension, for the concept that a
+statement starts from.**
+
+- That record reads the first 100 table bindings of the concept and keeps the first ten tables that
+  the reader may view. The statement started from one of those ten. It now starts from the identity
+  table, which the server reads by its role.
+- That record treats a bound table that the caller may not view as unbound. A reader who may not
+  view the identity table now gets a 403.
+- That record answers a concept without a viewable bound table with a 400. A concept without an
+  identity table is now a 409.
+
+Its rules for the concepts that a hop reaches, for joins, labels, directions, batched reads, and
+the hop limit are unchanged.
+
+## Consequences
+
+A client builds a record id from the plan, and the id is the same in every statement and for every
+reader. A client reads a result by column index, because two result columns can have one name.
+
+A concept whose bindings carry no role has no identity table. Every statement about it is a 409,
+the search-around statement included, until one of its table bindings takes the `identity` role.
+
+Only the relation count orders its rows. A page of `find` or `expand` is any 25 records, and no
+statement reads a second page. Paging needs an order over the key and is a later decision.
+
+A statement counts and lists joined rows. A link table that repeats one pair shows it twice in
+`expand` and counts it twice. Two contributing tables that each hold several rows for one key
+multiply the rows of `open`.
+
+A key column whose data type takes no value cannot be compared with a key, so `open` and `expand`
+are a 400 for that class. `find` and the class count still work.
+
+The relation count groups over the whole join. On a large table that is expensive, and a narrower
+statement is a later change that must keep the row filters and the null rule of both classes.
+
+Authorization reads the working definitions. A class or a relation that someone deleted from the
+draft cannot be read by id, although the active release still holds it.
