@@ -1,0 +1,51 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyDeclinedDefinitionMatches.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyDeclinedDefinitionMatches",
+  "description": "For each candidate operation, whether a declined definition matches its type, IRI and content digest. Results come in the order of the candidates.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyDeclinedDefinitionMatches",
+  "definitions": {
+    "match": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.OntologyDeclinedDefinitionMatch",
+      "properties": {
+        "operationId": {
+          "$ref": "basic.json#/definitions/uuid"
+        },
+        "operationType": {
+          "$ref": "ontologyChangeOperation.json#/definitions/operationType"
+        },
+        "iri": {
+          "description": "Absent for an operation that carries no definition.",
+          "$ref": "ontologyIri.json"
+        },
+        "payloadDigest": {
+          "description": "The digest the server computed for the candidate. Absent for an operation that carries no definition.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "declined": {
+          "type": "boolean"
+        },
+        "record": {
+          "description": "The matching record, present exactly when declined is true.",
+          "$ref": "ontologyDeclinedDefinition.json"
+        }
+      },
+      "required": ["operationId", "operationType", "declined"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "matches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/match"
+      },
+      "default": []
+    }
+  },
+  "required": ["matches"],
+  "additionalProperties": false
+}

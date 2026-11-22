@@ -25,3 +25,24 @@ ALTER TABLE ontology_concept_binding
     ADD COLUMN IF NOT EXISTS bindingRole VARCHAR(16),
     ADD COLUMN IF NOT EXISTS subjectKey JSONB,
     ADD COLUMN IF NOT EXISTS rowFilter JSONB;
+
+-- Definitions a person declined to add to an ontology. A later draft that proposes the same
+-- definition, with the same content, is matched against these rows. The key is the ontology, the
+-- operation type, the SHA-256 of the definition's IRI and the SHA-256 of its canonical content.
+-- ADR:2026-11-22-a-declined-definition-is-remembered-by-content
+CREATE TABLE IF NOT EXISTS ontology_declined_definition (
+  ontologyId VARCHAR(36) NOT NULL,
+  operationType VARCHAR(32) COLLATE "C" NOT NULL,
+  iri TEXT COLLATE "C" NOT NULL,
+  iriHash CHAR(64) COLLATE "C" NOT NULL,
+  payloadDigest CHAR(64) COLLATE "C" NOT NULL,
+  declinedBy VARCHAR(256) NOT NULL,
+  declinedAt BIGINT NOT NULL,
+  reason TEXT,
+  changeSetId VARCHAR(36) NOT NULL,
+  operationId VARCHAR(36) NOT NULL,
+  PRIMARY KEY (ontologyId, operationType, iriHash, payloadDigest)
+);
+
+CREATE INDEX IF NOT EXISTS ontology_declined_definition_listing_index
+  ON ontology_declined_definition (ontologyId, declinedAt);

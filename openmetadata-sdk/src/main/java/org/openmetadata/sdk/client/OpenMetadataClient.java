@@ -57,6 +57,7 @@ import org.openmetadata.sdk.services.ontology.OntologyAxiomService;
 import org.openmetadata.sdk.services.ontology.OntologyBulkService;
 import org.openmetadata.sdk.services.ontology.OntologyChangeSetService;
 import org.openmetadata.sdk.services.ontology.OntologyConceptService;
+import org.openmetadata.sdk.services.ontology.OntologyDeclinedDefinitionService;
 import org.openmetadata.sdk.services.ontology.OntologyEditLockService;
 import org.openmetadata.sdk.services.ontology.OntologyImpactService;
 import org.openmetadata.sdk.services.ontology.OntologyPackService;
@@ -155,6 +156,7 @@ public class OpenMetadataClient {
   private final OntologyAiService ontologyAi;
   private final OntologyBulkService ontologyBulk;
   private final OntologyChangeSetService ontologyChangeSets;
+  private final OntologyDeclinedDefinitionService ontologyDeclinedDefinitions;
   private final OntologyEditLockService ontologyEditLocks;
   private final OntologyImpactService ontologyImpacts;
   private final InferenceRuleService inferenceRules;
@@ -301,6 +303,7 @@ public class OpenMetadataClient {
     this.ontologyAi = new OntologyAiService(httpClient);
     this.ontologyBulk = new OntologyBulkService(httpClient);
     this.ontologyChangeSets = new OntologyChangeSetService(httpClient);
+    this.ontologyDeclinedDefinitions = new OntologyDeclinedDefinitionService(httpClient);
     this.ontologyEditLocks = new OntologyEditLockService(httpClient);
     this.ontologyImpacts = new OntologyImpactService(httpClient);
     this.inferenceRules = new InferenceRuleService(httpClient);
@@ -545,6 +548,10 @@ public class OpenMetadataClient {
 
   public OntologyChangeSetService ontologyChangeSets() {
     return ontologyChangeSets;
+  }
+
+  public OntologyDeclinedDefinitionService ontologyDeclinedDefinitions() {
+    return ontologyDeclinedDefinitions;
   }
 
   public OntologyEditLockService ontologyEditLocks() {
