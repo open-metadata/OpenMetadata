@@ -1,7 +1,7 @@
 # A table binding says how its rows become records
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-21 (initial)
+- **Revisions:** v1 2026-11-21 (initial) · v2 2026-11-22 (a row filter value is parsed as the data type of its column)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologyBindingRulesTest`, `OntologyMappingHealthRulesTest`, `OntologyConceptBindingDaoTest`, `OntologyReleaseManifestTest#theMappingSourceOfAnOntologyIsNotCapturedDefinitionContent`, `IndependentOntologyTableBindingIT`, `IndependentOntologyMappingSourceIT`, `IndependentOntologyMappingHealthIT`
 - **Related:** ADR:2026-10-19-native-concept-bindings-remain-operational-metadata (amended by this
@@ -105,3 +105,15 @@ ontology bound across more than 8 databases gets `multipleDatabases` again on la
 Revisit the single mapping source if a class must be read across databases. The rule would then
 name a set of databases, and every consumer of a join would have to handle a join that crosses
 them.
+
+## Amendment 2026-11-22. A row filter value is parsed as the data type of its column
+
+A write that sets or changes a row filter now parses each value as the data type of the filter
+column (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text). A value that does not
+parse is a 400 that names the column, the data type, and what the data type expects. The write
+answers it before it checks `ViewSampleData`. A column whose data type has no written form takes
+`isNull` and `isNotNull` only. A string value holds no control character.
+
+The server still stores the value as given. The Decision says that the server renders no SQL from a
+row filter. That no longer holds: the generated statement of a class applies the row filter of
+every table it reads, and it parses the stored value again when it does.

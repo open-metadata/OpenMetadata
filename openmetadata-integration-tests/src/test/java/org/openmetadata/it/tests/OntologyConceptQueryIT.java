@@ -10,6 +10,9 @@ import static org.openmetadata.it.tests.OntologyBindingFixtures.bindings;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.client;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.ownerReader;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.readerReference;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.filter;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.put;
 import static org.openmetadata.schema.api.data.OntologyConceptQueryDirection.INCOMING;
 import static org.openmetadata.schema.api.data.OntologyConceptQueryDirection.OUTGOING;
 
@@ -50,6 +53,7 @@ import org.openmetadata.schema.type.OntologyColumnJoin;
 import org.openmetadata.schema.type.OntologyJoinColumnPair;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -116,13 +120,11 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "\n",
             "SELECT t2.account_id",
             "FROM " + schema + ".transfers t0",
-            "JOIN " + schema + ".customers t1 ON t0.customer_id = t1.customer_id -- part of",
-            "JOIN " + schema + ".accounts t2 ON t1.customer_id = t2.owner_id -- holds",
+            "JOIN " + schema + ".customers t1 ON t0.customer_id = t1.customer_id",
+            "JOIN " + schema + ".accounts t2 ON t1.customer_id = t2.owner_id",
             "LIMIT 50"),
         twoHops.getSql());
-    assertEquals(
-        List.of("part of", "holds"),
-        twoHops.getHops().stream().map(OntologyConceptQueryHop::getLabel).toList());
+    assertEquals(List.of("part of", "holds"), labels(twoHops));
   }
 
   @Test
@@ -153,7 +155,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             + payments.schema().getName()
             + ".transfers t0\nJOIN "
             + payments.schema().getName()
-            + ".customers t1 ON t0.payer_id = t1.customer_id -- part of\nLIMIT 50",
+            + ".customers t1 ON t0.payer_id = t1.customer_id\nLIMIT 50",
         joined.getSql());
   }
 
@@ -311,8 +313,9 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
               + payments.schema().getName()
               + ".accounts t0\nJOIN "
               + payments.schema().getName()
-              + ".customers t1 ON t0.customer_id = t1.customer_id -- kept by\nLIMIT 50",
+              + ".customers t1 ON t0.customer_id = t1.customer_id\nLIMIT 50",
           incoming.getSql());
+      assertEquals(List.of("kept by"), labels(incoming));
     }
   }
 
@@ -327,12 +330,14 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     assertEquals(
         fixture.managedBy().getIri(),
         admin().ontologyProperties().get(fixture.manages().getId().toString()).getInverse());
-    assertEquals(
-        fixture.joinedOn("t0.employee_id = t1.manager_id -- manages"),
-        query(admin(), employee, hop(fixture.manages(), OUTGOING, employee)).getSql());
-    assertEquals(
-        fixture.joinedOn("t0.manager_id = t1.employee_id -- managed by"),
-        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee)).getSql());
+    final OntologyConceptQuery overManages =
+        query(admin(), employee, hop(fixture.manages(), OUTGOING, employee));
+    final OntologyConceptQuery overManagedBy =
+        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee));
+    assertEquals(fixture.joinedOn("t0.employee_id = t1.manager_id"), overManages.getSql());
+    assertEquals(List.of("manages"), labels(overManages));
+    assertEquals(fixture.joinedOn("t0.manager_id = t1.employee_id"), overManagedBy.getSql());
+    assertEquals(List.of("managed by"), labels(overManagedBy));
   }
 
   @Test
@@ -340,12 +345,15 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     final SelfKey fixture = selfKeyEmployees(ns, "directionPayments");
     final OntologyConcept employee = fixture.employee();
 
-    assertEquals(
-        fixture.joinedOn("t0.manager_id = t1.employee_id -- managed by"),
-        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee)).getSql());
-    assertEquals(
-        fixture.joinedOn("t0.employee_id = t1.manager_id -- manages"),
-        query(admin(), employee, hop(fixture.managedBy(), INCOMING, employee)).getSql());
+    final OntologyConceptQuery outgoing =
+        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee));
+    final OntologyConceptQuery incoming =
+        query(admin(), employee, hop(fixture.managedBy(), INCOMING, employee));
+
+    assertEquals(fixture.joinedOn("t0.manager_id = t1.employee_id"), outgoing.getSql());
+    assertEquals(List.of("managed by"), labels(outgoing));
+    assertEquals(fixture.joinedOn("t0.employee_id = t1.manager_id"), incoming.getSql());
+    assertEquals(List.of("manages"), labels(incoming));
   }
 
   private record SelfKey(
@@ -406,6 +414,70 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
         .setOperations(List.of(MetadataOperation.VIEW_BASIC, MetadataOperation.VIEW_ALL));
     admin().policies().update(policy.getId(), policy);
     return client(fixtures.userToken("propertyOwner", List.of(role.getId())));
+  }
+
+  @Test
+  void theSqlKeepsOnlyTheRowsThatTheRowFilterOfATableKeeps(final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "filteredPayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table transfers = table(payments, "transfers", List.of("transfer_id", "status"));
+    bindFiltered(payments, transfers, "status", OntologyRowFilterOperator.NOT_EQUALS, "a'b\\c:d");
+
+    final OntologyConceptQuery filtered = query(admin(), payments.transfer());
+
+    assertEquals(
+        String.join(
+            "\n",
+            "SELECT transfer_id",
+            "FROM " + payments.schema().getName() + ".transfers",
+            "WHERE status <> E'a''b\\\\c\\:d'",
+            "LIMIT 50"),
+        filtered.getSql());
+  }
+
+  @Test
+  void aStoredRowFilterWhoseValueNoLongerParsesIsABadRequestThatNamesTheTable(
+      final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "retypedPayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table transfers = table(payments, "transfers", List.of("transfer_id", "qty"));
+    bindFiltered(payments, transfers, "qty", OntologyRowFilterOperator.EQUALS, "abc");
+    admin()
+        .tables()
+        .createOrUpdate(
+            new CreateTable()
+                .withName(transfers.getName())
+                .withDatabaseSchema(payments.schema().getFullyQualifiedName())
+                .withColumns(
+                    List.of(
+                        new Column().withName("transfer_id").withDataType(ColumnDataType.STRING),
+                        new Column().withName("qty").withDataType(ColumnDataType.INT))));
+
+    assertBadRequest(
+        "The row filter of "
+            + transfers.getFullyQualifiedName()
+            + " no longer applies. The value for column qty does not parse as INT: a whole number"
+            + " is written in ASCII digits, with a leading minus sign when negative and no leading"
+            + " zeros",
+        () -> query(admin(), payments.transfer()));
+  }
+
+  /** Binds {@code transfer_id} of the table to the transfer class, under a row filter. */
+  private static void bindFiltered(
+      final Payments payments,
+      final Table transfers,
+      final String column,
+      final OntologyRowFilterOperator operator,
+      final String value) {
+    final OntologyProperty transferId =
+        dataProperty(payments.ontology(), "transferId", payments.transfer(), false);
+    put(
+        admin(),
+        payments.transfer(),
+        binding(transfers)
+            .withColumns(List.of(column(transferId, "transfer_id")))
+            .withRowFilter(filter(column, operator, value)),
+        0L);
   }
 
   @Test
@@ -612,6 +684,11 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "/v1/ontologyConcepts/" + concept.getId() + "/query",
             new OntologyConceptQuery().withHops(List.of(hops)),
             OntologyConceptQuery.class);
+  }
+
+  /** The relation label of each hop, which the response carries beside the SQL. */
+  private static List<String> labels(final OntologyConceptQuery query) {
+    return query.getHops().stream().map(OntologyConceptQueryHop::getLabel).toList();
   }
 
   private static void assertBadRequest(final String message, final Runnable request) {

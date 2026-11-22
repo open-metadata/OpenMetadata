@@ -55,6 +55,7 @@ import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundConcep
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundTable;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Generated;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Hop;
+import org.openmetadata.service.ontology.sql.TypedRowFilter;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
@@ -372,7 +373,7 @@ public final class OntologyConceptQueryService {
             .collect(Collectors.toMap(OntologyProperty::getId, Function.identity()));
   }
 
-  private static BoundTable boundTable(
+  static BoundTable boundTable(
       final Table table, final BindingRow row, final Map<UUID, OntologyProperty> properties) {
     final List<OntologyColumnBinding> resolved =
         row.columns().stream()
@@ -387,7 +388,27 @@ public final class OntologyConceptQueryService {
         resolved.stream().map(OntologyColumnBinding::getColumnPath).toList(),
         objectColumns(resolved, properties),
         identifierColumn(resolved, properties),
-        listOrEmpty(table.getTableConstraints()));
+        listOrEmpty(table.getTableConstraints()),
+        rowFilter(table, row));
+  }
+
+  /**
+   * The stored row filter, parsed again. The filter column may have changed its data type or left
+   * the table since the binding was saved, and a filter that no longer applies is a 400 that names
+   * the table.
+   */
+  private static TypedRowFilter rowFilter(final Table table, final BindingRow row) {
+    if (row.rowFilter() == null) {
+      return null;
+    }
+    try {
+      return OntologyTableBindingChecks.typedRowFilter(table, row.rowFilter());
+    } catch (final BadRequestException refused) {
+      throw new BadRequestException(
+          String.format(
+              "The row filter of %s no longer applies. %s",
+              table.getFullyQualifiedName(), refused.getMessage()));
+    }
   }
 
   /** The column each object property is bound to, the first binding winning. */
