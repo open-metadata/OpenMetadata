@@ -49,10 +49,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * first table writes every name and every value
  * (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
  *
- * <p>{@link #find}, {@link #open} and {@link #expand} are about records. A record is a row of the
- * identity table whose subject key holds no null, and each of these statements starts from that
- * table (ADR:2026-11-22-record-statements-start-from-the-identity-table). {@link #generate} lists
- * the rows that search-around hops reach
+ * <p>{@link #find}, {@link #open}, {@link #expand}, {@link #count} and {@link #top} are about
+ * records. A record is a row of the identity table whose subject key holds no null, and each of
+ * these statements starts from that table
+ * (ADR:2026-11-22-record-statements-start-from-the-identity-table). {@link #generate} lists the
+ * rows that search-around hops reach
  * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
  */
 public final class OntologyConceptSqlGenerator {
@@ -60,11 +61,13 @@ public final class OntologyConceptSqlGenerator {
   public static final int FIND_ROWS = 25;
   public static final int EXPAND_ROWS = 25;
   public static final int OPEN_ROWS = 100;
+  public static final int TOP_RECORDS = 8;
   static final String NO_VISIBLE_TABLE =
       "has no bound table you can view among its first "
           + OntologyConceptQueryService.TABLE_BINDINGS_READ
           + " table bindings";
   private static final String FIRST = alias(0);
+  private static final String COUNT = "COUNT(*) AS records";
   private static final String INNER_JOIN = "JOIN";
   private static final String LEFT_JOIN = "LEFT JOIN";
 
@@ -253,6 +256,45 @@ public final class OntologyConceptSqlGenerator {
     chainFilters(draft.select, path);
     draft.select.limit(EXPAND_ROWS + 1);
     return draft.finished(EXPAND_ROWS, true);
+  }
+
+  /** The number of records of the class in one row: the distinct keys of its identity table. */
+  static RecordStatement count(final MappedClass type) {
+    final MappedTable identity = type.identity();
+    final Draft draft = new Draft(identity);
+    draft.list.count(type);
+    draft.select.select(1).sql(COUNT);
+    final OntologySelectText keys = draft.select.fromDistinct(draft.family.dialect());
+    final List<List<String>> key = identity.keyPaths();
+    for (int part = 0; part < key.size(); part++) {
+      draft.sql.sql(part == 0 ? "" : ", ").column(FIRST, key.get(part)).sql(" AS k" + part);
+    }
+    keys.from(identity.fullyQualifiedName(), FIRST);
+    keyIsSet(keys, identity, FIRST);
+    rowFilter(keys, identity, FIRST);
+    draft.select.closeDerived("k");
+    draft.select.limit(1);
+    return draft.finished(1, false);
+  }
+
+  /**
+   * The records of the start class that relate to the most records along the path, each with its
+   * key, its display name and the number of related rows it joins.
+   */
+  static RecordStatement top(final OntologyRelationPath path) {
+    final MappedTable identity = path.start().identity();
+    final Draft draft = new Draft(identity);
+    draft.list.key(path.start(), FIRST).displayName(path.start(), FIRST);
+    draft.list.writeTo(draft.select.select(TOP_RECORDS)).sql(", " + COUNT);
+    chain(draft, path);
+    keyIsSet(draft.select, identity, FIRST);
+    chainFilters(draft.select, path);
+    draft.list.writeTo(draft.select.clause("GROUP BY"));
+    draft.select.clause("ORDER BY").sql("records DESC");
+    identity.keyPaths().forEach(part -> draft.sql.sql(", ").column(FIRST, part));
+    draft.select.limit(TOP_RECORDS);
+    draft.list.count(path.related());
+    return draft.finished(TOP_RECORDS, false);
   }
 
   /**

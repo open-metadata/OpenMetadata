@@ -78,6 +78,12 @@ final class OntologyStatementProjection {
     return this;
   }
 
+  /** A column that counts records of {@code counted}. The caller writes it after the list. */
+  OntologyStatementProjection count(final MappedClass counted) {
+    columns.add(plan(OntologyStatementColumnKind.COUNT, counted).withIndex(columns.size()));
+    return this;
+  }
+
   /** The listed columns, separated by commas. */
   TypedStatement.Builder writeTo(final TypedStatement.Builder sql) {
     for (int index = 0; index < items.size(); index++) {

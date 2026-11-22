@@ -28,6 +28,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.OntologyAggregateStatementRequest;
 import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
 import org.openmetadata.schema.api.data.OntologyFindStatementRequest;
 import org.openmetadata.schema.api.data.OntologyOpenStatementRequest;
@@ -65,7 +66,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.FreshReadScope;
 
 /**
- * Answers three statements about the records of a class: find, open and expand
+ * Answers the four statements about the records of a class: find, open, expand and aggregate
  * (ADR:2026-11-22-record-statements-start-from-the-identity-table). Each answer is one SELECT with
  * a column plan. A call reads the ontology, the bindings and the catalog. It writes nothing and
  * runs nothing.
@@ -76,6 +77,10 @@ import org.openmetadata.service.util.FreshReadScope;
  * release.
  */
 public final class OntologyStatementService {
+  private static final String RELATION_OR_COUNT =
+      "An aggregate over a relation takes the relation and the direction together. A count of the"
+          + " class takes neither, and no related class";
+
   /** Refuses with a 403 a caller who may not read the working draft of an ontology. */
   @FunctionalInterface
   public interface DraftGate {
@@ -206,6 +211,51 @@ public final class OntologyStatementService {
           .withVersion(start.version().read())
           .withBindingRevisions(route.revisions());
     }
+  }
+
+  /**
+   * The number of records of the class when the request names no relation. With a relation and a
+   * direction, the records of the class that relate to the most records along it.
+   */
+  public OntologyStatementPlan aggregate(
+      final Access access, final UUID classId, final OntologyAggregateStatementRequest request) {
+    final OntologyAggregateStatementRequest asked =
+        request == null ? new OntologyAggregateStatementRequest() : request;
+    final boolean overRelation = asked.getRelation() != null && asked.getDirection() != null;
+    final boolean overClass =
+        asked.getRelation() == null
+            && asked.getDirection() == null
+            && asked.getRelatedClass() == null;
+    if (!overRelation && !overClass) {
+      throw new BadRequestException(RELATION_OR_COUNT);
+    }
+    try (final var ignored = FreshReadScope.enter()) {
+      final Subject subject = subject(access, classId, asked.getVersion());
+      return overRelation ? top(access, subject, asked) : count(access, subject);
+    }
+  }
+
+  private OntologyStatementPlan count(final Access access, final Subject subject) {
+    final Bindings bindings = mapping.bindings(List.of(subject.id()), List.of());
+    final Tables tables = mapping.tables(access, bindings.rows());
+    final MappedClass type =
+        new MappedClass(subject.id(), subject.iri(), identity(subject, bindings, tables), Map.of());
+    return plan(OntologyStatementKind.AGGREGATE, OntologyConceptSqlGenerator.count(type))
+        .withVersion(subject.version().read())
+        .withBindingRevisions(revisions(bindings, Map.of(subject.id(), subject.iri())));
+  }
+
+  private OntologyStatementPlan top(
+      final Access access, final Subject start, final OntologyAggregateStatementRequest asked) {
+    final Route route =
+        route(
+            access,
+            start,
+            new Along(asked.getRelation(), asked.getDirection(), asked.getRelatedClass()));
+    return plan(OntologyStatementKind.AGGREGATE, OntologyConceptSqlGenerator.top(route.path()))
+        .withRelation(route.relation())
+        .withVersion(start.version().read())
+        .withBindingRevisions(route.revisions());
   }
 
   private Subject subject(

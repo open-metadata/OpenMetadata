@@ -131,7 +131,9 @@ final class OntologyMappingShapeModel {
           mapped(ask.type()), contributing(ask.type()), ask.key());
       case EXPAND -> OntologyConceptSqlGenerator.expand(
           path(ask.type(), ask.relation(), ask.direction()), ask.key());
-      default -> throw new IllegalArgumentException("No statement of kind " + ask.kind());
+      case AGGREGATE -> ask.relation() == null
+          ? OntologyConceptSqlGenerator.count(mapped(ask.type()))
+          : OntologyConceptSqlGenerator.top(path(ask.type(), ask.relation(), ask.direction()));
     };
   }
 

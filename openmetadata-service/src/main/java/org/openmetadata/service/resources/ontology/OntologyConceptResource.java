@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
+import org.openmetadata.schema.api.data.OntologyAggregateStatementRequest;
 import org.openmetadata.schema.api.data.OntologyConceptDeleteImpact;
 import org.openmetadata.schema.api.data.OntologyConceptQuery;
 import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
@@ -298,6 +299,23 @@ public class OntologyConceptResource
       @PathParam("id") final UUID id,
       @Valid @NotNull final OntologyExpandStatementRequest request) {
     return statements.expand(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @POST
+  @Path("/{id}/statements/aggregate")
+  @Operation(
+      operationId = "generateOntologyAggregateStatement",
+      summary = "Generate the SELECT that counts records of a class",
+      description =
+          "With no relation, returns the SELECT that counts the records of the class. With a"
+              + " relation and a direction, returns the SELECT that lists the 8 records related to"
+              + " the most records. Nothing runs and nothing is stored.")
+  public OntologyStatementPlan aggregateStatement(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final OntologyAggregateStatementRequest request) {
+    return statements.aggregate(new Access(uriInfo, securityContext), id, request);
   }
 
   @GET

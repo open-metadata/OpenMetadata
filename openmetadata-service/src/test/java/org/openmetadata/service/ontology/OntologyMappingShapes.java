@@ -229,7 +229,8 @@ public final class OntologyMappingShapes {
                   "Customer",
                   List.of(2),
                   CUSTOMER_WITH_EMAIL,
-                  texts("2", "Grace Hopper", "grace@example.org"))));
+                  texts("2", "Grace Hopper", "grace@example.org")),
+              count("count", "Customer", 3)));
 
   private static final List<String> PERSON =
       columns("key Person part 0", "displayName Person personName");
@@ -273,13 +274,15 @@ public final class OntologyMappingShapes {
                   texts("3", "Grace Hopper")),
               find("person-find-match", "Person", "ada", PERSON, texts("1", "Ada Lovelace")),
               open("person-open", "Person", List.of(3), PERSON, texts("3", "Grace Hopper")),
+              count("person-count", "Person", 2),
               find(
                   "organization-find",
                   "Organization",
                   null,
                   columns("key Organization part 0", "displayName Organization organizationName"),
                   texts("2", "Acme"),
-                  texts("4", "Globex"))));
+                  texts("4", "Globex")),
+              count("organization-count", "Organization", 2)));
 
   private static final List<String> ACCOUNT =
       columns("key Account part 0", "key Account part 1", "displayName Account accountName");
@@ -334,7 +337,8 @@ public final class OntologyMappingShapes {
                       "key Account part 1",
                       "displayName Account accountName",
                       "property Account accountTier"),
-                  texts("eu", "42", "Northwind", "gold"))));
+                  texts("eu", "42", "Northwind", "gold")),
+              count("count", "Account", 3)));
 
   private static final List<String> CUSTOMER =
       columns("key Customer part 0", "displayName Customer customerName");
@@ -389,7 +393,8 @@ public final class OntologyMappingShapes {
                       "property Customer addressCountry"),
                   texts("1", "Ada Lovelace", "London", "UK"),
                   texts("1", "Ada Lovelace", "Paris", "FR"),
-                  texts("1", "Ada Lovelace", "Turin", "IT"))));
+                  texts("1", "Ada Lovelace", "Turin", "IT")),
+              count("count", "Customer", 2)));
 
   /** The orders of the first customer of {@link #COLUMN_RELATION}: more than one page holds. */
   public static final int ORDERS_OF_FIRST_CUSTOMER = 30;
@@ -440,6 +445,7 @@ public final class OntologyMappingShapes {
                   ORDER_WITH_TOTAL,
                   orderRows()),
               open("open", "Order", List.of(31), ORDER_WITH_TOTAL, texts("31", "25.50")),
+              count("count", "Order", 33),
               expand(
                   "expand-forward",
                   "Order",
@@ -471,7 +477,24 @@ public final class OntologyMappingShapes {
                   CUSTOMER_THEN_ORDER,
                   IntStream.rangeClosed(1, ORDERS_OF_FIRST_CUSTOMER)
                       .mapToObj(order -> texts("1", String.valueOf(order)))
-                      .toList())));
+                      .toList()),
+              top(
+                  "aggregate-forward",
+                  "Order",
+                  "placedBy",
+                  OntologyStatementDirection.FORWARD,
+                  columns("key Order part 0", "count Customer"),
+                  IntStream.rangeClosed(1, 8)
+                      .mapToObj(order -> texts(String.valueOf(order), "1"))
+                      .toList()),
+              top(
+                  "aggregate-inverse",
+                  "Customer",
+                  "placedBy",
+                  OntologyStatementDirection.INVERSE,
+                  columns(
+                      "key Customer part 0", "displayName Customer customerName", "count Order"),
+                  List.of(texts("1", "Ada Lovelace", "30"), texts("2", "Grace Hopper", "2")))));
 
   /** 6. A relation held in a link table between two classes. */
   public static final Shape LINK_TABLE =
@@ -535,6 +558,7 @@ public final class OntologyMappingShapes {
                   texts("1", "web", "2"),
                   texts("1", "web", "1"),
                   texts("1", "web", "5")),
+              count("count", "Product", 4),
               expand(
                   "expand-forward",
                   "Order",
@@ -554,7 +578,24 @@ public final class OntologyMappingShapes {
                   OntologyStatementDirection.INVERSE,
                   columns("key Product part 0", "key Order part 0"),
                   texts("A-1", "1"),
-                  texts("A-1", "2"))));
+                  texts("A-1", "2")),
+              top(
+                  "aggregate-forward",
+                  "Order",
+                  "contains",
+                  OntologyStatementDirection.FORWARD,
+                  columns("key Order part 0", "count Product"),
+                  List.of(texts("1", "3"), texts("2", "1"))),
+              top(
+                  "aggregate-inverse",
+                  "Product",
+                  "contains",
+                  OntologyStatementDirection.INVERSE,
+                  columns("key Product part 0", "displayName Product productTitle", "count Order"),
+                  List.of(
+                      texts("A-1", "Anvil", "2"),
+                      texts("B-2", "Bolt", "1"),
+                      texts("C-3", "Crate", "1")))));
 
   public static List<Shape> all() {
     return List.of(
@@ -692,6 +733,20 @@ public final class OntologyMappingShapes {
         name, OntologyStatementKind.OPEN, type, null, key, null, null, columns, List.of(rows));
   }
 
+  /** The count of a class: one row with one column, the number of its records. */
+  private static Ask count(final String name, final String type, final int records) {
+    return new Ask(
+        name,
+        OntologyStatementKind.AGGREGATE,
+        type,
+        null,
+        null,
+        null,
+        null,
+        columns("count " + type),
+        List.of(List.of(String.valueOf(records))));
+  }
+
   @SafeVarargs
   private static Ask expand(
       final String name,
@@ -711,5 +766,24 @@ public final class OntologyMappingShapes {
         direction,
         columns,
         List.of(rows));
+  }
+
+  private static Ask top(
+      final String name,
+      final String type,
+      final String relation,
+      final OntologyStatementDirection direction,
+      final List<String> columns,
+      final List<List<String>> rows) {
+    return new Ask(
+        name,
+        OntologyStatementKind.AGGREGATE,
+        type,
+        null,
+        null,
+        relation,
+        direction,
+        columns,
+        rows);
   }
 }
