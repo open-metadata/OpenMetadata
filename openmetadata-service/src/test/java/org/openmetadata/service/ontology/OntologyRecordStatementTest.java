@@ -23,6 +23,7 @@ import static org.openmetadata.service.ontology.OntologyMappingShapeModel.sql;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_RELATION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COMPOSITE_KEY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.FILTERED_IDENTITY;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.REPEATED_CONTRIBUTION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 
@@ -195,6 +196,17 @@ class OntologyRecordStatementTest {
             "0 key Account part 0", "1 key Account part 1", "2 displayName Account accountName"),
         plan(open));
     assertEquals(List.of("crm_customers"), read(open));
+  }
+
+  @Test
+  void aContributingTableThatAddsNoResultColumnIsNotJoined() {
+    final RecordStatement open =
+        open(model(LINK_TABLE, POSTGRES).omit("itemQuantity"), "Order", List.of(1));
+
+    assertEquals(
+        "SELECT t0.id, t0.channel\nFROM shop.orders t0\nWHERE t0.id = 1\nLIMIT 101", sql(open));
+    assertEquals(List.of("0 key Order part 0", "1 property Order orderChannel"), plan(open));
+    assertEquals(List.of("orders"), read(open));
   }
 
   @Test

@@ -27,22 +27,28 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.COMPOSITE_
 import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 
+import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.OntologyAggregateStatementRequest;
+import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.api.data.OntologyStatementKind;
 import org.openmetadata.schema.api.data.OntologyStatementPlan;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Ask;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
@@ -88,6 +94,8 @@ class OntologyStatementRefusalIT extends BaseOntologyApprovalIT {
   private static final String RELATION_OR_COUNT =
       "An aggregate over a relation takes the relation and the direction together. A count of the"
           + " class takes neither, and no related class";
+  private static final String STRANGER = "https://example.org/elsewhere#Stranger";
+  private static final String THING = "http://www.w3.org/2002/07/owl#Thing";
   private static final List<String> ALONG_THE_RELATION =
       List.of("expand-forward", "expand-inverse", "aggregate-forward", "aggregate-inverse");
 
@@ -328,6 +336,89 @@ class OntologyStatementRefusalIT extends BaseOntologyApprovalIT {
           RELATION_OR_COUNT,
           () -> fixture.ask(admin(), along(top, null, OntologyStatementDirection.FORWARD), DRAFT));
     }
+  }
+
+  @Test
+  void aRequestNamesTheRelatedClassWhenTheRelationDoesNotNameOne(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "relatedClass");
+    final Ontology elsewhere = createOntology(ns, "elsewhere");
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, COLUMN_RELATION)) {
+      fixture.bindAll();
+      final UUID order = fixture.type("Order").getId();
+      final UUID customer = fixture.type("Customer").getId();
+      final UUID stranger = declareClass(elsewhere, "Stranger", URI.create(STRANGER)).getId();
+      final OntologyProperty placedBy = fixture.property("placedBy");
+      final String toTheCustomer = fixture.golden(COLUMN_RELATION.ask("expand-forward"));
+
+      final OntologyStatementPlan named = expand(order, placedBy, customer);
+
+      assertEquals(toTheCustomer, named.getSql() + "\n");
+      assertEquals(URI.create(CUSTOMER), named.getRelation().getRelatedClassIri());
+      assertEquals(toTheCustomer, expand(order, placedBy, null).getSql() + "\n");
+      assertRefused(
+          400,
+          "Class " + STRANGER + " is not a class of the ontology of class " + ORDER,
+          () -> expand(order, placedBy, stranger));
+      assertRefused(
+          400,
+          RELATION_OR_COUNT,
+          () ->
+              post(
+                  order,
+                  "aggregate",
+                  new OntologyAggregateStatementRequest()
+                      .withVersion(DRAFT)
+                      .withRelatedClass(customer)));
+
+      rangeOf(placedBy, URI.create(CUSTOMER), URI.create(ORDER));
+      assertRefused(
+          400,
+          "Relation "
+              + PLACED_BY
+              + " names 2 classes in its range, so the request must name the related class",
+          () -> expand(order, placedBy, null));
+      assertEquals(toTheCustomer, expand(order, placedBy, customer).getSql() + "\n");
+
+      rangeOf(placedBy, URI.create(THING));
+      assertRefused(
+          404,
+          "Class " + THING + " is not a class of ontology " + ontology.getFullyQualifiedName(),
+          () -> expand(order, placedBy, null));
+      assertEquals(toTheCustomer, expand(order, placedBy, customer).getSql() + "\n");
+    }
+  }
+
+  /** Asks the expand statement of order 31 with a request that can name the related class. */
+  private static OntologyStatementPlan expand(
+      final UUID type, final OntologyProperty relation, final UUID relatedClass) {
+    return post(
+        type,
+        "expand",
+        new OntologyExpandStatementRequest()
+            .withVersion(DRAFT)
+            .withKey(List.of(31))
+            .withRelation(relation.getId())
+            .withDirection(OntologyStatementDirection.FORWARD)
+            .withRelatedClass(relatedClass));
+  }
+
+  private static OntologyStatementPlan post(
+      final UUID type, final String statement, final Object request) {
+    return admin()
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/ontologyConcepts/" + type + "/statements/" + statement,
+            request,
+            OntologyStatementPlan.class);
+  }
+
+  /** Makes the relation name these classes as its range in the working draft. */
+  private static void rangeOf(final OntologyProperty relation, final URI... classes) {
+    final String id = relation.getId().toString();
+    admin()
+        .ontologyProperties()
+        .update(id, admin().ontologyProperties().get(id).withRange(List.of(classes)));
   }
 
   private static OntologyStatementPlan ask(

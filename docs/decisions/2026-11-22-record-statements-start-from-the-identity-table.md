@@ -47,7 +47,9 @@ identity table, and a table in another database is a 409.
 is a `LEFT JOIN` that also carries the row filter of the contributing table, so a record with no
 contributing row still opens. Several contributing rows for one key give several result rows. A
 contributing table that the reader may not view leaves the statement and the plan, and no response
-names it. A class that binds more than 32 contributing tables is a 409.
+names it. A contributing table that adds no result column is not joined either, so a table that
+only links two classes never repeats the rows of `open`. A class that binds more than 32
+contributing tables is a 409.
 
 **`expand` and the relation count follow the stored join of the relation.** The class that binds
 the relation stores the join, on its identity table or on a contributing table that links the two
@@ -59,7 +61,8 @@ table: a reader who may not view one gets a 403 that names the classes and never
 related record takes its key from the identity table of its class and never from the join column.
 `forward` goes from a record of the class that binds the relation to the records it names, and
 `inverse` goes back. A request can name `relatedClass`. Without it, the related class is the one
-class in the range of the relation going forward, or in its domain going back.
+class in the range of the relation going forward, or in its domain going back. When the relation
+names several classes on that side, or none, a request without `relatedClass` is a 400.
 
 **Values reach the text only as typed values.** `TypedValues.key` parses a key and
 `TypedValues.searchText` parses match text
