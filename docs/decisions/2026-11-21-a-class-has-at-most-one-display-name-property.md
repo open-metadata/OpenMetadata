@@ -17,7 +17,9 @@ digest of a property that never sets it.
 ## Decision
 `ontologyProperty` gains `isDisplayName`, a boolean that only a data property may set. It has no
 schema default: an unset flag is absent, so a property that never sets it seals the same content
-and digest as before. `false` and absent mean the same to every reader.
+and digest as before. `false` and absent mean the same to every reader, so a write that states `false` stores it as absent.
+The CSV format has no column for the flag, so a CSV import keeps the stored flag and a Turtle import
+takes it from the file.
 
 The RDF term is the annotation property `https://open-metadata.org/ontology/displayNameIntent`,
 written as `"true"^^xsd:boolean` only when the flag is set, and read like `identifierIntent`: any

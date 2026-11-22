@@ -43,6 +43,7 @@ import org.openmetadata.schema.type.OntologyState;
 import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.ontology.NativeOntologyCsvCodec;
 import org.openmetadata.service.ontology.NativeOntologyDocument;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
@@ -449,6 +450,53 @@ class NativeOntologyRdfImporterTest {
             .collect(java.util.stream.Collectors.toMap(p -> p.getIri().toString(), p -> p));
     assertEquals(true, byIri.get("https://example.org/name").getIsDisplayName());
     assertNull(byIri.get("https://example.org/code").getIsDisplayName());
+  }
+
+  @Test
+  void reimportingACsvExportKeepsTheStoredDisplayNameFlag() {
+    final var stored = imported(root(), FLAGGED_NAME);
+
+    final var preview = importer.preview(importer.read(csvRequest(FLAGGED_NAME)), stored);
+
+    assertEquals(0, preview.getChangeSet().getOperations().size());
+    assertEquals(0, preview.getSummary().getCounts().getUpdatedProperties());
+    final var edited =
+        importer.preview(
+            importer.read(
+                csvRequest(FLAGGED_NAME.replace("rdfs:label \"name\"", "rdfs:label \"given\""))),
+            stored);
+    final var property = edited.getChangeSet().getOperations().getFirst().getProperty();
+    assertEquals("given", property.getDisplayName());
+    assertEquals(true, property.getIsDisplayName());
+  }
+
+  private PreviewNativeOntologyImport csvRequest(String turtle) {
+    return new PreviewNativeOntologyImport()
+        .withFormat(NativeOntologyImportFormat.CSV)
+        .withData(NativeOntologyCsvCodec.write(importer.read(turtleRequest(turtle)).document()));
+  }
+
+  @Test
+  void aTurtleImportTakesTheDisplayNameFlagFromTheFile() {
+    final var root = root();
+    final var stored = imported(root, FLAGGED_NAME);
+    final String unflagged =
+        TURTLE_PREFIXES
+            + """
+            ex:Customer a owl:Class ; rdfs:label "Customer" .
+            ex:name a owl:DatatypeProperty ; rdfs:label "name" ; rdfs:domain ex:Customer .
+            """;
+
+    assertEquals(
+        0,
+        importer
+            .preview(importer.read(turtleRequest(FLAGGED_NAME)), stored)
+            .getChangeSet()
+            .getOperations()
+            .size());
+    final var cleared = importer.preview(importer.read(turtleRequest(unflagged)), stored);
+    assertEquals(1, cleared.getChangeSet().getOperations().size());
+    assertNull(cleared.getChangeSet().getOperations().getFirst().getProperty().getIsDisplayName());
   }
 
   @Test
@@ -1537,6 +1585,14 @@ class NativeOntologyRdfImporterTest {
       @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
       @prefix ex: <https://example.org/> .
       """;
+
+  private static final String FLAGGED_NAME =
+      TURTLE_PREFIXES
+          + """
+          ex:Customer a owl:Class ; rdfs:label "Customer" .
+          ex:name a owl:DatatypeProperty ; rdfs:label "name" ; rdfs:domain ex:Customer ;
+            <https://open-metadata.org/ontology/displayNameIntent> true .
+          """;
 
   private NativeOntologyDocument readDocument(final String turtle) {
     return readRaw(TURTLE_PREFIXES + turtle);

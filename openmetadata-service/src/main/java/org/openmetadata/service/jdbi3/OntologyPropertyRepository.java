@@ -86,6 +86,15 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
         "ontology,iri,kind,domain,range,enumValues,unit,isIdentifier,isDisplayName,inverse,characteristics,propertyChain,disjointWith,superProperties,deprecated,replacedBy");
   }
 
+  /** Not being a display name has one stored form, an absent flag, so false never seals apart. */
+  @Override
+  public void prepare(final OntologyProperty entity, final boolean update) {
+    if (Boolean.FALSE.equals(entity.getIsDisplayName())) {
+      entity.setIsDisplayName(null);
+    }
+    super.prepare(entity, update);
+  }
+
   @Override
   protected void validateDefinition(final OntologyProperty entity) {
     final OntologyPropertyRules.Violation violation =

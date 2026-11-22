@@ -13,47 +13,34 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
-import org.openmetadata.schema.utils.JsonUtils;
 
 class OntologyReleaseContentDigestTest {
   private static final UUID RELEASE = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
 
-  /** The fields a property member sealed before display-name intent existed. */
-  private static final List<String> SEALED_BEFORE =
-      List.of(
-          "id",
-          "name",
-          "fullyQualifiedName",
-          "displayName",
-          "description",
-          "ontology",
-          "iri",
-          "kind",
-          "domain",
-          "range",
-          "enumValues",
-          "unit",
-          "isIdentifier",
-          "inverse",
-          "characteristics",
-          "propertyChain",
-          "disjointWith",
-          "superProperties",
-          "deprecated",
-          "replacedBy");
+  /**
+   * The sealed content and digest of this property, computed on the commit before display-name
+   * intent existed. Both are literals, so a change to the generated classes or to the sealed fields
+   * that touches an unflagged property fails here.
+   */
+  private static final String SEALED_BEFORE =
+      "{\"id\":\"00000000-0000-0000-0000-0000000000b1\",\"name\":\"name\","
+          + "\"ontology\":{\"id\":\"00000000-0000-0000-0000-0000000000c1\",\"type\":\"ontology\"},"
+          + "\"iri\":\"https://example.org/name\",\"kind\":\"DATA\",\"domain\":[],\"range\":[],"
+          + "\"enumValues\":[],\"isIdentifier\":false,\"characteristics\":[],\"propertyChain\":[],"
+          + "\"disjointWith\":[],\"superProperties\":[],\"deprecated\":false}";
+
+  private static final String DIGEST_BEFORE =
+      "21498bea62f55ff6341537c8a8344d8f9b8628ce4fd5a3bbaf80485961fe2f3a";
 
   @Test
   void aPropertyWithoutTheFlagSealsTheDigestItAlwaysHad() {
     final OntologyProperty property = property();
-    final ObjectNode earlier = JsonUtils.getObjectMapper().valueToTree(property);
-    earlier.retain(SEALED_BEFORE);
-    earlier.with("ontology").retain("id", "type");
 
     assertFalse(OntologyReleaseContent.project(property).has("isDisplayName"));
-    assertEquals(earlier, OntologyReleaseContent.project(property));
-    assertEquals(digest(earlier), digest(OntologyReleaseContent.project(property)));
+    assertEquals(SEALED_BEFORE, OntologyReleaseContent.project(property).toString());
+    assertEquals(DIGEST_BEFORE, digest(OntologyReleaseContent.project(property)));
     assertEquals(
-        digest(earlier), digest(OntologyReleaseContent.project(property.withIsDisplayName(null))));
+        DIGEST_BEFORE, digest(OntologyReleaseContent.project(property.withIsDisplayName(null))));
   }
 
   @Test

@@ -105,6 +105,33 @@ public interface OntologyReferenceDAO {
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit);
 
+  String SIBLINGS_FROM =
+      "SELECT p.json FROM ontology_property_entity p WHERE p.ontologyId = :ontologyId "
+          + "AND p.deleted = FALSE AND ";
+  String SIBLINGS_WHERE =
+      " AND EXISTS (SELECT 1 FROM ontology_reference r "
+          + "WHERE r.sourceType = 'ontologyProperty' AND r.sourceId = p.id "
+          + "AND r.ontologyId = p.ontologyId AND r.role = 'DOMAIN' AND r.iriHash IN (<iriHashes>)) "
+          + "ORDER BY p.id LIMIT :limit FOR UPDATE";
+
+  /**
+   * The undeleted properties flagged as a display name whose domain includes one of the classes,
+   * in one read, whatever else references those classes.
+   */
+  @ConnectionAwareSqlQuery(
+      value =
+          SIBLINGS_FROM
+              + "JSON_UNQUOTE(JSON_EXTRACT(p.json, '$.isDisplayName')) = 'true'"
+              + SIBLINGS_WHERE,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = SIBLINGS_FROM + "p.json ->> 'isDisplayName' = 'true'" + SIBLINGS_WHERE,
+      connectionType = POSTGRES)
+  List<String> displayNameSiblings(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @BindList("iriHashes") List<String> iriHashes,
+      @Bind("limit") int limit);
+
   @SqlQuery(
       "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r "
           + "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "

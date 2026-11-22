@@ -147,7 +147,10 @@ public final class NativeOntologyRdfImporter {
     requireApplicable(source.document(), stored, source.propertyRows());
     final RdfSkipLedger dropped = RdfSkipLedger.continuing(source.document().skipped());
     final Outcomes outcomes =
-        reject(classify(source.document(), stored, maxChanged), stored, dropped);
+        reject(
+            classify(source.document(), stored, maxChanged, SourceFamily.of(source.format())),
+            stored,
+            dropped);
     final Plan plan = new Plan(stored, working, SourceFamily.of(source.format()));
     final CreateOntologyChangeSet changeSet = plan.of(outcomes);
     return new NativeOntologyImportPreview()
@@ -172,7 +175,10 @@ public final class NativeOntologyRdfImporter {
     requireApplicable(source.document(), Stored.EMPTY, source.propertyRows());
     final RdfSkipLedger dropped = RdfSkipLedger.continuing(source.document().skipped());
     final Outcomes outcomes =
-        reject(classify(source.document(), Stored.EMPTY, maxChanged), Stored.EMPTY, dropped);
+        reject(
+            classify(source.document(), Stored.EMPTY, maxChanged, SourceFamily.of(source.format())),
+            Stored.EMPTY,
+            dropped);
     final Plan plan = new Plan(Stored.EMPTY, PREVIEW_TARGET, SourceFamily.of(source.format()));
     plan.of(outcomes);
     final List<NativeOntologyImportItem> items = plan.itemsWithClashes();
@@ -239,7 +245,10 @@ public final class NativeOntologyRdfImporter {
     final Stored stored = Stored.index(working);
     requireApplicable(document, stored, Map.of());
     return plan(
-        reject(classify(document, stored, Integer.MAX_VALUE), stored, new RdfSkipLedger()),
+        reject(
+            classify(document, stored, Integer.MAX_VALUE, SourceFamily.RDF),
+            stored,
+            new RdfSkipLedger()),
         stored,
         working,
         SourceFamily.RDF);
@@ -381,11 +390,14 @@ public final class NativeOntologyRdfImporter {
   }
 
   private static Outcomes classify(final NativeOntologyDocument document, final Stored stored) {
-    return classify(document, stored, MAX_CHANGED_DEFINITIONS);
+    return classify(document, stored, MAX_CHANGED_DEFINITIONS, SourceFamily.RDF);
   }
 
   private static Outcomes classify(
-      final NativeOntologyDocument document, final Stored stored, final int maxChanged) {
+      final NativeOntologyDocument document,
+      final Stored stored,
+      final int maxChanged,
+      final SourceFamily family) {
     final Outcomes outcomes =
         new Outcomes(
             firstOccurrences(
@@ -398,7 +410,7 @@ public final class NativeOntologyRdfImporter {
                 property -> property.getIri().toString(),
                 property ->
                     classifyProperty(
-                        property, stored.properties().get(property.getIri().toString()))),
+                        property, stored.properties().get(property.getIri().toString()), family)),
             classifyAxioms(document.axioms(), stored.axioms()));
     if (outcomes.changed() > maxChanged) {
       throw new BadRequestException("A native import accepts at most 1000 changed definitions");
@@ -438,7 +450,7 @@ public final class NativeOntologyRdfImporter {
   }
 
   private static Outcome<OntologyProperty> classifyProperty(
-      final OntologyProperty parsed, final OntologyProperty current) {
+      final OntologyProperty parsed, final OntologyProperty current, final SourceFamily family) {
     if (current == null) {
       return new Added<>(parsed, parsed.getIri().toString());
     }
@@ -450,7 +462,8 @@ public final class NativeOntologyRdfImporter {
             .withEnumValues(parsed.getEnumValues())
             .withUnit(parsed.getUnit())
             .withIsIdentifier(parsed.getIsIdentifier())
-            .withIsDisplayName(parsed.getIsDisplayName())
+            .withIsDisplayName(
+                family == SourceFamily.CSV ? current.getIsDisplayName() : parsed.getIsDisplayName())
             .withInverse(parsed.getInverse())
             .withCharacteristics(parsed.getCharacteristics())
             .withPropertyChain(parsed.getPropertyChain())

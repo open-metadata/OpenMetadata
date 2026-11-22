@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.OntologyEntityInterface;
@@ -280,28 +279,28 @@ final class OntologyWorkingModel {
       }
     }
 
-    /** The other display-name properties of the classes this one names, so the rule sees them. */
+    /**
+     * The stored display-name properties of the classes this one names, so the rule sees them. One
+     * read returns only those rows, so a heavily referenced class costs nothing extra and the
+     * write cannot fail on its reference count. The per-ontology lock every write takes before it
+     * validates serializes two writes that flag different properties of one class, and the locking
+     * read is a current read of what the first one committed.
+     */
     void displayNameSiblings(final OntologyProperty property) {
-      final Set<String> domain =
-          listOrEmpty(property.getDomain()).stream().map(URI::toString).collect(Collectors.toSet());
+      final List<String> domain =
+          listOrEmpty(property.getDomain()).stream()
+              .map(URI::toString)
+              .distinct()
+              .map(DigestUtils::sha256Hex)
+              .toList();
       if (domain.isEmpty()) {
         return;
       }
-      final var references =
-          dao.ontologyReferenceDAO()
-              .referencingForUpdate(
-                  ontologyId, domain.stream().map(DigestUtils::sha256Hex).toList(), LIMIT + 1);
-      requireBound(references.size());
-      for (final var reference : references) {
-        final var source = reference.getSource();
-        if (domain.contains(reference.getIri().toString())
-            && Entity.ONTOLOGY_PROPERTY.equals(source.getType())
-            && !definitions.containsKey(source.getId())) {
-          final String json =
-              dao.ontologyPropertyDAO().findJsonByIdForUpdate(source.getId(), Include.NON_DELETED);
-          if (json != null) {
-            add(JsonUtils.readValue(json, OntologyProperty.class), false);
-          }
+      for (final String json :
+          dao.ontologyReferenceDAO().displayNameSiblings(ontologyId, domain, LIMIT)) {
+        final OntologyProperty sibling = JsonUtils.readValue(json, OntologyProperty.class);
+        if (!definitions.containsKey(sibling.getId())) {
+          add(sibling, false);
         }
       }
     }
