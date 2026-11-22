@@ -46,6 +46,9 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyColumnBinding;
+import org.openmetadata.schema.type.OntologyColumnJoin;
+import org.openmetadata.schema.type.OntologyJoinColumnPair;
+import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -136,7 +139,9 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     bind(
         payments.transfer(),
         transfers,
-        List.of(column(transferId, "transfer_id"), column(payments.partOf(), "payer_id")),
+        List.of(
+            column(transferId, "transfer_id"),
+            relation(payments.partOf(), "payer_id", customers, "customer_id")),
         0L);
     bind(payments.customer(), customers, List.of(column(customerId, "customer_id")), 0L);
 
@@ -383,7 +388,9 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     bind(
         employee,
         employees,
-        List.of(column(employeeId, "employee_id"), column(managedBy, "manager_id")),
+        List.of(
+            column(employeeId, "employee_id"),
+            relation(managedBy, "manager_id", employees, "employee_id")),
         0L);
     return new SelfKey(employee, managedBy, manages, payments.schema().getName());
   }
@@ -523,6 +530,21 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     return new OntologyColumnBinding()
         .withPropertyId(property.getId())
         .withColumnPath(List.of(name));
+  }
+
+  /** A column bound to an OBJECT property, joined to the key of the table it points at. */
+  private static OntologyColumnBinding relation(
+      final OntologyProperty property, final String name, final Table target, final String key) {
+    return column(property, name)
+        .withJoin(
+            new OntologyColumnJoin()
+                .withTargetAssetId(target.getId())
+                .withStatus(OntologyJoinStatus.CONFIRMED)
+                .withOn(
+                    List.of(
+                        new OntologyJoinColumnPair()
+                            .withChild(List.of(name))
+                            .withParent(List.of(key)))));
   }
 
   private static OntologyProperty dataProperty(

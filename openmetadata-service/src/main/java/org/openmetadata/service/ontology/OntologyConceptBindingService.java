@@ -7,7 +7,6 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,9 +20,8 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
-import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.schema.type.OntologyAssetConceptLink;
 import org.openmetadata.schema.type.OntologyAssetConceptLinks;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
@@ -39,12 +37,9 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
+import org.openmetadata.service.ontology.OntologyTableBindingChecks.Write;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
-import org.openmetadata.service.security.policyevaluator.OperationContext;
-import org.openmetadata.service.security.policyevaluator.ResourceContext;
-import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
@@ -57,8 +52,8 @@ public final class OntologyConceptBindingService {
 
   private static final int MAX_CURSOR_LENGTH = 256;
   private final OntologyConceptBindingStore store;
-  private final Authorizer authorizer;
-  private final Function<String, EntityRepository<?>> repositories;
+  private final OntologyBindingAccess targets;
+  private final OntologyTableBindingChecks tableChecks;
 
   public record Access(UriInfo uriInfo, SecurityContext securityContext) {}
 
@@ -67,8 +62,8 @@ public final class OntologyConceptBindingService {
       final Authorizer authorizer,
       final Function<String, EntityRepository<?>> repositories) {
     this.store = store;
-    this.authorizer = authorizer;
-    this.repositories = repositories;
+    this.targets = new OntologyBindingAccess(authorizer, repositories);
+    this.tableChecks = new OntologyTableBindingChecks(targets);
   }
 
   public OntologyConceptBindingsResponse get(
@@ -90,7 +85,8 @@ public final class OntologyConceptBindingService {
       final Access access, final String assetType, final UUID assetId) {
     final var type = assetType(assetType);
     try (final var ignored = FreshReadScope.enter()) {
-      final var asset = authorized(access, type.value(), assetId, MetadataOperation.VIEW_BASIC);
+      final var asset =
+          targets.authorized(access, type.value(), assetId, MetadataOperation.VIEW_BASIC);
       final Map<UUID, Optional<OntologyProperty>> properties = new HashMap<>();
       final List<OntologyAssetConceptLink> links = new ArrayList<>();
       // Rows are paged by concept id and filtered afterwards, so concepts the reader cannot see
@@ -167,7 +163,7 @@ public final class OntologyConceptBindingService {
         concept,
         (lockedConcept, locked, current) -> {
           concept(access, lockedConcept.getId(), MetadataOperation.EDIT_ALL);
-          authorized(access, type.value(), assetId, MetadataOperation.VIEW_BASIC);
+          targets.authorized(access, type.value(), assetId, MetadataOperation.VIEW_BASIC);
           if (locked.find(lockedConcept.getId(), assetId) == null) {
             return current;
           }
@@ -188,19 +184,20 @@ public final class OntologyConceptBindingService {
     concept(access, concept.getId(), MetadataOperation.EDIT_ALL);
     final var asset = request.getAsset();
     final var target =
-        authorized(
+        targets.authorized(
             access, asset.getAssetType().value(), asset.getAssetId(), MetadataOperation.VIEW_BASIC);
     final var existing = locked.find(concept.getId(), asset.getAssetId());
-    if (existing != null
-        && existing.assetType() == asset.getAssetType()
-        && OntologyBindingRules.sameColumns(existing.columns(), asset.getColumns())) {
+    if (existing != null && OntologyBindingRules.sameBinding(existing, asset)) {
       return current;
     }
     final long next = OntologyBindingRules.nextRevision(current, request.getExpectedRevision());
     final int retained = prune(locked, concept.getId(), asset.getAssetId());
     OntologyBindingRules.requireColumnCapacity(retained + listOrEmpty(asset.getColumns()).size());
-    validateColumns(
-        access, concept, existing == null ? List.of() : existing.columns(), asset, target);
+    if (target instanceof Table table) {
+      final var write = new Write(access, concept, locked, existing, asset, table);
+      tableChecks.check(write);
+      validateColumns(write);
+    }
     locked.save(
         concept.getId(), asset, FullyQualifiedName.buildHash(target.getFullyQualifiedName()));
     return next;
@@ -240,31 +237,38 @@ public final class OntologyConceptBindingService {
         .sum();
   }
 
-  private void validateColumns(
-      final Access access,
-      final OntologyConcept concept,
-      final List<OntologyColumnBinding> retained,
-      final OntologyAssetBinding asset,
-      final EntityInterface<?> target) {
+  /**
+   * Checks the column bindings this write adds or changes. One sent back exactly as stored is left
+   * alone, so a column whose property or path no longer resolves stays until it is rebound.
+   */
+  private void validateColumns(final Write write) {
+    final List<OntologyColumnBinding> retained =
+        write.existing() == null ? List.of() : write.existing().columns();
     final var additions =
-        listOrEmpty(asset.getColumns()).stream()
+        listOrEmpty(write.asset().getColumns()).stream()
             .filter(binding -> !retained.contains(binding))
             .toList();
-    final var ancestors = additions.isEmpty() ? Set.<String>of() : store.ancestors(concept);
-    for (final var binding : additions) {
-      final var property =
-          (OntologyProperty)
-              authorized(
-                  access,
-                  Entity.ONTOLOGY_PROPERTY,
-                  binding.getPropertyId(),
-                  MetadataOperation.VIEW_BASIC);
-      if (!OntologyBindingRules.isApplicable(concept, property, ancestors)
-          || !(target instanceof Table table)
-          || OntologyBindingRules.resolveColumn(table, binding.getColumnPath()) == null) {
-        throw new BadRequestException(
-            "Bindings require an applicable same-ontology DATA or OBJECT property and an existing exact column path");
-      }
+    final var ancestors = additions.isEmpty() ? Set.<String>of() : store.ancestors(write.concept());
+    additions.forEach(binding -> validateColumn(write, binding, ancestors));
+  }
+
+  private void validateColumn(
+      final Write write, final OntologyColumnBinding binding, final Set<String> ancestors) {
+    final var property =
+        (OntologyProperty)
+            targets.authorized(
+                write.access(),
+                Entity.ONTOLOGY_PROPERTY,
+                binding.getPropertyId(),
+                MetadataOperation.VIEW_BASIC);
+    if (!OntologyBindingRules.isApplicable(write.concept(), property, ancestors)
+        || OntologyBindingRules.resolveColumn(write.table(), binding.getColumnPath()) == null) {
+      throw new BadRequestException(
+          "Bindings require an applicable same-ontology DATA or OBJECT property and an existing exact column path");
+    }
+    OntologyBindingRules.requireJoinFor(property, binding);
+    if (binding.getJoin() != null) {
+      tableChecks.checkJoin(write, binding.getJoin());
     }
   }
 
@@ -324,11 +328,9 @@ public final class OntologyConceptBindingService {
     BindingRow.assetIdsByType(rows)
         .forEach(
             (type, ids) ->
-                loadViewable(
-                    access,
-                    repositories.apply(type.value()),
-                    ids.stream().filter(live::containsKey).toList(),
-                    viewable));
+                viewable.putAll(
+                    targets.viewable(
+                        access, type.value(), ids.stream().filter(live::containsKey).toList())));
     return rows.stream()
         .filter(row -> viewable.containsKey(row.assetId()))
         .map(
@@ -338,33 +340,6 @@ public final class OntologyConceptBindingService {
         .toList();
   }
 
-  private <T extends EntityInterface<?>> void loadViewable(
-      final Access access,
-      final EntityRepository<T> repository,
-      final List<UUID> ids,
-      final Map<UUID, EntityInterface<?>> viewable) {
-    if (ids.isEmpty()) {
-      return;
-    }
-    final List<T> entities =
-        repository.get(access.uriInfo(), ids, fields(repository), Include.NON_DELETED);
-    final var tags = BulkFieldHydrator.forTags(repository, entities);
-    for (final T entity : entities) {
-      try {
-        authorizer.authorize(
-            access.securityContext(),
-            new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
-            new ResourceContext<>(repository.getEntityType(), entity, repository, tags));
-        viewable.put(entity.getId(), entity);
-      } catch (final AuthorizationException hidden) {
-        LOG.debug(
-            "Binding target {} {} is hidden from the reader",
-            repository.getEntityType(),
-            entity.getId());
-      }
-    }
-  }
-
   private OntologyHydratedAssetBinding hydrateAsset(
       final Hydration hydration, final Visible visible) {
     return new OntologyHydratedAssetBinding()
@@ -372,6 +347,9 @@ public final class OntologyConceptBindingService {
         .withAssetId(visible.row().assetId())
         .withAsset(visible.entity().getEntityReference())
         .withServiceType(visible.serviceType())
+        .withRole(visible.row().role())
+        .withSubjectKey(visible.row().subjectKey())
+        .withRowFilter(visible.row().rowFilter())
         .withColumns(
             visible.row().columns().stream()
                 .map(column -> hydrateColumn(hydration, visible.entity(), column))
@@ -388,7 +366,8 @@ public final class OntologyConceptBindingService {
             .computeIfAbsent(
                 binding.getPropertyId(),
                 id ->
-                    readable(hydration.access(), Entity.ONTOLOGY_PROPERTY, id)
+                    targets
+                        .readable(hydration.access(), Entity.ONTOLOGY_PROPERTY, id)
                         .map(OntologyProperty.class::cast));
     final var column =
         asset instanceof Table table
@@ -408,7 +387,24 @@ public final class OntologyConceptBindingService {
         .withState(
             resolved ? OntologyColumnBindingState.RESOLVED : OntologyColumnBindingState.UNRESOLVED)
         .withProperty(property.map(OntologyProperty::getEntityReference).orElse(null))
-        .withColumn(column == null ? null : columnMetadata(column));
+        .withColumn(column == null ? null : columnMetadata(column))
+        .withJoin(binding.getJoin())
+        .withJoinTarget(joinTarget(hydration, binding));
+  }
+
+  private EntityReference joinTarget(
+      final Hydration hydration, final OntologyColumnBinding binding) {
+    return binding.getJoin() == null
+        ? null
+        : hydration
+            .joinTargets()
+            .computeIfAbsent(
+                binding.getJoin().getTargetAssetId(),
+                id ->
+                    targets
+                        .readable(hydration.access(), Entity.TABLE, id)
+                        .map(EntityInterface::getEntityReference))
+            .orElse(null);
   }
 
   private static OntologyBoundColumn columnMetadata(final Column column) {
@@ -421,55 +417,9 @@ public final class OntologyConceptBindingService {
         .withDataTypeDisplay(column.getDataTypeDisplay());
   }
 
-  private Optional<EntityInterface<?>> readable(
-      final Access access, final String type, final UUID id) {
-    try {
-      return Optional.of(authorized(access, type, id, MetadataOperation.VIEW_BASIC));
-    } catch (final AuthorizationException | EntityNotFoundException unavailable) {
-      LOG.debug("Binding target {} {} is unavailable to the current reader", type, id);
-      return Optional.empty();
-    }
-  }
-
   private OntologyConcept concept(
       final Access access, final UUID id, final MetadataOperation operation) {
-    return (OntologyConcept) authorized(access, Entity.ONTOLOGY_CONCEPT, id, operation);
-  }
-
-  private EntityInterface<?> authorized(
-      final Access access, final String type, final UUID id, final MetadataOperation operation) {
-    return authorized(access, repositories.apply(type), id, operation);
-  }
-
-  private <T extends EntityInterface<?>> T authorized(
-      final Access access,
-      final EntityRepository<T> repository,
-      final UUID id,
-      final MetadataOperation operation) {
-    final T entity =
-        repository.get(access.uriInfo(), id, fields(repository), Include.NON_DELETED, false);
-    authorize(access, repository, entity, operation);
-    return entity;
-  }
-
-  private <T extends EntityInterface<?>> void authorize(
-      final Access access,
-      final EntityRepository<T> repository,
-      final T entity,
-      final MetadataOperation operation) {
-    authorizer.authorize(
-        access.securityContext(),
-        new OperationContext(repository.getEntityType(), operation),
-        new ResourceContext<>(repository.getEntityType(), entity, repository));
-  }
-
-  private static Fields fields(final EntityRepository<?> repository) {
-    final var fieldNames =
-        new HashSet<>(ResourceContext.authorizationFields(repository).getFieldList());
-    if (Entity.TABLE.equals(repository.getEntityType())) {
-      fieldNames.add(Entity.FIELD_COLUMNS);
-    }
-    return new Fields(fieldNames);
+    return (OntologyConcept) targets.authorized(access, Entity.ONTOLOGY_CONCEPT, id, operation);
   }
 
   static UUID decodeCursor(final String after) {
@@ -500,5 +450,14 @@ public final class OntologyConceptBindingService {
       Access access,
       OntologyConcept concept,
       Set<String> ancestors,
-      Map<UUID, Optional<OntologyProperty>> properties) {}
+      Map<UUID, Optional<OntologyProperty>> properties,
+      Map<UUID, Optional<EntityReference>> joinTargets) {
+    private Hydration(
+        final Access access,
+        final OntologyConcept concept,
+        final Set<String> ancestors,
+        final Map<UUID, Optional<OntologyProperty>> properties) {
+      this(access, concept, ancestors, properties, new HashMap<>());
+    }
+  }
 }
