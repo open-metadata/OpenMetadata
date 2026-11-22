@@ -137,6 +137,9 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
     if (!Entity.DATABASE.equals(source.getType())) {
       throw new BadRequestException("An ontology's mapping source must be a database");
     }
+    if (source.getId() == null) {
+      throw new BadRequestException("An ontology's mapping source needs mappingSource.id");
+    }
     entity.setMappingSource(
         Entity.getEntityReferenceById(Entity.DATABASE, source.getId(), Include.ALL));
   }

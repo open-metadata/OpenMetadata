@@ -107,6 +107,30 @@ class IndependentOntologyMappingSourceIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  void aMappingSourceThatNamesNoIdIsRefusedAsABadRequestOnEveryWrite(final TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var noId = new EntityReference().withType(Entity.DATABASE);
+    final var unsaved =
+        request(ns)
+            .withName(ns.prefix("noid"))
+            .withIri(URI.create("https://example.org/model/" + ns.shortPrefix() + "noid"));
+
+    assertRefused(400, "mappingSource.id", () -> setMappingSource(admin(), ontology, noId));
+    assertRefused(
+        400,
+        "id must not be null",
+        () -> admin().ontologies().create(unsaved.withMappingSource(noId)));
+    assertRefused(
+        400,
+        "id must not be null",
+        () -> admin().ontologies().upsert(request(ns).withMappingSource(noId)));
+
+    assertStatus(404, () -> admin().ontologies().getByName(unsaved.getName()));
+    assertNull(mappingSource(admin(), ontology));
+    assertEquals(ontology.getVersion(), admin().ontologies().get(ontology.getId()).getVersion());
+  }
+
+  @Test
   void aCreateAndAPutRefuseAMappingSourceThatIsNotALiveDatabase(final TestNamespace ns) {
     final var ontology = createOntology(ns);
     final var orders = table(schema(ns), "orders", column("order_id", ColumnDataType.BIGINT));
