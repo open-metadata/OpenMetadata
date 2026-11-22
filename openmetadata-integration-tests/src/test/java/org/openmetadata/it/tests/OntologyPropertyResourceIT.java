@@ -129,7 +129,7 @@ public class OntologyPropertyResourceIT
   }
 
   @Test
-  void theFlagCanBeSetOnAnExistingPropertyAndASecondOneIsRefusedOnEveryWrite(TestNamespace ns) {
+  void theFlagCanBeSetOnAnExistingPropertyAndASecondOneIsRefusedByPutAndPatch(TestNamespace ns) {
     final var request = createMinimalRequest(ns).withKind(OntologyPropertyKind.DATA);
     final var ontology = SdkClients.adminClient().ontologies().getByName(request.getOntology());
     final URI customer = URI.create("https://example.org/display/" + ns.shortPrefix() + "/Buyer");
@@ -147,12 +147,24 @@ public class OntologyPropertyResourceIT
     assertEquals(true, entityService().patch(first.getId(), flag).getIsDisplayName());
     assertEquals(true, getEntity(first.getId().toString()).getIsDisplayName());
 
-    final OntologyProperty flagged = getEntity(second.getId().toString()).withIsDisplayName(true);
+    final CreateOntologyProperty flagSecond =
+        createRequest(second.getName(), ns)
+            .withKind(OntologyPropertyKind.DATA)
+            .withDomain(List.of(customer))
+            .withIsDisplayName(true);
     final OpenMetadataException put =
         assertThrows(
             OpenMetadataException.class,
-            () -> entityService().update(flagged.getId().toString(), flagged));
-    assertTrue(put.getMessage().contains("at most one display-name property"), put.getMessage());
+            () -> SdkClients.adminClient().ontologyProperties().upsert(flagSecond));
+    assertEquals(400, put.getStatusCode());
+    assertEquals(
+        "Ontology validation failed: A class has at most one display-name property, but "
+            + flagSecond.getIri()
+            + " and "
+            + first.getIri()
+            + " both name the same class",
+        put.getMessage());
+    assertEquals(null, getEntity(second.getId().toString()).getIsDisplayName());
     final OpenMetadataException patch =
         assertThrows(
             OpenMetadataException.class, () -> entityService().patch(second.getId(), flag));
@@ -184,7 +196,7 @@ public class OntologyPropertyResourceIT
   }
 
   @Test
-  void anExplicitFalseIsStoredAndSealedLikeAnAbsentFlag(TestNamespace ns) {
+  void aFalseFlagIsStoredAsAnAbsentFlagAndProjectsLikeOne(TestNamespace ns) {
     final OntologyProperty explicit =
         createEntity(
             createMinimalRequest(ns).withKind(OntologyPropertyKind.DATA).withIsDisplayName(false));

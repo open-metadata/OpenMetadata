@@ -106,17 +106,19 @@ public interface OntologyReferenceDAO {
       @Bind("limit") int limit);
 
   String SIBLINGS_FROM =
-      "SELECT p.json FROM ontology_property_entity p WHERE p.ontologyId = :ontologyId "
-          + "AND p.deleted = FALSE AND ";
+      "SELECT p.json FROM ontology_property_entity p JOIN ontology_reference r "
+          + "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
+          + "WHERE p.ontologyId = :ontologyId AND p.deleted = FALSE AND ";
   String SIBLINGS_WHERE =
-      " AND EXISTS (SELECT 1 FROM ontology_reference r "
-          + "WHERE r.sourceType = 'ontologyProperty' AND r.sourceId = p.id "
-          + "AND r.ontologyId = p.ontologyId AND r.role = 'DOMAIN' AND r.iriHash IN (<iriHashes>)) "
+      " AND r.sourceType = 'ontologyProperty' AND r.role = 'DOMAIN' AND r.iriHash IN (<iriHashes>) "
           + "ORDER BY p.id LIMIT :limit FOR UPDATE";
 
   /**
    * The undeleted properties flagged as a display name whose domain includes one of the classes,
-   * in one read, whatever else references those classes.
+   * in one read, whatever else references those classes. It is a join with {@code FOR UPDATE}, so
+   * on MySQL both tables are read as current reads and locked, not as the transaction's snapshot.
+   * A property with several matching domain classes comes back once per match, and the caller drops
+   * the repeats, because Postgres rejects {@code FOR UPDATE} with {@code DISTINCT}.
    */
   @ConnectionAwareSqlQuery(
       value =

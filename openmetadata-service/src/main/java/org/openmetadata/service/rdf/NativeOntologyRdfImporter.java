@@ -449,6 +449,18 @@ public final class NativeOntologyRdfImporter {
         : new Updated<>(current, proposed);
   }
 
+  /**
+   * A CSV has no column for the flag, so a row keeps the stored one, but only while the row leaves
+   * the property a data property: no other kind can hold it.
+   */
+  private static Boolean displayNameFlag(
+      final OntologyProperty parsed, final OntologyProperty current, final SourceFamily family) {
+    if (family != SourceFamily.CSV) {
+      return parsed.getIsDisplayName();
+    }
+    return parsed.getKind() == OntologyPropertyKind.DATA ? current.getIsDisplayName() : null;
+  }
+
   private static Outcome<OntologyProperty> classifyProperty(
       final OntologyProperty parsed, final OntologyProperty current, final SourceFamily family) {
     if (current == null) {
@@ -462,8 +474,7 @@ public final class NativeOntologyRdfImporter {
             .withEnumValues(parsed.getEnumValues())
             .withUnit(parsed.getUnit())
             .withIsIdentifier(parsed.getIsIdentifier())
-            .withIsDisplayName(
-                family == SourceFamily.CSV ? current.getIsDisplayName() : parsed.getIsDisplayName())
+            .withIsDisplayName(displayNameFlag(parsed, current, family))
             .withInverse(parsed.getInverse())
             .withCharacteristics(parsed.getCharacteristics())
             .withPropertyChain(parsed.getPropertyChain())

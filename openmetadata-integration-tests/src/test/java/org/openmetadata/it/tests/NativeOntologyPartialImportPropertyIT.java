@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,9 +28,12 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeSetState;
+import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.service.ontology.NativeOntologyCsvCodec;
+import org.openmetadata.service.rdf.NativeOntologyRdfImporter;
 
 /** A partial import never leaves a property whose domain or range is a concept that was not kept. */
 @Execution(ExecutionMode.CONCURRENT)
@@ -152,6 +156,116 @@ public class NativeOntologyPartialImportPropertyIT extends BaseOntologyApprovalI
     assertTrue(
         refusal.getMessage().contains("at most one display-name property"), refusal.getMessage());
     assertEquals(Set.of("accountName"), propertyNames(ontology));
+  }
+
+  @Test
+  void aCsvRowThatMakesTheFlaggedPropertyAnObjectPropertyIsPreviewedAndAppliedWithoutTheFlag(
+      TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns, "kindChange");
+    final NativeOntologyImportPreview first =
+        client.ontologies().previewImport(ontology.getId(), names(ns, "accountName"));
+    apply(ns, ontology, first, first.getChangeSet().getOperations(), "flagged");
+    assertEquals(true, storedProperty(ontology, "accountName").getIsDisplayName());
+
+    final NativeOntologyImportPreview preview =
+        client
+            .ontologies()
+            .previewImport(
+                ontology.getId(),
+                csvOf(
+                    ns,
+                    """
+                    ex:Account a owl:Class ; rdfs:label "Account" .
+                    ex:accountName a owl:ObjectProperty ; rdfs:label "accountName" ;
+                      rdfs:domain ex:Account ; rdfs:range ex:Account .
+                    """));
+
+    assertEquals(1, preview.getSummary().getCounts().getUpdatedProperties());
+    assertEquals(1, preview.getChangeSet().getOperations().size());
+    apply(ns, ontology, preview, preview.getChangeSet().getOperations(), "toObject");
+    final OntologyProperty stored = storedProperty(ontology, "accountName");
+    assertEquals(OntologyPropertyKind.OBJECT, stored.getKind());
+    assertNull(stored.getIsDisplayName());
+  }
+
+  @Test
+  void aCsvRowThatAddsADomainClassWithADisplayNamePropertyIsRefusedByPreviewAndApply(
+      TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns, "domainSibling");
+    final String both =
+        """
+        ex:Account a owl:Class ; rdfs:label "Account" .
+        ex:Ledger a owl:Class ; rdfs:label "Ledger" .
+        ex:accountName a owl:DatatypeProperty ; rdfs:label "accountName" ;
+          rdfs:domain ex:Account ; rdfs:range xsd:string ;
+          <https://open-metadata.org/ontology/displayNameIntent> true .
+        ex:ledgerName a owl:DatatypeProperty ; rdfs:label "ledgerName" ;
+          rdfs:domain ex:Ledger ; rdfs:range xsd:string ;
+          <https://open-metadata.org/ontology/displayNameIntent> true .
+        """;
+    final NativeOntologyImportPreview first =
+        client.ontologies().previewImport(ontology.getId(), turtleOf(ns, both));
+    apply(ns, ontology, first, first.getChangeSet().getOperations(), "twoClasses");
+
+    final NativeOntologyImportPreview preview =
+        client
+            .ontologies()
+            .previewImport(
+                ontology.getId(),
+                csvOf(
+                    ns,
+                    both.replace("rdfs:domain ex:Account", "rdfs:domain ex:Account, ex:Ledger")));
+
+    final NativeOntologyImportItem item =
+        preview.getSummary().getItems().stream()
+            .filter(candidate -> candidate.getLabel().equals("accountName"))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(NativeOntologyImportItemStatus.SKIPPED, item.getStatus());
+    assertTrue(item.getReason().contains("at most one display-name property"), item.getReason());
+    assertEquals(0, preview.getChangeSet().getOperations().size());
+    assertEquals(
+        List.of(URI.create("https://example.org/displayNames/" + ns.shortPrefix() + "/Account")),
+        storedProperty(ontology, "accountName").getDomain());
+  }
+
+  private static OntologyProperty storedProperty(Ontology ontology, String name) {
+    final var client = SdkClients.adminClient();
+    final UUID id =
+        client
+            .ontologyProperties()
+            .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
+            .getData()
+            .stream()
+            .filter(item -> item.getName().equals(name))
+            .findFirst()
+            .orElseThrow()
+            .getId();
+    return client.ontologyProperties().get(id);
+  }
+
+  private static final String PREFIXES =
+      """
+      @prefix owl: <http://www.w3.org/2002/07/owl#> .
+      @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+      @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+      @prefix ex: <https://example.org/displayNames/%s/> .
+      """;
+
+  private static PreviewNativeOntologyImport turtleOf(TestNamespace ns, String body) {
+    return new PreviewNativeOntologyImport()
+        .withFormat(NativeOntologyImportFormat.TURTLE)
+        .withData(PREFIXES.formatted(ns.shortPrefix()) + body);
+  }
+
+  private static PreviewNativeOntologyImport csvOf(TestNamespace ns, String body) {
+    return new PreviewNativeOntologyImport()
+        .withFormat(NativeOntologyImportFormat.CSV)
+        .withData(
+            NativeOntologyCsvCodec.write(
+                new NativeOntologyRdfImporter().read(turtleOf(ns, body)).document()));
   }
 
   private static PreviewNativeOntologyImport names(TestNamespace ns, String property) {

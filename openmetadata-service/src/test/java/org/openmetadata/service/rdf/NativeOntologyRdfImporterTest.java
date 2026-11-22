@@ -470,6 +470,26 @@ class NativeOntologyRdfImporterTest {
     assertEquals(true, property.getIsDisplayName());
   }
 
+  @Test
+  void aCsvRowThatStopsTheFlaggedPropertyBeingADataPropertyDropsTheFlag() {
+    final var stored = imported(root(), FLAGGED_NAME);
+    final String asObject =
+        TURTLE_PREFIXES
+            + """
+            ex:Customer a owl:Class ; rdfs:label "Customer" .
+            ex:name a owl:ObjectProperty ; rdfs:label "name" ;
+              rdfs:domain ex:Customer ; rdfs:range ex:Customer .
+            """;
+
+    final var preview = importer.preview(importer.read(csvRequest(asObject)), stored);
+
+    assertEquals(1, preview.getChangeSet().getOperations().size());
+    assertEquals(1, preview.getSummary().getCounts().getUpdatedProperties());
+    final var property = preview.getChangeSet().getOperations().getFirst().getProperty();
+    assertEquals(OntologyPropertyKind.OBJECT, property.getKind());
+    assertNull(property.getIsDisplayName());
+  }
+
   private PreviewNativeOntologyImport csvRequest(String turtle) {
     return new PreviewNativeOntologyImport()
         .withFormat(NativeOntologyImportFormat.CSV)
