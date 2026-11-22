@@ -114,6 +114,7 @@ public final class NativeOntologyDataGraphPager {
     final var revisions =
         store.revisions(ranked.stream().map(ConceptAssetCount::conceptId).toList());
     final var clusters = unloaded(graph.clusters(scope.access(), ranked, 4), scope.loaded());
+    graph.addProfileFacts(scope.access(), clusters);
     final var added = load(clusters, revisions, scope.loaded());
     response
         .withClusters(clusters.stream().map(Cluster::response).toList())

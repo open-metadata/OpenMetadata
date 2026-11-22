@@ -58,6 +58,14 @@ public class ViewPermissionFilter {
     return viewableIds(requestCheck(securityContext, MetadataOperation.VIEW_BASIC), references);
   }
 
+  /** Ids of the {@code references} the caller may perform {@code operation} on. Never throws. */
+  public Set<UUID> viewableIds(
+      SecurityContext securityContext,
+      MetadataOperation operation,
+      List<EntityReference> references) {
+    return viewableIds(requestCheck(securityContext, operation), references);
+  }
+
   /**
    * Ids of the {@code references} {@code userName} may perform {@code operation} on, for work that
    * runs without the request's security context (e.g. an asynchronous export). Never throws.
