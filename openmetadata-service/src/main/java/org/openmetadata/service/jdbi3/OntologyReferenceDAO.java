@@ -105,9 +105,10 @@ public interface OntologyReferenceDAO {
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit);
 
-  String SIBLINGS_FROM =
-      "SELECT p.json FROM ontology_property_entity p JOIN ontology_reference r "
-          + "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
+  String SIBLINGS_SELECT =
+      "SELECT p.json FROM ontology_property_entity p JOIN ontology_reference r ";
+  String SIBLINGS_JOIN_ON =
+      "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
           + "WHERE p.ontologyId = :ontologyId AND p.deleted = FALSE AND ";
   String SIBLINGS_WHERE =
       " AND r.sourceType = 'ontologyProperty' AND r.role = 'DOMAIN' AND r.iriHash IN (<iriHashes>) "
@@ -120,14 +121,22 @@ public interface OntologyReferenceDAO {
    * A property with several matching domain classes comes back once per match, and the caller drops
    * the repeats, because Postgres rejects {@code FOR UPDATE} with {@code DISTINCT}.
    */
+  // The index keeps the locking read inside the ontology's key range. Without it MySQL scans every
+  // ontology's references for a heavily referenced class and locks them all.
   @ConnectionAwareSqlQuery(
       value =
-          SIBLINGS_FROM
+          SIBLINGS_SELECT
+              + "FORCE INDEX (ontology_reference_target_index) "
+              + SIBLINGS_JOIN_ON
               + "JSON_UNQUOTE(JSON_EXTRACT(p.json, '$.isDisplayName')) = 'true'"
               + SIBLINGS_WHERE,
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
-      value = SIBLINGS_FROM + "p.json ->> 'isDisplayName' = 'true'" + SIBLINGS_WHERE,
+      value =
+          SIBLINGS_SELECT
+              + SIBLINGS_JOIN_ON
+              + "p.json ->> 'isDisplayName' = 'true'"
+              + SIBLINGS_WHERE,
       connectionType = POSTGRES)
   List<String> displayNameSiblings(
       @BindUUID("ontologyId") UUID ontologyId,

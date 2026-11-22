@@ -190,8 +190,9 @@ public class NativeOntologyPartialImportPropertyIT extends BaseOntologyApprovalI
   }
 
   @Test
-  void aCsvRowThatAddsADomainClassWithADisplayNamePropertyIsRefusedByPreviewAndApply(
-      TestNamespace ns) {
+  void
+      aCsvRowThatAddsADomainClassWithADisplayNamePropertyIsRefusedByPreviewAndAForgedUpdateIsRefusedByApply(
+          TestNamespace ns) {
     final var client = SdkClients.adminClient();
     final Ontology ontology = createOntology(ns, "domainSibling");
     final String both =
@@ -226,9 +227,45 @@ public class NativeOntologyPartialImportPropertyIT extends BaseOntologyApprovalI
     assertEquals(NativeOntologyImportItemStatus.SKIPPED, item.getStatus());
     assertTrue(item.getReason().contains("at most one display-name property"), item.getReason());
     assertEquals(0, preview.getChangeSet().getOperations().size());
+    final URI account =
+        URI.create("https://example.org/displayNames/" + ns.shortPrefix() + "/Account");
+    final URI ledger =
+        URI.create("https://example.org/displayNames/" + ns.shortPrefix() + "/Ledger");
+    assertEquals(List.of(account), storedProperty(ontology, "accountName").getDomain());
+
+    final NativeOntologyImportPreview described =
+        client
+            .ontologies()
+            .previewImport(
+                ontology.getId(),
+                csvOf(
+                    ns,
+                    both.replace(
+                        "rdfs:label \"accountName\" ;",
+                        "rdfs:label \"accountName\" ; rdfs:comment \"The account name\" ;")));
+    final OntologyChangeOperation forged =
+        JsonUtils.deepCopy(
+            described.getChangeSet().getOperations().stream()
+                .filter(operation -> operation.getProperty() != null)
+                .findFirst()
+                .orElseThrow(),
+            OntologyChangeOperation.class);
+    assertEquals(1, described.getChangeSet().getOperations().size());
+    forged.getProperty().setDomain(List.of(account, ledger));
+    final OpenMetadataException refusal =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> apply(ns, ontology, described, List.of(forged), "forgedDomain"));
+
+    assertEquals(400, refusal.getStatusCode());
     assertEquals(
-        List.of(URI.create("https://example.org/displayNames/" + ns.shortPrefix() + "/Account")),
-        storedProperty(ontology, "accountName").getDomain());
+        "Ontology validation failed: A class has at most one display-name property, but "
+            + account.toString().replace("/Account", "/accountName")
+            + " and "
+            + account.toString().replace("/Account", "/ledgerName")
+            + " both name the same class",
+        refusal.getMessage());
+    assertEquals(List.of(account), storedProperty(ontology, "accountName").getDomain());
   }
 
   private static OntologyProperty storedProperty(Ontology ontology, String name) {
