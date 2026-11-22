@@ -172,6 +172,15 @@ final class OntologyTestDatabase {
         .dropWhile(statement -> !statement.contains("CREATE TABLE IF NOT EXISTS ontology_entity ("))
         .filter(statement -> statement.toLowerCase(Locale.ROOT).contains("ontology"))
         .forEach(handle::execute);
+    // The shape table is created by the next release's migration, which holds only ontology DDL.
+    MigrationFile.parseSQLFile(
+            repositoryRoot()
+                .resolve("bootstrap/sql/migrations/native/2.2.0")
+                .resolve(dialect == ConnectionType.MYSQL ? "mysql" : "postgres")
+                .resolve("schemaChanges.sql")
+                .toFile(),
+            dialect)
+        .forEach(handle::execute);
   }
 
   static Path repositoryRoot() {
