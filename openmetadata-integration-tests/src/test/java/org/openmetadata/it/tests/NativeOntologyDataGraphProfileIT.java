@@ -94,6 +94,104 @@ class NativeOntologyDataGraphProfileIT extends BaseOntologyApprovalIT {
     }
   }
 
+  @Test
+  void aBindingsPageCarriesTheFactsOfEachTableItsReaderMayProfileView(final TestNamespace ns) {
+    final var ontology = createOntology(ns, "bindingFacts");
+    final var concept = declareClass(ontology, "Customer", CUSTOMER);
+    final var schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
+    final var all = NativeOntologyPageFixtures.sortedTables(ns, schema, 7);
+    bindAll(concept, all);
+    final Table sampled = all.get(4);
+    final Table whole = all.get(5);
+    final Table unprofiled = all.get(6);
+    put(sampled, profile(PROFILED_AT, (double) ROW_COUNT, 10.0));
+    put(whole, profile(PROFILED_AT, 7.0, null));
+
+    assertBindingFacts(admin(), ontology, sampled, whole, unprofiled, true, true);
+    try (var fixtures = new RdfAccessFixtures("bindingProfile" + ns.shortPrefix())) {
+      final var ownerOnly =
+          fixtures.denyRole(MetadataOperation.VIEW_DATA_PROFILE, Entity.TABLE, "!isOwner()");
+      final OpenMetadataClient owner =
+          client(fixtures.userToken("bindingOwner", List.of(ownerOnly.getId())));
+      ownBy(sampled, readerReference(owner));
+      assertBindingFacts(owner, ontology, sampled, whole, unprofiled, true, false);
+    }
+    try (var fixtures = new RdfAccessFixtures("bindingDenied" + ns.shortPrefix())) {
+      final var denied = fixtures.denyRole(MetadataOperation.VIEW_DATA_PROFILE, Entity.TABLE);
+      final OpenMetadataClient reader =
+          client(fixtures.userToken("bindingReader", List.of(denied.getId())));
+      assertBindingFacts(reader, ontology, sampled, whole, unprofiled, false, false);
+    }
+  }
+
+  @Test
+  void aLaterClustersPageCarriesTheFactsOfItsNewTables(final TestNamespace ns) {
+    final var ontology = createOntology(ns, "laterPageFacts");
+    final var customer = declareClass(ontology, "Customer", CUSTOMER);
+    final var order = declareClass(ontology, "Order", OntologyBindingFixtures.ORDER);
+    final var schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
+    final var customers = tables(ns, schema, 2);
+    final var orders = tables(ns, schema, 1);
+    bindAll(customer, customers);
+    bindAll(order, orders);
+    put(customers.get(0), profile(PROFILED_AT, 11.0, null));
+    put(orders.getFirst(), profile(PROFILED_AT, (double) ROW_COUNT, 10.0));
+
+    final var first = graphPage(admin(), ontology, List.of(), clusterPage(0, 1));
+    final var second =
+        graphPage(
+            admin(), ontology, first.getLoaded(), clusterPage(first.getNextClusterOffset(), 1));
+
+    assertEquals(
+        List.of(customer.getId()),
+        first.getClusters().stream().map(cluster -> cluster.getConcept().getId()).toList());
+    assertEquals(
+        List.of(order.getId()),
+        second.getClusters().stream().map(cluster -> cluster.getConcept().getId()).toList());
+    final var added = second.getClusters().getFirst().getAssets().getFirst();
+    assertEquals(orders.getFirst().getId(), added.getAsset().getId());
+    assertEquals(ROW_COUNT, added.getRowCount());
+    assertEquals(PROFILED_AT, added.getProfiledAt());
+    assertTrue(added.getSampled());
+  }
+
+  /** The first page holds four tables, so the rest of the class arrives as a bindings page. */
+  private static void assertBindingFacts(
+      final OpenMetadataClient caller,
+      final org.openmetadata.schema.entity.data.Ontology ontology,
+      final Table sampled,
+      final Table whole,
+      final Table unprofiled,
+      final boolean seesSampled,
+      final boolean seesWhole) {
+    final var first = graphPage(caller, ontology, List.of(), page());
+    final var cluster = first.getClusters().getFirst();
+    final var prefix = first.getLoaded().getFirst();
+    final var next =
+        graphPage(
+            caller,
+            ontology,
+            first.getLoaded(),
+            NativeOntologyPageFixtures.bindingsPage(prefix, 10, cluster.getAfter()));
+
+    final var assets =
+        next.getBindings().getAssets().stream()
+            .collect(Collectors.toMap(asset -> asset.getAssetId(), Function.identity()));
+    assertEquals(3, assets.size());
+    final var sampledAsset = assets.get(sampled.getId());
+    assertEquals(seesSampled ? ROW_COUNT : null, sampledAsset.getRowCount());
+    assertEquals(seesSampled ? PROFILED_AT : null, sampledAsset.getProfiledAt());
+    assertEquals(seesSampled ? Boolean.TRUE : null, sampledAsset.getSampled());
+    final var wholeAsset = assets.get(whole.getId());
+    assertEquals(seesWhole ? 7L : null, wholeAsset.getRowCount());
+    assertEquals(seesWhole ? PROFILED_AT : null, wholeAsset.getProfiledAt());
+    assertEquals(seesWhole ? Boolean.FALSE : null, wholeAsset.getSampled());
+    final var bare = assets.get(unprofiled.getId());
+    assertNull(bare.getRowCount());
+    assertNull(bare.getProfiledAt());
+    assertNull(bare.getSampled());
+  }
+
   /** The assets of {@code POST /dataGraph/pages} and of {@code GET /dataGraph}, in that order. */
   private static List<Map<UUID, NativeOntologyClusterAsset>> bothEndpoints(
       final OpenMetadataClient caller, final Fixture fixture) {

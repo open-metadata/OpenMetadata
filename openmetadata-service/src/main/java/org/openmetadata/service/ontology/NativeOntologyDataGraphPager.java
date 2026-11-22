@@ -167,6 +167,7 @@ public final class NativeOntologyDataGraphPager {
     if (!Objects.equals(page.getRevision(), prefix.getBindingRevision())) {
       throw changedBindings();
     }
+    graph.addProfileFacts(scope.access(), page);
     prefix.withThroughAssetId(
         through(
             prefix.getThroughAssetId(),

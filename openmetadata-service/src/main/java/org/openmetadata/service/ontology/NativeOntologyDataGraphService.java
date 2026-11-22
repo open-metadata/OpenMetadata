@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.api.data.NativeOntologyAssetCluster;
@@ -42,6 +43,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyAxiomType;
+import org.openmetadata.schema.type.OntologyConceptBindingsResponse;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.Relationship;
@@ -152,43 +154,66 @@ public final class NativeOntologyDataGraphService {
    * may not profile-view, is left as it is.
    */
   void addProfileFacts(final Access access, final List<Cluster> clusters) {
-    final Map<String, List<NativeOntologyClusterAsset>> tables = new LinkedHashMap<>();
-    for (final var cluster : clusters) {
-      for (final var asset : cluster.response().getAssets()) {
-        final var reference = asset.getAsset();
-        if (Entity.TABLE.equals(reference.getType())
-            && !nullOrEmpty(reference.getFullyQualifiedName())) {
-          tables
-              .computeIfAbsent(
-                  FullyQualifiedName.buildHash(reference.getFullyQualifiedName()),
-                  hash -> new ArrayList<>())
-              .add(asset);
-        }
+    fillProfileFacts(
+        access,
+        clusters.stream()
+            .flatMap(cluster -> cluster.response().getAssets().stream())
+            .map(
+                asset ->
+                    new FactSlot(
+                        asset.getAsset(),
+                        facts ->
+                            asset
+                                .withRowCount(facts.rowCount())
+                                .withProfiledAt(facts.profiledAt())
+                                .withSampled(facts.sampled())))
+            .toList());
+  }
+
+  /** The same facts, under the same rules, for the tables of one page of a concept's bindings. */
+  void addProfileFacts(final Access access, final OntologyConceptBindingsResponse page) {
+    fillProfileFacts(
+        access,
+        page.getAssets().stream()
+            .map(
+                asset ->
+                    new FactSlot(
+                        asset.getAsset(),
+                        facts ->
+                            asset
+                                .withRowCount(facts.rowCount())
+                                .withProfiledAt(facts.profiledAt())
+                                .withSampled(facts.sampled())))
+            .toList());
+  }
+
+  private void fillProfileFacts(final Access access, final List<FactSlot> slots) {
+    final Map<String, List<FactSlot>> tables = new LinkedHashMap<>();
+    for (final var slot : slots) {
+      final var reference = slot.reference();
+      if (Entity.TABLE.equals(reference.getType())
+          && !nullOrEmpty(reference.getFullyQualifiedName())) {
+        tables
+            .computeIfAbsent(
+                FullyQualifiedName.buildHash(reference.getFullyQualifiedName()),
+                hash -> new ArrayList<>())
+            .add(slot);
       }
     }
     final var permitted =
         viewableIds(
             access,
-            tables.values().stream().map(assets -> assets.getFirst().getAsset()).toList(),
+            tables.values().stream().map(group -> group.getFirst().reference()).toList(),
             MetadataOperation.VIEW_DATA_PROFILE);
     final var fqns =
         tables.values().stream()
             .map(List::getFirst)
-            .filter(asset -> permitted.contains(asset.getAsset().getId()))
-            .map(asset -> asset.getAsset().getFullyQualifiedName())
+            .filter(slot -> permitted.contains(slot.reference().getId()))
+            .map(slot -> slot.reference().getFullyQualifiedName())
             .toList();
     if (!fqns.isEmpty()) {
       latestProfileFacts(fqns)
-          .forEach(
-              (hash, facts) ->
-                  tables
-                      .get(hash)
-                      .forEach(
-                          asset ->
-                              asset
-                                  .withRowCount(facts.rowCount())
-                                  .withProfiledAt(facts.profiledAt())
-                                  .withSampled(facts.sampled())));
+          .forEach((hash, facts) -> tables.get(hash).forEach(slot -> slot.sink().accept(facts)));
     }
   }
 
@@ -553,6 +578,9 @@ public final class NativeOntologyDataGraphService {
                   : null);
     }
   }
+
+  /** A table reference on a page, and where its profile facts go once they are read. */
+  private record FactSlot(EntityReference reference, Consumer<TableProfileFacts> sink) {}
 
   record Cluster(OntologyConcept concept, NativeOntologyAssetCluster response) {}
 }
