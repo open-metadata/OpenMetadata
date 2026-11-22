@@ -793,6 +793,33 @@ class OntologyStructureValidatorTest {
             .getValid());
   }
 
+  @Test
+  void aClassHasAtMostOneDisplayNameProperty() {
+    final var customer = concept("Customer");
+    final var order = concept("Order");
+    final var name = displayName("name", customer);
+    final var label = displayName("label", customer);
+    final var orderName = displayName("orderName", order);
+    final var both = displayName("both", customer, order);
+
+    assertEquals(List.of(), violations(customer, order, name, orderName));
+    assertEquals(
+        List.of("DUPLICATE_DISPLAY_NAME /isDisplayName", "DUPLICATE_DISPLAY_NAME /isDisplayName"),
+        violations(customer, name, label));
+    assertEquals(
+        List.of("DUPLICATE_DISPLAY_NAME /isDisplayName", "DUPLICATE_DISPLAY_NAME /isDisplayName"),
+        violations(customer, order, orderName, both));
+    final String pair =
+        "A class has at most one display-name property, but %s and %s both name the same class";
+    assertEquals(
+        List.of(
+            pair.formatted(label.getIri(), name.getIri()),
+            pair.formatted(name.getIri(), label.getIri())),
+        messages(customer, name, label));
+    assertEquals(List.of(), violations(customer, name, label.withIsDisplayName(null)));
+    assertEquals(List.of(), violations(customer, name, label.withIsDisplayName(false)));
+  }
+
   private static OntologyReleaseStructureReport validate(OntologyDefinition... definitions) {
     return OntologyStructureValidator.validate(
         RELEASE, Arrays.stream(definitions).map(value -> member(RELEASE.getId(), value)).toList());
@@ -831,6 +858,12 @@ class OntologyStructureValidatorTest {
 
   private static OntologyProperty property(URI iri, OntologyPropertyKind kind) {
     return new OntologyProperty().withId(UUID.randomUUID()).withIri(iri).withKind(kind);
+  }
+
+  private static OntologyProperty displayName(String name, OntologyConcept... classes) {
+    return property(URI.create("urn:property:" + name), OntologyPropertyKind.DATA)
+        .withDomain(Arrays.stream(classes).map(OntologyConcept::getIri).toList())
+        .withIsDisplayName(true);
   }
 
   private static OntologyConcept concept(String name) {

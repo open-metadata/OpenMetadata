@@ -45,6 +45,7 @@ final class OntologyWorkingModel {
           "kind",
           "domain",
           "range",
+          "isDisplayName",
           "inverse",
           "propertyChain",
           "disjointWith",
@@ -82,6 +83,10 @@ final class OntologyWorkingModel {
         if (change.after() instanceof OntologyAxiom axiom
             && !Boolean.TRUE.equals(axiom.getDeleted())) {
           changedRules.add(axiom);
+        }
+        if (change.after() instanceof OntologyProperty property
+            && Boolean.TRUE.equals(property.getIsDisplayName())) {
+          context.displayNameSiblings(property);
         }
         if (change.before() instanceof OntologyEntityInterface declaration) {
           context.dependents(Set.of(declaration.getIri().toString()));
@@ -271,6 +276,33 @@ final class OntologyWorkingModel {
         }
         pending.clear();
         pending.addAll(next);
+      }
+    }
+
+    /**
+     * The stored display-name properties of the classes this one names, so the rule sees them. One
+     * read returns only those rows, so a heavily referenced class costs nothing extra and the
+     * write cannot fail on its reference count. The per-ontology lock every write takes before it
+     * validates serializes two writes that flag different properties of one class. The read is a join
+     * under {@code FOR UPDATE}, so on MySQL it sees what the first write committed in both the
+     * property table and the reference table, whatever the transaction's snapshot holds.
+     */
+    void displayNameSiblings(final OntologyProperty property) {
+      final List<String> domain =
+          listOrEmpty(property.getDomain()).stream()
+              .map(URI::toString)
+              .distinct()
+              .map(DigestUtils::sha256Hex)
+              .toList();
+      if (domain.isEmpty()) {
+        return;
+      }
+      for (final String json :
+          dao.ontologyReferenceDAO().displayNameSiblings(ontologyId, domain, LIMIT)) {
+        final OntologyProperty sibling = JsonUtils.readValue(json, OntologyProperty.class);
+        if (!definitions.containsKey(sibling.getId())) {
+          add(sibling, false);
+        }
       }
     }
 

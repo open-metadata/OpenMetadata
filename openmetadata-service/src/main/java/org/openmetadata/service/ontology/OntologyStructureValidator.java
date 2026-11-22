@@ -371,6 +371,7 @@ public final class OntologyStructureValidator {
           "/kind",
           "The closure declares incompatible property kinds for " + property.getIri());
     }
+    validateDisplayName(member, property);
     if (property.getInverse() != null) {
       requireProperty(member, property.getInverse(), OntologyPropertyKind.OBJECT, "/inverse");
     }
@@ -399,6 +400,38 @@ public final class OntologyStructureValidator {
               : "/propertyChain",
           "Property chains, inverses and superproperties do not admit a regular property order");
     }
+  }
+
+  /** A class has at most one data property that names its instances. */
+  private void validateDisplayName(
+      final OntologyReleaseMember member, final OntologyProperty property) {
+    if (!Boolean.TRUE.equals(property.getIsDisplayName())) {
+      return;
+    }
+    final Set<String> domain =
+        listOrEmpty(property.getDomain()).stream().map(URI::toString).collect(Collectors.toSet());
+    properties.values().stream()
+        .flatMap(List::stream)
+        .filter(other -> !other.getId().equals(property.getId()))
+        .filter(other -> Boolean.TRUE.equals(other.getIsDisplayName()))
+        .filter(other -> !Boolean.TRUE.equals(other.getDeleted()))
+        .filter(
+            other ->
+                listOrEmpty(other.getDomain()).stream()
+                    .map(URI::toString)
+                    .anyMatch(domain::contains))
+        .findFirst()
+        .ifPresent(
+            other ->
+                add(
+                    member,
+                    OntologyProfileViolationCode.DUPLICATE_DISPLAY_NAME,
+                    "/isDisplayName",
+                    "A class has at most one display-name property, but "
+                        + property.getIri()
+                        + " and "
+                        + other.getIri()
+                        + " both name the same class"));
   }
 
   private void validateSimplePropertyUse(

@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -531,6 +532,37 @@ class OntologyReleaseProjectionTest {
     } finally {
       model.close();
     }
+  }
+
+  @Test
+  void displayNameIntentSurvivesTurtleExportAndImport() {
+    final Bundle bundle =
+        bundle(
+            List.of(
+                property("name").withKind(OntologyPropertyKind.DATA).withIsDisplayName(true),
+                property("code").withKind(OntologyPropertyKind.DATA)));
+    final Model exported =
+        new OntologyReleaseProjection().build(bundle.release(), bundle.members());
+    try {
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      RDFDataMgr.write(bytes, exported, RdfSerializationFormat.TURTLE.rdfFormat());
+      final Model parsed =
+          new NativeOntologyRdfImporter()
+              .parse(bytes.toString(StandardCharsets.UTF_8), RdfSerializationFormat.TURTLE);
+      try {
+        final var flags =
+            NativeOntologyRdfImporter.read(parsed).properties().stream()
+                .collect(
+                    java.util.stream.Collectors.toMap(
+                        p -> p.getIri().toString(), p -> String.valueOf(p.getIsDisplayName())));
+        assertEquals(Map.of(EX + "name", "true", EX + "code", "null"), flags);
+      } finally {
+        parsed.close();
+      }
+    } finally {
+      exported.close();
+    }
+    assertNativeReimportIsNoOp(bundle, RdfSerializationFormat.TURTLE);
   }
 
   private static Stream<List<OntologyLiteral>> enumeratedValues() {
