@@ -79,6 +79,69 @@ public class OntologyPropertyResourceIT
   }
 
   @Test
+  void aDataPropertyCanBeItsClassDisplayNameAndEachClassHasOne(TestNamespace ns) {
+    final var request = createMinimalRequest(ns).withKind(OntologyPropertyKind.DATA);
+    final var ontology = SdkClients.adminClient().ontologies().getByName(request.getOntology());
+    final URI customer =
+        URI.create("https://example.org/display/" + ns.shortPrefix() + "/Customer");
+    final URI order = URI.create("https://example.org/display/" + ns.shortPrefix() + "/Order");
+    BaseOntologyApprovalIT.declareClass(ontology, "Customer", customer);
+    BaseOntologyApprovalIT.declareClass(ontology, "Order", order);
+
+    final OntologyProperty first =
+        createEntity(request.withDomain(List.of(customer)).withIsDisplayName(true));
+    assertEquals(true, getEntity(first.getId().toString()).getIsDisplayName());
+
+    final CreateOntologyProperty second =
+        createRequest(ns.prefix("secondName"), ns)
+            .withKind(OntologyPropertyKind.DATA)
+            .withDomain(List.of(customer))
+            .withIsDisplayName(true);
+    final OpenMetadataException rejected =
+        assertThrows(OpenMetadataException.class, () -> createEntity(second));
+    assertEquals(400, rejected.getStatusCode());
+    assertTrue(rejected.getMessage().contains("at most one display-name property"));
+
+    final OntologyProperty other = createEntity(second.withDomain(List.of(order)));
+    assertEquals(true, getEntity(other.getId().toString()).getIsDisplayName());
+    other.setDomain(List.of(customer));
+    assertPropertyFieldRejected(other, "domain", List.of(customer));
+    assertEquals(List.of(order), getEntity(other.getId().toString()).getDomain());
+
+    final OntologyProperty cleared = getEntity(first.getId().toString());
+    cleared.setIsDisplayName(null);
+    final OntologyProperty updated = entityService().update(cleared.getId().toString(), cleared);
+    assertEquals(null, updated.getIsDisplayName());
+    final var move = JsonUtils.getObjectMapper().createArrayNode();
+    move.addObject()
+        .put("op", "replace")
+        .put("path", "/domain/0")
+        .put("value", customer.toString());
+    assertEquals(
+        customer.toString(),
+        entityService().patch(other.getId(), move).getDomain().getFirst().toString());
+  }
+
+  @Test
+  void onlyADataPropertyMayBeADisplayName(TestNamespace ns) {
+    final var request = createMinimalRequest(ns).withIsDisplayName(true);
+    for (final OntologyPropertyKind kind :
+        List.of(OntologyPropertyKind.OBJECT, OntologyPropertyKind.ANNOTATION)) {
+      assertEquals(
+          400,
+          assertThrows(OpenMetadataException.class, () -> createEntity(request.withKind(kind)))
+              .getStatusCode());
+    }
+  }
+
+  @Test
+  void aPropertyWithoutTheFlagReadsBackWithoutIt(TestNamespace ns) {
+    final OntologyProperty created =
+        createEntity(createMinimalRequest(ns).withKind(OntologyPropertyKind.DATA));
+    assertEquals(null, getEntity(created.getId().toString()).getIsDisplayName());
+  }
+
+  @Test
   void enumerationMetadataIsValidatedOnEveryWrite(TestNamespace ns) {
     final CreateOntologyProperty request =
         createMinimalRequest(ns).withEnumValues(List.of(new OntologyLiteral().withValue("Gold")));

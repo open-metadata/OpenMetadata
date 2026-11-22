@@ -47,6 +47,7 @@ public final class OntologyReleaseContent {
           "enumValues",
           "unit",
           "isIdentifier",
+          "isDisplayName",
           "inverse",
           "characteristics",
           "propertyChain",

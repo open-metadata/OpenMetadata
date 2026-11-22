@@ -46,6 +46,9 @@
     "isIdentifier": {
       "$ref": "../../entity/data/ontologyProperty.json#/properties/isIdentifier"
     },
+    "isDisplayName": {
+      "$ref": "../../entity/data/ontologyProperty.json#/properties/isDisplayName"
+    },
     "inverse": {
       "$ref": "../../entity/data/ontologyProperty.json#/properties/inverse"
     },

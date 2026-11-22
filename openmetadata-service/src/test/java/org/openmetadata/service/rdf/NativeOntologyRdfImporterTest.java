@@ -435,6 +435,44 @@ class NativeOntologyRdfImporterTest {
   }
 
   @Test
+  void aDisplayNameFlagIsReadAndAbsenceLeavesNoFlag() {
+    final var document =
+        readDocument(
+            """
+            ex:name a owl:DatatypeProperty ;
+              <https://open-metadata.org/ontology/displayNameIntent> true .
+            ex:code a owl:DatatypeProperty .
+            """);
+
+    final var byIri =
+        document.properties().stream()
+            .collect(java.util.stream.Collectors.toMap(p -> p.getIri().toString(), p -> p));
+    assertEquals(true, byIri.get("https://example.org/name").getIsDisplayName());
+    assertNull(byIri.get("https://example.org/code").getIsDisplayName());
+  }
+
+  @Test
+  void aDisplayNameFlagThatIsNotTrueIsRefused() {
+    for (final String value : List.of("false", "\"true\"", "\"true\"^^xsd:string")) {
+      final var model =
+          importer.parse(
+              TURTLE_PREFIXES
+                  + "ex:name a owl:DatatypeProperty ;"
+                  + " <https://open-metadata.org/ontology/displayNameIntent> "
+                  + value
+                  + " .",
+              RdfSerializationFormat.TURTLE);
+      try {
+        final var thrown =
+            assertThrows(BadRequestException.class, () -> NativeOntologyRdfImporter.read(model));
+        assertEquals("Display-name intent must be true", thrown.getMessage(), value);
+      } finally {
+        model.close();
+      }
+    }
+  }
+
+  @Test
   void skippedReportStaysSmallWhateverTheSourceStates() {
     final var document =
         readDocument(

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.OntologyEntityInterface;
@@ -45,6 +46,7 @@ final class OntologyWorkingModel {
           "kind",
           "domain",
           "range",
+          "isDisplayName",
           "inverse",
           "propertyChain",
           "disjointWith",
@@ -82,6 +84,10 @@ final class OntologyWorkingModel {
         if (change.after() instanceof OntologyAxiom axiom
             && !Boolean.TRUE.equals(axiom.getDeleted())) {
           changedRules.add(axiom);
+        }
+        if (change.after() instanceof OntologyProperty property
+            && Boolean.TRUE.equals(property.getIsDisplayName())) {
+          context.displayNameSiblings(property);
         }
         if (change.before() instanceof OntologyEntityInterface declaration) {
           context.dependents(Set.of(declaration.getIri().toString()));
@@ -271,6 +277,32 @@ final class OntologyWorkingModel {
         }
         pending.clear();
         pending.addAll(next);
+      }
+    }
+
+    /** The other display-name properties of the classes this one names, so the rule sees them. */
+    void displayNameSiblings(final OntologyProperty property) {
+      final Set<String> domain =
+          listOrEmpty(property.getDomain()).stream().map(URI::toString).collect(Collectors.toSet());
+      if (domain.isEmpty()) {
+        return;
+      }
+      final var references =
+          dao.ontologyReferenceDAO()
+              .referencingForUpdate(
+                  ontologyId, domain.stream().map(DigestUtils::sha256Hex).toList(), LIMIT + 1);
+      requireBound(references.size());
+      for (final var reference : references) {
+        final var source = reference.getSource();
+        if (domain.contains(reference.getIri().toString())
+            && Entity.ONTOLOGY_PROPERTY.equals(source.getType())
+            && !definitions.containsKey(source.getId())) {
+          final String json =
+              dao.ontologyPropertyDAO().findJsonByIdForUpdate(source.getId(), Include.NON_DELETED);
+          if (json != null) {
+            add(JsonUtils.readValue(json, OntologyProperty.class), false);
+          }
+        }
       }
     }
 
