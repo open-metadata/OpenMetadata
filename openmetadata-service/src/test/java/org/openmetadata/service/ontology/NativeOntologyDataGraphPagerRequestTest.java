@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.macasaet.fernet.Key;
@@ -171,6 +172,22 @@ class NativeOntologyDataGraphPagerRequestTest {
         pager().page(READER, ONTOLOGY, request(loaded, clusters(48, 12)));
     assertEquals(59, page.getLoaded().size());
     assertEquals(53, page.getNextClusterOffset());
+  }
+
+  @Test
+  void profileFactsAreComputedOnlyForTheClustersNotAlreadyLoaded() {
+    final var loaded = List.of(prefix(1, null));
+    givenVisible(1, 2);
+    final var ranked = List.of(new ConceptAssetCount(id(1), 1), new ConceptAssetCount(id(2), 1));
+    when(store.boundConcepts(ONTOLOGY, 2, 0)).thenReturn(ranked);
+    when(store.countBoundConcepts(ONTOLOGY)).thenReturn(2);
+    final var repeated = cluster(concept(1));
+    final var fresh = cluster(concept(2));
+    when(graph.clusters(any(), eq(ranked), eq(4))).thenReturn(List.of(repeated, fresh));
+    final NativeOntologyDataGraphPage page =
+        pager().page(READER, ONTOLOGY, request(loaded, clusters(0, 2)));
+    assertEquals(1, page.getClusters().size());
+    verify(graph).addProfileFacts(any(), eq(List.of(fresh)));
   }
 
   private NativeOntologyDataGraphPager pager() {

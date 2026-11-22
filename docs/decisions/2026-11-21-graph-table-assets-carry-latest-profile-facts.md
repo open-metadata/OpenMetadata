@@ -4,7 +4,6 @@
 - **Revisions:** v1 2026-11-21 (initial)
 - **Deciders:** Ontology Studio team
 - **Guard:** `TableProfileFactsTest`, `NativeOntologyDataGraphProfileIT`
-- **Related:** 2.1 Ontology Studio release testing
 
 ## Context
 A cluster asset in a native graph page named its table and column count, so a client that wanted a
@@ -22,7 +21,13 @@ stored profile has none of the three, so a missing profile is never reported as 
 `sampled` describes the stored profile, not the table's current profiler settings: it is true when
 the profile records a percentage below 100, or a row sample smaller than the table (or a row sample
 on a profile with no row count). A profile that records no sample is not sampled. `rowCount` itself
-is always measured on the whole table, whatever `sampled` says.
+is always measured on the whole table, whatever `sampled` says. `sampled` reads only
+`profileSample` and `profileSampleType`, so a profile computed on a partition or a custom query
+reports `false`. A row sample is compared with the stored row count as it is, whole number or not.
+
+When one table has several latest profiles with the same timestamp, the one with the larger row
+count wins (a missing count is smallest), then a sampled one over a whole one, so the result does
+not depend on read order.
 
 ## Consequences
 One extra read per page, constant in the number of tables. A client tells "no profile" from "not

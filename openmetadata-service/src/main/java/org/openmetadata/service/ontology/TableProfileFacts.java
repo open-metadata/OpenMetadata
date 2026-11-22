@@ -1,5 +1,5 @@
 /*
- *  Copyright 2026 OpenMetadata
+ *  Copyright 2026 Collate
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.ontology;
 
+import java.util.Comparator;
 import org.openmetadata.schema.type.TableProfile;
 
 /**
@@ -23,6 +24,20 @@ import org.openmetadata.schema.type.TableProfile;
  */
 record TableProfileFacts(Long rowCount, long profiledAt, boolean sampled) {
   private static final double FULL_PERCENTAGE = 100d;
+  private static final Comparator<TableProfileFacts> RECENCY =
+      Comparator.comparingLong(TableProfileFacts::profiledAt)
+          .thenComparing(
+              TableProfileFacts::rowCount, Comparator.nullsFirst(Comparator.naturalOrder()))
+          .thenComparing(TableProfileFacts::sampled);
+
+  /**
+   * The later of two profiles of one table. Equal timestamps, which differing operations can
+   * produce, are broken by the larger row count (absent is smallest), then by sampled over whole,
+   * so the outcome never depends on the order rows are read in.
+   */
+  static TableProfileFacts latest(final TableProfileFacts first, final TableProfileFacts second) {
+    return RECENCY.compare(second, first) > 0 ? second : first;
+  }
 
   /** Null when the profile carries no timestamp, since such a profile cannot be placed in time. */
   static TableProfileFacts from(final TableProfile profile) {
@@ -30,7 +45,7 @@ record TableProfileFacts(Long rowCount, long profiledAt, boolean sampled) {
       return null;
     }
     final Long rowCount = exactRowCount(profile.getRowCount());
-    return new TableProfileFacts(rowCount, profile.getTimestamp(), sampled(profile, rowCount));
+    return new TableProfileFacts(rowCount, profile.getTimestamp(), sampled(profile));
   }
 
   private static Long exactRowCount(final Number rowCount) {
@@ -42,13 +57,14 @@ record TableProfileFacts(Long rowCount, long profiledAt, boolean sampled) {
     return wholeAndNonNegative && value < Long.MAX_VALUE ? (long) value : null;
   }
 
-  private static boolean sampled(final TableProfile profile, final Long rowCount) {
+  private static boolean sampled(final TableProfile profile) {
     final Number sample = profile.getProfileSample();
     if (sample == null) {
       return false;
     }
     if (profile.getProfileSampleType() == TableProfile.ProfileSampleType.ROWS) {
-      return rowCount == null || sample.doubleValue() < rowCount;
+      final Number rowCount = profile.getRowCount();
+      return rowCount == null || sample.doubleValue() < rowCount.doubleValue();
     }
     return sample.doubleValue() < FULL_PERCENTAGE;
   }

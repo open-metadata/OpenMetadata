@@ -10,10 +10,13 @@ import static org.openmetadata.it.tests.OntologyBindingFixtures.CUSTOMER;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.bindAll;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.client;
+import static org.openmetadata.it.tests.OntologyBindingFixtures.graph;
+import static org.openmetadata.it.tests.OntologyBindingFixtures.readerReference;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.tables;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -24,8 +27,10 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.api.data.NativeOntologyClusterAsset;
+import org.openmetadata.schema.api.data.NativeOntologyDataGraph;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -41,16 +46,38 @@ class NativeOntologyDataGraphProfileIT extends BaseOntologyApprovalIT {
   @Test
   void aViewableProfiledTableReturnsItsFactsAndAnUnprofiledOneReturnsNone(final TestNamespace ns) {
     final var fixture = profiledFixture(ns);
-    final var assets = assetsById(graphPage(admin(), fixture.ontology(), List.of(), page()));
-    final var sampled = assets.get(fixture.sampled().getId());
-    assertEquals(ROW_COUNT, sampled.getRowCount());
-    assertEquals(PROFILED_AT, sampled.getProfiledAt());
-    assertTrue(sampled.getSampled());
-    final var whole = assets.get(fixture.whole().getId());
-    assertEquals(7L, whole.getRowCount());
-    assertEquals(PROFILED_AT, whole.getProfiledAt());
-    assertFalse(whole.getSampled());
-    assertNoFacts(assets.get(fixture.unprofiled().getId()));
+    for (final var assets : bothEndpoints(admin(), fixture)) {
+      final var sampled = assets.get(fixture.sampled().getId());
+      assertEquals(ROW_COUNT, sampled.getRowCount());
+      assertEquals(PROFILED_AT, sampled.getProfiledAt());
+      assertTrue(sampled.getSampled());
+      final var whole = assets.get(fixture.whole().getId());
+      assertEquals(7L, whole.getRowCount());
+      assertEquals(PROFILED_AT, whole.getProfiledAt());
+      assertFalse(whole.getSampled());
+      assertNoFacts(assets.get(fixture.unprofiled().getId()));
+    }
+  }
+
+  @Test
+  void aReaderGetsTheFactsOfTheProfiledTableTheyOwnAndNoneOfTheOthers(final TestNamespace ns) {
+    final var fixture = profiledFixture(ns);
+    try (var fixtures = new RdfAccessFixtures("profileOwner" + ns.shortPrefix())) {
+      final var denied =
+          fixtures.denyRole(MetadataOperation.VIEW_DATA_PROFILE, Entity.TABLE, "!isOwner()");
+      final OpenMetadataClient reader =
+          client(fixtures.userToken("owner", List.of(denied.getId())));
+      ownBy(fixture.sampled(), readerReference(reader));
+      for (final var assets : bothEndpoints(reader, fixture)) {
+        assertEquals(3, assets.size());
+        final var owned = assets.get(fixture.sampled().getId());
+        assertEquals(ROW_COUNT, owned.getRowCount());
+        assertEquals(PROFILED_AT, owned.getProfiledAt());
+        assertTrue(owned.getSampled());
+        assertNoFacts(assets.get(fixture.whole().getId()));
+        assertNoFacts(assets.get(fixture.unprofiled().getId()));
+      }
+    }
   }
 
   @Test
@@ -60,10 +87,27 @@ class NativeOntologyDataGraphProfileIT extends BaseOntologyApprovalIT {
       final var denied = fixtures.denyRole(MetadataOperation.VIEW_DATA_PROFILE, Entity.TABLE);
       final OpenMetadataClient reader =
           client(fixtures.userToken("reader", List.of(denied.getId())));
-      final var assets = assetsById(graphPage(reader, fixture.ontology(), List.of(), page()));
-      assertEquals(3, assets.size());
-      assets.values().forEach(NativeOntologyDataGraphProfileIT::assertNoFacts);
+      for (final var assets : bothEndpoints(reader, fixture)) {
+        assertEquals(3, assets.size());
+        assets.values().forEach(NativeOntologyDataGraphProfileIT::assertNoFacts);
+      }
     }
+  }
+
+  /** The assets of {@code POST /dataGraph/pages} and of {@code GET /dataGraph}, in that order. */
+  private static List<Map<UUID, NativeOntologyClusterAsset>> bothEndpoints(
+      final OpenMetadataClient caller, final Fixture fixture) {
+    final NativeOntologyDataGraph graph = graph(caller, fixture.ontology(), "?limit=12");
+    return List.of(
+        assetsById(graphPage(caller, fixture.ontology(), List.of(), page())),
+        graph.getClusters().stream()
+            .flatMap(cluster -> cluster.getAssets().stream())
+            .collect(Collectors.toMap(asset -> asset.getAsset().getId(), Function.identity())));
+  }
+
+  private static void ownBy(final Table table, final EntityReference owner) {
+    final var current = admin().tables().get(table.getId().toString());
+    admin().tables().update(table.getId().toString(), current.withOwners(List.of(owner)));
   }
 
   private static void assertNoFacts(final NativeOntologyClusterAsset asset) {
@@ -72,7 +116,7 @@ class NativeOntologyDataGraphProfileIT extends BaseOntologyApprovalIT {
     assertNull(asset.getSampled());
   }
 
-  private static Map<java.util.UUID, NativeOntologyClusterAsset> assetsById(
+  private static Map<UUID, NativeOntologyClusterAsset> assetsById(
       final NativeOntologyDataGraphPage page) {
     return page.getClusters().stream()
         .flatMap(cluster -> cluster.getAssets().stream())

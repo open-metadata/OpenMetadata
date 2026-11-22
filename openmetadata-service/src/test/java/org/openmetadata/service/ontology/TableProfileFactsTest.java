@@ -36,6 +36,32 @@ class TableProfileFactsTest {
   }
 
   @Test
+  void aRowSampleIsComparedWithTheRawRowCountEvenWhenItIsNotAWholeNumber() {
+    final var small = TableProfileFacts.from(profile(rowsOf("100", "1000.5")));
+    assertTrue(small.sampled());
+    assertNull(small.rowCount());
+    assertFalse(TableProfileFacts.from(profile(rowsOf("2000", "1000.5"))).sampled());
+  }
+
+  @Test
+  void ofTwoProfilesTheLaterWinsAndATieGoesToTheLargerRowCountInEitherOrder() {
+    final var older = new TableProfileFacts(99L, 10L, false);
+    final var newer = new TableProfileFacts(5L, 20L, true);
+    assertEquals(newer, TableProfileFacts.latest(older, newer));
+    assertEquals(newer, TableProfileFacts.latest(newer, older));
+    final var small = new TableProfileFacts(5L, 20L, false);
+    final var large = new TableProfileFacts(50L, 20L, false);
+    final var uncounted = new TableProfileFacts(null, 20L, false);
+    assertEquals(large, TableProfileFacts.latest(small, large));
+    assertEquals(large, TableProfileFacts.latest(large, small));
+    assertEquals(small, TableProfileFacts.latest(uncounted, small));
+    assertEquals(small, TableProfileFacts.latest(small, uncounted));
+    final var whole = new TableProfileFacts(5L, 20L, false);
+    assertEquals(newer, TableProfileFacts.latest(whole, newer));
+    assertEquals(newer, TableProfileFacts.latest(newer, whole));
+  }
+
+  @Test
   void aMissingOrInexactRowCountIsAbsentNeverZero() {
     assertNull(TableProfileFacts.from(profile("{\"timestamp\":7}")).rowCount());
     assertNull(TableProfileFacts.from(profile("{\"timestamp\":7,\"rowCount\":12.5}")).rowCount());
@@ -60,6 +86,14 @@ class TableProfileFactsTest {
     return "{\"timestamp\":1,"
         + (rowCount == null ? "" : "\"rowCount\":" + rowCount + ",")
         + "\"profileSample\":"
+        + sample
+        + ",\"profileSampleType\":\"ROWS\"}";
+  }
+
+  private static String rowsOf(final String sample, final String rowCount) {
+    return "{\"timestamp\":1,\"rowCount\":"
+        + rowCount
+        + ",\"profileSample\":"
         + sample
         + ",\"profileSampleType\":\"ROWS\"}";
   }

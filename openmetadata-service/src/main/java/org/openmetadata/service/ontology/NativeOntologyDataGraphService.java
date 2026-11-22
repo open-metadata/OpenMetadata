@@ -110,6 +110,7 @@ public final class NativeOntologyDataGraphService {
             access,
             store.boundConcepts(ontologyId, query.limit(), query.offset()),
             query.assetsPerConcept());
+    addProfileFacts(access, clusters);
     return new NativeOntologyDataGraph()
         .withClusters(clusters.stream().map(Cluster::response).toList())
         .withEdges(edges(access, ontologyId, clusters, query.edgeLimit()))
@@ -142,7 +143,6 @@ public final class NativeOntologyDataGraphService {
         clusters.add(new Cluster(concept, summary.resolve(concept, resolved)));
       }
     }
-    addProfileFacts(access, clusters);
     return List.copyOf(clusters);
   }
 
@@ -151,7 +151,7 @@ public final class NativeOntologyDataGraphService {
    * read for all tables of the page with one query. A table without a profile, or one the caller
    * may not profile-view, is left as it is.
    */
-  private void addProfileFacts(final Access access, final List<Cluster> clusters) {
+  void addProfileFacts(final Access access, final List<Cluster> clusters) {
     final Map<String, List<NativeOntologyClusterAsset>> tables = new LinkedHashMap<>();
     for (final var cluster : clusters) {
       for (final var asset : cluster.response().getAssets()) {
@@ -194,7 +194,6 @@ public final class NativeOntologyDataGraphService {
 
   private Map<String, TableProfileFacts> latestProfileFacts(final List<String> fqns) {
     final Map<String, TableProfileFacts> facts = new HashMap<>();
-    final Map<String, Long> newest = new HashMap<>();
     for (final var record :
         dao.profilerDataTimeSeriesDao()
             .getLatestExtensionsBatch(fqns, ProfilerDataTimeSeriesDAO.TABLE_PROFILE_EXTENSION)) {
@@ -204,9 +203,8 @@ public final class NativeOntologyDataGraphService {
               ? null
               : TableProfileFacts.from(
                   JsonUtils.convertValue(profile.getProfileData(), TableProfile.class));
-      if (data != null && data.profiledAt() >= newest.getOrDefault(record.entityFQNHash(), 0L)) {
-        newest.put(record.entityFQNHash(), data.profiledAt());
-        facts.put(record.entityFQNHash(), data);
+      if (data != null) {
+        facts.merge(record.entityFQNHash(), data, TableProfileFacts::latest);
       }
     }
     return facts;

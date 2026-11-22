@@ -34,7 +34,7 @@
           "$ref": "../../type/basic.json#/definitions/timestamp"
         },
         "sampled": {
-          "description": "True when that profile's column metrics were computed on a sample, as the profile itself records. Present exactly when profiledAt is.",
+          "description": "True when that profile's column metrics were computed on a sample, as the profile itself records through its profileSample and profileSampleType. Nothing else is read, so a profile computed on a partition or a custom query reports false. Present exactly when profiledAt is.",
           "type": "boolean"
         }
       },
