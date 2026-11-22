@@ -257,6 +257,7 @@ class SqlEngineFamilyTest {
     assertEquals(written, family.inline(statement));
     assertEquals(boundText, bound.text());
     assertEquals(List.of(new ParsedValue.Text(boundPattern)), parsed(bound));
+    assertEquals("50%_[a]!\\", bound.parameters().getFirst().source());
   }
 
   @Test

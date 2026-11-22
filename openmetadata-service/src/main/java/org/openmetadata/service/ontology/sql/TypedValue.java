@@ -24,10 +24,12 @@ import org.openmetadata.schema.type.ColumnDataType;
 public final class TypedValue {
   private final ColumnDataType type;
   private final ParsedValue parsed;
+  private final String source;
 
-  TypedValue(final ColumnDataType type, final ParsedValue parsed) {
+  TypedValue(final ColumnDataType type, final ParsedValue parsed, final String source) {
     this.type = type;
     this.parsed = parsed;
+    this.source = source;
   }
 
   /** The column's data type as the catalog records it. */
@@ -35,18 +37,30 @@ public final class TypedValue {
     return type;
   }
 
+  /** The value as its data type holds it. An engine family writes SQL from this and nothing else. */
   public ParsedValue parsed() {
     return parsed;
   }
 
+  /**
+   * The text the value arrived as: a string as it was written, and a number or a boolean as JSON
+   * writes it. It can differ from the parsed value, as {@code -0} differs from zero.
+   */
+  public String source() {
+    return source;
+  }
+
   @Override
   public boolean equals(final Object other) {
-    return other instanceof TypedValue value && type == value.type && parsed.equals(value.parsed);
+    return other instanceof TypedValue value
+        && type == value.type
+        && parsed.equals(value.parsed)
+        && source.equals(value.source);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(type, parsed);
+    return Objects.hash(type, parsed, source);
   }
 
   /** Names the type only, so a log line never shows a filter value. */

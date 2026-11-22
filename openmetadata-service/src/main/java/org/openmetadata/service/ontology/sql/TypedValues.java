@@ -134,7 +134,10 @@ public final class TypedValues {
       throw new BadRequestException(
           String.format("The value for column %s is null", column.getName()));
     }
-    return new TypedValue(column.getDataType(), parse(kind, column, raw, textOf(column, raw)));
+    final String text = textOf(column, raw);
+    final ParsedValue parsed = parse(kind, column, raw, text);
+    // Only a boolean parses without a text form.
+    return new TypedValue(column.getDataType(), parsed, text == null ? raw.toString() : text);
   }
 
   /** A record key: one value for each key column, in the order of the key. */
@@ -168,7 +171,7 @@ public final class TypedValues {
     if (holdsControlCharacter(text)) {
       throw new BadRequestException("Search text must not hold a control character");
     }
-    return new TypedValue(column.getDataType(), new ParsedValue.Text(text));
+    return new TypedValue(column.getDataType(), new ParsedValue.Text(text), text);
   }
 
   /**
@@ -192,7 +195,7 @@ public final class TypedValues {
 
   /** The search text of {@code searched} as the pattern a driver binds, its wildcards escaped. */
   static TypedValue pattern(final TypedValue searched, final String escaped) {
-    return new TypedValue(searched.type(), new ParsedValue.Text(escaped));
+    return new TypedValue(searched.type(), new ParsedValue.Text(escaped), searched.source());
   }
 
   static boolean holdsControlCharacter(final String text) {

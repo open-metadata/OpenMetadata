@@ -35,7 +35,9 @@ should decide what an integer column does with it.
 
 **A value reaches generated SQL only as a `TypedValue`.** `TypedValues` is the only code that makes
 one. It parses a value as the data type of its column. A value that does not parse is a 400 that
-names the column, the data type, and what the data type expects.
+names the column, the data type, and what the data type expects. A `TypedValue` holds the data type
+of the column, the parsed value, and the text that the value arrived as. SQL is written from the
+parsed value only.
 
 | Data types | A value is | Written as |
 |---|---|---|

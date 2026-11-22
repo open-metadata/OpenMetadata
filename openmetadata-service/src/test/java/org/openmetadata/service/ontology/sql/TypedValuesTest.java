@@ -14,6 +14,7 @@
 package org.openmetadata.service.ontology.sql;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
@@ -211,6 +212,35 @@ class TypedValuesTest {
     assertEquals(
         new ParsedValue.DecimalNumber(new BigDecimal("1000")),
         TypedValues.value(amount, new BigDecimal("1E+3")).parsed());
+  }
+
+  @Test
+  void aTypedValueKeepsTheTextItArrivedAs() {
+    final Column qty = column("qty", ColumnDataType.INT);
+    final Column amount = column("amount", ColumnDataType.DECIMAL);
+    final Column name = column("name", ColumnDataType.VARCHAR);
+
+    assertEquals("-0", TypedValues.value(qty, "-0").source());
+    assertEquals("42", TypedValues.value(qty, 42).source());
+    assertEquals("100.0", TypedValues.value(amount, 100.0).source());
+    assertEquals("1000", TypedValues.value(amount, new BigDecimal("1E+3")).source());
+    assertEquals(
+        "true", TypedValues.value(column("active", ColumnDataType.BOOLEAN), true).source());
+    assertEquals(
+        "2024-01-01T10:30:00",
+        TypedValues.value(column("created_at", ColumnDataType.TIMESTAMP), "2024-01-01T10:30:00")
+            .source());
+    assertEquals("O'Brien", TypedValues.value(name, "O'Brien").source());
+    assertEquals("50%", TypedValues.searchText(name, "50%").source());
+    assertEquals(TypedValues.value(qty, "0"), TypedValues.value(qty, "0"));
+    assertNotEquals(TypedValues.value(qty, "-0"), TypedValues.value(qty, "0"));
+  }
+
+  @Test
+  void aTypedValueShowsItsDataTypeAndNeverItsValueWhenItIsLogged() {
+    assertEquals(
+        "TypedValue[VARCHAR]",
+        TypedValues.value(column("name", ColumnDataType.VARCHAR), "O'Brien").toString());
   }
 
   @Test
