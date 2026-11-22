@@ -111,7 +111,7 @@ public final class OntologyConceptSqlGenerator {
 
   /**
    * A concept and the tables it binds that the reader may view, in asset id order. The concept a
-   * statement starts from holds one table, its identity table.
+   * statement starts from holds the one table that its bindings pick, or no table.
    */
   public record BoundConcept(String label, List<BoundTable> tables) {}
 
@@ -413,7 +413,7 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
-  /** The one table a statement starts from, which its caller found as the identity table. */
+  /** The one table a statement starts from, which its caller found from the table bindings. */
   private static BoundTable rootTable(final BoundConcept root) {
     final List<BoundTable> tables = listOrEmpty(root.tables());
     if (tables.isEmpty()) {

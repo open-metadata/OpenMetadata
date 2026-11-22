@@ -37,11 +37,11 @@ the binding keeps it. Its id is the class IRI with the key values in key order. 
 record by a `key`, a list with one JSON value for each key column. Two rows with one key are one
 record, so the class count counts distinct keys.
 
-**Every statement starts from the identity table of its class.** A class without one is a 409 that
-names the class. A reader who may not view the identity table gets a 403 that names the class and
-never the table. A statement never starts from another table because of who asks, so the id of a
-record does not depend on the reader. Every table a statement reads is in the database of that
-identity table, and a table in another database is a 409.
+**Each of the four statements starts from the identity table of its class.** A class without one is
+a 409 that names the class. A reader who may not view the identity table gets a 403 that names the
+class and never the table. A statement never starts from another table because of who asks, so the
+id of a record does not depend on the reader. Every table a statement reads is in the database of
+that identity table, and a table in another database is a 409.
 
 **`open` joins each contributing table on the subject key.** The keys pair by position. The join
 is a `LEFT JOIN` that also carries the row filter of the contributing table, so a record with no
@@ -96,32 +96,50 @@ again. A binding write commits its rows and its revision in one transaction, so 
 that the rows belong to those revisions. After three unequal reads the request is a 409 that asks
 the client to send it again.
 
-**`POST /v1/ontologyConcepts/{id}/query` starts from the identity table too.** One generator writes
-its statement and the four above. Its `sql` writes every colon as a colon again, and it gains
-`escapedSql`.
+**The table bindings of a concept pick where `POST /v1/ontologyConcepts/{id}/query` starts.** That
+endpoint is older than the roles, and a binding made before them has no role. The server guesses no
+role for such a binding, and a concept with one table binding keeps the answer it had.
+
+- A concept with one table binding starts from that table, whatever the role of the binding. A
+  reader who may not view the table gets the 400 of a concept with no viewable table, as before.
+- A concept with several table bindings starts from its identity table. A reader who may not view
+  that table gets a 403 that names the concept and never the table.
+- A concept with several table bindings and no identity table is a 409 that names the concept and
+  asks for its identity table. The server never picks one of several tables for a reader.
+
+A binding whose table no longer exists does not count for this rule, whatever its role, as the
+list of the bindings of a concept leaves it out.
+
+One generator writes the statement of this endpoint and the four above. Its `sql` writes every
+colon as a colon again, and it gains `escapedSql`.
 
 **This record replaces three rules of
-ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension, for the concept that a
-statement starts from.**
+ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension, for a start concept that binds
+several tables.**
 
 - That record reads the first 100 table bindings of the concept and keeps the first ten tables that
   the reader may view. The statement started from one of those ten. It now starts from the identity
   table, which the server reads by its role.
 - That record treats a bound table that the caller may not view as unbound. A reader who may not
   view the identity table now gets a 403.
-- That record answers a concept without a viewable bound table with a 400. A concept without an
-  identity table is now a 409.
+- That record answers a concept without a viewable bound table with a 400. A concept that binds
+  several tables never gets that 400. Without an identity table it is a 409 for every reader.
 
-Its rules for the concepts that a hop reaches, for joins, labels, directions, batched reads, and
-the hop limit are unchanged.
+Its rules for a start concept that binds one table or none, for the concepts that a hop reaches,
+for joins, labels, directions, batched reads, and the hop limit are unchanged.
 
 ## Consequences
 
 A client builds a record id from the plan, and the id is the same in every statement and for every
 reader. A client reads a result by column index, because two result columns can have one name.
 
-A concept whose bindings carry no role has no identity table. Every statement about it is a 409,
-the search-around statement included, until one of its table bindings takes the `identity` role.
+A concept whose bindings carry no role has no identity table. Each of the four statements about
+its records is a 409 until one of its table bindings takes the `identity` role. The search-around
+statement still starts from its table when it binds one.
+
+A concept that binds several tables and has no identity table got a search-around statement
+before, and now gets a 409. That request works again once someone picks its identity table. A hop
+still reaches such a concept, because the rules for a hop are unchanged.
 
 Only the relation count orders its rows. A page of `find` or `expand` is any 25 records, and no
 statement reads a second page. Paging needs an order over the key and is a later decision.

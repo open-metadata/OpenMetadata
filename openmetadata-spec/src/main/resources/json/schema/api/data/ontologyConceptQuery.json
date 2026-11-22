@@ -50,7 +50,7 @@
       "default": []
     },
     "sql": {
-      "description": "Generated SELECT limited to 50 rows, for a person to read. It starts from the identity table of the concept and applies the row filter of each table it reads. Every colon is written as a colon. Do not pass it to a library that reads `:name` as a bind parameter. Set by the server.",
+      "description": "Generated SELECT limited to 50 rows, for a person to read. It starts from the only bound table of the concept, or from its identity table when the concept binds several tables, and applies the row filter of each table it reads. Every colon is written as a colon. Do not pass it to a library that reads `:name` as a bind parameter. Set by the server.",
       "type": "string"
     },
     "escapedSql": {

@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.admin;
@@ -69,8 +70,11 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
   private static final URI ACCOUNT = URI.create("urn:payments:Account");
   private static final URI EMPLOYEE = URI.create("urn:payments:Employee");
   private static final URI XSD_STRING = URI.create("http://www.w3.org/2001/XMLSchema#string");
-  private static final String NO_IDENTITY_TABLE =
-      "Class urn:payments:FundsTransfer has no identity table";
+  private static final String NO_VIEWABLE_TABLE =
+      " has no bound table you can view among its first 100 table bindings";
+  private static final String PICK_IDENTITY_TABLE =
+      "Class urn:payments:FundsTransfer binds several tables and none is its identity table."
+          + " Pick its identity table";
   private static final String HIDDEN_IDENTITY_TABLE =
       "The identity table of class urn:payments:FundsTransfer is not visible to you";
 
@@ -101,7 +105,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "accounts",
             List.of("account_id", "owner_id"),
             foreignKey("owner_id", customers, "customer_id"));
-    bindIdentity(payments.transfer(), transfers, payments.ontology(), "transfer_id", "amount_usd");
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id", "amount_usd");
     bindData(payments.customer(), customers, payments.ontology(), "name");
     bindData(payments.account(), accounts, payments.ontology(), "account_id");
 
@@ -145,11 +149,10 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
         dataProperty(payments.ontology(), "customerId", payments.customer(), true);
     bind(
         payments.transfer(),
-        binding(transfers, OntologyBindingRole.IDENTITY, "transfer_id")
-            .withColumns(
-                List.of(
-                    column(transferId, "transfer_id"),
-                    relation(payments.partOf(), "payer_id", customers, "customer_id"))),
+        transfers,
+        List.of(
+            column(transferId, "transfer_id"),
+            relation(payments.partOf(), "payer_id", customers, "customer_id")),
         0L);
     bind(payments.customer(), customers, List.of(column(customerId, "customer_id")), 0L);
 
@@ -170,7 +173,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     final Payments payments =
         payments(ns, "snowflakePayments", DatabaseServiceTestFactory.createSnowflake(ns));
     final Table transfers = table(payments, "transfers", List.of("transfer_id", "Amount USD"));
-    bindIdentity(payments.transfer(), transfers, payments.ontology(), "transfer_id", "Amount USD");
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id", "Amount USD");
 
     final OntologyConceptQuery snowflake = query(admin(), payments.transfer());
 
@@ -183,17 +186,16 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
   }
 
   @Test
-  void missingBindingsAndJoinsAreNamedRefusals(final TestNamespace ns) {
+  void missingBindingsAndJoinsAreNamedBadRequests(final TestNamespace ns) {
     final Payments payments =
         payments(ns, "unboundPayments", DatabaseServiceTestFactory.createPostgres(ns));
     final Table transfers = table(payments, "transfers", List.of("transfer_id"));
     final Table customers = table(payments, "customers", List.of("customer_id"));
-    final Table ledger = table(payments, "ledger", List.of("entry_id"));
 
-    assertRefused(409, NO_IDENTITY_TABLE, () -> query(admin(), payments.transfer()));
-    bindData(payments.transfer(), ledger, payments.ontology(), "entry_id");
-    assertRefused(409, NO_IDENTITY_TABLE, () -> query(admin(), payments.transfer()));
-    bindIdentity(payments.transfer(), transfers, payments.ontology(), "transfer_id");
+    assertBadRequest(
+        "Concept FundsTransfer has no bound table you can view among its first 100 table bindings",
+        () -> query(admin(), payments.transfer()));
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id");
     assertBadRequest(
         "Hop 1 (part of) reaches concept Customer, which has no bound table you can view"
             + " among its first 100 table bindings",
@@ -230,17 +232,122 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
   }
 
   @Test
-  void anIdentityTableTheReaderMayNotViewIsRefusedAndNeverNamed(final TestNamespace ns) {
+  void aTableTheReaderMayNotViewIsUnboundAndItsColumnsStayHidden(final TestNamespace ns) {
     final Payments payments =
         payments(ns, "hiddenPayments", DatabaseServiceTestFactory.createPostgres(ns));
     final Table transfers = table(payments, "transfers", List.of("secret_amount"));
-    bindIdentity(payments.transfer(), transfers, payments.ontology(), "secret_amount");
+    bindData(payments.transfer(), transfers, payments.ontology(), "secret_amount");
     try (var fixtures = new RdfAccessFixtures("conceptQuery" + ns.shortPrefix())) {
       final OpenMetadataClient reader = ownerReader(fixtures, Entity.TABLE);
 
-      assertRefused(403, HIDDEN_IDENTITY_TABLE, () -> query(reader, payments.transfer()));
+      final OpenMetadataException hidden =
+          assertThrows(OpenMetadataException.class, () -> query(reader, payments.transfer()));
+
+      assertEquals(400, hidden.getStatusCode());
+      assertTrue(hidden.getMessage().contains("has no bound table you can view"));
+      assertFalse(hidden.getMessage().contains("secret_amount"));
+      assertFalse(hidden.getMessage().contains("transfers"));
       assertTrue(query(admin(), payments.transfer()).getSql().contains("secret_amount"));
     }
+  }
+
+  @Test
+  void aClassWithOneTableBindingStartsFromThatTableWhateverItsRole(final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "oneTablePayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table transfers = table(payments, "transfers", List.of("transfer_id"));
+    final Table customers = table(payments, "customers", List.of("customer_id"));
+    final Table accounts = table(payments, "accounts", List.of("account_id"));
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id");
+    bindAs(
+        OntologyBindingRole.CONTRIBUTING,
+        payments.customer(),
+        customers,
+        payments.ontology(),
+        "customer_id");
+    bindIdentity(payments.account(), accounts, payments.ontology(), "account_id");
+    try (var fixtures = new RdfAccessFixtures("conceptQueryOne" + ns.shortPrefix())) {
+      final OpenMetadataClient reader = ownerReader(fixtures, Entity.TABLE);
+      final String schema = payments.schema().getName();
+
+      assertEquals(
+          "SELECT transfer_id\nFROM " + schema + ".transfers\nLIMIT 50",
+          query(admin(), payments.transfer()).getSql());
+      assertEquals(
+          "SELECT customer_id\nFROM " + schema + ".customers\nLIMIT 50",
+          query(admin(), payments.customer()).getSql());
+      assertEquals(
+          "SELECT account_id\nFROM " + schema + ".accounts\nLIMIT 50",
+          query(admin(), payments.account()).getSql());
+      assertRefused(
+          400,
+          "Concept FundsTransfer" + NO_VIEWABLE_TABLE,
+          () -> query(reader, payments.transfer()));
+      assertRefused(
+          400, "Concept Customer" + NO_VIEWABLE_TABLE, () -> query(reader, payments.customer()));
+      assertRefused(
+          400, "Concept Account" + NO_VIEWABLE_TABLE, () -> query(reader, payments.account()));
+    }
+  }
+
+  @Test
+  void aClassWithSeveralTableBindingsIsRefusedUntilItsIdentityTableIsPicked(
+      final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "severalPayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table customers = table(payments, "customers", List.of("customer_id"));
+    final Table transfers =
+        table(
+            payments,
+            "transfers",
+            List.of("transfer_id", "customer_id"),
+            foreignKey("customer_id", customers, "customer_id"));
+    final Table ledger = table(payments, "ledger", List.of("entry_id"));
+    bindData(payments.customer(), customers, payments.ontology(), "customer_id");
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id");
+    bindAs(
+        OntologyBindingRole.CONTRIBUTING,
+        payments.transfer(),
+        ledger,
+        payments.ontology(),
+        "entry_id");
+    try (var fixtures = new RdfAccessFixtures("conceptQuerySeveral" + ns.shortPrefix())) {
+      final OpenMetadataClient reader = ownerReader(fixtures, Entity.TABLE);
+      own(ledger, reader);
+
+      assertRefused(409, PICK_IDENTITY_TABLE, () -> query(admin(), payments.transfer()));
+      assertRefused(409, PICK_IDENTITY_TABLE, () -> query(reader, payments.transfer()));
+      bindIdentity(payments.transfer(), transfers, payments.ontology(), "transfer_id");
+      assertRefused(403, HIDDEN_IDENTITY_TABLE, () -> query(reader, payments.transfer()));
+      assertEquals(
+          String.join(
+              "\n",
+              "SELECT t1.customer_id",
+              "FROM " + payments.schema().getName() + ".transfers t0",
+              "JOIN "
+                  + payments.schema().getName()
+                  + ".customers t1 ON t0.customer_id = t1.customer_id",
+              "LIMIT 50"),
+          query(admin(), payments.transfer(), hop(payments.partOf(), OUTGOING, payments.customer()))
+              .getSql());
+    }
+  }
+
+  @Test
+  void aBindingWhoseTableWasDeletedIsNoTableBindingOfItsClass(final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "deletedPayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table transfers = table(payments, "transfers", List.of("transfer_id"));
+    final Table ledger = table(payments, "ledger", List.of("entry_id"));
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id");
+    bindData(payments.transfer(), ledger, payments.ontology(), "entry_id");
+
+    assertRefused(409, PICK_IDENTITY_TABLE, () -> query(admin(), payments.transfer()));
+    admin().tables().delete(ledger.getId());
+
+    assertEquals(
+        "SELECT transfer_id\nFROM " + payments.schema().getName() + ".transfers\nLIMIT 50",
+        query(admin(), payments.transfer()).getSql());
   }
 
   @Test
@@ -346,7 +453,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "accounts",
             List.of("account_id", "customer_id"),
             foreignKey("customer_id", customers, "customer_id"));
-    bindIdentity(payments.account(), accounts, payments.ontology(), "account_id");
+    bindData(payments.account(), accounts, payments.ontology(), "account_id");
     bindData(payments.customer(), customers, payments.ontology(), "name");
     try (var fixtures = new RdfAccessFixtures("conceptQueryInverse" + ns.shortPrefix())) {
       final OpenMetadataClient reader = ownerOnlyPropertyReader(fixtures);
@@ -446,11 +553,10 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
         dataProperty(payments.ontology(), "employeeId", employee, true);
     bind(
         employee,
-        binding(employees, OntologyBindingRole.IDENTITY, "employee_id")
-            .withColumns(
-                List.of(
-                    column(employeeId, "employee_id"),
-                    relation(managedBy, "manager_id", employees, "employee_id"))),
+        employees,
+        List.of(
+            column(employeeId, "employee_id"),
+            relation(managedBy, "manager_id", employees, "employee_id")),
         0L);
     return new SelfKey(employee, managedBy, manages, payments.schema().getName());
   }
@@ -522,7 +628,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     put(
         admin(),
         payments.transfer(),
-        binding(transfers, OntologyBindingRole.IDENTITY, "transfer_id")
+        binding(transfers)
             .withColumns(List.of(column(transferId, "transfer_id")))
             .withRowFilter(filter(column, operator, value)),
         0L);
@@ -539,7 +645,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "transfers",
             List.of("transfer_id", "customer_id"),
             foreignKey("customer_id", customers, "customer_id"));
-    bindIdentity(payments.transfer(), transfers, payments.ontology(), "transfer_id");
+    bindData(payments.transfer(), transfers, payments.ontology(), "transfer_id");
     bindData(payments.customer(), customers, payments.ontology(), "customer_id");
     final List<Object> before = observedState(payments, transfers);
 
@@ -642,10 +748,19 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
       final Table table,
       final Ontology ontology,
       final String... columns) {
+    bindAs(OntologyBindingRole.IDENTITY, concept, table, ontology, columns);
+  }
+
+  /** Binds the table to the concept in a role, keyed by the first of the columns. */
+  private static void bindAs(
+      final OntologyBindingRole role,
+      final OntologyConcept concept,
+      final Table table,
+      final Ontology ontology,
+      final String... columns) {
     bind(
         concept,
-        binding(table, OntologyBindingRole.IDENTITY, columns[0])
-            .withColumns(dataColumns(concept, ontology, columns)),
+        binding(table, role, columns[0]).withColumns(dataColumns(concept, ontology, columns)),
         bindings(concept, "").getRevision());
   }
 

@@ -55,6 +55,8 @@ import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundConcep
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundTable;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Generated;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Hop;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.IdentityTable;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.OnlyTable;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
@@ -65,15 +67,16 @@ import org.openmetadata.service.util.FreshReadScope;
 
 /**
  * Reads what SQL generation needs in a fixed number of batched statements, whatever the hop count:
- * the concepts, the hop properties and their inverses, the identity table of the concept the
- * statement starts from, the first bound tables of each concept a hop reaches, those tables twice
- * (for the view check, then columns of the kept ones), and the properties their columns bind. The
- * call writes nothing.
+ * the concepts, the hop properties and their inverses, the table of the concept the statement
+ * starts from, the first bound tables of each concept a hop reaches, those tables twice (for the
+ * view check, then columns of the kept ones), and the properties their columns bind. The call
+ * writes nothing.
  *
- * <p>The statement starts from the identity table of its concept, as every statement about the
- * records of that concept does (ADR:2026-11-22-record-statements-start-from-the-identity-table).
- * A table that a hop reaches and the reader may not view is treated as unbound, so its columns
- * never appear in the SQL.
+ * <p>The table bindings of a concept pick the table its statement starts from, and who asks never
+ * does (ADR:2026-11-22-record-statements-start-from-the-identity-table). A concept with one table
+ * binding starts from that table, and a concept with several starts from its identity table. A
+ * table the reader may not view is treated as unbound, so its columns never appear in the SQL.
+ * The one exception is the identity table of a concept that binds several tables, which is a 403.
  */
 @Slf4j
 public final class OntologyConceptQueryService {
@@ -277,12 +280,24 @@ public final class OntologyConceptQueryService {
   }
 
   /**
-   * The concept a statement starts from, with the one table it starts from: its identity table. A
-   * concept without one is a 409, and one whose identity table the reader may not view is a 403.
+   * The concept a statement starts from, with the one table it starts from. The only table of a
+   * concept follows the rule of every bound table. A reader who may not view it gets the 400 of a
+   * concept with no table.
    */
   private BoundConcept start(final Access access, final OntologyConcept root) {
-    final BindingRow identity = mapping.identityRows(List.of(root.getId())).get(root.getId());
-    final List<BindingRow> rows = identity == null ? List.of() : List.of(identity);
+    return switch (mapping.searchStart(root.getId(), root.getIri())) {
+      case OnlyTable only -> bound(access, List.of(root), only.rows()).get(root.getId());
+      case IdentityTable several -> identityBound(access, root, several.row());
+    };
+  }
+
+  /**
+   * A concept with its identity table. A reader who may not view that table gets a 403 that names
+   * the concept and never the table.
+   */
+  private BoundConcept identityBound(
+      final Access access, final OntologyConcept root, final BindingRow identity) {
+    final List<BindingRow> rows = List.of(identity);
     OntologyMappingReader.identity(root.getIri(), identity, mapping.tables(access, rows));
     final Table table = tablesWithColumns(access, rows).get(identity.assetId());
     return new BoundConcept(
@@ -293,9 +308,18 @@ public final class OntologyConceptQueryService {
   /** The tables that each concept a hop reaches binds and the reader may view. */
   private Map<UUID, BoundConcept> bind(
       final Access access, final Collection<OntologyConcept> concepts) {
-    final List<BindingRow> rows =
+    return bound(
+        access,
+        concepts,
         store.firstTables(
-            concepts.stream().map(OntologyConcept::getId).toList(), TABLE_BINDINGS_READ);
+            concepts.stream().map(OntologyConcept::getId).toList(), TABLE_BINDINGS_READ));
+  }
+
+  /** Each concept with the tables among {@code rows} that it binds and the reader may view. */
+  private Map<UUID, BoundConcept> bound(
+      final Access access,
+      final Collection<OntologyConcept> concepts,
+      final List<BindingRow> rows) {
     final Map<UUID, List<BindingRow>> visible =
         firstVisibleTables(rows, viewableTableIds(access, rows)::contains);
     final List<BindingRow> kept = visible.values().stream().flatMap(List::stream).toList();

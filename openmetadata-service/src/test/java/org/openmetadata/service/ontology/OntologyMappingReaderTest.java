@@ -16,6 +16,7 @@ package org.openmetadata.service.ontology;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,13 +26,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.LiveAsset;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyMappingReader.Bindings;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.IdentityTable;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.OnlyTable;
 import org.openmetadata.service.ontology.OntologyMappingReader.Tables;
 
 /**
@@ -128,6 +134,94 @@ class OntologyMappingReaderTest {
         List.of(kept),
         OntologyMappingReader.contributing(
             CUSTOMER_IRI, List.of(kept, gone), new Tables(Set.of(kept.assetId()), Map.of())));
+  }
+
+  @Test
+  void aClassThatBindsNoTableHasNoTableToStartItsSearchFrom() {
+    bound();
+
+    assertEquals(new OnlyTable(List.of()), reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+  }
+
+  @Test
+  void aClassWithOneTableBindingStartsItsSearchFromThatTableWhateverItsRole() {
+    final BindingRow withoutRole = row(1, null);
+    final BindingRow contributing = row(2, OntologyBindingRole.CONTRIBUTING);
+    final BindingRow identity = row(3, OntologyBindingRole.IDENTITY);
+
+    bound(withoutRole);
+    assertEquals(new OnlyTable(List.of(withoutRole)), reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+    bound(contributing);
+    assertEquals(new OnlyTable(List.of(contributing)), reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+    bound(identity);
+    assertEquals(new OnlyTable(List.of(identity)), reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+  }
+
+  @Test
+  void aBindingWhoseTableNoLongerExistsIsNoTableBindingOfItsClass() {
+    final BindingRow gone = row(1, null);
+    final BindingRow kept = row(2, null);
+    bound(gone, kept);
+    deleted(gone);
+
+    assertEquals(new OnlyTable(List.of(kept)), reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+  }
+
+  @Test
+  void aClassWithSeveralTableBindingsStartsItsSearchFromItsIdentityTable() {
+    final BindingRow identity = row(3, OntologyBindingRole.IDENTITY);
+    bound(row(1, null), row(2, OntologyBindingRole.CONTRIBUTING), identity);
+
+    assertEquals(new IdentityTable(identity), reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+  }
+
+  @Test
+  void aClassWithSeveralTableBindingsAndNoIdentityTableGivesNoSearchStatement() {
+    bound(row(1, null), row(2, OntologyBindingRole.CONTRIBUTING));
+
+    assertAsksForTheIdentityTable();
+  }
+
+  @Test
+  void anIdentityBindingWhoseTableNoLongerExistsIsNoIdentityTableOfItsClass() {
+    final BindingRow identity = row(3, OntologyBindingRole.IDENTITY);
+    bound(row(1, null), row(2, OntologyBindingRole.CONTRIBUTING), identity);
+    deleted(identity);
+
+    assertAsksForTheIdentityTable();
+  }
+
+  private void assertAsksForTheIdentityTable() {
+    final ClientErrorException refused =
+        assertThrows(ClientErrorException.class, () -> reader.searchStart(CUSTOMER, CUSTOMER_IRI));
+
+    assertEquals(409, refused.getResponse().getStatus());
+    assertEquals(
+        "Class https://example.org/shop#Customer binds several tables and none is its identity"
+            + " table. Pick its identity table",
+        refused.getMessage());
+  }
+
+  /** Makes these rows the table bindings of the class, each over a table that exists. */
+  private void bound(final BindingRow... rows) {
+    when(store.firstTables(List.of(CUSTOMER), 100)).thenReturn(List.of(rows));
+    when(store.identityRows(anyCollection()))
+        .thenReturn(
+            Stream.of(rows).filter(row -> row.role() == OntologyBindingRole.IDENTITY).toList());
+    deleted();
+  }
+
+  /** Makes the store answer that every table exists except the tables of these rows. */
+  private void deleted(final BindingRow... gone) {
+    final Set<UUID> missing = Stream.of(gone).map(BindingRow::assetId).collect(Collectors.toSet());
+    when(store.liveAssets(anyList()))
+        .thenAnswer(
+            call ->
+                call.<List<BindingRow>>getArgument(0).stream()
+                    .filter(row -> !missing.contains(row.assetId()))
+                    .collect(
+                        Collectors.toMap(
+                            BindingRow::assetId, row -> new LiveAsset(row.assetId(), "Postgres"))));
   }
 
   private static BindingRow row(final int table, final OntologyBindingRole role) {

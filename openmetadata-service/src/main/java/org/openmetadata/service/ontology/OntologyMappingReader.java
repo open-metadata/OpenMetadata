@@ -31,6 +31,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.IdentityTable;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.OnlyTable;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 import org.openmetadata.service.ontology.OntologyRelationPath.End;
 import org.openmetadata.service.ontology.OntologyRelationPath.Ends;
@@ -49,6 +51,7 @@ final class OntologyMappingReader {
   static final int MAX_CONTRIBUTING_TABLES = 32;
 
   private static final int BINDING_READ_ATTEMPTS = 3;
+  private static final int SEVERAL_TABLES = 2;
   private final OntologyConceptBindingStore store;
   private final OntologyBindingAccess catalog;
 
@@ -95,6 +98,20 @@ final class OntologyMappingReader {
     }
   }
 
+  /** The table that the search-around statement of a class starts from. */
+  sealed interface SearchStart {
+    /**
+     * The class binds at most one table, and the statement starts from that table whatever the
+     * role of its binding.
+     *
+     * @param rows the one table row of the class whose table exists, or no row
+     */
+    record OnlyTable(List<BindingRow> rows) implements SearchStart {}
+
+    /** The class binds several tables, and the statement starts from its identity table. */
+    record IdentityTable(BindingRow row) implements SearchStart {}
+  }
+
   /**
    * Reads the binding rows between two reads of the binding revisions. A binding write commits its
    * rows and its revision in one transaction, so two equal revision reads mean that no write
@@ -114,7 +131,42 @@ final class OntologyMappingReader {
     throw conflict("The table bindings changed while the statement was built. Ask again");
   }
 
-  Map<UUID, BindingRow> identityRows(final Collection<UUID> classes) {
+  /**
+   * Finds the table that the search-around statement of a class starts from. A class with one
+   * table binding starts from that table, as it did before a binding had a role. A class with
+   * several table bindings starts from its identity table. Without one it gets no statement,
+   * because the server never picks one of several tables for a reader.
+   *
+   * <p>A binding whose table no longer exists is no table binding here, as the list of the
+   * bindings of a class leaves it out. That holds for the identity binding too. The rule reads
+   * the first table bindings of the class, up to
+   * {@link OntologyConceptQueryService#TABLE_BINDINGS_READ}.
+   */
+  SearchStart searchStart(final UUID type, final URI iri) {
+    final List<UUID> classes = List.of(type);
+    final List<BindingRow> tables =
+        held(store.firstTables(classes, OntologyConceptQueryService.TABLE_BINDINGS_READ));
+    return tables.size() < SEVERAL_TABLES
+        ? new OnlyTable(tables)
+        : new IdentityTable(identityAmongSeveral(iri, held(store.identityRows(classes))));
+  }
+
+  /** The rows whose table exists. */
+  private List<BindingRow> held(final List<BindingRow> rows) {
+    final Set<UUID> live = store.liveAssets(rows).keySet();
+    return rows.stream().filter(row -> live.contains(row.assetId())).toList();
+  }
+
+  private static BindingRow identityAmongSeveral(final URI type, final List<BindingRow> identity) {
+    if (identity.isEmpty()) {
+      throw conflict(
+          "Class %s binds several tables and none is its identity table. Pick its identity table",
+          type);
+    }
+    return identity.getFirst();
+  }
+
+  private Map<UUID, BindingRow> identityRows(final Collection<UUID> classes) {
     return store.identityRows(classes).stream()
         .collect(Collectors.toMap(BindingRow::conceptId, Function.identity()));
   }
