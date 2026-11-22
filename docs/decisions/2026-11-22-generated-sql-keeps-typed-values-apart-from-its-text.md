@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-22 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologySqlValueCasesTest`, `SqlEngineFamilyTest`, `TypedValuesTest`, `TypedStatementTest`, `OntologyConceptSqlGeneratorTest`, `OntologySqlLiteralIT`, `OntologyRowFilterValueIT`
+- **Guard:** `OntologySqlValueCasesTest`, `SqlEngineFamilyTest`, `TypedValuesTest`, `TypedStatementTest`, `OntologyConceptSqlGeneratorTest`, `OntologySqlLiteralIT`, `OntologyRowFilterValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (two of its rules
   are replaced here), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (amended by
   this record)
@@ -111,8 +111,9 @@ produce. `OntologySqlLiteralIT` sends each string case to MySQL and to Postgres 
 characters back. On Postgres it does so with `standard_conforming_strings` on and off.
 
 A MySQL server that runs with `NO_BACKSLASH_ESCAPES` reads a doubled backslash as two backslashes.
-A value that holds a backslash then compares as a different value there. It still stays inside its
-string, and `OntologySqlLiteralIT` asserts that.
+A value that holds a backslash then compares as a different value there, and a search for text
+that holds `\`, `%`, or `_` does not find that text. Each value and each pattern still stays inside
+its string, and `OntologySqlLiteralIT` asserts that.
 
 Finished text is written for a consumer that reads `\:` as a colon. A person who copies a statement
 into a console sees `\:` wherever a name or a value holds a colon, as every timestamp does, and has

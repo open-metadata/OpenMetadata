@@ -10,6 +10,9 @@ import static org.openmetadata.it.tests.OntologyBindingFixtures.bindings;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.client;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.ownerReader;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.readerReference;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.filter;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.put;
 import static org.openmetadata.schema.api.data.OntologyConceptQueryDirection.INCOMING;
 import static org.openmetadata.schema.api.data.OntologyConceptQueryDirection.OUTGOING;
 
@@ -50,6 +53,7 @@ import org.openmetadata.schema.type.OntologyColumnJoin;
 import org.openmetadata.schema.type.OntologyJoinColumnPair;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -410,6 +414,70 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
         .setOperations(List.of(MetadataOperation.VIEW_BASIC, MetadataOperation.VIEW_ALL));
     admin().policies().update(policy.getId(), policy);
     return client(fixtures.userToken("propertyOwner", List.of(role.getId())));
+  }
+
+  @Test
+  void theSqlKeepsOnlyTheRowsThatTheRowFilterOfATableKeeps(final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "filteredPayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table transfers = table(payments, "transfers", List.of("transfer_id", "status"));
+    bindFiltered(payments, transfers, "status", OntologyRowFilterOperator.NOT_EQUALS, "a'b\\c:d");
+
+    final OntologyConceptQuery filtered = query(admin(), payments.transfer());
+
+    assertEquals(
+        String.join(
+            "\n",
+            "SELECT transfer_id",
+            "FROM " + payments.schema().getName() + ".transfers",
+            "WHERE status <> E'a''b\\\\c\\:d'",
+            "LIMIT 50"),
+        filtered.getSql());
+  }
+
+  @Test
+  void aStoredRowFilterWhoseValueNoLongerParsesIsABadRequestThatNamesTheTable(
+      final TestNamespace ns) {
+    final Payments payments =
+        payments(ns, "retypedPayments", DatabaseServiceTestFactory.createPostgres(ns));
+    final Table transfers = table(payments, "transfers", List.of("transfer_id", "qty"));
+    bindFiltered(payments, transfers, "qty", OntologyRowFilterOperator.EQUALS, "abc");
+    admin()
+        .tables()
+        .createOrUpdate(
+            new CreateTable()
+                .withName(transfers.getName())
+                .withDatabaseSchema(payments.schema().getFullyQualifiedName())
+                .withColumns(
+                    List.of(
+                        new Column().withName("transfer_id").withDataType(ColumnDataType.STRING),
+                        new Column().withName("qty").withDataType(ColumnDataType.INT))));
+
+    assertBadRequest(
+        "The row filter of "
+            + transfers.getFullyQualifiedName()
+            + " no longer applies. The value for column qty does not parse as INT: a whole number"
+            + " is written in ASCII digits, with a leading minus sign when negative and no leading"
+            + " zeros",
+        () -> query(admin(), payments.transfer()));
+  }
+
+  /** Binds {@code transfer_id} of the table to the transfer class, under a row filter. */
+  private static void bindFiltered(
+      final Payments payments,
+      final Table transfers,
+      final String column,
+      final OntologyRowFilterOperator operator,
+      final String value) {
+    final OntologyProperty transferId =
+        dataProperty(payments.ontology(), "transferId", payments.transfer(), false);
+    put(
+        admin(),
+        payments.transfer(),
+        binding(transfers)
+            .withColumns(List.of(column(transferId, "transfer_id")))
+            .withRowFilter(filter(column, operator, value)),
+        0L);
   }
 
   @Test
