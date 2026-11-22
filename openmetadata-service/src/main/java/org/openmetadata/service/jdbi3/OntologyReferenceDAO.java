@@ -105,8 +105,11 @@ public interface OntologyReferenceDAO {
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit);
 
-  String SIBLINGS_SELECT =
-      "SELECT p.json FROM ontology_property_entity p JOIN ontology_reference r ";
+  String SIBLINGS_SELECT = "SELECT p.json ";
+  String SIBLINGS_FROM_PG = "FROM ontology_property_entity p JOIN ontology_reference r ";
+  String SIBLINGS_FROM_MYSQL =
+      "FROM ontology_reference r FORCE INDEX (ontology_reference_target_index) "
+          + "STRAIGHT_JOIN ontology_property_entity p ";
   String SIBLINGS_JOIN_ON =
       "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
           + "WHERE p.ontologyId = :ontologyId AND p.deleted = FALSE AND ";
@@ -121,12 +124,16 @@ public interface OntologyReferenceDAO {
    * A property with several matching domain classes comes back once per match, and the caller drops
    * the repeats, because Postgres rejects {@code FOR UPDATE} with {@code DISTINCT}.
    */
-  // The index keeps the locking read inside the ontology's key range. Without it MySQL scans every
-  // ontology's references for a heavily referenced class and locks them all.
+  // Two pins keep the locking read inside the ontology's rows. The index keeps the range on the
+  // reference target index, whose first column is the ontology. STRAIGHT_JOIN reads the reference
+  // table first, so that range decides which property rows are read. Without the order MySQL may
+  // start from the property table once the index is cached, and it then locks every property row
+  // of every ontology. Without the index it scans every ontology's references for a heavily
+  // referenced class and locks them all.
   @ConnectionAwareSqlQuery(
       value =
           SIBLINGS_SELECT
-              + "FORCE INDEX (ontology_reference_target_index) "
+              + SIBLINGS_FROM_MYSQL
               + SIBLINGS_JOIN_ON
               + "JSON_UNQUOTE(JSON_EXTRACT(p.json, '$.isDisplayName')) = 'true'"
               + SIBLINGS_WHERE,
@@ -134,6 +141,7 @@ public interface OntologyReferenceDAO {
   @ConnectionAwareSqlQuery(
       value =
           SIBLINGS_SELECT
+              + SIBLINGS_FROM_PG
               + SIBLINGS_JOIN_ON
               + "p.json ->> 'isDisplayName' = 'true'"
               + SIBLINGS_WHERE,
