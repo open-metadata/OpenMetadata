@@ -283,12 +283,28 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
 
   public <R> R applyWorkingChanges(
       final UUID id, final long expectedRevision, final Supplier<R> work) {
+    return underWorkingLock(id, expectedRevision, work);
+  }
+
+  /**
+   * Runs {@code work} in one transaction under the ontology's lock, so every write it makes is
+   * kept or none is, and no other writer interleaves. Unlike {@link #applyWorkingChanges}, it takes
+   * the draft as it finds it.
+   */
+  public <R> R writeWorkingDraft(final UUID id, final Supplier<R> work) {
+    return underWorkingLock(id, null, work);
+  }
+
+  private <R> R underWorkingLock(
+      final UUID id, final Long expectedRevision, final Supplier<R> work) {
     return executeInTransaction(
         () -> {
           try (var ignored = FreshReadScope.enter()) {
             final OntologyStateDAO states = daoCollection.ontologyStateDAO();
             states.initialize(id);
-            if (states.lock(id).getWorkingRevision() != expectedRevision) {
+            final OntologyState state = states.lock(id);
+            if (expectedRevision != null
+                && state.getWorkingRevision() != expectedRevision.longValue()) {
               throw new PreconditionFailedException(
                   "Ontology changed since this draft was created");
             }

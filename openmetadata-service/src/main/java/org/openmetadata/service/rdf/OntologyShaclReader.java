@@ -13,7 +13,6 @@
 
 package org.openmetadata.service.rdf;
 
-import java.io.StringReader;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -27,15 +26,10 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
-import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
-import org.apache.jena.rdf.model.RDFList;
 import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.Statement;
-import org.apache.jena.riot.Lang;
-import org.apache.jena.riot.RDFDataMgr;
-import org.apache.jena.riot.RiotException;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.XSD;
@@ -56,7 +50,13 @@ import org.openmetadata.service.exception.BadRequestException;
  * reported by name and left out; the rest of the file is still read.
  */
 public final class OntologyShaclReader {
-  private static final String BASE = "urn:openmetadata:import:";
+  /** Shapes one file may hold, as many as the native import allows changed definitions. */
+  public static final int MAX_SHAPES = 1_000;
+
+  /** Cells of one {@code sh:in} list that are read before the list counts as malformed. */
+  static final int MAX_LIST_CELLS = 1_000;
+
+  private static final int MAX_NAME_LENGTH = 256;
   private static final Pattern CONSTRAINT_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$");
   private static final Set<Property> NODE_CONSUMED =
       Set.of(
@@ -93,13 +93,14 @@ public final class OntologyShaclReader {
 
   private OntologyShaclReader() {}
 
+  /**
+   * Parses with the bounds of the native import: at most 10 MiB, 100,000 statements and 30 seconds,
+   * and no relative identifiers or named graphs.
+   */
   public static Parsed read(final String turtle) {
-    final Model model = ModelFactory.createDefaultModel();
+    final Model model = new SafeRdfModelParser().parse(turtle, RdfSerializationFormat.TURTLE);
     try {
-      RDFDataMgr.read(model, new StringReader(turtle), BASE, Lang.TURTLE);
       return new OntologyShaclReader().parse(model);
-    } catch (RiotException invalid) {
-      throw new BadRequestException("The file is not valid Turtle: " + invalid.getMessage());
     } finally {
       model.close();
     }
@@ -114,6 +115,9 @@ public final class OntologyShaclReader {
                 .mapWith(RDFNode::asResource)
                 .toList());
     final List<Resource> nodes = nodeShapes(model, attached);
+    if (nodes.size() > MAX_SHAPES) {
+      throw new BadRequestException("A file holds at most " + MAX_SHAPES + " shapes");
+    }
     reportDetachedPropertyShapes(model, attached, nodes);
     final Set<String> taken = new HashSet<>();
     final List<ParsedShape> shapes = new ArrayList<>();
@@ -197,20 +201,29 @@ public final class OntologyShaclReader {
     return node.isURIResource() ? node.getURI() : "_:" + node.getId();
   }
 
+  /**
+   * A name is kept as the file states it, so the caller can refuse one the name rules do not allow.
+   * Only the suffix that tells two equal names apart is fitted to the length limit.
+   */
   private String uniqueName(final Resource node, final Resource target, final Set<String> taken) {
-    final Statement named = node.getProperty(OntologyShaclVocabulary.NAME);
+    final RDFNode named = single(node, OntologyShaclVocabulary.NAME, label(node), null);
     final String base =
-        named != null && named.getObject().isLiteral()
-            ? named.getString()
+        named != null && named.isLiteral()
+            ? named.asLiteral().getString()
             : node.isURIResource()
                 ? localName(node.getURI())
                 : localName(target.getURI()) + "Shape";
     final String clean = base.isBlank() ? "Shape" : base.strip().replace("::", ":_");
-    String candidate = clean.length() > 256 ? clean.substring(0, 256) : clean;
+    String candidate = clean;
     for (int suffix = 2; !taken.add(candidate); suffix++) {
-      candidate = clean + suffix;
+      final String tail = Integer.toString(suffix);
+      candidate = truncate(clean, MAX_NAME_LENGTH - tail.length()) + tail;
     }
     return candidate;
+  }
+
+  private static String truncate(final String value, final int length) {
+    return value.length() > length ? value.substring(0, length) : value;
   }
 
   private static String localName(final String iri) {
@@ -232,11 +245,10 @@ public final class OntologyShaclReader {
   }
 
   private OntologyShapeSeverity severity(final Resource node, final String name) {
-    final Statement statement = node.getProperty(OntologyShaclVocabulary.SEVERITY);
-    if (statement == null) {
+    final RDFNode value = single(node, OntologyShaclVocabulary.SEVERITY, name, null);
+    if (value == null) {
       return OntologyShapeSeverity.VIOLATION;
     }
-    final RDFNode value = statement.getObject();
     if (OntologyShaclVocabulary.VIOLATION.equals(value)) {
       return OntologyShapeSeverity.VIOLATION;
     }
@@ -340,11 +352,11 @@ public final class OntologyShaclReader {
       final String shapeName,
       final URI path,
       final java.util.function.Consumer<Integer> setter) {
-    final Statement statement = node.getProperty(predicate);
-    if (statement == null) {
+    final RDFNode object = single(node, predicate, shapeName, path);
+    if (object == null) {
       return false;
     }
-    final Integer value = nonNegative(statement.getObject());
+    final Integer value = nonNegative(object);
     if (value == null) {
       report(
           "sh:" + predicate.getLocalName(),
@@ -375,11 +387,11 @@ public final class OntologyShaclReader {
       final String shapeName,
       final URI path,
       final java.util.function.Consumer<URI> setter) {
-    final Statement statement = node.getProperty(predicate);
-    if (statement == null) {
+    final RDFNode object = single(node, predicate, shapeName, path);
+    if (object == null) {
       return false;
     }
-    if (!statement.getObject().isURIResource()) {
+    if (!object.isURIResource()) {
       report(
           "sh:" + predicate.getLocalName(),
           shapeName,
@@ -387,7 +399,7 @@ public final class OntologyShaclReader {
           "The value is not an IRI; the constraint was left out");
       return false;
     }
-    setter.accept(URI.create(statement.getResource().getURI()));
+    setter.accept(URI.create(object.asResource().getURI()));
     return true;
   }
 
@@ -397,19 +409,21 @@ public final class OntologyShaclReader {
       final String shapeName,
       final URI path,
       final java.util.function.Consumer<OntologyLiteral> setter) {
-    final Statement statement = node.getProperty(predicate);
-    if (statement == null) {
+    final RDFNode object = single(node, predicate, shapeName, path);
+    if (object == null) {
       return false;
     }
-    if (!statement.getObject().isLiteral()) {
+    if (!object.isLiteral() || !object.asLiteral().getLanguage().isEmpty()) {
       report(
           "sh:" + predicate.getLocalName(),
           shapeName,
           path,
-          "The value is not a literal; the constraint was left out");
+          object.isLiteral()
+              ? "A language-tagged literal is not held; the constraint was left out"
+              : "The value is not a literal; the constraint was left out");
       return false;
     }
-    setter.accept(literal(statement.getLiteral()));
+    setter.accept(literal(object.asLiteral()));
     return true;
   }
 
@@ -418,38 +432,91 @@ public final class OntologyShaclReader {
       final String shapeName,
       final URI path,
       final OntologyShapeConstraint constraint) {
-    final Statement statement = node.getProperty(OntologyShaclVocabulary.IN);
-    if (statement == null) {
+    final RDFNode head = single(node, OntologyShaclVocabulary.IN, shapeName, path);
+    if (head == null) {
       return false;
     }
-    final List<OntologyShapeValue> values = new ArrayList<>();
-    final boolean list =
-        statement.getObject().isResource() && statement.getObject().canAs(RDFList.class);
-    if (list) {
-      for (final RDFNode element : statement.getObject().as(RDFList.class).asJavaList()) {
-        if (element.isURIResource()) {
-          values.add(new OntologyShapeValue().withIri(URI.create(element.asResource().getURI())));
-        } else if (element.isLiteral()) {
-          values.add(new OntologyShapeValue().withLiteral(literal(element.asLiteral())));
-        } else {
-          list(shapeName, path);
-          return false;
-        }
-      }
-    } else {
-      list(shapeName, path);
+    final List<RDFNode> elements = items(head);
+    final List<OntologyShapeValue> values = elements == null ? null : values(elements);
+    if (values == null) {
+      report(
+          "sh:in",
+          shapeName,
+          path,
+          elements == null
+              ? "The value is not a well-formed list of at most "
+                  + MAX_LIST_CELLS
+                  + " IRIs and literals; the constraint was left out"
+              : "A list value that is not an IRI or a plain or typed literal is not held; "
+                  + "the constraint was left out");
       return false;
     }
     constraint.setIn(values);
     return true;
   }
 
-  private void list(final String shapeName, final URI path) {
-    report(
-        "sh:in",
-        shapeName,
-        path,
-        "The value is not a list of IRIs and literals; the constraint was left out");
+  /** Null when a value is a blank node or a language-tagged literal. */
+  private static List<OntologyShapeValue> values(final List<RDFNode> elements) {
+    final List<OntologyShapeValue> values = new ArrayList<>();
+    for (final RDFNode element : elements) {
+      if (element.isURIResource()) {
+        values.add(new OntologyShapeValue().withIri(URI.create(element.asResource().getURI())));
+      } else if (element.isLiteral() && element.asLiteral().getLanguage().isEmpty()) {
+        values.add(new OntologyShapeValue().withLiteral(literal(element.asLiteral())));
+      } else {
+        return null;
+      }
+    }
+    return values;
+  }
+
+  /**
+   * Walks {@code rdf:first} and {@code rdf:rest} itself, because a list that loops back on itself
+   * never ends. Null when the list repeats a cell, lacks or doubles a link, ends in anything but
+   * {@code rdf:nil}, or has more than {@link #MAX_LIST_CELLS} cells.
+   */
+  private static List<RDFNode> items(final RDFNode head) {
+    final List<RDFNode> items = new ArrayList<>();
+    final Set<Resource> visited = new HashSet<>();
+    RDFNode cell = head;
+    while (!RDF.nil.equals(cell)) {
+      if (!cell.isResource() || !visited.add(cell.asResource()) || items.size() >= MAX_LIST_CELLS) {
+        return null;
+      }
+      final List<RDFNode> first = objects(cell.asResource(), RDF.first);
+      final List<RDFNode> rest = objects(cell.asResource(), RDF.rest);
+      if (first.size() != 1 || rest.size() != 1) {
+        return null;
+      }
+      items.add(first.getFirst());
+      cell = rest.getFirst();
+    }
+    return items;
+  }
+
+  private static List<RDFNode> objects(final Resource node, final Property predicate) {
+    return node.listProperties(predicate).mapWith(Statement::getObject).toList();
+  }
+
+  /**
+   * The value of a predicate. A second value is reported and the first in lexical order is kept, so
+   * the same file always reads the same.
+   */
+  private RDFNode single(
+      final Resource node, final Property predicate, final String shapeName, final URI path) {
+    final List<RDFNode> values = new ArrayList<>(objects(node, predicate));
+    if (values.isEmpty()) {
+      return null;
+    }
+    if (values.size() > 1) {
+      values.sort(Comparator.comparing(RDFNode::toString));
+      report(
+          "sh:" + predicate.getLocalName(),
+          shapeName,
+          path,
+          "Only one value is held; the first in lexical order was used");
+    }
+    return values.getFirst();
   }
 
   private boolean pattern(
@@ -457,25 +524,22 @@ public final class OntologyShaclReader {
       final String shapeName,
       final URI path,
       final OntologyShapeConstraint constraint) {
-    final Statement statement = node.getProperty(OntologyShaclVocabulary.PATTERN);
-    if (statement == null) {
+    final RDFNode value = single(node, OntologyShaclVocabulary.PATTERN, shapeName, path);
+    if (value == null) {
       return false;
     }
-    if (!statement.getObject().isLiteral()) {
+    if (!value.isLiteral()) {
       report(
           "sh:pattern", shapeName, path, "The value is not a string; the constraint was left out");
       return false;
     }
-    constraint.setPattern(statement.getString());
+    constraint.setPattern(value.asLiteral().getString());
     return true;
   }
 
   private static OntologyLiteral literal(final Literal literal) {
     final String datatype = literal.getDatatypeURI();
-    final boolean plain =
-        datatype == null
-            || XSD.xstring.getURI().equals(datatype)
-            || RDF.langString.getURI().equals(datatype);
+    final boolean plain = datatype == null || XSD.xstring.getURI().equals(datatype);
     return new OntologyLiteral()
         .withValue(literal.getLexicalForm())
         .withDatatypeIri(plain ? null : URI.create(datatype));

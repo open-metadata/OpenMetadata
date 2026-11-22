@@ -271,6 +271,12 @@ public final class OntologyStructureValidator {
             blockers.add(other.getEntityReference());
           }
         }
+        case OntologyShape shape -> {
+          if (OntologyReferences.collect(shape).stream()
+              .anyMatch(reference -> reference.getIri().toString().equals(iri))) {
+            blockers.add(shape.getEntityReference());
+          }
+        }
         default -> {}
       }
     }

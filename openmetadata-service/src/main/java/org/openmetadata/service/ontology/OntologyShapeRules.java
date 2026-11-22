@@ -16,6 +16,7 @@ package org.openmetadata.service.ontology;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +29,7 @@ import org.openmetadata.schema.type.OntologyProfileViolationCode;
 import org.openmetadata.schema.type.OntologyProfileViolationSeverity;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.OntologyShapeValue;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
 
 /**
@@ -36,6 +38,9 @@ import org.openmetadata.service.exception.BadRequestException;
  * classes and properties it names exist is a question for a release.
  */
 public final class OntologyShapeRules {
+  /** Constraints one shape holds; a class with more is described by several shapes. */
+  public static final int MAX_CONSTRAINTS = 200;
+
   private static final Pattern CONSTRAINT_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$");
 
   private OntologyShapeRules() {}
@@ -45,6 +50,14 @@ public final class OntologyShapeRules {
     requireAbsolute(findings, shape.getTargetConcept(), "/targetConcept");
     final Set<String> ids = new HashSet<>();
     final List<OntologyShapeConstraint> constraints = listOrEmpty(shape.getConstraints());
+    if (constraints.size() > MAX_CONSTRAINTS) {
+      add(
+          findings,
+          OntologyProfileViolationCode.SHAPE_INVALID_CONSTRAINT,
+          "/constraints",
+          "A shape holds at most " + MAX_CONSTRAINTS + " constraints: " + constraints.size());
+      return findings;
+    }
     for (int index = 0; index < constraints.size(); index++) {
       final OntologyShapeConstraint constraint = constraints.get(index);
       final String path = "/constraints/" + index;
@@ -57,11 +70,24 @@ public final class OntologyShapeRules {
     return findings;
   }
 
+  /**
+   * The checks a save runs. The constraint count is checked first, so the size of a shape that is
+   * rejected for its count is never measured.
+   */
   public static void requireValid(final OntologyShape shape) {
     final List<OntologyProfileViolation> findings = validate(shape);
     if (!findings.isEmpty()) {
       final OntologyProfileViolation first = findings.getFirst();
       throw new BadRequestException(first.getPath() + ": " + first.getMessage());
+    }
+    requireWithinMemberSize(shape);
+  }
+
+  /** The member limit every other definition meets when it is saved, so capture never meets more. */
+  private static void requireWithinMemberSize(final OntologyShape shape) {
+    final int bytes = JsonUtils.pojoToJson(shape).getBytes(StandardCharsets.UTF_8).length;
+    if (bytes > OntologyReleaseManifest.MAX_MEMBER_BYTES) {
+      throw new BadRequestException("An ontology definition exceeds the 1 MiB member limit");
     }
   }
 

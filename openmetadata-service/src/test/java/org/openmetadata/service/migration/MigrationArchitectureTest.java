@@ -97,7 +97,7 @@ class MigrationArchitectureTest {
           JsonUtils.class,
           Relationship.class);
 
-  // No folder after 2.1.0 exists yet, so the rules may match no class.
+  // The rules may match no class, as on a branch whose newest folder is a shipped one.
   @ArchTest
   static final ArchRule versionedMigrationsUseOnlyAllowedClasses =
       classes()

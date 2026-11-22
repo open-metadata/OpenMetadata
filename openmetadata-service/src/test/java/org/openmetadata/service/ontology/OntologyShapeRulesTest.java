@@ -68,6 +68,40 @@ class OntologyShapeRulesTest {
   }
 
   @Test
+  void aShapeWithMoreConstraintsThanTheCapIsRefusedAtSave() {
+    final OntologyShapeConstraint[] constraints =
+        java.util.stream.IntStream.rangeClosed(0, OntologyShapeRules.MAX_CONSTRAINTS)
+            .mapToObj(index -> constraint("c" + index).withMinCount(1))
+            .toArray(OntologyShapeConstraint[]::new);
+
+    final BadRequestException refused =
+        assertThrows(
+            BadRequestException.class, () -> OntologyShapeRules.requireValid(shape(constraints)));
+
+    assertEquals("/constraints: A shape holds at most 200 constraints: 201", refused.getMessage());
+    assertEquals(
+        List.of(),
+        validate(
+            shape(
+                java.util.stream.IntStream.range(0, OntologyShapeRules.MAX_CONSTRAINTS)
+                    .mapToObj(index -> constraint("c" + index).withMinCount(1))
+                    .toArray(OntologyShapeConstraint[]::new))));
+  }
+
+  @Test
+  void aShapeOverTheMemberSizeLimitIsRefusedAtSave() {
+    final OntologyShape shape = shape(constraint("c1").withMinCount(1));
+    shape.setDescription("x".repeat(OntologyReleaseManifest.MAX_MEMBER_BYTES));
+
+    final BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> OntologyShapeRules.requireValid(shape));
+
+    assertEquals("An ontology definition exceeds the 1 MiB member limit", refused.getMessage());
+    shape.setDescription("x".repeat(1000));
+    OntologyShapeRules.requireValid(shape);
+  }
+
+  @Test
   void aRepeatedConstraintIdIsRefused() {
     final var findings =
         validate(shape(constraint("c1").withMinCount(1), constraint("c1").withMaxCount(2)));

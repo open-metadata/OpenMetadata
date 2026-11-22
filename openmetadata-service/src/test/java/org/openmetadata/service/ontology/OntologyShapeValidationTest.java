@@ -134,11 +134,23 @@ class OntologyShapeValidationTest {
   }
 
   @Test
-  void aShapeDoesNotChangeTheVerdictOnTheDefinitionsAroundIt() {
+  void aValidShapeOverValidDefinitionsLeavesTheReportValid() {
     final var without = validate(null);
+    final var with =
+        validate(
+            shape(
+                PERSON,
+                new OntologyShapeConstraint().withId("has-name").withPath(NAME).withMinCount(1),
+                new OntologyShapeConstraint()
+                    .withId("lives-at")
+                    .withPath(LIVES_AT)
+                    .withClassIri(ADDRESS)));
 
     assertTrue(without.getValid());
+    assertTrue(with.getValid());
     assertEquals(0, without.getViolationCount());
+    assertEquals(0, with.getViolationCount());
+    assertEquals(List.of(), with.getViolations());
   }
 
   private static List<String> violations(final OntologyShape shape) {

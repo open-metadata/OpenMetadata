@@ -35,7 +35,6 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.api.data.CreateOntologyShape;
@@ -52,7 +51,9 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.OntologyRepository;
 import org.openmetadata.service.jdbi3.OntologyShapeRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.ontology.OntologyShapeRules;
@@ -62,6 +63,7 @@ import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.util.ValidatorUtil;
 
 @Path("/v1/ontologyShapes")
 @Tag(name = "Ontology Shapes", description = "SHACL node shapes authored in an ontology.")
@@ -153,7 +155,7 @@ public class OntologyShapeResource extends EntityResource<OntologyShape, Ontolog
       operationId = "importOntologyShapes",
       summary = "Import SHACL node shapes into an ontology's working draft",
       description =
-          "Reads a Turtle document and creates or updates one shape per sh:NodeShape that has a single sh:targetClass, keyed by name, with the supported constraints of its sh:property nodes. Every other SHACL construct is left out and named in the result; that is a report, not an error. A shape that violates the shape rules fails the whole request before anything is written. With dryRun nothing is written.")
+          "Reads a Turtle document and creates or updates one shape per sh:NodeShape that has a single sh:targetClass, keyed by name, with the supported constraints of its sh:property nodes. Every other SHACL construct is left out and named in the result; that is a report, not an error. A file holds at most 1,000 shapes, 100,000 statements and 10 MiB, and parses within 30 seconds. A shape whose name or content violates the entity name or shape rules fails the whole request before anything is written, and the writes run in one transaction, so a failing request leaves the draft as it was. With dryRun nothing is written.")
   public OntologyShapeImportResult importShapes(
       @Context final UriInfo uriInfo,
       @Context final SecurityContext securityContext,
@@ -172,19 +174,35 @@ public class OntologyShapeResource extends EntityResource<OntologyShape, Ontolog
             .toList();
     shapes.forEach(OntologyShapeRules::requireValid);
     final boolean dryRun = Boolean.TRUE.equals(request.getDryRun());
-    final List<OntologyShapeImported> written = new ArrayList<>();
-    for (final OntologyShape shape : shapes) {
-      written.add(dryRun ? planned(shape) : write(uriInfo, securityContext, shape));
-    }
     return new OntologyShapeImportResult()
         .withDryRun(dryRun)
-        .withShapes(written)
+        .withShapes(dryRun ? planned(shapes) : write(uriInfo, securityContext, ontology, shapes))
         .withUnsupported(parsed.unsupported());
+  }
+
+  /**
+   * Every write runs in one transaction under the ontology's lock: a shape that fails leaves the
+   * draft as it was. ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints
+   */
+  private List<OntologyShapeImported> write(
+      final UriInfo uriInfo,
+      final SecurityContext securityContext,
+      final EntityReference ontology,
+      final List<OntologyShape> shapes) {
+    final OntologyRepository ontologies =
+        (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY);
+    return ontologies.writeWorkingDraft(
+        ontology.getId(),
+        () -> shapes.stream().map(shape -> write(uriInfo, securityContext, shape)).toList());
+  }
+
+  private List<OntologyShapeImported> planned(final List<OntologyShape> shapes) {
+    return shapes.stream().map(this::planned).toList();
   }
 
   private OntologyShape toEntity(
       final String ontology, final OntologyShaclReader.ParsedShape shape, final String user) {
-    return mapper.createToEntity(
+    final CreateOntologyShape request =
         new CreateOntologyShape()
             .withName(shape.name())
             .withDisplayName(shape.displayName())
@@ -192,8 +210,17 @@ public class OntologyShapeResource extends EntityResource<OntologyShape, Ontolog
             .withOntology(ontology)
             .withTargetConcept(shape.targetConcept())
             .withSeverity(shape.severity())
-            .withConstraints(shape.constraints()),
-        user);
+            .withConstraints(shape.constraints());
+    final String invalid = ValidatorUtil.validate(request);
+    if (invalid != null) {
+      throw new BadRequestException(
+          "The shape '" + abbreviated(shape.name()) + "' cannot be imported: " + invalid);
+    }
+    return mapper.createToEntity(request, user);
+  }
+
+  private static String abbreviated(final String name) {
+    return name.length() > 64 ? name.substring(0, 64) + "..." : name;
   }
 
   private OntologyShapeImported planned(final OntologyShape shape) {

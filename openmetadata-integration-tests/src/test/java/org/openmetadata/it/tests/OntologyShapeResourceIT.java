@@ -51,6 +51,9 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.OntologyRepository;
+import org.openmetadata.service.jdbi3.OntologyShapeRepository;
+import org.openmetadata.service.resources.ontology.OntologyShapeMapper;
 
 /** Persistence, SHACL exchange and authorization of ontology shapes in a working draft. */
 @Execution(ExecutionMode.CONCURRENT)
@@ -275,6 +278,112 @@ public class OntologyShapeResourceIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  void aFileWithAShapeNameTheNameRulesRefuseWritesNothing(final TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns);
+    final String fine =
+        "ex:Fine a sh:NodeShape ; sh:targetClass ex:Person ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .\n";
+    final String prefixes =
+        "@prefix sh: <http://www.w3.org/ns/shacl#> .\n@prefix ex: <https://example.org/model/> .\n";
+    final String tooLong =
+        prefixes
+            + fine
+            + "ex:Long a sh:NodeShape ; sh:name \""
+            + "n".repeat(300)
+            + "\" ; sh:targetClass ex:Person ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .\n";
+    final String invalid =
+        prefixes
+            + fine
+            + "ex:Bad a sh:NodeShape ; sh:name \"bad\\\"quote>\" ; sh:targetClass ex:Person ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .\n";
+
+    for (final String file : List.of(tooLong, invalid)) {
+      final OpenMetadataException refused =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  client
+                      .ontologyShapes()
+                      .importShapes(
+                          new ImportOntologyShapes()
+                              .withOntology(ontology.getFullyQualifiedName())
+                              .withContent(file)));
+      assertEquals(400, refused.getStatusCode(), refused.getMessage());
+      assertTrue(refused.getMessage().contains("cannot be imported"), refused.getMessage());
+    }
+    assertEquals(0, shapeCount(ontology));
+  }
+
+  @Test
+  void aFileOverTheShapeCapWritesNothing(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final StringBuilder file =
+        new StringBuilder(
+            "@prefix sh: <http://www.w3.org/ns/shacl#> .\n@prefix ex: <https://example.org/model/> .\n");
+    for (int shape = 0; shape <= 1000; shape++) {
+      file.append("ex:S").append(shape).append(" a sh:NodeShape ; sh:targetClass ex:Person .\n");
+    }
+
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .ontologyShapes()
+                    .importShapes(
+                        new ImportOntologyShapes()
+                            .withOntology(ontology.getFullyQualifiedName())
+                            .withContent(file.toString())));
+
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("at most 1000 shapes"), refused.getMessage());
+    assertEquals(0, shapeCount(ontology));
+  }
+
+  @Test
+  void writesMadeUnderTheDraftLockAreKeptOrDroppedTogether(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyRepository ontologies =
+        (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY);
+    final OntologyShapeRepository shapes =
+        (OntologyShapeRepository) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE);
+    final OntologyShape first =
+        new OntologyShapeMapper().createToEntity(shapeRequest(ontology, "First"), "admin");
+    final OntologyShape second =
+        new OntologyShapeMapper().createToEntity(shapeRequest(ontology, "Second"), "admin");
+
+    shapes.prepareInternal(first, false);
+    shapes.prepareInternal(second, false);
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            ontologies.writeWorkingDraft(
+                ontology.getId(),
+                () -> {
+                  shapes.createOrUpdate(null, first, "admin");
+                  shapes.createOrUpdate(null, second, "admin");
+                  throw new IllegalStateException("the import fails after both writes");
+                }));
+    assertEquals(0, shapeCount(ontology));
+
+    ontologies.writeWorkingDraft(
+        ontology.getId(),
+        () -> {
+          shapes.createOrUpdate(null, first, "admin");
+          return shapes.createOrUpdate(null, second, "admin");
+        });
+    assertEquals(2, shapeCount(ontology));
+  }
+
+  private static int shapeCount(final Ontology ontology) {
+    return SdkClients.adminClient()
+        .ontologyShapes()
+        .list(new ListParams().addFilter("ontologyId", ontology.getId().toString()))
+        .getData()
+        .size();
+  }
+
+  @Test
   void textThatIsNotTurtleIsRefused(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns);
 
@@ -333,6 +442,15 @@ public class OntologyShapeResourceIT extends BaseOntologyApprovalIT {
     assertEquals(
         200,
         status(SdkClients.getAdminToken(), "GET", "/v1/ontologyShapes?ontologyId=" + id, null));
+
+    SdkClients.adminClient().ontologyShapes().delete(shape.getId().toString());
+    final String restore = "{\"id\":\"" + shape.getId() + "\"}";
+    assertEquals(403, status(consumer, "PUT", "/v1/ontologyShapes/restore", restore));
+    assertEquals(200, status(author, "PUT", "/v1/ontologyShapes/restore", restore));
+    assertEquals(403, status(consumer, "PUT", "/v1/ontologyShapes/restore", restore));
+    SdkClients.adminClient().ontologyShapes().delete(shape.getId().toString());
+    assertEquals(
+        200, status(SdkClients.getAdminToken(), "PUT", "/v1/ontologyShapes/restore", restore));
   }
 
   private static void assertRefused(
