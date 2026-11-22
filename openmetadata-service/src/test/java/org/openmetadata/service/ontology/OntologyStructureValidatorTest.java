@@ -26,6 +26,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyConceptType;
@@ -37,6 +38,7 @@ import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyRestrictionKind;
+import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.OntologyValidationException;
@@ -585,6 +587,37 @@ class OntologyStructureValidatorTest {
         names(impact.getRelationships()));
     assertEquals(List.of("plant-vs"), names(impact.getRules()));
     assertEquals(List.of("eats"), names(impact.getBlockers()));
+  }
+
+  @Test
+  void aLiveShapeThatNamesTheConceptBlocksItsDeletion() {
+    final var person = named(concept("Person"), "Person");
+    final var address = named(concept("Address"), "Address");
+    final var names = named(shape(person.getIri(), address.getIri()), "names-person");
+    final var elsewhere =
+        named(shape(address.getIri(), URI.create("urn:other")), "names-address-only");
+    final var gone = named(shape(person.getIri(), address.getIri()), "deleted").withDeleted(true);
+
+    final var impact =
+        OntologyStructureValidator.deletionImpact(
+            person, List.of(person, address, names, elsewhere, gone));
+
+    assertEquals(List.of("names-person"), names(impact.getBlockers()));
+    assertEquals(List.of(), impact.getRules());
+    assertEquals(List.of(), impact.getRelationships());
+  }
+
+  private static OntologyShape shape(URI target, URI required) {
+    return new OntologyShape()
+        .withId(UUID.randomUUID())
+        .withOntology(new EntityReference().withId(UUID.randomUUID()).withType("ontology"))
+        .withTargetConcept(target)
+        .withConstraints(
+            List.of(
+                new OntologyShapeConstraint()
+                    .withId("c1")
+                    .withPath(URI.create("urn:p"))
+                    .withClassIri(required)));
   }
 
   @Test

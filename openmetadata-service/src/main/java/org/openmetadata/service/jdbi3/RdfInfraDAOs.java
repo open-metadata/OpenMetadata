@@ -37,6 +37,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
@@ -72,6 +73,9 @@ public interface RdfInfraDAOs {
 
   @CreateSqlObject
   OntologyAxiomDAO ontologyAxiomDAO();
+
+  @CreateSqlObject
+  OntologyShapeDAO ontologyShapeDAO();
 
   @CreateSqlObject
   OntologyChangeSetDAO ontologyChangeSetDAO();
@@ -249,6 +253,23 @@ public interface RdfInfraDAOs {
     @Override
     default Class<OntologyAxiom> getEntityClass() {
       return OntologyAxiom.class;
+    }
+
+    @Override
+    default String getNameHashColumn() {
+      return "fqnHash";
+    }
+  }
+
+  interface OntologyShapeDAO extends OntologyMemberDAO<OntologyShape> {
+    @Override
+    default String getTableName() {
+      return "ontology_shape_entity";
+    }
+
+    @Override
+    default Class<OntologyShape> getEntityClass() {
+      return OntologyShape.class;
     }
 
     @Override

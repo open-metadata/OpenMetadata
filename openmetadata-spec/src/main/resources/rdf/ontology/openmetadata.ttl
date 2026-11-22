@@ -2283,6 +2283,18 @@ om:axiomType a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "axiomType" .
 
+om:constraints a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "constraints" .
+
+om:severity a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "severity" .
+
+om:targetConcept a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "targetConcept" .
+
 om:baseModel a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "baseModel" .

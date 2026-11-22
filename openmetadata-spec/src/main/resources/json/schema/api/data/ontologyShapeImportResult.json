@@ -1,0 +1,96 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/ontologyShapeImportResult.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyShapeImportResult",
+  "description": "What a SHACL import wrote, and every construct of the file it did not take over.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.OntologyShapeImportResult",
+  "definitions": {
+    "action": {
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeImportAction",
+      "type": "string",
+      "enum": [
+        "CREATED",
+        "UPDATED"
+      ]
+    },
+    "shape": {
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeImported",
+      "description": "A shape the import wrote, or would write on a dry run.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/definitions/action"
+        },
+        "constraintIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "name",
+        "action",
+        "constraintIds"
+      ],
+      "additionalProperties": false
+    },
+    "unsupported": {
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeUnsupportedConstruct",
+      "description": "A SHACL construct of the file the shape model does not hold. Reporting it is not an error: the supported parts of the file are imported.",
+      "type": "object",
+      "properties": {
+        "construct": {
+          "description": "The construct by name, such as sh:or.",
+          "type": "string"
+        },
+        "shape": {
+          "description": "Name of the node shape that carries it, when it has one.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Full IRI of the property the construct constrains, when it constrains one.",
+          "$ref": "../../type/ontologyIri.json"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "construct",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "dryRun": {
+      "type": "boolean"
+    },
+    "shapes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/shape"
+      },
+      "default": []
+    },
+    "unsupported": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/unsupported"
+      },
+      "default": []
+    }
+  },
+  "required": [
+    "dryRun",
+    "shapes",
+    "unsupported"
+  ],
+  "additionalProperties": false
+}

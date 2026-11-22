@@ -932,7 +932,7 @@ class OntologyReleaseProjectionTest {
   @Test
   void unsupportedMembersAndMissingRootsCannotDisappearFromExport() {
     Bundle bundle = bundle(List.of(concept("Customer")));
-    bundle.members().getLast().setMemberKind(MemberKind.SHAPE);
+    bundle.members().getLast().setMemberKind(MemberKind.ASSOCIATION);
     reseal(bundle);
     assertThrows(
         BadRequestException.class,

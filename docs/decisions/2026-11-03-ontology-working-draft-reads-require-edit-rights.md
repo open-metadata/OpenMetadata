@@ -1,9 +1,9 @@
 # Reading an ontology's working draft requires EditAll on the ontology
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial); v2 2026-11-03 (change sets); v3 2026-11-05 (rows of an unscoped list); v3 amended 2026-11-05 (glossary scopes taken from the page)
+- **Revisions:** v1 2026-11-03 (initial); v2 2026-11-03 (change sets); v3 2026-11-05 (rows of an unscoped list); v3 amended 2026-11-05 (glossary scopes taken from the page); v4 2026-11-21 (shapes)
 - **Deciders:** Ontology Studio program
-- **Guard:** `OntologyResourceAccessTest`, `ListFilterTest`, `IndependentOntologyDraftReadIT`, `IndependentOntologyAuthorizationIT`
+- **Guard:** `OntologyResourceAccessTest`, `ListFilterTest`, `IndependentOntologyDraftReadIT`, `IndependentOntologyAuthorizationIT`, `OntologyShapeResourceIT`
 - **Related:** ADR:2026-11-02-ontology-reviewers-vote-without-edit-rights, `OntologyResourceAccess.requireDraftRead`, `useOntologyStudioModel.ts`, `OntologyMemoryReviewPanel.tsx`
 
 ## Context
@@ -20,7 +20,8 @@ endpoints and not others.
   release, its members, release export, release-scoped SPARQL) keep view access.
 - The rule covers `POST /v1/ontologies/{id}/sparql?scope=draft`, `GET .../working/diff`,
   `GET .../working/validation`, `GET .../export`, `GET .../references`, and the lists
-  `GET /v1/ontologyConcepts`, `/v1/ontologyProperties` and `/v1/ontologyAxioms`.
+  `GET /v1/ontologyConcepts`, `/v1/ontologyProperties`, `/v1/ontologyAxioms` and
+  `/v1/ontologyShapes`.
 - A change set holds operations that no release has published, so reading one needs the edit
   right on its scope, the right `authorizeScope` checks for submit. That covers
   `GET /v1/ontologyChangeSets/{id}`, `GET .../{id}/versions`, `GET .../{id}/versions/{version}`
@@ -44,7 +45,7 @@ endpoints and not others.
   not filtered, for the reason above.
 - The existing per-definition view check on the snapshot stays in place after the new check.
 - Reading one definition by id or name is unchanged: any viewer reads the working version of a
-  concept, property or axiom, including one no release contains. This is an exception to the rule,
+  concept, property, axiom or shape, including one no release contains. This is an exception to the rule,
   kept because deep links and the Studio's concept panel read a single definition this way, and
   because gating it would need a release-membership lookup on every read. It exposes one
   definition at a time to a caller who already knows its id or name; it exposes no listing, diff,
@@ -66,3 +67,13 @@ endpoints and not others.
 - Closing the by-id exception needs a membership lookup against the active release and a
   published-version fallback for the single-definition read.
 - To revert to view access for a read, change `requireDraftRead` and the Viewer IT together.
+
+## Amendment: shapes
+
+A shape (ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints) is working-draft
+content, so the rules above cover it. Listing `GET /v1/ontologyShapes`, the draft SHACL export
+(`GET /v1/ontologies/{id}/export?format=shacl`) and `POST /v1/ontologyShapes/import` need `EditAll`
+on the ontology, as the concept, property and axiom lists do. Reading one shape by id, by name, by
+version list or by one version stays open to any viewer, which is the single-definition exception
+above applied to shapes. A sealed release exports its shapes as SHACL with the release read rule.
+`OntologyShapeResourceIT` and `IndependentOntologyShapeReleaseIT` guard it.

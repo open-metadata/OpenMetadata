@@ -65,6 +65,7 @@ import org.openmetadata.sdk.services.ontology.OntologyPropertyService;
 import org.openmetadata.sdk.services.ontology.OntologyReasoningService;
 import org.openmetadata.sdk.services.ontology.OntologyReleaseService;
 import org.openmetadata.sdk.services.ontology.OntologyService;
+import org.openmetadata.sdk.services.ontology.OntologyShapeService;
 import org.openmetadata.sdk.services.ontology.RelationshipTypeService;
 import org.openmetadata.sdk.services.policies.PolicyService;
 import org.openmetadata.sdk.services.search.SearchAPI;
@@ -146,6 +147,7 @@ public class OpenMetadataClient {
   // Ontology
   private final RelationshipTypeService relationshipTypes;
   private final OntologyAxiomService ontologyAxioms;
+  private final OntologyShapeService ontologyShapes;
   private final OntologyService ontologies;
   private final OntologyConceptService ontologyConcepts;
   private final OntologyPropertyService ontologyProperties;
@@ -291,6 +293,7 @@ public class OpenMetadataClient {
     // Initialize Ontology services
     this.relationshipTypes = new RelationshipTypeService(httpClient);
     this.ontologyAxioms = new OntologyAxiomService(httpClient);
+    this.ontologyShapes = new OntologyShapeService(httpClient);
     this.ontologies = new OntologyService(httpClient);
     this.ontologyConcepts = new OntologyConceptService(httpClient);
     this.ontologyProperties = new OntologyPropertyService(httpClient);
@@ -510,6 +513,10 @@ public class OpenMetadataClient {
 
   public OntologyAxiomService ontologyAxioms() {
     return ontologyAxioms;
+  }
+
+  public OntologyShapeService ontologyShapes() {
+    return ontologyShapes;
   }
 
   public OntologyService ontologies() {

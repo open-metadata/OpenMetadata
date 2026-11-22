@@ -2,7 +2,7 @@
   "name": "OntologyAuthorPolicy",
   "displayName": "Ontology Author Policy",
   "fullyQualifiedName": "OntologyAuthorPolicy",
-  "description": "Policy for authoring ontologies: create, edit and delete ontologies, concepts, properties, axioms and change sets, read releases, and request a release review.",
+  "description": "Policy for authoring ontologies: create, edit and delete ontologies, concepts, properties, axioms, shapes and change sets, read releases, and request a release review.",
   "enabled": true,
   "allowDelete": false,
   "provider": "system",
@@ -10,7 +10,7 @@
     {
       "name": "OntologyAuthorPolicy-AuthorRule",
       "description": "Allow authors to create, edit, delete and view the content of an ontology.",
-      "resources": ["ontology", "ontologyConcept", "ontologyProperty", "ontologyAxiom", "ontologyChangeSet"],
+      "resources": ["ontology", "ontologyConcept", "ontologyProperty", "ontologyAxiom", "ontologyShape", "ontologyChangeSet"],
       "operations": ["Create", "Delete", "ViewAll", "EditAll"],
       "effect": "allow"
     },

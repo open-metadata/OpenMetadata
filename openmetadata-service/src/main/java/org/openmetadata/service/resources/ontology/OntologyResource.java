@@ -89,6 +89,7 @@ import org.openmetadata.service.jdbi3.OntologyConceptRepository;
 import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
 import org.openmetadata.service.jdbi3.OntologyRepository;
+import org.openmetadata.service.jdbi3.OntologyShapeRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphPager;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService;
@@ -182,7 +183,9 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
                 MemberKind.PROPERTY,
                 (OntologyPropertyRepository) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
                 MemberKind.AXIOM,
-                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM)),
+                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+                MemberKind.SHAPE,
+                (OntologyShapeRepository) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)),
             Clock.systemUTC());
   }
 
