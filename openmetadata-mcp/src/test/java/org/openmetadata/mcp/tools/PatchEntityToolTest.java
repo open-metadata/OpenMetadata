@@ -380,6 +380,7 @@ class PatchEntityToolTest {
         "ingestionPipeline",
         "intakeForm",
         "notificationTemplate",
+        "ontologyChangeSet",
         "persona",
         "testCase",
         "testSuite",

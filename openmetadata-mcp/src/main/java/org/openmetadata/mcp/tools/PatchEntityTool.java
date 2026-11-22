@@ -62,6 +62,8 @@ public class PatchEntityTool implements McpTool {
   //   ingestionPipeline    secret decryptOrNullify on the response
   //   intakeForm           authorizeAdmin
   //   notificationTemplate provider-aware EDIT_ALL authorization
+  //   ontologyChangeSet    edit lease and scope authorization, and evidence shown per reader,
+  //                        which a copy, move or test would read; its resource has no PATCH
   //   persona              authorizeAdmin
   //   testCase             table-or-testCase authorization, sample cleanup
   //   testSuite            getAuthRequestsForUpdate authorization
@@ -80,6 +82,7 @@ public class PatchEntityTool implements McpTool {
           Entity.INGESTION_PIPELINE,
           Entity.INTAKE_FORM,
           Entity.NOTIFICATION_TEMPLATE,
+          Entity.ONTOLOGY_CHANGE_SET,
           Entity.PERSONA,
           Entity.TEST_CASE,
           Entity.TEST_SUITE,

@@ -14,6 +14,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.util.EntityUtil.objectMatch;
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.UriInfo;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
 import org.openmetadata.service.ontology.OntologyChangeSetValidator;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackInstallations;
@@ -46,6 +48,7 @@ import org.openmetadata.service.util.RestUtil.PutResponse;
 
 @Repository
 public class OntologyChangeSetRepository extends EntityRepository<OntologyChangeSet> {
+  private static final String OPERATIONS_FIELD = "operations";
   private static final String UPDATE_FIELDS =
       "operations,undoCursor,state,reviewTask,applicationResult";
 
@@ -384,12 +387,32 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
             Entity.CONTEXT_MEMORY);
         storeSourceMemoryRelationships(updated);
       }
-      recordChange("operations", original.getOperations(), updated.getOperations(), true);
+      recordOperations();
       recordChange("undoCursor", original.getUndoCursor(), updated.getUndoCursor());
       recordChange("state", original.getState(), updated.getState());
       recordChange("reviewTask", original.getReviewTask(), updated.getReviewTask());
       recordChange(
           "applicationResult", original.getApplicationResult(), updated.getApplicationResult());
+    }
+
+    /**
+     * A recorded change is read with every version and travels in change events, and neither has a
+     * single reader to decide the tables of the evidence for. So it holds the operations without
+     * their evidence, and an edit that changes evidence alone is stored without a new version.
+     */
+    private void recordOperations() {
+      recordChange(
+          OPERATIONS_FIELD,
+          OntologyChangeEvidenceView.withoutEvidence(original.getOperations()),
+          OntologyChangeEvidenceView.withoutEvidence(updated.getOperations()),
+          true);
+      recordChange(
+          OPERATIONS_FIELD,
+          original.getOperations(),
+          updated.getOperations(),
+          false,
+          objectMatch,
+          false);
     }
   }
 }
