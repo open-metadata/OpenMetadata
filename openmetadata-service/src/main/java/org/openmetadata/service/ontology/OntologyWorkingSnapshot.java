@@ -57,7 +57,9 @@ public final class OntologyWorkingSnapshot {
             MemberKind.PROPERTY,
             (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
             MemberKind.AXIOM,
-            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM)));
+            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+            MemberKind.SHAPE,
+            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)));
   }
 
   /** Reads under the `ontology_state` row lock, so the callback runs with every writer excluded. */

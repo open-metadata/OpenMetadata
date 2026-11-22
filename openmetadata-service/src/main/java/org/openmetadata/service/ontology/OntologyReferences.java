@@ -12,6 +12,7 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyReference;
@@ -28,7 +29,9 @@ public final class OntologyReferences {
   private OntologyReferences() {}
 
   public static List<OntologyReference> collect(final OntologyDefinition entity) {
-    if (Boolean.TRUE.equals(entity.getDeleted()) || entity instanceof Ontology) {
+    if (Boolean.TRUE.equals(entity.getDeleted())
+        || entity instanceof Ontology
+        || entity instanceof OntologyShape) {
       return List.of();
     }
     final OntologyReferences references = new OntologyReferences();

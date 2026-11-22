@@ -341,6 +341,7 @@ public class DefaultAuthorizer implements Authorizer {
           Entity.ONTOLOGY_PROPERTY,
           Entity.ONTOLOGY_RELEASE,
           Entity.ONTOLOGY_AXIOM,
+          Entity.ONTOLOGY_SHAPE,
           Entity.ONTOLOGY_CHANGE_SET);
 
   private boolean requiresEditRight(String resource) {

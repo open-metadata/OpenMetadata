@@ -33,7 +33,8 @@ public final class OntologyUnpublishedChanges {
           new Source(MemberKind.ONTOLOGY, "ontology_entity", "id"),
           new Source(MemberKind.CONCEPT, "ontology_concept_entity", "ontologyId"),
           new Source(MemberKind.PROPERTY, "ontology_property_entity", "ontologyId"),
-          new Source(MemberKind.AXIOM, "ontology_axiom_entity", "ontologyId"));
+          new Source(MemberKind.AXIOM, "ontology_axiom_entity", "ontologyId"),
+          new Source(MemberKind.SHAPE, "ontology_shape_entity", "ontologyId"));
 
   private final CollectionDAO dao;
 

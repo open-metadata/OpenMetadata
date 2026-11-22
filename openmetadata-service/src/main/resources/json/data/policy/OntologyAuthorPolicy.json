@@ -10,7 +10,7 @@
     {
       "name": "OntologyAuthorPolicy-AuthorRule",
       "description": "Allow authors to create, edit, delete and view the content of an ontology.",
-      "resources": ["ontology", "ontologyConcept", "ontologyProperty", "ontologyAxiom", "ontologyChangeSet"],
+      "resources": ["ontology", "ontologyConcept", "ontologyProperty", "ontologyAxiom", "ontologyShape", "ontologyChangeSet"],
       "operations": ["Create", "Delete", "ViewAll", "EditAll"],
       "effect": "allow"
     },

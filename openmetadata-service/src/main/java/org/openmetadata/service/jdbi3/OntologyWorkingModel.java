@@ -21,6 +21,7 @@ import org.openmetadata.schema.api.data.OntologyProfileReport;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -75,6 +76,9 @@ final class OntologyWorkingModel {
     final var context = new Context(ontologyId, true, false);
     final List<OntologyAxiom> changedRules = new ArrayList<>();
     for (final var change : changes) {
+      if (isShape(change)) {
+        continue;
+      }
       if (!structure(change.before()).equals(structure(change.after()))) {
         if (change.after() != null) {
           context.add(change.after(), true);
@@ -183,6 +187,11 @@ final class OntologyWorkingModel {
         .filter(rule -> !rule.getId().equals(proposed.getId()))
         .forEach(rules::add);
     requireNoDuplicate(rules, Set.of(proposed.getId()));
+  }
+
+  /** Shapes state what instances must look like; they add nothing the class model depends on. */
+  private static boolean isShape(final Change change) {
+    return change.before() instanceof OntologyShape || change.after() instanceof OntologyShape;
   }
 
   private static ObjectNode structure(final OntologyDefinition value) {
