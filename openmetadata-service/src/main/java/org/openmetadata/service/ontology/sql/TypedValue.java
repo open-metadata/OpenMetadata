@@ -1,0 +1,57 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.ontology.sql;
+
+import java.util.Objects;
+import org.openmetadata.schema.type.ColumnDataType;
+
+/**
+ * One value for one column, parsed as that column's data type. Only {@link TypedValues} makes one,
+ * so holding a typed value means the value parsed: a string is within the length cap and holds no
+ * control character, a number is in its canonical form and inside its column's range.
+ */
+public final class TypedValue {
+  private final ColumnDataType type;
+  private final ParsedValue parsed;
+
+  TypedValue(final ColumnDataType type, final ParsedValue parsed) {
+    this.type = type;
+    this.parsed = parsed;
+  }
+
+  /** The column's data type as the catalog records it. */
+  public ColumnDataType type() {
+    return type;
+  }
+
+  public ParsedValue parsed() {
+    return parsed;
+  }
+
+  @Override
+  public boolean equals(final Object other) {
+    return other instanceof TypedValue value && type == value.type && parsed.equals(value.parsed);
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(type, parsed);
+  }
+
+  /** Names the type only, so a log line never shows a filter value. */
+  @Override
+  public String toString() {
+    return "TypedValue[" + type + "]";
+  }
+}

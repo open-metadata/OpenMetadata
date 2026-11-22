@@ -20,22 +20,26 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.openmetadata.schema.api.data.OntologyConceptQueryDialect;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.ontology.sql.SqlEngineFamily;
+import org.openmetadata.service.ontology.sql.TypedRowFilter;
+import org.openmetadata.service.ontology.sql.TypedStatement;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Builds the SELECT a concept's table bindings describe, with one JOIN per search-around hop. It
  * reads no database: callers pass the bound tables the reader may view
- * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
+ * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension). The statement keeps the
+ * rows that the row filter of each table it reads keeps. It is built as a {@link TypedStatement},
+ * so the engine family of the first table writes every name and every filter value
+ * (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
  */
 public final class OntologyConceptSqlGenerator {
   public static final int ROW_LIMIT = 50;
@@ -44,38 +48,6 @@ public final class OntologyConceptSqlGenerator {
           + OntologyConceptQueryService.TABLE_BINDINGS_READ
           + " table bindings";
 
-  private static final Pattern PLAIN_IDENTIFIER = Pattern.compile("[a-z_][a-z0-9_]*");
-
-  /**
-   * Each service type whose engine accepts the SQL generated for its dialect. Any other type is a
-   * named 400 (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
-   */
-  private static final Map<String, OntologyConceptQueryDialect> DIALECTS =
-      Map.ofEntries(
-          Map.entry("Postgres", OntologyConceptQueryDialect.ANSI),
-          Map.entry("Timescale", OntologyConceptQueryDialect.ANSI),
-          Map.entry("Redshift", OntologyConceptQueryDialect.ANSI),
-          Map.entry("Trino", OntologyConceptQueryDialect.ANSI),
-          Map.entry("Presto", OntologyConceptQueryDialect.ANSI),
-          Map.entry("Athena", OntologyConceptQueryDialect.ANSI),
-          Map.entry("Snowflake", OntologyConceptQueryDialect.SNOWFLAKE),
-          Map.entry("BigQuery", OntologyConceptQueryDialect.BIGQUERY),
-          Map.entry("Mysql", OntologyConceptQueryDialect.MYSQL),
-          Map.entry("MariaDB", OntologyConceptQueryDialect.MYSQL),
-          Map.entry("SingleStore", OntologyConceptQueryDialect.MYSQL),
-          Map.entry("Doris", OntologyConceptQueryDialect.MYSQL),
-          Map.entry("StarRocks", OntologyConceptQueryDialect.MYSQL),
-          Map.entry("Clickhouse", OntologyConceptQueryDialect.MYSQL),
-          Map.entry("Databricks", OntologyConceptQueryDialect.SPARK),
-          Map.entry("UnityCatalog", OntologyConceptQueryDialect.SPARK),
-          Map.entry("Hive", OntologyConceptQueryDialect.SPARK),
-          Map.entry("Impala", OntologyConceptQueryDialect.SPARK),
-          Map.entry("Iomete", OntologyConceptQueryDialect.SPARK),
-          Map.entry("Mssql", OntologyConceptQueryDialect.TSQL),
-          Map.entry("AzureSQL", OntologyConceptQueryDialect.TSQL),
-          Map.entry("Synapse", OntologyConceptQueryDialect.TSQL),
-          Map.entry("MicrosoftFabric", OntologyConceptQueryDialect.TSQL));
-
   /**
    * One table bound to one concept, as that concept binds it.
    *
@@ -83,6 +55,7 @@ public final class OntologyConceptSqlGenerator {
    * @param objectColumns the column each object property is bound to, a foreign key to the target
    *     concept's identifier column
    * @param identifier the column bound to the concept's identifier property, or empty
+   * @param rowFilter the binding's row filter with its values parsed, or null when it has none
    */
   public record BoundTable(
       String fullyQualifiedName,
@@ -90,7 +63,19 @@ public final class OntologyConceptSqlGenerator {
       List<List<String>> columns,
       Map<UUID, List<String>> objectColumns,
       List<String> identifier,
-      List<TableConstraint> constraints) {}
+      List<TableConstraint> constraints,
+      TypedRowFilter rowFilter) {
+    /** A table whose binding has no row filter. */
+    public BoundTable(
+        final String fullyQualifiedName,
+        final String serviceType,
+        final List<List<String>> columns,
+        final Map<UUID, List<String>> objectColumns,
+        final List<String> identifier,
+        final List<TableConstraint> constraints) {
+      this(fullyQualifiedName, serviceType, columns, objectColumns, identifier, constraints, null);
+    }
+  }
 
   /** A concept and the tables it binds that the reader may view, in asset id order. */
   public record BoundConcept(String label, List<BoundTable> tables) {}
@@ -117,7 +102,7 @@ public final class OntologyConceptSqlGenerator {
 
   private record ColumnPair(List<String> left, List<String> right) {}
 
-  private record Join(BoundTable table, List<ColumnPair> on, String label) {}
+  private record Join(BoundTable table, List<ColumnPair> on) {}
 
   private record Step(int position, Hop hop, BoundTable previous) {
     BadRequestException failure(final String reason, final Object... args) {
@@ -130,27 +115,20 @@ public final class OntologyConceptSqlGenerator {
 
   public static Generated generate(final BoundConcept root, final List<Hop> hops) {
     final BoundTable first = rootTable(root);
-    final Syntax syntax = new Syntax(dialectOf(first.serviceType()));
+    final SqlEngineFamily family = SqlEngineFamily.ofServiceType(first.serviceType());
     final List<Join> joins = joins(first, hops);
-    final BoundTable last = joins.isEmpty() ? first : joins.getLast().table();
-    final List<String> tables = new ArrayList<>(List.of(first.fullyQualifiedName()));
-    joins.forEach(join -> tables.add(join.table().fullyQualifiedName()));
+    final List<BoundTable> read = new ArrayList<>(List.of(first));
+    joins.forEach(join -> read.add(join.table()));
     return new Generated(
-        sql(syntax, first, joins, last),
-        syntax.dialect(),
+        family.inline(statement(family.dialect(), read, joins)),
+        family.dialect(),
         fqnParts(first, 1).getFirst(),
         first.serviceType(),
-        List.copyOf(tables));
+        read.stream().map(BoundTable::fullyQualifiedName).toList());
   }
 
   public static OntologyConceptQueryDialect dialectOf(final String serviceType) {
-    final OntologyConceptQueryDialect dialect =
-        serviceType == null ? null : DIALECTS.get(serviceType);
-    if (dialect == null) {
-      throw new BadRequestException(
-          String.format("SQL generation does not support %s", serviceType));
-    }
-    return dialect;
+    return SqlEngineFamily.ofServiceType(serviceType).dialect();
   }
 
   private static BoundTable rootTable(final BoundConcept root) {
@@ -194,7 +172,7 @@ public final class OntologyConceptSqlGenerator {
     } else if (boundInverse.isPresent()) {
       join = bindingJoin(step, candidates, boundInverse.get(), true);
     } else {
-      join = firstJoin(candidates, table -> onlyKeyPairs(step, table), step.hop());
+      join = firstJoin(candidates, table -> onlyKeyPairs(step, table));
     }
     return join.orElseThrow(
         () ->
@@ -218,13 +196,11 @@ public final class OntologyConceptSqlGenerator {
   }
 
   private static Optional<Join> firstJoin(
-      final List<BoundTable> candidates,
-      final Function<BoundTable, List<ColumnPair>> pairs,
-      final Hop hop) {
+      final List<BoundTable> candidates, final Function<BoundTable, List<ColumnPair>> pairs) {
     for (final BoundTable candidate : candidates) {
       final List<ColumnPair> on = pairs.apply(candidate);
       if (!on.isEmpty()) {
-        return Optional.of(new Join(candidate, on, hop.label()));
+        return Optional.of(new Join(candidate, on));
       }
     }
     return Optional.empty();
@@ -248,8 +224,7 @@ public final class OntologyConceptSqlGenerator {
                 table ->
                     overInverse
                         ? converse(pairs.apply(table, previous))
-                        : pairs.apply(previous, table),
-                step.hop());
+                        : pairs.apply(previous, table));
     return pass.apply((from, to) -> equalKeyPairs(from, to, property))
         .or(() -> pass.apply((from, to) -> containingKeyPairs(step, from, to, property)))
         .or(() -> pass.apply((from, to) -> bindingPairs(from, to, property)));
@@ -390,57 +365,74 @@ public final class OntologyConceptSqlGenerator {
     return pairs.stream().map(pair -> new ColumnPair(pair.right(), pair.left())).toList();
   }
 
-  private static String sql(
-      final Syntax syntax, final BoundTable first, final List<Join> joins, final BoundTable last) {
-    final String lastAlias = joins.isEmpty() ? null : alias(joins.size());
-    final List<String> lines = new ArrayList<>();
-    lines.add(syntax.select() + " " + selectList(syntax, last, lastAlias));
-    lines.add("FROM " + tableName(syntax, first) + (joins.isEmpty() ? "" : " " + alias(0)));
-    IntStream.range(0, joins.size())
-        .forEach(index -> lines.add(joinLine(syntax, joins.get(index), index + 1)));
-    syntax.limit().ifPresent(lines::add);
-    return String.join("\n", lines);
+  /**
+   * The statement over the tables it reads, in join order: the first table, then one for each
+   * hop. It selects the bound columns of the last table. A hop's relation label is no part of the
+   * statement, and callers return the labels beside it.
+   */
+  private static TypedStatement statement(
+      final OntologyConceptQueryDialect dialect,
+      final List<BoundTable> read,
+      final List<Join> joins) {
+    final boolean top = dialect == OntologyConceptQueryDialect.TSQL;
+    final boolean aliased = !joins.isEmpty();
+    final TypedStatement.Builder sql = TypedStatement.builder();
+    sql.sql(top ? "SELECT TOP " + ROW_LIMIT + " " : "SELECT ");
+    selectList(sql, read.getLast(), aliased ? alias(joins.size()) : null);
+    sql.sql("\nFROM ");
+    tableName(sql, read.getFirst());
+    sql.sql(aliased ? " " + alias(0) : "");
+    IntStream.range(0, joins.size()).forEach(index -> joinLine(sql, joins.get(index), index + 1));
+    rowFilters(sql, read, aliased);
+    return sql.sql(top ? "" : "\nLIMIT " + ROW_LIMIT).build();
   }
 
-  private static String selectList(
-      final Syntax syntax, final BoundTable table, final String alias) {
-    final Set<List<String>> columns = new LinkedHashSet<>(table.columns());
+  private static void selectList(
+      final TypedStatement.Builder sql, final BoundTable table, final String alias) {
+    final List<List<String>> columns = List.copyOf(new LinkedHashSet<>(table.columns()));
     if (columns.isEmpty()) {
-      return alias == null ? "*" : alias + ".*";
+      sql.sql(alias == null ? "*" : alias + ".*");
+    } else {
+      sql.column(alias, columns.getFirst());
+      columns.subList(1, columns.size()).forEach(path -> sql.sql(", ").column(alias, path));
     }
-    return columns.stream()
-        .map(path -> syntax.column(alias, path))
-        .collect(Collectors.joining(", "));
   }
 
-  private static String joinLine(final Syntax syntax, final Join join, final int index) {
-    final String on =
-        join.on().stream()
-            .map(
-                pair ->
-                    syntax.column(alias(index - 1), pair.left())
-                        + " = "
-                        + syntax.column(alias(index), pair.right()))
-            .collect(Collectors.joining(" AND "));
-    final String line =
-        "JOIN " + tableName(syntax, join.table()) + " " + alias(index) + " ON " + on;
-    final String label = comment(join.label());
-    return label.isEmpty() ? line : line + " -- " + label;
+  private static void joinLine(final TypedStatement.Builder sql, final Join join, final int index) {
+    sql.sql("\nJOIN ");
+    tableName(sql, join.table());
+    sql.sql(" " + alias(index) + " ON ");
+    for (int pair = 0; pair < join.on().size(); pair++) {
+      sql.sql(pair == 0 ? "" : " AND ")
+          .column(alias(index - 1), join.on().get(pair).left())
+          .sql(" = ")
+          .column(alias(index), join.on().get(pair).right());
+    }
   }
 
-  private static String comment(final String label) {
-    return label == null ? "" : label.replaceAll("\\p{Cntrl}", " ").strip();
+  /** One predicate for each table read whose binding has a row filter, joined with AND. */
+  private static void rowFilters(
+      final TypedStatement.Builder sql, final List<BoundTable> read, final boolean aliased) {
+    final List<Integer> filtered =
+        IntStream.range(0, read.size())
+            .filter(index -> read.get(index).rowFilter() != null)
+            .boxed()
+            .toList();
+    for (final int index : filtered) {
+      sql.sql(index == filtered.getFirst() ? "\nWHERE " : "\n  AND ");
+      read.get(index).rowFilter().appendTo(sql, aliased ? alias(index) : null);
+    }
   }
 
   private static String alias(final int index) {
     return "t" + index;
   }
 
-  private static String tableName(final Syntax syntax, final BoundTable table) {
+  private static void tableName(final TypedStatement.Builder sql, final BoundTable table) {
     final String[] parts = FullyQualifiedName.split(table.fullyQualifiedName());
-    return syntax.identifier(FullyQualifiedName.unquoteName(parts[parts.length - 2]))
-        + "."
-        + syntax.identifier(FullyQualifiedName.unquoteName(parts[parts.length - 1]));
+    sql.name(FullyQualifiedName.unquoteName(parts[parts.length - 2]))
+        .sql(".")
+        .name(FullyQualifiedName.unquoteName(parts[parts.length - 1]));
   }
 
   /** The first {@code count} unquoted FQN parts: 1 is the service, 2 its database too. */
@@ -448,48 +440,5 @@ public final class OntologyConceptSqlGenerator {
     return List.of(FullyQualifiedName.split(table.fullyQualifiedName())).subList(0, count).stream()
         .map(FullyQualifiedName::unquoteName)
         .toList();
-  }
-
-  private record Syntax(OntologyConceptQueryDialect dialect) {
-    String select() {
-      return dialect == OntologyConceptQueryDialect.TSQL ? "SELECT TOP " + ROW_LIMIT : "SELECT";
-    }
-
-    Optional<String> limit() {
-      return dialect == OntologyConceptQueryDialect.TSQL
-          ? Optional.empty()
-          : Optional.of("LIMIT " + ROW_LIMIT);
-    }
-
-    String column(final String alias, final List<String> path) {
-      final String quoted = path.stream().map(this::identifier).collect(Collectors.joining("."));
-      return alias == null ? quoted : alias + "." + quoted;
-    }
-
-    /**
-     * Quoting never changes how the backtick and bracket dialects resolve a name, so they quote
-     * all. Snowflake's connector stores names in the case Snowflake reports, so the quoted stored
-     * name always resolves to the ingested object, while an unquoted lowercase name folds to upper
-     * case. The ANSI engines store and fold names in lowercase, so they quote only a name that
-     * lowercase folding or a reserved word would misread.
-     */
-    String identifier(final String name) {
-      return switch (dialect) {
-        case TSQL -> "[" + name.replace("]", "]]") + "]";
-        case BIGQUERY -> "`" + name.replace("\\", "\\\\").replace("`", "\\`") + "`";
-        case MYSQL, SPARK -> "`" + name.replace("`", "``") + "`";
-        case SNOWFLAKE -> doubleQuoted(name);
-        case ANSI -> readsPlain(name) ? name : doubleQuoted(name);
-      };
-    }
-
-    private static boolean readsPlain(final String name) {
-      return PLAIN_IDENTIFIER.matcher(name).matches()
-          && !OntologySqlReservedWords.ANSI.contains(name);
-    }
-
-    private static String doubleQuoted(final String name) {
-      return "\"" + name.replace("\"", "\"\"") + "\"";
-    }
   }
 }

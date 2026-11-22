@@ -118,7 +118,7 @@ class OntologyConceptQueryServiceTest {
     assertEquals("part of", OntologyConceptQueryService.hopLabel(INCOMING, partOf, null));
     assertEquals(
         "SELECT t1.transfer_id\nFROM payments.customers t0\n"
-            + "JOIN payments.transfers t1 ON t0.customer_id = t1.customer_id -- has part\nLIMIT 50",
+            + "JOIN payments.transfers t1 ON t0.customer_id = t1.customer_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 new BoundConcept("Customer", List.of(customers)),
                 List.of(
@@ -180,7 +180,7 @@ class OntologyConceptQueryServiceTest {
     assertEquals("manages", hop.label());
     assertEquals(
         "SELECT t1.employee_id, t1.manager_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id -- manages\n"
+            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(employees, List.of(hop)).sql());
   }
@@ -197,29 +197,29 @@ class OntologyConceptQueryServiceTest {
     assertAll(
         () ->
             assertEquals(
-                employeesJoinedOn("t0.manager_id = t1.employee_id -- managed by"),
-                sql(
+                List.of("managed by", employeesJoinedOn("t0.manager_id = t1.employee_id")),
+                labelAndSql(
                     employees,
                     OntologyConceptQueryService.hop(managedBy, OUTGOING, inverses, managers)),
                 "Employee to Manager over managed by"),
         () ->
             assertEquals(
-                employeesJoinedOn("t0.manager_id = t1.employee_id -- managed by"),
-                sql(
+                List.of("managed by", employeesJoinedOn("t0.manager_id = t1.employee_id")),
+                labelAndSql(
                     employees,
                     OntologyConceptQueryService.hop(manages, INCOMING, inverses, managers)),
                 "Employee to Manager over manages, incoming"),
         () ->
             assertEquals(
-                employeesJoinedOn("t0.employee_id = t1.manager_id -- manages"),
-                sql(
+                List.of("manages", employeesJoinedOn("t0.employee_id = t1.manager_id")),
+                labelAndSql(
                     managers,
                     OntologyConceptQueryService.hop(manages, OUTGOING, inverses, employees)),
                 "Manager to Employee over manages"),
         () ->
             assertEquals(
-                employeesJoinedOn("t0.employee_id = t1.manager_id -- manages"),
-                sql(
+                List.of("manages", employeesJoinedOn("t0.employee_id = t1.manager_id")),
+                labelAndSql(
                     managers,
                     OntologyConceptQueryService.hop(managedBy, INCOMING, inverses, employees)),
                 "Manager to Employee over managed by, incoming"));
@@ -240,8 +240,7 @@ class OntologyConceptQueryServiceTest {
             managerBoundEmployees("Manager", managedBy));
 
     assertEquals("manages", hop.label());
-    assertEquals(
-        employeesJoinedOn("t0.manager_id = t1.employee_id -- manages"), sql(employees, hop));
+    assertEquals(employeesJoinedOn("t0.manager_id = t1.employee_id"), sql(employees, hop));
   }
 
   @Test
@@ -258,8 +257,7 @@ class OntologyConceptQueryServiceTest {
             managers);
 
     assertEquals("managed by", hop.label());
-    assertEquals(
-        employeesJoinedOn("t0.manager_id = t1.employee_id -- managed by"), sql(managers, hop));
+    assertEquals(employeesJoinedOn("t0.manager_id = t1.employee_id"), sql(managers, hop));
   }
 
   @Test
@@ -276,7 +274,7 @@ class OntologyConceptQueryServiceTest {
 
     assertEquals("manages", hop.label());
     assertEquals(
-        employeesJoinedOn("t0.employee_id = t1.manager_id -- manages"),
+        employeesJoinedOn("t0.employee_id = t1.manager_id"),
         sql(managerBoundEmployees("Manager", managedBy), hop));
   }
 
@@ -396,6 +394,11 @@ class OntologyConceptQueryServiceTest {
 
   private static String sql(final BoundConcept from, final Hop hop) {
     return OntologyConceptSqlGenerator.generate(from, List.of(hop)).sql();
+  }
+
+  /** The label a hop is returned with and the statement over it. The label is no part of the SQL. */
+  private static List<String> labelAndSql(final BoundConcept from, final Hop hop) {
+    return List.of(hop.label(), sql(from, hop));
   }
 
   private static List<BindingRow> rows(final UUID concept, final int count) {

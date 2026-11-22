@@ -116,13 +116,11 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "\n",
             "SELECT t2.account_id",
             "FROM " + schema + ".transfers t0",
-            "JOIN " + schema + ".customers t1 ON t0.customer_id = t1.customer_id -- part of",
-            "JOIN " + schema + ".accounts t2 ON t1.customer_id = t2.owner_id -- holds",
+            "JOIN " + schema + ".customers t1 ON t0.customer_id = t1.customer_id",
+            "JOIN " + schema + ".accounts t2 ON t1.customer_id = t2.owner_id",
             "LIMIT 50"),
         twoHops.getSql());
-    assertEquals(
-        List.of("part of", "holds"),
-        twoHops.getHops().stream().map(OntologyConceptQueryHop::getLabel).toList());
+    assertEquals(List.of("part of", "holds"), labels(twoHops));
   }
 
   @Test
@@ -153,7 +151,7 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             + payments.schema().getName()
             + ".transfers t0\nJOIN "
             + payments.schema().getName()
-            + ".customers t1 ON t0.payer_id = t1.customer_id -- part of\nLIMIT 50",
+            + ".customers t1 ON t0.payer_id = t1.customer_id\nLIMIT 50",
         joined.getSql());
   }
 
@@ -311,8 +309,9 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
               + payments.schema().getName()
               + ".accounts t0\nJOIN "
               + payments.schema().getName()
-              + ".customers t1 ON t0.customer_id = t1.customer_id -- kept by\nLIMIT 50",
+              + ".customers t1 ON t0.customer_id = t1.customer_id\nLIMIT 50",
           incoming.getSql());
+      assertEquals(List.of("kept by"), labels(incoming));
     }
   }
 
@@ -327,12 +326,14 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     assertEquals(
         fixture.managedBy().getIri(),
         admin().ontologyProperties().get(fixture.manages().getId().toString()).getInverse());
-    assertEquals(
-        fixture.joinedOn("t0.employee_id = t1.manager_id -- manages"),
-        query(admin(), employee, hop(fixture.manages(), OUTGOING, employee)).getSql());
-    assertEquals(
-        fixture.joinedOn("t0.manager_id = t1.employee_id -- managed by"),
-        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee)).getSql());
+    final OntologyConceptQuery overManages =
+        query(admin(), employee, hop(fixture.manages(), OUTGOING, employee));
+    final OntologyConceptQuery overManagedBy =
+        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee));
+    assertEquals(fixture.joinedOn("t0.employee_id = t1.manager_id"), overManages.getSql());
+    assertEquals(List.of("manages"), labels(overManages));
+    assertEquals(fixture.joinedOn("t0.manager_id = t1.employee_id"), overManagedBy.getSql());
+    assertEquals(List.of("managed by"), labels(overManagedBy));
   }
 
   @Test
@@ -340,12 +341,15 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
     final SelfKey fixture = selfKeyEmployees(ns, "directionPayments");
     final OntologyConcept employee = fixture.employee();
 
-    assertEquals(
-        fixture.joinedOn("t0.manager_id = t1.employee_id -- managed by"),
-        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee)).getSql());
-    assertEquals(
-        fixture.joinedOn("t0.employee_id = t1.manager_id -- manages"),
-        query(admin(), employee, hop(fixture.managedBy(), INCOMING, employee)).getSql());
+    final OntologyConceptQuery outgoing =
+        query(admin(), employee, hop(fixture.managedBy(), OUTGOING, employee));
+    final OntologyConceptQuery incoming =
+        query(admin(), employee, hop(fixture.managedBy(), INCOMING, employee));
+
+    assertEquals(fixture.joinedOn("t0.manager_id = t1.employee_id"), outgoing.getSql());
+    assertEquals(List.of("managed by"), labels(outgoing));
+    assertEquals(fixture.joinedOn("t0.employee_id = t1.manager_id"), incoming.getSql());
+    assertEquals(List.of("manages"), labels(incoming));
   }
 
   private record SelfKey(
@@ -612,6 +616,11 @@ class OntologyConceptQueryIT extends BaseOntologyApprovalIT {
             "/v1/ontologyConcepts/" + concept.getId() + "/query",
             new OntologyConceptQuery().withHops(List.of(hops)),
             OntologyConceptQuery.class);
+  }
+
+  /** The relation label of each hop, which the response carries beside the SQL. */
+  private static List<String> labels(final OntologyConceptQuery query) {
+    return query.getHops().stream().map(OntologyConceptQueryHop::getLabel).toList();
   }
 
   private static void assertBadRequest(final String message, final Runnable request) {
