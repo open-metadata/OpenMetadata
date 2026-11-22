@@ -134,6 +134,8 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 @Collection(name = "ontologies", order = 3)
 public class OntologyResource extends EntityResource<Ontology, OntologyRepository> {
   public static final String COLLECTION_PATH = "/v1/ontologies/";
+  private static final String MAPPING_SOURCE = "mappingSource";
+  private static final String VIEW_BASIC_FIELDS = "publicationStatus," + MAPPING_SOURCE;
   private final OntologyMapper mapper = new OntologyMapper();
   private final OntologyReleaseCapture releaseCapture;
   private final OntologyReleaseActivation releaseActivation;
@@ -161,7 +163,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
 
   public OntologyResource(final Authorizer authorizer, final Limits limits) {
     super(Entity.ONTOLOGY, authorizer, limits);
-    addViewOperation("publicationStatus", MetadataOperation.VIEW_BASIC);
+    addViewOperation(VIEW_BASIC_FIELDS, MetadataOperation.VIEW_BASIC);
     packCatalog = new OntologyPackCatalog(getClass().getClassLoader());
     packContentLoader = new OntologyPackContentLoader(getClass().getClassLoader());
     installJobs = new OntologyPackInstallJobManager(Entity.getJobDAO(), Clock.systemUTC());
