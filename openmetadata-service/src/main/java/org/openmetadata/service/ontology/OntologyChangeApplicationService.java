@@ -386,7 +386,7 @@ public final class OntologyChangeApplicationService {
         OntologyChangeApplicationService::declaredConcepts);
   }
 
-  private static Set<String> declaredConcepts(final UUID ontologyId, final Set<String> iris) {
+  public static Set<String> declaredConcepts(final UUID ontologyId, final Set<String> iris) {
     final var concepts = Entity.getCollectionDAO().ontologyConceptDAO();
     final Set<String> declared = new HashSet<>();
     Lists.partition(new ArrayList<>(iris), DECLARATION_BATCH)
