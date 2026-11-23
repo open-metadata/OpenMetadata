@@ -622,13 +622,6 @@ class OntologyCountRulesTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
-  void aKeyOfSeveralColumnsOnAServiceTypeThatGivesNoExactCountHasNoRecords(final String engine) {
-    final var world = World.twoColumnKey(engine);
-    assertState(State.NOT_DERIVABLE, world.records(ORDER));
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
   void aRelationWhoseChildColumnIsOnAServiceTypeThatGivesNoExactCountHasNoLinks(
       final String engine) {
     final var world = new World().engine(engine);

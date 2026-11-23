@@ -88,6 +88,9 @@ class NativeOntologyDataGraphCountBoundIT extends BaseOntologyApprovalIT {
 
   private static final String HOLDER_STATEMENT = "bindingrole in (";
 
+  /** The identity row and four others fill the five rows of the first read. */
+  private static final int CLASS_CUT_BEFORE_THE_HOLDER = 5;
+
   @Test
   void aHubOfTableRowsKeepsItsRecordsAndEveryRelationOntoItKeepsItsLinks(final TestNamespace ns) {
     final Star star = star(ns, "hub", OntologyJoinStatus.CONFIRMED, 0);
@@ -195,6 +198,75 @@ class NativeOntologyDataGraphCountBoundIT extends BaseOntologyApprovalIT {
     insertFakeRows(pair.spoke(), MAX_CONTRIBUTING_TABLES, 0);
 
     assertEquals(state(State.JOIN_NOT_CONFIRMED), links(pair));
+  }
+
+  @Test
+  void aDeletedContributingTableHoldsNoJoinWhenTheClassIsCutBeforeIt(final TestNamespace ns) {
+    assertADeletedHolderHoldsNoJoin(ns, "deletedcut", CLASS_CUT_BEFORE_THE_HOLDER);
+  }
+
+  @Test
+  void aDeletedContributingTableHoldsNoJoinWhenItIsAmongTheFirstRows(final TestNamespace ns) {
+    assertADeletedHolderHoldsNoJoin(ns, "deletedfirst", 0);
+  }
+
+  /**
+   * A real contributing table holds the only confirmed join of the relation, and the identity
+   * table holds an inferred one. While the table exists no count is stated, because the join sits
+   * on a contributing table. Soft-deleted or hard-deleted, the table holds no join, and the state
+   * is the inferred join of the identity table, as the statements of the mapping find it. Binding
+   * rows that sort before the table are inserted after its binding is put, because a put rewrites
+   * the rows of the class, so that with enough of them the table lies beyond the first read.
+   */
+  private static void assertADeletedHolderHoldsNoJoin(
+      final TestNamespace ns, final String name, final int rowsBeforeTheHolder) {
+    final Pair pair = pair(ns, name, OntologyJoinStatus.INFERRED);
+    final Table holder = holderTable(ns, pair, name + "holder");
+    put(
+        admin(),
+        pair.spoke(),
+        binding(holder, OntologyBindingRole.CONTRIBUTING, "id")
+            .withColumns(
+                List.of(
+                    column(pair.relation(), "hub_id")
+                        .withJoin(
+                            join(pair.hubTable(), OntologyJoinStatus.CONFIRMED, "hub_id", "id")))),
+        1L);
+    insertFakeRows(pair.spoke(), rowsBeforeTheHolder, 0);
+    assertEquals(2 + rowsBeforeTheHolder, bindingRows(pair.spoke()), "The class's rows");
+
+    assertEquals(state(State.NOT_DERIVABLE), links(pair));
+    admin().tables().delete(holder.getId().toString(), Map.of("hardDelete", "false"));
+    assertEquals(state(State.JOIN_NOT_CONFIRMED), links(pair));
+    admin().tables().restore(holder.getId());
+    assertEquals(state(State.NOT_DERIVABLE), links(pair));
+    admin()
+        .tables()
+        .delete(holder.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    assertEquals(state(State.JOIN_NOT_CONFIRMED), links(pair));
+  }
+
+  private static Table holderTable(final TestNamespace ns, final Pair pair, final String name) {
+    final Table holder =
+        table(
+            pair.schema(),
+            ns.prefix(name),
+            column("id", ColumnDataType.BIGINT),
+            column("hub_id", ColumnDataType.BIGINT));
+    profile(holder, columnProfile("id", 40, 0, 40), columnProfile("hub_id", 31, 0, 4));
+    return holder;
+  }
+
+  private static long bindingRows(final OntologyConcept concept) {
+    return Entity.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM ontology_concept_binding WHERE conceptId = :id")
+                    .bind("id", concept.getId().toString())
+                    .mapTo(Long.class)
+                    .one());
   }
 
   private static long holderStatements(
