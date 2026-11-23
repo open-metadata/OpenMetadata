@@ -27,14 +27,20 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.OntologyBindingChange;
+import org.openmetadata.schema.type.OntologyChangeOperation;
+import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
@@ -126,6 +132,92 @@ class ChangeEventMaskingTest {
                 .withEntity(Map.of("name", "orders")));
 
     assertSame(event, ChangeEventMasking.masked(event));
+  }
+
+  @Test
+  void aChangeOfAMaskedFieldLeavesTheRecordedChanges() {
+    final ChangeDescription changes =
+        new ChangeDescription()
+            .withFieldsAdded(List.of(change("authenticationMechanism", null, "added-secret")))
+            .withFieldsUpdated(
+                List.of(
+                    change("authenticationMechanism", "old-secret", "new-secret"),
+                    change("authenticationMechanism.config", "old-secret", "new-secret"),
+                    change("displayName", "Old", "New")))
+            .withFieldsDeleted(List.of(change("authenticationMechanism", "gone-secret", null)));
+
+    final String stored =
+        ChangeEventMasking.masked(
+            JsonUtils.pojoToJson(userEvent(bot()).withChangeDescription(changes)));
+
+    final JsonNode kept = JsonUtils.readTree(stored).path("changeDescription");
+    assertEquals(0, kept.path("fieldsAdded").size());
+    assertEquals(0, kept.path("fieldsDeleted").size());
+    assertEquals(1, kept.path("fieldsUpdated").size());
+    assertEquals("displayName", kept.path("fieldsUpdated").get(0).path("name").asText());
+    assertEquals("New", kept.path("fieldsUpdated").get(0).path("newValue").asText());
+    assertFalse(stored.contains("secret"));
+  }
+
+  @Test
+  void aChangeOfAFieldThatOnlyHoldsASecretInsideItStaysInTheRecordedChanges() {
+    final ChangeDescription changes =
+        new ChangeDescription().withFieldsUpdated(List.of(change("description", "Old", "New")));
+
+    final String event = JsonUtils.pojoToJson(userEvent(bot()).withChangeDescription(changes));
+
+    assertEquals(
+        List.of("description"),
+        JsonUtils.readTree(ChangeEventMasking.masked(event))
+            .path("changeDescription")
+            .path("fieldsUpdated")
+            .findValuesAsText("name"));
+  }
+
+  @Test
+  void aDraftsOperationsLeaveItsEntityAndItsRecordedChanges() {
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(
+        Entity.ONTOLOGY_CHANGE_SET.toLowerCase(Locale.ROOT), OntologyChangeSet.class);
+    final UUID tableId = UUID.randomUUID();
+    final OntologyChangeOperation operation =
+        new OntologyChangeOperation()
+            .withId(UUID.randomUUID())
+            .withOperationType(OntologyChangeOperationType.UPSERT_BINDING)
+            .withBinding(new OntologyBindingChange().withTableId(tableId));
+    final ChangeDescription changes =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(
+                    change("operations", "[]", JsonUtils.pojoToJson(List.of(operation))),
+                    change("undoCursor", "0", "1")));
+    final ChangeEvent event =
+        new ChangeEvent()
+            .withId(UUID.randomUUID())
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityType(Entity.ONTOLOGY_CHANGE_SET)
+            .withChangeDescription(changes)
+            .withEntity(
+                new OntologyChangeSet()
+                    .withId(UUID.randomUUID())
+                    .withName("draft")
+                    .withUndoCursor(1)
+                    .withOperations(List.of(operation)));
+
+    final String stored = ChangeEventMasking.masked(JsonUtils.pojoToJson(event));
+
+    assertFalse(stored.contains(tableId.toString()));
+    final JsonNode entity = storedEntity(stored);
+    assertFalse(entity.has("operations"));
+    assertEquals("draft", entity.path("name").asText());
+    assertEquals(1, entity.path("undoCursor").asInt());
+    final JsonNode updated =
+        JsonUtils.readTree(stored).path("changeDescription").path("fieldsUpdated");
+    assertEquals(List.of("undoCursor"), updated.findValuesAsText("name"));
+  }
+
+  private static FieldChange change(
+      final String name, final Object oldValue, final Object newValue) {
+    return new FieldChange().withName(name).withOldValue(oldValue).withNewValue(newValue);
   }
 
   private static ChangeEvent userEvent(final Object entity) {

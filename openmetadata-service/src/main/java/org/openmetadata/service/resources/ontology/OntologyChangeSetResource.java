@@ -313,6 +313,26 @@ public class OntologyChangeSetResource
     return Optional.of(evidence(null, securityContext));
   }
 
+  /**
+   * A snapshot is a version of a change set, so it is kept only when its change set may be read
+   * with the draft read right. The right is asked once for each change set in the page, and a
+   * refusal, or a change set that cannot be loaded, drops its snapshots and leaves the answer a 200.
+   */
+  @Override
+  protected List<OntologyChangeSet> retainReadableHistory(
+      final SecurityContext securityContext, final List<OntologyChangeSet> snapshots) {
+    final Map<UUID, Boolean> readable = new LinkedHashMap<>();
+    return snapshots.stream()
+        .filter(
+            snapshot ->
+                readable.computeIfAbsent(
+                    snapshot.getId(),
+                    id ->
+                        OntologyChangeSetReadAccess.mayRead(
+                            authorizer, securityContext, () -> readableChangeSet(id))))
+        .toList();
+  }
+
   @POST
   @Path("/{id}/undo")
   @Operation(operationId = "undoOntologyChange", summary = "Move the draft cursor backward")
@@ -423,6 +443,7 @@ public class OntologyChangeSetResource
       @Context final SecurityContext securityContext,
       @PathParam("id") final UUID id,
       @QueryParam("hardDelete") @DefaultValue("false") final boolean hardDelete) {
+    authorizeScopeRead(securityContext, readableChangeSet(id));
     return masked(
         evidence(uriInfo, securityContext),
         delete(uriInfo, securityContext, id, false, hardDelete));
@@ -435,6 +456,7 @@ public class OntologyChangeSetResource
       @Context final UriInfo uriInfo,
       @Context final SecurityContext securityContext,
       @Valid final RestoreEntity restore) {
+    authorizeScopeRead(securityContext, readableChangeSet(restore.getId()));
     return masked(
         evidence(uriInfo, securityContext),
         restoreEntity(uriInfo, securityContext, restore.getId()));
@@ -472,7 +494,12 @@ public class OntologyChangeSetResource
     }
   }
 
+  /**
+   * A command on a draft answers with its operations and may write them, so it asks the draft read
+   * right before the edit right on the change set, and before any write.
+   */
   private void authorizeChangeSet(final SecurityContext securityContext, final UUID changeSetId) {
+    authorizeScopeRead(securityContext, readableChangeSet(changeSetId));
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.EDIT_ALL),

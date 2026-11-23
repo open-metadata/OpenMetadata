@@ -16,11 +16,14 @@ package org.openmetadata.service.ontology;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.function.Supplier;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -54,6 +57,23 @@ public final class OntologyChangeSetReadAccess {
     for (final EntityReference glossary : listOrEmpty(changeSet.getGlossaries())) {
       requireGlossaryRead(
           authorizer, securityContext, glossary, plannedGlossary(changeSet, glossary));
+    }
+  }
+
+  /**
+   * Whether the caller may read the change set the loader returns. A refusal answers false, and so
+   * does a change set that cannot be loaded or whose scope no longer exists: nothing decides the
+   * right for it, so nothing is shown.
+   */
+  public static boolean mayRead(
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final Supplier<OntologyChangeSet> loader) {
+    try {
+      requireRead(authorizer, securityContext, loader.get());
+      return true;
+    } catch (AuthorizationException | EntityNotFoundException unreadable) {
+      return false;
     }
   }
 

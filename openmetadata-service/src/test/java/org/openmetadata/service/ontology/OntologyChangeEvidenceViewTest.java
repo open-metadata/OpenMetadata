@@ -109,17 +109,18 @@ class OntologyChangeEvidenceViewTest {
   }
 
   @Test
-  void aStoredChangeEventLeavesOutTheEvidenceOfEveryOperation() {
+  void aMaskedCopyOfADraftLeavesOutEveryOperationAndSoItsEvidence() {
     final OntologyChangeSet changeSet =
         changeSet(
-            operation(OPERATION_ID, name(SHOWN), profile(HIDDEN)).withWithheldEvidenceCount(1));
+                operation(OPERATION_ID, name(SHOWN), profile(HIDDEN)).withWithheldEvidenceCount(1))
+            .withName("draft");
 
     final JsonNode stored = JsonUtils.readTree(JsonUtils.pojoToMaskedJson(changeSet));
 
     assertTrue(MaskedFields.anyIn(OntologyChangeSet.class));
-    assertEquals(OPERATION_ID.toString(), stored.at("/operations/0/id").asText());
-    assertTrue(stored.at("/operations/0/evidence").isMissingNode());
-    assertTrue(stored.at("/operations/0/withheldEvidenceCount").isMissingNode());
+    assertEquals(List.of("operations"), MaskedFields.wholeFieldsOf(OntologyChangeSet.class));
+    assertTrue(stored.path("operations").isMissingNode());
+    assertEquals("draft", stored.path("name").asText());
   }
 
   @Test

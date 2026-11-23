@@ -89,6 +89,15 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
     }
   }
 
+  /**
+   * The schema masks {@code operations} so that no change event holds them. A version of the draft
+   * is its content, and the resource that serves it asks the draft read right.
+   */
+  @Override
+  protected List<String> getMaskedFieldsShownInHistory() {
+    return List.of(OPERATIONS_FIELD);
+  }
+
   @Override
   public void setFields(
       final OntologyChangeSet entity,

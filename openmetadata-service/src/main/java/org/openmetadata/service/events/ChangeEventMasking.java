@@ -17,9 +17,12 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -28,7 +31,8 @@ import org.openmetadata.service.secrets.masker.MaskedFields;
 /**
  * What a change event is stored as. The entity it carries leaves out every field its schema marks
  * {@code "mask": true}, such as bot tokens, password hashes and connection secrets, whichever code
- * made the event and whether it holds the entity as an object or as a string of JSON. Every alert,
+ * made the event and whether it holds the entity as an object or as a string of JSON. Its recorded
+ * field changes leave out the changes of a field that is masked as a whole. Every alert,
  * the audit log and {@code GET /v1/events} read the stored event.
  */
 public final class ChangeEventMasking {
@@ -36,6 +40,9 @@ public final class ChangeEventMasking {
   private static final JsonFactory JSON_FACTORY = new JsonFactory();
   private static final String ENTITY = "entity";
   private static final String ENTITY_TYPE = "entityType";
+  private static final String CHANGE_DESCRIPTION = "changeDescription";
+  private static final List<String> FIELD_CHANGE_LISTS =
+      List.of("fieldsAdded", "fieldsUpdated", "fieldsDeleted");
 
   private ChangeEventMasking() {}
 
@@ -43,12 +50,18 @@ public final class ChangeEventMasking {
     return entityTypeOf(changeEventJson)
         .map(Entity::getEntityClassFromType)
         .filter(MaskedFields::anyIn)
-        .map(entityClass -> withMaskedEntity(changeEventJson, entityClass))
+        .map(entityClass -> withMaskedEvent(changeEventJson, entityClass))
         .orElse(changeEventJson);
   }
 
-  private static String withMaskedEntity(final String changeEventJson, final Class<?> entityClass) {
+  private static String withMaskedEvent(final String changeEventJson, final Class<?> entityClass) {
     final ObjectNode event = (ObjectNode) JsonUtils.readTree(changeEventJson);
+    final boolean isEntityMasked = maskEntity(event, entityClass);
+    final boolean isChangeDropped = dropMaskedFieldChanges(event, entityClass);
+    return isEntityMasked || isChangeDropped ? JsonUtils.pojoToJson(event) : changeEventJson;
+  }
+
+  private static boolean maskEntity(final ObjectNode event, final Class<?> entityClass) {
     final JsonNode entity = event.path(ENTITY);
     final boolean isPresent = !entity.isMissingNode() && !entity.isNull();
     if (isPresent) {
@@ -58,7 +71,42 @@ public final class ChangeEventMasking {
               : JsonUtils.convertValueLenient(entity, entityClass);
       event.put(ENTITY, JsonUtils.pojoToMaskedJson(typed));
     }
-    return isPresent ? JsonUtils.pojoToJson(event) : changeEventJson;
+    return isPresent;
+  }
+
+  /**
+   * A recorded field change holds the old and the new value of a field, so a change of a field
+   * that is masked as a whole is left out of the event. Nothing in the stored event then holds the
+   * field's values, and the entity's own endpoints still decide who reads them.
+   */
+  private static boolean dropMaskedFieldChanges(
+      final ObjectNode event, final Class<?> entityClass) {
+    final List<String> masked = MaskedFields.wholeFieldsOf(entityClass);
+    final JsonNode description = event.path(CHANGE_DESCRIPTION);
+    boolean isDropped = false;
+    for (final String kind : FIELD_CHANGE_LISTS) {
+      if (!masked.isEmpty() && description.path(kind) instanceof ArrayNode changes) {
+        isDropped |= removeChangesOf(changes, masked);
+      }
+    }
+    return isDropped;
+  }
+
+  private static boolean removeChangesOf(final ArrayNode changes, final List<String> masked) {
+    final int before = changes.size();
+    final Iterator<JsonNode> each = changes.elements();
+    while (each.hasNext()) {
+      if (isChangeOf(masked, each.next().path("name").asText())) {
+        each.remove();
+      }
+    }
+    return changes.size() != before;
+  }
+
+  // A change names a field or a path inside it, such as "authenticationMechanism.config".
+  private static boolean isChangeOf(final List<String> maskedFields, final String changedField) {
+    return maskedFields.stream()
+        .anyMatch(field -> changedField.equals(field) || changedField.startsWith(field + "."));
   }
 
   // entityType comes early in a stored event, so this reads a few tokens, not the whole event.
