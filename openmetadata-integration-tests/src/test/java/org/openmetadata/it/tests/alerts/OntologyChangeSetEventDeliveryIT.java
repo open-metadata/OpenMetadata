@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -37,7 +38,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 /**
  * An event reaches every subscriber, destination and the audit log, and the server that stores it
  * cannot know who will read it. So a stored event of a change set holds no operations, in its
- * entity or in the recorded changes of a field, and a subscriber who may not read the draft
+ * entity or in the old and new value of a recorded field change, and a subscriber who may not read the draft
  * receives none of its binding. The draft itself still returns its operations to a reader.
  */
 @Isolated
@@ -68,6 +69,9 @@ class OntologyChangeSetEventDeliveryIT {
       for (final JsonNode event : events) {
         assertNoOperations(event, scene);
       }
+      assertTrue(
+          events.stream().anyMatch(event -> !operationChangesOf(event).isEmpty()),
+          "a stored event still names the change of the operations");
       assertTrue(OntologyDraftScene.read(scene).contains(scene.table().getId().toString()));
       assertTrue(OntologyDraftScene.read(scene).contains(OntologyDraftScene.VALUE));
       assertTrue(versionsHoldOperations(OntologyDraftScene.versions(scene), scene));
@@ -129,14 +133,25 @@ class OntologyChangeSetEventDeliveryIT {
     final JsonNode held = entity.isTextual() ? JsonUtils.readTree(entity.asText()) : entity;
     assertEquals(scene.draft().getName(), held.path("name").asText(), body);
     assertFalse(held.has("operations"), body);
-    for (final String kind : List.of("fieldsAdded", "fieldsUpdated", "fieldsDeleted")) {
-      assertFalse(
-          event
-              .path("changeDescription")
-              .path(kind)
-              .findValuesAsText("name")
-              .contains("operations"),
-          body);
+    for (final JsonNode change : operationChangesOf(event)) {
+      assertFalse(change.has("oldValue") || change.has("newValue"), body);
     }
+  }
+
+  // The change keeps its name, so an alert on a change of the operations still matches.
+  private static List<JsonNode> operationChangesOf(final JsonNode event) {
+    final List<JsonNode> changes = new ArrayList<>();
+    for (final String kind : List.of("fieldsAdded", "fieldsUpdated", "fieldsDeleted")) {
+      event
+          .path("changeDescription")
+          .path(kind)
+          .forEach(
+              change -> {
+                if ("operations".equals(change.path("name").asText())) {
+                  changes.add(change);
+                }
+              });
+    }
+    return changes;
   }
 }

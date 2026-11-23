@@ -1,7 +1,7 @@
 # An ontology change set can carry table bindings and shapes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read); v3 2026-11-22 (every endpoint that acts on a change set asks that right, and a stored change event holds no operations)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read); v3 2026-11-22 (every endpoint that acts on a change set asks that right, and a stored change event holds no operations, and records that a masked field changed without its values)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `OntologyChangeSetDraftReadIT`, `OntologyChangeSetDraftReadMcpIT`, `OntologyChangeSetSaveSightIT`, `RdfOntologyChangeSetViewIT`, `RdfExcludedEntitiesTest`, `PatchEntityToolTest`, `OntologyChangeSetCommandReadIT`, `OntologyChangeSetEventDeliveryIT`, `OntologyChangeSetEndpointRightsTest`, `OntologyChangeSetReadAccessTest`, `ChangeEventMaskingTest`, `OntologyChangeEventPublisherTest`
 - **Related:** ADR:2026-10-19-native-concept-bindings-remain-operational-metadata (amended by this
@@ -108,8 +108,11 @@ visible stays in the draft as the stored operation holds it.
 
 `operations`, `evidence` and `withheldEvidenceCount` are masked fields
 (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history), so no stored change
-event holds them. A masked field is also left out of the recorded field changes of an event, for
-every entity type. The versions of a change set keep `operations`, because they are its content and
+event holds them. A stored event records that a masked field changed and never its values: the
+recorded field change of a field masked as a whole, or of a path under it, keeps its entry and its
+`name` and loses its `oldValue` and `newValue`, for every entity type, in the event and in the
+entity it carries. An alert that matches on a field name, and a workflow trigger that does, keep
+working. The versions of a change set keep `operations`, because they are its content and
 the endpoints that serve them ask the draft read right, and the recorded change of `operations` in
 a version holds the operations without their evidence. A save that changes evidence alone is stored
 without a new version.
