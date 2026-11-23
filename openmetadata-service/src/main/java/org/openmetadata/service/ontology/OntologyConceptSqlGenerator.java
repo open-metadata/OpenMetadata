@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.data.OntologyConceptQueryDialect;
 import org.openmetadata.schema.api.data.OntologyStatementColumn;
+import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.OntologyHopJoins.ColumnPair;
@@ -68,6 +69,7 @@ public final class OntologyConceptSqlGenerator {
           + " table bindings";
   private static final String FIRST = alias(0);
   private static final String COUNT = "COUNT(*) AS records";
+  private static final String COUNT_LINKS = "COUNT(*) AS links";
   private static final String INNER_JOIN = "JOIN";
   private static final String LEFT_JOIN = "LEFT JOIN";
 
@@ -301,6 +303,55 @@ public final class OntologyConceptSqlGenerator {
   }
 
   /**
+   * The number of links of a relation in one row. A link is a pair of a record of the class that
+   * binds the relation and an object key with no null part. The record passes the row filter of
+   * its identity table and has a whole key. Over a link table or another contributing table, the
+   * row of that table joins the record on the subject key and passes the table's own row filter.
+   * The object need not be a record. The statement has no {@code ORDER BY} and no row limit.
+   *
+   * <p>Forward from the binding class, the count is every link: the statement starts at the
+   * binding class's identity table and reads the object key from the columns that hold the join.
+   * Inverse from the other class, the count is the links whose object is a record of the start
+   * class: the statement starts at the start class's identity table, joins the binding class's
+   * identity table, through the link table when one holds the join, and applies that table's row
+   * filter and whole-key rule. The row filter of the object class applies only when the count
+   * starts from it.
+   */
+  static RecordStatement links(final OntologyRelationPath path) {
+    final MappedTable identity = path.start().identity();
+    final List<Joined> joins = path.joins();
+    final Joined last = joins.getLast();
+    final boolean namesKeyOnly = path.direction() == OntologyStatementDirection.FORWARD;
+    final List<Joined> read = namesKeyOnly ? joins.subList(0, joins.size() - 1) : joins;
+    final String relatedAlias = alias(read.size());
+    final List<List<String>> related =
+        namesKeyOnly
+            ? last.on().stream().map(JoinPair::previous).toList()
+            : last.table().keyPaths();
+    final Draft draft = new Draft(identity);
+    draft.list.count(path.related());
+    draft.select.selectAll().sql(COUNT_LINKS);
+    final OntologySelectText keys = draft.select.fromDistinct(draft.family.dialect());
+    final List<List<String>> start = identity.keyPaths();
+    for (int part = 0; part < start.size(); part++) {
+      draft.sql.sql(part == 0 ? "" : ", ").column(FIRST, start.get(part)).sql(" AS k" + part);
+    }
+    for (int part = 0; part < related.size(); part++) {
+      draft.sql.sql(", ").column(relatedAlias, related.get(part)).sql(" AS r" + part);
+    }
+    chain(draft, keys, path.start(), read);
+    keyIsSet(keys, identity, FIRST);
+    rowFilter(keys, identity, FIRST);
+    related.forEach(part -> keys.where().column(relatedAlias, part).sql(" IS NOT NULL"));
+    final int filtered = read.size();
+    for (int index = 0; index < filtered; index++) {
+      rowFilter(keys, read.get(index).table(), alias(index + 1));
+    }
+    draft.select.closeDerived("k");
+    return draft.finished(1, false);
+  }
+
+  /**
    * Text with no uppercase letter matches without regard to case. Text with an uppercase letter
    * matches as written, because the text reaches the statement only as the pattern that {@link
    * TypedValues#searchText} parsed and is never rewritten on the way.
@@ -341,12 +392,21 @@ public final class OntologyConceptSqlGenerator {
 
   /** The start table, then one inner join for each table of the path. */
   private static void chain(final Draft draft, final OntologyRelationPath path) {
-    draft.select.from(path.start().identity().fullyQualifiedName(), FIRST);
-    for (int index = 0; index < path.joins().size(); index++) {
-      final Joined joined = path.joins().get(index);
-      requireSameDatabase(path.start(), joined.table());
+    chain(draft, draft.select, path.start(), path.joins());
+  }
+
+  /** The start table, then one inner join for each of {@code joins}, written by {@code select}. */
+  private static void chain(
+      final Draft draft,
+      final OntologySelectText select,
+      final MappedClass start,
+      final List<Joined> joins) {
+    select.from(start.identity().fullyQualifiedName(), FIRST);
+    for (int index = 0; index < joins.size(); index++) {
+      final Joined joined = joins.get(index);
+      requireSameDatabase(start, joined.table());
       equalColumns(
-          draft.select.join(INNER_JOIN, joined.table().fullyQualifiedName(), alias(index + 1)),
+          select.join(INNER_JOIN, joined.table().fullyQualifiedName(), alias(index + 1)),
           joined.on(),
           alias(index),
           alias(index + 1));

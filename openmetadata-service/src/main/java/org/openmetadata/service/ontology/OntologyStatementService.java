@@ -36,6 +36,7 @@ import org.openmetadata.schema.api.data.OntologyStatementBindingRevision;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.api.data.OntologyStatementEngineFamily;
 import org.openmetadata.schema.api.data.OntologyStatementKind;
+import org.openmetadata.schema.api.data.OntologyStatementMeasure;
 import org.openmetadata.schema.api.data.OntologyStatementPlan;
 import org.openmetadata.schema.api.data.OntologyStatementRelation;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
@@ -81,6 +82,8 @@ import org.openmetadata.service.util.FreshReadScope;
 public final class OntologyStatementService {
   private static final String CLASS = "Class";
   private static final String RELATION = "Relation";
+  private static final String MEASURE_OF_A_RELATION =
+      "A measure belongs to a relation. A count of the class takes no measure";
   private static final String RELATION_OR_COUNT =
       "An aggregate over a relation takes the relation and the direction together. A count of the"
           + " class takes neither, and no related class";
@@ -219,7 +222,8 @@ public final class OntologyStatementService {
 
   /**
    * The number of records of the class when the request names no relation. With a relation and a
-   * direction, the records of the class that relate to the most records along it.
+   * direction, the records of the class that relate to the most records along it, or with the
+   * measure {@code linkCount} the number of links of the relation.
    */
   public OntologyStatementPlan aggregate(
       final Access access, final UUID classId, final OntologyAggregateStatementRequest request) {
@@ -232,6 +236,9 @@ public final class OntologyStatementService {
             && asked.getRelatedClass() == null;
     if (!overRelation && !overClass) {
       throw new BadRequestException(RELATION_OR_COUNT);
+    }
+    if (overClass && asked.getMeasure() != null) {
+      throw new BadRequestException(MEASURE_OF_A_RELATION);
     }
     try (final var ignored = FreshReadScope.enter()) {
       final Subject subject = subject(access, classId, asked.getVersion());
@@ -256,8 +263,15 @@ public final class OntologyStatementService {
             access,
             start,
             new Along(asked.getRelation(), asked.getDirection(), asked.getRelatedClass()));
-    return plan(OntologyStatementKind.AGGREGATE, OntologyConceptSqlGenerator.top(route.path()))
+    final boolean links = asked.getMeasure() == OntologyStatementMeasure.LINK_COUNT;
+    return plan(
+            OntologyStatementKind.AGGREGATE,
+            links
+                ? OntologyConceptSqlGenerator.links(route.path())
+                : OntologyConceptSqlGenerator.top(route.path()))
         .withRelation(route.relation())
+        .withMeasure(
+            links ? OntologyStatementMeasure.LINK_COUNT : OntologyStatementMeasure.TOP_RECORDS)
         .withVersion(start.version().read())
         .withBindingRevisions(route.revisions());
   }

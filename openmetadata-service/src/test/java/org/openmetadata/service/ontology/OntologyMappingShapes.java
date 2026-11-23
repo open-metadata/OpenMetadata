@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 import org.openmetadata.schema.api.data.OntologyStatementColumn;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.api.data.OntologyStatementKind;
+import org.openmetadata.schema.api.data.OntologyStatementMeasure;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyJoinStatus;
@@ -119,6 +120,7 @@ public final class OntologyMappingShapes {
    * @param rows the rows the statement can return, each value as text. It returns all of them, or
    *     as many as its row limit when there are more. Only the rows of a relation aggregate come
    *     in a fixed order
+   * @param measure for an aggregate over a relation, what it counts, or null for the default
    */
   public record Ask(
       String name,
@@ -129,7 +131,27 @@ public final class OntologyMappingShapes {
       String relation,
       OntologyStatementDirection direction,
       List<String> columns,
-      List<List<String>> rows) {}
+      List<List<String>> rows,
+      OntologyStatementMeasure measure) {
+    /** An ask that names no measure. */
+    public Ask(
+        final String name,
+        final OntologyStatementKind kind,
+        final String type,
+        final String matchText,
+        final List<Object> key,
+        final String relation,
+        final OntologyStatementDirection direction,
+        final List<String> columns,
+        final List<List<String>> rows) {
+      this(name, kind, type, matchText, key, relation, direction, columns, rows, null);
+    }
+
+    /** The same ask with another measure. */
+    public Ask withMeasure(final OntologyStatementMeasure counted) {
+      return new Ask(name, kind, type, matchText, key, relation, direction, columns, rows, counted);
+    }
+  }
 
   public record Shape(
       String name,
@@ -631,47 +653,46 @@ public final class OntologyMappingShapes {
     return List.copyOf(rows);
   }
 
-  private static ColumnSpec integer(final String name) {
+  static ColumnSpec integer(final String name) {
     return new ColumnSpec(name, ColumnDataType.INT);
   }
 
-  private static ColumnSpec text(final String name) {
+  static ColumnSpec text(final String name) {
     return new ColumnSpec(name, ColumnDataType.VARCHAR);
   }
 
-  private static ColumnSpec decimal(final String name) {
+  static ColumnSpec decimal(final String name) {
     return new ColumnSpec(name, ColumnDataType.DECIMAL);
   }
 
   @SafeVarargs
-  private static TableSpec table(
+  static TableSpec table(
       final String name, final List<ColumnSpec> columns, final List<Object>... rows) {
     return new TableSpec(name, columns, List.of(rows));
   }
 
   /** A row that may hold nulls, which {@code List.of} refuses. */
-  private static List<Object> row(final Object... values) {
+  static List<Object> row(final Object... values) {
     return Arrays.asList(values);
   }
 
-  private static List<String> texts(final String... values) {
+  static List<String> texts(final String... values) {
     return Arrays.asList(values);
   }
 
-  private static PropertySpec data(
-      final String name, final boolean displayName, final String domain) {
+  static PropertySpec data(final String name, final boolean displayName, final String domain) {
     return new PropertySpec(name, displayName, domain, null);
   }
 
-  private static PropertySpec relation(final String name, final String domain, final String range) {
+  static PropertySpec relation(final String name, final String domain, final String range) {
     return new PropertySpec(name, false, domain, range);
   }
 
-  private static ColumnBindingSpec bound(final String property, final String column) {
+  static ColumnBindingSpec bound(final String property, final String column) {
     return new ColumnBindingSpec(property, column, null);
   }
 
-  private static ColumnBindingSpec joined(
+  static ColumnBindingSpec joined(
       final String property, final String column, final String target, final String parent) {
     return new ColumnBindingSpec(
         property,
@@ -679,7 +700,7 @@ public final class OntologyMappingShapes {
         new JoinSpec(target, OntologyJoinStatus.CONFIRMED, List.of(column), List.of(parent)));
   }
 
-  private static BindingSpec identity(
+  static BindingSpec identity(
       final String type,
       final String table,
       final List<String> key,
@@ -689,7 +710,7 @@ public final class OntologyMappingShapes {
         type, table, OntologyBindingRole.IDENTITY, key, filter, List.of(columns));
   }
 
-  private static BindingSpec contributing(
+  static BindingSpec contributing(
       final String type,
       final String table,
       final List<String> key,
@@ -699,7 +720,7 @@ public final class OntologyMappingShapes {
   }
 
   /** The lines of a column plan, each with its index in front. */
-  private static List<String> columns(final String... held) {
+  static List<String> columns(final String... held) {
     return IntStream.range(0, held.length).mapToObj(index -> index + " " + held[index]).toList();
   }
 

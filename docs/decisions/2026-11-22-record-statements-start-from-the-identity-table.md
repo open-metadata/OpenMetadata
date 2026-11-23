@@ -1,9 +1,9 @@
 # A statement about the records of a class starts from its identity table
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial)
+- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (the aggregate statement gains the link count of a relation)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyExpandStatementTest`, `OntologyAggregateStatementTest`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`, `OntologyRecordStatementIT`, `OntologyStatementRefusalIT`, `OntologyStatementReleaseDeleteIT`, `OntologyStatementValueIT`, `OntologyConceptQueryIT`
+- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyExpandStatementTest`, `OntologyAggregateStatementTest`, `OntologyLinkCountIT`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`, `OntologyRecordStatementIT`, `OntologyStatementRefusalIT`, `OntologyStatementReleaseDeleteIT`, `OntologyStatementValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles and the subject key that a statement reads), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (amended by this record), ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (three of its rules are replaced here), ADR:2026-11-21-a-class-has-at-most-one-display-name-property
 
 ## Context
@@ -173,3 +173,43 @@ on it is a 404 when no working row is left, and a 409 that the class has no iden
 request still names a class that the release holds. Both are right, because bindings sit outside
 versions. A request for a deleted class that names an ontology which is itself deleted is a 404,
 checked before the right to the class, since the ontology comes from the working row.
+
+## Amendment v2: the aggregate statement counts the links of a relation
+
+A client that needs one number, how many links a relation has between the records of two classes,
+had only the class count and the 8 records with the most links. The request of `/aggregate`
+gains `measure`, one of `topRecords`, which is the default and the answer it always gave, and
+`linkCount`. A measure belongs to a relation. `linkCount` needs a relation and a direction, as
+`topRecords` does, and a class count that names any measure is a 400. The plan names the measure of
+an aggregate over a relation, the binding revision of both classes, and one column of the kind
+`count`.
+
+**The link count is the number of distinct links of the relation.** The statement returns one row
+with one column.
+
+- A link is a pair of a record of the class that binds the relation and an object key with no null
+  part. The record passes the row filter of the binding class and has a whole key. Over a link
+  table or another contributing table, the row of that table joins the record on the subject key
+  and passes the table's own row filter.
+- The object need not be a record. A key that no row of the object class holds still counts.
+- Forward from the binding class, the count is every link. The statement starts at the identity
+  table of the binding class and reads the object key from the columns that hold the join.
+- Inverse from the other class, the count is the links whose object is a record of the start class.
+  The statement starts at the identity table of the start class and joins the identity table of the
+  binding class, through the link table when one holds the join. It applies the row filter and the
+  whole-key rule of the binding class, and the row filter of the link table.
+- The row filter of the object class applies only when the count starts from it.
+- Two rows that give one pair count once, so a link table that repeats a pair does not count it
+  twice.
+
+**The refusals are those of the records that relate to the most.** An inferred join or none is a
+409, a table the reader may not view is a 403 that names the class, and the version rules are the
+ones above. The count form has no `ORDER BY` and no row limit, and the plan gives `rowCap` 1.
+
+**A forward count and an inverse count of one relation can differ.** They differ by the links whose
+object key is no record of the object class: forward counts them, and inverse never does, because
+the start class is the object class. A stored profile counts a reference in the same way as the
+forward count, so the agreement with the stored-profile count holds for the forward count only. A
+client that wants the links of the relation as a whole asks forward from the class that binds it.
+
+Guard: `OntologyAggregateStatementTest`, `OntologyStatementGoldenTest` and `OntologyLinkCountIT`.

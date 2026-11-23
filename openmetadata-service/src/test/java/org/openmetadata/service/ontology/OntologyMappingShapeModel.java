@@ -27,6 +27,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
+import org.openmetadata.schema.api.data.OntologyStatementMeasure;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.Table;
@@ -131,10 +132,18 @@ final class OntologyMappingShapeModel {
           mapped(ask.type()), contributing(ask.type()), ask.key());
       case EXPAND -> OntologyConceptSqlGenerator.expand(
           path(ask.type(), ask.relation(), ask.direction()), ask.key());
-      case AGGREGATE -> ask.relation() == null
-          ? OntologyConceptSqlGenerator.count(mapped(ask.type()))
-          : OntologyConceptSqlGenerator.top(path(ask.type(), ask.relation(), ask.direction()));
+      case AGGREGATE -> aggregate(ask);
     };
+  }
+
+  private RecordStatement aggregate(final Ask ask) {
+    if (ask.relation() == null) {
+      return OntologyConceptSqlGenerator.count(mapped(ask.type()));
+    }
+    final OntologyRelationPath path = path(ask.type(), ask.relation(), ask.direction());
+    return ask.measure() == OntologyStatementMeasure.LINK_COUNT
+        ? OntologyConceptSqlGenerator.links(path)
+        : OntologyConceptSqlGenerator.top(path);
   }
 
   MappedClass mapped(final String type) {
