@@ -170,6 +170,42 @@ class OntologyExpandStatementTest {
   }
 
   @Test
+  void aConfirmedJoinOntoAnotherTableThanTheIdentityTableOfTheRelatedClassIsNeverFollowed() {
+    final ColumnBindingSpec ontoOrders =
+        new ColumnBindingSpec(
+            "placedBy",
+            "customer_id",
+            new JoinSpec(
+                "orders", OntologyJoinStatus.CONFIRMED, List.of("customer_id"), List.of("id")));
+    final OntologyMappingShapeModel model =
+        new OntologyMappingShapeModel(
+            COLUMN_RELATION,
+            POSTGRES,
+            List.of(COLUMN_RELATION.bindings().getFirst(), orders(ontoOrders)));
+    final String message =
+        "Relation "
+            + PLACED_BY
+            + " has no join from class "
+            + ORDER
+            + " to the identity table of class "
+            + CUSTOMER;
+
+    final ClientErrorException forward =
+        assertThrows(
+            ClientErrorException.class,
+            () -> expand(model, "Order", "placedBy", FORWARD, List.of(31)));
+    final ClientErrorException inverse =
+        assertThrows(
+            ClientErrorException.class,
+            () -> expand(model, "Customer", "placedBy", INVERSE, List.of(2)));
+
+    assertEquals(409, forward.getResponse().getStatus());
+    assertEquals(message, forward.getMessage());
+    assertEquals(409, inverse.getResponse().getStatus());
+    assertEquals(message, inverse.getMessage());
+  }
+
+  @Test
   void aRelationWithNoJoinGivesNoStatementInEitherDirection() {
     final OntologyMappingShapeModel model =
         new OntologyMappingShapeModel(

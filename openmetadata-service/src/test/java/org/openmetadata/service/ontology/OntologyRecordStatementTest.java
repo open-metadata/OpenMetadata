@@ -325,6 +325,27 @@ class OntologyRecordStatementTest {
   }
 
   @Test
+  void aStaleRowFilterOfAContributingTableThatAddsNoColumnChangesNothing() {
+    final OntologyMappingShapeModel model =
+        new OntologyMappingShapeModel(
+            COMPOSITE_KEY,
+            POSTGRES,
+            List.of(
+                COMPOSITE_KEY.bindings().getFirst(),
+                profile(
+                    List.of("tenant", "customer"),
+                    new FilterSpec("segment", OntologyRowFilterOperator.EQUALS, "retail"))));
+
+    final RecordStatement open = open(model.omit("accountTier"), "Account", List.of("eu", 42));
+
+    assertEquals(
+        "SELECT t0.tenant_id, t0.customer_id, t0.name\nFROM shop.crm_customers t0\n"
+            + "WHERE t0.tenant_id = 'eu'\n  AND t0.customer_id = 42\nLIMIT 101",
+        sql(open));
+    assertEquals(List.of("crm_customers"), read(open));
+  }
+
+  @Test
   void aContributingTableWhoseKeyHasAnotherLengthGivesNoStatement() {
     final OntologyMappingShapeModel model =
         new OntologyMappingShapeModel(
