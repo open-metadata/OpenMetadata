@@ -201,13 +201,15 @@ class OntologyChangeSetEvidenceIT extends BaseOntologyApprovalIT {
       final OntologyEditLeaseToken byAdmin = lease(admin(), created);
       replaceOperations(admin(), created, byAdmin, List.of(supported));
       release(admin(), created, byAdmin);
+      final OntologyChangeOperation reread = read(writer, created).getOperations().getFirst();
+      assertEquals(1, reread.getWithheldEvidenceCount());
       final OntologyChangeOperation guessed =
           replaceOperations(
                   writer,
                   created,
                   lease(writer, created),
                   List.of(
-                      answered.withEvidence(
+                      reread.withEvidence(
                           List.of(
                               scene.aboutTheShownTable(),
                               scene.aboutTheHiddenTable(),
