@@ -122,11 +122,11 @@ final class OntologyCountRules {
    *
    * No other dialect function of {@code CountFn} exists, and no other metric function in {@code
    * profiler/metrics/static} or {@code profiler/orm/functions} transforms a value before it is
-   * counted. {@code valuesCount} is {@code count(CountFn(col))} and {@code nullCount} is a sum of
-   * {@code col IS NULL}: a cast or a length of a null is null and of a value is never null, so
-   * neither changes with a transform, and a link count, which reads only those two and tests
-   * {@code distinctCount == valuesCount} (a count too low can only fail that test), is not
-   * affected.
+   * counted. On the SQL path {@code valuesCount} is {@code count(CountFn(col))} and {@code
+   * nullCount} is a sum of {@code col IS NULL}: a cast or a length of a null is null and of a value
+   * is never null, so neither changes with a transform, and a link count, which reads only those
+   * two and tests {@code distinctCount == valuesCount} (a count too low can only fail that test),
+   * is not affected there. The dataframe path is different ({@link #PROFILED_FROM_DATAFRAMES}).
    */
   private static final Map<String, Set<ColumnDataType>> TRANSFORMED_BEFORE_DISTINCT_COUNT =
       Map.of(
@@ -136,9 +136,80 @@ final class OntologyCountRules {
           "MicrosoftFabric", union(SQL_SERVER_TRUNCATED_TEXT, SQL_SERVER_TRUNCATED_BINARY),
           "Oracle", ORACLE_LENGTH_COUNTED);
 
+  /**
+   * The service types whose tables are profiled through a dataframe, so that a column's metrics
+   * are not counted over the rows as stored. The profiler interface of each reads the table in
+   * chunks and casts every chunk to the column types of the catalog before any metric
+   * ({@code PandasProfilerInterface._type_casted_dataset}, {@code
+   * ingestion/src/metadata/profiler/interface/pandas/profiler_interface.py:121-141}, with the
+   * mapping in {@code utils/datalake/datalake_utils.py:337-350}). A null in a string column becomes
+   * the text {@code 'None'} or {@code 'nan'}, in a bytes column {@code b'None'}, and in a boolean
+   * column {@code True}, so {@code nullCount} falls to 0 and {@code valuesCount} and {@code
+   * distinctCount} count the nulls. The service types, with the profiler that each names:
+   *
+   * <ul>
+   *   <li>{@code Datalake}: {@code profiler_class=PandasProfilerInterface}, {@code
+   *       ingestion/source/database/datalake/service_spec.py:14}; the class is declared at {@code
+   *       profiler/interface/pandas/profiler_interface.py:61};
+   *   <li>{@code BurstIQ}: {@code profiler_class=BurstIQProfilerInterface}, {@code
+   *       ingestion/source/database/burstiq/service_spec.py:16}; the class extends {@code
+   *       PandasProfilerInterface} at {@code
+   *       profiler/interface/pandas/burstiq/profiler_interface.py:49}.
+   * </ul>
+   *
+   * No other service type names a profiler that extends {@code PandasProfilerInterface}. The NoSQL
+   * service types (Cassandra, DynamoDB, MongoDB) compute no distinct, values or null count at all,
+   * so they store no column profile to read.
+   */
+  private static final Set<String> PROFILED_FROM_DATAFRAMES = Set.of("Datalake", "BurstIQ");
+
+  /**
+   * The service types whose profiler can take a column's {@code distinctCount} and {@code
+   * nullCount} from the engine's catalog statistics instead of counting them. The stored profile
+   * does not say which path made it, a pipeline's {@code useStatistics} can change after a run,
+   * and a run can come from outside a pipeline, so no table of these service types gives an exact
+   * count. Every profiler that reads catalog statistics extends {@code ProfilerWithStatistics}
+   * ({@code profiler/interface/sqlalchemy/stored_statistics_profiler.py:49}), which replaces the
+   * counts when {@code useStatistics} is set (lines 69 and 104), and implements the {@code
+   * StoredStatisticsSource} of its engine (line 37). Two do:
+   *
+   * <ul>
+   *   <li>{@code Trino}: {@code profiler_class=TrinoProfilerInterface}, {@code
+   *       ingestion/source/database/trino/service_spec.py:18}, declared at {@code
+   *       profiler/interface/sqlalchemy/trino/profiler_interface.py:37}. {@code distinctCount} is
+   *       {@code SHOW STATS} {@code distinct_values_count} ({@code
+   *       ingestion/source/database/trino/profiler/system_tables_profiler.py:80}) and {@code
+   *       nullCount} is {@code int(row_count * nulls_fraction)} (lines 166-168);
+   *   <li>{@code StarRocks}: {@code profiler_class=StarRocksProfilerInterface}, {@code
+   *       ingestion/source/database/starrocks/service_spec.py:28}, declared at {@code
+   *       profiler/interface/sqlalchemy/starrocks/profiler_interface.py:33}. {@code distinctCount}
+   *       is {@code HLL_CARDINALITY(ndv)}, a HyperLogLog estimate ({@code
+   *       ingestion/source/database/starrocks/profiler/system_tables_profiler.py:82}).
+   * </ul>
+   *
+   * No other profiler or sampler computes a distinct, values or null count other than over the rows
+   * it read: the approximate functions of the dialects are percentiles ({@code
+   * profiler/orm/functions/median.py}), and a sampled or windowed read is recorded by the profile's
+   * sample, the table's partition and the profiler configuration, which the rule already reads.
+   */
+  private static final Set<String> PROFILED_FROM_STATISTICS = Set.of("Trino", "StarRocks");
+
   private static final double WHOLE_PERCENTAGE = 100d;
 
   private OntologyCountRules() {}
+
+  /**
+   * False for a table whose service type profiles through a dataframe or from catalog statistics:
+   * none of the counts of its profiles is exact.
+   */
+  private static boolean countsOverTheRows(final Table table) {
+    if (table.getServiceType() == null) {
+      return true;
+    }
+    final String serviceType = table.getServiceType().value();
+    return !PROFILED_FROM_DATAFRAMES.contains(serviceType)
+        && !PROFILED_FROM_STATISTICS.contains(serviceType);
+  }
 
   private static Set<ColumnDataType> union(
       final Set<ColumnDataType> first, final Set<ColumnDataType> second) {
@@ -240,7 +311,11 @@ final class OntologyCountRules {
       case Lookup.Unconfirmed ignored -> subject.truncated()
           ? notDerivable()
           : state(State.JOIN_NOT_CONFIRMED);
-      case Lookup.Confirmed found -> linkCount(probe.source(), probe.target(), found.stored());
+      case Lookup.Confirmed found -> linkCount(
+          probe.source(),
+          probe.target(),
+          found.stored(),
+          facts.tables().get(probe.target().assetId()));
     };
   }
 
@@ -339,7 +414,10 @@ final class OntologyCountRules {
   }
 
   private static NativeOntologyCount linkCount(
-      final Source source, final BindingRow target, final OntologyRelationPath.StoredJoin stored) {
+      final Source source,
+      final BindingRow target,
+      final OntologyRelationPath.StoredJoin stored,
+      final Table targetTable) {
     final List<List<String>> key = source.row().subjectKey();
     final List<OntologyJoinColumnPair> on = listOrEmpty(stored.join().getOn());
     final boolean joined =
@@ -350,6 +428,7 @@ final class OntologyCountRules {
                 .toList()
                 .equals(target.subjectKey());
     if (!joined
+        || !countsOverTheRows(targetTable)
         || source.row().rowFilter() != null
         || target.rowFilter() != null
         || nullOrEmpty(key)
@@ -443,8 +522,14 @@ final class OntologyCountRules {
       return new Source(null, null, null, null, refusal);
     }
 
-    /** The metrics of the column at {@code path}, or null when they did not cover the table. */
+    /**
+     * The metrics of the column at {@code path}, or null when they did not cover the table or the
+     * table's service type gives no exact count.
+     */
     Metrics metrics(final List<String> path) {
+      if (!countsOverTheRows(table)) {
+        return null;
+      }
       final Column column = OntologyBindingRules.resolveColumn(table, path);
       final ColumnProfile stored =
           column == null || column.getFullyQualifiedName() == null

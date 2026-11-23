@@ -609,6 +609,49 @@ class OntologyCountRulesTest {
     assertExact(100, world.records(ORDER));
   }
 
+  // Dataframe profilers (Datalake, BurstIQ) cast every chunk before counting, and statistics
+  // profilers (Trino, StarRocks) can estimate, so a table of these service types gives no exact
+  // count.
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
+  void aOneColumnKeyOnAServiceTypeThatGivesNoExactCountHasNoRecords(final String engine) {
+    final var world = new World().engine(engine);
+    assertState(State.NOT_DERIVABLE, world.records(ORDER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
+  void aKeyOfSeveralColumnsOnAServiceTypeThatGivesNoExactCountHasNoRecords(final String engine) {
+    final var world = World.twoColumnKey(engine);
+    assertState(State.NOT_DERIVABLE, world.records(ORDER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
+  void aRelationWhoseChildColumnIsOnAServiceTypeThatGivesNoExactCountHasNoLinks(
+      final String engine) {
+    final var world = new World().engine(engine);
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
+  void aRelationOntoAKeyOnAServiceTypeThatGivesNoExactCountHasNoLinks(final String engine) {
+    final var world = new World().targetEngine(engine);
+    assertExact(100, world.records(ORDER));
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"Postgres", "Mysql", "Snowflake", "BigQuery", "Redshift", "Databricks", "Hive"})
+  void aServiceTypeThatCountsOverTheRowsGivesRecordsAndLinks(final String engine) {
+    final var world = new World().engine(engine).targetEngine(engine);
+    assertExact(100, world.records(ORDER));
+    assertExact(100, world.links());
+  }
+
   private static OntologyRowFilter filter() {
     return new OntologyRowFilter()
         .withColumn(List.of("status"))
@@ -704,6 +747,11 @@ class OntologyCountRulesTest {
 
     World engine(final String engine) {
       table.withServiceType(DatabaseServiceType.fromValue(engine));
+      return this;
+    }
+
+    World targetEngine(final String engine) {
+      customers.withServiceType(DatabaseServiceType.fromValue(engine));
       return this;
     }
 
