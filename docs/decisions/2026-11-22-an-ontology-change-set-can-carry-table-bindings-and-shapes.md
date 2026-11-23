@@ -1,9 +1,9 @@
 # An ontology change set can carry table bindings and shapes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `PatchEntityToolTest`
+- **Guard:** `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `OntologyChangeSetDraftReadIT`, `OntologyChangeSetDraftReadMcpIT`, `OntologyChangeSetSaveSightIT`, `RdfOntologyChangeSetViewIT`, `RdfExcludedEntitiesTest`, `PatchEntityToolTest`
 - **Related:** ADR:2026-10-19-native-concept-bindings-remain-operational-metadata (amended by this
   record), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records,
   ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints,
@@ -53,6 +53,27 @@ operations leaves out each entry whose table its caller lacks `ViewBasic` on, an
 every caller. The stored operation keeps every entry. "Every response" means every endpoint of the
 change set resource, the versions it serves and the MCP tool that reads an entity.
 
+The paths that return the operations of a change set and the way each is covered:
+
+- The change set resource, its versions and its history: evidence masked per reader, and the draft
+  read right, which is `EditAll` on the ontology the change set targets or on each glossary it
+  targets.
+- The audit log, read for one change set: the same draft read right, asked after `ViewBasic`. A
+  change set that is deleted is still checked, and one that cannot be loaded leaves only the
+  audit-log permission. The audit log of an entity type that has no service never answers a
+  service name for a change set, and the export of the audit log needs the audit-log permission.
+- The MCP tool that reads an entity, in each call shape: the same draft read right, then the
+  evidence masked per reader.
+- The RDF view and the knowledge graph: a change set is not in them. It is excluded from the
+  projection and from its relationship edges, and the RDF endpoint for one entity refuses the type.
+  A graph built before this record holds change sets until its next full rebuild.
+- Change events, recorded changes and stored versions: they hold the operations without evidence,
+  and a version is masked when it is read.
+
+No other endpoint returns the operations of a change set. Entity versions, feed and activity,
+lineage, search and the generic entity readers carry no operations of a change set, and an event
+subscription receives the stored change event, which holds no evidence.
+
 The MCP tool that patches an entity refuses a change set. A JSON Patch can copy a stored entry into
 a member that every reader is shown, and the change set resource itself offers no patch.
 
@@ -60,6 +81,16 @@ A save through the change set resource stores the entries its writer sends about
 may view, and keeps the stored entries the writer was not shown, each in its place. It stores no
 entry about a table the writer may not view. Storing one would repeat a withheld entry, and merging
 the repeat would tell the writer what is withheld.
+
+A client sends back the `withheldEvidenceCount` that it read on each operation. When it is present
+and differs from the number the stored operation withholds from that writer now, the save is a 412
+that names the operation and tells the writer to read the change set again. Without this, a writer
+who read an operation while a table was hidden from it, and saved after the table became visible,
+would send an operation that omits an entry it could now see, and the save would remove that entry.
+An operation that sends no count is not checked. One case is not caught: a table becomes visible to
+the writer while another becomes hidden, so the two counts agree. The save then stores the entries
+the writer sent about tables it can view and keeps those it cannot, and the entry that became
+visible stays in the draft as the stored operation holds it.
 
 `evidence` and `withheldEvidenceCount` are masked fields
 (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history), so no stored change
@@ -111,10 +142,14 @@ therefore learn from a refusal whether the table and a named column exist. The a
 draft that only someone who may view every table it names can save. That rule would tie a review
 to the rights of the author.
 
-The fields of a binding operation are part of the operation, and every reader of the change set
-sees them. Only evidence is masked for each reader. Reading the operations of a change set already
-requires the right to edit its scope
-(ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights).
+The fields of a binding operation are part of the operation, and every reader who holds the draft
+read right sees them, the table id, the key columns and the row filter among them. They are not
+masked, for this reason: the same draft declares the classes and properties that were made from
+those tables, so it already says what the columns are, and the bindings API hides a stored binding
+and not a proposal. The table id is opaque. Applying still checks the rights of whoever applies.
+Every path that returns them asks for the draft read right
+(ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights), so a user who may only view
+change sets learns none of it.
 
 An author cites only tables it may view. A service that drafts with wider rights than the person it
 drafts for therefore saves the draft itself, and that person then reads it through their own view.

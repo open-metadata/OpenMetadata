@@ -44,6 +44,7 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.conceptsBoundTo;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.filter;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.join;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.objectProperty;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.ownedTable;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.put;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.schema;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.table;
@@ -185,6 +186,68 @@ class OntologyChangeSetBindingIT extends BaseOntologyApprovalIT {
 
       assertEquals(OntologyChangeSetState.APPLIED, apply(admin(), byCaller).getState());
       assertEquals(List.of(invoices.getId()), boundTables(written));
+    }
+  }
+
+  @Test
+  void aBindingAppliedByACallerWithoutEditAllOnTheClassIsRefusedAndNothingIsWritten(
+      final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyConcept order = declareClass(ontology, "Order", ORDER);
+    final Table orders = orders(schema(ns));
+    try (var fixtures = new RdfAccessFixtures("applyClass" + ns.shortPrefix())) {
+      final OpenMetadataClient cannotEditClass =
+          callerWithout(fixtures, MetadataOperation.EDIT_ALL, Entity.ONTOLOGY_CONCEPT, null);
+      final OntologyChangeSet draft = draft(admin(), ns, ontology, binds(bindingOf(ORDER, orders)));
+      final long revision = workingRevision(ontology);
+
+      assertRefused(FORBIDDEN, "EditAll", () -> apply(cannotEditClass, draft));
+
+      assertEquals(List.of(), bindings(admin(), order).getAssets());
+      assertEquals(revision, workingRevision(ontology));
+      assertEquals(OntologyChangeSetState.DRAFT, read(admin(), draft).getState());
+      assertEquals(OntologyChangeSetState.APPLIED, apply(admin(), draft).getState());
+    }
+  }
+
+  @Test
+  void aJoinAppliedByACallerWhoMayNotViewItsTargetIsRefusedAndNothingIsWritten(
+      final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyConcept customer = declareClass(ontology, "Customer", CUSTOMER);
+    final OntologyConcept order = declareClass(ontology, "Order", ORDER);
+    final OntologyProperty placedBy = objectProperty(ontology, "placedBy", order, customer);
+    final DatabaseSchema schema = schema(ns);
+    final Table customers = table(schema, "customers", column("id", ColumnDataType.BIGINT));
+    try (var fixtures = new RdfAccessFixtures("applyJoin" + ns.shortPrefix())) {
+      final OpenMetadataClient ownTablesOnly =
+          callerWithout(fixtures, MetadataOperation.VIEW_BASIC, Entity.TABLE, "!isOwner()");
+      final Table orders =
+          ownedTable(
+              schema,
+              "orders",
+              OntologyBindingFixtures.readerReference(ownTablesOnly),
+              column("order_id", ColumnDataType.BIGINT),
+              column("customer_id", ColumnDataType.BIGINT));
+      final OntologyChangeSet draft =
+          draft(
+              admin(),
+              ns,
+              ontology,
+              binds(
+                  bindingOf(ORDER, orders)
+                      .withColumns(
+                          List.of(
+                              boundColumn(placedBy.getIri(), "customer_id")
+                                  .withJoin(joinTo(customers, "customer_id", "id"))))));
+      final long revision = workingRevision(ontology);
+
+      assertRefused(FORBIDDEN, "ViewBasic", () -> apply(ownTablesOnly, draft));
+
+      assertEquals(List.of(), bindings(admin(), order).getAssets());
+      assertEquals(revision, workingRevision(ontology));
+      assertEquals(OntologyChangeSetState.DRAFT, read(admin(), draft).getState());
+      assertEquals(OntologyChangeSetState.APPLIED, apply(admin(), draft).getState());
     }
   }
 

@@ -432,6 +432,10 @@ public class AuditLogResource {
       ResourceContext<?> serviceContext = new ResourceContext<>(serviceType, null, serviceName);
       OperationContext viewOp = new OperationContext(serviceType, MetadataOperation.VIEW_BASIC);
       authorizer.authorize(securityContext, viewOp, serviceContext);
+      if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+        // A change set has no service, so its events carry its own name as the service name.
+        authorizeChangeSetOperations(securityContext, serviceName);
+      }
     } else {
       // Global audit log access: requires AUDIT_LOGS permission (admin-only)
       OperationContext operationContext =
