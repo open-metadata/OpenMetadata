@@ -92,6 +92,12 @@ A profile taken by a workflow that runs outside the platform can use a partition
 neither the table nor the profile records. A count from such a profile covers that window. This is
 a known limit of reading stored profiles.
 
+A class whose read reaches five table rows, its identity table and four more, may bind more, and is
+read as far as that goes.
+When the identity table of such a class holds no confirmed join for a relation, the relation is
+`notDerivable` and not `noJoin` or `joinNotConfirmed`, because a table not read could hold the
+join.
+
 A class with a row filter, a sampled or partitioned table, or a key that no metric or enforced
 constraint proves unique has no count here. A query over the table is the way to count it, and that
 is not part of this record.

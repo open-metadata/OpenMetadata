@@ -146,7 +146,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
       } while (pageAfter != null);
       assertEquals(List.of(visible.getLast()), pageRemaining);
       assertEquals(10, emptyPagePages);
-      assertEquals(List.of(500L, 500L, 500L, 500L, 500L, 500L, 18L), observed.bindingRows());
+      assertEquals(List.of(500L, 500L, 500L, 500L, 500L, 500L, 18L, 0L), observed.bindingRows());
       assertEquals(500, observed.largestInList());
       observed.assertBounded();
     } finally {
@@ -210,7 +210,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
         assertEquals(topic.getId(), cluster.getAssets().getFirst().getAsset().getId());
         assertNull(cluster.getAfter());
       }
-      assertEquals(List.of(500L, 1L), observed.bindingRows());
+      assertEquals(List.of(500L, 1L, 0L), observed.bindingRows());
       observed.assertBounded();
     } finally {
       concepts.forEach(

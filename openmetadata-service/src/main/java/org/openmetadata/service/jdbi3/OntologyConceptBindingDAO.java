@@ -203,7 +203,8 @@ public interface OntologyConceptBindingDAO {
 
   /**
    * For each concept, its identity table row first and then its other table rows in asset id
-   * order, up to {@code perConcept} rows, in one statement.
+   * order, up to {@code perConcept} rows, in one statement. The statement carries a limit of {@code
+   * perConcept} rows for each concept asked about, which it can never reach.
    */
   @SqlQuery(
       "SELECT "
@@ -216,10 +217,12 @@ public interface OntologyConceptBindingDAO {
           + "' THEN 0 ELSE 1 END ASC, assetId ASC) AS bindingOrder "
           + "FROM ontology_concept_binding WHERE conceptId IN (<conceptIds>) "
           + "AND assetType = 'table') ranked "
-          + "WHERE bindingOrder <= :perConcept ORDER BY conceptId ASC, assetId ASC")
+          + "WHERE bindingOrder <= :perConcept ORDER BY conceptId ASC, assetId ASC LIMIT :limit")
   @RegisterRowMapper(BindingRowMapper.class)
   List<BindingRow> listIdentityFirstTablesForConcepts(
-      @BindList("conceptIds") List<String> conceptIds, @Bind("perConcept") int perConcept);
+      @BindList("conceptIds") List<String> conceptIds,
+      @Bind("perConcept") int perConcept,
+      @Bind("limit") int limit);
 
   /** The identity table rows of these concepts. A concept holds at most one live identity table. */
   @SqlQuery(

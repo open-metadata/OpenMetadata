@@ -50,10 +50,11 @@ import org.openmetadata.service.ontology.OntologyRelationPath.Lookup;
 final class OntologyCountRules {
   /**
    * The identity row first, then the other table rows of a class, at most {@value #ROWS_PER_CLASS}
-   * in all. The identity row alone makes the first read, so a class that binds more tables than
-   * this is read as far as it goes and is flagged {@link ClassRows#truncated()}.
+   * in all, so that the response of a page of classes is read with rows well inside one scan
+   * page. A class that binds more tables than that is read as far as it goes and is flagged
+   * {@link ClassRows#truncated()}.
    */
-  static final int ROWS_PER_CLASS = OntologyMappingReader.MAX_CONTRIBUTING_TABLES + 2;
+  static final int ROWS_PER_CLASS = 5;
 
   /**
    * The engines that check a declared primary or unique key, so a duplicate row cannot exist

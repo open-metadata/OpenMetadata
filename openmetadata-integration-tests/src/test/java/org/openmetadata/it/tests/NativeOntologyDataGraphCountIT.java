@@ -15,6 +15,8 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.openmetadata.it.tests.NativeOntologyGraphScanProbe.fewestReads;
 import static org.openmetadata.it.tests.NativeOntologyPageFixtures.clusterPage;
 import static org.openmetadata.it.tests.NativeOntologyPageFixtures.graphPage;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.assertionRequest;
@@ -31,11 +33,13 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.objectProperty;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.put;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.table;
 
+import java.net.URI;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -63,6 +67,8 @@ import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The records of each class and the links of each relation on {@code GET /dataGraph} and on {@code
@@ -71,12 +77,13 @@ import org.openmetadata.service.Entity;
  */
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
+  private static final Logger LOG = LoggerFactory.getLogger(NativeOntologyDataGraphCountIT.class);
   private static final long PROFILED_AT = 1_700_000_000_000L;
   private static final double MISLEADING_ROW_COUNT = 999d;
 
   @Test
   void anUnfilteredClassAndItsConfirmedRelationCountFromTheStoredProfiles(final TestNamespace ns) {
-    final World world = world(ns, OntologyJoinStatus.CONFIRMED, false, false);
+    final World world = world(ns, "counts", OntologyJoinStatus.CONFIRMED, false, false);
 
     final var expected = world.expected(exact(100), exact(50), exact(90), true, true);
     assertAllEndpoints(admin(), world, expected);
@@ -84,7 +91,7 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
 
   @Test
   void aFilteredClassAndTheRelationFromItCountNothing(final TestNamespace ns) {
-    final World world = world(ns, OntologyJoinStatus.CONFIRMED, true, false);
+    final World world = world(ns, "counts", OntologyJoinStatus.CONFIRMED, true, false);
 
     final var expected =
         world.expected(
@@ -95,7 +102,7 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
   @Test
   void aRelationHeldByALinkTableCountsNothingAndItsClassStillCountsItsRecords(
       final TestNamespace ns) {
-    final World world = world(ns, OntologyJoinStatus.CONFIRMED, false, true);
+    final World world = world(ns, "counts", OntologyJoinStatus.CONFIRMED, false, true);
 
     final var expected =
         world.expectedWithLinkTable(exact(100), exact(50), state(State.NOT_DERIVABLE));
@@ -104,7 +111,7 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
 
   @Test
   void aJoinThatIsOnlyInferredIsNotConfirmed(final TestNamespace ns) {
-    final World world = world(ns, OntologyJoinStatus.INFERRED, false, false);
+    final World world = world(ns, "counts", OntologyJoinStatus.INFERRED, false, false);
 
     final var expected =
         world.expected(exact(100), exact(50), state(State.JOIN_NOT_CONFIRMED), true, true);
@@ -113,7 +120,7 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
 
   @Test
   void aReaderWithoutTheDataProfileRightSeesNoProfileInsteadOfACount(final TestNamespace ns) {
-    final World world = world(ns, OntologyJoinStatus.CONFIRMED, false, false);
+    final World world = world(ns, "counts", OntologyJoinStatus.CONFIRMED, false, false);
     try (var fixtures = new RdfAccessFixtures("countDenied" + ns.shortPrefix())) {
       final var denied = fixtures.denyRole(MetadataOperation.VIEW_DATA_PROFILE, Entity.TABLE);
       final OpenMetadataClient reader =
@@ -133,7 +140,7 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
   @Test
   void aReaderWhoMayNotViewTheIdentityTableSeesItHiddenAndLearnsNothingMore(
       final TestNamespace ns) {
-    final World world = world(ns, OntologyJoinStatus.CONFIRMED, false, false);
+    final World world = world(ns, "counts", OntologyJoinStatus.CONFIRMED, false, false);
     final Table notes =
         table(world.schema(), ns.prefix("order_notes"), column("order_id", ColumnDataType.BIGINT));
     put(admin(), world.order(), binding(notes, OntologyBindingRole.CONTRIBUTING, "order_id"), 1L);
@@ -147,6 +154,60 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
           world.expectedHidden(notes, state(State.IDENTITY_TABLE_HIDDEN), exact(50));
       assertAllEndpoints(reader, world, expected);
     }
+  }
+
+  @Test
+  void theStatementsOfAReadDoNotGrowWithTheClassesAndRelations(final TestNamespace ns) {
+    assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's SQL statements");
+    final World narrow = world(ns, "narrow", OntologyJoinStatus.CONFIRMED, false, false);
+    final World wide = world(ns, "wide", OntologyJoinStatus.CONFIRMED, false, false);
+    for (int index = 0; index < 8; index++) {
+      relatedClass(ns, wide, index);
+    }
+
+    final int narrowReads = fewestReads(admin(), narrow.ontology());
+    final int wideReads = fewestReads(admin(), wide.ontology());
+
+    LOG.info(
+        "Graph read SQL statements with counts: 2 classes={}, 10 classes={}",
+        narrowReads,
+        wideReads);
+    assertEquals(narrowReads, wideReads);
+  }
+
+  /** A class over a table of its own, with a relation to the customers. */
+  private static void relatedClass(final TestNamespace ns, final World world, final int index) {
+    final URI iri = URI.create("urn:Extra" + index);
+    final OntologyConcept extra = declareClass(world.ontology(), "Extra" + index, iri);
+    final OntologyProperty relation =
+        objectProperty(world.ontology(), "relatesTo" + index, extra, world.customer());
+    admin()
+        .ontologyAxioms()
+        .create(
+            assertionRequest(
+                    world.ontology(), iri, OntologyBindingFixtures.CUSTOMER, "extra" + index)
+                .withPropertyIri(relation.getIri()));
+    final Table extras =
+        table(
+            world.schema(),
+            ns.prefix("extra" + index),
+            column("id", ColumnDataType.BIGINT),
+            column("customer_id", ColumnDataType.BIGINT));
+    put(
+        admin(),
+        extra,
+        binding(extras, OntologyBindingRole.IDENTITY, "id")
+            .withColumns(
+                List.of(
+                    column(relation, "customer_id")
+                        .withJoin(
+                            join(
+                                world.customers(),
+                                OntologyJoinStatus.CONFIRMED,
+                                "customer_id",
+                                "id")))),
+        0L);
+    profile(extras, columnProfile("id", 10, 0, 10), columnProfile("customer_id", 10, 0, 5));
   }
 
   private static void assertAllEndpoints(
@@ -174,10 +235,11 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
   /** Customers and orders, with a profile for each that covered the whole table. */
   private static World world(
       final TestNamespace ns,
+      final String name,
       final OntologyJoinStatus status,
       final boolean filteredOrders,
       final boolean joinOnLinkTable) {
-    final Ontology ontology = createOntology(ns, "counts");
+    final Ontology ontology = createOntology(ns, name);
     final OntologyConcept order = declareClass(ontology, "Order", OntologyBindingFixtures.ORDER);
     final OntologyConcept customer =
         declareClass(ontology, "Customer", OntologyBindingFixtures.CUSTOMER);
