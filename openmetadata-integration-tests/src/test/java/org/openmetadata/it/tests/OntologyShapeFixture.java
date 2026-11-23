@@ -343,7 +343,8 @@ final class OntologyShapeFixture implements AutoCloseable {
       case AGGREGATE -> new OntologyAggregateStatementRequest()
           .withVersion(version)
           .withRelation(relation)
-          .withDirection(ask.direction());
+          .withDirection(ask.direction())
+          .withMeasure(ask.measure());
     };
   }
 
