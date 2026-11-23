@@ -38,12 +38,17 @@ export interface OntologyStatementPlan {
      * Whether the statement asks for one row more than `rowCap`. That row is not part of the
      * answer. It says only that more rows exist.
      */
-    extraRow:  boolean;
-    family:    EngineFamily;
+    extraRow: boolean;
+    family:   EngineFamily;
+    /**
+     * What an aggregate over a relation counts. Absent on every other statement, including the
+     * count of a class.
+     */
+    measure?:  Measure;
     relation?: Relation;
     /**
      * The most rows a reader takes from the result. `find` and `expand` take 25, `open` takes
-     * 100, a relation count takes 8 and a class count takes 1.
+     * 100, a relation count takes 8, and a class count and a link count take 1.
      */
     rowCap: number;
     /**
@@ -150,6 +155,23 @@ export enum EngineFamily {
     Spark = "spark",
     Trino = "trino",
     Tsql = "tsql",
+}
+
+/**
+ * What an aggregate over a relation counts. Absent on every other statement, including the
+ * count of a class.
+ *
+ * What an aggregate over a relation counts. `topRecords` returns the 8 records of the class
+ * that relate to the most records along the relation, each with its count. `linkCount`
+ * returns one number, the links of the relation. A link is a pair of a record of the class
+ * that binds the relation and an object key with no null part. Forward from the binding
+ * class the count is every link. Inverse from the other class it is the links whose object
+ * is a record of the start class, and the object need not be a record when the count starts
+ * from the binding class. A request that names none asks for `topRecords`.
+ */
+export enum Measure {
+    LinkCount = "linkCount",
+    TopRecords = "topRecords",
 }
 
 /**

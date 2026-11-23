@@ -12,11 +12,21 @@
  */
 /**
  * Asks for a counting statement. Without a relation it counts the records of the class.
- * With a relation and a direction it returns the 8 records of the class that relate to the
- * most records along that relation, each with its count.
+ * With a relation and a direction it returns, by default, the 8 records of the class that
+ * relate to the most records along that relation, each with its count. With the measure
+ * `linkCount` it returns one number, the links of the relation. A link is a pair of a
+ * record of the class that binds the relation and an object key with no null part. Forward
+ * from the binding class the count is every link. Inverse from the other class it is the
+ * links whose object is a record of the class asked, and the row filter of the object class
+ * applies only when the count starts from it.
  */
 export interface OntologyAggregateStatementRequest {
     direction?: Direction;
+    /**
+     * What to count along the relation. Only a request that names a relation and a direction
+     * takes one, and a request that names none counts `topRecords`.
+     */
+    measure?: Measure;
     /**
      * Id of the class at the far end of the relation. Leave it out when the relation names one
      * class on that side, its range for `forward` and its domain for `inverse`.
@@ -37,6 +47,23 @@ export interface OntologyAggregateStatementRequest {
 export enum Direction {
     Forward = "forward",
     Inverse = "inverse",
+}
+
+/**
+ * What to count along the relation. Only a request that names a relation and a direction
+ * takes one, and a request that names none counts `topRecords`.
+ *
+ * What an aggregate over a relation counts. `topRecords` returns the 8 records of the class
+ * that relate to the most records along the relation, each with its count. `linkCount`
+ * returns one number, the links of the relation. A link is a pair of a record of the class
+ * that binds the relation and an object key with no null part. Forward from the binding
+ * class the count is every link. Inverse from the other class it is the links whose object
+ * is a record of the start class, and the object need not be a record when the count starts
+ * from the binding class. A request that names none asks for `topRecords`.
+ */
+export enum Measure {
+    LinkCount = "linkCount",
+    TopRecords = "topRecords",
 }
 
 /**
