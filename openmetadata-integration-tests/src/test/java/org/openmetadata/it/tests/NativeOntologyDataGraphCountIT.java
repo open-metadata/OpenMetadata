@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
@@ -75,6 +76,7 @@ import org.slf4j.LoggerFactory;
  * POST /dataGraph/pages}, read from the stored profiles of identity tables. Every case compares
  * the whole graph, with each entity reference cut down to the id, type and name that identify it.
  */
+@Isolated("Counts SQL statements while serving the native data graph over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
   private static final Logger LOG = LoggerFactory.getLogger(NativeOntologyDataGraphCountIT.class);

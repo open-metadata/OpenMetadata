@@ -1,9 +1,9 @@
 # A record or link count comes from the stored profiles when they are exact, and is absent when they are not
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`
+- **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`, `NativeOntologyDataGraphCountBoundIT`
 - **Related:** ADR:2026-11-21-graph-table-assets-carry-latest-profile-facts (the profile facts this record does not reuse), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, subject key and joins that a count reads), ADR:2026-11-22-record-statements-start-from-the-identity-table (the identity table and the join that a count follows)
 
 ## Context
@@ -62,13 +62,28 @@ primary key on an engine that checks it.
 
 **Records of a class** need an identity binding with no row filter on a table the reader may view
 and may view the data profile of. A key of one column counts `distinctCount` of that column when
-its metrics covered the table. A key of several columns needs the key to be unique, every key
+its metrics covered the table and the profiler did not count its distinct values after a transform
+(next paragraph). A key of several columns needs the key to be unique, every key
 column's metrics to have covered the table and at most one key column to hold nulls. The count is
 `valuesCount` of that column, or of any key column when none holds nulls.
 
+**A distinct count taken after a transform is not exact.** The profiler counts
+`count(distinct(CountFn(column)))`, and `CountFn` changes the value first for some column types. On
+SQL Server, Azure SQL, Synapse and Fabric (one `mssql` dialect) a `TEXT`, `MEDIUMTEXT` or `NTEXT`
+column is cast to `nvarchar` with no length, which keeps 30 characters, and an `IMAGE` column is
+cast to `varbinary` with no length, which keeps 30 bytes, so two values that share that prefix
+count once. On Oracle a `BYTES`, `BYTEA`, `BINARY`, `VARBINARY` or `BLOB` column is counted as
+`DBMS_LOB.GETLENGTH(column)`, so the count is the number of distinct lengths. The records of a key
+of one column of such a type on such an engine are `notDerivable`. The list is in
+`OntologyCountRules`, with the profiler functions it comes from. `valuesCount` and `nullCount` are
+not changed by any transform, because a cast or a length of a null is null and of a value is never
+null, so a link count, which reads those two and asks `distinctCount` to equal `valuesCount`, and a
+count of a key of several columns, which reads `valuesCount`, are as exact as before.
+
 **Links of a relation** need the join that `OntologyRelationPath.lookup` finds for the relation
 onto the identity table of the related class, confirmed and held by the identity binding of the
-first class. A join held by a contributing table gives no count. The join's parent columns are the
+first class. A join held by a contributing table gives no count, and a contributing table that does not exist
+holds no join, as in the statements of the mapping. The join's parent columns are the
 related class's subject key in order. Neither identity binding has a row filter. The key of the
 first class is unique and holds no nulls. The metrics of every child column covered the whole table
 and at most one holds nulls. The count is `valuesCount` of that child column, or of any child
@@ -77,11 +92,22 @@ the related table still counts. The reader needs the data profile right on the f
 and the right to view the related class's table.
 
 **The counts are read again for each response, with one read for each kind.** One statement reads
-the binding rows of all classes of the response, with the identity row of each class first. The
+the binding rows of all classes of the response, with the identity row of each class first and at
+most five rows for each class. The
 identity tables come from one batch read with their columns, constraints, partition and profiler
 configuration. One statement reads their latest table profiles, and one reads the latest column
 profiles of their key columns and join columns. A page of 60 classes and 500 edges runs those four
-reads and no query for a class or an edge. Nothing is stored and nothing is cached. The counts are
+reads and no query for a class or an edge.
+
+A class whose first read reached five rows may bind more tables, and a table not read could hold
+the join of a relation. When a relation's first class is cut that way, its identity table gives a
+count and the rows read hold no confirmed join for the relation, the class is read again as the
+statements of the mapping read it: its identity row and its contributing rows, at most 33, in one
+statement for each group of 14 such classes, so that no scan maps more than 500 rows. A page where
+no class is cut runs no such statement. A page of 60 classes of which every one is cut runs five.
+A class over the 32 contributing tables that a statement accepts has no state for its join and its
+links are `notDerivable`. Because of this read, the state of `links` never depends on how many
+tables the first class binds. Nothing is stored and nothing is cached. The counts are
 not part of `contextDigest`, so a count changing between two pages never refuses a cursor.
 
 ## Consequences
@@ -91,12 +117,6 @@ A client shows a number only when the state is `exact`, and shows what is missin
 A profile taken by a workflow that runs outside the platform can use a partition or a query that
 neither the table nor the profile records. A count from such a profile covers that window. This is
 a known limit of reading stored profiles.
-
-A class whose read reaches five table rows, its identity table and four more, may bind more, and is
-read as far as that goes.
-When the identity table of such a class holds no confirmed join for a relation, the relation is
-`notDerivable` and not `noJoin` or `joinNotConfirmed`, because a table not read could hold the
-join.
 
 A class with a row filter, a sampled or partitioned table, or a key that no metric or enforced
 constraint proves unique has no count here. A query over the table is the way to count it, and that
