@@ -1,7 +1,7 @@
 # A record or link count comes from the stored profiles when they are exact, and is absent when they are not
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact); v3 2026-11-23 (a table profiled through a dataframe or from catalog statistics gives no exact count, and the second-read and limit paragraphs say what they do)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`, `NativeOntologyDataGraphCountBoundIT`
 - **Related:** ADR:2026-11-21-graph-table-assets-carry-latest-profile-facts (the profile facts this record does not reuse), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, subject key and joins that a count reads), ADR:2026-11-22-record-statements-start-from-the-identity-table (the identity table and the join that a count follows)
@@ -75,10 +75,30 @@ cast to `varbinary` with no length, which keeps 30 bytes, so two values that sha
 count once. On Oracle a `BYTES`, `BYTEA`, `BINARY`, `VARBINARY` or `BLOB` column is counted as
 `DBMS_LOB.GETLENGTH(column)`, so the count is the number of distinct lengths. The records of a key
 of one column of such a type on such an engine are `notDerivable`. The list is in
-`OntologyCountRules`, with the profiler functions it comes from. `valuesCount` and `nullCount` are
-not changed by any transform, because a cast or a length of a null is null and of a value is never
-null, so a link count, which reads those two and asks `distinctCount` to equal `valuesCount`, and a
-count of a key of several columns, which reads `valuesCount`, are as exact as before.
+`OntologyCountRules`, with the profiler functions it comes from. On the SQL path only,
+`valuesCount` and `nullCount` are not changed by any transform, because a cast or a length of a
+null is null and of a value is never null, so a link count, which reads those two and asks
+`distinctCount` to equal `valuesCount`, and a count of a key of several columns, which reads
+`valuesCount`, are as exact as before on that path.
+
+**A table profiled through a dataframe gives no exact count.** Datalake and BurstIQ tables are read
+in chunks, and the profiler casts every chunk to the column types of the catalog before it counts.
+A null in a string column becomes the text `'None'` or `'nan'`, in a bytes column `b'None'` and in
+a boolean column `True`, so `nullCount` falls to 0 and `valuesCount` and `distinctCount` count the
+nulls. Every records or links count that reads a profile of a table of these service types, which
+is a key on the identity table, a child column of a join, or the key of the related class's table,
+is `notDerivable`. The service types are the ones whose profiler is
+`PandasProfilerInterface` or a subclass of it, and the list is in `OntologyCountRules` with the
+profiler code it comes from.
+
+**A table whose profiler can take counts from catalog statistics gives no exact count.** Trino and
+StarRocks tables are profiled by a profiler that, when the pipeline sets `useStatistics`, takes
+`distinctCount` and `nullCount` from the engine's statistics: `SHOW STATS`, a rounded null
+fraction, and a HyperLogLog estimate. The stored profile does not say which path made it, a
+pipeline's setting can change after a run, and a run can come from outside a pipeline, so no table
+of these service types gives an exact count, whatever the setting. The rule is the one above, with
+its own list in `OntologyCountRules`. A stored marker of where a count came from would let these
+tables give exact counts again.
 
 **Links of a relation** need the join that `OntologyRelationPath.lookup` finds for the relation
 onto the identity table of the related class, confirmed and held by the identity binding of the
@@ -100,14 +120,19 @@ profiles of their key columns and join columns. A page of 60 classes and 500 edg
 reads and no query for a class or an edge.
 
 A class whose first read reached five rows may bind more tables, and a table not read could hold
-the join of a relation. When a relation's first class is cut that way, its identity table gives a
-count and the rows read hold no confirmed join for the relation, the class is read again as the
-statements of the mapping read it: its identity row and its contributing rows, at most 33, in one
-statement for each group of 14 such classes, so that no scan maps more than 500 rows. A page where
-no class is cut runs no such statement. A page of 60 classes of which every one is cut runs five.
-A class over the 32 contributing tables that a statement accepts has no state for its join and its
-links are `notDerivable`. Because of this read, the state of `links` never depends on how many
-tables the first class binds. Nothing is stored and nothing is cached. The counts are
+the join of a relation. When a relation's first class is cut that way, its identity table is
+visible and has a profile, and the rows read hold no confirmed join for the relation, the class is
+read again as the statements of the mapping read it: its identity row and its contributing rows, at
+most 33, in one statement for each group of 14 such classes, so that no scan maps more than 500
+rows. A class whose identity binding has a row filter is read again in the same way, because the
+state of its join does not depend on the filter, and reading it keeps that state independent of the
+number of tables the class binds. A page where no class is cut runs no such statement. A page of 60
+classes of which every one is cut runs five. A class over the 32 contributing tables that a
+statement accepts has no state for its join and its links are `notDerivable`. Its records, and its
+links when its identity table holds a confirmed join, keep the counts its identity table gives,
+although the statements of the mapping refuse the class: that limit bounds a statement and does not
+change what the identity table holds. Because of this read, the state of `links` never depends on
+how many tables the first class binds. Nothing is stored and nothing is cached. The counts are
 not part of `contextDigest`, so a count changing between two pages never refuses a cursor.
 
 ## Consequences
