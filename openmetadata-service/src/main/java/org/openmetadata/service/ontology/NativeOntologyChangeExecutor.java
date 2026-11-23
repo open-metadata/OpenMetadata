@@ -9,6 +9,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.Relationship;
@@ -23,18 +24,23 @@ public final class NativeOntologyChangeExecutor {
   private final OntologyEntityRepository<OntologyConcept> concepts;
   private final OntologyEntityRepository<OntologyProperty> properties;
   private final OntologyEntityRepository<OntologyAxiom> axioms;
+  private final OntologyEntityRepository<OntologyShape> shapes;
   private final Clock clock;
 
+  /** The repository of each kind of definition a draft writes. */
+  public record Definitions(
+      OntologyEntityRepository<OntologyConcept> concepts,
+      OntologyEntityRepository<OntologyProperty> properties,
+      OntologyEntityRepository<OntologyAxiom> axioms,
+      OntologyEntityRepository<OntologyShape> shapes) {}
+
   public NativeOntologyChangeExecutor(
-      final OntologyRepository ontologies,
-      final OntologyEntityRepository<OntologyConcept> concepts,
-      final OntologyEntityRepository<OntologyProperty> properties,
-      final OntologyEntityRepository<OntologyAxiom> axioms,
-      final Clock clock) {
+      final OntologyRepository ontologies, final Definitions definitions, final Clock clock) {
     this.ontologies = ontologies;
-    this.concepts = concepts;
-    this.properties = properties;
-    this.axioms = axioms;
+    this.concepts = definitions.concepts();
+    this.properties = definitions.properties();
+    this.axioms = definitions.axioms();
+    this.shapes = definitions.shapes();
     this.clock = clock;
   }
 
@@ -49,6 +55,7 @@ public final class NativeOntologyChangeExecutor {
       case UPSERT_CONCEPT -> upsert(concepts, operation, uriInfo, user);
       case UPSERT_PROPERTY -> upsert(properties, operation, uriInfo, user);
       case UPSERT_AXIOM -> upsert(axioms, operation, uriInfo, user);
+      case UPSERT_SHAPE -> upsert(shapes, operation, uriInfo, user);
       case DELETE_CONCEPT -> outcome(
           concepts.delete(user, operation.getTargetId(), false, false).entity());
       case DELETE_PROPERTY -> outcome(

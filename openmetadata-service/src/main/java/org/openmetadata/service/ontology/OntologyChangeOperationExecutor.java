@@ -92,7 +92,10 @@ public final class OntologyChangeOperationExecutor {
               UPSERT_PROPERTY,
               DELETE_PROPERTY,
               UPSERT_AXIOM,
-              DELETE_AXIOM -> nativeExecutor().execute(uriInfo, user, operation);
+              DELETE_AXIOM,
+              UPSERT_SHAPE -> nativeExecutor().execute(uriInfo, user, operation);
+          case UPSERT_BINDING -> throw new BadRequestException(
+              "A binding operation is written through the bindings of its class, as a caller");
         };
     return outcome;
   }

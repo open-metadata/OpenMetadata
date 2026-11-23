@@ -199,7 +199,7 @@ class OntologySqlValueCasesTest {
    * Constraint values belong to the tests generated from shapes and stored counts to the job that
    * stores them. Neither exists in this code. A write the authorizer refuses needs a server and a
    * caller without the right, so OntologyRowFilterValueIT runs those cases. One of them writes
-   * through a change set, and no change set operation writes a binding.
+   * through a change set, and OntologyChangeSetBindingIT applies that change set.
    */
   private static void skipWhatAnotherTestOwns(final Run run) {
     if (run.kind().startsWith("constraintValue ")) {
@@ -212,7 +212,7 @@ class OntologySqlValueCasesTest {
       abort(
           run.json().at("/input/via").isMissingNode()
               ? "OntologyRowFilterValueIT sends this write as a caller without the right"
-              : "No change set operation writes a binding");
+              : "OntologyChangeSetBindingIT applies this change set as a caller without the right");
     }
   }
 

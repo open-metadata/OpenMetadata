@@ -148,8 +148,8 @@ class OntologyRowFilterValueIT extends BaseOntologyApprovalIT {
   }
 
   /**
-   * One case of the file writes through a change set. No change set operation writes a binding, so
-   * that case has no request to send.
+   * One case of the file writes through a change set. OntologyChangeSetBindingIT applies that
+   * change set, so this test leaves the case out.
    */
   @Test
   void aCallerWithoutViewSampleDataSetsAndChangesNoRowFilterOfTheCases(final TestNamespace ns) {
