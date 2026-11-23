@@ -13,8 +13,10 @@
 
 package org.openmetadata.service.ontology;
 
+import static org.openmetadata.service.ontology.OntologyMappingShapes.bound;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.columns;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.contributing;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.data;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.identity;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.integer;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.joined;
@@ -27,16 +29,18 @@ import java.util.List;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.api.data.OntologyStatementKind;
 import org.openmetadata.schema.api.data.OntologyStatementMeasure;
+import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Ask;
+import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.JoinSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 
 /**
- * Six mappings of one relation, each with the two link counts of its relation, one for each
+ * Seven mappings of one relation, each with the two link counts of its relation, one for each
  * direction. Their tables hold the rows that a link count must treat each in its own way: a
  * related key with a null part, a pair stored twice, a start row the row filter excludes, a key
  * that no related row holds, and a link table that repeats a pair. Each count is a literal that a
@@ -103,8 +107,8 @@ public final class OntologyLinkShapes {
    * organization, and the vendor row 5 is no person.
    *
    * <p>Forward, the pairs are (1,10), (2,10), (4,99) and (6,11). Inverse, only organization 10 is
-   * a start record, and the related key is the key of each row that names it, whatever its kind:
-   * persons 1 and 2 and vendor 5.
+   * a start record, and a link is a pair with a person, so persons 1 and 2 count and vendor 5,
+   * which the person filter excludes, does not.
    */
   public static final Shape FILTERED_START =
       new Shape(
@@ -136,7 +140,7 @@ public final class OntologyLinkShapes {
                   "parties",
                   List.of("id"),
                   new FilterSpec("kind", OntologyRowFilterOperator.EQUALS, "organization"))),
-          both("Person", "Organization", "worksFor", LINKS_TO_ORGANIZATION, 4, LINKS_TO_PERSON, 3));
+          both("Person", "Organization", "worksFor", LINKS_TO_ORGANIZATION, 4, LINKS_TO_PERSON, 2));
 
   /**
    * 3. A relation held in two columns, with a key of two columns at its far end. Employee 4 has no
@@ -216,7 +220,8 @@ public final class OntologyLinkShapes {
                   row(2, "A-1", 1),
                   row(null, "B-2", 1),
                   row(2, null, 3),
-                  row(3, "Z-9", 1))),
+                  row(3, "Z-9", 1),
+                  row(7, "A-1", 1))),
           List.of("Order", "Product"),
           List.of(relation("contains", "Order", "Product")),
           List.of(
@@ -278,8 +283,8 @@ public final class OntologyLinkShapes {
    * 6. A link table whose class holds a row filter. Order 2 is a store order that the filter
    * excludes, and its line links product A-1. Order 3 holds Z-9 twice and one line with no product.
    *
-   * <p>Forward, the pairs are (1,A-1), (1,B-2) and (3,Z-9). Inverse, the filter of the order class
-   * does not apply, so they are product A-1 with orders 1 and 2, and product B-2 with order 1.
+   * <p>Forward, the pairs are (1,A-1), (1,B-2) and (3,Z-9). Inverse, the pairs are product A-1 with
+   * order 1 and product B-2 with order 1, because order 2 is no record of the filtered class.
    */
   public static final Shape FILTERED_LINK_TABLE =
       new Shape(
@@ -320,7 +325,57 @@ public final class OntologyLinkShapes {
                   "order_items",
                   List.of("order_id"),
                   joined("contains", "product_sku", "products", "sku"))),
-          both("Order", "Product", "contains", LINKS_TO_PRODUCT, 3, LINKS_TO_ORDER, 3));
+          both("Order", "Product", "contains", LINKS_TO_PRODUCT, 3, LINKS_TO_ORDER, 2));
+
+  /**
+   * 7. A relation held by a table that is no link table: it carries a data column and a row filter
+   * of its own, over a class that holds a row filter. Detail (1,us) is a web order that the detail
+   * filter excludes, order 2 is a store order, order 9 has no order row, and order 3 names no
+   * customer once and customer 30, which no row holds, once.
+   *
+   * <p>Forward, the pairs are (1,10) and (3,30). Inverse, they are customer 10 with order 1, since
+   * order 2 is a store order, order 9 is no order, and customer 30 is no start record.
+   */
+  public static final Shape FILTERED_CONTRIBUTING =
+      new Shape(
+          "linkFilteredContributing",
+          List.of(
+              table(
+                  "orders",
+                  List.of(integer("id"), text("channel")),
+                  row(1, "web"),
+                  row(2, "store"),
+                  row(3, "web")),
+              table("customers", List.of(integer("id")), row(10), row(20)),
+              table(
+                  "order_details",
+                  List.of(
+                      integer("order_id"), text("region"), text("note"), integer("customer_id")),
+                  row(1, "eu", "a", 10),
+                  row(1, "us", "b", 20),
+                  row(2, "eu", "c", 10),
+                  row(3, "eu", "d", null),
+                  row(9, "eu", "e", 20),
+                  row(3, "eu", "f", 30))),
+          List.of("Order", "Customer"),
+          List.of(relation("placedBy", "Order", "Customer"), data("note", false, "Order")),
+          List.of(
+              identity(
+                  "Order",
+                  "orders",
+                  List.of("id"),
+                  new FilterSpec("channel", OntologyRowFilterOperator.EQUALS, "web")),
+              identity("Customer", "customers", List.of("id"), null),
+              new BindingSpec(
+                  "Order",
+                  "order_details",
+                  OntologyBindingRole.CONTRIBUTING,
+                  List.of("order_id"),
+                  new FilterSpec("region", OntologyRowFilterOperator.EQUALS, "eu"),
+                  List.of(
+                      bound("note", "note"),
+                      joined("placedBy", "customer_id", "customers", "id")))),
+          both("Order", "Customer", "placedBy", LINKS_TO_CUSTOMER, 2, LINKS_TO_ORDER, 1));
 
   public static List<Shape> all() {
     return List.of(
@@ -329,7 +384,8 @@ public final class OntologyLinkShapes {
         COMPOSITE_KEY,
         LINK_TABLE,
         COMPOSITE_LINK_TABLE,
-        FILTERED_LINK_TABLE);
+        FILTERED_LINK_TABLE,
+        FILTERED_CONTRIBUTING);
   }
 
   /** The link count of a relation from the class that binds it, and from the class it reaches. */

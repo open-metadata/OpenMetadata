@@ -25,7 +25,7 @@
       "items": { "description": "A string, a number or a boolean." }
     },
     "measure": {
-      "description": "What an aggregate over a relation counts. `topRecords` returns the 8 records of the class that relate to the most records along the relation, each with its count. `linkCount` returns one number: the distinct pairs of a record of the class and a related key along the confirmed join. A related key counts when no part of it is null, whether or not a record holds it, as a stored profile counts a reference. A request that names none asks for `topRecords`.",
+      "description": "What an aggregate over a relation counts. `topRecords` returns the 8 records of the class that relate to the most records along the relation, each with its count. `linkCount` returns one number, the links of the relation. A link is a pair of a record of the class that binds the relation and an object key with no null part. Forward from the binding class the count is every link. Inverse from the other class it is the links whose object is a record of the start class, and the object need not be a record when the count starts from the binding class. A request that names none asks for `topRecords`.",
       "type": "string",
       "javaType": "org.openmetadata.schema.api.data.OntologyStatementMeasure",
       "enum": ["topRecords", "linkCount"]

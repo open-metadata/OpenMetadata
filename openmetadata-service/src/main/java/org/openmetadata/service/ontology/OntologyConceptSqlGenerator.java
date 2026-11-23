@@ -303,26 +303,25 @@ public final class OntologyConceptSqlGenerator {
   }
 
   /**
-   * The number of links of a relation in one row: the distinct pairs of a start record key and a
-   * related key along the join the path follows. A start record passes the row filter of its
-   * identity table and holds no null key part. A related key is the value of the columns that hold
-   * the join, so it counts when no part of it is null, whether or not a record of the related
-   * class holds it. The row filter of the related class never applies, and its identity table is
-   * read only when it holds the join itself. The statement has no {@code ORDER BY} and no row
-   * limit.
+   * The number of links of a relation in one row. A link is a pair of a record of the class that
+   * binds the relation and an object key with no null part. The record passes the row filter of
+   * its identity table and has a whole key. Over a link table or another contributing table, the
+   * row of that table joins the record on the subject key and passes the table's own row filter.
+   * The object need not be a record. The statement has no {@code ORDER BY} and no row limit.
    *
-   * <p>A forward path reads the related key from the columns of the table that holds the join,
-   * the start table or the link table. An inverse path reads it from the key of the class that
-   * binds the relation: its identity table when that table holds the join, or the columns of the
-   * link table that pair with that key. The row filter of a link table applies, because it says
-   * which rows of that table are links.
+   * <p>Forward from the binding class, the count is every link: the statement starts at the
+   * binding class's identity table and reads the object key from the columns that hold the join.
+   * Inverse from the other class, the count is the links whose object is a record of the start
+   * class: the statement starts at the start class's identity table, joins the binding class's
+   * identity table, through the link table when one holds the join, and applies that table's row
+   * filter and whole-key rule. The row filter of the object class applies only when the count
+   * starts from it.
    */
   static RecordStatement links(final OntologyRelationPath path) {
     final MappedTable identity = path.start().identity();
     final List<Joined> joins = path.joins();
     final Joined last = joins.getLast();
-    final boolean namesKeyOnly =
-        path.direction() == OntologyStatementDirection.FORWARD || joins.size() > 1;
+    final boolean namesKeyOnly = path.direction() == OntologyStatementDirection.FORWARD;
     final List<Joined> read = namesKeyOnly ? joins.subList(0, joins.size() - 1) : joins;
     final String relatedAlias = alias(read.size());
     final List<List<String>> related =
@@ -344,7 +343,7 @@ public final class OntologyConceptSqlGenerator {
     keyIsSet(keys, identity, FIRST);
     rowFilter(keys, identity, FIRST);
     related.forEach(part -> keys.where().column(relatedAlias, part).sql(" IS NOT NULL"));
-    final int filtered = namesKeyOnly ? read.size() : read.size() - 1;
+    final int filtered = read.size();
     for (int index = 0; index < filtered; index++) {
       rowFilter(keys, read.get(index).table(), alias(index + 1));
     }

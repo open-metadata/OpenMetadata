@@ -168,7 +168,7 @@ class OntologyAggregateStatementTest {
   }
 
   @Test
-  void aLinkCountNeverReadsTheTableOfTheRelatedClassWhenALinkTableHoldsTheJoin() {
+  void aLinkCountGoingBackOverALinkTableJoinsTheIdentityTableOfTheClassThatBindsTheRelation() {
     final RecordStatement forward =
         OntologyConceptSqlGenerator.links(
             model(LINK_TABLE, POSTGRES).path("Order", "contains", FORWARD));
@@ -186,20 +186,22 @@ class OntologyAggregateStatementTest {
         sql(forward));
     assertEquals(
         "SELECT COUNT(*) AS links\nFROM (\n"
-            + "  SELECT DISTINCT t0.sku AS k0, t1.order_id AS r0\n"
+            + "  SELECT DISTINCT t0.sku AS k0, t2.id AS r0\n"
             + "  FROM shop.products t0\n"
             + "  JOIN shop.order_items t1 ON t1.product_sku = t0.sku\n"
+            + "  JOIN shop.orders t2 ON t2.id = t1.order_id\n"
             + "  WHERE t0.sku IS NOT NULL\n"
-            + "    AND t1.order_id IS NOT NULL\n) k",
+            + "    AND t2.id IS NOT NULL\n) k",
         sql(inverse));
     assertEquals(List.of("orders", "order_items"), read(forward));
-    assertEquals(List.of("products", "order_items"), read(inverse));
+    assertEquals(List.of("products", "order_items", "orders"), read(inverse));
     assertEquals(List.of("0 count Product"), plan(forward));
     assertEquals(List.of("0 count Order"), plan(inverse));
   }
 
   @Test
-  void aLinkCountKeepsTheRowFilterOfTheStartClassAndOfALinkTableButNotOfTheRelatedClass() {
+  void
+      aLinkCountKeepsTheRowFilterOfTheClassThatBindsTheRelationAndOfALinkTableAndNeverOfTheObjectClass() {
     final OntologyMappingShapeModel filtered =
         OntologyExpandStatementTest.filteredLinkTable("Mssql");
 
@@ -215,14 +217,61 @@ class OntologyAggregateStatementTest {
         sql(OntologyConceptSqlGenerator.links(filtered.path("Order", "contains", FORWARD))));
     assertEquals(
         "SELECT COUNT(*) AS links\nFROM (\n"
-            + "  SELECT DISTINCT t0.[sku] AS k0, t1.[order_id] AS r0\n"
+            + "  SELECT DISTINCT t0.[sku] AS k0, t2.[id] AS r0\n"
             + "  FROM [shop].[products] t0\n"
             + "  JOIN [shop].[order_items] t1 ON t1.[product_sku] = t0.[sku]\n"
+            + "  JOIN [shop].[orders] t2 ON t2.[id] = t1.[order_id]\n"
             + "  WHERE t0.[sku] IS NOT NULL\n"
             + "    AND t0.[title] <> N'Drill'\n"
-            + "    AND t1.[order_id] IS NOT NULL\n"
-            + "    AND t1.[quantity] > 0\n) k",
+            + "    AND t2.[id] IS NOT NULL\n"
+            + "    AND t1.[quantity] > 0\n"
+            + "    AND t2.[channel] = N'web'\n) k",
         sql(OntologyConceptSqlGenerator.links(filtered.path("Product", "contains", INVERSE))));
+  }
+
+  @Test
+  void aLinkCountGoingBackOverAFilteredColumnKeepsTheRowFilterOfBothClasses() {
+    final OntologyMappingShapeModel parties =
+        new OntologyMappingShapeModel(OntologyLinkShapes.FILTERED_START, POSTGRES);
+
+    assertEquals(
+        "SELECT COUNT(*) AS links\nFROM (\n"
+            + "  SELECT DISTINCT t0.id AS k0, t1.id AS r0\n"
+            + "  FROM shop.parties t0\n"
+            + "  JOIN shop.parties t1 ON t1.employer_id = t0.id\n"
+            + "  WHERE t0.id IS NOT NULL\n"
+            + "    AND t0.kind = 'organization'\n"
+            + "    AND t1.id IS NOT NULL\n"
+            + "    AND t1.kind = 'person'\n) k",
+        sql(OntologyConceptSqlGenerator.links(parties.path("Organization", "worksFor", INVERSE))));
+  }
+
+  @Test
+  void aLinkCountOverATableThatIsNoLinkTableKeepsItsRowFilterInBothDirections() {
+    final OntologyMappingShapeModel details =
+        new OntologyMappingShapeModel(OntologyLinkShapes.FILTERED_CONTRIBUTING, POSTGRES);
+
+    assertEquals(
+        "SELECT COUNT(*) AS links\nFROM (\n"
+            + "  SELECT DISTINCT t0.id AS k0, t1.customer_id AS r0\n"
+            + "  FROM shop.orders t0\n"
+            + "  JOIN shop.order_details t1 ON t1.order_id = t0.id\n"
+            + "  WHERE t0.id IS NOT NULL\n"
+            + "    AND t0.channel = 'web'\n"
+            + "    AND t1.customer_id IS NOT NULL\n"
+            + "    AND t1.region = 'eu'\n) k",
+        sql(OntologyConceptSqlGenerator.links(details.path("Order", "placedBy", FORWARD))));
+    assertEquals(
+        "SELECT COUNT(*) AS links\nFROM (\n"
+            + "  SELECT DISTINCT t0.id AS k0, t2.id AS r0\n"
+            + "  FROM shop.customers t0\n"
+            + "  JOIN shop.order_details t1 ON t1.customer_id = t0.id\n"
+            + "  JOIN shop.orders t2 ON t2.id = t1.order_id\n"
+            + "  WHERE t0.id IS NOT NULL\n"
+            + "    AND t2.id IS NOT NULL\n"
+            + "    AND t1.region = 'eu'\n"
+            + "    AND t2.channel = 'web'\n) k",
+        sql(OntologyConceptSqlGenerator.links(details.path("Customer", "placedBy", INVERSE))));
   }
 
   @Test
@@ -250,18 +299,19 @@ class OntologyAggregateStatementTest {
   }
 
   @Test
-  void aLinkCountOverALinkTableOfATwoColumnKeyReadsBothPairedColumns() {
+  void aLinkCountOverALinkTableOfATwoColumnKeyJoinsTheOrderOnBothPairedColumns() {
     final OntologyMappingShapeModel lines =
         new OntologyMappingShapeModel(OntologyLinkShapes.COMPOSITE_LINK_TABLE, POSTGRES);
 
     assertEquals(
         "SELECT COUNT(*) AS links\nFROM (\n"
-            + "  SELECT DISTINCT t0.sku AS k0, t1.tenant AS r0, t1.order_no AS r1\n"
+            + "  SELECT DISTINCT t0.sku AS k0, t2.tenant AS r0, t2.order_no AS r1\n"
             + "  FROM shop.products t0\n"
             + "  JOIN shop.order_lines t1 ON t1.sku = t0.sku\n"
+            + "  JOIN shop.orders t2 ON t2.tenant = t1.tenant AND t2.order_no = t1.order_no\n"
             + "  WHERE t0.sku IS NOT NULL\n"
-            + "    AND t1.tenant IS NOT NULL\n"
-            + "    AND t1.order_no IS NOT NULL\n) k",
+            + "    AND t2.tenant IS NOT NULL\n"
+            + "    AND t2.order_no IS NOT NULL\n) k",
         sql(OntologyConceptSqlGenerator.links(lines.path("Product", "contains", INVERSE))));
   }
 

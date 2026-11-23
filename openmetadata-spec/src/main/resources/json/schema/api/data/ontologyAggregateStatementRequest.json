@@ -2,7 +2,7 @@
   "$id": "https://open-metadata.org/schema/api/data/ontologyAggregateStatementRequest.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OntologyAggregateStatementRequest",
-  "description": "Asks for a counting statement. Without a relation it counts the records of the class. With a relation and a direction it returns, by default, the 8 records of the class that relate to the most records along that relation, each with its count. With the measure `linkCount` it returns one number, the distinct pairs of a record of the class and a related key along the confirmed join.",
+  "description": "Asks for a counting statement. Without a relation it counts the records of the class. With a relation and a direction it returns, by default, the 8 records of the class that relate to the most records along that relation, each with its count. With the measure `linkCount` it returns one number, the links of the relation. A link is a pair of a record of the class that binds the relation and an object key with no null part. Forward from the binding class the count is every link. Inverse from the other class it is the links whose object is a record of the class asked, and the row filter of the object class applies only when the count starts from it.",
   "type": "object",
   "javaType": "org.openmetadata.schema.api.data.OntologyAggregateStatementRequest",
   "properties": {

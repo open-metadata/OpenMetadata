@@ -6,4 +6,5 @@ FROM (
   WHERE t0.id IS NOT NULL
     AND t0.kind = 'organization'
     AND t1.id IS NOT NULL
+    AND t1.kind = 'person'
 ) k

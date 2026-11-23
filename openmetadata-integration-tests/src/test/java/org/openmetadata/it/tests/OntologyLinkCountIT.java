@@ -53,7 +53,7 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 
 /**
- * Asks the aggregate endpoint for the number of links of a relation, over each of six mappings of
+ * Asks the aggregate endpoint for the number of links of a relation, over each of seven mappings of
  * a relation with the tables created in the database this suite runs on, and runs the statement
  * that comes back. A statement must be the golden text of its engine family, and the number it
  * returns must be the one that a person worked out from the rows.
@@ -77,10 +77,10 @@ class OntologyLinkCountIT extends BaseOntologyApprovalIT {
   }
 
   @Test
-  void aStartRowThatTheRowFilterExcludesIsNeverCountedAndTheRelatedFilterNeverApplies(
+  void aLinkCountsOnlyARecordThatPassesTheRowFilterOfTheClassThatBindsTheRelation(
       final TestNamespace ns) {
     assertEquals(
-        List.of(List.of(List.of("4")), List.of(List.of("3"))),
+        List.of(List.of(List.of("4")), List.of(List.of("2"))),
         links(ns, OntologyLinkShapes.FILTERED_START));
   }
 
@@ -108,8 +108,16 @@ class OntologyLinkCountIT extends BaseOntologyApprovalIT {
   @Test
   void aLinkTableOfAFilteredClassCountsOnlyTheLinksOfTheRecordsThatItKeeps(final TestNamespace ns) {
     assertEquals(
-        List.of(List.of(List.of("3")), List.of(List.of("3"))),
+        List.of(List.of(List.of("3")), List.of(List.of("2"))),
         links(ns, OntologyLinkShapes.FILTERED_LINK_TABLE));
+  }
+
+  @Test
+  void aTableThatHoldsARelationWithARowFilterOfItsOwnCountsOnlyTheRowsItKeeps(
+      final TestNamespace ns) {
+    assertEquals(
+        List.of(List.of(List.of("2")), List.of(List.of("1"))),
+        links(ns, OntologyLinkShapes.FILTERED_CONTRIBUTING));
   }
 
   @Test

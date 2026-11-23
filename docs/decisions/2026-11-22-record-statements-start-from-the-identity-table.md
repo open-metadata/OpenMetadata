@@ -184,21 +184,21 @@ gains `measure`, one of `topRecords`, which is the default and the answer it alw
 an aggregate over a relation, the binding revision of both classes, and one column of the kind
 `count`.
 
-**The link count is the number of distinct pairs of a start record key and a related key along the
-confirmed join.** The statement returns one row with one column.
+**The link count is the number of distinct links of the relation.** The statement returns one row
+with one column.
 
-- A start record is a row of the identity table of the start class that passes its row filter and
-  has no null in any part of its subject key.
-- A related key is the value of the columns that hold the join. A forward path reads it from the
-  table that holds the join, which is the start table or a link table. An inverse path reads it
-  from the subject key of the class that binds the relation, which is that class's identity table
-  when it holds the join, or the columns of the link table that pair with that key. A related key
-  counts when no part of it is null.
-- A related key counts whether or not a record of the related class holds it. The statement never
-  joins the identity table of the related class to prove that a record exists, and the row filter
-  of the related class never applies. A stored profile counts a reference in the same way, so the
-  two counts agree on the same rows. The row filter of a link table applies, because it says which
-  rows of that table are links.
+- A link is a pair of a record of the class that binds the relation and an object key with no null
+  part. The record passes the row filter of the binding class and has a whole key. Over a link
+  table or another contributing table, the row of that table joins the record on the subject key
+  and passes the table's own row filter.
+- The object need not be a record. A key that no row of the object class holds still counts.
+- Forward from the binding class, the count is every link. The statement starts at the identity
+  table of the binding class and reads the object key from the columns that hold the join.
+- Inverse from the other class, the count is the links whose object is a record of the start class.
+  The statement starts at the identity table of the start class and joins the identity table of the
+  binding class, through the link table when one holds the join. It applies the row filter and the
+  whole-key rule of the binding class, and the row filter of the link table.
+- The row filter of the object class applies only when the count starts from it.
 - Two rows that give one pair count once, so a link table that repeats a pair does not count it
   twice.
 
@@ -206,10 +206,10 @@ confirmed join.** The statement returns one row with one column.
 409, a table the reader may not view is a 403 that names the class, and the version rules are the
 ones above. The count form has no `ORDER BY` and no row limit, and the plan gives `rowCap` 1.
 
-**A forward count and an inverse count of one relation can differ.** Forward, the start class holds
-the join, so a reference to a key that no related row holds is counted. Inverse, the start class is
-the one that a reference points to, so a reference to a key that no start record holds is not a pair
-of a start record. A client that wants the links of the relation as a whole asks forward from the
-class that binds it.
+**A forward count and an inverse count of one relation can differ.** They differ by the links whose
+object key is no record of the object class: forward counts them, and inverse never does, because
+the start class is the object class. A stored profile counts a reference in the same way as the
+forward count, so the agreement with the stored-profile count holds for the forward count only. A
+client that wants the links of the relation as a whole asks forward from the class that binds it.
 
 Guard: `OntologyAggregateStatementTest`, `OntologyStatementGoldenTest` and `OntologyLinkCountIT`.
