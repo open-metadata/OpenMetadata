@@ -201,25 +201,48 @@ public interface OntologyConceptBindingDAO {
   List<BindingRow> listFirstTablesForConcepts(
       @BindList("conceptIds") List<String> conceptIds, @Bind("perConcept") int perConcept);
 
-  /**
-   * For each concept, its identity table row first and then its other table rows in asset id
-   * order, up to {@code perConcept} rows, in one statement. The statement carries a limit of {@code
-   * perConcept} rows for each concept asked about, which it can never reach.
-   */
-  @SqlQuery(
-      "SELECT "
-          + COLUMNS
-          + " FROM (SELECT "
+  String IDENTITY_FIRST_RANKED =
+      " FROM (SELECT "
           + COLUMNS
           + ", ROW_NUMBER() OVER (PARTITION BY conceptId ORDER BY "
           + "CASE WHEN bindingRole = '"
           + IDENTITY_ROLE
           + "' THEN 0 ELSE 1 END ASC, assetId ASC) AS bindingOrder "
           + "FROM ontology_concept_binding WHERE conceptId IN (<conceptIds>) "
-          + "AND assetType = 'table') ranked "
-          + "WHERE bindingOrder <= :perConcept ORDER BY conceptId ASC, assetId ASC LIMIT :limit")
+          + "AND assetType = 'table'";
+  String RANKED_PAGE =
+      ") ranked WHERE bindingOrder <= :perConcept "
+          + "ORDER BY conceptId ASC, assetId ASC LIMIT :limit";
+
+  /**
+   * For each concept, its identity table row first and then its other table rows in asset id
+   * order, up to {@code perConcept} rows, in one statement. The statement carries a limit of {@code
+   * perConcept} rows for each concept asked about, which it can never reach.
+   */
+  @SqlQuery("SELECT " + COLUMNS + IDENTITY_FIRST_RANKED + RANKED_PAGE)
   @RegisterRowMapper(BindingRowMapper.class)
   List<BindingRow> listIdentityFirstTablesForConcepts(
+      @BindList("conceptIds") List<String> conceptIds,
+      @Bind("perConcept") int perConcept,
+      @Bind("limit") int limit);
+
+  /**
+   * For each concept, its identity table row first and then its contributing table rows in asset
+   * id order, up to {@code perConcept} rows, in one statement: the rows that can hold a join.
+   * Unassigned rows are left out, so they never take a place from a contributing row.
+   */
+  @SqlQuery(
+      "SELECT "
+          + COLUMNS
+          + IDENTITY_FIRST_RANKED
+          + " AND bindingRole IN ('"
+          + IDENTITY_ROLE
+          + "', '"
+          + CONTRIBUTING_ROLE
+          + "')"
+          + RANKED_PAGE)
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listJoinHoldersForConcepts(
       @BindList("conceptIds") List<String> conceptIds,
       @Bind("perConcept") int perConcept,
       @Bind("limit") int limit);

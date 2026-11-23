@@ -247,14 +247,35 @@ public final class OntologyConceptBindingStore {
    */
   public List<BindingRow> identityFirstTables(
       final Collection<UUID> conceptIds, final int perConcept) {
+    return grouped(
+        conceptIds,
+        perConcept,
+        dao.ontologyConceptBindingDAO()::listIdentityFirstTablesForConcepts);
+  }
+
+  /**
+   * The identity table row of each concept, when it has one, then its contributing table rows in
+   * asset id order, up to {@code perConcept} rows in all, grouped as {@link #identityFirstTables}.
+   */
+  public List<BindingRow> joinHolderTables(
+      final Collection<UUID> conceptIds, final int perConcept) {
+    return grouped(
+        conceptIds, perConcept, dao.ontologyConceptBindingDAO()::listJoinHoldersForConcepts);
+  }
+
+  @FunctionalInterface
+  private interface RankedRead {
+    List<BindingRow> read(List<String> conceptIds, int perConcept, int limit);
+  }
+
+  private static List<BindingRow> grouped(
+      final Collection<UUID> conceptIds, final int perConcept, final RankedRead read) {
     final List<String> ids = conceptIds.stream().map(UUID::toString).distinct().toList();
     final int group = Math.max(1, SCAN_PAGE_SIZE / perConcept);
     final List<BindingRow> rows = new ArrayList<>();
     for (int from = 0; from < ids.size(); from += group) {
       final List<String> chunk = ids.subList(from, Math.min(ids.size(), from + group));
-      rows.addAll(
-          dao.ontologyConceptBindingDAO()
-              .listIdentityFirstTablesForConcepts(chunk, perConcept, chunk.size() * perConcept));
+      rows.addAll(read.read(chunk, perConcept, chunk.size() * perConcept));
     }
     return rows;
   }

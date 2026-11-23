@@ -13,9 +13,14 @@
 
 package org.openmetadata.service.ontology;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.ontology.OntologyCountRules.JOIN_HOLDERS_PER_CLASS;
+import static org.openmetadata.service.ontology.OntologyCountRules.ROWS_PER_CLASS;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -96,8 +101,15 @@ final class OntologyCountReader {
     if (all.isEmpty()) {
       return Counts.NONE;
     }
-    final Map<UUID, ClassRows> rows = classRows(all);
-    final Facts facts = facts(access, rows.values());
+    final Map<UUID, ClassRows> firstRows =
+        classRows(all, store.identityFirstTables(all, ROWS_PER_CLASS), ROWS_PER_CLASS);
+    final Facts first = facts(access, firstRows.values());
+    final Set<UUID> checked = new HashSet<>();
+    final Set<UUID> deleted = new HashSet<>();
+    markDeleted(firstRows.values(), checked, deleted);
+    final Map<UUID, ClassRows> rows = readInFull(firstRows, relations, first.withDeleted(deleted));
+    markDeleted(rows.values(), checked, deleted);
+    final Facts facts = first.withDeleted(deleted);
     final Map<UUID, NativeOntologyCount> records = new LinkedHashMap<>();
     for (final UUID id : classes) {
       final var count = OntologyCountRules.records(rows.get(id), facts);
@@ -115,11 +127,61 @@ final class OntologyCountReader {
     return new Counts(records, links);
   }
 
-  private Map<UUID, ClassRows> classRows(final Collection<UUID> ids) {
+  /**
+   * The classes whose rows hold no confirmed join onto the table of a relation they hold and that
+   * were cut by the first read, read again as the statements of the mapping read them: the
+   * identity row and up to {@link OntologyCountRules#JOIN_HOLDERS_PER_CLASS} - 1 contributing
+   * rows, in one more statement for each group of classes that keeps it within one scan page. A
+   * page where no class is cut runs no more statement.
+   */
+  private Map<UUID, ClassRows> readInFull(
+      final Map<UUID, ClassRows> rows, final List<Relation> relations, final Facts facts) {
+    final Set<UUID> cut = new LinkedHashSet<>();
+    for (final Relation relation : relations) {
+      if (OntologyCountRules.needsAFullRead(relation, rows, facts)) {
+        cut.add(relation.subject());
+      }
+    }
+    if (cut.isEmpty()) {
+      return rows;
+    }
+    final Map<UUID, ClassRows> wide = new LinkedHashMap<>(rows);
+    wide.putAll(
+        classRows(
+            cut, store.joinHolderTables(cut, JOIN_HOLDERS_PER_CLASS), JOIN_HOLDERS_PER_CLASS));
+    return wide;
+  }
+
+  /**
+   * Adds to {@code deleted} the contributing tables, among the rows that hold a join and are not
+   * yet {@code checked}, that do not exist. One statement for all of them, and none when no such
+   * row holds a join.
+   */
+  private void markDeleted(
+      final Collection<ClassRows> classes, final Set<UUID> checked, final Set<UUID> deleted) {
+    final List<BindingRow> holding =
+        classes.stream()
+            .flatMap(rows -> rows.rows().stream())
+            .filter(row -> row.role() == OntologyBindingRole.CONTRIBUTING)
+            .filter(row -> listOrEmpty(row.columns()).stream().anyMatch(c -> c.getJoin() != null))
+            .filter(row -> !checked.contains(row.assetId()))
+            .toList();
+    if (holding.isEmpty()) {
+      return;
+    }
+    final Set<UUID> live = store.liveAssets(holding).keySet();
+    for (final BindingRow row : holding) {
+      checked.add(row.assetId());
+      if (!live.contains(row.assetId())) {
+        deleted.add(row.assetId());
+      }
+    }
+  }
+
+  private static Map<UUID, ClassRows> classRows(
+      final Collection<UUID> ids, final List<BindingRow> read, final int perClass) {
     final Map<UUID, List<BindingRow>> byClass = new HashMap<>();
-    store
-        .identityFirstTables(ids, OntologyCountRules.ROWS_PER_CLASS)
-        .forEach(row -> byClass.computeIfAbsent(row.conceptId(), id -> new ArrayList<>()).add(row));
+    read.forEach(row -> byClass.computeIfAbsent(row.conceptId(), id -> new ArrayList<>()).add(row));
     final Map<UUID, ClassRows> rows = new LinkedHashMap<>();
     for (final UUID id : ids) {
       final List<BindingRow> own = byClass.getOrDefault(id, List.of());
@@ -128,7 +190,7 @@ final class OntologyCountReader {
                   own.stream().filter(row -> row.role() == OntologyBindingRole.IDENTITY),
                   own.stream().filter(row -> row.role() != OntologyBindingRole.IDENTITY))
               .toList();
-      rows.put(id, new ClassRows(id, ordered, own.size() >= OntologyCountRules.ROWS_PER_CLASS));
+      rows.put(id, new ClassRows(id, ordered, own.size() >= perClass));
     }
     return rows;
   }

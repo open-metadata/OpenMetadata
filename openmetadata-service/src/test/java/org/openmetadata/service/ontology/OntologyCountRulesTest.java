@@ -25,8 +25,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.NativeOntologyCount;
 import org.openmetadata.schema.api.data.NativeOntologyCount.State;
@@ -34,6 +38,7 @@ import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServic
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnConstraint;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyBindingRole;
@@ -444,11 +449,164 @@ class OntologyCountRulesTest {
   }
 
   @Test
-  void aClassThatBindsMoreTablesThanWereReadStatesNoJoinOnlyWhenItSawEveryTable() {
+  void aClassThatBindsMoreContributingTablesThanAStatementAcceptsGivesNoJoinState() {
     final var world = new World();
     world.joinChildren = List.of();
     world.truncated = true;
     assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 4, 10, 16, 31})
+  void aClassWithOtherTablesAndAnInferredJoinOnItsIdentityTableIsNotConfirmed(final int others) {
+    final var world = new World();
+    world.joinStatus = OntologyJoinStatus.INFERRED;
+    world.otherTables = others;
+    assertState(State.JOIN_NOT_CONFIRMED, world.links());
+    assertExact(100, world.records(ORDER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 4, 10, 16, 31})
+  void aClassWithOtherTablesAndNoJoinHasNoJoin(final int others) {
+    final var world = new World();
+    world.joinChildren = List.of();
+    world.otherTables = others;
+    assertState(State.NO_JOIN, world.links());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {4, 10, 16, 31})
+  void aClassWithOtherTablesAndAConfirmedJoinOnAContributingTableGivesNoLinks(final int others) {
+    final var world = new World();
+    world.joinOnContributingTable = true;
+    world.otherTables = others;
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @Test
+  void aJoinOnADeletedContributingTableHoldsNoJoin() {
+    final var world = new World();
+    world.joinOnContributingTable = true;
+    world.deleted.add(LINKS_TABLE);
+    assertState(State.NO_JOIN, world.links());
+  }
+
+  @Test
+  void aConfirmedJoinOnADeletedContributingTableLeavesTheInferredJoinOfTheIdentityTable() {
+    final var world = new World();
+    world.joinOnContributingTable = true;
+    world.identityJoinStatus = OntologyJoinStatus.INFERRED;
+    assertState(State.NOT_DERIVABLE, world.links());
+    world.deleted.add(LINKS_TABLE);
+    assertState(State.JOIN_NOT_CONFIRMED, world.links());
+  }
+
+  @Test
+  void aCutClassWithNoConfirmedJoinNeedsAFullRead() {
+    final var world = new World();
+    world.joinChildren = List.of();
+    world.truncated = true;
+    assertEquals(
+        true, OntologyCountRules.needsAFullRead(world.relation(), world.classes(), world.facts()));
+  }
+
+  @Test
+  void aCutClassWhoseRowsHoldAConfirmedJoinNeedsNoFullRead() {
+    final var world = new World();
+    world.truncated = true;
+    assertEquals(
+        false, OntologyCountRules.needsAFullRead(world.relation(), world.classes(), world.facts()));
+  }
+
+  @Test
+  void aClassThatWasNotCutNeedsNoFullRead() {
+    final var world = new World();
+    world.joinChildren = List.of();
+    assertEquals(
+        false, OntologyCountRules.needsAFullRead(world.relation(), world.classes(), world.facts()));
+  }
+
+  @Test
+  void aCutClassWhoseIdentityTableGivesNoCountNeedsNoFullRead() {
+    final var world = new World();
+    world.joinChildren = List.of();
+    world.truncated = true;
+    world.tableProfiles.remove(ORDERS_TABLE);
+    assertEquals(
+        false, OntologyCountRules.needsAFullRead(world.relation(), world.classes(), world.facts()));
+  }
+
+  static Stream<Arguments> transformedPairs() {
+    final var sqlServer =
+        List.of(
+            ColumnDataType.TEXT,
+            ColumnDataType.MEDIUMTEXT,
+            ColumnDataType.NTEXT,
+            ColumnDataType.IMAGE);
+    final var oracle =
+        List.of(
+            ColumnDataType.BYTES,
+            ColumnDataType.BYTEA,
+            ColumnDataType.BINARY,
+            ColumnDataType.VARBINARY,
+            ColumnDataType.BLOB);
+    return Stream.concat(
+        Stream.of("Mssql", "AzureSQL", "Synapse", "MicrosoftFabric")
+            .flatMap(engine -> sqlServer.stream().map(type -> Arguments.of(engine, type))),
+        oracle.stream().map(type -> Arguments.of("Oracle", type)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("transformedPairs")
+  void aOneColumnKeyOfATypeTheProfilerTransformsBeforeCountingGivesNoRecords(
+      final String engine, final ColumnDataType type) {
+    final var world = new World().engine(engine);
+    world.columnType("id", type);
+    assertState(State.NOT_DERIVABLE, world.records(ORDER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Mssql", "AzureSQL", "Synapse", "MicrosoftFabric", "Oracle"})
+  void theSameKeyAsAVarcharOnTheSameEngineCountsItsDistinctValues(final String engine) {
+    final var world = new World().engine(engine);
+    world.columnType("id", ColumnDataType.VARCHAR);
+    assertExact(100, world.records(ORDER));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Postgres,TEXT",
+    "Mysql,TEXT",
+    "Mssql,BYTES",
+    "Mssql,VARBINARY",
+    "Mssql,BLOB",
+    "Oracle,TEXT",
+    "Oracle,IMAGE",
+    "Oracle,LONGBLOB",
+    "Snowflake,BYTES"
+  })
+  void aTypeTheProfilerDoesNotTransformOnThatEngineStillCountsItsDistinctValues(
+      final String engine, final ColumnDataType type) {
+    final var world = new World().engine(engine);
+    world.columnType("id", type);
+    assertExact(100, world.records(ORDER));
+  }
+
+  @Test
+  void aTransformedKeyStillGivesLinksBecauseTheyReadOnlyValuesAndNulls() {
+    final var world = new World().engine("Mssql");
+    world.columnType("id", ColumnDataType.TEXT);
+    assertExact(100, world.links());
+    world.metrics("id", 100, 0, 99);
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @Test
+  void aTransformedColumnOfAKeyOfSeveralColumnsStillCountsItsValues() {
+    final var world = World.twoColumnKey("Oracle");
+    world.columnType("tenant", ColumnDataType.BLOB);
+    assertExact(100, world.records(ORDER));
   }
 
   private static OntologyRowFilter filter() {
@@ -494,6 +652,9 @@ class OntologyCountRulesTest {
     OntologyRowFilter objectFilter;
     boolean joinOnContributingTable;
     boolean truncated;
+    int otherTables;
+    OntologyJoinStatus identityJoinStatus;
+    final Set<UUID> deleted = new HashSet<>();
     List<BindingRow> subjectRows;
 
     World() {
@@ -581,13 +742,23 @@ class OntologyCountRulesTest {
       return linksAmong(classes());
     }
 
+    Relation relation() {
+      return new Relation(ORDER, CUSTOMER, PLACED_BY);
+    }
+
+    void columnType(final String name, final ColumnDataType type) {
+      table.getColumns().stream()
+          .filter(column -> column.getName().equals(name))
+          .forEach(column -> column.setDataType(type));
+    }
+
     NativeOntologyCount linksAmong(final Map<UUID, ClassRows> classes) {
       return OntologyCountRules.links(new Relation(ORDER, CUSTOMER, PLACED_BY), classes, facts());
     }
 
     Facts facts() {
       table.withTableConstraints(tableConstraints);
-      return new Facts(tables, profileViewable, tableProfiles, columnProfiles);
+      return new Facts(tables, profileViewable, tableProfiles, columnProfiles, deleted);
     }
 
     Map<UUID, ClassRows> classes() {
@@ -605,30 +776,52 @@ class OntologyCountRulesTest {
     }
 
     private List<BindingRow> orderRows() {
-      final var join = List.of(joinColumn());
+      final var rows = new ArrayList<BindingRow>();
       if (joinOnContributingTable) {
-        return List.of(
-            row(ORDER, ORDERS_TABLE, subjectRole, subjectKey, subjectFilter, List.of()),
-            row(ORDER, LINKS_TABLE, OntologyBindingRole.CONTRIBUTING, subjectKey, null, join));
+        final var identityJoin =
+            identityJoinStatus == null
+                ? List.<OntologyColumnBinding>of()
+                : List.of(joinColumn(identityJoinStatus));
+        rows.add(row(ORDER, ORDERS_TABLE, subjectRole, subjectKey, subjectFilter, identityJoin));
+        rows.add(
+            row(
+                ORDER,
+                LINKS_TABLE,
+                OntologyBindingRole.CONTRIBUTING,
+                subjectKey,
+                null,
+                List.of(joinColumn(joinStatus))));
+      } else {
+        rows.add(
+            row(
+                ORDER,
+                ORDERS_TABLE,
+                subjectRole,
+                subjectKey,
+                subjectFilter,
+                joinChildren.isEmpty() ? List.of() : List.of(joinColumn(joinStatus))));
       }
-      return List.of(
-          row(
-              ORDER,
-              ORDERS_TABLE,
-              subjectRole,
-              subjectKey,
-              subjectFilter,
-              joinChildren.isEmpty() ? List.of() : join));
+      for (int index = 0; index < otherTables; index++) {
+        rows.add(
+            row(
+                ORDER,
+                new UUID(2, index + 1),
+                OntologyBindingRole.CONTRIBUTING,
+                subjectKey,
+                null,
+                List.of()));
+      }
+      return rows;
     }
 
-    private OntologyColumnBinding joinColumn() {
+    private OntologyColumnBinding joinColumn(final OntologyJoinStatus status) {
       return new OntologyColumnBinding()
           .withPropertyId(PLACED_BY)
           .withColumnPath(List.of(joinChildren.isEmpty() ? "customer_id" : joinChildren.getFirst()))
           .withJoin(
               new OntologyColumnJoin()
                   .withTargetAssetId(CUSTOMERS_TABLE)
-                  .withStatus(joinStatus)
+                  .withStatus(status)
                   .withOn(
                       IntStream.range(0, joinChildren.size())
                           .mapToObj(

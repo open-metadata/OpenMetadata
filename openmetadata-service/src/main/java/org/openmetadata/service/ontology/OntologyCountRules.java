@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -28,6 +29,7 @@ import org.openmetadata.schema.api.data.NativeOntologyCount.State;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnConstraint;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyColumnBinding;
@@ -50,11 +52,18 @@ import org.openmetadata.service.ontology.OntologyRelationPath.Lookup;
 final class OntologyCountRules {
   /**
    * The identity row first, then the other table rows of a class, at most {@value #ROWS_PER_CLASS}
-   * in all, so that the response of a page of classes is read with rows well inside one scan
-   * page. A class that binds more tables than that is read as far as it goes and is flagged
-   * {@link ClassRows#truncated()}.
+   * in all, so that the response of a page of classes is read with rows well inside one scan page.
+   * A class that holds a relation onto a table and whose rows hold no confirmed join onto it is
+   * read again in full, as {@link #JOIN_HOLDERS_PER_CLASS} rows, so that its state is the one the
+   * statements of the mapping give.
    */
   static final int ROWS_PER_CLASS = 5;
+
+  /**
+   * The identity row and the contributing rows that the statements of the mapping read, one more
+   * than they accept, so that a class over the limit is told from a class at it.
+   */
+  static final int JOIN_HOLDERS_PER_CLASS = OntologyMappingReader.MAX_CONTRIBUTING_TABLES + 2;
 
   /**
    * The engines that check a declared primary or unique key, so a duplicate row cannot exist
@@ -77,9 +86,66 @@ final class OntologyCountRules {
           "Db2",
           "SQLite");
 
+  private static final Set<ColumnDataType> SQL_SERVER_TRUNCATED_TEXT =
+      EnumSet.of(ColumnDataType.TEXT, ColumnDataType.MEDIUMTEXT, ColumnDataType.NTEXT);
+
+  private static final Set<ColumnDataType> SQL_SERVER_TRUNCATED_BINARY =
+      EnumSet.of(ColumnDataType.IMAGE);
+
+  private static final Set<ColumnDataType> ORACLE_LENGTH_COUNTED =
+      EnumSet.of(
+          ColumnDataType.BYTES,
+          ColumnDataType.BYTEA,
+          ColumnDataType.BINARY,
+          ColumnDataType.VARBINARY,
+          ColumnDataType.BLOB);
+
+  /**
+   * The column types whose distinct values the profiler counts after a transform, by service type,
+   * so that {@code distinctCount} can be below the number of distinct values. The profiler's
+   * {@code DistinctCount} is {@code count(distinct(CountFn(col)))}, and {@code CountFn}
+   * ({@code ingestion/src/metadata/profiler/orm/functions/count.py}) compiles to:
+   *
+   * <ul>
+   *   <li>on the {@code mssql} dialect, which Mssql, AzureSQL, Synapse and MicrosoftFabric all
+   *       use ({@code mssql+pyodbc}), {@code cast(col as [nvarchar])} for a column of the
+   *       SQLAlchemy type {@code TEXT} or {@code NVARCHAR}, which are the types TEXT, MEDIUMTEXT
+   *       and NTEXT (XML is a {@code TEXT} subclass, and the profiler computes no metric for it).
+   *       A cast with no length keeps 30 characters, so two values that share their first 30
+   *       characters count once;
+   *   <li>on the same dialect, {@code cast(col as [varbinary])} for the type IMAGE, which keeps 30
+   *       bytes, so two values that share their first 30 bytes count once;
+   *   <li>on the {@code oracle} dialect, {@code DBMS_LOB.GETLENGTH(col)} for the {@code
+   *       HexByteString} types, which are BYTES, BYTEA, BINARY, VARBINARY and BLOB, so the count
+   *       is the number of distinct lengths.
+   * </ul>
+   *
+   * No other dialect function of {@code CountFn} exists, and no other metric function in {@code
+   * profiler/metrics/static} or {@code profiler/orm/functions} transforms a value before it is
+   * counted. {@code valuesCount} is {@code count(CountFn(col))} and {@code nullCount} is a sum of
+   * {@code col IS NULL}: a cast or a length of a null is null and of a value is never null, so
+   * neither changes with a transform, and a link count, which reads only those two and tests
+   * {@code distinctCount == valuesCount} (a count too low can only fail that test), is not
+   * affected.
+   */
+  private static final Map<String, Set<ColumnDataType>> TRANSFORMED_BEFORE_DISTINCT_COUNT =
+      Map.of(
+          "Mssql", union(SQL_SERVER_TRUNCATED_TEXT, SQL_SERVER_TRUNCATED_BINARY),
+          "AzureSQL", union(SQL_SERVER_TRUNCATED_TEXT, SQL_SERVER_TRUNCATED_BINARY),
+          "Synapse", union(SQL_SERVER_TRUNCATED_TEXT, SQL_SERVER_TRUNCATED_BINARY),
+          "MicrosoftFabric", union(SQL_SERVER_TRUNCATED_TEXT, SQL_SERVER_TRUNCATED_BINARY),
+          "Oracle", ORACLE_LENGTH_COUNTED);
+
   private static final double WHOLE_PERCENTAGE = 100d;
 
   private OntologyCountRules() {}
+
+  private static Set<ColumnDataType> union(
+      final Set<ColumnDataType> first, final Set<ColumnDataType> second) {
+    final Set<ColumnDataType> all = EnumSet.copyOf(first);
+    all.addAll(second);
+    return Set.copyOf(all);
+  }
 
   /**
    * The table bindings of one class, as {@link
@@ -87,17 +153,27 @@ final class OntologyCountRules {
    *
    * @param rows the identity row first when the class has one, then other table rows, hidden and
    *     deleted tables included
-   * @param truncated true when the read stopped at its cap, so the class may bind more tables
+   * @param truncated true when {@code rows} may lack a table that the statements of the mapping
+   *     read: a class that is read as {@link #ROWS_PER_CLASS} rows and whose rows hold no
+   *     confirmed join is read again in full, and after that it is truncated only when it binds
+   *     more contributing tables than a statement accepts, so that none is run
    */
   record ClassRows(UUID id, List<BindingRow> rows, boolean truncated) {
     BindingRow identity() {
       return rows.stream().filter(OntologyCountRules::isIdentity).findFirst().orElse(null);
     }
 
-    /** The identity row, then the contributing rows: the rows that can hold a join. */
-    List<BindingRow> holders() {
+    /**
+     * The identity row, then the contributing rows: the rows that can hold a join. A table that
+     * does not exist holds none.
+     */
+    List<BindingRow> holders(final Set<UUID> deleted) {
       return rows.stream()
-          .filter(row -> isIdentity(row) || row.role() == OntologyBindingRole.CONTRIBUTING)
+          .filter(
+              row ->
+                  isIdentity(row)
+                      || row.role() == OntologyBindingRole.CONTRIBUTING
+                          && !deleted.contains(row.assetId()))
           .toList();
     }
   }
@@ -113,12 +189,26 @@ final class OntologyCountRules {
    * @param tableProfiles the latest stored profile of a table, by table id
    * @param columnProfiles the latest stored profile of a column, by the column's fully qualified
    *     name
+   * @param deleted the ids of the contributing tables that hold a join and do not exist
    */
   record Facts(
       Map<UUID, Table> tables,
       Set<UUID> profileViewable,
       Map<UUID, TableProfile> tableProfiles,
-      Map<String, ColumnProfile> columnProfiles) {}
+      Map<String, ColumnProfile> columnProfiles,
+      Set<UUID> deleted) {
+    Facts(
+        final Map<UUID, Table> tables,
+        final Set<UUID> profileViewable,
+        final Map<UUID, TableProfile> tableProfiles,
+        final Map<String, ColumnProfile> columnProfiles) {
+      this(tables, profileViewable, tableProfiles, columnProfiles, Set.of());
+    }
+
+    Facts withDeleted(final Set<UUID> deleted) {
+      return new Facts(tables, profileViewable, tableProfiles, columnProfiles, deleted);
+    }
+  }
 
   /** The records of a class, or null when the class binds no table. */
   static NativeOntologyCount records(final ClassRows binding, final Facts facts) {
@@ -140,33 +230,74 @@ final class OntologyCountRules {
    */
   static NativeOntologyCount links(
       final Relation relation, final Map<UUID, ClassRows> classes, final Facts facts) {
+    final Probe probe = probe(relation, classes, facts);
+    if (probe.settled() != null || probe.lookup() == null) {
+      return probe.settled();
+    }
     final ClassRows subject = classes.get(relation.subject());
-    if (subject == null || subject.rows().isEmpty()) {
-      return null;
-    }
-    final Source source = source(subject, facts);
-    if (source.refusal() != null) {
-      return source.refusal();
-    }
-    final ClassRows object = classes.get(relation.object());
-    final BindingRow target = object == null ? null : object.identity();
-    if (object == null || relation.propertyId() == null) {
-      return notDerivable();
-    }
-    if (target == null) {
-      return state(State.NO_JOIN);
-    }
-    if (!facts.tables().containsKey(target.assetId())) {
-      return state(State.IDENTITY_TABLE_HIDDEN);
-    }
-    return switch (OntologyRelationPath.lookup(
-        relation.propertyId(), subject.holders(), target.assetId())) {
+    return switch (probe.lookup()) {
       case Lookup.Missing ignored -> subject.truncated() ? notDerivable() : state(State.NO_JOIN);
       case Lookup.Unconfirmed ignored -> subject.truncated()
           ? notDerivable()
           : state(State.JOIN_NOT_CONFIRMED);
-      case Lookup.Confirmed found -> linkCount(source, target, found.stored());
+      case Lookup.Confirmed found -> linkCount(probe.source(), probe.target(), found.stored());
     };
+  }
+
+  /**
+   * True when the class that binds {@code relation} is cut, so that the rows read hold no
+   * confirmed join onto the target and the tables left unread could hold one. Its state depends on
+   * those tables, so the class is read in full before its links are stated.
+   */
+  static boolean needsAFullRead(
+      final Relation relation, final Map<UUID, ClassRows> classes, final Facts facts) {
+    final Probe probe = probe(relation, classes, facts);
+    return probe.lookup() != null
+        && classes.get(relation.subject()).truncated()
+        && !(probe.lookup() instanceof Lookup.Confirmed);
+  }
+
+  /**
+   * Everything the links of a relation are decided by before the join is looked up.
+   *
+   * @param settled the count that those facts already give, or null when the join decides
+   * @param lookup what the subject's rows store for the relation, or null when {@code settled}
+   *     decides
+   */
+  private record Probe(
+      NativeOntologyCount settled, Source source, BindingRow target, Lookup lookup) {
+    static Probe settled(final NativeOntologyCount count) {
+      return new Probe(count, null, null, null);
+    }
+  }
+
+  private static Probe probe(
+      final Relation relation, final Map<UUID, ClassRows> classes, final Facts facts) {
+    final ClassRows subject = classes.get(relation.subject());
+    if (subject == null || subject.rows().isEmpty()) {
+      return Probe.settled(null);
+    }
+    final Source source = source(subject, facts);
+    if (source.refusal() != null) {
+      return Probe.settled(source.refusal());
+    }
+    final ClassRows object = classes.get(relation.object());
+    final BindingRow target = object == null ? null : object.identity();
+    if (object == null || relation.propertyId() == null) {
+      return Probe.settled(notDerivable());
+    }
+    if (target == null) {
+      return Probe.settled(state(State.NO_JOIN));
+    }
+    if (!facts.tables().containsKey(target.assetId())) {
+      return Probe.settled(state(State.IDENTITY_TABLE_HIDDEN));
+    }
+    return new Probe(
+        null,
+        source,
+        target,
+        OntologyRelationPath.lookup(
+            relation.propertyId(), subject.holders(facts.deleted()), target.assetId()));
   }
 
   /** The column paths whose profiles a class's counts can read: its key and the children of joins. */
@@ -184,7 +315,9 @@ final class OntologyCountRules {
     final List<List<String>> key = source.row().subjectKey();
     if (key.size() == 1) {
       final Metrics metrics = source.metrics(key.getFirst());
-      return metrics == null ? notDerivable() : exact(metrics.distinct(), source);
+      return metrics == null || source.distinctIsTransformed(key.getFirst())
+          ? notDerivable()
+          : exact(metrics.distinct(), source);
     }
     final List<Metrics> metrics = new ArrayList<>();
     for (final List<String> path : key) {
@@ -385,6 +518,17 @@ final class OntologyCountRules {
       return column != null
           && (column.getConstraint() == ColumnConstraint.NOT_NULL
               || enforcesKeys() && inPrimaryKey(column));
+    }
+
+    /** The profiler counted this column's distinct values after a transform on this engine. */
+    boolean distinctIsTransformed(final List<String> path) {
+      final Column column = OntologyBindingRules.resolveColumn(table, path);
+      return column != null
+          && column.getDataType() != null
+          && table.getServiceType() != null
+          && TRANSFORMED_BEFORE_DISTINCT_COUNT
+              .getOrDefault(table.getServiceType().value(), Set.of())
+              .contains(column.getDataType());
     }
 
     private boolean enforcesKeys() {
