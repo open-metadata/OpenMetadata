@@ -614,8 +614,15 @@ final class OntologyCountRules {
               .contains(column.getDataType());
     }
 
+    /**
+     * A declared key decides only on an engine that checks it and whose table gives an exact count.
+     * No answer reads a declared key of a table that gives none, because {@link #metrics} is null
+     * there and every count needs metrics, so this refusal holds the line if a type reaches both
+     * lists.
+     */
     private boolean enforcesKeys() {
       return table.getServiceType() != null
+          && countsOverTheRows(table)
           && ENGINES_THAT_ENFORCE_KEYS.contains(table.getServiceType().value());
     }
 
