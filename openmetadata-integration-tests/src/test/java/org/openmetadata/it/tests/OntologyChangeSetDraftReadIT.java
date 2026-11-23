@@ -20,7 +20,11 @@ import static org.openmetadata.it.tests.OntologyDraftFixtures.CHANGE_SETS;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.bindingOf;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.binds;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.callerWithout;
+import static org.openmetadata.it.tests.OntologyDraftFixtures.creates;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.draft;
+import static org.openmetadata.it.tests.OntologyDraftFixtures.proposedClass;
+import static org.openmetadata.it.tests.OntologyDraftFixtures.workingRevision;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.CUSTOMER;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.ORDER;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.column;
@@ -28,21 +32,27 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.filter;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.schema;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.table;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -86,8 +96,8 @@ class OntologyChangeSetDraftReadIT extends BaseOntologyApprovalIT {
 
       assertEquals(FORBIDDEN, refusal.getStatusCode());
       scene.assertNoSecretIn(refusal.getMessage());
-      assertTrue(audit(scene.author(), scene.fqn()).contains(scene.table().getId().toString()));
-      assertTrue(audit(admin(), scene.fqn()).contains(scene.table().getId().toString()));
+      assertReadsTheEventsOnly(audit(scene.author(), scene.fqn()), scene);
+      assertReadsTheEventsOnly(audit(admin(), scene.fqn()), scene);
     }
   }
 
@@ -104,8 +114,8 @@ class OntologyChangeSetDraftReadIT extends BaseOntologyApprovalIT {
 
       assertEquals(FORBIDDEN, refusal.getStatusCode());
       scene.assertNoSecretIn(refusal.getMessage());
-      assertTrue(audit(scene.author(), scene.fqn()).contains(scene.table().getId().toString()));
-      assertTrue(audit(admin(), scene.fqn()).contains(scene.table().getId().toString()));
+      assertReadsTheEventsOnly(audit(scene.author(), scene.fqn()), scene);
+      assertReadsTheEventsOnly(audit(admin(), scene.fqn()), scene);
     }
   }
 
@@ -121,7 +131,7 @@ class OntologyChangeSetDraftReadIT extends BaseOntologyApprovalIT {
           assertThrows(OpenMetadataException.class, () -> audit(scene.viewer(), scene.fqn()));
       assertEquals(FORBIDDEN, refusal.getStatusCode());
       scene.assertNoSecretIn(refusal.getMessage());
-      assertTrue(audit(admin(), scene.fqn()).contains(scene.table().getId().toString()));
+      assertReadsTheEventsOnly(audit(admin(), scene.fqn()), scene);
     }
   }
 
@@ -140,10 +150,73 @@ class OntologyChangeSetDraftReadIT extends BaseOntologyApprovalIT {
         assertEquals(FORBIDDEN, refusal.getStatusCode(), serviceName);
         scene.assertNoSecretIn(refusal.getMessage());
       }
-      assertTrue(
-          get(scene.author(), AUDIT + "&serviceName=" + scene.fqn())
-              .contains(scene.table().getId().toString()));
+      assertReadsTheEventsOnly(get(scene.author(), AUDIT + "&serviceName=" + scene.fqn()), scene);
     }
+  }
+
+  @Test
+  void aNameFreedByAHardDeleteDoesNotOpenTheRowsOfTheDeletedDraft(final TestNamespace ns) {
+    try (var fixtures = new RdfAccessFixtures("auditReuse" + ns.shortPrefix());
+        var viewers = new RdfAccessFixtures("auditReuseViewer" + ns.shortPrefix());
+        var reusers = new RdfAccessFixtures("auditReuseUser" + ns.shortPrefix())) {
+      final Scene scene = scene(ns, fixtures, viewers);
+      awaitCreated(scene);
+      delete(scene, true);
+      final var create = reusers.allowRole(MetadataOperation.CREATE, Entity.ONTOLOGY_CHANGE_SET);
+      final var noTables = reusers.denyRole(MetadataOperation.VIEW_BASIC, Entity.TABLE, null);
+      final OpenMetadataClient reuser =
+          OntologyBindingFixtures.client(
+              reusers.userToken("reuser", List.of(create.getId(), noTables.getId())));
+      final User me = JsonUtils.readValue(get(reuser, "/v1/users/loggedInUser"), User.class);
+      final Ontology second =
+          admin()
+              .ontologies()
+              .create(
+                  request(ns)
+                      .withName(ns.prefix("auditReuseSecond"))
+                      .withIri(URI.create("https://example.org/model/" + ns.shortPrefix() + "r"))
+                      .withOwners(List.of(me.getEntityReference())));
+      ns.trackRoot("ontology", second);
+
+      final OntologyChangeSet reused =
+          ns.trackRoot(
+              "ontologyChangeSet",
+              reuser
+                  .ontologyChangeSets()
+                  .create(
+                      new CreateOntologyChangeSet()
+                          .withName(scene.draft().getName())
+                          .withDisplayName("Reused name")
+                          .withDescription("A draft that takes a name the first one freed")
+                          .withOntology(second.getFullyQualifiedName())
+                          .withBaseWorkingRevision(workingRevision(second))
+                          .withOperations(
+                              List.of(creates(proposedClass(second, "Customer", CUSTOMER))))));
+      Awaitility.await("the audit events of both drafts")
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> entityIds(audit(admin(), scene.fqn())).size() == 2);
+
+      assertEquals(Set.of(reused.getId().toString()), entityIds(audit(reuser, scene.fqn())));
+      assertEquals(
+          Set.of(reused.getId().toString()),
+          entityIds(get(reuser, AUDIT + "&serviceName=" + scene.fqn())));
+      assertEquals(
+          Set.of(scene.draft().getId().toString(), reused.getId().toString()),
+          entityIds(audit(admin(), scene.fqn())));
+      scene.assertNoSecretIn(audit(reuser, scene.fqn()));
+    }
+  }
+
+  private static Set<String> entityIds(final String auditBody) {
+    return JsonUtils.readTree(auditBody).path("data").findValuesAsText("entityId").stream()
+        .collect(Collectors.toSet());
+  }
+
+  /** The audit rows are readable, and no row of a change set holds its operations. */
+  private static void assertReadsTheEventsOnly(final String body, final Scene scene) {
+    assertTrue(body.contains("entityCreated"), body);
+    scene.assertNoSecretIn(body);
+    assertFalse(body.contains("operations"), body);
   }
 
   private static Scene scene(

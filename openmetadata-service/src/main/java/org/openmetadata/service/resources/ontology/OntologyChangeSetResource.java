@@ -321,16 +321,8 @@ public class OntologyChangeSetResource
   @Override
   protected List<OntologyChangeSet> retainReadableHistory(
       final SecurityContext securityContext, final List<OntologyChangeSet> snapshots) {
-    final Map<UUID, Boolean> readable = new LinkedHashMap<>();
-    return snapshots.stream()
-        .filter(
-            snapshot ->
-                readable.computeIfAbsent(
-                    snapshot.getId(),
-                    id ->
-                        OntologyChangeSetReadAccess.mayRead(
-                            authorizer, securityContext, () -> readableChangeSet(id))))
-        .toList();
+    return OntologyChangeSetReadAccess.readable(
+        authorizer, securityContext, snapshots, this::readableChangeSet);
   }
 
   @POST

@@ -1,0 +1,125 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.it.tests.alerts;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.tests.OntologyDraftScene;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.events.CreateEventSubscription;
+import org.openmetadata.schema.entity.events.AlertType;
+import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+
+/**
+ * An event reaches every subscriber, destination and the audit log, and the server that stores it
+ * cannot know who will read it. So a stored event of a change set holds no operations, in its
+ * entity or in the recorded changes of a field, and a subscriber who may not read the draft
+ * receives none of its binding. The draft itself still returns its operations to a reader.
+ */
+@Isolated
+@ExtendWith(TestNamespaceExtension.class)
+class OntologyChangeSetEventDeliveryIT {
+  private static final int ONE_DAY_SECONDS = 86400;
+  private static final int MAX_TICKS = 30;
+
+  @Test
+  void aWebhookOnEveryResourceReceivesNoOperationsOfADraft(final TestNamespace ns)
+      throws Exception {
+    final OpenMetadataClient creator = AlertFixtures.alertCreatorClient();
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      final EventSubscription alert = webhookOnEveryResource(ns, creator, receiver);
+      QuietAlert.settle(alert);
+
+      final OntologyDraftScene.Built scene = OntologyDraftScene.build(ns);
+      OntologyDraftScene.saveAgainAndApply(scene);
+      final String draftId = scene.draft().getId().toString();
+      for (int tick = 0; tick < MAX_TICKS && !hasApplied(receiver, draftId); tick++) {
+        DirectTick.run(alert);
+      }
+
+      final List<JsonNode> events = eventsOf(receiver, draftId);
+      assertEquals(
+          Set.of("entityCreated", "entityUpdated", "ontologyChangeSetApplied"),
+          new TreeSet<>(events.stream().map(event -> event.path("eventType").asText()).toList()));
+      for (final JsonNode event : events) {
+        assertNoOperations(event, scene);
+      }
+      assertTrue(OntologyDraftScene.read(scene).contains(scene.table().getId().toString()));
+      assertTrue(OntologyDraftScene.read(scene).contains(OntologyDraftScene.VALUE));
+      assertTrue(OntologyDraftScene.versions(scene).contains(scene.table().getId().toString()));
+    }
+  }
+
+  private static EventSubscription webhookOnEveryResource(
+      final TestNamespace ns, final OpenMetadataClient creator, final RecordingReceiver receiver) {
+    final CreateEventSubscription request =
+        new CreateEventSubscription()
+            .withName(ns.prefix("draft_events"))
+            .withAlertType(AlertType.NOTIFICATION)
+            .withResources(List.of("all"))
+            .withEnabled(true)
+            .withBatchSize(100)
+            .withPollInterval(ONE_DAY_SECONDS)
+            .withDestinations(List.of(AlertFixtures.external(WEBHOOK, receiver.url("/draft"))));
+    return AlertFixtures.stored(creator.eventSubscriptions().create(request).getId());
+  }
+
+  private static boolean hasApplied(final RecordingReceiver receiver, final String draftId) {
+    return eventsOf(receiver, draftId).stream()
+        .anyMatch(event -> "ontologyChangeSetApplied".equals(event.path("eventType").asText()));
+  }
+
+  private static List<JsonNode> eventsOf(final RecordingReceiver receiver, final String draftId) {
+    return receiver.received().stream()
+        .map(RecordingReceiver.Received::body)
+        .filter(body -> body.contains(draftId))
+        .map(JsonUtils::readTree)
+        .filter(event -> "ontologyChangeSet".equals(event.path("entityType").asText()))
+        .toList();
+  }
+
+  private static void assertNoOperations(
+      final JsonNode event, final OntologyDraftScene.Built scene) {
+    final String body = event.toString();
+    assertFalse(body.contains(scene.table().getId().toString()), body);
+    assertFalse(body.contains(OntologyDraftScene.COLUMN), body);
+    assertFalse(body.contains(OntologyDraftScene.VALUE), body);
+    final JsonNode entity = event.path("entity");
+    final JsonNode held = entity.isTextual() ? JsonUtils.readTree(entity.asText()) : entity;
+    assertEquals(scene.draft().getName(), held.path("name").asText(), body);
+    assertFalse(held.has("operations"), body);
+    for (final String kind : List.of("fieldsAdded", "fieldsUpdated", "fieldsDeleted")) {
+      assertFalse(
+          event
+              .path("changeDescription")
+              .path(kind)
+              .findValuesAsText("name")
+              .contains("operations"),
+          body);
+    }
+  }
+}

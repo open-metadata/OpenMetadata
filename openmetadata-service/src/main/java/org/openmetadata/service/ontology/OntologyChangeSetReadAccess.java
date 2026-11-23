@@ -16,6 +16,11 @@ package org.openmetadata.service.ontology;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
@@ -75,6 +80,26 @@ public final class OntologyChangeSetReadAccess {
     } catch (AuthorizationException | EntityNotFoundException unreadable) {
       return false;
     }
+  }
+
+  /**
+   * The snapshots of the change sets the caller may read. The right is asked once for each change
+   * set, whatever the number of its snapshots, and a snapshot of a change set the caller may not
+   * read, or that cannot be decided, is dropped.
+   */
+  public static List<OntologyChangeSet> readable(
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final List<OntologyChangeSet> snapshots,
+      final Function<UUID, OntologyChangeSet> loader) {
+    final Map<UUID, Boolean> decided = new HashMap<>();
+    return snapshots.stream()
+        .filter(
+            snapshot ->
+                decided.computeIfAbsent(
+                    snapshot.getId(),
+                    id -> mayRead(authorizer, securityContext, () -> loader.apply(id))))
+        .toList();
   }
 
   private static void requireGlossaryRead(

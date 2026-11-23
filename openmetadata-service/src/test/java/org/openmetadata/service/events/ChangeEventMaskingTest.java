@@ -201,13 +201,17 @@ class ChangeEventMaskingTest {
                     .withId(UUID.randomUUID())
                     .withName("draft")
                     .withUndoCursor(1)
-                    .withOperations(List.of(operation)));
+                    .withOperations(List.of(operation))
+                    .withChangeDescription(changes));
 
     final String stored = ChangeEventMasking.masked(JsonUtils.pojoToJson(event));
 
     assertFalse(stored.contains(tableId.toString()));
     final JsonNode entity = storedEntity(stored);
     assertFalse(entity.has("operations"));
+    assertEquals(
+        List.of("undoCursor"),
+        entity.path("changeDescription").path("fieldsUpdated").findValuesAsText("name"));
     assertEquals("draft", entity.path("name").asText());
     assertEquals(1, entity.path("undoCursor").asInt());
     final JsonNode updated =

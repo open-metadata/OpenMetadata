@@ -40,7 +40,9 @@ public final class ChangeEventMasking {
   private static final JsonFactory JSON_FACTORY = new JsonFactory();
   private static final String ENTITY = "entity";
   private static final String ENTITY_TYPE = "entityType";
-  private static final String CHANGE_DESCRIPTION = "changeDescription";
+  // The event records the change, and the entity it carries records the change that made it.
+  private static final List<String> CHANGE_DESCRIPTIONS =
+      List.of("changeDescription", "incrementalChangeDescription");
   private static final List<String> FIELD_CHANGE_LISTS =
       List.of("fieldsAdded", "fieldsUpdated", "fieldsDeleted");
 
@@ -69,24 +71,28 @@ public final class ChangeEventMasking {
           entity.isTextual()
               ? JsonUtils.readValueLenient(entity.asText(), entityClass)
               : JsonUtils.convertValueLenient(entity, entityClass);
-      event.put(ENTITY, JsonUtils.pojoToMaskedJson(typed));
+      final ObjectNode masked = (ObjectNode) JsonUtils.readTree(JsonUtils.pojoToMaskedJson(typed));
+      dropMaskedFieldChanges(masked, entityClass);
+      event.put(ENTITY, masked.toString());
     }
     return isPresent;
   }
 
   /**
    * A recorded field change holds the old and the new value of a field, so a change of a field
-   * that is masked as a whole is left out of the event. Nothing in the stored event then holds the
-   * field's values, and the entity's own endpoints still decide who reads them.
+   * that is masked as a whole is left out of the event and of the entity it carries. Nothing in the
+   * stored event then holds the field's values, and the entity's own endpoints still decide who
+   * reads them.
    */
   private static boolean dropMaskedFieldChanges(
-      final ObjectNode event, final Class<?> entityClass) {
+      final ObjectNode holder, final Class<?> entityClass) {
     final List<String> masked = MaskedFields.wholeFieldsOf(entityClass);
-    final JsonNode description = event.path(CHANGE_DESCRIPTION);
     boolean isDropped = false;
-    for (final String kind : FIELD_CHANGE_LISTS) {
-      if (!masked.isEmpty() && description.path(kind) instanceof ArrayNode changes) {
-        isDropped |= removeChangesOf(changes, masked);
+    for (final String description : CHANGE_DESCRIPTIONS) {
+      for (final String kind : FIELD_CHANGE_LISTS) {
+        if (!masked.isEmpty() && holder.path(description).path(kind) instanceof ArrayNode changes) {
+          isDropped |= removeChangesOf(changes, masked);
+        }
       }
     }
     return isDropped;

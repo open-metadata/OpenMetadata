@@ -1,9 +1,9 @@
 # An ontology change set can carry table bindings and shapes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read); v3 2026-11-22 (every endpoint that acts on a change set asks that right, and a stored change event holds no operations)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `OntologyChangeSetDraftReadIT`, `OntologyChangeSetDraftReadMcpIT`, `OntologyChangeSetSaveSightIT`, `RdfOntologyChangeSetViewIT`, `RdfExcludedEntitiesTest`, `PatchEntityToolTest`
+- **Guard:** `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `OntologyChangeSetDraftReadIT`, `OntologyChangeSetDraftReadMcpIT`, `OntologyChangeSetSaveSightIT`, `RdfOntologyChangeSetViewIT`, `RdfExcludedEntitiesTest`, `PatchEntityToolTest`, `OntologyChangeSetCommandReadIT`, `OntologyChangeSetEventDeliveryIT`, `OntologyChangeSetEndpointRightsTest`, `OntologyChangeSetReadAccessTest`, `ChangeEventMaskingTest`, `OntologyChangeEventPublisherTest`
 - **Related:** ADR:2026-10-19-native-concept-bindings-remain-operational-metadata (amended by this
   record), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records,
   ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints,
@@ -53,27 +53,40 @@ operations leaves out each entry whose table its caller lacks `ViewBasic` on, an
 every caller. The stored operation keeps every entry. "Every response" means every endpoint of the
 change set resource, the versions it serves and the MCP tool that reads an entity.
 
-The paths that return the operations of a change set and the way each is covered:
+The paths that return the operations of a change set, or act on one, and the right each asks.
+`OntologyChangeSetEndpointRightsTest` lists every endpoint of the resource, inherited ones included,
+so a new endpoint fails it until its right is written down.
 
-- The change set resource, its versions and its history: evidence masked per reader, and the draft
-  read right, which is `EditAll` on the ontology the change set targets or on each glossary it
-  targets.
-- The audit log, read for one change set: the same draft read right, asked after `ViewBasic`. A
-  change set that is deleted is still checked, and one that cannot be loaded leaves only the
-  audit-log permission. A request that names the change set type and a service name is checked the
-  same way, because the events of a change set carry its own name as their service name. The
-  export of the audit log needs the audit-log permission.
+- The draft read right is `EditAll` on the ontology the change set targets, or on each glossary it
+  targets. It is asked by: get, list (for every row), versions and one version; the history
+  listing, which keeps only the snapshots of change sets the caller may read and drops the rest
+  with a 200; undo, redo, discard and the save of operations (with or without operations), each
+  before the edit right on the change set and before the lease; soft delete, hard delete and
+  restore, before their own rights; and the endpoints of the lease (take, renew, read, release),
+  because a holder who may not read the draft could otherwise block its editors. Submit and apply
+  ask `EditAll` on the same scope. The AI context endpoints ask `ViewAll` and answer with no
+  operations. A refusal is a 403 with the text the get gives, and nothing is written.
+- The audit log, read for one change set: the same draft read right, asked after `ViewBasic`, and
+  the rows returned are those whose entity id is the change set that holds the name now, because a
+  name freed by a hard delete can be taken by another draft. A change set that is deleted is still
+  checked, and one that cannot be loaded leaves only the audit-log permission. A request that names
+  the change set type and a service name is treated the same way, because the events of a change
+  set carry its own name as their service name. A caller who holds the audit-log permission reads
+  every row. The export needs the audit-log permission.
 - The MCP tool that reads an entity, in each call shape: the same draft read right, then the
   evidence masked per reader.
 - The RDF view and the knowledge graph: a change set is not in them. It is excluded from the
   projection and from its relationship edges, and the RDF endpoint for one entity refuses the type.
-  A graph built before this record holds change sets until its next full rebuild.
-- Change events, recorded changes and stored versions: they hold the operations without evidence,
-  and a version is masked when it is read.
+  A graph built before this record can still hold change sets. A full recreate of the RDF index
+  removes them, and a reindex without a recreate does not.
+- Change events, recorded changes and stored versions: a stored change event holds no operations,
+  neither in its entity nor in the old and new value of a recorded field change. An event reaches
+  every subscriber, every destination and the audit log, and when the server stores it, it cannot
+  know who will read it. The operations stay readable through the get and the versions, which ask
+  the draft read right. A stored version is masked when it is read.
 
 No other endpoint returns the operations of a change set. Entity versions, feed and activity,
-lineage, search and the generic entity readers carry no operations of a change set, and an event
-subscription receives the stored change event, which holds no evidence.
+lineage, search and the generic entity readers carry no operations of a change set.
 
 The MCP tool that patches an entity refuses a change set. A JSON Patch can copy a stored entry into
 a member that every reader is shown, and the change set resource itself offers no patch.
@@ -93,10 +106,13 @@ the writer while another becomes hidden, so the two counts agree. The save then 
 the writer sent about tables it can view and keeps those it cannot, and the entry that became
 visible stays in the draft as the stored operation holds it.
 
-`evidence` and `withheldEvidenceCount` are masked fields
+`operations`, `evidence` and `withheldEvidenceCount` are masked fields
 (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history), so no stored change
-event holds them, and the recorded change of `operations` holds the operations without their
-evidence. A save that changes evidence alone is stored without a new version.
+event holds them. A masked field is also left out of the recorded field changes of an event, for
+every entity type. The versions of a change set keep `operations`, because they are its content and
+the endpoints that serve them ask the draft read right, and the recorded change of `operations` in
+a version holds the operations without their evidence. A save that changes evidence alone is stored
+without a new version.
 
 **A save checks what an operation names, and an apply checks what its caller may do.**
 
@@ -148,9 +164,9 @@ read right sees them, the table id, the key columns and the row filter among the
 masked, for this reason: the same draft declares the classes and properties that were made from
 those tables, so it already says what the columns are, and the bindings API hides a stored binding
 and not a proposal. The table id is opaque. Applying still checks the rights of whoever applies.
-Every path that returns them asks for the draft read right
-(ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights), so a user who may only view
-change sets learns none of it.
+Every endpoint that returns them or acts on the change set asks for the draft read right
+(ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights), and no stored event holds them,
+so a user who may only view change sets, or who subscribes to events, learns none of it.
 
 An author cites only tables it may view. A service that drafts with wider rights than the person it
 drafts for therefore saves the draft itself, and that person then reads it through their own view.

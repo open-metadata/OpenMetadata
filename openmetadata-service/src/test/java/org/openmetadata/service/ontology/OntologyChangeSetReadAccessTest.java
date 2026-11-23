@@ -13,11 +13,15 @@
 
 package org.openmetadata.service.ontology;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
@@ -83,6 +87,56 @@ class OntologyChangeSetReadAccessTest {
           OntologyChangeSetReadAccess.mayRead(
               missingScope, CALLER, OntologyChangeSetReadAccessTest::draft));
     }
+  }
+
+  @Test
+  void aHistoryKeepsTheSnapshotsOfReadableDraftsAndDecidesEachDraftOnce() {
+    final OntologyChangeSet readable = draft();
+    final OntologyChangeSet unreadable = draft();
+    final OntologyChangeSet gone = draft();
+    final List<OntologyChangeSet> snapshots =
+        List.of(readable, unreadable, readable, gone, unreadable, readable, gone);
+    final Map<UUID, Integer> loads = new HashMap<>();
+    final Map<Object, Object> scopeOf = new IdentityHashMap<>();
+    final Authorizer authorizer = refusing(scopeOf, unreadable.getOntology().getId());
+
+    try (MockedConstruction<ResourceContext> ignored =
+        Mockito.mockConstruction(
+            ResourceContext.class,
+            (context, creation) -> scopeOf.put(context, creation.arguments().get(1)))) {
+      final List<OntologyChangeSet> kept =
+          OntologyChangeSetReadAccess.readable(
+              authorizer,
+              CALLER,
+              snapshots,
+              id -> {
+                loads.merge(id, 1, Integer::sum);
+                if (id.equals(gone.getId())) {
+                  throw new EntityNotFoundException("gone");
+                }
+                return snapshots.stream().filter(s -> s.getId().equals(id)).findFirst().get();
+              });
+
+      assertEquals(List.of(readable, readable, readable), kept);
+    }
+    assertEquals(Map.of(readable.getId(), 1, unreadable.getId(), 1, gone.getId(), 1), loads);
+  }
+
+  private static Authorizer refusing(final Map<Object, Object> scopeOf, final UUID ontologyId) {
+    final Authorizer authorizer = Mockito.mock(Authorizer.class);
+    Mockito.doAnswer(
+            call -> {
+              if (ontologyId.equals(scopeOf.get(call.getArgument(2)))) {
+                throw new AuthorizationException("denied");
+              }
+              return null;
+            })
+        .when(authorizer)
+        .authorize(
+            Mockito.any(SecurityContext.class),
+            Mockito.any(OperationContext.class),
+            Mockito.any(ResourceContextInterface.class));
+    return authorizer;
   }
 
   private static OntologyChangeSet draft() {
