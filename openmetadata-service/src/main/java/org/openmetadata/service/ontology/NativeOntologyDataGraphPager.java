@@ -80,6 +80,10 @@ public final class NativeOntologyDataGraphPager {
           .withLoaded(scope.loaded())
           .withContextFull(scope.loaded().size() >= MAX_CONCEPTS)
           .withTopology(topology(scope, concepts, cursor));
+      graph.addCounts(
+          scope.access(),
+          response.getClusters() == null ? List.of() : response.getClusters(),
+          response.getTopology().getEdges());
       requireRevisions(scope.loaded());
       return response;
     }

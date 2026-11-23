@@ -1,0 +1,97 @@
+# A record or link count comes from the stored profiles when they are exact, and is absent when they are not
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-11-22 (initial)
+- **Deciders:** Ontology Studio maintainers
+- **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`
+- **Related:** ADR:2026-11-21-graph-table-assets-carry-latest-profile-facts (the profile facts this record does not reuse), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, subject key and joins that a count reads), ADR:2026-11-22-record-statements-start-from-the-identity-table (the identity table and the join that a count follows)
+
+## Context
+
+The graph of an ontology draws a class for each bound concept and an edge for each relation. A
+reader wants to know how many records a class has and how many links a relation has. A number that
+is wrong is worse than no number, so the number must come from stored facts that settle it, and
+nothing may be sent to the database that a bound table lives in.
+
+A table profile has a `rowCount`, but it is not always counted. Where an engine's catalog holds a
+row count, the profiler stores that figure and runs no `COUNT(*)`. On Postgres it is `reltuples`
+and on MySQL `TABLE_ROWS`, and both are estimates. The column metrics `valuesCount`, `nullCount`
+and `distinctCount` are different: the profiler counts them with a query over the rows it read.
+Those rows are the whole table, a sample, a partition window or the result of a custom query.
+
+## Decision
+
+**`rowCount` is never used.** Every count comes from the metrics of columns.
+
+**The response carries a count or the reason for none.** `NativeOntologyCount` has a `state`, and
+`value` and `profiledAt` exactly when the state is `exact`. A cluster has `records` and an edge has
+`links`.
+
+| State | Meaning |
+|---|---|
+| `exact` | the stored profiles give the number |
+| `noIdentityTable` | the class binds tables and none is its identity table |
+| `identityTableHidden` | the identity table is deleted, or the reader may not view it; one state answers both, so it says no more than a statement about the class does |
+| `noProfile` | the reader may not view the data profile of the table, or the table has no stored profile; the two are not told apart |
+| `joinNotConfirmed` | the relation has a join onto the identity table of the related class and it is only inferred; this wins over `noJoin` |
+| `noJoin` | the relation has no join onto it |
+| `notDerivable` | any other rule below fails: the stored profiles cannot give the exact number and a query over the table could |
+
+A class that binds no table has no `records`. An edge whose first class the page does not hold has
+no `links`. A name, id or column path of a hidden table is never in a count.
+
+**A column's metrics covered the whole table** when the latest table profile and the latest column
+profile have one timestamp, and the table profile records no sample, a `PERCENTAGE` of 100 or more,
+or a `ROWS` cap that the column's `valuesCount` plus `nullCount` stays below, and the table has no
+`tablePartition`, and its profiler configuration names no `profileQuery` and enables no
+partitioning.
+
+**A declared key counts only on an engine that checks it.** Postgres, Timescale, Cockroach,
+Greenplum, MySQL, MariaDB, SingleStore, SQL Server, Azure SQL, Oracle, Db2 and SQLite check a
+declared primary or unique key. Snowflake, BigQuery, Redshift, Databricks, Unity Catalog, Synapse
+and Fabric store one and do not, so a duplicate row would make a count wrong with nothing to say
+so. The list is in `OntologyCountRules`.
+
+**A key is unique** when its column is alone in the key, its metrics covered the whole table, and
+`distinctCount` equals `valuesCount`; when those metrics exist the catalog is not asked, and a
+difference means not unique. Otherwise it is unique when the catalog declares a primary or unique
+table constraint whose columns are all in the key, or a primary or unique column constraint on one
+of them, on an engine that checks it. **A key column has no nulls** by the same order: its metrics
+when they covered the table (`nullCount` of 0), otherwise a `NOT_NULL` column constraint, or a
+primary key on an engine that checks it.
+
+**Records of a class** need an identity binding with no row filter on a table the reader may view
+and may view the data profile of. A key of one column counts `distinctCount` of that column when
+its metrics covered the table. A key of several columns needs the key to be unique, every key
+column's metrics to have covered the table and at most one key column to hold nulls. The count is
+`valuesCount` of that column, or of any key column when none holds nulls.
+
+**Links of a relation** need the join that `OntologyRelationPath.lookup` finds for the relation
+onto the identity table of the related class, confirmed and held by the identity binding of the
+first class. A join held by a contributing table gives no count. The join's parent columns are the
+related class's subject key in order. Neither identity binding has a row filter. The key of the
+first class is unique and holds no nulls. The metrics of every child column covered the whole table
+and at most one holds nulls. The count is `valuesCount` of that child column, or of any child
+column when none holds nulls. It counts non-null references, so a reference that matches no row of
+the related table still counts. The reader needs the data profile right on the first class's table
+and the right to view the related class's table.
+
+**The counts are read again for each response, with one read for each kind.** One statement reads
+the binding rows of all classes of the response, with the identity row of each class first. The
+identity tables come from one batch read with their columns, constraints, partition and profiler
+configuration. One statement reads their latest table profiles, and one reads the latest column
+profiles of their key columns and join columns. A page of 60 classes and 500 edges runs those four
+reads and no query for a class or an edge. Nothing is stored and nothing is cached. The counts are
+not part of `contextDigest`, so a count changing between two pages never refuses a cursor.
+
+## Consequences
+
+A client shows a number only when the state is `exact`, and shows what is missing otherwise.
+
+A profile taken by a workflow that runs outside the platform can use a partition or a query that
+neither the table nor the profile records. A count from such a profile covers that window. This is
+a known limit of reading stored profiles.
+
+A class with a row filter, a sampled or partitioned table, or a key that no metric or enforced
+constraint proves unique has no count here. A query over the table is the way to count it, and that
+is not part of this record.

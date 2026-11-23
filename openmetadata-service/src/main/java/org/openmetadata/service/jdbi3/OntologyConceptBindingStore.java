@@ -238,6 +238,19 @@ public final class OntologyConceptBindingStore {
                 conceptIds.stream().map(UUID::toString).toList(), perConcept);
   }
 
+  /**
+   * The identity table row of each concept, when it has one, then its other table rows in asset id
+   * order, up to {@code perConcept} rows in all. One statement for all the concepts.
+   */
+  public List<BindingRow> identityFirstTables(
+      final Collection<UUID> conceptIds, final int perConcept) {
+    return conceptIds.isEmpty()
+        ? List.of()
+        : dao.ontologyConceptBindingDAO()
+            .listIdentityFirstTablesForConcepts(
+                conceptIds.stream().map(UUID::toString).distinct().toList(), perConcept);
+  }
+
   public List<ConceptAssetCount> boundConcepts(
       final UUID ontologyId, final int limit, final int offset) {
     return dao.ontologyConceptBindingDAO().listBoundConcepts(ontologyId, limit, offset);

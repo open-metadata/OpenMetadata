@@ -80,19 +80,34 @@ record OntologyRelationPath(
   record Held(OntologyColumnJoin join, MappedTable link) {}
 
   /**
-   * The confirmed join onto {@code objectTable} that the rows of the subject class store for the
-   * relation. The identity table is asked before the contributing tables, and the choice never
-   * depends on which tables a reader may view. A join that is only inferred is a 409, and so is no
+   * What the rows of the subject class store for a relation onto one table.
+   *
+   * @see #lookup
+   */
+  sealed interface Lookup {
+    /** A confirmed join, from the first row that holds one. */
+    record Confirmed(StoredJoin stored) implements Lookup {}
+
+    /** The rows hold a join onto the table and none of them is confirmed. */
+    record Unconfirmed() implements Lookup {}
+
+    /** The rows hold no join of the relation onto the table. */
+    record Missing() implements Lookup {}
+  }
+
+  /**
+   * The join onto {@code objectTable} that {@code subjectRows} store for a relation, in the order
+   * of the rows: a confirmed join wins over one that is only inferred, and an inferred one over no
    * join at all.
    */
-  static StoredJoin choose(
-      final Ends ends, final List<BindingRow> subjectRows, final UUID objectTable) {
+  static Lookup lookup(
+      final UUID relationId, final List<BindingRow> subjectRows, final UUID objectTable) {
     final List<StoredJoin> stored =
         subjectRows.stream()
             .flatMap(
                 row ->
                     listOrEmpty(row.columns()).stream()
-                        .filter(column -> ends.relationId().equals(column.getPropertyId()))
+                        .filter(column -> relationId.equals(column.getPropertyId()))
                         .filter(column -> column.getJoin() != null)
                         .filter(column -> objectTable.equals(column.getJoin().getTargetAssetId()))
                         .map(column -> new StoredJoin(row, column.getJoin())))
@@ -101,15 +116,29 @@ record OntologyRelationPath(
         stored.stream()
             .filter(candidate -> candidate.join().getStatus() == OntologyJoinStatus.CONFIRMED)
             .findFirst();
-    return confirmed.orElseThrow(
-        () ->
-            stored.isEmpty()
-                ? conflict(
-                    "Relation %s has no join from class %s to the identity table of class %s",
-                    ends.relation(), ends.subject().iri(), ends.object().iri())
-                : conflict(
-                    "The join of relation %s from class %s to class %s is not confirmed",
-                    ends.relation(), ends.subject().iri(), ends.object().iri()));
+    if (confirmed.isPresent()) {
+      return new Lookup.Confirmed(confirmed.get());
+    }
+    return stored.isEmpty() ? new Lookup.Missing() : new Lookup.Unconfirmed();
+  }
+
+  /**
+   * The confirmed join onto {@code objectTable} that the rows of the subject class store for the
+   * relation. The identity table is asked before the contributing tables, and the choice never
+   * depends on which tables a reader may view. A join that is only inferred is a 409, and so is no
+   * join at all.
+   */
+  static StoredJoin choose(
+      final Ends ends, final List<BindingRow> subjectRows, final UUID objectTable) {
+    return switch (lookup(ends.relationId(), subjectRows, objectTable)) {
+      case Lookup.Confirmed found -> found.stored();
+      case Lookup.Unconfirmed ignored -> throw conflict(
+          "The join of relation %s from class %s to class %s is not confirmed",
+          ends.relation(), ends.subject().iri(), ends.object().iri());
+      case Lookup.Missing ignored -> throw conflict(
+          "Relation %s has no join from class %s to the identity table of class %s",
+          ends.relation(), ends.subject().iri(), ends.object().iri());
+    };
   }
 
   /** The path of {@code relation} from {@code start} to {@code related} over the join it holds. */

@@ -1,0 +1,437 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.ontology;
+
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.openmetadata.schema.api.data.NativeOntologyCount;
+import org.openmetadata.schema.api.data.NativeOntologyCount.State;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnConstraint;
+import org.openmetadata.schema.type.ColumnProfile;
+import org.openmetadata.schema.type.OntologyBindingRole;
+import org.openmetadata.schema.type.OntologyColumnBinding;
+import org.openmetadata.schema.type.OntologyJoinColumnPair;
+import org.openmetadata.schema.type.TableConstraint;
+import org.openmetadata.schema.type.TableProfile;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
+import org.openmetadata.service.ontology.OntologyRelationPath.Lookup;
+
+/**
+ * When the stored profiles of a table give the exact number of a class's records or of a
+ * relation's links, and when they do not. A count is exact or it is absent. A profile's table row
+ * count is never read, because the profiler may take it from the engine's catalog, where it can be
+ * an estimate (ADR:2026-11-22-a-count-is-exact-or-absent). The column metrics {@code valuesCount},
+ * {@code nullCount} and {@code distinctCount} are counted over the rows the profiler read, which
+ * can be the whole table, a sample, a partition window or the result of a query.
+ *
+ * <p>Nothing here reads a database or a policy. Callers pass what they read.
+ */
+final class OntologyCountRules {
+  /**
+   * The identity row first, then the other table rows of a class, at most {@value #ROWS_PER_CLASS}
+   * in all. The identity row alone makes the first read, so a class that binds more tables than
+   * this is read as far as it goes and is flagged {@link ClassRows#truncated()}.
+   */
+  static final int ROWS_PER_CLASS = OntologyMappingReader.MAX_CONTRIBUTING_TABLES + 2;
+
+  /**
+   * The engines that check a declared primary or unique key, so a duplicate row cannot exist
+   * beside one. Snowflake, BigQuery, Redshift, Databricks, Unity Catalog, Synapse and Fabric store
+   * a declared key and never check it, so a table there can hold a duplicate that its declared key
+   * says is impossible, and no count may rest on the declaration.
+   */
+  private static final Set<String> ENGINES_THAT_ENFORCE_KEYS =
+      Set.of(
+          "Postgres",
+          "Timescale",
+          "Cockroach",
+          "Greenplum",
+          "Mysql",
+          "MariaDB",
+          "SingleStore",
+          "Mssql",
+          "AzureSQL",
+          "Oracle",
+          "Db2",
+          "SQLite");
+
+  private static final double WHOLE_PERCENTAGE = 100d;
+
+  private OntologyCountRules() {}
+
+  /**
+   * The table bindings of one class, as {@link
+   * org.openmetadata.service.jdbi3.OntologyConceptBindingStore#identityFirstTables} reads them.
+   *
+   * @param rows the identity row first when the class has one, then other table rows, hidden and
+   *     deleted tables included
+   * @param truncated true when the read stopped at its cap, so the class may bind more tables
+   */
+  record ClassRows(UUID id, List<BindingRow> rows, boolean truncated) {
+    BindingRow identity() {
+      return rows.stream().filter(OntologyCountRules::isIdentity).findFirst().orElse(null);
+    }
+
+    /** The identity row, then the contributing rows: the rows that can hold a join. */
+    List<BindingRow> holders() {
+      return rows.stream()
+          .filter(row -> isIdentity(row) || row.role() == OntologyBindingRole.CONTRIBUTING)
+          .toList();
+    }
+  }
+
+  /** A relation between two classes of a page, from the class that binds it to the one it reaches. */
+  record Relation(UUID subject, UUID object, UUID propertyId) {}
+
+  /**
+   * What the catalog and the profiler store, for the tables the caller may view.
+   *
+   * @param tables the live tables the caller may view, by id
+   * @param profileViewable the ids of the tables whose data profile the caller may view
+   * @param tableProfiles the latest stored profile of a table, by table id
+   * @param columnProfiles the latest stored profile of a column, by the column's fully qualified
+   *     name
+   */
+  record Facts(
+      Map<UUID, Table> tables,
+      Set<UUID> profileViewable,
+      Map<UUID, TableProfile> tableProfiles,
+      Map<String, ColumnProfile> columnProfiles) {}
+
+  /** The records of a class, or null when the class binds no table. */
+  static NativeOntologyCount records(final ClassRows binding, final Facts facts) {
+    if (binding.rows().isEmpty()) {
+      return null;
+    }
+    final Source source = source(binding, facts);
+    if (source.refusal() != null) {
+      return source.refusal();
+    }
+    return source.row().rowFilter() == null && !nullOrEmpty(source.row().subjectKey())
+        ? recordCount(source)
+        : notDerivable();
+  }
+
+  /**
+   * The links of a relation, or null when the class that binds it binds no table or is not in
+   * {@code classes}.
+   */
+  static NativeOntologyCount links(
+      final Relation relation, final Map<UUID, ClassRows> classes, final Facts facts) {
+    final ClassRows subject = classes.get(relation.subject());
+    if (subject == null || subject.rows().isEmpty()) {
+      return null;
+    }
+    final Source source = source(subject, facts);
+    if (source.refusal() != null) {
+      return source.refusal();
+    }
+    final ClassRows object = classes.get(relation.object());
+    final BindingRow target = object == null ? null : object.identity();
+    if (object == null || relation.propertyId() == null) {
+      return notDerivable();
+    }
+    if (target == null) {
+      return state(State.NO_JOIN);
+    }
+    if (!facts.tables().containsKey(target.assetId())) {
+      return state(State.IDENTITY_TABLE_HIDDEN);
+    }
+    return switch (OntologyRelationPath.lookup(
+        relation.propertyId(), subject.holders(), target.assetId())) {
+      case Lookup.Missing ignored -> subject.truncated() ? notDerivable() : state(State.NO_JOIN);
+      case Lookup.Unconfirmed ignored -> subject.truncated()
+          ? notDerivable()
+          : state(State.JOIN_NOT_CONFIRMED);
+      case Lookup.Confirmed found -> linkCount(source, target, found.stored());
+    };
+  }
+
+  /** The column paths whose profiles a class's counts can read: its key and the children of joins. */
+  static List<List<String>> profiledPaths(final BindingRow identity) {
+    final List<List<String>> paths = new ArrayList<>(listOrEmpty(identity.subjectKey()));
+    for (final OntologyColumnBinding column : listOrEmpty(identity.columns())) {
+      if (column.getJoin() != null) {
+        column.getJoin().getOn().stream().map(OntologyJoinColumnPair::getChild).forEach(paths::add);
+      }
+    }
+    return paths;
+  }
+
+  private static NativeOntologyCount recordCount(final Source source) {
+    final List<List<String>> key = source.row().subjectKey();
+    if (key.size() == 1) {
+      final Metrics metrics = source.metrics(key.getFirst());
+      return metrics == null ? notDerivable() : exact(metrics.distinct(), source);
+    }
+    final List<Metrics> metrics = new ArrayList<>();
+    for (final List<String> path : key) {
+      metrics.add(source.metrics(path));
+    }
+    return source.isUnique(key) && metrics.stream().allMatch(Metrics::isComplete)
+        ? valueOfAtMostOneNullable(metrics, source)
+        : notDerivable();
+  }
+
+  /** The values of the one column that holds nulls, or of any column when none does. */
+  private static NativeOntologyCount valueOfAtMostOneNullable(
+      final List<Metrics> metrics, final Source source) {
+    final List<Metrics> nullable = metrics.stream().filter(Metrics::hasNulls).toList();
+    if (nullable.size() > 1) {
+      return notDerivable();
+    }
+    return exact((nullable.isEmpty() ? metrics.getFirst() : nullable.getFirst()).values(), source);
+  }
+
+  private static NativeOntologyCount linkCount(
+      final Source source, final BindingRow target, final OntologyRelationPath.StoredJoin stored) {
+    final List<List<String>> key = source.row().subjectKey();
+    final List<OntologyJoinColumnPair> on = listOrEmpty(stored.join().getOn());
+    final boolean joined =
+        !stored.isLink()
+            && !on.isEmpty()
+            && on.stream()
+                .map(OntologyJoinColumnPair::getParent)
+                .toList()
+                .equals(target.subjectKey());
+    if (!joined
+        || source.row().rowFilter() != null
+        || target.rowFilter() != null
+        || nullOrEmpty(key)
+        || !source.isUnique(key)
+        || !key.stream().allMatch(source::hasNoNulls)) {
+      return notDerivable();
+    }
+    final List<Metrics> children = new ArrayList<>();
+    for (final OntologyJoinColumnPair pair : on) {
+      children.add(source.metrics(pair.getChild()));
+    }
+    return children.stream().allMatch(Metrics::isComplete)
+        ? valueOfAtMostOneNullable(children, source)
+        : notDerivable();
+  }
+
+  /** The identity table of a class with its profile, or the count that says why there is none. */
+  private static Source source(final ClassRows binding, final Facts facts) {
+    final BindingRow row = binding.identity();
+    if (row == null) {
+      return Source.refused(state(State.NO_IDENTITY_TABLE));
+    }
+    final Table table = facts.tables().get(row.assetId());
+    if (table == null) {
+      return Source.refused(state(State.IDENTITY_TABLE_HIDDEN));
+    }
+    final TableProfile profile =
+        facts.profileViewable().contains(table.getId())
+            ? facts.tableProfiles().get(table.getId())
+            : null;
+    return profile == null
+        ? Source.refused(state(State.NO_PROFILE))
+        : new Source(row, table, profile, facts.columnProfiles(), null);
+  }
+
+  private static boolean isIdentity(final BindingRow row) {
+    return row.role() == OntologyBindingRole.IDENTITY;
+  }
+
+  private static NativeOntologyCount state(final State state) {
+    return new NativeOntologyCount().withState(state);
+  }
+
+  private static NativeOntologyCount notDerivable() {
+    return state(State.NOT_DERIVABLE);
+  }
+
+  private static NativeOntologyCount exact(final Long value, final Source source) {
+    return value == null
+        ? notDerivable()
+        : state(State.EXACT).withValue(value).withProfiledAt(source.profile().getTimestamp());
+  }
+
+  /** A non-negative whole number, or null for anything else. */
+  private static Long whole(final Number number) {
+    if (number == null) {
+      return null;
+    }
+    final double value = number.doubleValue();
+    return value >= 0 && value == Math.rint(value) && value < Long.MAX_VALUE ? (long) value : null;
+  }
+
+  /**
+   * The metrics of one column, which covered the whole table.
+   *
+   * @param values the non-null values
+   */
+  private record Metrics(Long values, Long nulls, Long distinct) {
+    /** True for metrics that exist and state both the values and the nulls. */
+    static boolean isComplete(final Metrics metrics) {
+      return metrics != null && metrics.values != null && metrics.nulls != null;
+    }
+
+    boolean hasNulls() {
+      return nulls > 0;
+    }
+  }
+
+  /**
+   * The identity table of a class and what is stored about it.
+   *
+   * @param refusal the count that says why the table gives none, or null when it can give one
+   */
+  private record Source(
+      BindingRow row,
+      Table table,
+      TableProfile profile,
+      Map<String, ColumnProfile> columnProfiles,
+      NativeOntologyCount refusal) {
+    static Source refused(final NativeOntologyCount refusal) {
+      return new Source(null, null, null, null, refusal);
+    }
+
+    /** The metrics of the column at {@code path}, or null when they did not cover the table. */
+    Metrics metrics(final List<String> path) {
+      final Column column = OntologyBindingRules.resolveColumn(table, path);
+      final ColumnProfile stored =
+          column == null || column.getFullyQualifiedName() == null
+              ? null
+              : columnProfiles.get(column.getFullyQualifiedName());
+      return stored != null && coversWholeTable(stored)
+          ? new Metrics(
+              whole(stored.getValuesCount()),
+              whole(stored.getNullCount()),
+              whole(stored.getDistinctCount()))
+          : null;
+    }
+
+    private boolean coversWholeTable(final ColumnProfile column) {
+      final var config = table.getTableProfilerConfig();
+      final boolean partitionedRead =
+          !listOrEmpty(
+                  table.getTablePartition() == null ? null : table.getTablePartition().getColumns())
+              .isEmpty();
+      final boolean queried = config != null && !nullOrEmpty(config.getProfileQuery());
+      final boolean windowed =
+          config != null
+              && config.getPartitioning() != null
+              && Boolean.TRUE.equals(config.getPartitioning().getEnablePartitioning());
+      return Objects.equals(profile.getTimestamp(), column.getTimestamp())
+          && !partitionedRead
+          && !queried
+          && !windowed
+          && readTheWholeTable(column);
+    }
+
+    /** No sample, a full percentage, or a row cap that the column's rows stay below. */
+    private boolean readTheWholeTable(final ColumnProfile column) {
+      final Number sample = profile.getProfileSample();
+      if (sample == null) {
+        return true;
+      }
+      if (profile.getProfileSampleType() == TableProfile.ProfileSampleType.ROWS) {
+        final Long values = whole(column.getValuesCount());
+        final Long nulls = whole(column.getNullCount());
+        return values != null && nulls != null && values + nulls < sample.doubleValue();
+      }
+      return sample.doubleValue() >= WHOLE_PERCENTAGE;
+    }
+
+    /**
+     * One row per key value. For a key of one column whose metrics covered the table, they decide
+     * and the catalog is not asked. Otherwise a primary or unique key that the catalog declares on
+     * some of the key's columns decides, on an engine that checks it.
+     */
+    boolean isUnique(final List<List<String>> key) {
+      if (key.size() == 1) {
+        final Metrics metrics = metrics(key.getFirst());
+        if (metrics != null) {
+          return metrics.values() != null && Objects.equals(metrics.distinct(), metrics.values());
+        }
+      }
+      return enforcesKeys() && (declaresTableKey(key) || declaresColumnKey(key));
+    }
+
+    /**
+     * No nulls in a key column. When the metrics covered the table they decide. Otherwise the
+     * column is declared not null, or is part of a primary key on an engine that checks it.
+     */
+    boolean hasNoNulls(final List<String> path) {
+      final Metrics metrics = metrics(path);
+      if (metrics != null) {
+        return metrics.nulls() != null && metrics.nulls() == 0;
+      }
+      final Column column = OntologyBindingRules.resolveColumn(table, path);
+      return column != null
+          && (column.getConstraint() == ColumnConstraint.NOT_NULL
+              || enforcesKeys() && inPrimaryKey(column));
+    }
+
+    private boolean enforcesKeys() {
+      return table.getServiceType() != null
+          && ENGINES_THAT_ENFORCE_KEYS.contains(table.getServiceType().value());
+    }
+
+    /** A declared primary or unique key whose columns are all in the subject key. */
+    private boolean declaresTableKey(final List<List<String>> key) {
+      final Set<String> names = topLevelNames(key);
+      return listOrEmpty(table.getTableConstraints()).stream()
+          .filter(constraint -> isKey(constraint.getConstraintType()))
+          .map(TableConstraint::getColumns)
+          .anyMatch(columns -> !nullOrEmpty(columns) && names.containsAll(columns));
+    }
+
+    private boolean declaresColumnKey(final List<List<String>> key) {
+      return key.stream()
+          .map(path -> OntologyBindingRules.resolveColumn(table, path))
+          .filter(Objects::nonNull)
+          .map(Column::getConstraint)
+          .anyMatch(
+              constraint ->
+                  constraint == ColumnConstraint.PRIMARY_KEY
+                      || constraint == ColumnConstraint.UNIQUE);
+    }
+
+    private boolean inPrimaryKey(final Column column) {
+      return column.getConstraint() == ColumnConstraint.PRIMARY_KEY
+          || listOrEmpty(table.getTableConstraints()).stream()
+              .filter(
+                  constraint ->
+                      constraint.getConstraintType() == TableConstraint.ConstraintType.PRIMARY_KEY)
+              .anyMatch(
+                  constraint -> listOrEmpty(constraint.getColumns()).contains(column.getName()));
+    }
+
+    private static boolean isKey(final TableConstraint.ConstraintType type) {
+      return type == TableConstraint.ConstraintType.PRIMARY_KEY
+          || type == TableConstraint.ConstraintType.UNIQUE;
+    }
+
+    /** The names of the key's columns that sit at the top of the table, which constraints name. */
+    private static Set<String> topLevelNames(final List<List<String>> key) {
+      return key.stream()
+          .filter(path -> path.size() == 1)
+          .map(List::getFirst)
+          .collect(Collectors.toSet());
+    }
+  }
+}

@@ -201,6 +201,26 @@ public interface OntologyConceptBindingDAO {
   List<BindingRow> listFirstTablesForConcepts(
       @BindList("conceptIds") List<String> conceptIds, @Bind("perConcept") int perConcept);
 
+  /**
+   * For each concept, its identity table row first and then its other table rows in asset id
+   * order, up to {@code perConcept} rows, in one statement.
+   */
+  @SqlQuery(
+      "SELECT "
+          + COLUMNS
+          + " FROM (SELECT "
+          + COLUMNS
+          + ", ROW_NUMBER() OVER (PARTITION BY conceptId ORDER BY "
+          + "CASE WHEN bindingRole = '"
+          + IDENTITY_ROLE
+          + "' THEN 0 ELSE 1 END ASC, assetId ASC) AS bindingOrder "
+          + "FROM ontology_concept_binding WHERE conceptId IN (<conceptIds>) "
+          + "AND assetType = 'table') ranked "
+          + "WHERE bindingOrder <= :perConcept ORDER BY conceptId ASC, assetId ASC")
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listIdentityFirstTablesForConcepts(
+      @BindList("conceptIds") List<String> conceptIds, @Bind("perConcept") int perConcept);
+
   /** The identity table rows of these concepts. A concept holds at most one live identity table. */
   @SqlQuery(
       "SELECT "
