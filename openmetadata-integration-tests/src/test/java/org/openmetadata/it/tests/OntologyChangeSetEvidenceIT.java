@@ -270,14 +270,10 @@ class OntologyChangeSetEvidenceIT extends BaseOntologyApprovalIT {
     final List<String> events = storedEvents(draft, CREATED, UPDATED, APPLIED);
     for (final String event : events) {
       assertFalse(event.contains(customers.getId().toString()), event);
-      for (final JsonNode operation : storedOperations(event)) {
-        assertFalse(operation.has("evidence"), event);
-        assertFalse(operation.has("withheldEvidenceCount"), event);
-      }
+      assertTrue(storedOperations(event).isMissingNode(), event);
     }
-    for (final String type : List.of(CREATED, APPLIED)) {
-      final JsonNode operations = storedOperations(ofType(events, type).getFirst());
-      assertEquals(supported.getId().toString(), operations.path(0).path("id").asText(), type);
+    for (final String type : List.of(CREATED, UPDATED, APPLIED)) {
+      assertFalse(ofType(events, type).isEmpty(), type);
     }
     assertEquals(named, applied.getOperations().getFirst().getEvidence());
     assertEquals(named, read(admin(), draft).getOperations().getFirst().getEvidence());
