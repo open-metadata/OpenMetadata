@@ -48,6 +48,11 @@ final class OntologySelectText {
     return sql.sql(limitsWithTop ? "SELECT TOP " + limit + " " : "SELECT ");
   }
 
+  /** {@code SELECT} with no row limit, ready for its list. */
+  TypedStatement.Builder selectAll() {
+    return sql.sql("SELECT ");
+  }
+
   /**
    * Opens a derived table after {@code FROM} and returns the writer of the SELECT inside it, whose
    * lines are indented. That SELECT is {@code DISTINCT} and carries no row limit.

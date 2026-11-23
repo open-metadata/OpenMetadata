@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.RecordStatement;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Ask;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
@@ -67,11 +68,17 @@ final class OntologyStatementGoldens {
   static List<Golden> all() {
     final List<Golden> goldens = new ArrayList<>();
     for (final SqlEngineFamily family : SERVICE_TYPES.keySet()) {
-      for (final Shape shape : OntologyMappingShapes.all()) {
+      for (final Shape shape : shapes()) {
         shape.asks().forEach(ask -> goldens.add(new Golden(family, shape, ask)));
       }
     }
     return goldens;
+  }
+
+  /** The six mapping shapes, then the six that hold the link counts of a relation. */
+  static List<Shape> shapes() {
+    return Stream.concat(OntologyMappingShapes.all().stream(), OntologyLinkShapes.all().stream())
+        .toList();
   }
 
   private static Map<SqlEngineFamily, String> serviceTypes() {
