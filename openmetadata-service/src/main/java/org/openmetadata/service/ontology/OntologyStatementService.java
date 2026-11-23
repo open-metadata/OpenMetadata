@@ -286,7 +286,7 @@ public final class OntologyStatementService {
     final OntologyConcept row =
         (OntologyConcept) catalog.working(access, Entity.ONTOLOGY_CONCEPT, classId);
     store.requireLiveOntology(row);
-    final OntologyVersion version = OntologyVersion.release(dao, row.getOntology());
+    final OntologyVersion version = activeRelease(access, row);
     final OntologyConcept declared =
         (OntologyConcept)
             version.declared(
@@ -300,6 +300,20 @@ public final class OntologyStatementService {
                     other -> new IllegalStateException("A class belongs to its own ontology")),
                 classId);
     return new Subject(declared, row.getOntology(), version);
+  }
+
+  /**
+   * The active release of the ontology of {@code row}. An ontology with none is a 404 for a reader
+   * who may view the class, and the refusal of the right comes first for one who may not.
+   */
+  private OntologyVersion activeRelease(final Access access, final OntologyConcept row) {
+    try {
+      return OntologyVersion.release(dao, row.getOntology());
+    } catch (final EntityNotFoundException noRelease) {
+      catalog.authorizedWorking(
+          access, Entity.ONTOLOGY_CONCEPT, row.getId(), MetadataOperation.VIEW_BASIC);
+      throw noRelease;
+    }
   }
 
   private static MappedTable identity(
