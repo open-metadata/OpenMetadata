@@ -30,7 +30,7 @@ import org.openmetadata.service.ontology.sql.TypedStatement.Part;
  * The engines that read a name, a string and a search pattern the same way. Two engines of one
  * dialect can still read a backslash differently, so the family writes them, not the dialect.
  *
- * <p>{@link #inline} is the one place where a value becomes statement text. A service type is
+ * <p>{@link #finish} is the one place where a value becomes statement text. A service type is
  * listed only when its engine reads what its family writes; any other type is a named 400
  * (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
  */
@@ -147,6 +147,15 @@ public enum SqlEngineFamily {
    * that looks for {@code :name} parameters in the text finds none and reads back the colon.
    */
   public String inline(final TypedStatement statement) {
+    return finish(statement).escapedSql();
+  }
+
+  /**
+   * Both finished forms of {@code statement}, written once: the text a person reads, and that text
+   * with every colon written {@code \:}. The second form is the one to run through a reader of
+   * {@code :name} parameters. The first would start a parameter at each colon there.
+   */
+  public FinishedStatement finish(final TypedStatement statement) {
     final StringBuilder text = new StringBuilder();
     for (final Part part : statement.parts()) {
       text.append(
@@ -158,7 +167,7 @@ public enum SqlEngineFamily {
                 + wildcards.clause();
           });
     }
-    return escapeColons(text.toString());
+    return new FinishedStatement(text.toString(), escapeColons(text.toString()));
   }
 
   /** The form of {@code statement} that a driver binds, with each value as a parameter. */

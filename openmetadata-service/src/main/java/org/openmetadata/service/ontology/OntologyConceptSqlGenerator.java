@@ -14,39 +14,62 @@
 package org.openmetadata.service.ontology;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.ontology.OntologyRecordMapping.conflict;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.BiFunction;
-import java.util.function.Function;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
+import java.util.function.Supplier;
 import org.openmetadata.schema.api.data.OntologyConceptQueryDialect;
+import org.openmetadata.schema.api.data.OntologyStatementColumn;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.ontology.OntologyHopJoins.ColumnPair;
+import org.openmetadata.service.ontology.OntologyHopJoins.Join;
+import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
+import org.openmetadata.service.ontology.OntologyRecordMapping.MappedClass;
+import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
+import org.openmetadata.service.ontology.OntologyRecordMapping.PropertyColumn;
+import org.openmetadata.service.ontology.OntologyRelationPath.Joined;
 import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 import org.openmetadata.service.ontology.sql.TypedRowFilter;
 import org.openmetadata.service.ontology.sql.TypedStatement;
+import org.openmetadata.service.ontology.sql.TypedValue;
+import org.openmetadata.service.ontology.sql.TypedValues;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
- * Builds the SELECT a concept's table bindings describe, with one JOIN per search-around hop. It
- * reads no database: callers pass the bound tables the reader may view
- * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension). The statement keeps the
- * rows that the row filter of each table it reads keeps. It is built as a {@link TypedStatement},
- * so the engine family of the first table writes every name and every filter value
+ * Builds every SELECT that the table bindings of a class describe. It reads no database: callers
+ * pass the bound tables the reader may view. Each statement keeps the rows that the row filter of
+ * each table it reads keeps. It is built as a {@link TypedStatement}, so the engine family of the
+ * first table writes every name and every value
  * (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
+ *
+ * <p>{@link #find}, {@link #open}, {@link #expand}, {@link #count} and {@link #top} are about
+ * records. A record is a row of the identity table whose subject key holds no null, and each of
+ * these statements starts from that table
+ * (ADR:2026-11-22-record-statements-start-from-the-identity-table). {@link #generate} lists the
+ * rows that search-around hops reach
+ * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
  */
 public final class OntologyConceptSqlGenerator {
   public static final int ROW_LIMIT = 50;
-  private static final String NO_VISIBLE_TABLE =
+  public static final int FIND_ROWS = 25;
+  public static final int EXPAND_ROWS = 25;
+  public static final int OPEN_ROWS = 100;
+  public static final int TOP_RECORDS = 8;
+  static final String NO_VISIBLE_TABLE =
       "has no bound table you can view among its first "
           + OntologyConceptQueryService.TABLE_BINDINGS_READ
           + " table bindings";
+  private static final String FIRST = alias(0);
+  private static final String COUNT = "COUNT(*) AS records";
+  private static final String INNER_JOIN = "JOIN";
+  private static final String LEFT_JOIN = "LEFT JOIN";
 
   /**
    * One table bound to one concept, as that concept binds it.
@@ -55,7 +78,9 @@ public final class OntologyConceptSqlGenerator {
    * @param objectColumns the column each object property is bound to, a foreign key to the target
    *     concept's identifier column
    * @param identifier the column bound to the concept's identifier property, or empty
-   * @param rowFilter the binding's row filter with its values parsed, or null when it has none
+   * @param rowFilter the binding's row filter with its values parsed, or null when it has none. It
+   *     is asked only for a table the statement reads, and a stored filter that no longer parses
+   *     is a 400 then
    */
   public record BoundTable(
       String fullyQualifiedName,
@@ -64,7 +89,7 @@ public final class OntologyConceptSqlGenerator {
       Map<UUID, List<String>> objectColumns,
       List<String> identifier,
       List<TableConstraint> constraints,
-      TypedRowFilter rowFilter) {
+      Supplier<TypedRowFilter> rowFilter) {
     /** A table whose binding has no row filter. */
     public BoundTable(
         final String fullyQualifiedName,
@@ -73,11 +98,21 @@ public final class OntologyConceptSqlGenerator {
         final Map<UUID, List<String>> objectColumns,
         final List<String> identifier,
         final List<TableConstraint> constraints) {
-      this(fullyQualifiedName, serviceType, columns, objectColumns, identifier, constraints, null);
+      this(
+          fullyQualifiedName,
+          serviceType,
+          columns,
+          objectColumns,
+          identifier,
+          constraints,
+          () -> null);
     }
   }
 
-  /** A concept and the tables it binds that the reader may view, in asset id order. */
+  /**
+   * A concept and the tables it binds that the reader may view, in asset id order. The concept a
+   * statement starts from holds the one table that its bindings pick, or no table.
+   */
   public record BoundConcept(String label, List<BoundTable> tables) {}
 
   /**
@@ -93,21 +128,53 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
+  /**
+   * The statement over search-around hops in its two finished forms.
+   *
+   * @param sql the form a person reads
+   * @param escapedSql the form a reader of {@code :name} parameters runs
+   */
   public record Generated(
       String sql,
+      String escapedSql,
       OntologyConceptQueryDialect dialect,
       String service,
       String serviceType,
       List<String> tables) {}
 
-  private record ColumnPair(List<String> left, List<String> right) {}
+  /**
+   * A statement about the records of a class.
+   *
+   * @param columns what each result column holds, in order
+   * @param rowCap the most rows a reader takes
+   * @param extraRow whether the statement asks for one row more than {@code rowCap}
+   * @param read the tables the statement reads, in join order
+   */
+  record RecordStatement(
+      TypedStatement text,
+      SqlEngineFamily family,
+      List<OntologyStatementColumn> columns,
+      int rowCap,
+      boolean extraRow,
+      List<MappedTable> read) {}
 
-  private record Join(BoundTable table, List<ColumnPair> on) {}
+  /** One statement about records while it is written. */
+  private static final class Draft {
+    private final SqlEngineFamily family;
+    private final TypedStatement.Builder sql = TypedStatement.builder();
+    private final OntologySelectText select;
+    private final OntologyStatementProjection list = new OntologyStatementProjection();
+    private final List<MappedTable> read = new ArrayList<>();
 
-  private record Step(int position, Hop hop, BoundTable previous) {
-    BadRequestException failure(final String reason, final Object... args) {
-      return new BadRequestException(
-          String.format("Hop %d (%s)", position, hop.label()) + String.format(reason, args));
+    Draft(final MappedTable first) {
+      family = SqlEngineFamily.ofServiceType(first.serviceType());
+      select = new OntologySelectText(sql, family.dialect());
+      read.add(first);
+    }
+
+    RecordStatement finished(final int rowCap, final boolean extraRow) {
+      return new RecordStatement(
+          sql.build(), family, list.columns(), rowCap, extraRow, List.copyOf(read));
     }
   }
 
@@ -116,13 +183,15 @@ public final class OntologyConceptSqlGenerator {
   public static Generated generate(final BoundConcept root, final List<Hop> hops) {
     final BoundTable first = rootTable(root);
     final SqlEngineFamily family = SqlEngineFamily.ofServiceType(first.serviceType());
-    final List<Join> joins = joins(first, hops);
+    final List<Join> joins = OntologyHopJoins.joins(first, hops);
     final List<BoundTable> read = new ArrayList<>(List.of(first));
     joins.forEach(join -> read.add(join.table()));
+    final var finished = family.finish(statement(family.dialect(), read, joins));
     return new Generated(
-        family.inline(statement(family.dialect(), read, joins)),
+        finished.sql(),
+        finished.escapedSql(),
         family.dialect(),
-        fqnParts(first, 1).getFirst(),
+        fqnParts(first.fullyQualifiedName(), 1).getFirst(),
         first.serviceType(),
         read.stream().map(BoundTable::fullyQualifiedName).toList());
   }
@@ -131,238 +200,226 @@ public final class OntologyConceptSqlGenerator {
     return SqlEngineFamily.ofServiceType(serviceType).dialect();
   }
 
+  /** The key, the display name and the bound columns of the identity table, at most 25 rows. */
+  static RecordStatement find(final MappedClass type, final String matchText) {
+    final MappedTable identity = type.identity();
+    final Draft draft = new Draft(identity);
+    draft.list.key(type, FIRST).values(type, identity, FIRST);
+    draft.list.writeTo(draft.select.select(FIND_ROWS));
+    draft.select.from(identity.fullyQualifiedName(), FIRST);
+    keyIsSet(draft.select, identity, FIRST);
+    rowFilter(draft.select, identity, FIRST);
+    if (matchText != null && !matchText.isEmpty()) {
+      match(draft.select, type, matchText);
+    }
+    draft.select.limit(FIND_ROWS);
+    return draft.finished(FIND_ROWS, false);
+  }
+
+  /**
+   * Every bound column of one record. A contributing table joins on the subject key with a {@code
+   * LEFT JOIN} that carries its row filter, so a record with no contributing row still opens, and
+   * several contributing rows for one key give several rows.
+   */
+  static RecordStatement open(
+      final MappedClass type, final List<MappedTable> contributing, final List<?> key) {
+    final MappedTable identity = type.identity();
+    final List<TypedValue> values = TypedValues.key(identity.key(), key);
+    final List<MappedTable> joined =
+        contributing.stream().filter(table -> !type.dataColumns(table).isEmpty()).toList();
+    final Draft draft = new Draft(identity);
+    draft.list.key(type, FIRST).values(type, identity, FIRST);
+    for (int index = 0; index < joined.size(); index++) {
+      draft.list.values(type, joined.get(index), alias(index + 1));
+    }
+    draft.list.writeTo(draft.select.select(OPEN_ROWS + 1));
+    draft.select.from(identity.fullyQualifiedName(), FIRST);
+    for (int index = 0; index < joined.size(); index++) {
+      leftJoin(draft, type, joined.get(index), alias(index + 1));
+    }
+    keyEquals(draft.select, identity, values);
+    rowFilter(draft.select, identity, FIRST);
+    draft.select.limit(OPEN_ROWS + 1);
+    return draft.finished(OPEN_ROWS, true);
+  }
+
+  /**
+   * The records that one record relates to: the key of the start record, then the key and the
+   * display name of each related record. It asks for one row more than a page holds.
+   */
+  static RecordStatement expand(final OntologyRelationPath path, final List<?> key) {
+    final MappedTable identity = path.start().identity();
+    final List<TypedValue> values = TypedValues.key(identity.key(), key);
+    final String last = alias(path.joins().size());
+    final Draft draft = new Draft(identity);
+    draft.list.key(path.start(), FIRST).key(path.related(), last).displayName(path.related(), last);
+    draft.list.writeTo(draft.select.select(EXPAND_ROWS + 1));
+    chain(draft, path);
+    keyEquals(draft.select, identity, values);
+    chainFilters(draft.select, path);
+    draft.select.limit(EXPAND_ROWS + 1);
+    return draft.finished(EXPAND_ROWS, true);
+  }
+
+  /** The number of records of the class in one row: the distinct keys of its identity table. */
+  static RecordStatement count(final MappedClass type) {
+    final MappedTable identity = type.identity();
+    final Draft draft = new Draft(identity);
+    draft.list.count(type);
+    draft.select.select(1).sql(COUNT);
+    final OntologySelectText keys = draft.select.fromDistinct(draft.family.dialect());
+    final List<List<String>> key = identity.keyPaths();
+    for (int part = 0; part < key.size(); part++) {
+      draft.sql.sql(part == 0 ? "" : ", ").column(FIRST, key.get(part)).sql(" AS k" + part);
+    }
+    keys.from(identity.fullyQualifiedName(), FIRST);
+    keyIsSet(keys, identity, FIRST);
+    rowFilter(keys, identity, FIRST);
+    draft.select.closeDerived("k");
+    draft.select.limit(1);
+    return draft.finished(1, false);
+  }
+
+  /**
+   * The records of the start class that relate to the most records along the path, each with its
+   * key, its display name and the number of related rows it joins.
+   */
+  static RecordStatement top(final OntologyRelationPath path) {
+    final MappedTable identity = path.start().identity();
+    final Draft draft = new Draft(identity);
+    draft.list.key(path.start(), FIRST).displayName(path.start(), FIRST);
+    draft.list.writeTo(draft.select.select(TOP_RECORDS)).sql(", " + COUNT);
+    chain(draft, path);
+    keyIsSet(draft.select, identity, FIRST);
+    chainFilters(draft.select, path);
+    draft.list.writeTo(draft.select.clause("GROUP BY"));
+    draft.select.clause("ORDER BY").sql("records DESC");
+    identity.keyPaths().forEach(part -> draft.sql.sql(", ").column(FIRST, part));
+    draft.select.limit(TOP_RECORDS);
+    draft.list.count(path.related());
+    return draft.finished(TOP_RECORDS, false);
+  }
+
+  /**
+   * Text with no uppercase letter matches without regard to case. Text with an uppercase letter
+   * matches as written, because the text reaches the statement only as the pattern that {@link
+   * TypedValues#searchText} parsed and is never rewritten on the way.
+   */
+  private static void match(
+      final OntologySelectText select, final MappedClass type, final String matchText) {
+    final PropertyColumn name =
+        type.displayName()
+            .orElseThrow(
+                () ->
+                    conflict(
+                        "Class %s binds no display name column on its identity table, so it takes"
+                            + " no match text",
+                        type.iri()));
+    final TypedValue text = TypedValues.searchText(type.identity().require(name.path()), matchText);
+    final boolean anyCase = matchText.equals(matchText.toLowerCase(Locale.ROOT));
+    final TypedStatement.Builder sql = select.where();
+    if (anyCase) {
+      sql.sql("LOWER(").column(FIRST, name.path()).sql(")");
+    } else {
+      sql.column(FIRST, name.path());
+    }
+    sql.sql(" LIKE ").contains(text);
+  }
+
+  private static void leftJoin(
+      final Draft draft, final MappedClass type, final MappedTable table, final String alias) {
+    requireSameDatabase(type, table);
+    final TypedStatement.Builder on =
+        draft.select.join(LEFT_JOIN, table.fullyQualifiedName(), alias);
+    equalColumns(on, type.keyPairs(table), FIRST, alias);
+    final TypedRowFilter filter = table.filter();
+    if (filter != null) {
+      filter.appendTo(on.sql(" AND "), alias);
+    }
+    draft.read.add(table);
+  }
+
+  /** The start table, then one inner join for each table of the path. */
+  private static void chain(final Draft draft, final OntologyRelationPath path) {
+    draft.select.from(path.start().identity().fullyQualifiedName(), FIRST);
+    for (int index = 0; index < path.joins().size(); index++) {
+      final Joined joined = path.joins().get(index);
+      requireSameDatabase(path.start(), joined.table());
+      equalColumns(
+          draft.select.join(INNER_JOIN, joined.table().fullyQualifiedName(), alias(index + 1)),
+          joined.on(),
+          alias(index),
+          alias(index + 1));
+      draft.read.add(joined.table());
+    }
+  }
+
+  /** The row filter of every table on the path, and a related key that holds no null. */
+  private static void chainFilters(
+      final OntologySelectText select, final OntologyRelationPath path) {
+    rowFilter(select, path.start().identity(), FIRST);
+    final int last = path.joins().size() - 1;
+    for (int index = 0; index <= last; index++) {
+      final MappedTable table = path.joins().get(index).table();
+      if (index == last) {
+        keyIsSet(select, table, alias(index + 1));
+      }
+      rowFilter(select, table, alias(index + 1));
+    }
+  }
+
+  private static void equalColumns(
+      final TypedStatement.Builder on,
+      final List<JoinPair> pairs,
+      final String previous,
+      final String joined) {
+    for (int index = 0; index < pairs.size(); index++) {
+      on.sql(index == 0 ? "" : " AND ")
+          .column(joined, pairs.get(index).joined())
+          .sql(" = ")
+          .column(previous, pairs.get(index).previous());
+    }
+  }
+
+  private static void keyIsSet(
+      final OntologySelectText select, final MappedTable table, final String alias) {
+    // A key column that left the table is a 409 here, before any text names it.
+    table.key();
+    table.keyPaths().forEach(part -> select.where().column(alias, part).sql(" IS NOT NULL"));
+  }
+
+  private static void keyEquals(
+      final OntologySelectText select, final MappedTable identity, final List<TypedValue> values) {
+    final List<List<String>> key = identity.keyPaths();
+    for (int part = 0; part < key.size(); part++) {
+      select.where().column(FIRST, key.get(part)).sql(" = ").value(values.get(part));
+    }
+  }
+
+  private static void rowFilter(
+      final OntologySelectText select, final MappedTable table, final String alias) {
+    final TypedRowFilter filter = table.filter();
+    if (filter != null) {
+      filter.appendTo(select.where(), alias);
+    }
+  }
+
+  /** A statement names {@code schema.table}, so every table it reads sits in one database. */
+  private static void requireSameDatabase(final MappedClass type, final MappedTable table) {
+    if (!type.identity().database().equals(table.database())) {
+      throw conflict(
+          "Table %s is in another database than the identity table of class %s",
+          table.fullyQualifiedName(), type.iri());
+    }
+  }
+
+  /** The one table a statement starts from, which its caller found from the table bindings. */
   private static BoundTable rootTable(final BoundConcept root) {
     final List<BoundTable> tables = listOrEmpty(root.tables());
     if (tables.isEmpty()) {
       throw new BadRequestException(String.format("Concept %s %s", root.label(), NO_VISIBLE_TABLE));
     }
-    return tables.stream()
-        .filter(table -> !table.columns().isEmpty())
-        .findFirst()
-        .orElse(tables.getFirst());
-  }
-
-  private static List<Join> joins(final BoundTable first, final List<Hop> hops) {
-    final List<Join> joins = new ArrayList<>();
-    BoundTable previous = first;
-    for (int index = 0; index < hops.size(); index++) {
-      final Join join = join(new Step(index + 1, hops.get(index), previous), fqnParts(first, 2));
-      joins.add(join);
-      previous = join.table();
-    }
-    return joins;
-  }
-
-  /**
-   * A bound hop property follows its binding: through a foreign key on the bound column, else to
-   * the other table's identifier. An unbound one whose declared inverse is bound takes the
-   * converse of the join a hop over the inverse would take back. Otherwise it follows the one
-   * foreign key between the tables.
-   */
-  private static Join join(final Step step, final List<String> database) {
-    final List<BoundTable> candidates =
-        candidates(step).stream().filter(table -> database.equals(fqnParts(table, 2))).toList();
-    final BoundTable previous = step.previous();
-    final UUID property = step.hop().property();
-    final Optional<UUID> boundInverse =
-        step.hop().otherInverse().filter(inverse -> isBound(previous, candidates, inverse));
-    final Optional<Join> join;
-    if (isBound(previous, candidates, property)) {
-      join = bindingJoin(step, candidates, property, false);
-    } else if (boundInverse.isPresent()) {
-      join = bindingJoin(step, candidates, boundInverse.get(), true);
-    } else {
-      join = firstJoin(candidates, table -> onlyKeyPairs(step, table));
-    }
-    return join.orElseThrow(
-        () ->
-            step.failure(
-                ": no foreign key or object-property binding joins %s to a table bound to %s",
-                step.previous().fullyQualifiedName(), step.hop().target().label()));
-  }
-
-  private static List<BoundTable> candidates(final Step step) {
-    final BoundConcept target = step.hop().target();
-    if (listOrEmpty(target.tables()).isEmpty()) {
-      throw step.failure(" reaches concept %s, which %s", target.label(), NO_VISIBLE_TABLE);
-    }
-    return target.tables();
-  }
-
-  private static boolean isBound(
-      final BoundTable previous, final List<BoundTable> candidates, final UUID property) {
-    return previous.objectColumns().containsKey(property)
-        || candidates.stream().anyMatch(table -> table.objectColumns().containsKey(property));
-  }
-
-  private static Optional<Join> firstJoin(
-      final List<BoundTable> candidates, final Function<BoundTable, List<ColumnPair>> pairs) {
-    for (final BoundTable candidate : candidates) {
-      final List<ColumnPair> on = pairs.apply(candidate);
-      if (!on.isEmpty()) {
-        return Optional.of(new Join(candidate, on));
-      }
-    }
-    return Optional.empty();
-  }
-
-  /**
-   * Follows a bound property, or takes the converse of a hop over a bound inverse from each
-   * candidate back to the previous table. Every candidate's key equal to the bound column is tried
-   * before any candidate's key that contains it, and both before the identifier join.
-   */
-  private static Optional<Join> bindingJoin(
-      final Step step,
-      final List<BoundTable> candidates,
-      final UUID property,
-      final boolean overInverse) {
-    final BoundTable previous = step.previous();
-    final Function<BiFunction<BoundTable, BoundTable, List<ColumnPair>>, Optional<Join>> pass =
-        pairs ->
-            firstJoin(
-                candidates,
-                table ->
-                    overInverse
-                        ? converse(pairs.apply(table, previous))
-                        : pairs.apply(previous, table));
-    return pass.apply((from, to) -> equalKeyPairs(from, to, property))
-        .or(() -> pass.apply((from, to) -> containingKeyPairs(step, from, to, property)))
-        .or(() -> pass.apply((from, to) -> bindingPairs(from, to, property)));
-  }
-
-  /**
-   * The table that binds {@code property}, {@code from} winning over {@code to} as in {@link
-   * #bindingPairs}, with its bound column and its keys to the other table.
-   */
-  private record BoundKeys(boolean reversed, List<String> bound, List<TableConstraint> keys) {
-    static Optional<BoundKeys> of(final BoundTable from, final BoundTable to, final UUID property) {
-      final boolean reversed = !from.objectColumns().containsKey(property);
-      final BoundTable owner = reversed ? to : from;
-      return Optional.ofNullable(owner.objectColumns().get(property))
-          .map(bound -> new BoundKeys(reversed, bound, foreignKeys(owner, reversed ? from : to)));
-    }
-  }
-
-  private static List<ColumnPair> equalKeyPairs(
-      final BoundTable from, final BoundTable to, final UUID property) {
-    return BoundKeys.of(from, to, property)
-        .flatMap(
-            bound ->
-                bound.keys().stream()
-                    .filter(key -> key.getColumns().equals(bound.bound()))
-                    .findFirst()
-                    .map(key -> pairs(key, bound.reversed())))
-        .orElse(List.of());
-  }
-
-  /** The one key that contains the bound column orients and joins on all of its columns. */
-  private static List<ColumnPair> containingKeyPairs(
-      final Step step, final BoundTable from, final BoundTable to, final UUID property) {
-    final BoundKeys found = BoundKeys.of(from, to, property).orElse(null);
-    if (found == null || found.bound().size() != 1) {
-      return List.of();
-    }
-    final String column = found.bound().getFirst();
-    final List<TableConstraint> containing =
-        found.keys().stream().filter(key -> key.getColumns().contains(column)).toList();
-    if (containing.size() > 1) {
-      throw step.failure(
-          ": %s is in several foreign keys between %s and %s",
-          column,
-          step.previous().fullyQualifiedName(),
-          (from == step.previous() ? to : from).fullyQualifiedName());
-    }
-    return containing.isEmpty() ? List.of() : pairs(containing.getFirst(), found.reversed());
-  }
-
-  private static BadRequestException severalKeys(final Step step, final BoundTable candidate) {
-    return step.failure(
-        ": several foreign keys join %s and %s; bind the %s property to one of their columns",
-        step.previous().fullyQualifiedName(), candidate.fullyQualifiedName(), step.hop().label());
-  }
-
-  private static List<ColumnPair> onlyKeyPairs(final Step step, final BoundTable candidate) {
-    final List<TableConstraint> outgoing = foreignKeys(step.previous(), candidate);
-    final boolean toItself =
-        candidate.fullyQualifiedName().equals(step.previous().fullyQualifiedName());
-    // A key from a table to itself is both outgoing and incoming; count it once.
-    final List<TableConstraint> incoming =
-        toItself ? List.of() : foreignKeys(candidate, step.previous());
-    if (outgoing.size() + incoming.size() > 1) {
-      throw severalKeys(step, candidate);
-    }
-    // The property and its inverse read the key in opposite directions, and neither says which.
-    if (toItself && !outgoing.isEmpty() && step.hop().otherInverse().isPresent()) {
-      final TableConstraint key = outgoing.getFirst();
-      throw step.failure(
-          ": the foreign key from %s to %s joins %s to itself in either direction;"
-              + " bind the %s property or its inverse to %s%s",
-          String.join(", ", key.getColumns()),
-          pairs(key, false).stream()
-              .map(pair -> String.join(".", pair.right()))
-              .collect(Collectors.joining(", ")),
-          candidate.fullyQualifiedName(),
-          step.hop().label(),
-          key.getColumns().size() > 1 ? "one of " : "",
-          String.join(", ", key.getColumns()));
-    }
-    return outgoing.isEmpty()
-        ? incoming.stream().findFirst().map(key -> pairs(key, true)).orElse(List.of())
-        : pairs(outgoing.getFirst(), false);
-  }
-
-  private static List<TableConstraint> foreignKeys(
-      final BoundTable owner, final BoundTable referred) {
-    return listOrEmpty(owner.constraints()).stream()
-        .filter(
-            constraint ->
-                constraint.getConstraintType() == TableConstraint.ConstraintType.FOREIGN_KEY)
-        .filter(constraint -> refersTo(constraint, referred.fullyQualifiedName()))
-        .toList();
-  }
-
-  private static boolean refersTo(final TableConstraint constraint, final String table) {
-    final List<String> referred = listOrEmpty(constraint.getReferredColumns());
-    return !referred.isEmpty()
-        && referred.size() == listOrEmpty(constraint.getColumns()).size()
-        && referred.stream().allMatch(column -> table.equals(tableOf(column)));
-  }
-
-  private static String tableOf(final String column) {
-    return FullyQualifiedName.split(column).length < 5
-        ? ""
-        : FullyQualifiedName.getTableFQN(column);
-  }
-
-  private static List<ColumnPair> pairs(final TableConstraint constraint, final boolean reversed) {
-    return IntStream.range(0, constraint.getColumns().size())
-        .mapToObj(
-            index -> {
-              final List<String> local = List.of(constraint.getColumns().get(index));
-              final List<String> remote =
-                  List.of(
-                      FullyQualifiedName.unquoteName(
-                          FullyQualifiedName.getColumnName(
-                              constraint.getReferredColumns().get(index))));
-              return reversed ? new ColumnPair(remote, local) : new ColumnPair(local, remote);
-            })
-        .toList();
-  }
-
-  private static List<ColumnPair> bindingPairs(
-      final BoundTable from, final BoundTable to, final UUID property) {
-    final List<String> outgoing = from.objectColumns().get(property);
-    if (outgoing != null && !to.identifier().isEmpty()) {
-      return List.of(new ColumnPair(outgoing, to.identifier()));
-    }
-    final List<String> incoming = to.objectColumns().get(property);
-    return incoming != null && !from.identifier().isEmpty()
-        ? List.of(new ColumnPair(from.identifier(), incoming))
-        : List.of();
-  }
-
-  private static List<ColumnPair> converse(final List<ColumnPair> pairs) {
-    return pairs.stream().map(pair -> new ColumnPair(pair.right(), pair.left())).toList();
+    return tables.getFirst();
   }
 
   /**
@@ -374,17 +431,22 @@ public final class OntologyConceptSqlGenerator {
       final OntologyConceptQueryDialect dialect,
       final List<BoundTable> read,
       final List<Join> joins) {
-    final boolean top = dialect == OntologyConceptQueryDialect.TSQL;
     final boolean aliased = !joins.isEmpty();
     final TypedStatement.Builder sql = TypedStatement.builder();
-    sql.sql(top ? "SELECT TOP " + ROW_LIMIT + " " : "SELECT ");
-    selectList(sql, read.getLast(), aliased ? alias(joins.size()) : null);
-    sql.sql("\nFROM ");
-    tableName(sql, read.getFirst());
-    sql.sql(aliased ? " " + alias(0) : "");
-    IntStream.range(0, joins.size()).forEach(index -> joinLine(sql, joins.get(index), index + 1));
-    rowFilters(sql, read, aliased);
-    return sql.sql(top ? "" : "\nLIMIT " + ROW_LIMIT).build();
+    final OntologySelectText select = new OntologySelectText(sql, dialect);
+    selectList(select.select(ROW_LIMIT), read.getLast(), aliased ? alias(joins.size()) : null);
+    select.from(read.getFirst().fullyQualifiedName(), aliased ? FIRST : null);
+    for (int index = 0; index < joins.size(); index++) {
+      joinLine(select, joins.get(index), index + 1);
+    }
+    for (int index = 0; index < read.size(); index++) {
+      final TypedRowFilter filter = read.get(index).rowFilter().get();
+      if (filter != null) {
+        filter.appendTo(select.where(), aliased ? alias(index) : null);
+      }
+    }
+    select.limit(ROW_LIMIT);
+    return sql.build();
   }
 
   private static void selectList(
@@ -398,29 +460,15 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
-  private static void joinLine(final TypedStatement.Builder sql, final Join join, final int index) {
-    sql.sql("\nJOIN ");
-    tableName(sql, join.table());
-    sql.sql(" " + alias(index) + " ON ");
+  private static void joinLine(final OntologySelectText select, final Join join, final int index) {
+    final TypedStatement.Builder on =
+        select.join(INNER_JOIN, join.table().fullyQualifiedName(), alias(index));
     for (int pair = 0; pair < join.on().size(); pair++) {
-      sql.sql(pair == 0 ? "" : " AND ")
-          .column(alias(index - 1), join.on().get(pair).left())
+      final ColumnPair columns = join.on().get(pair);
+      on.sql(pair == 0 ? "" : " AND ")
+          .column(alias(index - 1), columns.left())
           .sql(" = ")
-          .column(alias(index), join.on().get(pair).right());
-    }
-  }
-
-  /** One predicate for each table read whose binding has a row filter, joined with AND. */
-  private static void rowFilters(
-      final TypedStatement.Builder sql, final List<BoundTable> read, final boolean aliased) {
-    final List<Integer> filtered =
-        IntStream.range(0, read.size())
-            .filter(index -> read.get(index).rowFilter() != null)
-            .boxed()
-            .toList();
-    for (final int index : filtered) {
-      sql.sql(index == filtered.getFirst() ? "\nWHERE " : "\n  AND ");
-      read.get(index).rowFilter().appendTo(sql, aliased ? alias(index) : null);
+          .column(alias(index), columns.right());
     }
   }
 
@@ -428,16 +476,9 @@ public final class OntologyConceptSqlGenerator {
     return "t" + index;
   }
 
-  private static void tableName(final TypedStatement.Builder sql, final BoundTable table) {
-    final String[] parts = FullyQualifiedName.split(table.fullyQualifiedName());
-    sql.name(FullyQualifiedName.unquoteName(parts[parts.length - 2]))
-        .sql(".")
-        .name(FullyQualifiedName.unquoteName(parts[parts.length - 1]));
-  }
-
   /** The first {@code count} unquoted FQN parts: 1 is the service, 2 its database too. */
-  private static List<String> fqnParts(final BoundTable table, final int count) {
-    return List.of(FullyQualifiedName.split(table.fullyQualifiedName())).subList(0, count).stream()
+  static List<String> fqnParts(final String tableFqn, final int count) {
+    return List.of(FullyQualifiedName.split(tableFqn)).subList(0, count).stream()
         .map(FullyQualifiedName::unquoteName)
         .toList();
   }

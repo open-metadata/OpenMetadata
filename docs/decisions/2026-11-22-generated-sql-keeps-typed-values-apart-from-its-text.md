@@ -1,7 +1,7 @@
 # Generated SQL keeps typed values apart from its text
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial)
+- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (finished text comes in a form to read and a form to run)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologySqlValueCasesTest`, `SqlEngineFamilyTest`, `TypedValuesTest`, `TypedStatementTest`, `OntologyConceptSqlGeneratorTest`, `OntologySqlLiteralIT`, `OntologyRowFilterValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (two of its rules
@@ -131,3 +131,22 @@ binding whose stored value does not parse is a 400 until someone fixes or remove
 
 Revisit the single finished form if a consumer must send a statement straight to a driver. That
 consumer needs the text without the backslashes, and the two forms must not be confused.
+
+## Amendment
+
+v2 (2026-11-22): finished text comes in two forms, and `SqlEngineFamily.finish` returns both from
+one pass over the statement. `sql` writes every colon as a colon and is the form a person reads.
+`escapedSql` writes every colon as `\:`. It is the only form to pass to a library that reads `:name`
+as a bind parameter, such as a SQLAlchemy `text()` call. `inline` returns `escapedSql`. Where this
+record says that finished text writes every colon as `\:`, read `escapedSql`.
+
+Only `SqlEngineFamily` writes either form, so the colon rule has one owner. A caller passes both
+forms on and never rewrites a statement.
+
+Every response that carries a statement returns both forms under those two names. The `sql` of
+`POST /v1/ontologyConcepts/{id}/query` writes every colon as a colon again, and that response gains
+`escapedSql`. A person who copies `sql` into a console no longer removes a backslash. A consumer
+that passed `sql` to a reader of `:name` parameters must pass `escapedSql` instead. A consumer that
+sends a statement straight to a driver sends `sql`, which answers the last consequence above. The
+statements that return both forms are in
+ADR:2026-11-22-record-statements-start-from-the-identity-table.

@@ -142,6 +142,25 @@ final class OntologyTableBindingChecks {
     return TypedValues.rowFilter(column, filter);
   }
 
+  /**
+   * The stored row filter of a binding, parsed again for a statement that reads the table, or null
+   * when the binding has none. The filter column may have changed its data type or left the table
+   * since the binding was saved, and a filter that no longer applies is a 400 that names the table.
+   */
+  static TypedRowFilter storedRowFilter(final Table table, final OntologyRowFilter filter) {
+    if (filter == null) {
+      return null;
+    }
+    try {
+      return typedRowFilter(table, filter);
+    } catch (final BadRequestException refused) {
+      throw new BadRequestException(
+          String.format(
+              "The row filter of %s no longer applies. %s",
+              table.getFullyQualifiedName(), refused.getMessage()));
+    }
+  }
+
   private static UUID databaseOf(final Table table) {
     return table.getDatabase().getId();
   }

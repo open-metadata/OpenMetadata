@@ -1,0 +1,140 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.ontology;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.openmetadata.schema.api.data.OntologyStatementDirection.FORWARD;
+import static org.openmetadata.schema.api.data.OntologyStatementDirection.INVERSE;
+import static org.openmetadata.service.ontology.OntologyMappingShapeModel.plan;
+import static org.openmetadata.service.ontology.OntologyMappingShapeModel.read;
+import static org.openmetadata.service.ontology.OntologyMappingShapeModel.sql;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_RELATION;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.COMPOSITE_KEY;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.FILTERED_IDENTITY;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
+
+import jakarta.ws.rs.ClientErrorException;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.RecordStatement;
+import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
+import org.openmetadata.service.security.AuthorizationException;
+
+/**
+ * The counting statements: the number of records of a class, and the records of a class that
+ * relate to the most records along one relation.
+ */
+class OntologyAggregateStatementTest {
+  private static final String POSTGRES = "Postgres";
+
+  @Test
+  void aClassCountCountsTheDistinctKeysThatTheRowFilterKeeps() {
+    final RecordStatement count =
+        OntologyConceptSqlGenerator.count(model(FILTERED_IDENTITY, POSTGRES).mapped("Person"));
+
+    assertEquals(
+        "SELECT COUNT(*) AS records\nFROM (\n  SELECT DISTINCT t0.id AS k0\n"
+            + "  FROM shop.parties t0\n  WHERE t0.id IS NOT NULL\n    AND t0.kind = 'person'\n"
+            + ") k\nLIMIT 1",
+        sql(count));
+    assertEquals(List.of("0 count Person"), plan(count));
+    assertEquals(List.of("parties"), read(count));
+    assertEquals(1, count.rowCap());
+    assertFalse(count.extraRow());
+  }
+
+  @Test
+  void aClassCountOverATwoColumnKeyCountsEachPairOnce() {
+    assertEquals(
+        "SELECT TOP 1 COUNT(*) AS records\nFROM (\n"
+            + "  SELECT DISTINCT t0.[tenant_id] AS k0, t0.[customer_id] AS k1\n"
+            + "  FROM [shop].[crm_customers] t0\n  WHERE t0.[tenant_id] IS NOT NULL\n"
+            + "    AND t0.[customer_id] IS NOT NULL\n) k",
+        sql(OntologyConceptSqlGenerator.count(model(COMPOSITE_KEY, "Mssql").mapped("Account"))));
+  }
+
+  @Test
+  void aClassCountNeedsTheIdentityTableOfTheClass() {
+    final OntologyMappingShapeModel hidden = model(COMPOSITE_KEY, POSTGRES).hide("crm_customers");
+
+    assertEquals(
+        "The identity table of class https://example.org/compositeKey#Account is not visible to"
+            + " you",
+        assertThrows(
+                AuthorizationException.class,
+                () -> OntologyConceptSqlGenerator.count(hidden.mapped("Account")))
+            .getMessage());
+  }
+
+  @Test
+  void aRelationCountRanksTheRecordsOfTheClassByTheRecordsTheyRelateTo() {
+    final RecordStatement top =
+        OntologyConceptSqlGenerator.top(
+            model(COLUMN_RELATION, "Mysql").path("Customer", "placedBy", INVERSE));
+
+    assertEquals(
+        "SELECT t0.`id`, t0.`name`, COUNT(*) AS records\nFROM `shop`.`customers` t0\n"
+            + "JOIN `shop`.`orders` t1 ON t1.`customer_id` = t0.`id`\n"
+            + "WHERE t0.`id` IS NOT NULL\n  AND t1.`id` IS NOT NULL\n"
+            + "GROUP BY t0.`id`, t0.`name`\nORDER BY records DESC, t0.`id`\nLIMIT 8",
+        sql(top));
+    assertEquals(
+        List.of("0 key Customer part 0", "1 displayName Customer customerName", "2 count Order"),
+        plan(top));
+    assertEquals(List.of("customers", "orders"), read(top));
+    assertEquals(8, top.rowCap());
+    assertFalse(top.extraRow());
+  }
+
+  @Test
+  void aRelationCountThroughALinkTableKeepsTheRowFilterOfEveryTable() {
+    final RecordStatement top =
+        OntologyConceptSqlGenerator.top(
+            OntologyExpandStatementTest.filteredLinkTable("Mssql")
+                .path("Order", "contains", FORWARD));
+
+    assertEquals(
+        "SELECT TOP 8 t0.[id], COUNT(*) AS records\nFROM [shop].[orders] t0\n"
+            + "JOIN [shop].[order_items] t1 ON t1.[order_id] = t0.[id]\n"
+            + "JOIN [shop].[products] t2 ON t2.[sku] = t1.[product_sku]\n"
+            + "WHERE t0.[id] IS NOT NULL\n  AND t0.[channel] = N'web'\n  AND t1.[quantity] > 0\n"
+            + "  AND t2.[sku] IS NOT NULL\n  AND t2.[title] <> N'Drill'\n"
+            + "GROUP BY t0.[id]\nORDER BY records DESC, t0.[id]",
+        sql(top));
+    assertEquals(List.of("0 key Order part 0", "1 count Product"), plan(top));
+  }
+
+  @Test
+  void aRelationCountFollowsOnlyTheJoinThatExpandFollows() {
+    final OntologyMappingShapeModel model = model(LINK_TABLE, POSTGRES).delete("order_items");
+
+    final ClientErrorException refused =
+        assertThrows(
+            ClientErrorException.class,
+            () -> OntologyConceptSqlGenerator.top(model.path("Order", "contains", FORWARD)));
+
+    assertEquals(409, refused.getResponse().getStatus());
+    assertEquals(
+        "Relation https://example.org/linkTable#contains has no join from class"
+            + " https://example.org/linkTable#Order to the identity table of class"
+            + " https://example.org/linkTable#Product",
+        refused.getMessage());
+  }
+
+  private static OntologyMappingShapeModel model(final Shape shape, final String serviceType) {
+    return new OntologyMappingShapeModel(shape, serviceType);
+  }
+}

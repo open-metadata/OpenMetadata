@@ -273,6 +273,20 @@ class SqlEngineFamilyTest {
   }
 
   @Test
+  void aFinishedStatementComesInAFormToReadAndAFormToRunFromOneText() {
+    final TypedStatement statement =
+        statement(sql -> sql.sql("SELECT ").name("a:b").sql(" = ").value(text(":name ::int \\:x")));
+
+    final FinishedStatement postgres = SqlEngineFamily.POSTGRES.finish(statement);
+    final FinishedStatement tsql = SqlEngineFamily.TSQL.finish(statement);
+
+    assertEquals("SELECT \"a:b\" = E':name ::int \\\\:x'", postgres.sql());
+    assertEquals("SELECT \"a\\:b\" = E'\\:name \\:\\:int \\\\\\:x'", postgres.escapedSql());
+    assertEquals("SELECT [a:b] = N':name ::int \\:x'", tsql.sql());
+    assertEquals("SELECT [a\\:b] = N'\\:name \\:\\:int \\\\:x'", tsql.escapedSql());
+  }
+
+  @Test
   void theBoundFormNamesEachValueAsAParameterAndKeepsEveryValueOutOfItsText() {
     final Column qty = column(ColumnDataType.INT);
     final TypedStatement statement =
