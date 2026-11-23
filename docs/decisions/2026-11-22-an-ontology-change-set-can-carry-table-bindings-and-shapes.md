@@ -60,8 +60,9 @@ The paths that return the operations of a change set and the way each is covered
   targets.
 - The audit log, read for one change set: the same draft read right, asked after `ViewBasic`. A
   change set that is deleted is still checked, and one that cannot be loaded leaves only the
-  audit-log permission. The audit log of an entity type that has no service never answers a
-  service name for a change set, and the export of the audit log needs the audit-log permission.
+  audit-log permission. A request that names the change set type and a service name is checked the
+  same way, because the events of a change set carry its own name as their service name. The
+  export of the audit log needs the audit-log permission.
 - The MCP tool that reads an entity, in each call shape: the same draft read right, then the
   evidence masked per reader.
 - The RDF view and the knowledge graph: a change set is not in them. It is excluded from the
