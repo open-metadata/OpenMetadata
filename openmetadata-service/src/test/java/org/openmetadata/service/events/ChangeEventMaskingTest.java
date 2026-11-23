@@ -135,7 +135,7 @@ class ChangeEventMaskingTest {
   }
 
   @Test
-  void aChangeOfAMaskedFieldLeavesTheRecordedChanges() {
+  void aChangeOfAMaskedFieldKeepsItsNameAndLosesItsValues() {
     final ChangeDescription changes =
         new ChangeDescription()
             .withFieldsAdded(List.of(change("authenticationMechanism", null, "added-secret")))
@@ -151,11 +151,20 @@ class ChangeEventMaskingTest {
             JsonUtils.pojoToJson(userEvent(bot()).withChangeDescription(changes)));
 
     final JsonNode kept = JsonUtils.readTree(stored).path("changeDescription");
-    assertEquals(0, kept.path("fieldsAdded").size());
-    assertEquals(0, kept.path("fieldsDeleted").size());
-    assertEquals(1, kept.path("fieldsUpdated").size());
-    assertEquals("displayName", kept.path("fieldsUpdated").get(0).path("name").asText());
-    assertEquals("New", kept.path("fieldsUpdated").get(0).path("newValue").asText());
+    assertEquals(
+        List.of("authenticationMechanism"), kept.path("fieldsAdded").findValuesAsText("name"));
+    assertEquals(
+        List.of("authenticationMechanism"), kept.path("fieldsDeleted").findValuesAsText("name"));
+    assertEquals(
+        List.of("authenticationMechanism", "authenticationMechanism.config", "displayName"),
+        kept.path("fieldsUpdated").findValuesAsText("name"));
+    for (final String kind : List.of("fieldsAdded", "fieldsUpdated", "fieldsDeleted")) {
+      for (final JsonNode entry : kept.path(kind)) {
+        final boolean isMasked = entry.path("name").asText().startsWith("authenticationMechanism");
+        assertEquals(!isMasked, entry.has("newValue") || entry.has("oldValue"));
+      }
+    }
+    assertEquals("New", kept.path("fieldsUpdated").get(2).path("newValue").asText());
     assertFalse(stored.contains("secret"));
   }
 
@@ -202,7 +211,8 @@ class ChangeEventMaskingTest {
                     .withName("draft")
                     .withUndoCursor(1)
                     .withOperations(List.of(operation))
-                    .withChangeDescription(changes));
+                    .withChangeDescription(changes)
+                    .withIncrementalChangeDescription(changes));
 
     final String stored = ChangeEventMasking.masked(JsonUtils.pojoToJson(event));
 
@@ -210,13 +220,22 @@ class ChangeEventMaskingTest {
     final JsonNode entity = storedEntity(stored);
     assertFalse(entity.has("operations"));
     assertEquals(
-        List.of("undoCursor"),
+        List.of("operations", "undoCursor"),
         entity.path("changeDescription").path("fieldsUpdated").findValuesAsText("name"));
+    assertFalse(entity.path("changeDescription").path("fieldsUpdated").get(0).has("newValue"));
+    assertFalse(entity.path("changeDescription").path("fieldsUpdated").get(0).has("oldValue"));
+    final JsonNode incremental = entity.path("incrementalChangeDescription").path("fieldsUpdated");
+    assertEquals(List.of("operations", "undoCursor"), incremental.findValuesAsText("name"));
+    assertFalse(incremental.get(0).has("newValue"));
+    assertFalse(incremental.get(0).has("oldValue"));
     assertEquals("draft", entity.path("name").asText());
     assertEquals(1, entity.path("undoCursor").asInt());
     final JsonNode updated =
         JsonUtils.readTree(stored).path("changeDescription").path("fieldsUpdated");
-    assertEquals(List.of("undoCursor"), updated.findValuesAsText("name"));
+    assertEquals(List.of("operations", "undoCursor"), updated.findValuesAsText("name"));
+    assertFalse(updated.get(0).has("newValue"));
+    assertFalse(updated.get(0).has("oldValue"));
+    assertEquals("1", updated.get(1).path("newValue").asText());
   }
 
   private static FieldChange change(

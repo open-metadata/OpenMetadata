@@ -21,7 +21,6 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -32,7 +31,7 @@ import org.openmetadata.service.secrets.masker.MaskedFields;
  * What a change event is stored as. The entity it carries leaves out every field its schema marks
  * {@code "mask": true}, such as bot tokens, password hashes and connection secrets, whichever code
  * made the event and whether it holds the entity as an object or as a string of JSON. Its recorded
- * field changes leave out the changes of a field that is masked as a whole. Every alert,
+ * field changes of a field that is masked as a whole keep the name and leave out the values. Every alert,
  * the audit log and {@code GET /v1/events} read the stored event.
  */
 public final class ChangeEventMasking {
@@ -59,8 +58,8 @@ public final class ChangeEventMasking {
   private static String withMaskedEvent(final String changeEventJson, final Class<?> entityClass) {
     final ObjectNode event = (ObjectNode) JsonUtils.readTree(changeEventJson);
     final boolean isEntityMasked = maskEntity(event, entityClass);
-    final boolean isChangeDropped = dropMaskedFieldChanges(event, entityClass);
-    return isEntityMasked || isChangeDropped ? JsonUtils.pojoToJson(event) : changeEventJson;
+    final boolean isChangeStripped = stripMaskedFieldValues(event, entityClass);
+    return isEntityMasked || isChangeStripped ? JsonUtils.pojoToJson(event) : changeEventJson;
   }
 
   private static boolean maskEntity(final ObjectNode event, final Class<?> entityClass) {
@@ -72,7 +71,7 @@ public final class ChangeEventMasking {
               ? JsonUtils.readValueLenient(entity.asText(), entityClass)
               : JsonUtils.convertValueLenient(entity, entityClass);
       final ObjectNode masked = (ObjectNode) JsonUtils.readTree(JsonUtils.pojoToMaskedJson(typed));
-      dropMaskedFieldChanges(masked, entityClass);
+      stripMaskedFieldValues(masked, entityClass);
       event.put(ENTITY, masked.toString());
     }
     return isPresent;
@@ -80,33 +79,33 @@ public final class ChangeEventMasking {
 
   /**
    * A recorded field change holds the old and the new value of a field, so a change of a field
-   * that is masked as a whole is left out of the event and of the entity it carries. Nothing in the
-   * stored event then holds the field's values, and the entity's own endpoints still decide who
-   * reads them.
+   * that is masked as a whole keeps its name and loses both values, in the event and in the entity
+   * it carries. The stored event still records that the field changed, so an alert or a workflow
+   * trigger that filters on a field name keeps matching, and nothing in it holds the values.
    */
-  private static boolean dropMaskedFieldChanges(
+  private static boolean stripMaskedFieldValues(
       final ObjectNode holder, final Class<?> entityClass) {
     final List<String> masked = MaskedFields.wholeFieldsOf(entityClass);
-    boolean isDropped = false;
+    boolean isStripped = false;
     for (final String description : CHANGE_DESCRIPTIONS) {
       for (final String kind : FIELD_CHANGE_LISTS) {
         if (!masked.isEmpty() && holder.path(description).path(kind) instanceof ArrayNode changes) {
-          isDropped |= removeChangesOf(changes, masked);
+          isStripped |= removeValuesOf(changes, masked);
         }
       }
     }
-    return isDropped;
+    return isStripped;
   }
 
-  private static boolean removeChangesOf(final ArrayNode changes, final List<String> masked) {
-    final int before = changes.size();
-    final Iterator<JsonNode> each = changes.elements();
-    while (each.hasNext()) {
-      if (isChangeOf(masked, each.next().path("name").asText())) {
-        each.remove();
+  private static boolean removeValuesOf(final ArrayNode changes, final List<String> masked) {
+    boolean isStripped = false;
+    for (final JsonNode change : changes) {
+      if (change instanceof ObjectNode fieldChange
+          && isChangeOf(masked, fieldChange.path("name").asText())) {
+        isStripped |= fieldChange.remove(List.of("oldValue", "newValue")).size() > 0;
       }
     }
-    return changes.size() != before;
+    return isStripped;
   }
 
   // A change names a field or a path inside it, such as "authenticationMechanism.config".
