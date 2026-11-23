@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -230,6 +231,47 @@ public final class OntologyConceptBindingStore {
         : dao.ontologyConceptBindingDAO()
             .listFirstTablesForConcepts(
                 conceptIds.stream().map(UUID::toString).toList(), perConcept);
+  }
+
+  /**
+   * The identity table row of each concept, when it has one, then its other table rows in asset id
+   * order, up to {@code perConcept} rows in all. One statement reads up to {@link
+   * #SCAN_PAGE_SIZE} rows, so the concepts go in groups that keep it there, and a page of
+   * concepts is one statement.
+   */
+  public List<BindingRow> identityFirstTables(
+      final Collection<UUID> conceptIds, final int perConcept) {
+    return grouped(
+        conceptIds,
+        perConcept,
+        dao.ontologyConceptBindingDAO()::listIdentityFirstTablesForConcepts);
+  }
+
+  /**
+   * The identity table row of each concept, when it has one, then its contributing table rows in
+   * asset id order, up to {@code perConcept} rows in all, grouped as {@link #identityFirstTables}.
+   */
+  public List<BindingRow> joinHolderTables(
+      final Collection<UUID> conceptIds, final int perConcept) {
+    return grouped(
+        conceptIds, perConcept, dao.ontologyConceptBindingDAO()::listJoinHoldersForConcepts);
+  }
+
+  @FunctionalInterface
+  private interface RankedRead {
+    List<BindingRow> read(List<String> conceptIds, int perConcept, int limit);
+  }
+
+  private static List<BindingRow> grouped(
+      final Collection<UUID> conceptIds, final int perConcept, final RankedRead read) {
+    final List<String> ids = conceptIds.stream().map(UUID::toString).distinct().toList();
+    final int group = Math.max(1, SCAN_PAGE_SIZE / perConcept);
+    final List<BindingRow> rows = new ArrayList<>();
+    for (int from = 0; from < ids.size(); from += group) {
+      final List<String> chunk = ids.subList(from, Math.min(ids.size(), from + group));
+      rows.addAll(read.read(chunk, perConcept, chunk.size() * perConcept));
+    }
+    return rows;
   }
 
   public List<ConceptAssetCount> boundConcepts(

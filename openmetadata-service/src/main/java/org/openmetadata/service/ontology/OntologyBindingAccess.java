@@ -6,11 +6,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.OntologyDefinition;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
@@ -30,6 +32,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  */
 @Slf4j
 final class OntologyBindingAccess {
+  private static final Set<String> TABLE_COUNT_FIELDS =
+      Set.of("tableConstraints", "tablePartition", "tableProfilerConfig");
   private final Authorizer authorizer;
   private final Function<String, EntityRepository<?>> repositories;
 
@@ -93,8 +97,28 @@ final class OntologyBindingAccess {
   Map<UUID, EntityInterface<?>> viewable(
       final Access access, final String type, final Collection<UUID> ids) {
     final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
-    loadViewable(access, repositories.apply(type), ids.stream().distinct().toList(), viewable);
+    final EntityRepository<?> repository = repositories.apply(type);
+    loadViewable(
+        access, repository, ids.stream().distinct().toList(), viewable, fields(repository));
     return viewable;
+  }
+
+  /**
+   * The live tables that the caller may view, by id, read in one statement with the columns, the
+   * declared constraints, the partition and the profiler configuration that a count reads.
+   */
+  Map<UUID, Table> viewableTables(final Access access, final Collection<UUID> ids) {
+    final EntityRepository<?> repository = repositories.apply(Entity.TABLE);
+    final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
+    loadViewable(
+        access,
+        repository,
+        ids.stream().distinct().toList(),
+        viewable,
+        fields(repository, TABLE_COUNT_FIELDS));
+    final Map<UUID, Table> tables = new HashMap<>();
+    viewable.forEach((id, table) -> tables.put(id, (Table) table));
+    return tables;
   }
 
   /** The released definitions of one type that the caller may view, by id. */
@@ -144,12 +168,12 @@ final class OntologyBindingAccess {
       final Access access,
       final EntityRepository<T> repository,
       final List<UUID> ids,
-      final Map<UUID, EntityInterface<?>> viewable) {
+      final Map<UUID, EntityInterface<?>> viewable,
+      final Fields fields) {
     if (ids.isEmpty()) {
       return;
     }
-    final List<T> entities =
-        repository.get(access.uriInfo(), ids, fields(repository), Include.NON_DELETED);
+    final List<T> entities = repository.get(access.uriInfo(), ids, fields, Include.NON_DELETED);
     final var tags = BulkFieldHydrator.forTags(repository, entities);
     for (final T entity : entities) {
       try {
@@ -194,8 +218,13 @@ final class OntologyBindingAccess {
   }
 
   private static Fields fields(final EntityRepository<?> repository) {
+    return fields(repository, Set.of());
+  }
+
+  private static Fields fields(final EntityRepository<?> repository, final Set<String> extra) {
     final var fieldNames =
         new HashSet<>(ResourceContext.authorizationFields(repository).getFieldList());
+    fieldNames.addAll(extra);
     if (Entity.TABLE.equals(repository.getEntityType())) {
       fieldNames.add(Entity.FIELD_COLUMNS);
     }
