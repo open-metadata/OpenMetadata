@@ -609,19 +609,19 @@ class OntologyCountRulesTest {
     assertExact(100, world.records(ORDER));
   }
 
-  // Dataframe profilers (Datalake, BurstIQ) cast every chunk before counting, and statistics
-  // profilers (Trino, StarRocks) can estimate, so a table of these service types gives no exact
-  // count.
+  // Dataframe profilers (Datalake, BurstIQ) cast every chunk before counting, statistics
+  // profilers (Trino, StarRocks) can estimate, and the SAS connector writes the catalog's
+  // statistics as the profile, so a table of these service types gives no exact count.
 
   @ParameterizedTest
-  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks", "SAS"})
   void aOneColumnKeyOnAServiceTypeThatGivesNoExactCountHasNoRecords(final String engine) {
     final var world = new World().engine(engine);
     assertState(State.NOT_DERIVABLE, world.records(ORDER));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks", "SAS"})
   void aRelationWhoseChildColumnIsOnAServiceTypeThatGivesNoExactCountHasNoLinks(
       final String engine) {
     final var world = new World().engine(engine);
@@ -629,11 +629,39 @@ class OntologyCountRulesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks"})
-  void aRelationOntoAKeyOnAServiceTypeThatGivesNoExactCountHasNoLinks(final String engine) {
-    final var world = new World().targetEngine(engine);
-    assertExact(100, world.records(ORDER));
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks", "SAS"})
+  void aDeclaredKeyOfSeveralNotNullColumnsOnAServiceTypeThatGivesNoExactCountHasNoRecords(
+      final String engine) {
+    final var world = World.twoColumnKey(engine);
+    world.columnConstraint("id", ColumnConstraint.NOT_NULL);
+    world.columnConstraint("tenant", ColumnConstraint.NOT_NULL);
+    assertState(State.NOT_DERIVABLE, world.records(ORDER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Datalake", "BurstIQ", "Trino", "StarRocks", "SAS"})
+  void aDeclaredPrimaryKeyOnAServiceTypeThatGivesNoExactCountHasNoLinks(final String engine) {
+    final var world = new World().engine(engine);
+    world.tableConstraint(TableConstraint.ConstraintType.PRIMARY_KEY, "id");
+    world.columnConstraint("id", ColumnConstraint.NOT_NULL);
     assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  // The SAS connector stores the table's row count as valuesCount, so a column of 9 rows with 2
+  // missing has valuesCount 9, nullCount 2 and distinctCount 4, and the nulls are counted.
+
+  @Test
+  void aSasProfileThatCountsTheNullRowsGivesNoLinks() {
+    final var world = new World().engine("SAS");
+    world.metrics("customer_id", 9, 2, 4);
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @Test
+  void theSameProfileOnPostgresGivesTheValuesCountAsLinks() {
+    final var world = new World().engine("Postgres");
+    world.metrics("customer_id", 9, 2, 4);
+    assertExact(9, world.links());
   }
 
   @ParameterizedTest

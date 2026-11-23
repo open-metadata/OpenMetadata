@@ -1,9 +1,9 @@
 # A record or link count comes from the stored profiles when they are exact, and is absent when they are not
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact); v3 2026-11-23 (a table profiled through a dataframe or from catalog statistics gives no exact count, and the second-read and limit paragraphs say what they do)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact); v3 2026-11-23 (a table profiled through a dataframe or from catalog statistics, including SAS, gives no exact count, and the second-read and limit paragraphs say what they do)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`, `NativeOntologyDataGraphCountBoundIT`
+- **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`, `NativeOntologyDataGraphCountBoundIT`, `IndependentOntologyTableBindingIT`
 - **Related:** ADR:2026-11-21-graph-table-assets-carry-latest-profile-facts (the profile facts this record does not reuse), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, subject key and joins that a count reads), ADR:2026-11-22-record-statements-start-from-the-identity-table (the identity table and the join that a count follows)
 
 ## Context
@@ -17,7 +17,9 @@ A table profile has a `rowCount`, but it is not always counted. Where an engine'
 row count, the profiler stores that figure and runs no `COUNT(*)`. On Postgres it is `reltuples`
 and on MySQL `TABLE_ROWS`, and both are estimates. The column metrics `valuesCount`, `nullCount`
 and `distinctCount` are different: the profiler counts them with a query over the rows it read.
-Those rows are the whole table, a sample, a partition window or the result of a custom query.
+Those rows are the whole table, a sample, a partition window or the result of a custom query. A
+connector can also write a profile of its own, from the catalog's statistics, and a count in it is
+not a count over the rows.
 
 ## Decision
 
@@ -86,17 +88,19 @@ in chunks, and the profiler casts every chunk to the column types of the catalog
 A null in a string column becomes the text `'None'` or `'nan'`, in a bytes column `b'None'` and in
 a boolean column `True`, so `nullCount` falls to 0 and `valuesCount` and `distinctCount` count the
 nulls. Every records or links count that reads a profile of a table of these service types, which
-is a key on the identity table, a child column of a join, or the key of the related class's table,
-is `notDerivable`. The service types are the ones whose profiler is
+is a key on the identity table or a child column of a join, is `notDerivable`. The service types are the ones whose profiler is
 `PandasProfilerInterface` or a subclass of it, and the list is in `OntologyCountRules` with the
 profiler code it comes from.
 
-**A table whose profiler can take counts from catalog statistics gives no exact count.** Trino and
+**A table whose counts can come from a catalog's statistics gives no exact count.** Trino and
 StarRocks tables are profiled by a profiler that, when the pipeline sets `useStatistics`, takes
 `distinctCount` and `nullCount` from the engine's statistics: `SHOW STATS`, a rounded null
-fraction, and a HyperLogLog estimate. The stored profile does not say which path made it, a
-pipeline's setting can change after a run, and a run can come from outside a pipeline, so no table
-of these service types gives an exact count, whatever the setting. The rule is the one above, with
+fraction, and a HyperLogLog estimate. The SAS connector writes the column profiles itself, from the
+SAS catalog (`ingestion/source/database/sas/metadata.py:468-488`): `missingCount` becomes
+`nullCount`, `cardinalityCount` becomes `distinctCount`, and the table's `rowCount` becomes
+`valuesCount`, so `valuesCount` counts the null rows. The stored profile does not say which path
+made it, a pipeline's setting can change after a run, and a run can come from outside a pipeline,
+so no table of these service types gives an exact count, whatever the setting. The rule is the one above, with
 its own list in `OntologyCountRules`. A stored marker of where a count came from would let these
 tables give exact counts again.
 
@@ -104,7 +108,8 @@ tables give exact counts again.
 onto the identity table of the related class, confirmed and held by the identity binding of the
 first class. A join held by a contributing table gives no count, and a contributing table that does not exist
 holds no join, as in the statements of the mapping. The join's parent columns are the
-related class's subject key in order. Neither identity binding has a row filter. The key of the
+related class's subject key in order. A join target must sit in the bound table's database
+(`IndependentOntologyTableBindingIT`), so one service type covers both tables. Neither identity binding has a row filter. The key of the
 first class is unique and holds no nulls. The metrics of every child column covered the whole table
 and at most one holds nulls. The count is `valuesCount` of that child column, or of any child
 column when none holds nulls. It counts non-null references, so a reference that matches no row of

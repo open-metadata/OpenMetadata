@@ -164,13 +164,14 @@ final class OntologyCountRules {
   private static final Set<String> PROFILED_FROM_DATAFRAMES = Set.of("Datalake", "BurstIQ");
 
   /**
-   * The service types whose profiler can take a column's {@code distinctCount} and {@code
-   * nullCount} from the engine's catalog statistics instead of counting them. The stored profile
-   * does not say which path made it, a pipeline's {@code useStatistics} can change after a run,
-   * and a run can come from outside a pipeline, so no table of these service types gives an exact
-   * count. Every profiler that reads catalog statistics extends {@code ProfilerWithStatistics}
-   * ({@code profiler/interface/sqlalchemy/stored_statistics_profiler.py:49}), which replaces the
-   * counts when {@code useStatistics} is set (lines 69 and 104), and implements the {@code
+   * The service types whose column counts come from a catalog's statistics instead of a count over
+   * the rows, either because the profiler can read them from the catalog or because the connector
+   * writes the profile itself. The stored profile does not say which path made it, a pipeline's
+   * {@code useStatistics} can change after a run, and a run can come from outside a pipeline, so no
+   * table of these service types gives an exact count. Every profiler that reads catalog statistics
+   * extends {@code ProfilerWithStatistics} ({@code
+   * profiler/interface/sqlalchemy/stored_statistics_profiler.py:49}), which replaces the counts
+   * when {@code useStatistics} is set (lines 69 and 104), and implements the {@code
    * StoredStatisticsSource} of its engine (line 37). Two do:
    *
    * <ul>
@@ -187,12 +188,17 @@ final class OntologyCountRules {
    *       ingestion/source/database/starrocks/profiler/system_tables_profiler.py:82}).
    * </ul>
    *
-   * No other profiler or sampler computes a distinct, values or null count other than over the rows
-   * it read: the approximate functions of the dialects are percentiles ({@code
+   * One connector writes the column profiles itself, from the catalog's statistics: {@code SAS}
+   * ({@code ingestion/source/database/sas/metadata.py:468-488}). Its {@code missingCount} becomes
+   * {@code nullCount}, its {@code cardinalityCount} becomes {@code distinctCount}, and the table's
+   * {@code rowCount} becomes {@code valuesCount}, so {@code valuesCount} counts the null rows.
+   *
+   * <p>No other profiler or sampler computes a distinct, values or null count other than over the
+   * rows it read: the approximate functions of the dialects are percentiles ({@code
    * profiler/orm/functions/median.py}), and a sampled or windowed read is recorded by the profile's
    * sample, the table's partition and the profiler configuration, which the rule already reads.
    */
-  private static final Set<String> PROFILED_FROM_STATISTICS = Set.of("Trino", "StarRocks");
+  private static final Set<String> PROFILED_FROM_STATISTICS = Set.of("Trino", "StarRocks", "SAS");
 
   private static final double WHOLE_PERCENTAGE = 100d;
 
@@ -311,11 +317,7 @@ final class OntologyCountRules {
       case Lookup.Unconfirmed ignored -> subject.truncated()
           ? notDerivable()
           : state(State.JOIN_NOT_CONFIRMED);
-      case Lookup.Confirmed found -> linkCount(
-          probe.source(),
-          probe.target(),
-          found.stored(),
-          facts.tables().get(probe.target().assetId()));
+      case Lookup.Confirmed found -> linkCount(probe.source(), probe.target(), found.stored());
     };
   }
 
@@ -414,10 +416,7 @@ final class OntologyCountRules {
   }
 
   private static NativeOntologyCount linkCount(
-      final Source source,
-      final BindingRow target,
-      final OntologyRelationPath.StoredJoin stored,
-      final Table targetTable) {
+      final Source source, final BindingRow target, final OntologyRelationPath.StoredJoin stored) {
     final List<List<String>> key = source.row().subjectKey();
     final List<OntologyJoinColumnPair> on = listOrEmpty(stored.join().getOn());
     final boolean joined =
@@ -428,7 +427,6 @@ final class OntologyCountRules {
                 .toList()
                 .equals(target.subjectKey());
     if (!joined
-        || !countsOverTheRows(targetTable)
         || source.row().rowFilter() != null
         || target.rowFilter() != null
         || nullOrEmpty(key)
