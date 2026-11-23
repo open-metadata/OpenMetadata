@@ -70,8 +70,25 @@ class OntologyChangeSetEventDeliveryIT {
       }
       assertTrue(OntologyDraftScene.read(scene).contains(scene.table().getId().toString()));
       assertTrue(OntologyDraftScene.read(scene).contains(OntologyDraftScene.VALUE));
-      assertTrue(OntologyDraftScene.versions(scene).contains(scene.table().getId().toString()));
+      assertTrue(versionsHoldOperations(OntologyDraftScene.versions(scene), scene));
     }
+  }
+
+  /** A stored version is the content of the draft, so an earlier one still holds its operations. */
+  private static boolean versionsHoldOperations(
+      final String versions, final OntologyDraftScene.Built scene) {
+    final List<JsonNode> held = new java.util.ArrayList<>();
+    JsonUtils.readTree(versions).path("versions").forEach(version -> held.add(version));
+    return !held.isEmpty()
+        && held.stream()
+            .map(version -> version.isTextual() ? JsonUtils.readTree(version.asText()) : version)
+            .allMatch(
+                version ->
+                    version.path("operations").size() > 0
+                        && version
+                            .path("operations")
+                            .toString()
+                            .contains(scene.table().getId().toString()));
   }
 
   private static EventSubscription webhookOnEveryResource(
