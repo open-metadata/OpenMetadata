@@ -36,6 +36,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -59,6 +60,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -367,12 +369,19 @@ class NativeOntologyDataGraphCountBoundIT extends BaseOntologyApprovalIT {
                         "INSERT INTO ontology_concept_binding "
                             + "(conceptId, assetId, assetType, assetFqnHash, columnBindings, "
                             + "bindingRole) VALUES (:conceptId, :assetId, 'table', :hash, "
-                            + ":columns, 'contributing')")
+                            + columnsParameter()
+                            + ", 'contributing')")
                     .bind("conceptId", concept.getId().toString())
                     .bind("assetId", id.toString())
                     .bind("hash", "fake-" + concept.getId() + id)
                     .bind("columns", JsonUtils.pojoToJson(columns))
                     .execute());
+  }
+
+  private static String columnsParameter() {
+    return TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
+        ? "(:columns :: jsonb)"
+        : ":columns";
   }
 
   private record Loaded(
