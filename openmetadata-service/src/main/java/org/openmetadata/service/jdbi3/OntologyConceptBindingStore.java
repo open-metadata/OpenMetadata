@@ -53,6 +53,8 @@ public final class OntologyConceptBindingStore {
 
   private static final String SCHEMA = "ontologyConceptBindings";
   private static final String FIRST_PAGE = "";
+  // A deleted row and a live one can hold the same IRI, so more than one row per IRI is read.
+  private static final int WORKING_ROWS_PER_IRI = 8;
   private static final int MAX_ANCESTORS = OntologyWriteClosureLimits.BINDING_ANCESTORS;
   private final CollectionDAO dao;
   private final Function<OntologyBindingAssetType, String> assetTables;
@@ -159,6 +161,25 @@ public final class OntologyConceptBindingStore {
   /** The first {@code limit} contributing table rows of one concept, in asset id order. */
   public List<BindingRow> contributingRows(final UUID conceptId, final int limit) {
     return dao.ontologyConceptBindingDAO().listContributingRows(conceptId, limit);
+  }
+
+  /**
+   * The working rows of one ontology declared with these IRIs, soft-deleted ones included, in one
+   * statement. A release answers for a class that was deleted from the draft after it was sealed.
+   */
+  public List<OntologyConcept> workingConcepts(final UUID ontologyId, final Collection<URI> iris) {
+    final var concepts = dao.ontologyConceptDAO();
+    return iris.isEmpty()
+        ? List.of()
+        : concepts
+            .findDeclarationsIncludingDeleted(
+                concepts.getTableName(),
+                ontologyId,
+                iris.stream().map(iri -> DigestUtils.md5Hex(iri.toString())).toList(),
+                WORKING_ROWS_PER_IRI * iris.size())
+            .stream()
+            .map(json -> JsonUtils.readValue(json, OntologyConcept.class))
+            .toList();
   }
 
   /** The live concepts of one ontology declared with these IRIs, in one statement. */

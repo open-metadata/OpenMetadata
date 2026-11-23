@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-22 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyExpandStatementTest`, `OntologyAggregateStatementTest`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`, `OntologyRecordStatementIT`, `OntologyStatementRefusalIT`, `OntologyStatementValueIT`, `OntologyConceptQueryIT`
+- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyExpandStatementTest`, `OntologyAggregateStatementTest`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`, `OntologyRecordStatementIT`, `OntologyStatementRefusalIT`, `OntologyStatementReleaseDeleteIT`, `OntologyStatementValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles and the subject key that a statement reads), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (amended by this record), ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (three of its rules are replaced here), ADR:2026-11-21-a-class-has-at-most-one-display-name-property
 
 ## Context
@@ -83,8 +83,8 @@ one row more than `rowCap`, and that row says only that more rows exist.
 `draft` reads the working draft and takes `EditAll` on the ontology. The class, its properties, the
 display name flag, and the relations come from that version. A class or a relation that the active
 release lacks is a 404 that names its IRI, and an ontology with no active release is a 404 that
-says so. Bindings sit outside versions and are always current. The server checks `ViewBasic` on the
-working class, relation, and properties.
+says so. Bindings sit outside versions and are always current. The server checks `ViewBasic` on
+each definition the statement reads, as that version holds it.
 
 **The plan says what the statement is and what it was built from.** `sql` is the statement for a
 person to read and `escapedSql` is the form to run through a reader of `:name` parameters. `columns`
@@ -154,5 +154,22 @@ are a 400 for that class. `find` and the class count still work.
 The relation count groups over the whole join. On a large table that is expensive, and a narrower
 statement is a later change that must keep the row filters and the null rule of both classes.
 
-Authorization reads the working definitions. A class or a relation that someone deleted from the
-draft cannot be read by id, although the active release still holds it.
+A read of the active release does not depend on later deletions in the working draft. The class,
+the relation, the related class and the properties come from the members of the release, read by
+id, so a plain delete in the draft changes no answer of the release. Only the ontology of a class is
+found from its working row, deleted or not, and that ontology must still be live. A request for a
+class or relation that the release lacks is a 404, or a 400 when the working row belongs to another
+ontology. The caller needs `ViewBasic` on each released definition, checked on the definition with
+the owners, tags and domains the catalog holds now for its id, the way a read of a release
+authorizes its members. A property the caller may not view leaves the plan. The right is never
+`ViewAll`. A read of the draft keeps reading live working rows, so a deleted class or relation is a
+404 there and a deleted property leaves the plan.
+
+The one class that a relation names in its range or its domain is found by IRI among the working
+rows, deleted ones too, and kept when the release holds a member with that id and that IRI. A class
+deleted for good and made again with the same IRI has a new id that the release lacks, and the
+request is a 404 that names the IRI. A hard delete of a class also removes its bindings. A statement
+on it is a 404 when no working row is left, and a 409 that the class has no identity table when the
+request still names a class that the release holds. Both are right, because bindings sit outside
+versions. A request for a deleted class that names an ontology which is itself deleted is a 404,
+checked before the right to the class, since the ontology comes from the working row.

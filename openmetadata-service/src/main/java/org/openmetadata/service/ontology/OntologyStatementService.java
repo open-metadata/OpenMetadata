@@ -45,6 +45,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -61,6 +62,7 @@ import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 import org.openmetadata.service.ontology.OntologyRelationPath.End;
 import org.openmetadata.service.ontology.OntologyRelationPath.Ends;
 import org.openmetadata.service.ontology.OntologyRelationPath.Held;
+import org.openmetadata.service.ontology.OntologyVersion.Wanted;
 import org.openmetadata.service.ontology.sql.FinishedStatement;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.FreshReadScope;
@@ -77,6 +79,8 @@ import org.openmetadata.service.util.FreshReadScope;
  * release.
  */
 public final class OntologyStatementService {
+  private static final String CLASS = "Class";
+  private static final String RELATION = "Relation";
   private static final String RELATION_OR_COUNT =
       "An aggregate over a relation takes the relation and the direction together. A count of the"
           + " class takes neither, and no related class";
@@ -260,16 +264,42 @@ public final class OntologyStatementService {
 
   private Subject subject(
       final Access access, final UUID classId, final OntologyStatementVersion asked) {
+    return asked == OntologyStatementVersion.DRAFT
+        ? draftSubject(access, classId)
+        : releaseSubject(access, classId);
+  }
+
+  private Subject draftSubject(final Access access, final UUID classId) {
     final OntologyConcept working = viewed(access, Entity.ONTOLOGY_CONCEPT, classId);
     store.requireLiveOntology(working);
-    final OntologyVersion version;
-    if (asked == OntologyStatementVersion.DRAFT) {
-      draftGate.require(access.securityContext(), working.getOntology().getId());
-      version = OntologyVersion.draft(dao, working.getOntology());
-    } else {
-      version = OntologyVersion.release(dao, working.getOntology());
-    }
-    return new Subject(version.type(working), working.getOntology(), version);
+    draftGate.require(access.securityContext(), working.getOntology().getId());
+    return new Subject(
+        working, working.getOntology(), OntologyVersion.draft(dao, working.getOntology()));
+  }
+
+  /**
+   * The class as the active release declares it. The working row, deleted or not, only says which
+   * ontology the class belongs to, so the release answers as it was released whatever the draft
+   * lost since.
+   */
+  private Subject releaseSubject(final Access access, final UUID classId) {
+    final OntologyConcept row =
+        (OntologyConcept) catalog.working(access, Entity.ONTOLOGY_CONCEPT, classId);
+    store.requireLiveOntology(row);
+    final OntologyVersion version = OntologyVersion.release(dao, row.getOntology());
+    final OntologyConcept declared =
+        (OntologyConcept)
+            version.declared(
+                catalog,
+                access,
+                new Wanted(
+                    Entity.ONTOLOGY_CONCEPT,
+                    MemberKind.CONCEPT,
+                    CLASS,
+                    row.getOntology().getId(),
+                    other -> new IllegalStateException("A class belongs to its own ontology")),
+                classId);
+    return new Subject(declared, row.getOntology(), version);
   }
 
   private static MappedTable identity(
@@ -327,16 +357,30 @@ public final class OntologyStatementService {
 
   private OntologyProperty relation(
       final Access access, final Subject start, final UUID relationId) {
-    final OntologyProperty working = viewed(access, Entity.ONTOLOGY_PROPERTY, relationId);
-    final boolean sameOntology = start.ontologyId().equals(working.getOntology().getId());
-    final OntologyProperty declared = sameOntology ? start.version().relation(working) : working;
-    if (!sameOntology || declared.getKind() != OntologyPropertyKind.OBJECT) {
-      throw new BadRequestException(
-          String.format(
-              "Relation %s is not an object property of the ontology of class %s",
-              working.getIri(), start.iri()));
+    final OntologyProperty declared =
+        (OntologyProperty)
+            start
+                .version()
+                .declared(
+                    catalog,
+                    access,
+                    new Wanted(
+                        Entity.ONTOLOGY_PROPERTY,
+                        MemberKind.PROPERTY,
+                        RELATION,
+                        start.ontologyId(),
+                        other -> notAnObjectProperty(((OntologyProperty) other).getIri(), start)),
+                    relationId);
+    if (declared.getKind() != OntologyPropertyKind.OBJECT) {
+      throw notAnObjectProperty(declared.getIri(), start);
     }
     return declared;
+  }
+
+  private static BadRequestException notAnObjectProperty(final URI iri, final Subject start) {
+    return new BadRequestException(
+        String.format(
+            "Relation %s is not an object property of the ontology of class %s", iri, start.iri()));
   }
 
   private OntologyConcept relatedClass(
@@ -346,14 +390,23 @@ public final class OntologyStatementService {
       final Along along) {
     final UUID id =
         along.relatedClass() == null ? namedClass(start, relation, along) : along.relatedClass();
-    final OntologyConcept working = viewed(access, Entity.ONTOLOGY_CONCEPT, id);
-    if (!start.ontologyId().equals(working.getOntology().getId())) {
-      throw new BadRequestException(
-          String.format(
-              "Class %s is not a class of the ontology of class %s",
-              working.getIri(), start.iri()));
-    }
-    return start.version().type(working);
+    return (OntologyConcept)
+        start
+            .version()
+            .declared(
+                catalog,
+                access,
+                new Wanted(
+                    Entity.ONTOLOGY_CONCEPT,
+                    MemberKind.CONCEPT,
+                    CLASS,
+                    start.ontologyId(),
+                    other ->
+                        new BadRequestException(
+                            String.format(
+                                "Class %s is not a class of the ontology of class %s",
+                                ((OntologyConcept) other).getIri(), start.iri()))),
+                id);
   }
 
   /** The one class a relation names at its far end: its range forward, its domain going back. */
@@ -366,9 +419,9 @@ public final class OntologyStatementService {
               "Relation %s names %d classes in its %s, so the request must name the related class",
               relation.getIri(), named.size(), along.isForward() ? "range" : "domain"));
     }
-    return store.liveConcepts(start.ontologyId(), named).stream()
-        .findFirst()
-        .map(OntologyConcept::getId)
+    return start
+        .version()
+        .classNamed(store, start.ontologyId(), named)
         .orElseThrow(
             () ->
                 EntityNotFoundException.byMessage(
@@ -388,10 +441,7 @@ public final class OntologyStatementService {
             .flatMap(row -> listOrEmpty(row.columns()).stream())
             .map(OntologyColumnBinding::getPropertyId)
             .collect(Collectors.toSet());
-    return version.properties(
-        catalog.viewable(access, Entity.ONTOLOGY_PROPERTY, ids).values().stream()
-            .map(OntologyProperty.class::cast)
-            .toList());
+    return version.viewableProperties(catalog, access, ids);
   }
 
   @SuppressWarnings("unchecked")

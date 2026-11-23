@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
@@ -41,7 +42,32 @@ final class OntologyBindingAccess {
   /** The live entity, or an authorization or not-found failure for the caller. */
   EntityInterface<?> authorized(
       final Access access, final String type, final UUID id, final MetadataOperation operation) {
-    return authorized(access, repositories.apply(type), id, operation);
+    return authorized(access, repositories.apply(type), id, operation, Include.NON_DELETED);
+  }
+
+  /** The working row of {@code id}, deleted or not, after the caller's right to it is checked. */
+  EntityInterface<?> authorizedWorking(
+      final Access access, final String type, final UUID id, final MetadataOperation operation) {
+    return authorized(access, repositories.apply(type), id, operation, Include.ALL);
+  }
+
+  /** The working row of {@code id}, deleted or not, with no check of the caller's rights. */
+  EntityInterface<?> working(final Access access, final String type, final UUID id) {
+    final EntityRepository<?> repository = repositories.apply(type);
+    return repository.get(access.uriInfo(), id, fields(repository), Include.ALL, false);
+  }
+
+  /**
+   * A released definition, after the caller's right to it is checked with the policy inputs the
+   * catalog holds now for its id (owners, tags and domains), hydrated as a read of a release
+   * does. Nothing here reads the working row, which a later delete may have removed.
+   */
+  EntityInterface<?> authorized(
+      final Access access,
+      final String type,
+      final OntologyDefinition released,
+      final MetadataOperation operation) {
+    return hydratedAndAuthorized(access, repositories.apply(type), released, operation);
   }
 
   /** The live entity when the caller may view it, and empty when it is hidden or gone. */
@@ -68,6 +94,49 @@ final class OntologyBindingAccess {
       final Access access, final String type, final Collection<UUID> ids) {
     final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
     loadViewable(access, repositories.apply(type), ids.stream().distinct().toList(), viewable);
+    return viewable;
+  }
+
+  /** The released definitions of one type that the caller may view, by id. */
+  Map<UUID, EntityInterface<?>> viewable(
+      final Access access, final String type, final List<? extends OntologyDefinition> released) {
+    return authorizedBatch(access, repositories.apply(type), released);
+  }
+
+  private <T extends EntityInterface<?>> T hydratedAndAuthorized(
+      final Access access,
+      final EntityRepository<T> repository,
+      final OntologyDefinition released,
+      final MetadataOperation operation) {
+    final T entity = repository.getEntityClass().cast(released);
+    repository.setFieldsInBulk(ResourceContext.authorizationFields(repository), List.of(entity));
+    authorizer.authorize(
+        access.securityContext(),
+        new OperationContext(repository.getEntityType(), operation),
+        new ResourceContext<>(repository.getEntityType(), entity, repository));
+    return entity;
+  }
+
+  private <T extends EntityInterface<?>> Map<UUID, EntityInterface<?>> authorizedBatch(
+      final Access access,
+      final EntityRepository<T> repository,
+      final List<? extends OntologyDefinition> released) {
+    final List<T> batch = released.stream().map(repository.getEntityClass()::cast).toList();
+    // Every attribute a condition reads; setFieldsInBulk clears the fields it is not asked for.
+    repository.setFieldsInBulk(ResourceContext.authorizationFields(repository), batch);
+    final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
+    for (final T entity : batch) {
+      try {
+        authorizer.authorize(
+            access.securityContext(),
+            new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
+            new ResourceContext<>(repository.getEntityType(), entity, repository));
+        viewable.put(entity.getId(), entity);
+      } catch (final AuthorizationException hidden) {
+        LOG.debug(
+            "Released {} {} is hidden from the reader", repository.getEntityType(), entity.getId());
+      }
+    }
     return viewable;
   }
 
@@ -102,9 +171,9 @@ final class OntologyBindingAccess {
       final Access access,
       final EntityRepository<T> repository,
       final UUID id,
-      final MetadataOperation operation) {
-    final T entity =
-        repository.get(access.uriInfo(), id, fields(repository), Include.NON_DELETED, false);
+      final MetadataOperation operation,
+      final Include include) {
+    final T entity = repository.get(access.uriInfo(), id, fields(repository), include, false);
     authorizer.authorize(
         access.securityContext(),
         new OperationContext(repository.getEntityType(), operation),
