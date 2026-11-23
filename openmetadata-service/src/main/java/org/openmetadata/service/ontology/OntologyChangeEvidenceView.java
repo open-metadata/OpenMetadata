@@ -32,6 +32,7 @@ import org.openmetadata.schema.type.OntologyChangeEvidence;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.security.Authorizer;
 
@@ -112,22 +113,52 @@ public final class OntologyChangeEvidenceView implements UnaryOperator<OntologyC
    */
   public List<OntologyChangeOperation> savedByReader(
       final List<OntologyChangeOperation> stored, final List<OntologyChangeOperation> incoming) {
+    return savedByReader(stored, incoming, Map.of());
+  }
+
+  /** As above, refusing the save when an operation's sight changed since the writer read it. */
+  public List<OntologyChangeOperation> savedByReader(
+      final List<OntologyChangeOperation> stored,
+      final List<OntologyChangeOperation> incoming,
+      final Map<UUID, Integer> readWithheldCounts) {
     final Map<UUID, List<OntologyChangeEvidence>> storedEvidence =
         stored.stream()
-            .filter(operation -> !listOrEmpty(operation.getEvidence()).isEmpty())
             .collect(
                 Collectors.toMap(
                     OntologyChangeOperation::getId,
-                    OntologyChangeOperation::getEvidence,
+                    operation -> listOrEmpty(operation.getEvidence()),
                     (first, second) -> first));
     decide(Stream.concat(stored.stream(), incoming.stream()));
     for (final OntologyChangeOperation operation : incoming) {
       final List<OntologyChangeEvidence> kept = storedEvidence.get(operation.getId());
-      if (kept != null || !listOrEmpty(operation.getEvidence()).isEmpty()) {
+      requireSameSight(operation, kept, readWithheldCounts.get(operation.getId()));
+      if (!listOrEmpty(kept).isEmpty() || !listOrEmpty(operation.getEvidence()).isEmpty()) {
         save(operation, listOrEmpty(kept));
       }
     }
     return incoming;
+  }
+
+  /**
+   * A writer sends back how many entries its read withheld. When the stored operation withholds a
+   * different number from this writer now, a table came into or went out of its sight after the
+   * read, and the entries it sends no longer say what it read. The one change it cannot see is a
+   * table that becomes visible while another becomes hidden, which leaves the number equal.
+   */
+  private void requireSameSight(
+      final OntologyChangeOperation operation,
+      final List<OntologyChangeEvidence> stored,
+      final Integer readWithheld) {
+    if (stored != null && readWithheld != null) {
+      final long withheldNow = stored.stream().filter(entry -> !mayView(entry)).count();
+      if (readWithheld.longValue() != withheldNow) {
+        throw new PreconditionFailedException(
+            "The evidence of operation '"
+                + operation.getId()
+                + "' changed for you since you read this change set. Read the change set again,"
+                + " then save.");
+      }
+    }
   }
 
   /**

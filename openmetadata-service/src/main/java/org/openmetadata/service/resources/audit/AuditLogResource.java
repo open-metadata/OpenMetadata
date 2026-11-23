@@ -28,7 +28,9 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.ResultList;
@@ -40,6 +42,8 @@ import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -419,6 +423,9 @@ public class AuditLogResource {
       ResourceContext<?> entityContext = new ResourceContext<>(entityType, null, entityFqn);
       OperationContext viewOp = new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
       authorizer.authorize(securityContext, viewOp, entityContext);
+      if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+        authorizeChangeSetOperations(securityContext, entityFqn);
+      }
     } else if (!nullOrEmpty(serviceName) && !nullOrEmpty(entityType)) {
       // Service-level authorization: user needs VIEW_BASIC on the service
       String serviceType = Entity.getServiceType(entityType);
@@ -431,6 +438,33 @@ public class AuditLogResource {
           new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
       authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);
     }
+  }
+
+  /**
+   * The events of a change set hold its operations, which a draft read returns only to the right
+   * that edits its scope. A change set that cannot be loaded, such as a deleted one, leaves only
+   * the audit-log permission.
+   */
+  private void authorizeChangeSetOperations(SecurityContext securityContext, String entityFqn) {
+    OntologyChangeSet changeSet = null;
+    try {
+      changeSet =
+          Entity.getEntityByName(
+              Entity.ONTOLOGY_CHANGE_SET,
+              entityFqn,
+              OntologyChangeSetReadAccess.SCOPE_FIELDS,
+              Include.ALL);
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Change set {} cannot be loaded; the audit-log permission applies", entityFqn);
+    }
+    if (changeSet == null) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS),
+          AuditLogResourceContext.INSTANCE);
+      return;
+    }
+    OntologyChangeSetReadAccess.requireRead(authorizer, securityContext, changeSet);
   }
 
   /**

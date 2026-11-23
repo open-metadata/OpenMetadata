@@ -35,6 +35,7 @@ import org.openmetadata.schema.type.OntologyChangeEvidenceKind;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.secrets.masker.MaskedFields;
 
 /** Evidence as a reader sees it, what a save by that reader stores, and what no reader is sent. */
@@ -198,6 +199,70 @@ class OntologyChangeEvidenceViewTest {
             + OPERATION_ID
             + "' is invalid: evidence holds at most 20 entries, counting the 2 that a read withheld",
         refusal.getMessage());
+  }
+
+  @Test
+  void aSaveThatSendsBackTheCountItsReadWithheldIsAccepted() {
+    final List<OntologyChangeOperation> stored =
+        List.of(operation(OPERATION_ID, name(SHOWN), profile(HIDDEN)));
+
+    assertEquals(
+        List.of(name(SHOWN), profile(HIDDEN)),
+        view.savedByReader(
+                stored,
+                List.of(operation(OPERATION_ID, name(SHOWN))),
+                java.util.Map.of(OPERATION_ID, 1))
+            .getFirst()
+            .getEvidence());
+  }
+
+  @Test
+  void
+      aSaveIsRefusedWhenTheCountItsReadWithheldIsLargerOrSmallerThanTheStoredOperationWithholdsNow() {
+    final List<OntologyChangeOperation> stored =
+        List.of(operation(OPERATION_ID, name(SHOWN), profile(HIDDEN)));
+
+    for (final int read : new int[] {0, 2}) {
+      final PreconditionFailedException refusal =
+          assertThrows(
+              PreconditionFailedException.class,
+              () ->
+                  view.savedByReader(
+                      stored,
+                      List.of(operation(OPERATION_ID, name(SHOWN))),
+                      java.util.Map.of(OPERATION_ID, read)));
+      assertEquals(
+          "The evidence of operation '"
+              + OPERATION_ID
+              + "' changed for you since you read this change set. Read the change set again,"
+              + " then save.",
+          refusal.getMessage());
+    }
+  }
+
+  @Test
+  void aCountSentWhenNothingIsWithheldIsRefusedOnlyWhenItIsNotZero() {
+    final List<OntologyChangeOperation> stored = List.of(operation(OPERATION_ID, name(SHOWN)));
+    final List<OntologyChangeOperation> sent = List.of(operation(OPERATION_ID, name(SHOWN)));
+
+    assertEquals(
+        List.of(name(SHOWN)),
+        view.savedByReader(stored, sent, java.util.Map.of(OPERATION_ID, 0))
+            .getFirst()
+            .getEvidence());
+    assertThrows(
+        PreconditionFailedException.class,
+        () -> view.savedByReader(stored, sent, java.util.Map.of(OPERATION_ID, 3)));
+  }
+
+  @Test
+  void aCountForAnOperationTheDraftDoesNotStoreIsNotChecked() {
+    final UUID added = UUID.randomUUID();
+
+    assertNull(
+        view.savedByReader(List.of(), List.of(operation(added)), java.util.Map.of(added, 4))
+            .getFirst()
+            .getEvidence());
   }
 
   private List<OntologyChangeEvidence> saved(

@@ -380,7 +380,6 @@ class PatchEntityToolTest {
         "ingestionPipeline",
         "intakeForm",
         "notificationTemplate",
-        "ontologyChangeSet",
         "persona",
         "testCase",
         "testSuite",
@@ -399,6 +398,21 @@ class PatchEntityToolTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("entityType '" + entityType + "'")
         .hasMessageContaining("dedicated OpenMetadata REST PATCH API")
+        .hasMessageContaining("Nothing was changed");
+    verifyNoInteractions(authorizer);
+  }
+
+  @Test
+  void execute_refusesAChangeSetWithoutNamingAnEndpointItLacks() {
+    Map<String, Object> params = new HashMap<>();
+    params.put("entityType", "ontologyChangeSet");
+    params.put("fqn", "target");
+    params.put("patch", "[]");
+
+    assertThatThrownBy(() -> new PatchEntityTool().execute(authorizer, securityContext, params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("A change set has no PATCH endpoint")
+        .hasMessageNotContaining("dedicated OpenMetadata REST PATCH API")
         .hasMessageContaining("Nothing was changed");
     verifyNoInteractions(authorizer);
   }

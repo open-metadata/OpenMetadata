@@ -73,6 +73,7 @@ import org.openmetadata.service.ontology.OntologyBindingChangeExecutor;
 import org.openmetadata.service.ontology.OntologyBindingChanges;
 import org.openmetadata.service.ontology.OntologyChangeApplicationService;
 import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.ontology.OntologyChangeSetValidator;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyDraftPreflight;
@@ -267,11 +268,22 @@ public class OntologyChangeSetResource
       final UpdateOntologyChangeSet request) {
     final OntologyChangeSet draft = scopedChangeSet(id);
     final List<OntologyChangeOperation> stored = listOrEmpty(draft.getOperations());
+    final Map<UUID, Integer> readWithheld = withheldCountsRead(request.getOperations());
     draft.setOperations(request.getOperations());
     draft.setUndoCursor(request.getUndoCursor());
     OntologyChangeSetValidator.normalizeAndValidate(draft);
     requireResolved(draft);
-    return evidence.savedByReader(stored, draft.getOperations());
+    return evidence.savedByReader(stored, draft.getOperations(), readWithheld);
+  }
+
+  /** What each operation says its writer's read withheld, taken before validation clears it. */
+  private static Map<UUID, Integer> withheldCountsRead(final List<OntologyChangeOperation> sent) {
+    final Map<UUID, Integer> counts = new LinkedHashMap<>();
+    listOrEmpty(sent).stream()
+        .filter(operation -> operation.getId() != null)
+        .filter(operation -> operation.getWithheldEvidenceCount() != null)
+        .forEach(operation -> counts.put(operation.getId(), operation.getWithheldEvidenceCount()));
+    return counts;
   }
 
   private void requireResolved(final OntologyChangeSet draft) {
@@ -474,14 +486,7 @@ public class OntologyChangeSetResource
    */
   private void authorizeScopeRead(
       final SecurityContext securityContext, final OntologyChangeSet changeSet) {
-    if (changeSet.getOntology() != null) {
-      OntologyResourceAccess.requireDraftRead(
-          authorizer,
-          securityContext,
-          new ResourceContext<>(Entity.ONTOLOGY, changeSet.getOntology().getId(), null));
-      return;
-    }
-    authorizeGlossaryScope(securityContext, changeSet, MetadataOperation.EDIT_ALL);
+    OntologyChangeSetReadAccess.requireRead(authorizer, securityContext, changeSet);
   }
 
   private void authorizeScope(

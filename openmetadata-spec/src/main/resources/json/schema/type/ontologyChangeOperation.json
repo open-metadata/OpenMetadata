@@ -143,7 +143,7 @@
       "mask": true
     },
     "withheldEvidenceCount": {
-      "description": "How many evidence entries a read left out of this operation because the reader may not view the table they name, or because that table no longer exists. The server sets it on every operation it returns that stores evidence. It is never stored, and a value that a client sends is ignored.",
+      "description": "How many evidence entries a read left out of this operation because the reader may not view the table they name, or because that table no longer exists. The server sets it on every operation it returns that stores evidence. It is never stored. It is read-only in effect: a client sends it back unchanged on a save, and when it is present and differs from the number the server withholds from that writer now for the stored operation, the save is refused with a 412 and the writer reads the change set again. A save that sends none is not checked.",
       "type": "integer",
       "minimum": 0,
       "mask": true

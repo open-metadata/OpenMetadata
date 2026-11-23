@@ -33,6 +33,7 @@ import org.openmetadata.service.aicontext.AIContextMarkdown;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -252,6 +253,7 @@ public class GetEntityTool implements McpTool {
       String fqn) {
     List<String> includes =
         McpParams.getStringList(params, INCLUDE_PARAM).stream().distinct().toList();
+    requireDraftRead(authorizer, securityContext, entityType, fqn);
     if (includes.size() == 1 && includes.contains(INCLUDE_CONTENT)) {
       return readContentOnly(authorizer, securityContext, params, entityType, fqn);
     }
@@ -295,6 +297,24 @@ public class GetEntityTool implements McpTool {
         new IncludeContext(authorizer, securityContext, entityType, fqn, entity, options(params)),
         includes);
     return windowed;
+  }
+
+  /**
+   * A change set holds operations no release has published, so it is read with the right that
+   * edits its scope, as the REST resource does, whatever sections the call asks for.
+   */
+  private static void requireDraftRead(
+      Authorizer authorizer,
+      CatalogSecurityContext securityContext,
+      String entityType,
+      String fqn) {
+    if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+      OntologyChangeSetReadAccess.requireRead(
+          authorizer,
+          securityContext,
+          Entity.getEntityByName(
+              entityType, fqn, OntologyChangeSetReadAccess.SCOPE_FIELDS, Include.ALL));
+    }
   }
 
   private static Map<String, Object> readContentOnly(

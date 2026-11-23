@@ -156,6 +156,14 @@ public class PatchEntityTool implements McpTool {
   }
 
   private static void requireGenericPatchLifecycle(String entityType) {
+    if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+      throw new IllegalArgumentException(
+          "entityType '"
+              + entityType
+              + "' cannot be patched through patch_entity because a change set is saved whole,"
+              + " with its edit lease and the evidence each reader may see. A change set has no"
+              + " PATCH endpoint. Nothing was changed.");
+    }
     if (DEDICATED_PATCH_LIFECYCLES.contains(entityType)) {
       throw new IllegalArgumentException(
           "entityType '"
