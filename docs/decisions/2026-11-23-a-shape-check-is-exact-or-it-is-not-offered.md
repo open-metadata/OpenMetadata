@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-23 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyShapeCheckCompilerTest`, `OntologyPortablePatternTest`
+- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckReadsIT` (the reads)
 - **Related:** ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints (the constraints that are compiled), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, the subject key and the row filter), ADR:2026-11-22-record-statements-start-from-the-identity-table (the record, and the statement builders that are reused), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (how a value reaches the text of a query)
 
 ## Context
@@ -96,8 +96,9 @@ timestamp column. A range on a column whose values have no order the server know
 the threshold `0`, so the query returns one number and the test passes exactly when the number is
 0. The strategy `ROWS` would bring one row for each violation to the runner. The count query has no
 `ORDER BY` and no row limit. A second query, `inspectionQuery`, lists the keys of the records in
-violation for a person to read. Every column in both is qualified with its table alias, every table
-is in one database, and no label, comment or name of an ontology term reaches the text. A value
+violation for a person to read. It has no order and no row limit either, so a person who runs it on
+a large table adds a limit. Every column in both is qualified with its table alias, every table is
+in one database, and no label, comment or name of an ontology term reaches the text. A value
 reaches the text only as a typed value
 (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
 
@@ -116,7 +117,8 @@ family has no such operator. A refused pattern is `notEnforceable`.
 identity table where the join arrives. The query counts the values that match no record of that
 class, so it carries the row filter of that binding and its non-null key. When a subclass of that
 class has its identity table on the same table and the binding of the class has a row filter, the
-filter may leave out records of the subclass, and the part is `notEnforceable`.
+filter may leave out records of the subclass, and the part is `notEnforceable`. The subclass steps
+are the named ones of the version that is read, so a release answers as it was sealed.
 
 **`datatype` is settled by the column's type.** It supports `xsd:string`, `xsd:boolean`,
 `xsd:integer`, `xsd:decimal`, `xsd:double`, `xsd:float`, `xsd:date`, `xsd:time` and
@@ -130,7 +132,7 @@ holds decimals. When every value of the column's type is a value of the datatype
 |---|---|
 | `noIdentityTable` | The class has no identity table, so it has no records. |
 | `severalTables` | `minCount` above 0 or `maxCount` on a property that the class binds in several places. The count would run over all of them at once. |
-| `boundOnInverse` | The class does not bind the relation, and another class binds its inverse. |
+| `boundOnInverse` | The class binds the relation in no table, and a class binds the inverse that the relation declares, in an identity table or a contributing table. |
 | `noJoin`, `joinNotConfirmed` | The relation has no join, or one that is only inferred. Only a confirmed join is read. |
 | `notARelation`, `notADataProperty` | `class` on a data property, or `datatype`, `range`, `in` or `pattern` on a relation. |
 | `targetClassNotOnJoin` | The class of the constraint has no identity table where the join arrives. |
@@ -157,10 +159,34 @@ by a separator that none of them can hold. A check also lists the class, the tab
 revision of every binding it read. A check belongs to the table whose binding holds the property,
 the link table included.
 
+**A check never names a stale revision.** A binding write commits its rows and its revision in one
+transaction. The answer reads the revisions of the class and of every class a `class` part names,
+then their binding rows, then the revisions again. When the two reads differ it starts over, and
+after three attempts it answers 409. So every row that a check was compiled from belongs to the
+revision the check names. A binding that does not exist has no revision to name: a subclass that
+binds the filtered table later changes the answer, and a caller sees it when it asks again.
+
+**Each kind of input is read once.** After the class and the version, one request reads the shapes
+that target the class, the properties their constraints name, the classes their `class` parts
+name, the binding rows, and the tables those rows name. The number of statements does not grow
+with the number of shapes or of constraints. For a class with 5 shapes, 40 constraints and 6
+tables, an administrator's request runs 36 `SELECT` statements from the draft and 44 from a
+release, as many as for one shape with one constraint. Of these, 23 read the tables with what the
+check of the right to view them needs. A server setting whose cached value has lapsed is read on
+top of them. Two questions cost further reads, and only when a constraint asks them: the declared
+inverse of a relation that the class binds nowhere, and a subclass on a filtered identity table
+that a `class` part arrives at.
+
+**An answer is whole or it is refused.** A class that binds more than 100 tables, and a draft
+class that more than 1,000 shapes name, get 409. An answer built from a part of them would leave a
+constraint unchecked or a count short.
+
 **What a caller may not view is masked after the compile.** The compile is the same for every
 caller. A constraint whose answer rests on a table the caller may not view, which is the identity
-table, a table that binds the property or the table a join arrives at, has every part `hidden`,
-with no check, no reason and no column. No table name appears anywhere else in the response.
+table, a table that binds the property in whatever role, or the table a join arrives at, has every
+part `hidden`, with no check, no reason and no column. A hidden constraint has one entry for each
+part, so it does not tell how many tables answered. No table name appears anywhere else in the
+response.
 
 ## Consequences
 
