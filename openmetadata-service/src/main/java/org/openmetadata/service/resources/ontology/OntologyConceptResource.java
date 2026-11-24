@@ -14,6 +14,7 @@
 package org.openmetadata.service.resources.ontology;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
@@ -46,7 +47,9 @@ import org.openmetadata.schema.api.data.OntologyConceptQuery;
 import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
 import org.openmetadata.schema.api.data.OntologyFindStatementRequest;
 import org.openmetadata.schema.api.data.OntologyOpenStatementRequest;
+import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyStatementPlan;
+import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.data.UpdateOntologyConceptBinding;
 import org.openmetadata.schema.entity.data.OntologyConcept;
@@ -316,6 +319,27 @@ public class OntologyConceptResource
       @PathParam("id") final UUID id,
       @Valid final OntologyAggregateStatementRequest request) {
     return statements.aggregate(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @GET
+  @Path("/{id}/shapeChecks")
+  @Operation(
+      operationId = "getOntologyShapeChecks",
+      summary = "Say how the shapes of a class are checked on its tables",
+      description =
+          "For each part of each constraint of the shapes that target the class, returns the data"
+              + " quality test that finds exactly the records that break it, or says that the table"
+              + " bindings already hold it, that the property is not mapped, or why no exact test"
+              + " exists. Nothing is created, scheduled or run.")
+  public OntologyShapeChecks shapeChecks(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Parameter(description = "The ontology version to read: its active release, or its draft")
+          @QueryParam("version")
+          @DefaultValue("release")
+          final OntologyStatementVersion version) {
+    return statements.shapeChecks(new Access(uriInfo, securityContext), id, version);
   }
 
   @GET

@@ -14,19 +14,28 @@
 package org.openmetadata.service.ontology;
 
 import java.net.URI;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.api.data.OntologyStatementVersionRead;
+import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyReleaseMember;
@@ -51,6 +60,12 @@ import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
  * is read through the working rows, which must be live.
  */
 sealed interface OntologyVersion {
+  /** One statement reads at most this many of the shapes of a draft that name one class. */
+  int MOST_SHAPES_NAMING_A_CLASS = 1000;
+
+  /** The shape members of a release are read this many at a time. */
+  int SHAPE_MEMBERS_READ = 1000;
+
   /** The definition a statement looks for, and what to do when it belongs to another ontology. */
   record Wanted(
       String entityType,
@@ -78,6 +93,24 @@ sealed interface OntologyVersion {
    * none.
    */
   Optional<UUID> classNamed(OntologyConceptBindingStore store, UUID ontologyId, List<URI> iris);
+
+  /** The shapes this version holds whose target is the class {@code iri}, in any order. */
+  List<OntologyShape> shapesTargeting(OntologyConceptBindingStore store, UUID ontologyId, URI iri);
+
+  /** The properties this version declares with one of {@code iris}. */
+  List<OntologyProperty> propertiesNamed(
+      OntologyConceptBindingStore store, UUID ontologyId, Collection<URI> iris);
+
+  /** The classes this version declares with one of {@code iris}. */
+  List<OntologyConcept> classesNamed(
+      OntologyConceptBindingStore store, UUID ontologyId, Collection<URI> iris);
+
+  /**
+   * True when this version declares one of the classes {@code candidates} as a subclass of the
+   * class {@code iri}, however many named subclass steps apart.
+   */
+  boolean anySubclassOf(
+      OntologyConceptBindingStore store, UUID ontologyId, Collection<UUID> candidates, URI iri);
 
   /** The active release of {@code ontology}, or a 404 that says it has none. */
   static OntologyVersion release(final CollectionDAO dao, final EntityReference ontology) {
@@ -135,6 +168,50 @@ sealed interface OntologyVersion {
         final OntologyConceptBindingStore store, final UUID ontologyId, final List<URI> iris) {
       return store.liveConcepts(ontologyId, iris).stream().findFirst().map(OntologyConcept::getId);
     }
+
+    /**
+     * One statement reads the live shapes that name the class, as a target or in a constraint. A
+     * class that more shapes name than one statement reads gets no answer, because a shape left
+     * out would be a constraint left unchecked.
+     */
+    @Override
+    public List<OntologyShape> shapesTargeting(
+        final OntologyConceptBindingStore store, final UUID ontologyId, final URI iri) {
+      final List<OntologyShape> naming =
+          store.shapesNamingClass(ontologyId, iri, MOST_SHAPES_NAMING_A_CLASS + 1);
+      if (naming.size() > MOST_SHAPES_NAMING_A_CLASS) {
+        throw OntologyRecordMapping.conflict(
+            "More than %d shapes name class %s", MOST_SHAPES_NAMING_A_CLASS, iri);
+      }
+      return naming.stream().filter(shape -> iri.equals(shape.getTargetConcept())).toList();
+    }
+
+    @Override
+    public List<OntologyProperty> propertiesNamed(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<URI> iris) {
+      return store.liveProperties(ontologyId, iris);
+    }
+
+    @Override
+    public List<OntologyConcept> classesNamed(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<URI> iris) {
+      return store.liveConcepts(ontologyId, iris);
+    }
+
+    @Override
+    public boolean anySubclassOf(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<UUID> candidates,
+        final URI iri) {
+      return store.liveConcepts(candidates).stream()
+          .filter(candidate -> ontologyId.equals(candidate.getOntology().getId()))
+          .anyMatch(candidate -> store.ancestors(candidate).contains(iri.toString()));
+    }
   }
 
   /** A sealed release, whose members are stored payloads that never change. */
@@ -165,6 +242,133 @@ sealed interface OntologyVersion {
                       .orElse(false))
           .findFirst()
           .map(OntologyConcept::getId);
+    }
+
+    /** The shape members of the release, read a page at a time, since no index names a target. */
+    @Override
+    public List<OntologyShape> shapesTargeting(
+        final OntologyConceptBindingStore store, final UUID ontologyId, final URI iri) {
+      final List<OntologyShape> targeting = new ArrayList<>();
+      String after = "";
+      List<OntologyReleaseMember> page;
+      do {
+        page =
+            dao.ontologyReleaseDAO()
+                .listMembers(release.getId(), MemberKind.SHAPE.value(), after, SHAPE_MEMBERS_READ);
+        for (final OntologyReleaseMember member : page) {
+          final OntologyShape shape =
+              (OntologyShape) OntologyReleaseReader.definition(release, member);
+          if (iri.equals(shape.getTargetConcept())) {
+            targeting.add(shape);
+          }
+          after = member.getMemberId().toString();
+        }
+      } while (page.size() == SHAPE_MEMBERS_READ);
+      return List.copyOf(targeting);
+    }
+
+    @Override
+    public List<OntologyProperty> propertiesNamed(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<URI> iris) {
+      return released(
+          MemberKind.PROPERTY,
+          store.workingProperties(ontologyId, iris).stream().map(OntologyProperty::getId).toList(),
+          OntologyProperty.class,
+          property -> iris.contains(property.getIri()));
+    }
+
+    @Override
+    public List<OntologyConcept> classesNamed(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<URI> iris) {
+      return released(
+          MemberKind.CONCEPT,
+          store.workingConcepts(ontologyId, iris).stream().map(OntologyConcept::getId).toList(),
+          OntologyConcept.class,
+          concept -> iris.contains(concept.getIri()));
+    }
+
+    /**
+     * The subclass steps come from the axioms of the release, so the answer is the released one
+     * whatever the draft changed since. The release is read whole, through the cache that every
+     * whole read of a sealed release shares.
+     */
+    @Override
+    public boolean anySubclassOf(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<UUID> candidates,
+        final URI iri) {
+      final List<OntologyDefinition> members =
+          new OntologyReleaseReader(dao)
+              .read(release, unchecked -> {}).stream()
+                  .map(member -> OntologyReleaseReader.definition(release, member))
+                  .toList();
+      final Set<String> starts =
+          members.stream()
+              .filter(OntologyConcept.class::isInstance)
+              .map(OntologyConcept.class::cast)
+              .filter(type -> candidates.contains(type.getId()))
+              .map(type -> type.getIri().toString())
+              .collect(Collectors.toSet());
+      return reaches(namedParents(members), starts, iri.toString());
+    }
+
+    /** The named parents that the subclass axioms give each class, by the IRI of the class. */
+    private static Map<String, Set<String>> namedParents(final List<OntologyDefinition> members) {
+      final Map<String, Set<String>> parents = new HashMap<>();
+      for (final OntologyDefinition member : members) {
+        if (member instanceof OntologyAxiom axiom && axiom.getSubjectIri() != null) {
+          final Set<String> named =
+              parents.computeIfAbsent(axiom.getSubjectIri().toString(), subject -> new HashSet<>());
+          OntologyClassHierarchy.namedParents(axiom)
+              .forEach(parent -> named.add(parent.toString()));
+        }
+      }
+      return parents;
+    }
+
+    /** True when a walk up the named parents from one of {@code starts} arrives at {@code iri}. */
+    private static boolean reaches(
+        final Map<String, Set<String>> parents, final Set<String> starts, final String iri) {
+      final Set<String> visited = new HashSet<>(starts);
+      final Deque<String> pending = new ArrayDeque<>(starts);
+      while (!pending.isEmpty()) {
+        for (final String parent : parents.getOrDefault(pending.pop(), Set.of())) {
+          if (visited.add(parent)) {
+            pending.push(parent);
+          }
+        }
+      }
+      return visited.contains(iri);
+    }
+
+    /**
+     * The members of one kind with these ids that the release declares with a wanted IRI, in one
+     * statement. The ids come from the working rows, deleted ones too, so a definition is found
+     * as it was released whatever the draft lost since.
+     */
+    private <T extends OntologyDefinition> List<T> released(
+        final MemberKind kind,
+        final List<UUID> ids,
+        final Class<T> type,
+        final Predicate<T> wanted) {
+      final List<String> memberIds = ids.stream().distinct().map(UUID::toString).toList();
+      final List<String> releaseIds = List.of(release.getId().toString());
+      final List<OntologyReleaseMember> members =
+          memberIds.isEmpty()
+              ? List.of()
+              : EntityDAO.queryInChunks(
+                  memberIds,
+                  chunk ->
+                      dao.ontologyReleaseDAO().listMemberPayloads(releaseIds, kind.value(), chunk));
+      return members.stream()
+          .map(member -> type.cast(OntologyReleaseReader.definition(release, member)))
+          .filter(wanted)
+          .toList();
     }
 
     /** The member of this release with the id, or empty when the release lacks it. */

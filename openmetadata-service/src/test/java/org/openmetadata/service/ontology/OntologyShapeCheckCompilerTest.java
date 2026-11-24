@@ -887,4 +887,27 @@ class OntologyShapeCheckCompilerTest {
         Set.of(model.mapping().id("orders")),
         model.compile("Order", model.on("productTitle").withMinCount(1)).rests());
   }
+
+  @Test
+  void constraintAlsoRestsOnATableWithNoRoleThatBindsItsProperty() {
+    final OntologyShapeCheckModel model =
+        new OntologyShapeCheckModel(
+            REPEATED_CONTRIBUTION,
+            POSTGRES,
+            List.of(
+                identity(
+                    "Customer", "customers", List.of("id"), null, bound("customerName", "name")),
+                new BindingSpec(
+                    "Customer",
+                    "customer_addresses",
+                    null,
+                    List.of(),
+                    null,
+                    List.of(bound("addressCity", "city")))));
+    final OntologyShapeConstraint constraint = model.on("addressCity").withMinCount(1);
+    assertEquals(new NotMapped(), model.answer("Customer", constraint));
+    assertEquals(
+        Set.of(model.mapping().id("customers"), model.mapping().id("customer_addresses")),
+        model.compile("Customer", constraint).rests());
+  }
 }

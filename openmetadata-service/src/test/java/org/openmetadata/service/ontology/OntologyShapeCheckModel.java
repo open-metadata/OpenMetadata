@@ -242,16 +242,19 @@ final class OntologyShapeCheckModel {
     return targets;
   }
 
+  /** The shape named {@code shape} that targets the class and holds these constraints. */
+  OntologyShape targeting(final String type, final OntologyShapeConstraint... constraints) {
+    return new OntologyShape()
+        .withId(mapping.id("shape"))
+        .withName("shape")
+        .withSeverity(OntologyShapeSeverity.VIOLATION)
+        .withTargetConcept(mapping.iri(type))
+        .withConstraints(List.of(constraints));
+  }
+
   /** The shape that holds only {@code constraint}, compiled for the class. */
   CompiledConstraint compile(final String type, final OntologyShapeConstraint constraint) {
-    final OntologyShape held =
-        new OntologyShape()
-            .withId(mapping.id("shape"))
-            .withName("shape")
-            .withSeverity(OntologyShapeSeverity.VIOLATION)
-            .withTargetConcept(mapping.iri(type))
-            .withConstraints(List.of(constraint));
-    return OntologyShapeCheckCompiler.compile(facts(type), List.of(held))
+    return OntologyShapeCheckCompiler.compile(facts(type), List.of(targeting(type, constraint)))
         .getFirst()
         .constraints()
         .getFirst();

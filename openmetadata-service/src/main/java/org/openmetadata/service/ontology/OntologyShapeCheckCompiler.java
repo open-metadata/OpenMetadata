@@ -71,7 +71,7 @@ final class OntologyShapeCheckCompiler {
    * One constraint with the answer for each part it states.
    *
    * @param rests the ids of the tables the answer rests on: the identity table of the class, each
-   *     table that holds the property, and each table a join of the property arrives at
+   *     table that binds the property, and each table a join of the property arrives at
    * @param parts one entry for each part, or one for each different answer when the tables that
    *     hold the property do not agree
    */
@@ -128,13 +128,20 @@ final class OntologyShapeCheckCompiler {
                 .forEach(outcome -> parts.add(new CompiledPart(part, outcome)));
           }
         });
-    return new CompiledConstraint(constraint, rests(places), List.copyOf(parts));
+    return new CompiledConstraint(constraint, rests(property), List.copyOf(parts));
   }
 
-  private Set<UUID> rests(final List<Place> places) {
+  /**
+   * A table with no role is among them when it binds the property, because the answer says that
+   * the class binds the property there.
+   */
+  private Set<UUID> rests(final OntologyProperty property) {
     final Set<UUID> rests = new LinkedHashSet<>();
-    facts.subject().identity().ifPresent(identity -> rests.add(identity.row().assetId()));
-    for (final Place place : places) {
+    final Subject subject = facts.subject();
+    subject.identity().ifPresent(identity -> rests.add(identity.row().assetId()));
+    final List<Place> bindings =
+        property == null ? List.<Place>of() : subject.bindings(property.getId());
+    for (final Place place : bindings) {
       rests.add(place.holder().row().assetId());
       if (place.binding().getJoin() != null
           && place.binding().getJoin().getTargetAssetId() != null) {

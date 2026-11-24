@@ -71,9 +71,14 @@ record OntologyShapeCheckFacts(
           .toList();
     }
 
+    /** Every column the class binds the property to, in a table of any role or of none. */
+    List<Place> bindings(final UUID propertyId) {
+      return tables.stream().flatMap(table -> bound(table, propertyId)).toList();
+    }
+
     /** True when the class binds the property in a column of any table, whatever its role. */
     boolean binds(final UUID propertyId) {
-      return tables.stream().flatMap(table -> bound(table, propertyId)).findAny().isPresent();
+      return !bindings(propertyId).isEmpty();
     }
 
     private static Stream<Place> bound(final MappedTable table, final UUID propertyId) {

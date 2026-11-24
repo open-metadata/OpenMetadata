@@ -18,6 +18,8 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyConceptBindings;
@@ -180,18 +182,49 @@ public final class OntologyConceptBindingStore {
    * statement. A release answers for a class that was deleted from the draft after it was sealed.
    */
   public List<OntologyConcept> workingConcepts(final UUID ontologyId, final Collection<URI> iris) {
-    final var concepts = dao.ontologyConceptDAO();
+    return working(dao.ontologyConceptDAO(), ontologyId, iris);
+  }
+
+  /** The working property rows of one ontology, as {@link #workingConcepts} reads class rows. */
+  public List<OntologyProperty> workingProperties(
+      final UUID ontologyId, final Collection<URI> iris) {
+    return working(dao.ontologyPropertyDAO(), ontologyId, iris);
+  }
+
+  private static <T extends OntologyDefinition> List<T> working(
+      final OntologyMemberDAO<T> members, final UUID ontologyId, final Collection<URI> iris) {
     return iris.isEmpty()
         ? List.of()
-        : concepts
+        : members
             .findDeclarationsIncludingDeleted(
-                concepts.getTableName(),
+                members.getTableName(),
                 ontologyId,
                 iris.stream().map(iri -> DigestUtils.md5Hex(iri.toString())).toList(),
                 WORKING_ROWS_PER_IRI * iris.size())
             .stream()
-            .map(json -> JsonUtils.readValue(json, OntologyConcept.class))
+            .map(json -> JsonUtils.readValue(json, members.getEntityClass()))
             .toList();
+  }
+
+  /**
+   * The live shapes of one ontology that name the class as their target or in a constraint, in
+   * name order, in one statement.
+   */
+  public List<OntologyShape> shapesNamingClass(
+      final UUID ontologyId, final URI classIri, final int limit) {
+    return dao
+        .ontologyReferenceDAO()
+        .shapesNamingClass(ontologyId, DigestUtils.sha256Hex(classIri.toString()), limit)
+        .stream()
+        .map(json -> JsonUtils.readValue(json, OntologyShape.class))
+        .toList();
+  }
+
+  /** The live classes with these ids, in one statement. */
+  public List<OntologyConcept> liveConcepts(final Collection<UUID> ids) {
+    return ids.isEmpty()
+        ? List.of()
+        : dao.ontologyConceptDAO().findEntitiesByIds(List.copyOf(ids), Include.NON_DELETED);
   }
 
   /** One page of an ontology's table rows in concept then asset id order, after a position. */

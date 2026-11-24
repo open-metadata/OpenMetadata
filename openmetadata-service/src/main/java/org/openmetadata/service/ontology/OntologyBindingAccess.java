@@ -1,5 +1,6 @@
 package org.openmetadata.service.ontology;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -121,6 +122,38 @@ final class OntologyBindingAccess {
     return tables;
   }
 
+  /**
+   * The live tables among {@code ids}, whoever asks, with what the caller may view.
+   *
+   * @param live every table that exists, by id, with its columns and declared constraints
+   * @param viewable the ids of the tables the caller may view
+   */
+  record TableViews(Map<UUID, Table> live, Set<UUID> viewable) {}
+
+  /**
+   * The live tables among {@code ids}, read in one statement whoever asks, and the ids of those
+   * the caller may view. An answer that must be the same for every caller is built from all of
+   * them, and what the caller may not view is masked afterwards.
+   */
+  TableViews tableViews(final Access access, final Collection<UUID> ids) {
+    return tableViews(access, repositories.apply(Entity.TABLE), ids.stream().distinct().toList());
+  }
+
+  private <T extends EntityInterface<?>> TableViews tableViews(
+      final Access access, final EntityRepository<T> repository, final List<UUID> ids) {
+    if (ids.isEmpty()) {
+      return new TableViews(Map.of(), Set.of());
+    }
+    final List<T> tables =
+        repository.get(
+            access.uriInfo(), ids, fields(repository, TABLE_COUNT_FIELDS), Include.NON_DELETED);
+    final Map<UUID, Table> live = new HashMap<>();
+    tables.forEach(table -> live.put(table.getId(), (Table) table));
+    final Set<UUID> viewable = new HashSet<>();
+    viewableAmong(access, repository, tables).forEach(table -> viewable.add(table.getId()));
+    return new TableViews(live, viewable);
+  }
+
   /** The released definitions of one type that the caller may view, by id. */
   Map<UUID, EntityInterface<?>> viewable(
       final Access access, final String type, final List<? extends OntologyDefinition> released) {
@@ -174,14 +207,22 @@ final class OntologyBindingAccess {
       return;
     }
     final List<T> entities = repository.get(access.uriInfo(), ids, fields, Include.NON_DELETED);
+    viewableAmong(access, repository, entities)
+        .forEach(entity -> viewable.put(entity.getId(), entity));
+  }
+
+  /** The entities of one batch that the caller may view. */
+  private <T extends EntityInterface<?>> List<T> viewableAmong(
+      final Access access, final EntityRepository<T> repository, final List<T> entities) {
     final var tags = BulkFieldHydrator.forTags(repository, entities);
+    final List<T> viewable = new ArrayList<>();
     for (final T entity : entities) {
       try {
         authorizer.authorize(
             access.securityContext(),
             new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
             new ResourceContext<>(repository.getEntityType(), entity, repository, tags));
-        viewable.put(entity.getId(), entity);
+        viewable.add(entity);
       } catch (final AuthorizationException hidden) {
         LOG.debug(
             "Binding target {} {} is hidden from the reader",
@@ -189,6 +230,7 @@ final class OntologyBindingAccess {
             entity.getId());
       }
     }
+    return viewable;
   }
 
   private <T extends EntityInterface<?>> T authorized(
