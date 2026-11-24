@@ -24,11 +24,12 @@ import org.openmetadata.service.ontology.OntologyCheckProbe.OutsideList;
 import org.openmetadata.service.ontology.OntologyCheckProbe.OutsideRange;
 import org.openmetadata.service.ontology.OntologyCheckProbe.Reach;
 import org.openmetadata.service.ontology.OntologyCheckProbe.ReadTable;
+import org.openmetadata.service.ontology.OntologyCheckProbe.Unmatched;
 import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
 import org.openmetadata.service.ontology.sql.TypedStatement;
 
 /**
- * Writes the statements of a generated test from its probe
+ * Writes the statements of a test from its probe
  * (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered). One statement lists the keys of
  * the records in violation, and the other counts the rows of that list. Both start from the
  * identity table of the class and keep only its records, so a row that is no record is never
@@ -46,10 +47,13 @@ final class OntologyShapeCheckSql {
   private static final String AND = " AND ";
   private static final String IS_NOT_NULL = " IS NOT NULL";
 
+  /** The Postgres collation that compares by code point and folds nothing. */
+  private static final String CODE_POINT_COLLATION = "C";
+
   private OntologyShapeCheckSql() {}
 
   /**
-   * The statements of one generated test.
+   * The statements of one test.
    *
    * @param count one row with one number: the records in violation
    * @param keys one row for each record in violation, with its key
@@ -93,6 +97,7 @@ final class OntologyShapeCheckSql {
       case MoreValues more -> moreValues(draft, more);
       case OutsideList outside -> outsideList(draft, outside);
       case OutsideRange outside -> outsideRange(draft, outside);
+      case Unmatched unmatched -> unmatched(draft, unmatched);
       case NoRecord none -> noRecord(draft, none);
     }
     return draft.sql.build();
@@ -176,6 +181,23 @@ final class OntologyShapeCheckSql {
     where.sql(both ? " OR " : "");
     probe.max().ifPresent(max -> where.column(draft.holder, probe.column()).sql(" > ").value(max));
     where.sql(both ? ")" : "");
+  }
+
+  /**
+   * A null matches nothing and fails nothing, so it is no violation. The value is matched as text
+   * under the {@code C} collation: a {@code citext} column would fold case, an enumerated type has
+   * no match operator, and a nondeterministic collation refuses a regular expression.
+   */
+  private static void unmatched(final Draft draft, final Unmatched probe) {
+    recordsWithHolder(draft)
+        .where()
+        .sql("NOT (CAST(")
+        .column(draft.holder, probe.column())
+        .sql(" AS text) COLLATE ")
+        .name(CODE_POINT_COLLATION)
+        .sql(" ~ ")
+        .value(probe.pattern())
+        .sql(")");
   }
 
   /** The keys of the records, ready for a test of one column of the table that holds it. */

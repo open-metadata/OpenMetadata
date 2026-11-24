@@ -27,7 +27,6 @@ import java.util.Locale;
 import java.util.function.UnaryOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test.Generated;
 import org.openmetadata.service.ontology.OntologyShapeCheckSql.Statements;
 import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 
@@ -38,6 +37,9 @@ import org.openmetadata.service.ontology.sql.SqlEngineFamily;
  */
 final class OntologyShapeCheckGoldens {
   static final String DIRECTORY = "ontology/shape-checks";
+
+  /** A wildcard, an escaped dot that is no wildcard, and a colon and a quote that a string escapes. */
+  private static final String PATTERN = "^[A-Z][a-z0-9]+.(\\:|\\.|\\')*[^ ]{2,}$";
 
   private OntologyShapeCheckGoldens() {}
 
@@ -89,8 +91,7 @@ final class OntologyShapeCheckGoldens {
 
     private Statements statements() {
       final OntologyPartOutcome.Check check = (OntologyPartOutcome.Check) answer();
-      final Generated generated = (Generated) check.checks().getFirst().test();
-      return OntologyShapeCheckSql.write(generated.probe());
+      return OntologyShapeCheckSql.write(check.checks().getFirst().probe());
     }
 
     @Override
@@ -147,14 +148,18 @@ final class OntologyShapeCheckGoldens {
     return List.copyOf(parts);
   }
 
-  /** The counts and the list of a text property. */
+  /**
+   * The counts, the list and the pattern of a text property. The pattern holds each construct
+   * that is written in another way than it is given: a wildcard, and a backslash before a colon,
+   * a percent sign and a quote.
+   */
   private static List<Asked> valueParts(
       final Shape shape, final String type, final String property, final int count) {
     return List.of(
         new Asked(shape, type, property, "minCount", constraint -> constraint.withMinCount(count)),
         new Asked(shape, type, property, "maxCount", constraint -> constraint.withMaxCount(count)),
-        new Asked(
-            shape, type, property, "in", constraint -> constraint.withIn(literals("a", "b"))));
+        new Asked(shape, type, property, "in", constraint -> constraint.withIn(literals("a", "b"))),
+        new Asked(shape, type, property, "pattern", constraint -> constraint.withPattern(PATTERN)));
   }
 
   /** The counts of a relation of the order class, and the class its values must be records of. */

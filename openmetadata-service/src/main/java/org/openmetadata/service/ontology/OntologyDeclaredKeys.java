@@ -22,38 +22,24 @@ import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnConstraint;
-import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 
 /**
  * What the keys that the catalog declares on a table say about the records a binding makes of its
- * rows. A declaration is taken at its word: whether the engine checks the key is not asked
- * (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered). A primary key is declared by a
- * table constraint, or by the column constraint on the one column that carries it.
+ * rows. A declaration is taken at its word, whether the database or a person made it and whether
+ * or not the engine enforces it (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered). A
+ * primary key is declared by a table constraint, or by the column constraint on the one column
+ * that carries it.
  */
 final class OntologyDeclaredKeys {
   private OntologyDeclaredKeys() {}
 
   /**
-   * True when every row of the table is one record of the class and every record is one row: the
-   * table is the identity table, its binding has no row filter, and the columns of its declared
-   * primary key are exactly its subject key. A test that reads the rows of such a table reads the
-   * records.
-   */
-  static boolean isSimple(final MappedTable table) {
-    final List<List<String>> key = table.keyPaths();
-    return table.row().role() == OntologyBindingRole.IDENTITY
-        && table.row().rowFilter() == null
-        && !key.isEmpty()
-        && key.stream().allMatch(path -> path.size() == 1)
-        && primaryKeys(table.table()).contains(topLevel(key));
-  }
-
-  /**
    * True when the table holds at most one row for each value of its subject key, because a
-   * declared primary or unique key lies inside the subject key columns.
+   * declared primary or unique key lies inside the subject key columns. A key with a column
+   * outside the subject key says nothing: two rows can share the subject key and differ there.
    */
   static boolean oneRowPerKey(final MappedTable table) {
     final Set<String> key = topLevel(table.keyPaths());

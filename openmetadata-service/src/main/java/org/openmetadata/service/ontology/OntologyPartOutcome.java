@@ -15,7 +15,6 @@ package org.openmetadata.service.ontology;
 
 import java.util.List;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
-import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Place;
 
@@ -38,20 +37,13 @@ sealed interface OntologyPartOutcome {
   record NotEnforceable(OntologyShapeCheckReason reason) implements OntologyPartOutcome {}
 
   /**
-   * One test on the table that holds the property.
+   * One test on the table that holds the property: a statement written for the part, which counts
+   * the records in violation.
    *
    * @param columns the columns of that table whose values the test reads
+   * @param probe which records the statement counts
    * @param read every binding row the test was built from
    */
-  record TableCheck(Place place, List<List<String>> columns, Test test, List<BindingRow> read) {}
-
-  /** What runs: a test definition the catalog ships with, or a statement written for the part. */
-  sealed interface Test {
-    /** A column test, as a request to create a test case takes it. */
-    record Builtin(String definition, String entityLink, List<TestCaseParameterValue> parameters)
-        implements Test {}
-
-    /** A statement that counts the records in violation. */
-    record Generated(OntologyCheckProbe probe) implements Test {}
-  }
+  record TableCheck(
+      Place place, List<List<String>> columns, OntologyCheckProbe probe, List<BindingRow> read) {}
 }

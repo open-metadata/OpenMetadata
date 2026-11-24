@@ -15,18 +15,21 @@ package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 
-/** Which regular expressions every engine reads alike, one pattern for each rule. */
+/**
+ * Which regular expressions are written for Postgres and how, one pattern for each rule. The
+ * integration tests run the written patterns on the engine.
+ */
 class OntologyPortablePatternTest {
   @ParameterizedTest
   @ValueSource(
       strings = {
         "^$",
         "^abc 123$",
-        "^a.c$",
         "^a\\.b\\-c\\$\\^\\\\$",
         "^[a-z]$",
         "^[A-Z0-9 ]+$",
@@ -39,8 +42,23 @@ class OntologyPortablePatternTest {
         "^(a|b)(c|d)$",
         "^[0-9]{4}\\-[0-9]{2}\\-[0-9]{2}$"
       })
-  void acceptsAPatternInsideTheCommonCore(final String pattern) {
-    assertEquals(true, OntologyPortablePattern.isPortable(pattern), pattern);
+  void writesAPatternInsideTheCommonCoreAsItIsGiven(final String pattern) {
+    assertEquals(Optional.of(pattern), OntologyPortablePattern.forPostgres(pattern));
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiterString = " => ",
+      value = {
+        "^a.c$ => ^a[^\\n\\r]c$",
+        "^.$ => ^[^\\n\\r]$",
+        "^.*$ => ^[^\\n\\r]*$",
+        "^a\\.b.$ => ^a\\.b[^\\n\\r]$",
+        "^(a|.)+.{2,3}$ => ^(a|[^\\n\\r])+[^\\n\\r]{2,3}$",
+        "^[a-z]+.[0-9]$ => ^[a-z]+[^\\n\\r][0-9]$"
+      })
+  void writesAWildcardAsEveryCharacterButALineBreak(final String pattern, final String written) {
+    assertEquals(Optional.of(written), OntologyPortablePattern.forPostgres(pattern));
   }
 
   @ParameterizedTest
@@ -82,25 +100,13 @@ class OntologyPortablePatternTest {
         "^[a-]$",
         "^[\\d]$",
         "^[a\\-z]$",
+        "^[.]$",
         "^[[:alpha:]]$",
         "^a_b$",
         "^café$",
         "^a\tb$"
       })
-  void refusesAPatternThatEnginesReadDifferently(final String pattern) {
-    assertEquals(false, OntologyPortablePattern.isPortable(pattern), pattern);
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"^[a-z]+$", "^A1$", "^x$"})
-  void refusesALetterOnlyForTheMysqlFamily(final String pattern) {
-    assertEquals(false, OntologyPortablePattern.reads(pattern, SqlEngineFamily.MYSQL), pattern);
-    assertEquals(true, OntologyPortablePattern.reads(pattern, SqlEngineFamily.POSTGRES), pattern);
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"^[0-9]{3}\\-[0-9]{4}$", "^1 2$"})
-  void acceptsAPatternWithoutLettersForTheMysqlFamily(final String pattern) {
-    assertEquals(true, OntologyPortablePattern.reads(pattern, SqlEngineFamily.MYSQL), pattern);
+  void refusesAPatternOutsideTheCommonCore(final String pattern) {
+    assertEquals(Optional.empty(), OntologyPortablePattern.forPostgres(pattern), pattern);
   }
 }

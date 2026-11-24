@@ -36,7 +36,6 @@ import org.openmetadata.service.ontology.OntologyCheckProbe.Reach;
 import org.openmetadata.service.ontology.OntologyCheckProbe.ReadTable;
 import org.openmetadata.service.ontology.OntologyPartOutcome.Check;
 import org.openmetadata.service.ontology.OntologyPartOutcome.TableCheck;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test;
 import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Place;
@@ -53,12 +52,8 @@ import org.openmetadata.service.ontology.sql.TypedRowFilter;
 final class OntologyCheckGates {
   private OntologyCheckGates() {}
 
-  /**
-   * The records of a class: its identity table as a statement reads it.
-   *
-   * @param simple true when every row of the table is one record and every record is one row
-   */
-  record Records(ReadTable identity, boolean simple) {}
+  /** The records of a class: its identity table as a statement reads it. */
+  record Records(ReadTable identity) {}
 
   /**
    * How a statement gets from the records of a class to the table that holds a property.
@@ -74,10 +69,7 @@ final class OntologyCheckGates {
   static OntologySettled<Records> records(final Subject subject) {
     return subject
         .identity()
-        .map(
-            identity ->
-                readTable(identity)
-                    .map(read -> new Records(read, OntologyDeclaredKeys.isSimple(identity))))
+        .map(identity -> readTable(identity).map(Records::new))
         .orElseGet(() -> refused(OntologyShapeCheckReason.NO_IDENTITY_TABLE));
   }
 
@@ -201,23 +193,23 @@ final class OntologyCheckGates {
         OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED);
   }
 
-  /** One test on the table of a place, with every binding row it was built from. */
+  /**
+   * One test on the table of a place, with every binding row it was built from: the tables its
+   * statement reads to reach its values, then each of {@code others}.
+   */
   static OntologyPartOutcome check(
       final Place place,
       final List<List<String>> columns,
-      final Test test,
-      final List<MappedTable> read) {
-    final List<BindingRow> rows = new ArrayList<>(read.stream().map(MappedTable::row).toList());
-    if (!rows.contains(place.holder().row())) {
-      rows.add(place.holder().row());
+      final OntologyCheckProbe probe,
+      final MappedTable... others) {
+    final Reach reach = probe.reach();
+    final List<BindingRow> rows = new ArrayList<>(List.of(reach.identity().table().row()));
+    if (reach.joinsHolder()) {
+      rows.add(reach.holder().table().row());
     }
-    return new Check(List.of(new TableCheck(place, columns, test, List.copyOf(rows))));
-  }
-
-  /** The tables a generated test reads to reach its values. */
-  static List<MappedTable> read(final Reach reach) {
-    return reach.joinsHolder()
-        ? List.of(reach.identity().table(), reach.holder().table())
-        : List.of(reach.identity().table());
+    for (final MappedTable other : others) {
+      rows.add(other.row());
+    }
+    return new Check(List.of(new TableCheck(place, columns, probe, List.copyOf(rows))));
   }
 }

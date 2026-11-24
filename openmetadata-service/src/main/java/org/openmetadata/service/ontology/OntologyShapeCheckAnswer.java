@@ -13,8 +13,6 @@
 
 package org.openmetadata.service.ontology;
 
-import static org.openmetadata.service.ontology.OntologyBuiltinTest.parameter;
-
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -28,18 +26,20 @@ import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
 import org.openmetadata.schema.api.data.OntologyShapePart;
 import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.ontology.OntologyPartOutcome.Check;
 import org.openmetadata.service.ontology.OntologyPartOutcome.HeldByMapping;
 import org.openmetadata.service.ontology.OntologyPartOutcome.NotEnforceable;
 import org.openmetadata.service.ontology.OntologyPartOutcome.NotMapped;
 import org.openmetadata.service.ontology.OntologyPartOutcome.TableCheck;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test;
 import org.openmetadata.service.ontology.OntologyShapeCheckCompiler.CompiledConstraint;
 import org.openmetadata.service.ontology.OntologyShapeCheckCompiler.CompiledPart;
 import org.openmetadata.service.ontology.OntologyShapeCheckCompiler.CompiledShape;
 import org.openmetadata.service.ontology.OntologyShapeCheckSql.Statements;
 import org.openmetadata.service.ontology.sql.SqlEngineFamily;
+import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
 /**
  * Writes the answer a caller gets from what the shape check compile settled
@@ -49,6 +49,9 @@ import org.openmetadata.service.ontology.sql.SqlEngineFamily;
  * nothing else about it.
  */
 final class OntologyShapeCheckAnswer {
+  /** The table test that runs a statement written for the check. */
+  static final String CUSTOM_SQL = "tableCustomSQLQuery";
+
   static final String SQL_EXPRESSION = "sqlExpression";
   static final String STRATEGY = "strategy";
   static final String OPERATOR = "operator";
@@ -140,21 +143,34 @@ final class OntologyShapeCheckAnswer {
     return new OntologyCheckedPart().withPart(part).withOutcome(outcome);
   }
 
+  /**
+   * One test as a request to create a test case takes it. Both statements are finished by the
+   * engine family of the table. The test runs the count in the form with every colon escaped,
+   * because the runner reads {@code :name} as a parameter. The list of keys is the form a person
+   * reads.
+   */
   private OntologyShapeCheck check(final Named named, final TableCheck found) {
     final Table table = found.place().holder().table();
-    final OntologyShapeCheck check =
-        new OntologyShapeCheck()
-            .withIdentity(identity(named, found))
-            .withTable(table.getEntityReference())
-            .withColumns(found.columns())
-            .withReadBindings(found.read().stream().map(this::read).toList());
-    return switch (found.test()) {
-      case Test.Builtin builtin -> check
-          .withTestDefinition(builtin.definition())
-          .withEntityLink(builtin.entityLink())
-          .withParameterValues(builtin.parameters());
-      case Test.Generated generated -> generated(check, table, generated.probe());
-    };
+    final Statements statements = OntologyShapeCheckSql.write(found.probe());
+    final SqlEngineFamily family = found.probe().reach().family();
+    return new OntologyShapeCheck()
+        .withIdentity(identity(named, found))
+        .withTable(table.getEntityReference())
+        .withColumns(found.columns())
+        .withTestDefinition(CUSTOM_SQL)
+        .withEntityLink(new EntityLink(Entity.TABLE, table.getFullyQualifiedName()).getLinkString())
+        .withParameterValues(
+            List.of(
+                parameter(SQL_EXPRESSION, family.finish(statements.count()).escapedSql()),
+                parameter(STRATEGY, COUNT),
+                parameter(OPERATOR, AT_MOST),
+                parameter(THRESHOLD, NO_VIOLATION)))
+        .withInspectionQuery(family.finish(statements.keys()).sql())
+        .withReadBindings(found.read().stream().map(this::read).toList());
+  }
+
+  private static TestCaseParameterValue parameter(final String name, final String value) {
+    return new TestCaseParameterValue().withName(name).withValue(value);
   }
 
   /**
@@ -178,26 +194,5 @@ final class OntologyShapeCheckAnswer {
         .withConceptId(row.conceptId())
         .withAssetId(row.assetId())
         .withRevision(facts.revisions().get(row.conceptId()));
-  }
-
-  /**
-   * Both statements are finished by the engine family of the table. The test runs the count in
-   * the form with every colon escaped, because the runner reads {@code :name} as a parameter. The
-   * list of keys is the form a person reads.
-   */
-  private static OntologyShapeCheck generated(
-      final OntologyShapeCheck check, final Table table, final OntologyCheckProbe probe) {
-    final Statements statements = OntologyShapeCheckSql.write(probe);
-    final SqlEngineFamily family = probe.reach().family();
-    return check
-        .withTestDefinition(OntologyBuiltinTest.CUSTOM_SQL)
-        .withEntityLink(OntologyBuiltinTest.tableLink(table))
-        .withParameterValues(
-            List.of(
-                parameter(SQL_EXPRESSION, family.finish(statements.count()).escapedSql()),
-                parameter(STRATEGY, COUNT),
-                parameter(OPERATOR, AT_MOST),
-                parameter(THRESHOLD, NO_VIOLATION)))
-        .withInspectionQuery(family.finish(statements.keys()).sql());
   }
 }

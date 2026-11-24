@@ -13,13 +13,13 @@
       "enum": ["minCount", "maxCount", "class", "datatype", "range", "in", "pattern"]
     },
     "outcome": {
-      "description": "How a part is checked. `check` carries the tests that check it. `heldByMapping` needs no test, because the table bindings already hold the part for every record. `notMapped` means the class binds the property in no column, or the version read has no such property. `notEnforceable` means no test finds exactly the records that break the part, and `reason` says why. `hidden` means the caller may not view a table the answer rests on.",
+      "description": "How a part is checked. `check` carries the tests that check it. `heldByMapping` needs no test, because the table bindings already hold the part for every record. `notMapped` means the class binds the property in no column, or the version read has no such property. `notEnforceable` means no test finds exactly the records that break the part, and `reason` says why. `hidden` means the caller may not view a table the answer rests on, or the property the constraint is about.",
       "type": "string",
       "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckOutcome",
       "enum": ["check", "heldByMapping", "notMapped", "notEnforceable", "hidden"]
     },
     "reason": {
-      "description": "Why a part has no exact test. `noIdentityTable`: the class binds the property and has no identity table, so it has no records. `severalTables`: the class binds the property in several columns, and a count over all of them has no test. `boundOnInverse`: the class does not bind the relation and another class binds its inverse. `noJoin` and `joinNotConfirmed`: the relation has no join, or one that is only inferred. `notARelation` and `notADataProperty`: the part asks for the other kind of property. `targetClassNotOnJoin`: the class the part names has no identity table where the join arrives. `subclassOnJoinTable`: a subclass of that class has its identity table there too, and the filter of the class would leave its records out. `valuesAreRecords`: the list names records by IRI. `valueDoesNotFitColumn`: a value does not parse as the data type of the column. `tooManyValues`: the list has more than 1,000 values. `columnTypeNotSupported`: the data type of the column takes no such comparison. `datatypeNotSupported`: the datatype is not one this answer reads. `datatypeMismatch`: the column can hold a value that is not of the datatype. `patternNotPortable`: engines read the pattern in different ways. `tableNotSimple`: the test reads rows, and the rows of the table are not its records one for one. `columnMissing`: a column of the binding left the table. `otherDatabase`: a table sits in another database than the identity table. `engineNotSupported`: no statement is written for the service type.",
+      "description": "Why a part has no exact test. `noIdentityTable`: the class binds the property and has no identity table, so it has no records. `severalTables`: the class binds the property in several columns, and a count over all of them has no test. `boundOnInverse`: the class does not bind the relation and another class binds its inverse. `noJoin` and `joinNotConfirmed`: the relation has no join, or one that is only inferred. `notARelation` and `notADataProperty`: the part asks for the other kind of property. `targetClassNotOnJoin`: the class the part names has no identity table where the join arrives. `subclassOnJoinTable`: a subclass of that class has its identity table there too, and the filter of the class would leave its records out. `valuesAreRecords`: the list names records by IRI. `valueDoesNotFitColumn`: a value does not parse as the data type of the column. `tooManyValues`: the list has more than 1,000 values. `columnTypeNotSupported`: the data type of the column takes no such comparison. `datatypeNotSupported`: the datatype is not one this answer reads. `datatypeMismatch`: nothing shows that every value the column can store is of the datatype, because its data type stores other values on this engine or was not read for it. `patternNotPortable`: the pattern leaves the constructs that are known to be read as SHACL reads them, or is too long for a statement. `columnMissing`: a column of the binding left the table. `otherDatabase`: a table sits in another database than the identity table. `engineNotSupported`: no statement is written for the service type, or none that asks this part. A pattern is matched on Postgres only.",
       "type": "string",
       "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckReason",
       "enum": [
@@ -39,7 +39,6 @@
         "datatypeNotSupported",
         "datatypeMismatch",
         "patternNotPortable",
-        "tableNotSimple",
         "columnMissing",
         "otherDatabase",
         "engineNotSupported"
@@ -69,7 +68,7 @@
       "additionalProperties": false
     },
     "check": {
-      "description": "One data quality test on one table. `testDefinition`, `entityLink` and `parameterValues` are what a request to create a test case takes. The result of the test is 0 violations exactly when every record of the class satisfies the part.",
+      "description": "One data quality test on one table: the test `tableCustomSQLQuery` with a statement written for the part. `testDefinition`, `entityLink` and `parameterValues` are what a request to create a test case takes. The result of the test is 0 violations exactly when every record of the class satisfies the part.",
       "type": "object",
       "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheck",
       "properties": {
@@ -89,21 +88,21 @@
           "default": []
         },
         "testDefinition": {
-          "description": "Fully qualified name of the test definition.",
+          "description": "Fully qualified name of the test definition, which is `tableCustomSQLQuery` for every check.",
           "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
         },
         "entityLink": {
-          "description": "The table, or the column of it, that the test is created on.",
+          "description": "The table that the test is created on.",
           "$ref": "../../type/basic.json#/definitions/entityLink"
         },
         "parameterValues": {
-          "description": "The parameters of the test. A generated test carries its statement in `sqlExpression`, with every colon written as a backslash and a colon, and `strategy` `COUNT`, `operator` `<=` and `threshold` `0`. The statement returns one number, the records in violation.",
+          "description": "The parameters of the test: the statement in `sqlExpression`, with every colon written as a backslash and a colon, then `strategy` `COUNT`, `operator` `<=` and `threshold` `0`. The statement returns one number, the records in violation.",
           "type": "array",
           "items": { "$ref": "../../tests/testCase.json#/definitions/testCaseParameterValue" },
           "default": []
         },
         "inspectionQuery": {
-          "description": "For a generated test, the statement that lists the keys of the records in violation, for a person to read. Absent on a test that needs no statement.",
+          "description": "The statement that lists the keys of the records in violation, for a person to read.",
           "$ref": "../../type/basic.json#/definitions/sqlQuery"
         },
         "readBindings": {
@@ -120,6 +119,7 @@
         "testDefinition",
         "entityLink",
         "parameterValues",
+        "inspectionQuery",
         "readBindings"
       ],
       "additionalProperties": false
@@ -155,7 +155,7 @@
           "type": "string"
         },
         "path": {
-          "description": "IRI of the property the constraint is about.",
+          "description": "IRI of the property the constraint is about. Absent when the caller may not view that property.",
           "$ref": "../../type/ontologyIri.json"
         },
         "parts": {
@@ -165,7 +165,7 @@
           "default": []
         }
       },
-      "required": ["id", "path", "parts"],
+      "required": ["id", "parts"],
       "additionalProperties": false
     },
     "checkedShape": {
@@ -207,7 +207,7 @@
       "$ref": "ontologyStatementPlan.json#/definitions/versionRead"
     },
     "shapes": {
-      "description": "The shapes of that version that target the class, in name order. A shape that targets a parent of the class is not listed.",
+      "description": "The shapes of that version that target the class and that the caller may view, in name order. A shape that targets a parent of the class is not listed.",
       "type": "array",
       "items": { "$ref": "#/definitions/checkedShape" },
       "default": []

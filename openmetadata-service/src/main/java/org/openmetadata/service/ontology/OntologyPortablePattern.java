@@ -13,13 +13,15 @@
 
 package org.openmetadata.service.ontology;
 
+import java.util.BitSet;
+import java.util.Optional;
 import java.util.regex.Pattern;
-import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 
 /**
- * The regular expressions that every engine a regex test runs on reads alike
- * (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered). Engines differ in what they add to
- * the common core, so a pattern is taken only when it stays inside it:
+ * The regular expressions that an engine can match as SHACL does
+ * (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered). SHACL reads a pattern as the
+ * {@code matches} function of XPath does with no flag. Engines differ in what they add to a
+ * common core, so a pattern is taken only when it stays inside it:
  *
  * <ul>
  *   <li>it starts with {@code ^} and ends with {@code $}, and holds no other anchor;
@@ -33,34 +35,52 @@ import org.openmetadata.service.ontology.sql.SqlEngineFamily;
  *
  * An alternation outside a group is refused because {@code ^a|b$} anchors one branch each on an
  * engine that searches and both on an engine that matches the whole value.
+ *
+ * <p>Postgres is the one engine that was run against every construct of the core. It reads one of
+ * them in another way: its {@code .} matches a line feed and a carriage return, and the one of
+ * XPath matches neither. So a pattern is written for Postgres with the class of every character
+ * but those two in place of each {@code .}. The rest it reads as XPath does. {@code $} matches at
+ * the very end only, a range in a class goes by code point whatever the collation, a negated
+ * class matches a line break, and a backslash before a punctuation character is that character.
  */
 final class OntologyPortablePattern {
-  private static final Pattern LETTER = Pattern.compile("[A-Za-z]");
   private static final Pattern COUNT = Pattern.compile("0|[1-9][0-9]{0,2}");
+  private static final String ANY_BUT_A_LINE_BREAK = "[^\\n\\r]";
   private static final String QUANTIFIERS = "?*+{";
   private static final int MOST_REPEATS = 255;
   private static final char LAST_ASCII = '~';
   private final String body;
+
+  /** Where the body holds a {@code .} that stands for a character. */
+  private final BitSet wildcards = new BitSet();
+
   private int at;
 
   private OntologyPortablePattern(final String body) {
     this.body = body;
   }
 
-  /** True when the engines of {@code family} match the pattern as every other family does. */
-  static boolean reads(final String pattern, final SqlEngineFamily family) {
-    // REGEXP ignores the case of a letter under most collations of the MySQL family.
-    final boolean foldsCase = family == SqlEngineFamily.MYSQL && LETTER.matcher(pattern).find();
-    return !foldsCase && isPortable(pattern);
-  }
-
-  static boolean isPortable(final String pattern) {
+  /**
+   * The pattern as Postgres matches it the way XPath matches {@code pattern}, or empty when the
+   * pattern leaves the common core.
+   */
+  static Optional<String> forPostgres(final String pattern) {
     final int end = pattern.length() - 1;
     if (end < 1 || pattern.charAt(0) != '^' || pattern.charAt(end) != '$') {
-      return false;
+      return Optional.empty();
     }
     final OntologyPortablePattern parser = new OntologyPortablePattern(pattern.substring(1, end));
-    return parser.sequence() && parser.at == parser.body.length();
+    final boolean portable = parser.sequence() && parser.at == parser.body.length();
+    return portable ? Optional.of("^" + parser.withoutWildcards() + "$") : Optional.empty();
+  }
+
+  private String withoutWildcards() {
+    final StringBuilder written = new StringBuilder();
+    for (int index = 0; index < body.length(); index++) {
+      written.append(
+          wildcards.get(index) ? ANY_BUT_A_LINE_BREAK : body.substring(index, index + 1));
+    }
+    return written.toString();
   }
 
   private boolean more() {
@@ -80,6 +100,7 @@ final class OntologyPortablePattern {
   private boolean atom() {
     final char next = body.charAt(at);
     if (isPlain(next) || next == '.') {
+      wildcards.set(at, next == '.');
       at++;
       return true;
     }
@@ -95,7 +116,7 @@ final class OntologyPortablePattern {
     return character == ' ' || character <= LAST_ASCII && Character.isLetterOrDigit(character);
   }
 
-  /** A backslash before a punctuation character, which every engine reads as that character. */
+  /** A backslash before a punctuation character, which is read as that character. */
   private boolean escaped() {
     final boolean punctuation =
         at + 1 < body.length()

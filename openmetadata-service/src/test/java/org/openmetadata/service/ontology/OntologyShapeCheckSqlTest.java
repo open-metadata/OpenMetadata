@@ -14,6 +14,7 @@ package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_RELATION;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.COMPOSITE_KEY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.REPEATED_CONTRIBUTION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.bound;
@@ -38,14 +39,13 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec
 import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.JoinSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test.Generated;
 import org.openmetadata.service.ontology.OntologyShapeCheckSql.Statements;
 import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 
 /**
  * The text of the generated shape checks that the golden files of the six mapping shapes do not
- * hold: a join of several columns, a filtered table on the far side of a join, a bound on one side
- * and a list with no member.
+ * hold: a join of several columns, a filtered table on the far side of a join, a bound on one side,
+ * a list with no member and a pattern with a backslash.
  */
 class OntologyShapeCheckSqlTest {
   private static final String POSTGRES = "Postgres";
@@ -83,8 +83,7 @@ class OntologyShapeCheckSqlTest {
 
   private static Statements statements(
       final OntologyShapeCheckModel model, final String type, final OntologyShapeConstraint part) {
-    final Generated generated = (Generated) model.check(type, part).test();
-    return OntologyShapeCheckSql.write(generated.probe());
+    return OntologyShapeCheckSql.write(model.check(type, part).probe());
   }
 
   private static OntologyShapeCheckModel shape(final Shape shape) {
@@ -233,6 +232,45 @@ class OntologyShapeCheckSqlTest {
         WHERE t0.id IS NOT NULL
           AND t1.city NOT IN ('London')""",
         keys(model, "Customer", model.on("addressCity").withIn(literals("London"))));
+  }
+
+  @Test
+  void patternIsMatchedAgainstTheValueAsTextUnderTheCodePointCollation() {
+    final OntologyShapeCheckModel model = shape(UNFILTERED_IDENTITY);
+    assertEquals(
+        """
+        SELECT DISTINCT t0.id AS k0
+        FROM shop.customers t0
+        WHERE t0.id IS NOT NULL
+          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ '^[a-z]+$')""",
+        keys(model, "Customer", model.on("customerEmail").withPattern("^[a-z]+$")));
+  }
+
+  @Test
+  void patternWithABackslashIsWrittenAsAStringThatReadsItsEscapes() {
+    final OntologyShapeCheckModel model = shape(UNFILTERED_IDENTITY);
+    assertEquals(
+        """
+        SELECT DISTINCT t0.id AS k0
+        FROM shop.customers t0
+        WHERE t0.id IS NOT NULL
+          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+[^\\\\n\\\\r]\\\\@example\\\\.org$')""",
+        keys(
+            model, "Customer", model.on("customerEmail").withPattern("^[a-z]+.\\@example\\.org$")));
+  }
+
+  @Test
+  void patternOnATableThatAddsToTheRecordsJoinsItByTheKey() {
+    final OntologyShapeCheckModel model = shape(COMPOSITE_KEY);
+    assertEquals(
+        """
+        SELECT DISTINCT t0.tenant_id AS k0, t0.customer_id AS k1
+        FROM shop.crm_customers t0
+        JOIN shop.crm_customer_profile t1 ON t1.tenant = t0.tenant_id AND t1.customer = t0.customer_id
+        WHERE t0.tenant_id IS NOT NULL
+          AND t0.customer_id IS NOT NULL
+          AND NOT (CAST(t1.tier AS text) COLLATE "C" ~ '^(gold|silver)$')""",
+        keys(model, "Account", model.on("accountTier").withPattern("^(gold|silver)$")));
   }
 
   @Test

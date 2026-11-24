@@ -18,6 +18,7 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_REL
 import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.REPEATED_CONTRIBUTION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
+import static org.openmetadata.service.ontology.OntologyShapeCheckModel.limit;
 import static org.openmetadata.service.ontology.OntologyShapeCheckModel.literals;
 
 import java.net.URI;
@@ -28,16 +29,26 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.OntologyCheckedPart;
 import org.openmetadata.schema.api.data.OntologyCheckedShape;
 import org.openmetadata.schema.api.data.OntologyShapeCheck;
+import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /**
- * The answer as a caller reads it: one kind of entry for each outcome, a test as a request to
+ * The answer as a caller reads it: one kind of entry for each outcome, every test as a request to
  * create a test case takes it, and nothing about a constraint that rests on a table the caller
  * may not view.
  */
 class OntologyShapeCheckAnswerTest {
   private static final String POSTGRES = "Postgres";
+  private static final String CUSTOM_SQL = "tableCustomSQLQuery";
+  private static final String CUSTOMERS_LINK = "<#E::table::warehouse.sales.shop.customers>";
+
+  /** The parameters after the statement, which say that the test passes at 0 violations. */
+  private static final String PASSES_AT_NO_VIOLATION =
+      "[{\"name\":\"strategy\",\"value\":\"COUNT\"},"
+          + "{\"name\":\"operator\",\"value\":\"<=\"},"
+          + "{\"name\":\"threshold\",\"value\":\"0\"}]";
 
   /** The reference of a table that no catalog holds, so it names no entity type. */
   private static final String CUSTOMERS_TABLE =
@@ -82,33 +93,122 @@ class OntologyShapeCheckAnswerTest {
     return parts(model, type, constraint, Set.of()).getFirst().getChecks().getFirst();
   }
 
-  @Test
-  void aColumnTestIsWrittenAsARequestToCreateATestCaseTakesIt() {
-    final OntologyShapeCheckModel model =
-        customers().primaryKey("customers", "id").notNull("customers", "email");
-    assertEquals(
-        "[{\"part\":\"in\",\"outcome\":\"check\",\"checks\":[{"
-            + "\"identity\":\"5f601e0183676bea515c7d2a3fc65c264a4e6358b42df7a0382c8e9b80572854\","
-            + "\"table\":"
-            + CUSTOMERS_TABLE
-            + ",\"columns\":[[\"email\"]],"
-            + "\"testDefinition\":\"columnValuesToBeInSet\","
-            + "\"entityLink\":\"<#E::table::warehouse.sales.shop.customers::columns::email>\","
-            + "\"parameterValues\":[{\"name\":\"allowedValues\",\"value\":\"[\\\"a\\\",\\\"b\\\"]\"},"
-            + "{\"name\":\"matchEnum\",\"value\":\"true\"}],"
-            + "\"readBindings\":["
-            + CUSTOMER_BINDING
-            + "]}]}]",
-        JsonUtils.pojoToJson(
-            parts(
-                model,
-                "Customer",
-                model.on("customerEmail").withIn(literals("a", "b")),
-                Set.of())));
+  private static String parameter(final OntologyShapeCheck check, final String name) {
+    return check.getParameterValues().stream()
+        .filter(parameter -> parameter.getName().equals(name))
+        .map(TestCaseParameterValue::getValue)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static String verdict(final OntologyShapeCheck check) {
+    return JsonUtils.pojoToJson(check.getParameterValues().subList(1, 4));
   }
 
   @Test
-  void aGeneratedTestRunsItsCountWithColonsEscapedAndListsItsKeysAsAPersonReadsThem() {
+  void minCountOneIsTheCustomQueryTestWhereTheRowsOfTheTableAreItsRecordsToo() {
+    final OntologyShapeCheckModel model =
+        customers().primaryKey("customers", "id").notNull("customers", "email");
+    final OntologyShapeCheck check =
+        check(model, "Customer", model.on("customerEmail").withMinCount(1));
+    assertEquals(CUSTOM_SQL, check.getTestDefinition());
+    assertEquals(CUSTOMERS_LINK, check.getEntityLink());
+    assertEquals(
+        """
+        SELECT COUNT(*) AS violations
+        FROM (
+          SELECT k.k0
+          FROM (
+            SELECT DISTINCT t0.id AS k0, t0.email AS v0
+            FROM shop.customers t0
+            WHERE t0.id IS NOT NULL
+          ) k
+          GROUP BY k.k0
+          HAVING SUM(CASE WHEN k.v0 IS NOT NULL THEN 1 ELSE 0 END) < 1
+        ) c""",
+        parameter(check, "sqlExpression"));
+    assertEquals(PASSES_AT_NO_VIOLATION, verdict(check));
+    assertEquals(4, check.getParameterValues().size());
+  }
+
+  @Test
+  void inIsTheCustomQueryTestWhereTheColumnIsNeverNullAndTheRowsAreTheRecordsToo() {
+    final OntologyShapeCheckModel model =
+        customers().primaryKey("customers", "id").notNull("customers", "email");
+    final OntologyShapeCheck check =
+        check(model, "Customer", model.on("customerEmail").withIn(literals("a", "b")));
+    assertEquals(CUSTOM_SQL, check.getTestDefinition());
+    assertEquals(CUSTOMERS_LINK, check.getEntityLink());
+    assertEquals(
+        """
+        SELECT COUNT(*) AS violations
+        FROM (
+          SELECT DISTINCT t0.id AS k0
+          FROM shop.customers t0
+          WHERE t0.id IS NOT NULL
+            AND t0.email NOT IN ('a', 'b')
+        ) c""",
+        parameter(check, "sqlExpression"));
+    assertEquals(PASSES_AT_NO_VIOLATION, verdict(check));
+    assertEquals(4, check.getParameterValues().size());
+  }
+
+  @Test
+  void rangeIsTheCustomQueryTestWhereTheRowsOfTheTableAreItsRecordsToo() {
+    final OntologyShapeCheckModel model =
+        new OntologyShapeCheckModel(COLUMN_RELATION, POSTGRES).primaryKey("orders", "id");
+    final OntologyShapeCheck check =
+        check(
+            model,
+            "Order",
+            model.on("orderTotal").withMinInclusive(limit("0")).withMaxInclusive(limit("1000.5")));
+    assertEquals(CUSTOM_SQL, check.getTestDefinition());
+    assertEquals("<#E::table::warehouse.sales.shop.orders>", check.getEntityLink());
+    assertEquals(
+        """
+        SELECT COUNT(*) AS violations
+        FROM (
+          SELECT DISTINCT t0.id AS k0
+          FROM shop.orders t0
+          WHERE t0.id IS NOT NULL
+            AND (t0.total < 0 OR t0.total > 1000.5)
+        ) c""",
+        parameter(check, "sqlExpression"));
+    assertEquals(PASSES_AT_NO_VIOLATION, verdict(check));
+    assertEquals(4, check.getParameterValues().size());
+  }
+
+  @Test
+  void patternIsTheCustomQueryTestWithItsColonsEscapedInTheCountOnly() {
+    final OntologyShapeCheckModel model = customers();
+    final OntologyShapeCheck check =
+        check(model, "Customer", model.on("customerEmail").withPattern("^[a-z]+\\:.$"));
+    assertEquals(CUSTOM_SQL, check.getTestDefinition());
+    assertEquals(CUSTOMERS_LINK, check.getEntityLink());
+    assertEquals(List.of(List.of("email")), check.getColumns());
+    assertEquals(
+        """
+        SELECT COUNT(*) AS violations
+        FROM (
+          SELECT DISTINCT t0.id AS k0
+          FROM shop.customers t0
+          WHERE t0.id IS NOT NULL
+            AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+\\\\\\:[^\\\\n\\\\r]$')
+        ) c""",
+        parameter(check, "sqlExpression"));
+    assertEquals(
+        """
+        SELECT DISTINCT t0.id AS k0
+        FROM shop.customers t0
+        WHERE t0.id IS NOT NULL
+          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+\\\\:[^\\\\n\\\\r]$')""",
+        check.getInspectionQuery());
+    assertEquals(PASSES_AT_NO_VIOLATION, verdict(check));
+    assertEquals("[" + CUSTOMER_BINDING + "]", JsonUtils.pojoToJson(check.getReadBindings()));
+  }
+
+  @Test
+  void aTestRunsItsCountWithColonsEscapedAndListsItsKeysAsAPersonReadsThem() {
     final OntologyShapeCheckModel model = customers();
     assertEquals(
         "[{\"part\":\"in\",\"outcome\":\"check\",\"checks\":[{"
@@ -143,12 +243,13 @@ class OntologyShapeCheckAnswerTest {
     final OntologyShapeCheckModel model = customers();
     assertEquals(
         "[{\"part\":\"minCount\",\"outcome\":\"heldByMapping\"},"
-            + "{\"part\":\"pattern\",\"outcome\":\"notEnforceable\",\"reason\":\"tableNotSimple\"}]",
+            + "{\"part\":\"pattern\",\"outcome\":\"notEnforceable\","
+            + "\"reason\":\"patternNotPortable\"}]",
         JsonUtils.pojoToJson(
             parts(
                 model,
                 "Customer",
-                model.on("customerEmail").withMinCount(0).withPattern("^[0-9]+$"),
+                model.on("customerEmail").withMinCount(0).withPattern("^\\d+$"),
                 Set.of())));
     assertEquals(
         "[{\"part\":\"maxCount\",\"outcome\":\"notMapped\"}]",
@@ -265,21 +366,23 @@ class OntologyShapeCheckAnswerTest {
   void aHiddenAnswerDoesNotTellHowManyAnswersTheTablesGave() {
     final OntologyShapeCheckModel model =
         new OntologyShapeCheckModel(
-                REPEATED_CONTRIBUTION,
-                POSTGRES,
-                List.of(
-                    OntologyMappingShapes.identity(
-                        "Customer",
-                        "customers",
-                        List.of("id"),
-                        null,
-                        OntologyMappingShapes.bound("customerName", "name")),
-                    OntologyMappingShapes.contributing(
-                        "Customer",
-                        "customer_addresses",
-                        List.of("customer_id"),
-                        OntologyMappingShapes.bound("customerName", "city"))))
-            .primaryKey("customers", "id");
+            REPEATED_CONTRIBUTION,
+            POSTGRES,
+            List.of(
+                OntologyMappingShapes.identity(
+                    "Customer",
+                    "customers",
+                    List.of("id"),
+                    null,
+                    OntologyMappingShapes.bound("customerName", "name")),
+                OntologyMappingShapes.contributing(
+                    "Customer",
+                    "customer_addresses",
+                    List.of("customer_id"),
+                    OntologyMappingShapes.bound("customerName", "city"))));
+    model.mapping().table("customer_addresses").getColumns().stream()
+        .filter(column -> column.getName().equals("city"))
+        .forEach(column -> column.setDataType(ColumnDataType.CHAR));
     final OntologyShapeConstraint pattern = model.on("customerName").withPattern("^[0-9]+$");
     assertEquals(2, parts(model, "Customer", pattern, Set.of()).size());
     assertEquals(

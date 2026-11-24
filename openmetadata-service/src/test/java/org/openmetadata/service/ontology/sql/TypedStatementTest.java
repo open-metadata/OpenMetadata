@@ -44,7 +44,7 @@ class TypedStatementTest {
         assertThrows(IllegalArgumentException.class, () -> sql.sql("SELECT 1 " + character));
 
     assertEquals(
-        "Statement text takes letters, digits, spaces, line breaks and _ , . ( ) * = < >."
+        "Statement text takes letters, digits, spaces, line breaks and _ , . ( ) * = < > ~."
             + " Pass a name to name() and a value to value()",
         refusal.getMessage());
   }
@@ -52,7 +52,7 @@ class TypedStatementTest {
   @Test
   void statementTextTakesKeywordsOperatorsAliasesAndNumbersAsTheyAreWritten() {
     final String text =
-        "SELECT TOP 50 t0.*, COUNT(*)\nFROM x t0 WHERE a <= 1 AND b <> 2 AND c >= 3 AND d_1 = 4";
+        "SELECT TOP 50 t0.*, COUNT(*)\nFROM x t0 WHERE a <= 1 AND b <> 2 AND c >= 3 AND d_1 = 4 AND e ~ f";
 
     assertEquals(text, SqlEngineFamily.TRINO.inline(TypedStatement.builder().sql(text).build()));
     assertEquals(

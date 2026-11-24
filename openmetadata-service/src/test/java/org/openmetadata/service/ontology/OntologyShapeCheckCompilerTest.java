@@ -40,8 +40,9 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
-import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.OntologyJoinStatus;
@@ -55,6 +56,7 @@ import org.openmetadata.service.ontology.OntologyCheckProbe.MoreValues;
 import org.openmetadata.service.ontology.OntologyCheckProbe.NoRecord;
 import org.openmetadata.service.ontology.OntologyCheckProbe.OutsideList;
 import org.openmetadata.service.ontology.OntologyCheckProbe.OutsideRange;
+import org.openmetadata.service.ontology.OntologyCheckProbe.Unmatched;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.JoinSpec;
@@ -64,9 +66,9 @@ import org.openmetadata.service.ontology.OntologyPartOutcome.HeldByMapping;
 import org.openmetadata.service.ontology.OntologyPartOutcome.NotEnforceable;
 import org.openmetadata.service.ontology.OntologyPartOutcome.NotMapped;
 import org.openmetadata.service.ontology.OntologyPartOutcome.TableCheck;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test.Builtin;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test.Generated;
 import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
+import org.openmetadata.service.ontology.sql.SqlEngineFamily;
+import org.openmetadata.service.ontology.sql.TypedValue;
 
 /**
  * Every row of the rule that compiles a shape constraint into data quality checks
@@ -76,8 +78,6 @@ import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
 class OntologyShapeCheckCompilerTest {
   private static final String POSTGRES = "Postgres";
   private static final String XSD = "http://www.w3.org/2001/XMLSchema#";
-  private static final String EMAIL_LINK =
-      "<#E::table::warehouse.sales.shop.customers::columns::email>";
 
   private static OntologyShapeCheckModel customers() {
     return new OntologyShapeCheckModel(UNFILTERED_IDENTITY, POSTGRES);
@@ -110,8 +110,8 @@ class OntologyShapeCheckCompilerTest {
                 bound("customerName", "city"))));
   }
 
-  private static TestCaseParameterValue parameter(final String name, final String value) {
-    return new TestCaseParameterValue().withName(name).withValue(value);
+  private static OntologyShapeCheckModel customersOn(final String serviceType) {
+    return new OntologyShapeCheckModel(UNFILTERED_IDENTITY, serviceType);
   }
 
   private static NotEnforceable refused(final OntologyShapeCheckReason reason) {
@@ -120,7 +120,7 @@ class OntologyShapeCheckCompilerTest {
 
   private static <T extends OntologyCheckProbe> T probe(
       final Class<T> kind, final TableCheck check) {
-    return assertInstanceOf(kind, assertInstanceOf(Generated.class, check.test()).probe());
+    return assertInstanceOf(kind, check.probe());
   }
 
   private static Column column(
@@ -133,6 +133,10 @@ class OntologyShapeCheckCompilerTest {
 
   private static List<String> tables(final List<BindingRow> rows) {
     return rows.stream().map(BindingRow::assetFqnHash).toList();
+  }
+
+  private static List<String> sources(final List<TypedValue> values) {
+    return values.stream().map(TypedValue::source).toList();
   }
 
   @Test
@@ -162,10 +166,13 @@ class OntologyShapeCheckCompilerTest {
   }
 
   @Test
-  void minCountOneOnOneColumnOfASimpleTableIsTheNotNullTest() {
-    final OntologyShapeCheckModel model = simpleCustomers();
+  void minCountOneOnOneColumnCountsRecordsWithNoValueWhereTheRowsAreTheRecordsToo() {
+    final OntologyShapeCheckModel model = simpleCustomers().notNull("customers", "email");
     final TableCheck check = model.check("Customer", model.on("customerEmail").withMinCount(1));
-    assertEquals(new Builtin("columnValuesToBeNotNull", EMAIL_LINK, List.of()), check.test());
+    final FewerValues probe = probe(FewerValues.class, check);
+    assertEquals(1, probe.count());
+    assertEquals(List.of(List.of("email")), probe.columns());
+    assertNull(probe.reach().holder());
     assertEquals("customers", check.place().holder().table().getName());
     assertEquals(List.of(List.of("email")), check.columns());
     assertEquals(List.of("customers"), tables(check.read()));
@@ -274,6 +281,16 @@ class OntologyShapeCheckCompilerTest {
   }
 
   @Test
+  void maxCountIsNotHeldByAPrimaryKeyThatReachesOutsideTheSubjectKey() {
+    final OntologyShapeCheckModel model = customers().primaryKey("customers", "id", "name");
+    final TableCheck check = model.check("Customer", model.on("customerEmail").withMaxCount(1));
+    final MoreValues probe = probe(MoreValues.class, check);
+    assertEquals(1, probe.count());
+    assertEquals(List.of(List.of("email")), probe.columns());
+    assertEquals("customers", check.place().holder().table().getName());
+  }
+
+  @Test
   void maxCountZeroIsGeneratedEvenOnASimpleTable() {
     final OntologyShapeCheckModel model = simpleCustomers();
     assertEquals(
@@ -283,33 +300,27 @@ class OntologyShapeCheckCompilerTest {
   }
 
   @Test
-  void inOnATextColumnThatIsNeverNullOnASimpleTableIsTheSetTest() {
-    final OntologyShapeCheckModel model = simpleCustomers().notNull("customers", "email");
-    final OntologyShapeConstraint constraint =
-        model.on("customerEmail").withIn(literals("ada@example.org", "it's \"x\""));
-    assertEquals(
-        new Builtin(
-            "columnValuesToBeInSet",
-            EMAIL_LINK,
-            List.of(
-                parameter("allowedValues", "[\"ada@example.org\",\"it's \\\"x\\\"\"]"),
-                parameter("matchEnum", "true"))),
-        model.check("Customer", constraint).test());
-  }
+  void inOnAColumnThatIsNeverNullIsGeneratedWhereTheRowsAreTheRecordsToo() {
+    final OntologyShapeCheckModel text = simpleCustomers().notNull("customers", "email");
+    final TableCheck check =
+        text.check(
+            "Customer", text.on("customerEmail").withIn(literals("ada@example.org", "it's \"x\"")));
+    final OutsideList listed = probe(OutsideList.class, check);
+    assertEquals(List.of("email"), listed.column());
+    assertEquals(List.of("ada@example.org", "it's \"x\""), sources(listed.allowed()));
+    assertEquals(List.of("customers"), tables(check.read()));
 
-  @Test
-  void inOnAWholeNumberKeyColumnOfASimpleTableListsNumbers() {
-    final OntologyShapeCheckModel model =
+    final OntologyShapeCheckModel key =
         customersWith(
                 identity("Customer", "customers", List.of("id"), null, bound("customerName", "id")))
             .primaryKey("customers", "id")
             .notNull("customers", "id");
-    assertEquals(
-        new Builtin(
-            "columnValuesToBeInSet",
-            "<#E::table::warehouse.sales.shop.customers::columns::id>",
-            List.of(parameter("allowedValues", "[1,2]"), parameter("matchEnum", "true"))),
-        model.check("Customer", model.on("customerName").withIn(literals("1", "2"))).test());
+    final OutsideList numbers =
+        probe(
+            OutsideList.class,
+            key.check("Customer", key.on("customerName").withIn(literals("1", "2"))));
+    assertEquals(List.of("id"), numbers.column());
+    assertEquals(List.of("1", "2"), sources(numbers.allowed()));
   }
 
   @Test
@@ -320,7 +331,7 @@ class OntologyShapeCheckCompilerTest {
             OutsideList.class,
             model.check("Customer", model.on("customerEmail").withIn(literals("a", "b"))));
     assertEquals(List.of("email"), probe.column());
-    assertEquals(List.of("a", "b"), probe.allowed().stream().map(value -> value.source()).toList());
+    assertEquals(List.of("a", "b"), sources(probe.allowed()));
   }
 
   @Test
@@ -350,41 +361,31 @@ class OntologyShapeCheckCompilerTest {
         probe(
             OutsideList.class,
             model.check("Order", model.on("orderTotal").withIn(literals("9.99", "20"))));
-    assertEquals(
-        List.of("9.99", "20"), probe.allowed().stream().map(value -> value.source()).toList());
+    assertEquals(List.of("9.99", "20"), sources(probe.allowed()));
   }
 
   @Test
-  void rangeOnANumericColumnOfASimpleTableIsTheBetweenTest() {
+  void rangeOnANumericColumnIsGeneratedWhereTheRowsAreTheRecordsToo() {
     final OntologyShapeCheckModel model = shape(COLUMN_RELATION).primaryKey("orders", "id");
-    final String link = "<#E::table::warehouse.sales.shop.orders::columns::total>";
-    assertEquals(
-        new Builtin(
-            "columnValuesToBeBetween",
-            link,
-            List.of(parameter("minValue", "0"), parameter("maxValue", "1000.5"))),
-        model
-            .check(
+    final OutsideRange both =
+        probe(
+            OutsideRange.class,
+            model.check(
                 "Order",
                 model
                     .on("orderTotal")
                     .withMinInclusive(limit("0"))
-                    .withMaxInclusive(limit("1000.5")))
-            .test());
-    assertEquals(
-        new Builtin("columnValuesToBeBetween", link, List.of(parameter("maxValue", "250"))),
-        model.check("Order", model.on("orderTotal").withMaxInclusive(limit("250"))).test());
-  }
+                    .withMaxInclusive(limit("1000.5"))));
+    assertEquals(List.of("total"), both.column());
+    assertEquals("0", both.min().orElseThrow().source());
+    assertEquals("1000.5", both.max().orElseThrow().source());
 
-  @Test
-  void rangeWithABoundThatNoDoubleHoldsIsGenerated() {
-    final OntologyShapeCheckModel model = shape(COLUMN_RELATION).primaryKey("orders", "id");
-    final OutsideRange probe =
+    final OutsideRange upper =
         probe(
             OutsideRange.class,
-            model.check("Order", model.on("orderTotal").withMaxInclusive(limit("0.1"))));
-    assertEquals(Optional.empty(), probe.min());
-    assertEquals("0.1", probe.max().orElseThrow().source());
+            model.check("Order", model.on("orderTotal").withMaxInclusive(limit("250"))));
+    assertEquals(Optional.empty(), upper.min());
+    assertEquals("250", upper.max().orElseThrow().source());
   }
 
   @Test
@@ -410,34 +411,90 @@ class OntologyShapeCheckCompilerTest {
   }
 
   @Test
-  void patternOnATextColumnOfASimpleTableIsTheRegexTest() {
-    final OntologyShapeCheckModel model = simpleCustomers();
+  void patternOnATextColumnCountsRecordsWithAValueThatDoesNotMatch() {
+    final OntologyShapeCheckModel model = customers();
     final String pattern = "^[a-z]+\\@example\\.org$";
-    assertEquals(
-        new Builtin("columnValuesToMatchRegex", EMAIL_LINK, List.of(parameter("regex", pattern))),
-        model.check("Customer", model.on("customerEmail").withPattern(pattern)).test());
+    final TableCheck check =
+        model.check("Customer", model.on("customerEmail").withPattern(pattern));
+    final Unmatched probe = probe(Unmatched.class, check);
+    assertEquals(SqlEngineFamily.POSTGRES, probe.reach().family());
+    assertEquals(List.of("email"), probe.column());
+    assertEquals(pattern, probe.pattern().source());
+    assertNull(probe.reach().holder());
+    assertEquals("customers", check.place().holder().table().getName());
+    assertEquals(List.of(List.of("email")), check.columns());
+    assertEquals(List.of("customers"), tables(check.read()));
   }
 
   @Test
-  void patternOffASimpleTableIsNotEnforceable() {
-    final OntologyShapeCheckModel undeclared = customers();
-    assertEquals(
-        refused(OntologyShapeCheckReason.TABLE_NOT_SIMPLE),
-        undeclared.answer("Customer", undeclared.on("customerEmail").withPattern("^a$")));
-    final OntologyShapeCheckModel contributing = shape(COMPOSITE_KEY);
-    assertEquals(
-        refused(OntologyShapeCheckReason.TABLE_NOT_SIMPLE),
-        contributing.answer("Account", contributing.on("accountTier").withPattern("^a$")));
+  void patternOnAContributingTableJoinsItToTheRecords() {
+    final OntologyShapeCheckModel model = shape(COMPOSITE_KEY);
+    final TableCheck check = model.check("Account", model.on("accountTier").withPattern("^a$"));
+    final Unmatched probe = probe(Unmatched.class, check);
+    assertEquals(List.of("tier"), probe.column());
+    assertEquals("crm_customer_profile", probe.reach().holder().table().table().getName());
+    assertEquals(List.of("crm_customers", "crm_customer_profile"), tables(check.read()));
+  }
+
+  @Test
+  void patternWritesItsWildcardAsEveryCharacterButALineBreak() {
+    final OntologyShapeCheckModel model = customers();
+    final Unmatched probe =
+        probe(
+            Unmatched.class,
+            model.check("Customer", model.on("customerEmail").withPattern("^1.2\\.3$")));
+    assertEquals("^1[^\\n\\r]2\\.3$", probe.pattern().source());
   }
 
   @ParameterizedTest
-  @CsvSource({"Mssql", "Oracle"})
-  void patternOnAnEngineWithNoCommonRegexIsNotEnforceable(final String serviceType) {
+  @EnumSource(value = SqlEngineFamily.class, names = "POSTGRES", mode = EnumSource.Mode.EXCLUDE)
+  void patternOnAnyOtherEngineFamilyIsNotEnforceable(final SqlEngineFamily family) {
     final OntologyShapeCheckModel model =
-        new OntologyShapeCheckModel(UNFILTERED_IDENTITY, serviceType).primaryKey("customers", "id");
+        customersOn(OntologyStatementGoldens.SERVICE_TYPES.get(family));
     assertEquals(
         refused(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED),
         model.answer("Customer", model.on("customerEmail").withPattern("^a$")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "Timescale",
+        "Presto",
+        "Athena",
+        "MariaDB",
+        "SingleStore",
+        "Doris",
+        "StarRocks",
+        "UnityCatalog",
+        "Hive",
+        "Impala",
+        "Iomete",
+        "AzureSQL",
+        "Synapse",
+        "MicrosoftFabric",
+        "Oracle"
+      })
+  void patternOnAnyOtherServiceTypeIsNotEnforceable(final String serviceType) {
+    final OntologyShapeCheckModel model = customersOn(serviceType).primaryKey("customers", "id");
+    assertEquals(
+        refused(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED),
+        model.answer("Customer", model.on("customerEmail").withPattern("^a$")));
+  }
+
+  @Test
+  void patternOnMysqlIsNotEnforceableWhateverThePatternAndTheColumn() {
+    final OntologyShapeCheckModel model = customersOn("Mysql").primaryKey("customers", "id");
+    final NotEnforceable unsupported = refused(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED);
+    assertEquals(
+        unsupported, model.answer("Customer", model.on("customerEmail").withPattern("^[0-9]+$")));
+    assertEquals(
+        unsupported, model.answer("Customer", model.on("customerEmail").withPattern("^1.2$")));
+    assertEquals(
+        unsupported, model.answer("Customer", model.on("customerEmail").withPattern("\\d+")));
+    column(model, "customers", "email").withDataType(ColumnDataType.INT);
+    assertEquals(
+        unsupported, model.answer("Customer", model.on("customerEmail").withPattern("^[0-9]+$")));
   }
 
   @Test
@@ -449,16 +506,21 @@ class OntologyShapeCheckCompilerTest {
   }
 
   @Test
-  void patternWithALetterIsNotPortableToTheMysqlFamily() {
-    final OntologyShapeCheckModel model =
-        new OntologyShapeCheckModel(UNFILTERED_IDENTITY, "Mysql").primaryKey("customers", "id");
+  void patternThatIsTooLongOnceWrittenIsNotEnforceable() {
+    final OntologyShapeCheckModel model = customers();
+    assertEquals(
+        702,
+        probe(
+                Unmatched.class,
+                model.check(
+                    "Customer", model.on("customerEmail").withPattern("^" + ".".repeat(100) + "$")))
+            .pattern()
+            .source()
+            .length());
     assertEquals(
         refused(OntologyShapeCheckReason.PATTERN_NOT_PORTABLE),
-        model.answer("Customer", model.on("customerEmail").withPattern("^[a-z]+$")));
-    assertEquals(
-        new Builtin(
-            "columnValuesToMatchRegex", EMAIL_LINK, List.of(parameter("regex", "^[0-9]{3}$"))),
-        model.check("Customer", model.on("customerEmail").withPattern("^[0-9]{3}$")).test());
+        model.answer(
+            "Customer", model.on("customerEmail").withPattern("^" + ".".repeat(147) + "$")));
   }
 
   @Test
@@ -467,6 +529,29 @@ class OntologyShapeCheckCompilerTest {
     assertEquals(
         refused(OntologyShapeCheckReason.COLUMN_TYPE_NOT_SUPPORTED),
         model.answer("Order", model.on("orderTotal").withPattern("^[0-9]+$")));
+  }
+
+  @Test
+  void patternOnAColumnThatPadsItsValuesIsNotEnforceable() {
+    final OntologyShapeCheckModel model = customers();
+    column(model, "customers", "email").withDataType(ColumnDataType.CHAR);
+    assertEquals(
+        refused(OntologyShapeCheckReason.COLUMN_TYPE_NOT_SUPPORTED),
+        model.answer("Customer", model.on("customerEmail").withPattern("^[a-z]+$")));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"VARCHAR", "TEXT", "STRING", "MEDIUMTEXT", "ENUM"})
+  void patternIsMatchedOnEveryOtherTextType(final ColumnDataType type) {
+    final OntologyShapeCheckModel model = customers();
+    column(model, "customers", "email").withDataType(type);
+    assertEquals(
+        "^[a-z]+$",
+        probe(
+                Unmatched.class,
+                model.check("Customer", model.on("customerEmail").withPattern("^[a-z]+$")))
+            .pattern()
+            .source());
   }
 
   @Test
@@ -609,25 +694,48 @@ class OntologyShapeCheckCompilerTest {
 
   @ParameterizedTest
   @CsvSource({
-    "VARCHAR,,string",
-    "ENUM,,string",
-    "BOOLEAN,,boolean",
-    "INT,,integer",
-    "BIGINT,,decimal",
-    "DECIMAL,0,integer",
-    "NUMERIC,2,decimal",
-    "NUMBER,,decimal",
-    "DOUBLE,,double",
-    "FLOAT,,double",
-    "FLOAT,,float",
-    "DATE,,date",
-    "TIME,,time",
-    "TIMESTAMP,,dateTime",
-    "DATETIME,,dateTime"
+    "Postgres,BOOLEAN,,boolean",
+    "Redshift,BOOLEAN,,boolean",
+    "Trino,BOOLEAN,,boolean",
+    "Clickhouse,BOOLEAN,,boolean",
+    "BigQuery,BOOLEAN,,boolean",
+    "Snowflake,BOOLEAN,,boolean",
+    "Databricks,BOOLEAN,,boolean",
+    "Postgres,TINYINT,,integer",
+    "Postgres,SMALLINT,,integer",
+    "Postgres,INT,,integer",
+    "Mysql,INT,,integer",
+    "Mssql,BIGINT,,integer",
+    "Databricks,BIGINT,,integer",
+    "Snowflake,BYTEINT,,integer",
+    "StarRocks,LARGEINT,,integer",
+    "Mysql,DECIMAL,0,integer",
+    "Snowflake,NUMERIC,0,integer",
+    "Databricks,DECIMAL,0,integer",
+    "Postgres,BIGINT,,decimal",
+    "Databricks,INT,,decimal",
+    "Mysql,DECIMAL,2,decimal",
+    "Mssql,NUMERIC,,decimal",
+    "BigQuery,NUMERIC,2,decimal",
+    "Postgres,FLOAT,,double",
+    "Mysql,FLOAT,,double",
+    "Mssql,FLOAT,,double",
+    "Databricks,FLOAT,,double",
+    "BigQuery,DATE,,date",
+    "Mssql,DATE,,date",
+    "BigQuery,TIME,,time",
+    "Mssql,TIME,,time",
+    "BigQuery,TIMESTAMP,,dateTime",
+    "BigQuery,DATETIME,,dateTime",
+    "Mssql,DATETIME,,dateTime",
+    "Synapse,DATETIME,,dateTime"
   })
-  void datatypeIsHeldWhenEveryValueOfTheColumnTypeIsOfTheDatatype(
-      final ColumnDataType type, final Integer scale, final String datatype) {
-    final OntologyShapeCheckModel model = customers();
+  void datatypeIsHeldWhereTheEngineStoresNothingElseInTheColumnType(
+      final String serviceType,
+      final ColumnDataType type,
+      final Integer scale,
+      final String datatype) {
+    final OntologyShapeCheckModel model = customersOn(serviceType);
     column(model, "customers", "email").withDataType(type).withScale(scale);
     assertEquals(
         new HeldByMapping(),
@@ -635,24 +743,185 @@ class OntologyShapeCheckCompilerTest {
             "Customer", model.on("customerEmail").withDatatypeIri(URI.create(XSD + datatype))));
   }
 
+  /** A 64-bit column is named FLOAT on some engines, so no column holds only 32-bit numbers. */
+  @ParameterizedTest
+  @CsvSource({"Postgres,FLOAT", "Mysql,FLOAT", "Mssql,FLOAT", "Snowflake,FLOAT", "Postgres,DOUBLE"})
+  void floatIsHeldOnNoColumn(final String serviceType, final ColumnDataType type) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH), datatype(serviceType, type, "float"));
+  }
+
+  /** DOUBLE also names a decimal floating-point type. */
+  @ParameterizedTest
+  @ValueSource(strings = {"Postgres", "Mysql", "Snowflake", "BigQuery", "Mssql"})
+  void doubleIsNotHeldOnADoubleColumn(final String serviceType) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH),
+        datatype(serviceType, ColumnDataType.DOUBLE, "double"));
+  }
+
+  /** The MySQL family stores a time of 25:00:00 and a negative one. */
+  @ParameterizedTest
+  @ValueSource(strings = {"Mysql", "MariaDB", "SingleStore", "Doris", "StarRocks"})
+  void timeIsNotHeldOnTheMysqlFamily(final String serviceType) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH),
+        datatype(serviceType, ColumnDataType.TIME, "time"));
+  }
+
+  /** Postgres stores NaN in a fixed-point column. */
   @ParameterizedTest
   @CsvSource({
-    "VARCHAR,,integer",
-    "INT,,string",
-    "DECIMAL,2,integer",
-    "DECIMAL,,integer",
-    "DOUBLE,,float",
-    "BIT,,boolean",
-    "TIMESTAMP,,date"
+    "Postgres,DECIMAL,2,decimal",
+    "Postgres,NUMERIC,2,decimal",
+    "Postgres,NUMERIC,,decimal",
+    "Postgres,DECIMAL,0,integer",
+    "Postgres,NUMERIC,0,integer",
+    "Timescale,NUMERIC,0,integer",
+    "Timescale,DECIMAL,2,decimal"
   })
-  void datatypeThatTheColumnTypeCanBreakIsNotEnforceable(
-      final ColumnDataType type, final Integer scale, final String datatype) {
-    final OntologyShapeCheckModel model = customers();
+  void fixedPointIsNotHeldOnThePostgresFamily(
+      final String serviceType,
+      final ColumnDataType type,
+      final Integer scale,
+      final String datatype) {
+    final OntologyShapeCheckModel model = customersOn(serviceType);
     column(model, "customers", "email").withDataType(type).withScale(scale);
     assertEquals(
         refused(OntologyShapeCheckReason.DATATYPE_MISMATCH),
         model.answer(
             "Customer", model.on("customerEmail").withDatatypeIri(URI.create(XSD + datatype))));
+  }
+
+  /** Postgres stores infinity in a date and a timestamp, and its time can carry an offset. */
+  @ParameterizedTest
+  @CsvSource({
+    "Postgres,DATE,date",
+    "Postgres,TIMESTAMP,dateTime",
+    "Postgres,TIMESTAMPZ,dateTime",
+    "Postgres,DATETIME,dateTime",
+    "Postgres,TIME,time",
+    "Timescale,DATE,date",
+    "Timescale,TIMESTAMP,dateTime"
+  })
+  void datesAndTimesAreNotHeldOnThePostgresFamily(
+      final String serviceType, final ColumnDataType type, final String datatype) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH), datatype(serviceType, type, datatype));
+  }
+
+  /** The MySQL family stores the zero date. */
+  @ParameterizedTest
+  @CsvSource({
+    "Mysql,DATE,date",
+    "Mysql,DATETIME,dateTime",
+    "Mysql,TIMESTAMP,dateTime",
+    "MariaDB,DATE,date",
+    "MariaDB,DATETIME,dateTime",
+    "MariaDB,TIMESTAMP,dateTime"
+  })
+  void datesAreNotHeldOnTheMysqlFamily(
+      final String serviceType, final ColumnDataType type, final String datatype) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH), datatype(serviceType, type, datatype));
+  }
+
+  /** A boolean of the MySQL family is a number from -128 to 127, and T-SQL has no boolean. */
+  @ParameterizedTest
+  @ValueSource(strings = {"Mysql", "MariaDB", "SingleStore", "Mssql", "AzureSQL"})
+  void booleanIsNotHeldWhereTheEngineHasNoBooleanType(final String serviceType) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH),
+        datatype(serviceType, ColumnDataType.BOOLEAN, "boolean"));
+  }
+
+  /** Every text type stores control characters, which are no characters of xsd:string. */
+  @ParameterizedTest
+  @CsvSource({
+    "Postgres,VARCHAR",
+    "Postgres,CHAR",
+    "Postgres,TEXT",
+    "Postgres,ENUM",
+    "Mysql,MEDIUMTEXT",
+    "Snowflake,STRING",
+    "Mssql,VARCHAR"
+  })
+  void stringIsHeldOnNoColumn(final String serviceType, final ColumnDataType type) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH), datatype(serviceType, type, "string"));
+  }
+
+  /**
+   * The lines the table leaves out for a reason of their own: a decimal that the catalog names
+   * INT, a row version that it names TIMESTAMP or NUMBER, and the engines whose dates and times
+   * were not read.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    "Databricks,INT,integer",
+    "Hive,INT,integer",
+    "Mssql,TIMESTAMP,dateTime",
+    "Mssql,NUMBER,decimal",
+    "Postgres,NUMBER,decimal",
+    "Snowflake,NUMBER,integer",
+    "Snowflake,DATE,date",
+    "Trino,TIMESTAMP,dateTime",
+    "Databricks,DATE,date",
+    "Redshift,TIME,time",
+    "Clickhouse,DATETIME,dateTime",
+    "Mssql,TIMESTAMPZ,dateTime"
+  })
+  void datatypeIsNotHeldWhereTheCatalogTypeNamesSomethingElseOrWasNotRead(
+      final String serviceType, final ColumnDataType type, final String datatype) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH), datatype(serviceType, type, datatype));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Oracle,INT,integer",
+    "Oracle,DATE,date",
+    "Db2,DOUBLE,double",
+    "Db2,BOOLEAN,boolean",
+    "Teradata,FLOAT,double"
+  })
+  void datatypeIsHeldOnNoServiceTypeWithoutAnEngineFamily(
+      final String serviceType, final ColumnDataType type, final String datatype) {
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH), datatype(serviceType, type, datatype));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Postgres,VARCHAR,,integer",
+    "Postgres,INT,,boolean",
+    "Mysql,DECIMAL,2,integer",
+    "Mysql,DECIMAL,,integer",
+    "Postgres,BIT,,boolean",
+    "BigQuery,TIMESTAMP,,date",
+    "BigQuery,DATE,,dateTime",
+    "Mssql,FLOAT,,decimal"
+  })
+  void datatypeThatTheColumnTypeCanBreakIsNotEnforceable(
+      final String serviceType,
+      final ColumnDataType type,
+      final Integer scale,
+      final String datatype) {
+    final OntologyShapeCheckModel model = customersOn(serviceType);
+    column(model, "customers", "email").withDataType(type).withScale(scale);
+    assertEquals(
+        refused(OntologyShapeCheckReason.DATATYPE_MISMATCH),
+        model.answer(
+            "Customer", model.on("customerEmail").withDatatypeIri(URI.create(XSD + datatype))));
+  }
+
+  /** The answer for a datatype on a column of the type, with no scale, on a service type. */
+  private static OntologyPartOutcome datatype(
+      final String serviceType, final ColumnDataType type, final String datatype) {
+    final OntologyShapeCheckModel model = customersOn(serviceType);
+    column(model, "customers", "email").withDataType(type);
+    return model.answer(
+        "Customer", model.on("customerEmail").withDatatypeIri(URI.create(XSD + datatype)));
   }
 
   @Test
@@ -691,7 +960,8 @@ class OntologyShapeCheckCompilerTest {
 
   @Test
   void tablesThatDoNotAgreeGetOneAnswerEach() {
-    final OntologyShapeCheckModel model = nameInTwoTables().primaryKey("customers", "id");
+    final OntologyShapeCheckModel model = nameInTwoTables();
+    column(model, "customer_addresses", "city").withDataType(ColumnDataType.CHAR);
     final List<OntologyPartOutcome> answers =
         model.answers("Customer", model.on("customerName").withPattern("^[0-9]+$"));
     assertEquals(2, answers.size());
@@ -699,7 +969,7 @@ class OntologyShapeCheckCompilerTest {
     assertEquals(
         List.of("customers"),
         check.checks().stream().map(one -> one.place().holder().table().getName()).toList());
-    assertEquals(refused(OntologyShapeCheckReason.TABLE_NOT_SIMPLE), answers.getLast());
+    assertEquals(refused(OntologyShapeCheckReason.COLUMN_TYPE_NOT_SUPPORTED), answers.getLast());
   }
 
   @Test
@@ -789,17 +1059,24 @@ class OntologyShapeCheckCompilerTest {
   }
 
   @Test
-  void generatedCheckNeedsAnEngineThatStatementsAreWrittenForAndAColumnTestDoesNot() {
-    final OntologyShapeCheckModel undeclared =
-        new OntologyShapeCheckModel(UNFILTERED_IDENTITY, "Oracle");
+  void everyCheckNeedsAnEngineThatStatementsAreWrittenFor() {
+    final NotEnforceable unsupported = refused(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED);
+    final OntologyShapeCheckModel undeclared = customersOn("Oracle");
     assertEquals(
-        refused(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED),
-        undeclared.answer("Customer", undeclared.on("customerEmail").withMinCount(1)));
+        unsupported, undeclared.answer("Customer", undeclared.on("customerEmail").withMinCount(1)));
     final OntologyShapeCheckModel simple =
-        new OntologyShapeCheckModel(UNFILTERED_IDENTITY, "Oracle").primaryKey("customers", "id");
+        customersOn("Oracle").primaryKey("customers", "id").notNull("customers", "email");
     assertEquals(
-        new Builtin("columnValuesToBeNotNull", EMAIL_LINK, List.of()),
-        simple.check("Customer", simple.on("customerEmail").withMinCount(1)).test());
+        List.of(unsupported, unsupported, unsupported),
+        simple.answers(
+            "Customer",
+            simple.on("customerEmail").withMinCount(1).withIn(literals("a")).withPattern("^a$")));
+    final OntologyShapeCheckModel orders =
+        new OntologyShapeCheckModel(COLUMN_RELATION, "Oracle").primaryKey("orders", "id");
+    assertEquals(
+        unsupported, orders.answer("Order", orders.on("orderTotal").withMaxInclusive(limit("5"))));
+    assertEquals(
+        new HeldByMapping(), simple.answer("Customer", simple.on("customerEmail").withMaxCount(1)));
   }
 
   @Test
@@ -811,18 +1088,10 @@ class OntologyShapeCheckCompilerTest {
         contributing.answers("Account", contributing.on("accountTier").withMinCount(1)));
     assertInstanceOf(
         MoreValues.class,
-        ((Generated)
-                contributing
-                    .check("Account", contributing.on("accountTier").withMaxCount(1))
-                    .test())
-            .probe());
+        contributing.check("Account", contributing.on("accountTier").withMaxCount(1)).probe());
     assertInstanceOf(
         FewerValues.class,
-        ((Generated)
-                contributing
-                    .check("Account", contributing.on("accountName").withMinCount(1))
-                    .test())
-            .probe());
+        contributing.check("Account", contributing.on("accountName").withMinCount(1)).probe());
     final OntologyShapeCheckModel related =
         new OntologyShapeCheckModel(COLUMN_RELATION, "Clickhouse");
     assertEquals(

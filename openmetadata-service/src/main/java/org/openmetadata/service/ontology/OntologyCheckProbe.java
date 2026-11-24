@@ -22,7 +22,7 @@ import org.openmetadata.service.ontology.sql.TypedRowFilter;
 import org.openmetadata.service.ontology.sql.TypedValue;
 
 /**
- * Which records of a class a generated test counts. The compile makes one only from a mapping it
+ * Which records of a class a test counts. The compile makes one only from a mapping it
  * has checked: every column a probe names is in its table, every filter and value is parsed, and
  * every table is in one database on an engine that statements are written for. {@link
  * OntologyShapeCheckSql} writes the statement and can refuse nothing.
@@ -67,6 +67,15 @@ sealed interface OntologyCheckProbe {
   /** Records with a value in {@code column} below {@code min} or above {@code max}. */
   record OutsideRange(
       Reach reach, List<String> column, Optional<TypedValue> min, Optional<TypedValue> max)
+      implements OntologyCheckProbe {}
+
+  /**
+   * Records with a value in {@code column} that {@code pattern} does not match. The compile makes
+   * one for the Postgres service type only, and the statement is written in its syntax.
+   *
+   * @param pattern the regular expression as Postgres reads it, a text value of the column
+   */
+  record Unmatched(Reach reach, List<String> column, TypedValue pattern)
       implements OntologyCheckProbe {}
 
   /**

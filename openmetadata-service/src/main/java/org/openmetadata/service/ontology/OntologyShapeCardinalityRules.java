@@ -17,11 +17,9 @@ import static org.openmetadata.service.ontology.OntologySettled.of;
 import static org.openmetadata.service.ontology.OntologySettled.refused;
 import static org.openmetadata.service.ontology.OntologySettled.when;
 
-import java.util.ArrayList;
 import java.util.List;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.schema.entity.data.OntologyProperty;
-import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.OntologyColumnJoin;
 import org.openmetadata.service.ontology.OntologyCheckGates.Records;
 import org.openmetadata.service.ontology.OntologyCheckGates.Route;
@@ -31,7 +29,6 @@ import org.openmetadata.service.ontology.OntologyCheckProbe.NoRecord;
 import org.openmetadata.service.ontology.OntologyCheckProbe.Reach;
 import org.openmetadata.service.ontology.OntologyCheckProbe.ReadTable;
 import org.openmetadata.service.ontology.OntologyPartOutcome.HeldByMapping;
-import org.openmetadata.service.ontology.OntologyPartOutcome.Test;
 import org.openmetadata.service.ontology.OntologyRecordMapping.JoinPair;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Place;
@@ -68,12 +65,9 @@ final class OntologyShapeCardinalityRules {
     if (count == 1 && isKeyOfRecord(values)) {
       return of(new HeldByMapping());
     }
-    if (count == 1 && takesNotNullTest(values)) {
-      return of(notNull(values));
-    }
     return OntologyCheckGates.reach(values.route())
         .then(reach -> reach.joinsHolder() ? OntologyCheckGates.withOuterJoin(reach) : of(reach))
-        .map(reach -> generated(values, new FewerValues(reach, values.columns(), count)));
+        .map(reach -> check(values, new FewerValues(reach, values.columns(), count)));
   }
 
   /** Every record has at most {@code count} values. */
@@ -82,7 +76,7 @@ final class OntologyShapeCardinalityRules {
       return of(new HeldByMapping());
     }
     return OntologyCheckGates.reach(values.route())
-        .map(reach -> generated(values, new MoreValues(reach, values.columns(), count)));
+        .map(reach -> check(values, new MoreValues(reach, values.columns(), count)));
   }
 
   /** A record is a row with no null in its key, so a value made of key columns is never absent. */
@@ -91,31 +85,9 @@ final class OntologyShapeCardinalityRules {
         && values.records().identity().table().keyPaths().containsAll(values.columns());
   }
 
-  private static boolean takesNotNullTest(final Values values) {
-    final Place place = values.place();
-    final Column column =
-        OntologyBindingRules.resolveColumn(place.holder().table(), values.columns().getFirst());
-    return values.columns().size() == 1
-        && values.records().simple()
-        && place.onIdentity()
-        && OntologyBuiltinTest.NOT_NULL.takes(values.columns().getFirst(), column);
-  }
-
-  private static OntologyPartOutcome notNull(final Values values) {
-    final MappedTable table = values.place().holder();
-    final Test test =
-        OntologyBuiltinTest.NOT_NULL.on(
-            table.table(), values.columns().getFirst().getFirst(), List.of());
-    return OntologyCheckGates.check(values.place(), values.columns(), test, List.of(table));
-  }
-
-  private static OntologyPartOutcome generated(
-      final Values values, final OntologyCheckProbe probe) {
-    return OntologyCheckGates.check(
-        values.place(),
-        values.columns(),
-        new Test.Generated(probe),
-        OntologyCheckGates.read(probe.reach()));
+  private static OntologyPartOutcome check(
+      final Values values, final OntologyCheckProbe probe, final MappedTable... others) {
+    return OntologyCheckGates.check(values.place(), values.columns(), probe, others);
   }
 
   /**
@@ -134,7 +106,7 @@ final class OntologyShapeCardinalityRules {
                     !(target.subclassSharesTable() && probe.target().filter() != null),
                     probe,
                     OntologyShapeCheckReason.SUBCLASS_ON_JOIN_TABLE))
-        .map(probe -> generated(values, probe, target.identity()));
+        .map(probe -> check(values, probe, target.identity()));
   }
 
   private static OntologySettled<NoRecord> arrival(
@@ -158,13 +130,5 @@ final class OntologyShapeCardinalityRules {
     return OntologyCheckGates.reach(values.route())
         .then(OntologyCheckGates::withOuterJoin)
         .map((final Reach reach) -> new NoRecord(reach, on, target));
-  }
-
-  private static OntologyPartOutcome generated(
-      final Values values, final NoRecord probe, final MappedTable target) {
-    final List<MappedTable> read = new ArrayList<>(OntologyCheckGates.read(probe.reach()));
-    read.add(target);
-    return OntologyCheckGates.check(
-        values.place(), values.columns(), new Test.Generated(probe), read);
   }
 }

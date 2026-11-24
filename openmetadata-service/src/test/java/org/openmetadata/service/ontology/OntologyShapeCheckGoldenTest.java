@@ -21,7 +21,9 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,15 +31,16 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.service.ontology.OntologyPartOutcome.NotEnforceable;
 import org.openmetadata.service.ontology.OntologyShapeCheckGoldens.Golden;
+import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 
 /**
  * Holds every generated shape check to the SQL text that a person read and committed: nine engine
- * families, the six mapping shapes and each part that compiles to a query. The test reads the
- * files and never writes one.
+ * families, the six mapping shapes and each part that compiles to a query. A pattern compiles to
+ * one for Postgres alone. The test reads the files and never writes one.
  */
 class OntologyShapeCheckGoldenTest {
   private static final int FAMILIES = 9;
-  private static final int PARTS_OF_THE_SHAPES = 21;
+  private static final int PARTS_OF_THE_SHAPES = 25;
   private static final List<String> NOT_WRITTEN_FOR_CLICKHOUSE =
       List.of(
           "columnRelation-placedBy-class",
@@ -45,6 +48,12 @@ class OntologyShapeCheckGoldenTest {
           "linkTable-contains-class",
           "linkTable-contains-minCount",
           "repeatedContribution-addressCity-minCount");
+  private static final List<String> PATTERNS =
+      List.of(
+          "compositeKey-accountTier-pattern",
+          "filteredIdentity-personName-pattern",
+          "repeatedContribution-addressCity-pattern",
+          "unfilteredIdentity-customerEmail-pattern");
 
   static List<Golden> goldens() {
     return OntologyShapeCheckGoldens.all();
@@ -88,17 +97,26 @@ class OntologyShapeCheckGoldenTest {
               .toList());
     }
     assertEquals(
-        FAMILIES * PARTS_OF_THE_SHAPES - NOT_WRITTEN_FOR_CLICKHOUSE.size(), goldens().size());
+        FAMILIES * PARTS_OF_THE_SHAPES
+            - NOT_WRITTEN_FOR_CLICKHOUSE.size()
+            - (FAMILIES - 1) * PATTERNS.size(),
+        goldens().size());
   }
 
   @Test
-  void aPartWithNoQueryIsOneThatKeepsUnmatchedRowsOnClickHouse() {
+  void aPartWithNoQueryIsAPatternOffPostgresOrOneThatKeepsUnmatchedRowsOnClickHouse() {
     final List<Golden> refused =
         OntologyShapeCheckGoldens.asked().stream().filter(golden -> !golden.isGenerated()).toList();
+    final List<String> expected = new ArrayList<>();
+    NOT_WRITTEN_FOR_CLICKHOUSE.forEach(name -> expected.add(resource("clickhouse", name)));
+    for (final SqlEngineFamily family : SqlEngineFamily.values()) {
+      if (family != SqlEngineFamily.POSTGRES) {
+        final String directory = family.name().toLowerCase(Locale.ROOT);
+        PATTERNS.forEach(name -> expected.add(resource(directory, name)));
+      }
+    }
     assertEquals(
-        NOT_WRITTEN_FOR_CLICKHOUSE.stream()
-            .map(name -> OntologyShapeCheckGoldens.DIRECTORY + "/clickhouse/" + name + ".sql")
-            .toList(),
+        expected.stream().sorted().toList(),
         refused.stream().map(Golden::resource).sorted().toList());
     refused.forEach(
         golden ->
@@ -106,5 +124,9 @@ class OntologyShapeCheckGoldenTest {
                 new NotEnforceable(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED),
                 golden.answer(),
                 golden.resource()));
+  }
+
+  private static String resource(final String family, final String name) {
+    return OntologyShapeCheckGoldens.DIRECTORY + "/" + family + "/" + name + ".sql";
   }
 }
