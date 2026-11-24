@@ -54,6 +54,47 @@ def test_copy_preserves_aliases_cycles_private_extras_and_live_resources():
     assert settings.extra == {"items": []}
 
 
+def test_copy_preserves_tuple_list_cycle_and_shared_tuple_identity():
+    items = []
+    cycle = (items,)
+    items.append(cycle)
+    configured = {"cycle": cycle, "same_cycle": cycle, "items": items}
+
+    copied = copy_connection_settings(configured)
+
+    assert isinstance(copied["cycle"], tuple)
+    assert copied["cycle"] is not cycle
+    assert copied["cycle"] is copied["same_cycle"]
+    assert copied["cycle"][0] is copied["items"]
+    assert copied["items"] is not items
+    assert copied["items"][0] is copied["cycle"]
+    copied["items"].append("attempt-only")
+    assert len(items) == 1
+    assert items[0] is cycle
+
+
+def test_copy_detaches_set_and_frozenset_preserving_shared_opaque_leaf():
+    session = LiveSession()
+    mutable = {session}
+    frozen = frozenset({session})
+    configured = {"mutable": mutable, "same_mutable": mutable, "frozen": frozen, "same_frozen": frozen, "leaf": session}
+
+    copied = copy_connection_settings(configured)
+
+    assert type(copied["mutable"]) is set
+    assert type(copied["frozen"]) is frozenset
+    assert copied["mutable"] is not mutable
+    assert copied["frozen"] is not frozen
+    assert copied["mutable"] is copied["same_mutable"]
+    assert copied["frozen"] is copied["same_frozen"]
+    assert next(iter(copied["mutable"])) is session
+    assert next(iter(copied["frozen"])) is session
+    assert copied["leaf"] is session
+    copied["mutable"].clear()
+    assert mutable == {session}
+    assert frozen == frozenset({session})
+
+
 def test_isolated_owner_snapshots_and_rebuilds_but_caches_current_client():
     settings = Settings(options={"attempts": []})
     owner = Connection(settings)
