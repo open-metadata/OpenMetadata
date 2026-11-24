@@ -14,6 +14,7 @@ Query Parser Source module. Parent class for Lineage & Usage workflows
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 
 from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig import (
@@ -24,6 +25,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 )
 from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.steps import Source
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.lineage.masker import masked_query_cache
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -32,10 +34,10 @@ from metadata.ingestion.progress.tracking import (
     ProgressTracking,
     attach_progress_tracking,
 )
-from metadata.ingestion.source.connections import test_connection_common
+from metadata.ingestion.source.connections import get_connection, test_connection_common
 from metadata.utils.helpers import get_start_and_end, retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.ssl_manager import get_ssl_connection
+from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 logger = ingestion_logger()
 
@@ -77,7 +79,8 @@ class QueryParserSource(Source, ABC):
         self.config = config
         self.metadata = metadata
         self.service_name = self.config.serviceName
-        self.service_connection = self.config.serviceConnection.root.config
+        assert self.config.serviceConnection is not None
+        self.service_connection = copy_connection_settings(self.config.serviceConnection.root.config)
         connection_type = self.service_connection.type.value
         self.dialect = ConnectionTypeDialectMapper.dialect_of(connection_type)
         self.source_config = self.config.sourceConfig.config
@@ -86,9 +89,18 @@ class QueryParserSource(Source, ABC):
         self.procedure_graph_map = None
 
         self.engine = None
+        self.ssl_manager = None
         if get_engine:
-            self.engine = get_ssl_connection(self.service_connection)
-            self.test_connection()
+            manager = check_ssl_and_init(self.service_connection)
+            self.ssl_manager = manager if isinstance(manager, SSLManager) else None
+            try:
+                if self.ssl_manager:
+                    self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
+                self.engine = get_connection(self.service_connection)
+                self.test_connection()
+            except Exception:
+                self.close()
+                raise
 
     @property
     def name(self) -> str:
@@ -180,9 +192,30 @@ class QueryParserSource(Source, ABC):
     def get_engine(self):
         yield self.engine
 
+    @contextmanager
+    def database_engine(self, database: str):
+        """Use a prepared per-database engine, releasing it before source TLS."""
+        settings = copy_connection_settings(self.service_connection)
+        settings.database = database
+        previous = self.engine
+        engine = get_connection(settings)
+        self.engine = engine
+        try:
+            yield engine
+        finally:
+            self.engine = previous
+            engine.dispose()
+
     def close(self):
-        # Clear the cache
-        masked_query_cache.clear()
+        try:
+            if self.engine is not None:
+                self.engine.dispose()
+                self.engine = None
+        finally:
+            if self.ssl_manager:
+                self.ssl_manager.cleanup_temp_files()
+                self.ssl_manager = None
+            masked_query_cache.clear()
 
     def test_connection(self) -> None:
         test_connection_common(self.metadata, self.engine, self.service_connection)

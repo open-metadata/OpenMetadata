@@ -26,7 +26,6 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
-from metadata.ingestion.source.connections import get_connection
 from metadata.ingestion.source.database.query_parser_source import QueryParserSource
 from metadata.ingestion.source.database.vertica.queries import VERTICA_LIST_DATABASES
 from metadata.utils.logger import ingestion_logger
@@ -59,11 +58,11 @@ class VerticaQueryParserSource(QueryParserSource, ABC):
         if database:
             yield from super().get_table_query()
         else:
+            assert self.engine is not None
             with self.engine.connect() as conn:
                 results = conn.execute(text(VERTICA_LIST_DATABASES)).all()
             for res in results:
                 row = list(res)
                 logger.info(f"Ingesting from database: {row[0]}")
-                self.config.serviceConnection.root.config.database = row[0]  # pyright: ignore[reportAttributeAccessIssue]
-                self.engine = get_connection(self.service_connection)
-                yield from super().get_table_query()
+                with self.database_engine(row[0]):
+                    yield from super().get_table_query()
