@@ -81,3 +81,160 @@ def test_legacy_owner_keeps_writable_settings():
     assert owner.service_connection is initial
     owner.service_connection = replacement
     assert owner.client is replacement
+
+
+@pytest.mark.parametrize("connector", ["databricks", "unitycatalog"])
+@pytest.mark.parametrize("fail", [False, True])
+def test_direct_sql_builder_keeps_configured_arguments_on_success_and_failure(monkeypatch, connector, fail):
+    from importlib import import_module
+
+    module = import_module(f"metadata.ingestion.source.database.{connector}.connection")
+    config_class = getattr(
+        module, "DatabricksConnectionConfig" if connector == "databricks" else "UnityCatalogConnectionConfig"
+    )
+    settings = config_class(
+        hostPort="workspace.example",
+        httpPath="/warehouse/analytics",
+        connectionArguments={"nested": {"original": True}},
+    )
+    observed = []
+
+    def build(connection, **kwargs):
+        observed.append(connection)
+        connection.connectionArguments.root["nested"]["driver"] = True
+        if fail:
+            raise RuntimeError("driver construction failed")
+        return connection.connectionArguments.root
+
+    monkeypatch.setattr(module, "get_auth_config", lambda config: {"access_token": "fresh"})
+    monkeypatch.setattr(module, "create_generic_db_connection", build)
+    builder = module.get_connection if connector == "databricks" else module.get_sqlalchemy_connection
+    if fail:
+        with pytest.raises(RuntimeError, match="driver construction failed"):
+            builder(settings)
+    else:
+        result = builder(settings)
+        assert result["http_path"] == "/warehouse/analytics"
+        assert result["access_token"] == "fresh"
+    assert observed[0].connectionArguments.root["user_agent_entry"]
+    assert settings.connectionArguments.root == {"nested": {"original": True}}
+
+
+def test_presto_preserves_requests_options_and_explicit_false(monkeypatch):
+    from metadata.ingestion.source.database.presto import connection as module
+
+    settings = module.PrestoConnectionConfig(
+        hostPort="presto.example:8080", verify=False, connectionArguments={"requests_kwargs": {"timeout": 30}}
+    )
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        module,
+        "create_generic_db_connection",
+        lambda connection, **kwargs: SimpleNamespace(
+            connectionArguments=connection.connectionArguments, dispose=lambda: None
+        ),
+    )
+    built = module.PrestoConnection(settings).client
+    assert built.connectionArguments.root["requests_kwargs"] == {"timeout": 30, "verify": False}
+    assert settings.connectionArguments.root == {"requests_kwargs": {"timeout": 30}}
+
+
+def test_shared_sql_resolves_before_url_and_preserves_live_arguments(monkeypatch):
+    from types import SimpleNamespace
+
+    from metadata.generated.schema.entity.services.connections.database.postgresConnection import PostgresConnection
+    from metadata.ingestion.connections import builders, secrets
+
+    session = LiveSession()
+    settings = PostgresConnection(
+        hostPort="postgres.example:5432",
+        connectionOptions={"token": "reference"},
+        connectionArguments={"session": session},
+    )
+    monkeypatch.setattr(secrets, "CustomSecretStr", lambda value: SimpleNamespace(get_secret_value=lambda: "resolved"))
+    observed = []
+
+    def create_engine(url, connect_args, **kwargs):
+        observed.append((url, connect_args))
+        return SimpleNamespace(dialect=SimpleNamespace(get_isolation_level_values=lambda _: []))
+
+    monkeypatch.setattr(builders, "create_engine", create_engine)
+    monkeypatch.setattr(builders, "attach_query_tracker", lambda engine: None)
+    monkeypatch.setattr(builders, "listen", lambda *args, **kwargs: None)
+    builders.create_generic_db_connection(
+        settings, lambda config: config.connectionOptions.root["token"], builders.get_connection_args_common
+    )
+    assert observed[0][0] == "resolved"
+    assert observed[0][1]["session"] is session
+    assert settings.connectionOptions.root == {"token": "reference"}
+
+
+@pytest.mark.parametrize("kind", ["mongodb", "kafka"])
+def test_ssl_preserves_explicit_paths_without_generated_replacements(kind):
+    from metadata.utils.ssl_manager import SSLManager
+
+    if kind == "mongodb":
+        from metadata.generated.schema.entity.services.connections.database.mongoDBConnection import MongoDBConnection
+
+        settings = MongoDBConnection(
+            hostPort="mongo.example:27017",
+            connectionOptions={"tlsCAFile": "/user/ca", "tlsCertificateKeyFile": "/user/key"},
+        )
+        prepared = SSLManager().setup_ssl(settings)
+        assert prepared.connectionOptions.root["tlsCAFile"] == "/user/ca"
+        assert prepared.connectionOptions.root["tlsCertificateKeyFile"] == "/user/key"
+        assert "tls" not in settings.connectionOptions.root
+    else:
+        from metadata.generated.schema.entity.services.connections.messaging.kafkaConnection import KafkaConnection
+
+        settings = KafkaConnection(
+            bootstrapServers="kafka.example:9093",
+            consumerConfig={"ssl.ca.location": "/user/ca"},
+            consumerConfigSSL={"caCertificate": None},
+        )
+        prepared = SSLManager().setup_ssl(settings)
+        assert getattr(prepared.consumerConfig, "ssl.ca.location") == "/user/ca"
+        assert getattr(settings.consumerConfig, "ssl.ca.location") == "/user/ca"
+    assert prepared is not settings
+
+
+def test_legacy_dispatch_copies_settings_and_preserves_client_metadata_and_return(monkeypatch):
+    from metadata.ingestion.source import connections
+
+    configured = Settings(options={"nested": []})
+    client, metadata = object(), object()
+    calls = []
+
+    def legacy(metadata, client, service_connection, automation_workflow=None, timeout_seconds=None):
+        service_connection.options["nested"].append("driver")
+        calls.append((metadata, client, automation_workflow, timeout_seconds))
+        return "result"
+
+    monkeypatch.setattr(connections, "_get_connection_class_from_spec", lambda config: None)
+    monkeypatch.setattr(connections, "import_connection_fn", lambda **kwargs: legacy)
+    test = connections.get_test_connection_fn(configured)
+    assert test(metadata, client, configured, "workflow", timeout_seconds=7) == "result"
+    assert test(metadata=metadata, client=client, service_connection=configured) == "result"
+    assert configured.options == {"nested": []}
+    assert calls == [(metadata, client, "workflow", 7), (metadata, client, None, None)]
+
+
+def test_failed_build_cleans_registered_resource_then_retries_from_configured_settings():
+    events = []
+
+    class FailingConnection(Connection):
+        def _get_client_from_settings(self, settings):
+            self._on_close(lambda: events.append("closed"))
+            settings.options["nested"].append("attempt")
+            if len(events) == 0:
+                raise RuntimeError("failed")
+            return settings
+
+    owner = FailingConnection(Settings(options={"nested": []}))
+    with pytest.raises(RuntimeError, match="failed"):
+        _ = owner.client
+    assert events == ["closed"]
+    assert owner.client.options["nested"] == ["attempt"]
+    owner.close()
+    assert events == ["closed", "closed"]
