@@ -25,10 +25,12 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED
 import static org.openmetadata.service.ontology.OntologyMappingShapes.bound;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.contributing;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.identity;
-import static org.openmetadata.service.ontology.OntologyMappingShapes.integer;
-import static org.openmetadata.service.ontology.OntologyMappingShapes.relation;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.table;
-import static org.openmetadata.service.ontology.OntologyMappingShapes.text;
+import static org.openmetadata.service.ontology.OntologyShapeCheckModel.FILTERED_TARGET;
+import static org.openmetadata.service.ontology.OntologyShapeCheckModel.TWO_COLUMN_RELATION;
+import static org.openmetadata.service.ontology.OntologyShapeCheckModel.limit;
+import static org.openmetadata.service.ontology.OntologyShapeCheckModel.literal;
+import static org.openmetadata.service.ontology.OntologyShapeCheckModel.literals;
 
 import java.net.URI;
 import java.util.List;
@@ -55,7 +57,6 @@ import org.openmetadata.service.ontology.OntologyCheckProbe.OutsideList;
 import org.openmetadata.service.ontology.OntologyCheckProbe.OutsideRange;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec;
-import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.JoinSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 import org.openmetadata.service.ontology.OntologyPartOutcome.Check;
@@ -77,57 +78,6 @@ class OntologyShapeCheckCompilerTest {
   private static final String XSD = "http://www.w3.org/2001/XMLSchema#";
   private static final String EMAIL_LINK =
       "<#E::table::warehouse.sales.shop.customers::columns::email>";
-
-  /** A shipment names its account with two columns, the two-column key of the account table. */
-  private static final Shape TWO_COLUMN_RELATION =
-      new Shape(
-          "twoColumnRelation",
-          List.of(
-              table("shipments", List.of(integer("id"), text("tenant"), integer("customer"))),
-              table(
-                  "crm_customers",
-                  List.of(text("tenant_id"), integer("customer_id"), text("name")))),
-          List.of("Shipment", "Account"),
-          List.of(relation("shippedTo", "Shipment", "Account")),
-          List.of(
-              identity(
-                  "Shipment",
-                  "shipments",
-                  List.of("id"),
-                  null,
-                  new ColumnBindingSpec(
-                      "shippedTo",
-                      "tenant",
-                      new JoinSpec(
-                          "crm_customers",
-                          OntologyJoinStatus.CONFIRMED,
-                          List.of("tenant", "customer"),
-                          List.of("tenant_id", "customer_id")))),
-              identity("Account", "crm_customers", List.of("tenant_id", "customer_id"), null)),
-          List.of());
-
-  /** A membership is held by a person, and people share a filtered table with other parties. */
-  private static final Shape FILTERED_TARGET =
-      new Shape(
-          "filteredTarget",
-          List.of(
-              table("parties", List.of(integer("id"), text("kind"), text("name"))),
-              table("memberships", List.of(integer("id"), integer("party_id")))),
-          List.of("Membership", "Person"),
-          List.of(relation("heldBy", "Membership", "Person")),
-          List.of(
-              identity(
-                  "Person",
-                  "parties",
-                  List.of("id"),
-                  new FilterSpec("kind", OntologyRowFilterOperator.EQUALS, "person")),
-              identity(
-                  "Membership",
-                  "memberships",
-                  List.of("id"),
-                  null,
-                  OntologyMappingShapes.joined("heldBy", "party_id", "parties", "id"))),
-          List.of());
 
   private static OntologyShapeCheckModel customers() {
     return new OntologyShapeCheckModel(UNFILTERED_IDENTITY, POSTGRES);
@@ -158,18 +108,6 @@ class OntologyShapeCheckCompilerTest {
                 "customer_addresses",
                 List.of("customer_id"),
                 bound("customerName", "city"))));
-  }
-
-  private static OntologyShapeValue literal(final String value) {
-    return new OntologyShapeValue().withLiteral(new OntologyLiteral().withValue(value));
-  }
-
-  private static List<OntologyShapeValue> literals(final String... values) {
-    return List.of(values).stream().map(OntologyShapeCheckCompilerTest::literal).toList();
-  }
-
-  private static OntologyLiteral limit(final String value) {
-    return new OntologyLiteral().withValue(value);
   }
 
   private static TestCaseParameterValue parameter(final String name, final String value) {

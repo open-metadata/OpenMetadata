@@ -116,6 +116,21 @@ public final class TypedStatement {
       return this;
     }
 
+    /**
+     * Every part of {@code inner}, as a statement inside this one. Each line of the inner
+     * statement starts where {@code lineBreak} ends, so a nested statement reads as nested.
+     */
+    public Builder nested(final TypedStatement inner, final String lineBreak) {
+      for (final Part part : inner.parts) {
+        if (part instanceof Part.Sql written) {
+          sql(written.text().replace("\n", lineBreak));
+        } else {
+          parts.add(part);
+        }
+      }
+      return this;
+    }
+
     public TypedStatement build() {
       return new TypedStatement(parts);
     }

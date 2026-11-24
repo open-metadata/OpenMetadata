@@ -428,7 +428,7 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
-  private static void equalColumns(
+  static void equalColumns(
       final TypedStatement.Builder on,
       final List<JoinPair> pairs,
       final String previous,
@@ -532,7 +532,7 @@ public final class OntologyConceptSqlGenerator {
     }
   }
 
-  private static String alias(final int index) {
+  static String alias(final int index) {
     return "t" + index;
   }
 

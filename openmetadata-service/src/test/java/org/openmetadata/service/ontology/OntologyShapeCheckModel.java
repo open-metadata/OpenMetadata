@@ -13,6 +13,13 @@
 
 package org.openmetadata.service.ontology;
 
+import static org.openmetadata.service.ontology.OntologyMappingShapes.identity;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.integer;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.joined;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.relation;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.table;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.text;
+
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,13 +33,20 @@ import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.ColumnConstraint;
+import org.openmetadata.schema.type.OntologyJoinStatus;
+import org.openmetadata.schema.type.OntologyLiteral;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.OntologyShapeSeverity;
+import org.openmetadata.schema.type.OntologyShapeValue;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.ontology.OntologyMappingReader.Bindings;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.JoinSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 import org.openmetadata.service.ontology.OntologyPartOutcome.Check;
 import org.openmetadata.service.ontology.OntologyPartOutcome.TableCheck;
@@ -48,6 +62,58 @@ import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Target;
  */
 final class OntologyShapeCheckModel {
   static final String CONSTRAINT_ID = "c1";
+
+  /** A shipment names its account with two columns, the two-column key of the account table. */
+  static final Shape TWO_COLUMN_RELATION =
+      new Shape(
+          "twoColumnRelation",
+          List.of(
+              table("shipments", List.of(integer("id"), text("tenant"), integer("customer"))),
+              table(
+                  "crm_customers",
+                  List.of(text("tenant_id"), integer("customer_id"), text("name")))),
+          List.of("Shipment", "Account"),
+          List.of(relation("shippedTo", "Shipment", "Account")),
+          List.of(
+              identity(
+                  "Shipment",
+                  "shipments",
+                  List.of("id"),
+                  null,
+                  new ColumnBindingSpec(
+                      "shippedTo",
+                      "tenant",
+                      new JoinSpec(
+                          "crm_customers",
+                          OntologyJoinStatus.CONFIRMED,
+                          List.of("tenant", "customer"),
+                          List.of("tenant_id", "customer_id")))),
+              identity("Account", "crm_customers", List.of("tenant_id", "customer_id"), null)),
+          List.of());
+
+  /** A membership is held by a person, and people share a filtered table with other parties. */
+  static final Shape FILTERED_TARGET =
+      new Shape(
+          "filteredTarget",
+          List.of(
+              table("parties", List.of(integer("id"), text("kind"), text("name"))),
+              table("memberships", List.of(integer("id"), integer("party_id")))),
+          List.of("Membership", "Person"),
+          List.of(relation("heldBy", "Membership", "Person")),
+          List.of(
+              identity(
+                  "Person",
+                  "parties",
+                  List.of("id"),
+                  new FilterSpec("kind", OntologyRowFilterOperator.EQUALS, "person")),
+              identity(
+                  "Membership",
+                  "memberships",
+                  List.of("id"),
+                  null,
+                  joined("heldBy", "party_id", "parties", "id"))),
+          List.of());
+
   private final Shape shape;
   private final OntologyMappingShapeModel mapping;
   private final Set<String> boundOnInverse = new HashSet<>();
@@ -61,6 +127,19 @@ final class OntologyShapeCheckModel {
       final Shape shape, final String serviceType, final List<BindingSpec> bindings) {
     this.shape = shape;
     this.mapping = new OntologyMappingShapeModel(shape, serviceType, bindings);
+  }
+
+  static OntologyShapeValue literal(final String value) {
+    return new OntologyShapeValue().withLiteral(limit(value));
+  }
+
+  static List<OntologyShapeValue> literals(final String... values) {
+    return List.of(values).stream().map(OntologyShapeCheckModel::literal).toList();
+  }
+
+  /** A literal with no datatype, as a bound of a range or a member of a list. */
+  static OntologyLiteral limit(final String value) {
+    return new OntologyLiteral().withValue(value);
   }
 
   /** The tables and binding rows under the facts. A test changes a table through it. */

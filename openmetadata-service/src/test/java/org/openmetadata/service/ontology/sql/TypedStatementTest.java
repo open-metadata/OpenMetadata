@@ -74,6 +74,29 @@ class TypedStatementTest {
   }
 
   @Test
+  void aNestedStatementIndentsItsLinesAndKeepsItsNamesAndValues() {
+    final Column note = new Column().withName("note").withDataType(ColumnDataType.VARCHAR);
+    final TypedStatement inner =
+        TypedStatement.builder()
+            .sql("SELECT t0.id\nFROM x t0\nWHERE ")
+            .column("t0", List.of("note"))
+            .sql(" = ")
+            .value(TypedValues.value(note, "a b"))
+            .build();
+
+    assertEquals(
+        "SELECT COUNT(*)\nFROM (\n  SELECT t0.id\n  FROM x t0\n  WHERE t0.note = 'a b'\n) c",
+        SqlEngineFamily.TRINO
+            .finish(
+                TypedStatement.builder()
+                    .sql("SELECT COUNT(*)\nFROM (\n  ")
+                    .nested(inner, "\n  ")
+                    .sql("\n) c")
+                    .build())
+            .sql());
+  }
+
+  @Test
   void aColumnIsItsAliasAndEachSegmentOfItsPathAsAName() {
     assertEquals(
         "t1.\"Address\".city",
