@@ -26,6 +26,7 @@ import java.time.temporal.ChronoField;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -84,7 +85,7 @@ public final class TypedValues {
       "a UUID is written as 32 hexadecimal digits in groups of 8, 4, 4, 4 and 12";
 
   /** How the values of a data type are written. A data type with no kind takes no value. */
-  private enum Kind {
+  public enum Kind {
     WHOLE,
     DECIMAL,
     TEXT,
@@ -212,18 +213,24 @@ public final class TypedValues {
     return list.stream().map(member -> value(column, member)).toList();
   }
 
+  /** How the values of the column's data type are written, or empty when it takes no value. */
+  public static Optional<Kind> kind(final Column column) {
+    return Optional.ofNullable(
+        switch (column.getDataType()) {
+          case TINYINT, BYTEINT, SMALLINT, INT, BIGINT, LARGEINT -> Kind.WHOLE;
+          case DECIMAL, NUMERIC, NUMBER, FLOAT, DOUBLE -> Kind.DECIMAL;
+          case VARCHAR, CHAR, STRING, TEXT, MEDIUMTEXT, ENUM -> Kind.TEXT;
+          case BOOLEAN, BIT -> Kind.BOOL;
+          case DATE -> Kind.DATE;
+          case TIME -> Kind.TIME;
+          case TIMESTAMP, TIMESTAMPZ, DATETIME -> Kind.TIMESTAMP;
+          case UUID -> Kind.UUID;
+          default -> null;
+        });
+  }
+
   private static Kind kindOf(final Column column) {
-    return switch (column.getDataType()) {
-      case TINYINT, BYTEINT, SMALLINT, INT, BIGINT, LARGEINT -> Kind.WHOLE;
-      case DECIMAL, NUMERIC, NUMBER, FLOAT, DOUBLE -> Kind.DECIMAL;
-      case VARCHAR, CHAR, STRING, TEXT, MEDIUMTEXT, ENUM -> Kind.TEXT;
-      case BOOLEAN, BIT -> Kind.BOOL;
-      case DATE -> Kind.DATE;
-      case TIME -> Kind.TIME;
-      case TIMESTAMP, TIMESTAMPZ, DATETIME -> Kind.TIMESTAMP;
-      case UUID -> Kind.UUID;
-      default -> throw unsupported(column);
-    };
+    return kind(column).orElseThrow(() -> unsupported(column));
   }
 
   /**
