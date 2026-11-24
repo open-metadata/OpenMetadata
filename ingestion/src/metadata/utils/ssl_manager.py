@@ -75,6 +75,7 @@ from metadata.ingestion.connections.builders import (
     init_empty_connection_arguments,
     init_empty_connection_options,
 )
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.models.custom_pydantic import CustomSecretStr, _CustomSecretStr
 from metadata.ingestion.source.connections import get_connection
 from metadata.utils.logger import utils_logger
@@ -168,13 +169,13 @@ class SSLManager:
     @setup_ssl.register(DorisConnection)
     @setup_ssl.register(StarRocksConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         # PyMySQL's ``ssl`` dict takes ``ca``/``cert``/``key``. The ``ssl_``-prefixed names only
         # exist as URL query params and top-level kwargs; inside the dict they are ignored, which
         # leaves TLS on but the server certificate unverified.
         connection = cast(MysqlConnection | DorisConnection | StarRocksConnection, connection)  # noqa: TC006
         # Work on a copy: top-level SSL options are moved into ``ssl`` below, and callers such as
         # get_ssl_connection set up the same config more than once.
-        connection = connection.model_copy(deep=True)
         connection.connectionArguments = connection.connectionArguments or init_empty_connection_arguments()
         ssl_args = connection.connectionArguments.root.get("ssl", {})
         if connection.sslConfig.root.caCertificate:
@@ -189,6 +190,7 @@ class SSLManager:
 
     @setup_ssl.register(MatillionConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         matillion_connection = cast(MatillionConnection, connection)  # noqa: TC006
         if (  # noqa: SIM102
             matillion_connection.connection
@@ -207,6 +209,7 @@ class SSLManager:
     @setup_ssl.register(RedshiftConnection)
     @setup_ssl.register(GreenplumConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         connection = cast(
             PostgresConnection | RedshiftConnection | GreenplumConnection,  # noqa: TC006
             connection,
@@ -235,6 +238,7 @@ class SSLManager:
 
     @setup_ssl.register(SalesforceConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         import requests  # pylint: disable=import-outside-toplevel
 
         connection: SalesforceConnection = cast(SalesforceConnection, connection)  # noqa: TC006
@@ -250,6 +254,7 @@ class SSLManager:
 
     @setup_ssl.register(QlikSenseConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         return {
             "ca_certs": self.ca_file_path,
             "certfile": self.cert_file_path,
@@ -259,37 +264,39 @@ class SSLManager:
 
     @setup_ssl.register(MongoDBConnection)
     def _(self, connection: MongoDBConnection):
+        connection = copy_connection_settings(connection)
         connection.connectionOptions = connection.connectionOptions or ConnectionOptions(root={})
-        connection.connectionOptions.root.update(
-            {
-                "tls": "true",
-                "tlsCertificateKeyFile": self.key_file_path,
-                "tlsCAFile": self.ca_file_path,
-            }
-        )
+        connection.connectionOptions.root["tls"] = "true"
+        if self.key_file_path:
+            connection.connectionOptions.root["tlsCertificateKeyFile"] = self.key_file_path
+        if self.ca_file_path:
+            connection.connectionOptions.root["tlsCAFile"] = self.ca_file_path
         return connection
 
     @setup_ssl.register(KafkaConnection)
     def _(self, connection) -> KafkaConnection:
+        connection = copy_connection_settings(connection)
         connection = cast(KafkaConnection, connection)  # noqa: TC006
         # Both configs are models whose undeclared keys are extras, so the file locations are
         # set as extras under their librdkafka names.
-        if connection.consumerConfigSSL:
-            setattr(connection.consumerConfig, "ssl.ca.location", getattr(self, "ca_consumer_config", None))
-            setattr(connection.consumerConfig, "ssl.key.location", getattr(self, "key_consumer_config", None))
-            setattr(connection.consumerConfig, "ssl.certificate.location", getattr(self, "cert_consumer_config", None))
-        if connection.schemaRegistrySSL:
-            setattr(connection.schemaRegistryConfig, "ssl.ca.location", getattr(self, "ca_schema_registry", None))
-            setattr(connection.schemaRegistryConfig, "ssl.key.location", getattr(self, "key_schema_registry", None))
-            setattr(
-                connection.schemaRegistryConfig,
-                "ssl.certificate.location",
-                getattr(self, "cert_schema_registry", None),
-            )
+        for ssl_config, config, suffix in (
+            (connection.consumerConfigSSL, connection.consumerConfig, "consumer_config"),
+            (connection.schemaRegistrySSL, connection.schemaRegistryConfig, "schema_registry"),
+        ):
+            if ssl_config and config is not None:
+                for field, prefix in (
+                    ("ssl.ca.location", "ca"),
+                    ("ssl.key.location", "key"),
+                    ("ssl.certificate.location", "cert"),
+                ):
+                    path = getattr(self, f"{prefix}_{suffix}", None)
+                    if path:
+                        setattr(config, field, path)
         return connection
 
     @setup_ssl.register(CassandraConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         connection = cast(CassandraConnection, connection)  # noqa: TC006
 
         ssl_context = None
@@ -305,6 +312,7 @@ class SSLManager:
 
     @setup_ssl.register(HiveConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         connection = cast(HiveConnection, connection)  # noqa: TC006
 
         if not connection.connectionArguments:
@@ -386,6 +394,7 @@ class SSLManager:
 
     @setup_ssl.register(MssqlConnection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         connection = cast(MssqlConnection, connection)  # noqa: TC006
 
         if not connection.connectionArguments:
@@ -403,6 +412,7 @@ class SSLManager:
 
     @setup_ssl.register(Db2Connection)
     def _(self, connection):
+        connection = copy_connection_settings(connection)
         connection = cast(Db2Connection, connection)  # noqa: TC006
 
         if not connection.connectionOptions:
@@ -437,7 +447,7 @@ def _(connection) -> SSLManager | None:
     service_connection = cast(MatillionConnection, connection)  # noqa: TC006
     if service_connection.connection and hasattr(service_connection.connection, "sslConfig"):
         ssl: verifySSLConfig.SslConfig | None = service_connection.connection.sslConfig
-        if ssl and ssl.root.caCertificate:
+        if ssl and isinstance(ssl.root.caCertificate, SecretStr):
             ssl_dict: dict[str, CustomSecretStr | None] = {"ca": ssl.root.caCertificate}
             return SSLManager(**ssl_dict)
     return None

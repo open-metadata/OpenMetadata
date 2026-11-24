@@ -14,8 +14,57 @@ Connection secrets utils
 """
 
 from functools import wraps
+from typing import TypeVar
+
+from pydantic import BaseModel
 
 from metadata.ingestion.models.custom_pydantic import CustomSecretStr
+
+S = TypeVar("S")
+
+
+def copy_connection_settings(settings: S, memo: dict[int, object] | None = None) -> S:
+    """Detach settings graphs without cloning live sessions, clients or auth objects.
+
+    Only Pydantic storage and ordinary built-in containers are owned configuration.
+    Bypassing model copy hooks also keeps opaque values out of ``deepcopy``.
+    """
+    memo = {} if memo is None else memo
+    identity = id(settings)
+    if identity in memo:
+        return memo[identity]
+    if isinstance(settings, BaseModel):
+        copied = object.__new__(type(settings))
+        memo[identity] = copied
+        for storage in ("__dict__", "__pydantic_extra__", "__pydantic_private__", "__pydantic_fields_set__"):
+            if hasattr(settings, storage):
+                object.__setattr__(copied, storage, copy_connection_settings(getattr(settings, storage), memo))
+        return copied
+    if type(settings) is dict:
+        copied = {}
+        memo[identity] = copied
+        for key, value in settings.items():
+            copied[copy_connection_settings(key, memo)] = copy_connection_settings(value, memo)
+        return copied
+    if type(settings) is list:
+        copied = []
+        memo[identity] = copied
+        copied.extend(copy_connection_settings(value, memo) for value in settings)
+        return copied
+    if type(settings) is set:
+        copied = set()
+        memo[identity] = copied
+        copied.update(copy_connection_settings(value, memo) for value in settings)
+        return copied
+    if type(settings) in (tuple, frozenset):
+        values = [copy_connection_settings(value, memo) for value in settings]
+        # A tuple can recur through a mutable container while its items are copied.
+        if identity in memo:
+            return memo[identity]
+        copied = type(settings)(values)
+        memo[identity] = copied
+        return copied
+    return settings
 
 
 # Annotated CustomSecretStr does not like the get_secret_value()
@@ -35,14 +84,21 @@ def update_connection_opts_args(connection):
                 connection.connectionArguments.root[key] = CustomSecretStr(value).get_secret_value()
 
 
+def resolve_connection_values(connection: S) -> S:
+    """Resolve driver option secrets into a detached working configuration."""
+    connection = copy_connection_settings(connection)
+    update_connection_opts_args(connection)
+    return connection
+
+
 def connection_with_options_secrets(fn):
     """Decorator used for get any secret from the Secrets Manager that has been passed inside connection options
     or arguments.
     """
 
     @wraps(fn)
-    def inner(connection, **kwargs):
-        update_connection_opts_args(connection)
-        return fn(connection, **kwargs)
+    def inner(connection, *args, **kwargs):
+        connection = resolve_connection_values(connection)
+        return fn(connection, *args, **kwargs)
 
     return inner
