@@ -93,6 +93,7 @@ def test_direct_sql_builder_keeps_configured_arguments_on_success_and_failure(mo
         module, "DatabricksConnectionConfig" if connector == "databricks" else "UnityCatalogConnectionConfig"
     )
     settings = config_class(
+        authType={"token": "configured-token"},
         hostPort="workspace.example",
         httpPath="/warehouse/analytics",
         connectionArguments={"nested": {"original": True}},
@@ -124,8 +125,9 @@ def test_presto_preserves_requests_options_and_explicit_false(monkeypatch):
     from metadata.ingestion.source.database.presto import connection as module
 
     settings = module.PrestoConnectionConfig(
-        hostPort="presto.example:8080", verify=False, connectionArguments={"requests_kwargs": {"timeout": 30}}
+        hostPort="presto.example:8080", username="user", connectionArguments={"requests_kwargs": {"timeout": 30}}
     )
+    settings = settings.model_copy(update={"verify": False})
     from types import SimpleNamespace
 
     monkeypatch.setattr(
@@ -149,6 +151,8 @@ def test_shared_sql_resolves_before_url_and_preserves_live_arguments(monkeypatch
     session = LiveSession()
     settings = PostgresConnection(
         hostPort="postgres.example:5432",
+        username="user",
+        database="catalog",
         connectionOptions={"token": "reference"},
         connectionArguments={"session": session},
     )
@@ -238,3 +242,62 @@ def test_failed_build_cleans_registered_resource_then_retries_from_configured_se
     assert owner.client.options["nested"] == ["attempt"]
     owner.close()
     assert events == ["closed", "closed"]
+
+
+def test_trino_azure_token_reaches_url_and_auth_on_each_rebuild(monkeypatch):
+    from types import SimpleNamespace
+
+    from metadata.ingestion.source.database.trino import connection as module
+
+    settings = module.TrinoConnectionConfig(
+        hostPort="trino.example:443",
+        username="user",
+        authType={"azureConfig": {"clientId": "client", "clientSecret": "secret", "tenantId": "tenant"}},
+    )
+    tokens = iter(["token-one", "token-two"])
+    monkeypatch.setattr(module, "get_azure_access_token", lambda config: next(tokens))
+    monkeypatch.setattr(module, "JWTAuthentication", lambda token: ("jwt", token))
+    built = []
+
+    def build(connection, **kwargs):
+        built.append(connection)
+        return SimpleNamespace(dispose=lambda: None)
+
+    monkeypatch.setattr(module, "create_generic_db_connection", build)
+    owner = module.TrinoConnection(settings)
+    _ = owner.client
+    owner.close()
+    _ = owner.client
+    assert [item.connectionOptions.root["access_token"] for item in built] == ["token-one", "token-two"]
+    assert [item.connectionArguments.root["auth"] for item in built] == [("jwt", "token-one"), ("jwt", "token-two")]
+    assert settings.connectionOptions is None
+    assert settings.connectionArguments is None
+
+
+def test_failed_ssl_client_build_removes_owned_files(monkeypatch):
+    from pathlib import Path
+
+    from pydantic import SecretStr
+
+    from metadata.generated.schema.entity.services.connections.database.mysqlConnection import MysqlConnection
+    from metadata.utils import ssl_manager as module
+
+    manager = module.SSLManager(ca=SecretStr("certificate"))
+    path = Path(manager.ca_file_path)
+    monkeypatch.setattr(module, "check_ssl_and_init", lambda config: manager)
+
+    def fail(config):
+        assert path.exists()
+        raise RuntimeError("client failed")
+
+    monkeypatch.setattr(module, "get_connection", fail)
+    settings = MysqlConnection(
+        username="user", hostPort="mysql.example:3306", sslConfig={"caCertificate": "certificate"}
+    )
+    try:
+        with pytest.raises(RuntimeError, match="client failed"):
+            module.get_ssl_connection(settings)
+        assert not path.exists()
+        assert settings.connectionArguments is None
+    finally:
+        manager.cleanup_temp_files()

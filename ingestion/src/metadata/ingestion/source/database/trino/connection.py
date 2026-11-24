@@ -192,7 +192,7 @@ class TrinoConnection(IsolatedConnection[TrinoConnectionConfig, Engine]):
         connection_args: ConnectionArguments = connection.connectionArguments or init_empty_connection_arguments()
         assert connection_args.root is not None
 
-        if connection.verify is not None:
+        if connection.verify:
             connection_args.root["verify"] = connection.verify
 
         if connection.proxies:
@@ -314,5 +314,7 @@ class TrinoConnection(IsolatedConnection[TrinoConnectionConfig, Engine]):
         """
         Get the azure token for the trino connection
         """
+        if connection.connectionOptions and connection.connectionOptions.root.get("access_token"):
+            return connection.connectionOptions.root["access_token"]
         auth_type = cast(azureConfig.AzureConfigurationSource, connection.authType)  # noqa: TC006
         return get_azure_access_token(auth_type)

@@ -604,6 +604,7 @@ def _(connection):
 
 
 def get_ssl_connection(service_config):
+    ssl_manager = None
     try:
         # To be cleaned up as part of https://github.com/open-metadata/OpenMetadata/issues/15913
         ssl_manager: SSLManager = check_ssl_and_init(service_config)
@@ -612,4 +613,14 @@ def get_ssl_connection(service_config):
     except Exception:
         logger.debug("Failed to setup SSL for the connection")
         logger.debug(traceback.format_exc())
-    return get_connection(service_config)
+        if ssl_manager:
+            ssl_manager.cleanup_temp_files()
+    try:
+        return get_connection(service_config)
+    except Exception:
+        if ssl_manager:
+            try:
+                ssl_manager.cleanup_temp_files()
+            except Exception:
+                logger.warning("Failed to remove SSL files after client construction failed", exc_info=True)
+        raise

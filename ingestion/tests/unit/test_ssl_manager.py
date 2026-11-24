@@ -261,7 +261,8 @@ class MatillionSSLManagerTest(TestCase):
         ssl_manager = SSLManager()
         result = ssl_manager.setup_ssl(connection)
 
-        self.assertIs(result, connection)
+        self.assertIsNot(result, connection)
+        self.assertEqual(result, connection)
 
     def test_check_ssl_and_init_etl_connection_with_ssl(self):
         from metadata.generated.schema.entity.services.connections.pipeline.matillionConnection import (
