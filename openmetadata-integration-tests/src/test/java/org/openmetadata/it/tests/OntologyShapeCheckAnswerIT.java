@@ -39,7 +39,6 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.limit;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.literals;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.mapping;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.on;
-import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.parameter;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.part;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.read;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.reference;
@@ -84,7 +83,6 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyShape;
-import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
@@ -97,15 +95,15 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 
 /**
- * What {@code GET /v1/ontologyConcepts/{id}/shapeChecks} answers for each outcome: a column test of
- * the catalog, a generated test, a part that the mapping holds, a property with no binding, a part
- * with no exact test, and the version that a request names.
+ * What {@code GET /v1/ontologyConcepts/{id}/shapeChecks} answers for each outcome: a test with its
+ * statement, a part that the mapping holds, a property with no binding, a part with no exact test,
+ * and the version that a request names.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
   private static final String XSD = "http://www.w3.org/2001/XMLSchema#";
   private static final String TABLE_LINK = "<#E::table::%s>";
-  private static final String COLUMN_LINK = "<#E::table::%s::columns::%s>";
+  private static final String POSTGRES = "postgres";
 
   /** One table whose declared key is its subject key, so each row is one record. */
   private static final Shape ACCOUNTS =
@@ -141,29 +139,48 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
       return read(fixture, "Account", "accounts", 1L);
     }
 
-    private OntologyShapeCheck test(final String column) {
+    /** A test of the table, with the list of keys that its statement counts. */
+    OntologyShapeCheck test(final String column, final String count) {
       return new OntologyShapeCheck()
           .withTable(reference(fixture, "accounts"))
           .withColumns(List.of(List.of(column)))
-          .withReadBindings(List.of(binding()));
-    }
-
-    /** A test that the catalog defines for one column. */
-    OntologyShapeCheck columnTest(
-        final String definition, final String column, final TestCaseParameterValue... parameters) {
-      return test(column)
-          .withTestDefinition(definition)
-          .withEntityLink(COLUMN_LINK.formatted(tableName(), column))
-          .withParameterValues(List.of(parameters));
-    }
-
-    /** A generated test of the table, with the list of keys that its statement counts. */
-    OntologyShapeCheck generated(final String column, final String count) {
-      return test(column)
+          .withReadBindings(List.of(binding()))
           .withTestDefinition(CUSTOM_SQL)
           .withEntityLink(TABLE_LINK.formatted(tableName()))
           .withParameterValues(countParameters(count))
           .withInspectionQuery(keyList(count));
+    }
+
+    /** The statement that counts the accounts whose value in a column breaks {@code test}. */
+    String countWhere(final String column, final String test) {
+      final String id = fixture.name("id");
+      return String.join(
+          "\n",
+          "SELECT COUNT(*) AS violations",
+          "FROM (",
+          "  SELECT DISTINCT t0." + id + " AS k0",
+          "  FROM " + fixture.from("accounts") + " t0",
+          "  WHERE t0." + id + " IS NOT NULL",
+          "    AND " + test.replace("{}", "t0." + fixture.name(column)),
+          ") c");
+    }
+
+    /** The statement that counts the accounts with no value in a column. */
+    String countWithout(final String column) {
+      final String id = fixture.name("id");
+      return String.join(
+          "\n",
+          "SELECT COUNT(*) AS violations",
+          "FROM (",
+          "  SELECT k.k0",
+          "  FROM (",
+          "    SELECT DISTINCT t0." + id + " AS k0, t0." + fixture.name(column) + " AS v0",
+          "    FROM " + fixture.from("accounts") + " t0",
+          "    WHERE t0." + id + " IS NOT NULL",
+          "  ) k",
+          "  GROUP BY k.k0",
+          "  HAVING SUM(CASE WHEN k.v0 IS NOT NULL THEN 1 ELSE 0 END) < 1",
+          ") c");
     }
 
     /** A part that one test checks, which takes its name from what it checks. */
@@ -200,13 +217,14 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
   }
 
   @Test
-  void aTableWhoseRowsAreItsRecordsGetsTheColumnTestsOfTheCatalog(final TestNamespace ns) {
+  void aTableWhoseRowsAreItsRecordsGetsAStatementForEveryCheckToo(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "accounts");
     try (OntologyShapeFixture fixture =
         new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
       fixture.bindAll();
       fixture.property("accountNote");
       declareKey(fixture, "accounts", List.of("id"), "email");
+      final boolean postgres = POSTGRES.equals(fixture.family());
       final OntologyConcept account = fixture.type("Account");
       final Accounts accounts =
           new Accounts(
@@ -229,56 +247,46 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
                       .withDatatypeIri(URI.create(XSD + "date")),
                   on(fixture, "note-required", "accountNote").withMinCount(1),
                   on(fixture, "nick-class", "accountNick").withClassIri(account.getIri())));
-      final String id = fixture.name("id");
-      final String countOfNick =
-          String.join(
-              "\n",
-              "SELECT COUNT(*) AS violations",
-              "FROM (",
-              "  SELECT DISTINCT t0." + id + " AS k0",
-              "  FROM " + fixture.from("accounts") + " t0",
-              "  WHERE t0." + id + " IS NOT NULL",
-              "    AND t0." + fixture.name("nick") + " NOT IN ('x')",
-              ") c");
-      final OntologyCheckedPart notNull =
+      final OntologyCheckedPart requiredPart =
           accounts.checked(
-              "email-count", MIN_COUNT, accounts.columnTest("columnValuesToBeNotNull", "email"));
-      final OntologyCheckedPart inSet =
+              "email-count", MIN_COUNT, accounts.test("email", accounts.countWithout("email")));
+      final OntologyCheckedPart emailListedPart =
           accounts.checked(
               "email-listed",
               IN,
-              accounts.columnTest(
-                  "columnValuesToBeInSet",
-                  "email",
-                  parameter("allowedValues", "[\"a\",\"b\"]"),
-                  parameter("matchEnum", "true")));
-      final OntologyCheckedPart listed =
-          accounts.checked("nick-listed", IN, accounts.generated("nick", countOfNick));
-      final OntologyCheckedPart regex =
+              accounts.test("email", accounts.countWhere("email", "{} NOT IN ('a', 'b')")));
+      final OntologyCheckedPart nickListedPart =
           accounts.checked(
-              "nick-pattern",
-              PATTERN,
-              accounts.columnTest(
-                  "columnValuesToMatchRegex", "nick", parameter("regex", "^[0-9]{3}$")));
-      final OntologyCheckedPart between =
+              "nick-listed",
+              IN,
+              accounts.test("nick", accounts.countWhere("nick", "{} NOT IN ('x')")));
+      // A pattern is matched on Postgres only, and no other engine gets a statement for one.
+      final OntologyCheckedPart matched =
+          postgres
+              ? accounts.checked(
+                  "nick-pattern",
+                  PATTERN,
+                  accounts.test(
+                      "nick",
+                      accounts.countWhere(
+                          "nick", "NOT (CAST({} AS text) COLLATE \"C\" ~ '^[0-9]{3}$')")))
+              : entry(PATTERN, NOT_ENFORCEABLE)
+                  .withReason(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED);
+      final OntologyCheckedPart rangedPart =
           accounts.checked(
               "age-range",
               RANGE,
-              accounts.columnTest(
-                  "columnValuesToBeBetween",
-                  "age",
-                  parameter("minValue", "0"),
-                  parameter("maxValue", "120")));
+              accounts.test("age", accounts.countWhere("age", "({} < 0 OR {} > 120)")));
       final List<OntologyCheckedConstraint> constraints =
           List.of(
               accounts.constraint("no-required", "accountNo", entry(MIN_COUNT, HELD_BY_MAPPING)),
               accounts.constraint(
-                  "email-count", "accountEmail", notNull, entry(MAX_COUNT, HELD_BY_MAPPING)),
-              accounts.constraint("email-listed", "accountEmail", inSet),
-              accounts.constraint("nick-listed", "accountNick", listed),
-              accounts.constraint("nick-pattern", "accountNick", regex),
+                  "email-count", "accountEmail", requiredPart, entry(MAX_COUNT, HELD_BY_MAPPING)),
+              accounts.constraint("email-listed", "accountEmail", emailListedPart),
+              accounts.constraint("nick-listed", "accountNick", nickListedPart),
+              accounts.constraint("nick-pattern", "accountNick", matched),
               accounts.constraint(
-                  "age-range", "accountAge", entry(DATATYPE, HELD_BY_MAPPING), between),
+                  "age-range", "accountAge", entry(DATATYPE, HELD_BY_MAPPING), rangedPart),
               accounts.constraint(
                   "email-type",
                   "accountEmail",
@@ -311,13 +319,42 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
           JsonUtils.readTree(JsonUtils.pojoToJson(expected)),
           JsonUtils.readTree(answer(admin(), account, DRAFT)));
 
-      // The nick column may hold a null, so its list is a generated test, and a null passes it.
-      final OntologyShapeCheck nick = check(checks(admin(), account, DRAFT), "nick-listed", IN);
-      assertCounts("0", List.of(), nick);
-      addRows(fixture, "accounts", row(1, "a", "x", 10), row(2, "b", null, 20));
-      assertCounts("0", List.of(), nick);
-      addRows(fixture, "accounts", row(3, "a", "y", 30));
-      assertCounts("1", List.of(List.of("3")), nick);
+      // The table has no row yet, and a statement counts nothing on an empty table.
+      final OntologyShapeChecks checks = checks(admin(), account, DRAFT);
+      final OntologyShapeCheck required = check(checks, "email-count", MIN_COUNT);
+      final OntologyShapeCheck emailListed = check(checks, "email-listed", IN);
+      final OntologyShapeCheck nickListed = check(checks, "nick-listed", IN);
+      final OntologyShapeCheck ranged = check(checks, "age-range", RANGE);
+      final List<OntologyShapeCheck> run = List.of(required, emailListed, nickListed, ranged);
+      run.forEach(check -> assertCounts("0", List.of(), check));
+
+      // Account 2 has no nick, and a null breaks no list.
+      addRows(fixture, "accounts", row(1, "a", "x", 10), row(2, "b", null, 120));
+      run.forEach(check -> assertCounts("0", List.of(), check));
+
+      // One account breaks each part. The catalog says that email holds no null and that id is
+      // the key, and the table holds a null email and a row with no id all the same.
+      addRows(
+          fixture,
+          "accounts",
+          row(3, null, "x", 30),
+          row(4, "c", "x", 40),
+          row(5, "a", "y", 50),
+          row(6, "a", "x", 121),
+          row(null, "c", "y", 500));
+      assertCounts("1", List.of(List.of("3")), required);
+      assertCounts("1", List.of(List.of("4")), emailListed);
+      assertCounts("1", List.of(List.of("5")), nickListed);
+      assertCounts("1", List.of(List.of("6")), ranged);
+      if (postgres) {
+        // Account 2 has no nick and account 8 has one of three digits.
+        addRows(fixture, "accounts", row(7, "a", "12x", 1), row(8, "a", "123", 1));
+        assertCounts(
+            "6",
+            List.of(
+                List.of("1"), List.of("3"), List.of("4"), List.of("5"), List.of("6"), List.of("7")),
+            check(checks, "nick-pattern", PATTERN));
+      }
     }
   }
 
