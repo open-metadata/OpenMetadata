@@ -39,11 +39,13 @@ import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyBindingAccess.TableViews;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
+import org.openmetadata.service.ontology.OntologyShapeCheckAnswer.Hidden;
 import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Subject;
 import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Target;
 
@@ -54,6 +56,11 @@ import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Target;
  * target the class, the properties their constraints are about, the classes their {@code class}
  * parts name, the binding rows between two reads of the binding revisions, and the tables those
  * rows name.
+ *
+ * <p>The caller's right to view is checked once for the shapes, once for the properties and once
+ * for the tables. A shape that the caller may not view is left out before anything is read for
+ * it. A property and a table are read whoever asks, because the compile is the same for every
+ * caller, and what the caller may not view of them is masked afterwards.
  *
  * <p>Two questions cost further reads, and only when a constraint asks them. A relation that the
  * class binds nowhere is looked for on its declared inverse. A class that a {@code class} part
@@ -87,10 +94,9 @@ final class OntologyShapeCheckReader {
   /**
    * Everything one answer reads.
    *
-   * @param shapes the shapes that target the class, in name order
-   * @param hidden the ids of the tables that exist and that the caller may not view
+   * @param shapes the shapes that target the class and that the caller may view, in name order
    */
-  record Read(List<OntologyShape> shapes, OntologyShapeCheckFacts facts, Set<UUID> hidden) {}
+  record Read(List<OntologyShape> shapes, OntologyShapeCheckFacts facts, Hidden hidden) {}
 
   /**
    * The binding rows of one answer.
@@ -112,7 +118,7 @@ final class OntologyShapeCheckReader {
   private record Others(Map<UUID, Set<UUID>> inverseHolders, Set<UUID> sharing) {}
 
   Read read(final Access access, final Asked asked) {
-    final List<OntologyShape> shapes = shapes(asked);
+    final List<OntologyShape> shapes = shapes(access, asked);
     final Map<URI, OntologyProperty> properties =
         byIri(
             asked
@@ -141,13 +147,31 @@ final class OntologyShapeCheckReader {
             targets(classes, rows, others, tables),
             boundOnInverse(others, tables),
             rows.revisions()),
-        hidden(tables));
+        new Hidden(hidden(tables), hiddenPaths(access, asked, properties)));
   }
 
-  private List<OntologyShape> shapes(final Asked asked) {
-    return asked.version().shapesTargeting(store, asked.ontologyId(), asked.iri()).stream()
+  private List<OntologyShape> shapes(final Access access, final Asked asked) {
+    final List<OntologyShape> targeting =
+        asked.version().shapesTargeting(store, asked.ontologyId(), asked.iri());
+    final Set<UUID> viewable =
+        asked.version().viewable(catalog, access, Entity.ONTOLOGY_SHAPE, targeting);
+    return targeting.stream()
+        .filter(shape -> viewable.contains(shape.getId()))
         .sorted(Comparator.comparing(OntologyShape::getName).thenComparing(OntologyShape::getId))
         .toList();
+  }
+
+  /** The IRIs of the properties of the constraints that the caller may not view. */
+  private Set<URI> hiddenPaths(
+      final Access access, final Asked asked, final Map<URI, OntologyProperty> properties) {
+    final Set<UUID> viewable =
+        asked
+            .version()
+            .viewable(catalog, access, Entity.ONTOLOGY_PROPERTY, List.copyOf(properties.values()));
+    return properties.entrySet().stream()
+        .filter(property -> !viewable.contains(property.getValue().getId()))
+        .map(Map.Entry::getKey)
+        .collect(Collectors.toSet());
   }
 
   /** The IRIs that the constraints of the shapes name in one of their fields. */

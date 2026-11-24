@@ -41,6 +41,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -54,12 +55,16 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
+import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
+import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
 
 /**
  * How many statements {@code GET /v1/ontologyConcepts/{id}/shapeChecks} runs. Each kind of input is
- * read once for the answer, so a class with five shapes and forty constraints is read in the
- * statements of a class with one shape and one constraint.
+ * read once for the answer, and the caller's right to view is checked once for the shapes, once
+ * for the properties and once for the tables. So a class with eighty constraints is read in the
+ * statements of a class with one, and a class of twelve tables in the statements of one of three.
  */
 @Isolated("Counts the SQL statements that serve one request")
 @ExtendWith(TestNamespaceExtension.class)
@@ -72,44 +77,63 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String SETTINGS = "from openmetadata_settings";
 
   /** Every statement of one read of the draft, as an administrator, and of the active release. */
-  private static final int DRAFT_STATEMENTS = 36;
+  private static final int DRAFT_STATEMENTS = 46;
 
-  private static final int RELEASE_STATEMENTS = 44;
+  private static final int RELEASE_STATEMENTS = 52;
 
-  /** An order class that binds five tables, and a relation that arrives at a sixth. */
-  private static final Shape SIX_TABLES =
-      mapping(
-          "sixTables",
-          List.of(
-              table("orders", List.of(integer("id"), text("channel"))),
-              table("order_notes", List.of(integer("order_id"), text("note"))),
-              table("order_flags", List.of(integer("order_id"), text("flag"))),
-              table("order_tags", List.of(integer("order_id"), text("tag"))),
-              table(
-                  "order_items",
-                  List.of(integer("order_id"), text("product_sku"), integer("quantity"))),
-              table("products", List.of(text("sku"), text("title")))),
-          List.of("Order", "Product"),
-          List.of(
-              data("orderChannel", "Order"),
-              data("orderNote", "Order"),
-              data("orderFlag", "Order"),
-              data("orderTag", "Order"),
-              data("itemQuantity", "Order"),
-              data("productTitle", "Product"),
-              relation("contains", "Order", "Product")),
-          identityTable("Order", "orders", List.of("id"), null, bound("orderChannel", "channel")),
-          identityTable(
-              "Product", "products", List.of("sku"), null, bound("productTitle", "title")),
-          contributing("Order", "order_notes", List.of("order_id"), bound("orderNote", "note")),
-          contributing("Order", "order_flags", List.of("order_id"), bound("orderFlag", "flag")),
-          contributing("Order", "order_tags", List.of("order_id"), bound("orderTag", "tag")),
+  /** A shape holds at most this many of the constraints that a test declares. */
+  private static final int CONSTRAINTS_OF_A_SHAPE = 5;
+
+  /**
+   * An order class that binds its identity table, a link table, and one more table for each note
+   * property. Its relation arrives at one more table, so the mapping has {@code notes + 3} tables.
+   */
+  private static Shape orders(final String name, final int notes) {
+    final List<TableSpec> tables =
+        new ArrayList<>(
+            List.of(
+                table("orders", List.of(integer("id"), text("channel"))),
+                table(
+                    "order_items",
+                    List.of(integer("order_id"), text("product_sku"), integer("quantity"))),
+                table("products", List.of(text("sku"), text("title")))));
+    final List<PropertySpec> properties =
+        new ArrayList<>(
+            List.of(
+                data("orderChannel", "Order"),
+                data("itemQuantity", "Order"),
+                data("productTitle", "Product"),
+                relation("contains", "Order", "Product")));
+    final List<BindingSpec> bindings =
+        new ArrayList<>(
+            List.of(
+                identityTable(
+                    "Order", "orders", List.of("id"), null, bound("orderChannel", "channel")),
+                identityTable(
+                    "Product", "products", List.of("sku"), null, bound("productTitle", "title")),
+                contributing(
+                    "Order",
+                    "order_items",
+                    List.of("order_id"),
+                    bound("itemQuantity", "quantity"),
+                    joined("contains", "product_sku", "products", "sku"))));
+    for (int note = 0; note < notes; note++) {
+      tables.add(table("order_notes" + note, List.of(integer("order_id"), text("note"))));
+      properties.add(data("orderNote" + note, "Order"));
+      bindings.add(
           contributing(
               "Order",
-              "order_items",
+              "order_notes" + note,
               List.of("order_id"),
-              bound("itemQuantity", "quantity"),
-              joined("contains", "product_sku", "products", "sku")));
+              bound("orderNote" + note, "note")));
+    }
+    return mapping(
+        name,
+        tables,
+        List.of("Order", "Product"),
+        properties,
+        bindings.toArray(BindingSpec[]::new));
+  }
 
   /** The statements of one request, as the server rendered them. */
   private record Reads(OntologyShapeChecks answer, List<String> statements) {
@@ -189,22 +213,49 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         .toLowerCase(Locale.ROOT);
   }
 
-  /** The first {@code count} of ten constraints that between them rest on all six tables. */
-  private static OntologyShapeConstraint[] constraints(
-      final OntologyShapeFixture fixture, final int count) {
-    return List.of(
-            on(fixture, "product", "contains").withClassIri(fixture.type("Product").getIri()),
-            on(fixture, "channel", "orderChannel").withIn(literals("web", "store")),
-            on(fixture, "note", "orderNote").withMinCount(1),
-            on(fixture, "flag", "orderFlag").withMaxCount(1),
-            on(fixture, "tag", "orderTag").withIn(literals("new", "gift")),
-            on(fixture, "quantity", "itemQuantity").withMinInclusive(limit("1")),
-            on(fixture, "some", "contains").withMinCount(1),
-            on(fixture, "one", "contains").withMaxCount(1),
-            on(fixture, "noteOnce", "orderNote").withMaxCount(1),
-            on(fixture, "tagRequired", "orderTag").withMinCount(1))
-        .subList(0, count)
-        .toArray(OntologyShapeConstraint[]::new);
+  /**
+   * Every constraint that a shape of a test can hold: seven on the three tables that every mapping
+   * has, and two on each note table. Between them they rest on every table of the mapping.
+   */
+  private static List<OntologyShapeConstraint> stated(
+      final OntologyShapeFixture fixture, final int notes) {
+    final List<OntologyShapeConstraint> stated =
+        new ArrayList<>(
+            List.of(
+                on(fixture, "product", "contains").withClassIri(fixture.type("Product").getIri()),
+                on(fixture, "channel", "orderChannel").withIn(literals("web", "store")),
+                on(fixture, "quantity", "itemQuantity").withMinInclusive(limit("1")),
+                on(fixture, "some", "contains").withMinCount(1),
+                on(fixture, "one", "contains").withMaxCount(1),
+                on(fixture, "channelOnce", "orderChannel").withMaxCount(1),
+                on(fixture, "quantityRequired", "itemQuantity").withMinCount(1)));
+    for (int note = 0; note < notes; note++) {
+      stated.add(on(fixture, "note" + note, "orderNote" + note).withMinCount(1));
+      stated.add(
+          on(fixture, "noteListed" + note, "orderNote" + note).withIn(literals("new", "gift")));
+    }
+    return stated;
+  }
+
+  /**
+   * Declares shapes of the order class until it has {@code upTo} constraints, given that it has
+   * {@code already}. Constraint {@code n} of the class is constraint {@code n} of {@link #stated},
+   * which starts again when it runs out.
+   */
+  private static void declareUpTo(
+      final Ontology ontology,
+      final OntologyShapeFixture fixture,
+      final int notes,
+      final int already,
+      final int upTo) {
+    final List<OntologyShapeConstraint> stated = stated(fixture, notes);
+    for (int first = already; first < upTo; first += CONSTRAINTS_OF_A_SHAPE) {
+      final OntologyShapeConstraint[] held =
+          IntStream.range(first, Math.min(first + CONSTRAINTS_OF_A_SHAPE, upTo))
+              .mapToObj(constraint -> stated.get(constraint % stated.size()))
+              .toArray(OntologyShapeConstraint[]::new);
+      declare(ontology, fixture, "Shape" + first, "Order", held);
+    }
   }
 
   private static List<Integer> sizes(final Reads reads) {
@@ -212,60 +263,127 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   }
 
   @Test
-  void fortyConstraintsInFiveShapesAreReadInTheStatementsOfOneConstraint(final TestNamespace ns) {
+  void aDraftOfSixTablesIsReadInTheSameStatementsForOneFortyAndEightyConstraints(
+      final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "shapeReads");
-    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, SIX_TABLES)) {
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, orders("sixTables", 3))) {
       fixture.bindAll();
-      declare(ontology, fixture, "Shape0", "Order", constraints(fixture, 1));
+      declareUpTo(ontology, fixture, 3, 0, 1);
       final Reads one = reads(fixture, DRAFT);
-      for (int shape = 1; shape < 4; shape++) {
-        declare(ontology, fixture, "Shape" + shape, "Order", constraints(fixture, 10));
-      }
-      declare(ontology, fixture, "Shape4", "Order", constraints(fixture, 9));
-
+      declareUpTo(ontology, fixture, 3, 1, 40);
       final Reads forty = reads(fixture, DRAFT);
+      declareUpTo(ontology, fixture, 3, 40, 80);
+      final Reads eighty = reads(fixture, DRAFT);
 
       assertEquals(List.of(1, 1, 3), sizes(one));
-      assertEquals(List.of(5, 40, 6), sizes(forty));
+      assertEquals(List.of(9, 40, 6), sizes(forty));
+      assertEquals(List.of(17, 80, 6), sizes(eighty));
       assertEquals(
-          List.of(DRAFT_STATEMENTS, DRAFT_STATEMENTS),
-          List.of(one.statements().size(), forty.statements().size()),
-          forty::listed);
-      assertEquals(1, forty.of(SHAPES), forty::listed);
-      assertEquals(1, forty.of(PROPERTIES), forty::listed);
-      assertEquals(2, forty.of(BINDING_ROWS), forty::listed);
-      assertEquals(0, forty.of(RELEASE_MEMBERS), forty::listed);
+          List.of(DRAFT_STATEMENTS, DRAFT_STATEMENTS, DRAFT_STATEMENTS),
+          List.of(one.statements().size(), forty.statements().size(), eighty.statements().size()),
+          eighty::listed);
+      assertDraftReads(one);
+      assertDraftReads(eighty);
     }
   }
 
   @Test
-  void aReleaseWithFortyConstraintsIsReadInTheStatementsOfAnyRelease(final TestNamespace ns) {
-    final Reads forty = released(ns, "fortyReleased", 5, 8);
+  void aDraftOfThreeTablesWithFortyConstraintsIsReadInTheStatementsOfAnyDraft(
+      final TestNamespace ns) {
+    final Reads three = drafted(ns, "threeTables", 0, 40);
 
-    assertEquals(List.of(5, 40, 6), sizes(forty));
-    assertReleaseReads(forty);
+    assertEquals(List.of(8, 40, 3), sizes(three));
+    assertEquals(DRAFT_STATEMENTS, three.statements().size(), three::listed);
+    assertDraftReads(three);
   }
 
   @Test
-  void aReleaseWithOneConstraintIsReadInTheStatementsOfAnyRelease(final TestNamespace ns) {
-    final Reads one = released(ns, "oneReleased", 1, 1);
+  void aDraftOfTwelveTablesWithFortyConstraintsIsReadInTheStatementsOfAnyDraft(
+      final TestNamespace ns) {
+    final Reads twelve = drafted(ns, "twelveTables", 9, 40);
+
+    assertEquals(List.of(8, 40, 12), sizes(twelve));
+    assertEquals(DRAFT_STATEMENTS, twelve.statements().size(), twelve::listed);
+    assertDraftReads(twelve);
+  }
+
+  @Test
+  void aReleaseOfSixTablesWithOneConstraintIsReadInTheStatementsOfAnyRelease(
+      final TestNamespace ns) {
+    final Reads one = released(ns, "sixTables", 3, 1);
 
     assertEquals(List.of(1, 1, 3), sizes(one));
     assertReleaseReads(one);
   }
 
-  /** The statements of a read of the active release of a class with this many shapes. */
-  private static Reads released(
-      final TestNamespace ns, final String name, final int shapes, final int constraints) {
+  @Test
+  void aReleaseOfSixTablesWithFortyConstraintsIsReadInTheStatementsOfAnyRelease(
+      final TestNamespace ns) {
+    final Reads forty = released(ns, "sixTables", 3, 40);
+
+    assertEquals(List.of(8, 40, 6), sizes(forty));
+    assertReleaseReads(forty);
+  }
+
+  @Test
+  void aReleaseOfSixTablesWithEightyConstraintsIsReadInTheStatementsOfAnyRelease(
+      final TestNamespace ns) {
+    final Reads eighty = released(ns, "sixTables", 3, 80);
+
+    assertEquals(List.of(16, 80, 6), sizes(eighty));
+    assertReleaseReads(eighty);
+  }
+
+  @Test
+  void aReleaseOfThreeTablesWithFortyConstraintsIsReadInTheStatementsOfAnyRelease(
+      final TestNamespace ns) {
+    final Reads three = released(ns, "threeTables", 0, 40);
+
+    assertEquals(List.of(8, 40, 3), sizes(three));
+    assertReleaseReads(three);
+  }
+
+  @Test
+  void aReleaseOfTwelveTablesWithFortyConstraintsIsReadInTheStatementsOfAnyRelease(
+      final TestNamespace ns) {
+    final Reads twelve = released(ns, "twelveTables", 9, 40);
+
+    assertEquals(List.of(8, 40, 12), sizes(twelve));
+    assertReleaseReads(twelve);
+  }
+
+  /** The statements of a read of the draft of an order class with this many constraints. */
+  private static Reads drafted(
+      final TestNamespace ns, final String name, final int notes, final int constraints) {
     final Ontology ontology = createOntology(ns, name);
-    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, SIX_TABLES)) {
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, orders(name, notes))) {
       fixture.bindAll();
-      for (int shape = 0; shape < shapes; shape++) {
-        declare(ontology, fixture, "Shape" + shape, "Order", constraints(fixture, constraints));
-      }
+      declareUpTo(ontology, fixture, notes, 0, constraints);
+      return reads(fixture, DRAFT);
+    }
+  }
+
+  /** The statements of a read of the active release of an order class with this many constraints. */
+  private static Reads released(
+      final TestNamespace ns, final String name, final int notes, final int constraints) {
+    final Ontology ontology = createOntology(ns, name);
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, orders(name, notes))) {
+      fixture.bindAll();
+      declareUpTo(ontology, fixture, notes, 0, constraints);
       activate(ns, ontology);
       return reads(fixture, RELEASE);
     }
+  }
+
+  /** A draft reads the shapes and the properties twice: as rows, then for the right to view. */
+  private static void assertDraftReads(final Reads reads) {
+    assertEquals(2, reads.of(SHAPES), reads::listed);
+    assertEquals(2, reads.of(PROPERTIES), reads::listed);
+    assertEquals(2, reads.of(BINDING_ROWS), reads::listed);
+    assertEquals(0, reads.of(RELEASE_MEMBERS), reads::listed);
   }
 
   private static void assertReleaseReads(final Reads reads) {

@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.ontology;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -44,9 +45,10 @@ import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 /**
  * Writes the answer a caller gets from what the shape check compile settled
  * (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered). The compile is the same for every
- * caller. What a caller may not view is masked here, in one step after it: a constraint that rests
+ * caller. What a caller may not view is masked here, in one step after it. A constraint that rests
  * on a table the caller may not view answers {@code hidden} for each part it states, and says
- * nothing else about it.
+ * nothing else about it. A constraint about a property the caller may not view answers the same,
+ * and does not name the property either.
  */
 final class OntologyShapeCheckAnswer {
   /** The table test that runs a statement written for the check. */
@@ -69,25 +71,27 @@ final class OntologyShapeCheckAnswer {
   private static final String PATH_SEPARATOR = "\u001e";
 
   private final OntologyShapeCheckFacts facts;
-  private final Set<UUID> hidden;
+  private final Hidden hidden;
 
-  private OntologyShapeCheckAnswer(final OntologyShapeCheckFacts facts, final Set<UUID> hidden) {
+  private OntologyShapeCheckAnswer(final OntologyShapeCheckFacts facts, final Hidden hidden) {
     this.facts = facts;
     this.hidden = hidden;
   }
 
+  /**
+   * What the caller may not view of what an answer rests on.
+   *
+   * @param tables the ids of the tables that exist and that the caller may not view
+   * @param paths the IRIs of the properties of the constraints that the caller may not view
+   */
+  record Hidden(Set<UUID> tables, Set<URI> paths) {}
+
   /** The part of one constraint of one shape that a test checks. */
   private record Named(UUID shapeId, String constraintId, OntologyShapePart part) {}
 
-  /**
-   * The answer for each shape.
-   *
-   * @param hidden the ids of the tables the caller may not view
-   */
+  /** The answer for each shape, with what the caller may not view masked. */
   static List<OntologyCheckedShape> shapes(
-      final OntologyShapeCheckFacts facts,
-      final List<OntologyShape> shapes,
-      final Set<UUID> hidden) {
+      final OntologyShapeCheckFacts facts, final List<OntologyShape> shapes, final Hidden hidden) {
     final OntologyShapeCheckAnswer answer = new OntologyShapeCheckAnswer(facts, hidden);
     return OntologyShapeCheckCompiler.compile(facts, shapes).stream().map(answer::shape).toList();
   }
@@ -106,10 +110,13 @@ final class OntologyShapeCheckAnswer {
 
   private OntologyCheckedConstraint constraint(final UUID shapeId, final CompiledConstraint found) {
     final String id = found.constraint().getId();
-    final boolean masked = found.rests().stream().anyMatch(hidden::contains);
+    final URI path = found.constraint().getPath();
+    final boolean aboutHiddenProperty = hidden.paths().contains(path);
+    final boolean masked =
+        aboutHiddenProperty || found.rests().stream().anyMatch(hidden.tables()::contains);
     return new OntologyCheckedConstraint()
         .withId(id)
-        .withPath(found.constraint().getPath())
+        .withPath(aboutHiddenProperty ? null : path)
         .withParts(
             masked
                 ? masked(found.parts())

@@ -15,9 +15,15 @@ package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.ClientErrorException;
@@ -32,26 +38,47 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.OntologyConcept;
+import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyBindingRole;
+import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyReleaseMember;
+import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
+import org.openmetadata.schema.type.OntologyShapeConstraint;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
+import org.openmetadata.service.jdbi3.OntologyReleaseDAO;
 import org.openmetadata.service.ontology.OntologyBindingAccess.TableViews;
 import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
+import org.openmetadata.service.ontology.OntologyShapeCheckAnswer.Hidden;
 import org.openmetadata.service.ontology.OntologyShapeCheckReader.Asked;
 import org.openmetadata.service.ontology.OntologyShapeCheckReader.Read;
 
 /**
  * What an answer is read from: the binding revision its rows were read under, the shapes that
- * target the class, and the classes that get no answer because one read cannot hold all of theirs.
+ * target the class and that the caller may view, the properties the caller may not view, and the
+ * classes that get no answer because one read cannot hold all of theirs.
  */
 class OntologyShapeCheckReaderTest {
   private static final UUID ORDER = UUID.fromString("00000000-0000-0000-0000-00000000000a");
+  private static final UUID PERSON = UUID.fromString("00000000-0000-0000-0000-00000000000b");
   private static final UUID ONTOLOGY = UUID.fromString("00000000-0000-0000-0000-0000000000f0");
+  private static final UUID RELEASE = UUID.fromString("00000000-0000-0000-0000-0000000000e0");
   private static final URI ORDER_IRI = URI.create("https://example.org/shop#Order");
+  private static final URI PERSON_IRI = URI.create("https://example.org/shop#Person");
   private static final URI PRODUCT_IRI = URI.create("https://example.org/shop#Product");
+  private static final URI CHANNEL_IRI = URI.create("https://example.org/shop#orderChannel");
+  private static final URI PLACED_BY_IRI = URI.create("https://example.org/shop#placedBy");
+  private static final int MOST_SHAPES_OF_A_DRAFT = 1001;
   private static final Asked DRAFT_ORDER =
       new Asked(ORDER, ORDER_IRI, ONTOLOGY, new OntologyVersion.Draft(7L));
 
@@ -59,9 +86,9 @@ class OntologyShapeCheckReaderTest {
   private final OntologyBindingAccess catalog = mock(OntologyBindingAccess.class);
   private final OntologyShapeCheckReader reader = new OntologyShapeCheckReader(store, catalog);
 
-  /** Every table that is asked for exists, and the caller may view it. */
+  /** Every table that is asked for exists, and the caller may view it and every definition. */
   @BeforeEach
-  void everyTableExists() {
+  void everythingExistsAndIsViewable() {
     when(catalog.tableViews(any(), anyCollection()))
         .thenAnswer(
             call -> {
@@ -71,6 +98,14 @@ class OntologyShapeCheckReaderTest {
                       .collect(Collectors.toMap(id -> id, id -> new Table().withId(id)));
               return new TableViews(live, live.keySet());
             });
+    when(catalog.viewable(any(), anyString(), anyCollection()))
+        .thenAnswer(
+            call ->
+                call.<Collection<UUID>>getArgument(2).stream()
+                    .distinct()
+                    .collect(
+                        Collectors.<UUID, UUID, EntityInterface<?>>toMap(
+                            id -> id, id -> new OntologyShape().withId(id))));
   }
 
   @Test
@@ -84,7 +119,7 @@ class OntologyShapeCheckReaderTest {
 
     assertEquals(Map.of(ORDER, 4L), read.facts().revisions());
     assertEquals(List.of(orders, items), rows(read));
-    assertEquals(Set.of(), read.hidden());
+    assertEquals(new Hidden(Set.of(), Set.of()), read.hidden());
   }
 
   @Test
@@ -100,6 +135,31 @@ class OntologyShapeCheckReaderTest {
 
     assertEquals(Map.of(ORDER, 5L), read.facts().revisions());
     assertEquals(List.of(after), rows(read));
+  }
+
+  @Test
+  void aBindingWriteOfAClassThatAPartNamesMakesTheReaderReadTheRowsAgain() {
+    final BindingRow orders = row(1, OntologyBindingRole.IDENTITY);
+    final BindingRow before = row(PERSON, 2, OntologyBindingRole.IDENTITY);
+    final BindingRow after = row(PERSON, 3, OntologyBindingRole.IDENTITY);
+    when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
+        .thenReturn(List.of(shape(1, "a", ORDER_IRI, on(PLACED_BY_IRI).withClassIri(PERSON_IRI))));
+    when(store.liveConcepts(ONTOLOGY, Set.of(PERSON_IRI)))
+        .thenReturn(List.of(new OntologyConcept().withId(PERSON).withIri(PERSON_IRI)));
+    when(store.revisions(anyCollection()))
+        .thenReturn(
+            Map.of(ORDER, 4L, PERSON, 7L),
+            Map.of(ORDER, 4L, PERSON, 8L),
+            Map.of(ORDER, 4L, PERSON, 8L));
+    when(store.identityFirstTables(List.of(ORDER), 101)).thenReturn(List.of(orders));
+    when(store.identityRows(List.of(PERSON))).thenReturn(List.of(before), List.of(after));
+
+    final Read read = reader.read(null, DRAFT_ORDER);
+
+    assertEquals(Map.of(ORDER, 4L, PERSON, 8L), read.facts().revisions());
+    assertEquals(after, read.facts().targets().get(PERSON_IRI).identity().row());
+    verify(store, times(2)).identityFirstTables(List.of(ORDER), 101);
+    verify(store, times(2)).identityRows(List.of(PERSON));
   }
 
   @Test
@@ -158,6 +218,113 @@ class OntologyShapeCheckReaderTest {
     assertEquals(List.of(first, second), reader.read(null, DRAFT_ORDER).shapes());
   }
 
+  @Test
+  void aShapeTheCallerMayNotViewIsLeftOutAndNothingIsReadForIt() {
+    final OntologyShape viewable = shape(1, "b", ORDER_IRI, on(CHANNEL_IRI).withMinCount(1));
+    final OntologyShape denied =
+        shape(2, "a", ORDER_IRI, on(PLACED_BY_IRI).withClassIri(PERSON_IRI));
+    when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
+        .thenReturn(List.of(denied, viewable));
+    when(catalog.viewable(null, Entity.ONTOLOGY_SHAPE, List.of(denied.getId(), viewable.getId())))
+        .thenReturn(Map.of(viewable.getId(), viewable));
+
+    final Read read = reader.read(null, DRAFT_ORDER);
+
+    assertEquals(List.of(viewable), read.shapes());
+    verify(store).liveProperties(ONTOLOGY, Set.of(CHANNEL_IRI));
+    verify(store).liveConcepts(ONTOLOGY, Set.of());
+  }
+
+  @Test
+  void aPropertyTheCallerMayNotViewIsReadForTheCompileAndNamedAsHidden() {
+    final OntologyProperty channel = property(1, CHANNEL_IRI);
+    final OntologyProperty placedBy = property(2, PLACED_BY_IRI);
+    when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
+        .thenReturn(
+            List.of(
+                shape(
+                    1,
+                    "a",
+                    ORDER_IRI,
+                    on(CHANNEL_IRI).withMinCount(1),
+                    on(PLACED_BY_IRI).withMinCount(1))));
+    when(store.liveProperties(ONTOLOGY, Set.of(CHANNEL_IRI, PLACED_BY_IRI)))
+        .thenReturn(List.of(channel, placedBy));
+    when(catalog.viewable(
+            null, Entity.ONTOLOGY_PROPERTY, List.of(channel.getId(), placedBy.getId())))
+        .thenReturn(Map.of(channel.getId(), channel));
+
+    final Read read = reader.read(null, DRAFT_ORDER);
+
+    assertEquals(new Hidden(Set.of(), Set.of(PLACED_BY_IRI)), read.hidden());
+    assertEquals(Map.of(CHANNEL_IRI, channel, PLACED_BY_IRI, placedBy), read.facts().properties());
+  }
+
+  @Test
+  void theShapesOfAReleaseAreReadFromEveryPageOfItsMembers() {
+    final List<OntologyShape> members = new ArrayList<>();
+    IntStream.rangeClosed(1, OntologyVersion.SHAPE_MEMBERS_READ)
+        .forEach(shape -> members.add(released(shape, PRODUCT_IRI)));
+    final OntologyShape onTheFirstPage = released(7, ORDER_IRI);
+    members.set(6, onTheFirstPage);
+    final OntologyShape onTheSecondPage =
+        released(OntologyVersion.SHAPE_MEMBERS_READ + 2, ORDER_IRI);
+    members.add(released(OntologyVersion.SHAPE_MEMBERS_READ + 1, PRODUCT_IRI));
+    members.add(onTheSecondPage);
+    final OntologyVersion release = release(members);
+
+    assertEquals(
+        List.of(onTheFirstPage.getId(), onTheSecondPage.getId()),
+        release.shapesTargeting(store, ONTOLOGY, ORDER_IRI).stream()
+            .map(OntologyShape::getId)
+            .toList());
+  }
+
+  /** A sealed release whose shape members are {@code shapes}, listed a page at a time by id. */
+  private static OntologyVersion release(final List<OntologyShape> shapes) {
+    final OntologyReleaseDAO releases = mock(OntologyReleaseDAO.class);
+    final CollectionDAO dao = mock(CollectionDAO.class);
+    when(dao.ontologyReleaseDAO()).thenReturn(releases);
+    final List<OntologyReleaseMember> members =
+        shapes.stream()
+            .map(
+                shape ->
+                    new OntologyReleaseMember()
+                        .withReleaseId(RELEASE)
+                        .withMemberKind(MemberKind.SHAPE)
+                        .withMemberId(shape.getId())
+                        .withPayload(JsonUtils.valueToTree(shape)))
+            .toList();
+    final int[] listed = {0};
+    when(releases.listMembers(eq(RELEASE), eq(MemberKind.SHAPE.value()), anyString(), anyInt()))
+        .thenAnswer(
+            call -> {
+              // A cursor that never moves would list the first page for ever.
+              assertTrue(++listed[0] <= members.size(), "the cursor does not move");
+              final String after = call.getArgument(2);
+              return members.stream()
+                  .filter(member -> member.getMemberId().toString().compareTo(after) > 0)
+                  .limit(call.<Integer>getArgument(3))
+                  .toList();
+            });
+    return new OntologyVersion.Release(
+        dao,
+        new OntologyRelease()
+            .withId(RELEASE)
+            .withEncodingVersion(OntologyRelease.EncodingVersion.ONTOLOGY_RELEASE_V_1)
+            .withOntology(new EntityReference().withId(ONTOLOGY)),
+        "shop");
+  }
+
+  /** A shape as a release holds it, with an id that sorts in the order of {@code number}. */
+  private static OntologyShape released(final int number, final URI target) {
+    return new OntologyShape()
+        .withId(new UUID(2, number))
+        .withName("s" + number)
+        .withTargetConcept(target)
+        .withOntology(new EntityReference().withId(ONTOLOGY));
+  }
+
   private static void assertRefused(final String message, final Runnable read) {
     final ClientErrorException refused = assertThrows(ClientErrorException.class, read::run);
 
@@ -171,8 +338,12 @@ class OntologyShapeCheckReaderTest {
   }
 
   private static BindingRow row(final int table, final OntologyBindingRole role) {
+    return row(ORDER, table, role);
+  }
+
+  private static BindingRow row(final UUID type, final int table, final OntologyBindingRole role) {
     return new BindingRow(
-        ORDER,
+        type,
         new UUID(0, table),
         OntologyBindingAssetType.TABLE,
         "hash" + table,
@@ -182,7 +353,26 @@ class OntologyShapeCheckReaderTest {
         null);
   }
 
-  private static OntologyShape shape(final int id, final String name, final URI target) {
-    return new OntologyShape().withId(new UUID(1, id)).withName(name).withTargetConcept(target);
+  private static OntologyShape shape(
+      final int id,
+      final String name,
+      final URI target,
+      final OntologyShapeConstraint... constraints) {
+    return new OntologyShape()
+        .withId(new UUID(1, id))
+        .withName(name)
+        .withTargetConcept(target)
+        .withConstraints(List.of(constraints));
+  }
+
+  private static OntologyShapeConstraint on(final URI path) {
+    return new OntologyShapeConstraint().withId(path.getFragment()).withPath(path);
+  }
+
+  private static OntologyProperty property(final int id, final URI iri) {
+    return new OntologyProperty()
+        .withId(new UUID(3, id))
+        .withIri(iri)
+        .withKind(OntologyPropertyKind.DATA);
   }
 }

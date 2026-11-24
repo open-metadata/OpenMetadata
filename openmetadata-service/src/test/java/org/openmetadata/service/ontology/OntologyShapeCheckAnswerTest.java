@@ -33,6 +33,7 @@ import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.ontology.OntologyShapeCheckAnswer.Hidden;
 
 /**
  * The answer as a caller reads it: one kind of entry for each outcome, every test as a request to
@@ -77,10 +78,19 @@ class OntologyShapeCheckAnswerTest {
         .getParts();
   }
 
+  /** The answer for a caller who may not view the tables {@code hidden} and may view the rest. */
   private static List<OntologyCheckedShape> shapes(
       final OntologyShapeCheckModel model,
       final String type,
       final Set<UUID> hidden,
+      final OntologyShapeConstraint... constraints) {
+    return shapes(model, type, new Hidden(hidden, Set.of()), constraints);
+  }
+
+  private static List<OntologyCheckedShape> shapes(
+      final OntologyShapeCheckModel model,
+      final String type,
+      final Hidden hidden,
       final OntologyShapeConstraint... constraints) {
     return OntologyShapeCheckAnswer.shapes(
         model.facts(type), List.of(model.targeting(type, constraints)), hidden);
@@ -321,6 +331,42 @@ class OntologyShapeCheckAnswerTest {
                     .withId("c2")
                     .withPath(URI.create("https://example.org/unfilteredIdentity#unbound"))
                     .withMaxCount(1))));
+  }
+
+  @Test
+  void aConstraintAboutAHiddenPropertySaysOnlyHiddenForEachPartAndDoesNotNameTheProperty() {
+    final OntologyShapeCheckModel model = customers();
+    final Hidden hidden = new Hidden(Set.of(), Set.of(UNFILTERED_IDENTITY.iri("customerEmail")));
+    assertEquals(
+        "[{\"id\":\"c740db69-5948-3a3f-8958-af47e77417cb\",\"name\":\"shape\","
+            + "\"severity\":\"Violation\",\"constraints\":["
+            + "{\"id\":\"c1\","
+            + "\"parts\":[{\"part\":\"minCount\",\"outcome\":\"hidden\"},"
+            + "{\"part\":\"in\",\"outcome\":\"hidden\"}]},"
+            + "{\"id\":\"c2\",\"path\":\"https://example.org/unfilteredIdentity#customerName\","
+            + "\"parts\":[{\"part\":\"minCount\",\"outcome\":\"heldByMapping\"}]}]}]",
+        JsonUtils.pojoToJson(
+            shapes(
+                model,
+                "Customer",
+                hidden,
+                model.on("customerEmail").withMinCount(1).withIn(literals("a")),
+                model.on("customerName").withId("c2").withMinCount(0))));
+  }
+
+  @Test
+  void aHiddenPropertyOnAHiddenTableIsNotNamedEither() {
+    final OntologyShapeCheckModel model = customers();
+    final Hidden hidden =
+        new Hidden(
+            Set.of(model.mapping().id("customers")),
+            Set.of(UNFILTERED_IDENTITY.iri("customerEmail")));
+    assertEquals(
+        "[{\"id\":\"c1\",\"parts\":[{\"part\":\"maxCount\",\"outcome\":\"hidden\"}]}]",
+        JsonUtils.pojoToJson(
+            shapes(model, "Customer", hidden, model.on("customerEmail").withMaxCount(1))
+                .getFirst()
+                .getConstraints()));
   }
 
   @Test

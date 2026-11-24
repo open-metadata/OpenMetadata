@@ -36,6 +36,7 @@ import org.openmetadata.schema.api.data.OntologyShapeCheck;
 import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.service.ontology.OntologyShapeCheckAnswer.Hidden;
 
 /**
  * Sends each key value case of {@code ontology/sql-value-cases.json} that is for one text column
@@ -91,7 +92,7 @@ class OntologyShapeCheckValueCasesTest {
             List.of(
                 model.targeting(
                     "Customer", model.on("customerEmail").withIn(literals(run.input())))),
-            Set.of())
+            new Hidden(Set.of(), Set.of()))
         .getFirst()
         .getConstraints()
         .getFirst()
