@@ -1,7 +1,7 @@
 # Generated SQL keeps typed values apart from its text
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (finished text comes in a form to read and a form to run)
+- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (finished text comes in a form to read and a form to run) · v3 2026-11-24 (statement text takes the tilde)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologySqlValueCasesTest`, `SqlEngineFamilyTest`, `TypedValuesTest`, `TypedStatementTest`, `OntologyConceptSqlGeneratorTest`, `OntologySqlLiteralIT`, `OntologyRowFilterValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (two of its rules
@@ -150,3 +150,9 @@ that passed `sql` to a reader of `:name` parameters must pass `escapedSql` inste
 sends a statement straight to a driver sends `sql`, which answers the last consequence above. The
 statements that return both forms are in
 ADR:2026-11-22-record-statements-start-from-the-identity-table.
+
+v3 (2026-11-24): statement text also takes `~`, the operator that matches a regular expression.
+Where this record lists the characters of statement text, add `~`. A tilde opens no string, quoted
+name, parameter, or comment, so the rule that text can put no value into a statement still holds.
+The pattern that the operator matches is a typed value like any other. The one statement that uses
+the operator is in ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered.

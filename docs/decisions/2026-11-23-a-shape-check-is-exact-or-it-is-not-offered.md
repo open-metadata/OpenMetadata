@@ -1,9 +1,9 @@
 # A shape check is exact or it is not offered
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckReadsIT` (the reads)
+- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads)
 - **Related:** ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints (the constraints that are compiled), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, the subject key and the row filter), ADR:2026-11-22-record-statements-start-from-the-identity-table (the record, and the statement builders that are reused), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (how a value reaches the text of a query)
 
 ## Context
@@ -17,6 +17,10 @@ key, a key column can hold a null, and a value can sit in a second table. A test
 then reports a violation that no record has, or misses one that a record has. A person who reads
 the result cannot tell which of the two happened, so a test of that kind is worse than no test.
 
+A built-in column test does not read the whole table either. The test runner builds the data of
+such a test from the profile sample of the table, and the server that offers the test does not
+read how that sample is set.
+
 ## Decision
 
 **The server says how each constraint of a class's shapes is checked, and creates nothing.**
@@ -27,14 +31,15 @@ one of five outcomes.
 
 | Outcome | Meaning |
 |---|---|
-| `check` | A test finds a violation exactly when a record breaks the part. One check for each table. |
+| `check` | A test counts the records that break the part. One check for each table that holds the property. |
 | `heldByMapping` | No record can break the part, because of how the class is mapped. |
 | `notMapped` | The class binds the property in no column, or the version has no such property. |
 | `notEnforceable` | No exact test exists. A `reason` from a closed list says why. |
-| `hidden` | The caller may not view a table that the answer rests on. |
+| `hidden` | The caller may not view a table that the answer rests on, or the property the constraint is about. |
 
-**A check is exact.** Its number is 0 exactly when every record satisfies the part. Where no such
-test exists the part is `notEnforceable`. The server never offers a test that is close.
+**A check is exact.** Its number is the number of records that break the part, so it is 0 exactly
+when every record satisfies the part. Where no such test exists the part is `notEnforceable`. The
+server never offers a test that is close.
 
 **What is checked.**
 
@@ -52,79 +57,154 @@ test exists the part is `notEnforceable`. The server never offers a test that is
   text without regard to case counts `a` and `A` as one value, and finds `A` in a list that holds
   `a`. The check and the source agree, which is what a person who reads the table expects.
 
+**Every check is a generated query.** A check is a `tableCustomSQLQuery` test whose statement the
+server writes. The built-in column tests `columnValuesToBeNotNull`, `columnValuesToBeInSet`,
+`columnValuesToBeBetween` and `columnValuesToMatchRegex` are not offered, for two reasons.
+
+- A column test counts rows. A row that the filter drops is no record, and a column test still
+  reads it. Two rows with one key are one record: when one row holds a null and the other a value,
+  the record has a value and a test for nulls fails. A value in a contributing table belongs to a
+  record only when its key matches one, and a column test cannot ask.
+- A column test reads a sample. The test runner builds the data of a built-in test from the profile
+  sample of the table (`create_data_quality_interface` in
+  `ingestion/src/metadata/data_quality/runner/base_test_suite_source.py`). A sample that is set on
+  the table, its schema or its database comes before the sample of the pipeline, and the partition
+  and the sample query of the table apply too. The compile does not read those settings, and no
+  binding revision moves when one of them changes. A column test that is exact today can therefore
+  stop being exact while the shape and the mapping stay as they are.
+
+A `tableCustomSQLQuery` test runs its statement on the session as it is written and never reads the
+sample. The statement starts from the records, so it is exact on every table of the class, and it
+returns 0 for an empty table.
+
 **A table is simple for the class** when it is the identity table of the class, the binding has no
 row filter, and the columns of its declared primary key are exactly the subject key. On a simple
-table each row is one record and each record is one row. A primary key is declared by a
-`PRIMARY_KEY` table constraint, or by the column constraint `PRIMARY_KEY` when exactly one column
-carries it. The declaration in the catalog is taken at its word.
+table each row is one record and each record is one row. A simple table matters only for
+`maxCount`, where it is one of the tables that the next rule covers.
 
-**The rule.** "Generated" is a `tableCustomSQLQuery` test whose query the server writes.
+**A declared key is trusted.** A declared primary or unique key whose columns all lie inside the
+subject key columns of a table says that the table holds at most one row for each key. A record
+then has at most one value there, so `maxCount n` is `heldByMapping` for n of at least 1. A key
+with a column outside the subject key says nothing, because two rows can share the subject key and
+differ there. A primary key is declared by a `PRIMARY_KEY` table constraint, or by the column
+constraint `PRIMARY_KEY` when exactly one column carries it. A unique key is declared by a `UNIQUE`
+table constraint or by the column constraint `UNIQUE`. The declaration in the catalog is taken at
+its word on every engine, whether the database or a person declared it, and whether or not the
+engine enforces it.
 
-| Part | On a simple table | Anywhere else |
-|---|---|---|
-| `minCount 0` | `heldByMapping` | `heldByMapping` |
-| `minCount 1`, a property bound to a subject key column of the identity table | `heldByMapping` | `heldByMapping` |
-| `minCount 1`, one column | `columnValuesToBeNotNull` | generated: records with no value |
-| `minCount 1`, a relation of several columns | generated | generated |
-| `minCount n`, n above 1 | generated | generated: records with fewer than n distinct values |
-| `maxCount n`, n at least 1, a value on a simple table, or on a table where a declared primary or unique key lies inside the subject key columns | `heldByMapping` | `heldByMapping` |
-| `maxCount n` otherwise, `maxCount 0` included | generated | generated: records with more than n distinct values |
-| `in`, literals | `columnValuesToBeInSet` with `matchEnum` `true`, for a text or whole-number column with the column constraint `NOT_NULL` or `PRIMARY_KEY` | generated: values outside the list |
-| `range` | `columnValuesToBeBetween`, for a numeric column and bounds that a double holds exactly | generated: values outside the bounds |
-| `pattern` | `columnValuesToMatchRegex`, for a portable pattern | `notEnforceable` |
-| `class` | generated: values with no record of that class | the same |
-| `datatype` | `heldByMapping` when every value of the column's type is a value of the datatype, else `notEnforceable` | the same |
+**The rule.** "Generated" is a check whose statement counts the records that the row names.
 
-**A column test needs a simple table, because it counts rows.** A row that the filter drops is no
-record, and a column test still reads it. Two rows with one key are one record: when one holds a
-null and the other a value, the record has a value and `columnValuesToBeNotNull` fails. A value in
-a contributing table belongs to a record only when its key matches one, and a column test cannot
-ask. A generated query starts from the records, so it is exact on every table.
+| Part | Answer |
+|---|---|
+| `minCount 0` | `heldByMapping` |
+| `minCount 1`, a property whose value columns are all subject key columns of the identity table | `heldByMapping` |
+| `minCount 1`, one column | generated: records with no value |
+| `minCount 1`, a relation of several columns | generated: records with no value, where a value has every column of the join non-null |
+| `minCount n`, n above 1 | generated: records with fewer than n distinct values |
+| `maxCount n`, n at least 1, a value on a simple table, or on any table where a declared primary or unique key lies inside the subject key columns | `heldByMapping` |
+| `maxCount n` otherwise, `maxCount 0` included | generated: records with more than n distinct values |
+| `in`, literals | generated: records with a value outside the list |
+| `range` | generated: records with a value outside the bounds |
+| `pattern` | generated on the `Postgres` service type: records with a value that the pattern does not match. `notEnforceable` with `engineNotSupported` on every other service type |
+| `class` | generated: records with a value that is no record of that class |
+| `datatype` | `heldByMapping` when every value that the engine stores in the column's type is a value of the datatype, else `notEnforceable` with `datatypeMismatch` |
 
-**`columnValuesToBeInSet` runs with `matchEnum`.** Without it the test passes as soon as one listed
-value occurs in the column, whatever the other rows hold. With it the test counts the rows whose
-value is not listed. It counts a null as not listed, and a null is no value, so the column must be
-declared `NOT_NULL` or `PRIMARY_KEY`. The test reads a list of text or of whole numbers, so other
-column types get the generated query.
+A null is no value, so it breaks none of `in`, `range`, `pattern` and `datatype`. A generated check
+needs a service type that statements are written for, every table of its statement in one database,
+and every column that it names still in its table. `minCount` on a contributing table and `class`
+keep the records with no matching row. The `CLICKHOUSE` family gets no such statement, because an
+unmatched row there holds a default value and no null.
 
-**`columnValuesToBeBetween` reads its bounds as doubles.** A bound that no double holds exactly
-would move, so such a range gets the generated query. So does a range on a date, a time or a
-timestamp column. A range on a column whose values have no order the server knows is
-`notEnforceable`.
+A literal is parsed by the type of the column it is compared with, and the datatype of the literal
+is not read. A range needs a column whose values have an order the server knows: a whole number, a
+decimal, a date, a time or a timestamp. A list needs a column type that takes a value.
 
-**A generated test counts in the source.** It runs with the strategy `COUNT`, the operator `<=` and
-the threshold `0`, so the query returns one number and the test passes exactly when the number is
-0. The strategy `ROWS` would bring one row for each violation to the runner. The count query has no
-`ORDER BY` and no row limit. A second query, `inspectionQuery`, lists the keys of the records in
-violation for a person to read. It has no order and no row limit either, so a person who runs it on
-a large table adds a limit. Every column in both is qualified with its table alias, every table is
-in one database, and no label, comment or name of an ontology term reaches the text. A value
-reaches the text only as a typed value
+**A check counts in the source.** It runs with the strategy `COUNT`, the operator `<=` and the
+threshold `0`, so the statement returns one number and the test passes exactly when the number is
+0. The strategy `ROWS` would bring one row for each violation to the runner. The count statement
+has no `ORDER BY` and no row limit. A second statement, `inspectionQuery`, lists the keys of the
+records in violation for a person to read, and every check carries one. It has no order and no row
+limit either, so a person who runs it on a large table adds a limit. Every column in both is
+qualified with its table alias, every table is in one database, and no label, comment or name of an
+ontology term reaches the text. A value reaches the text only as a typed value
 (ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text).
 
-**A pattern is checked only when every engine reads it alike.** The regex test is the only way to
-check a pattern, so the column is a text column of a simple table. The pattern starts with `^` and
-ends with an unescaped `$`. Between them it holds only letters, digits and spaces, escaped
-punctuation, `.`, character classes of plain characters and ranges, negated or not, groups with no
-prefix, alternation inside a group, and the quantifiers `?`, `*`, `+`, `{n}`, `{n,}` and `{n,m}`.
-An alternation outside a group is refused, because `^a|b$` means something else on an engine that
-anchors a pattern by itself. A back reference, a look-around, a lazy or possessive quantifier, a
-class such as `\d`, an anchor in the middle and a flag are refused. On the `MYSQL` family a pattern
-with a letter is refused too, because a match there ignores case under most collations. The `TSQL`
-family has no such operator. A refused pattern is `notEnforceable`.
+**A pattern is checked on Postgres, the way XPath reads it.** SHACL reads `pattern` as the
+`matches` function of XPath does with no flag. Postgres is the one engine that was run against
+every construct a pattern may hold, so a pattern gets a check on the `Postgres` service type only.
+Every other service type answers `engineNotSupported`, Timescale included, until an engine run
+shows that it reads each construct the same way.
+
+- The column is a text column of any table of the class. A `CHAR` column is refused, because the
+  engine pads its values with spaces and nothing says whether the pattern is asked of the padding.
+- The pattern starts with `^` and ends with an unescaped `$`. Between them it holds only ASCII
+  letters, digits and spaces, a backslash before an ASCII punctuation character, `.`, character
+  classes, groups with no prefix, alternation inside a group, and the quantifiers `?`, `*`, `+`,
+  `{n}`, `{n,}` and `{n,m}` with counts up to 255. A character class holds ASCII letters, digits,
+  spaces and ranges of two digits or of two letters of one case, and may be negated.
+- An alternation outside a group is refused, because `^a|b$` means something else on an engine that
+  anchors a pattern by itself. A back reference, a look-around, a lazy or possessive quantifier, a
+  class such as `\d`, an anchor in the middle and a flag are refused. A refused pattern is
+  `patternNotPortable`.
+- Postgres reads one construct of that core in another way. Its `.` matches a line feed and a
+  carriage return, and the `.` of XPath matches neither. The statement therefore holds
+  `[^\n\r]` in place of each `.`. Refusing every pattern with a `.` was the other choice, and it
+  would leave every pattern that uses a wildcard without a check.
+- The statement is `NOT (CAST(<column> AS text) COLLATE "C" ~ <pattern>)`, with the pattern as a
+  typed text value. Under the collation `C` a range in a class goes by code point whatever the
+  collation of the column or of the database, which is how XPath reads a range. The cast makes one
+  rule for every text type: a `citext` column would fold case, an enumerated type has no match
+  operator, and a nondeterministic collation refuses a regular expression.
+- `$` matches at the very end only, so a value that ends with a line break does not match
+  `^[0-9]+$`.
 
 **`class` reads the confirmed join of a relation.** The class of the constraint must have its
-identity table where the join arrives. The query counts the values that match no record of that
-class, so it carries the row filter of that binding and its non-null key. When a subclass of that
-class has its identity table on the same table and the binding of the class has a row filter, the
-filter may leave out records of the subclass, and the part is `notEnforceable`. The subclass steps
-are the named ones of the version that is read, so a release answers as it was sealed.
+identity table where the join arrives. The query counts the records with a value that matches no
+record of that class, so it carries the row filter of that binding and its non-null key. When a
+subclass of that class has its identity table on the same table and the binding of the class has a
+row filter, the filter may leave out records of the subclass, and the part is `notEnforceable`. The
+subclass steps are the named ones of the version that is read, so a release answers as it was
+sealed.
 
-**`datatype` is settled by the column's type.** It supports `xsd:string`, `xsd:boolean`,
-`xsd:integer`, `xsd:decimal`, `xsd:double`, `xsd:float`, `xsd:date`, `xsd:time` and
-`xsd:dateTime`. A fixed-point column with a scale of 0 holds integers, and a whole-number column
-holds decimals. When every value of the column's type is a value of the datatype the part is
-`heldByMapping`. Otherwise no query can tell, and the part is `notEnforceable`.
+**`datatype` is settled by the column's type on the engine that stores it.** It reads `xsd:string`,
+`xsd:boolean`, `xsd:integer`, `xsd:decimal`, `xsd:double`, `xsd:float`, `xsd:date`, `xsd:time` and
+`xsd:dateTime`. A part is `heldByMapping` only where every value that the engine stores in a column
+of that type is a value of the datatype. The catalog gives one name to types that differ between
+engines, so the table is by engine family
+(ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text). A column of a service type
+with no family is held for nothing.
+
+| Datatype | Column type | Engine families | Why no stored value breaks it |
+|---|---|---|---|
+| `xsd:boolean` | `BOOLEAN` | all but `MYSQL` and `TSQL` | The type stores true and false only. |
+| `xsd:integer` | `TINYINT`, `BYTEINT`, `SMALLINT`, `BIGINT`, `LARGEINT` | all | Every source type that gets one of these names is a whole-number type. |
+| `xsd:integer` | `INT` | all but `SPARK` | The same. |
+| `xsd:integer` | `DECIMAL` or `NUMERIC` with a scale of 0 | all but `POSTGRES` | A fixed-point value with no fraction digit is a whole number, and the type stores no `NaN` on these engines. |
+| `xsd:decimal` | the six whole-number types | all | A whole number is a decimal. On `SPARK` a column named `INT` can be a `decimal` column, whose values are decimals too. |
+| `xsd:decimal` | `DECIMAL`, `NUMERIC` | all but `POSTGRES` | A fixed-point value is a decimal, and the type stores no `NaN` and no infinity on these engines. |
+| `xsd:double` | `FLOAT` | all | Every source type that gets the name is a binary floating-point type of 32 or 64 bits. Each of its values is a 64-bit value, and `xsd:double` has `NaN` and both infinities. |
+| `xsd:date` | `DATE` | `BIGQUERY`, `TSQL` | The type stores calendar days from year 1 to year 9999 and nothing else. |
+| `xsd:time` | `TIME` | `BIGQUERY`, `TSQL` | The type stores a time of day below 24 hours and nothing else. |
+| `xsd:dateTime` | `DATETIME` | `BIGQUERY`, `TSQL` | Every source type that gets the name stores a calendar day from year 1 to year 9999 with a time of day. |
+| `xsd:dateTime` | `TIMESTAMP` | `BIGQUERY` | The same. |
+
+Every other pair is `datatypeMismatch`, and each is left out for a value that the type stores.
+
+- `xsd:float` is held nowhere. A `FLOAT` column has 64 bits on SQL Server and on Snowflake, and a
+  64-bit value need not be a 32-bit value.
+- `xsd:double` is not held on `DOUBLE`, because a decimal floating-point type gets that name too.
+- `xsd:string` is held nowhere. Every text type stores the control characters below U+0020, and an
+  XML string holds none of them but the tab, the line feed and the carriage return.
+- On the `MYSQL` family a `BOOLEAN` column can be a `TINYINT(1)`, which stores -128 to 127. The
+  date types of that family store the zero date `0000-00-00`, and its `TIME` stores `25:00:00` and
+  `-01:00:00`. The `TSQL` family has no type that gets the name `BOOLEAN`.
+- On the `POSTGRES` family a fixed-point column stores `NaN`, and a date or a timestamp stores
+  `infinity`.
+- On the `SPARK` family the Databricks source reads a `decimal` column as a type that the catalog
+  names `INT`.
+- A `TIMESTAMP` column of the `TSQL` family is a row version.
+- The date and time types of the other families are held for nothing until someone reads what
+  their engines store.
 
 **What is not enforceable, and why.**
 
@@ -140,18 +220,15 @@ holds decimals. When every value of the column's type is a value of the datatype
 | `valuesAreRecords` | An `in` list names a record by IRI. |
 | `valueDoesNotFitColumn` | A literal does not parse as a value of the column's type, or carries a language tag. A stored row filter that no longer parses gives the same reason. |
 | `tooManyValues` | An `in` list of more than 1,000 values. |
-| `columnTypeNotSupported` | The column's type has no values the part can be compared with. |
-| `datatypeNotSupported`, `datatypeMismatch` | The datatype is not one of the nine, or the column's type can hold a value that the datatype does not have. |
-| `patternNotPortable`, `tableNotSimple` | The pattern is outside the common core, or its column is not on a simple table. |
+| `columnTypeNotSupported` | The column's type has no values the part can be compared with: a range on a type with no order, a list on a type that takes no value, or a pattern on a column that is not text or is `CHAR`. |
+| `datatypeNotSupported`, `datatypeMismatch` | The datatype is not one of the nine, or the engine can store a value in the column's type that the datatype does not have. |
+| `patternNotPortable` | The pattern is outside the common core, or it is longer than a statement takes once it is written. |
 | `columnMissing` | A bound column, a key column or a join column left the table. |
 | `otherDatabase` | A table of the check is in another database than the identity table. |
-| `engineNotSupported` | A generated query on a service type that no statement is written for, a pattern on the `TSQL` family, or a query on the `CLICKHOUSE` family that keeps the records with no matching row, because an unmatched row there holds a default value and no null. |
+| `engineNotSupported` | A statement on a service type that none is written for, a pattern on any service type but `Postgres`, or a statement on the `CLICKHOUSE` family that keeps the records with no matching row. |
 
-A literal is parsed by the type of the column it is compared with, and the datatype of the literal
-is not read. A property bound in several tables is checked once for each table for `in`, `range`,
-`class`, `datatype` and `pattern`. When the tables do not agree, each answer is its own part entry.
-A column test needs no statement, so it is offered on a service type that no statement is written
-for.
+A property bound in several tables is checked once for each table for `in`, `range`, `class`,
+`datatype` and `pattern`. When the tables do not agree, each answer is its own part entry.
 
 **A check has an identity that survives an edit of its bound.** It is the lowercase hex SHA-256 of
 the shape id, the constraint id, the part, the class id, the table id and the column path, joined
@@ -168,38 +245,74 @@ binds the filtered table later changes the answer, and a caller sees it when it 
 
 **Each kind of input is read once.** After the class and the version, one request reads the shapes
 that target the class, the properties their constraints name, the classes their `class` parts
-name, the binding rows, and the tables those rows name. The number of statements does not grow
-with the number of shapes or of constraints. For a class with 5 shapes, 40 constraints and 6
-tables, an administrator's request runs 36 `SELECT` statements from the draft and 44 from a
-release, as many as for one shape with one constraint. Of these, 23 read the tables with what the
-check of the right to view them needs. A server setting whose cached value has lapsed is read on
-top of them. Two questions cost further reads, and only when a constraint asks them: the declared
-inverse of a relation that the class binds nowhere, and a subclass on a filtered identity table
-that a `class` part arrives at.
+name, the binding rows, and the tables those rows name. It checks the caller's right to view once
+for the shapes, once for the properties and once for the tables. The number of statements does not
+grow with the number of shapes, of constraints or of tables. An administrator's request runs 46
+`SELECT` statements from the draft and 52 from a release. `OntologyShapeCheckReadsIT` counts those
+two numbers for 1, 40 and 80 constraints on a class of 6 tables, and for 40 constraints on a class
+of 3 tables and of 12. Of these, 23 read the tables with what the check of the right to view them
+needs. The two checks of the shapes and the properties take 10 in a draft and 8 in a release. A
+server setting whose cached value has lapsed is read on top of them. Two questions cost further
+reads, and only when a constraint asks them: the declared inverse of a relation that the class
+binds nowhere, and a subclass on a filtered identity table that a `class` part arrives at.
 
 **An answer is whole or it is refused.** A class that binds more than 100 tables, and a draft
 class that more than 1,000 shapes name, get 409. An answer built from a part of them would leave a
 constraint unchecked or a count short.
 
-**What a caller may not view is masked after the compile.** The compile is the same for every
-caller. A constraint whose answer rests on a table the caller may not view, which is the identity
-table, a table that binds the property in whatever role, or the table a join arrives at, has every
-part `hidden`, with no check, no reason and no column. A hidden constraint has one entry for each
-part, so it does not tell how many tables answered. No table name appears anywhere else in the
-response.
+**What a caller may not view is left out or masked.** A shape that the caller may not view is not
+in the answer, and nothing is read for it. The compile of the other shapes is the same for every
+caller, and one step after it masks the rest. A constraint about a property the caller may not view
+keeps its id, has no `path`, and has every part `hidden`. A constraint whose answer rests on a
+table the caller may not view has every part `hidden` too, with no check, no reason and no column.
+Such a table is the identity table, a table that binds the property in whatever role, or the table
+a join arrives at. A hidden constraint has one entry for each part, so it does not tell how many
+tables answered. No name, id or IRI of such a shape, property or table appears anywhere in the
+response. A draft asks about the working rows. A release asks about the definitions as it holds
+them, so a shape whose working row was deleted after the release still answers.
 
 ## Consequences
 
 A person is shown a test only when its result means what the shape says. Everything else comes with
 a reason that names what to change: declare the key, confirm the join, pick an identity table.
 
-A catalog whose declared primary key is wrong gives a column test that is not exact, because the
-declaration is taken at its word. A generated query does not depend on it.
+Every check is one kind of test, and its result is read one way. Each check costs one statement on
+the source for each run.
 
-A pattern outside the common core, a pattern on a table that is not simple, and a count over a
-property bound in several places have no check. Each needs its own exact form before it can be
-offered, and a new record when it gets one.
+A declared key can be wrong where the engine does not enforce it. Several engines accept a primary
+key and do not enforce it, BigQuery, Snowflake, Redshift and Databricks among them, and a person
+can declare a key in the catalog on any table. Where two rows share such a key, a record can have
+two values. The answer for `maxCount` is `heldByMapping` all the same, and no test is written that
+would find those rows. That is the cost of taking a declaration at its word.
 
-The answer is computed for each request from the shapes and the bindings as they are. Nothing is
-stored, so a check has no state here. Creating tests from this answer is a separate step that keys
-on the identity of a check and compares the binding revisions it read.
+A pattern has a check on Postgres only. A pattern on another engine, a pattern outside the common
+core, and a count over a property bound in several places have none. Each needs its own exact form
+before it can be offered, and a new record when it gets one. A Postgres database whose encoding is
+`SQL_ASCII` counts bytes where XPath counts characters, and the server cannot see the encoding of a
+database. A pattern check there can differ on a value that holds a character outside ASCII.
+
+A `datatype` part is `heldByMapping` on fewer columns than a reader may expect: `xsd:string` on
+none, and a date on two engine families. The table gains a line when someone reads what an engine
+stores in a type.
+
+The answer is computed for each request from the shapes, the bindings and the catalog as they are.
+The type of a column is the name that the last read of its table wrote, so a table that an older
+source read keeps the older name until it is read again. Nothing is stored, so a check has no state
+here. Creating tests from this answer is a separate step that keys on the identity of a check and
+compares the binding revisions it read.
+
+## Amendment
+
+v2 (2026-11-24): the text above is the amended rule. Four things changed from the first version.
+
+- Every check is a generated query. The first version offered the built-in column tests
+  `columnValuesToBeNotNull`, `columnValuesToBeInSet`, `columnValuesToBeBetween` and
+  `columnValuesToMatchRegex` on a simple table. The reason `tableNotSimple` left the closed list.
+- A pattern is checked on the `Postgres` service type only, with `[^\n\r]` in place of each `.`.
+  The first version sent a pattern to the regex test of every engine.
+- A datatype is held by engine family. The first version held it by the name of the column's type
+  alone, and so counted `NaN`, `infinity`, the zero date and a time above 24 hours as values of a
+  datatype.
+- A shape that the caller may not view is left out, and a constraint about a property that the
+  caller may not view is hidden. The first version showed both to every caller who could read the
+  class. The two checks add 10 statements to a draft and 8 to a release.
