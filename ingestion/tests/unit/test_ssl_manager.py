@@ -80,8 +80,7 @@ class KafkaSourceSSLTest(TestCase):
     @patch("metadata.ingestion.source.messaging.kafka.connection.Consumer")
     @patch("metadata.ingestion.source.messaging.kafka.connection.AdminClient")
     @patch("metadata.ingestion.source.messaging.messaging_service.MessagingServiceSource.test_connection")
-    @patch("metadata.ingestion.source.messaging.kafka.metadata.SSLManager")
-    def test_init(self, mock_ssl_manager, test_connection, _admin_client, _consumer):
+    def test_init(self, test_connection, _admin_client, _consumer):
         test_connection.return_value = True
         config = WorkflowSource(
             **{  # noqa: PIE804
@@ -105,8 +104,8 @@ class KafkaSourceSSLTest(TestCase):
         )
         kafka_source = KafkaSource(config, metadata)
 
+        self.addCleanup(kafka_source.close)
         self.assertIsNone(kafka_source.ssl_manager)
-        mock_ssl_manager.assert_not_called()
 
         config_with_ssl = WorkflowSource(
             **{  # noqa: PIE804
@@ -126,7 +125,10 @@ class KafkaSourceSSLTest(TestCase):
                 "sourceConfig": {"config": {"type": "MessagingMetadata"}},
             }
         )
+        configured = config_with_ssl.model_dump()
         kafka_source_with_ssl = KafkaSource(config_with_ssl, metadata)
+        self.addCleanup(kafka_source_with_ssl.close)
+        assert config_with_ssl.model_dump() == configured
 
         self.assertIsNotNone(kafka_source_with_ssl.ssl_manager)
         self.assertEqual(
@@ -150,6 +152,18 @@ class KafkaSourceSSLTest(TestCase):
         self.assertIsNotNone(
             kafka_source_with_ssl.service_connection.schemaRegistryConfig.model_extra.get("ssl.certificate.location"),
         )
+
+        paths = [
+            Path(kafka_source_with_ssl.service_connection.schemaRegistryConfig.model_extra[field])
+            for field in ("ssl.ca.location", "ssl.key.location", "ssl.certificate.location")
+        ]
+        assert [path.read_text(encoding="utf-8") for path in paths] == [
+            "caCertificateData",
+            "sslKeyData",
+            "sslCertificateData",
+        ]
+        kafka_source_with_ssl.close()
+        assert all(not path.exists() for path in paths)
 
 
 class CassandraSourceSSLTest(TestCase):
