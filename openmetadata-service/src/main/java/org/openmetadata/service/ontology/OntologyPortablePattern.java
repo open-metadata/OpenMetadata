@@ -150,7 +150,10 @@ final class OntologyPortablePattern {
     }
     final char high = at + 1 < body.length() ? body.charAt(at + 1) : ' ';
     at += 2;
-    return low <= high && Character.getType(low) == Character.getType(high) && low != ' ';
+    return isPlain(high)
+        && low <= high
+        && Character.getType(low) == Character.getType(high)
+        && low != ' ';
   }
 
   private boolean group() {

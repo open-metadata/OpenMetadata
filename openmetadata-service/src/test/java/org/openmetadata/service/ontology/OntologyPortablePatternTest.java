@@ -98,6 +98,8 @@ class OntologyPortablePatternTest {
         "^[z-a]$",
         "^[a-Z]$",
         "^[a-]$",
+        "^[a-é]$",
+        "^[0-٣]$",
         "^[\\d]$",
         "^[a\\-z]$",
         "^[.]$",
