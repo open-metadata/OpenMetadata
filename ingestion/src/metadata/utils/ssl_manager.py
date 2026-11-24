@@ -130,20 +130,27 @@ class SSLManager:
         self.ca_file_path = None
         self.cert_file_path = None
         self.key_file_path = None
-        if ca:
-            self.ca_file_path = self.create_temp_file(ca)
-        if cert:
-            self.cert_file_path = self.create_temp_file(cert)
-        if key:
-            self.key_file_path = self.create_temp_file(key)
-        if args:
-            for arg in args:
-                if arg:
-                    setattr(self, f"{arg}", self.create_temp_file(arg))
-        if kwargs:
-            for dict_key, value in kwargs.items():
-                if value:
-                    setattr(self, f"{dict_key}", self.create_temp_file(value))
+        try:
+            if ca:
+                self.ca_file_path = self.create_temp_file(ca)
+            if cert:
+                self.cert_file_path = self.create_temp_file(cert)
+            if key:
+                self.key_file_path = self.create_temp_file(key)
+            if args:
+                for arg in args:
+                    if arg:
+                        setattr(self, f"{arg}", self.create_temp_file(arg))
+            if kwargs:
+                for dict_key, value in kwargs.items():
+                    if value:
+                        setattr(self, f"{dict_key}", self.create_temp_file(value))
+        except Exception:
+            try:
+                self.cleanup_temp_files()
+            except Exception:
+                logger.warning("Failed to remove SSL files after manager initialization failed")
+            raise
 
     def create_temp_file(self, content: SecretStr) -> str:
         """

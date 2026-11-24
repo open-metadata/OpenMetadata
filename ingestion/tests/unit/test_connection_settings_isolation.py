@@ -342,3 +342,61 @@ def test_failed_ssl_client_build_removes_owned_files(monkeypatch):
         assert settings.connectionArguments is None
     finally:
         manager.cleanup_temp_files()
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_ssl_manager_rolls_back_partial_kafka_acquisition_preserving_write_error(
+    monkeypatch, tmp_path, caplog, cleanup_fails
+):
+    from pathlib import Path
+
+    from metadata.generated.schema.entity.services.connections.messaging.kafkaConnection import KafkaConnection
+    from metadata.utils import ssl_manager as module
+
+    user_path = tmp_path / "user-ca.pem"
+    user_path.write_text("user-owned")
+    settings = KafkaConnection(
+        bootstrapServers="kafka.example:9093",
+        consumerConfig={"ssl.ca.location": str(user_path)},
+        consumerConfigSSL={"caCertificate": "first-ca", "sslCertificate": "later-cert"},
+    )
+    write = module.write_secret_temp_file
+    remove = module.remove_secret_temp_file
+    created = []
+    removals = []
+    failure = OSError("later write failed: private-certificate-marker")
+
+    def write_then_fail(content):
+        if created:
+            raise failure
+        path = write(content)
+        created.append(path)
+        return path
+
+    monkeypatch.setattr(module, "write_secret_temp_file", write_then_fail)
+
+    def remove_or_fail(path):
+        removals.append(Path(path))
+        if cleanup_fails:
+            raise OSError("cleanup failed: private-cleanup-marker")
+        return remove(path)
+
+    monkeypatch.setattr(module, "remove_secret_temp_file", remove_or_fail)
+
+    try:
+        with pytest.raises(OSError) as raised:
+            module.check_ssl_and_init(settings)
+        assert raised.value is failure
+        assert len(created) == 1
+        assert removals == created
+        if not cleanup_fails:
+            assert not Path(created[0]).exists()
+        assert user_path.read_text() == "user-owned"
+        assert getattr(settings.consumerConfig, "ssl.ca.location") == str(user_path)
+        if cleanup_fails:
+            assert "Failed to remove SSL files after manager initialization failed" in caplog.text
+        assert "private-certificate-marker" not in caplog.text
+        assert "private-cleanup-marker" not in caplog.text
+    finally:
+        for path in created:
+            Path(path).unlink(missing_ok=True)
