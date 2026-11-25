@@ -1760,7 +1760,8 @@ public class SystemResourceIT {
   private enum FailedRowsSensitivityScope {
     TABLE,
     COLUMN,
-    GLOSSARY_TABLE
+    GLOSSARY_TABLE,
+    SURVIVING_COLUMN
   }
 
   private record CertificationFailedSample(
@@ -1789,9 +1790,12 @@ public class SystemResourceIT {
         assertFalse(
             CommonUtil.listOrEmpty(presentation.getTags()).stream()
                 .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())));
-        if (scope == FailedRowsSensitivityScope.COLUMN) {
+        if (scope == FailedRowsSensitivityScope.COLUMN
+            || scope == FailedRowsSensitivityScope.SURVIVING_COLUMN) {
+          int sensitiveColumn = scope == FailedRowsSensitivityScope.COLUMN ? 1 : 0;
           assertFalse(
-              CommonUtil.listOrEmpty(presentation.getColumns().get(1).getTags()).stream()
+              CommonUtil.listOrEmpty(presentation.getColumns().get(sensitiveColumn).getTags())
+                  .stream()
                   .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())));
         }
       }
@@ -1799,7 +1803,9 @@ public class SystemResourceIT {
           sample.data(),
           admin.testCases().getFailedRowsSample(sample.testCase().getId().toString()));
       assertEquals(
-          PIIMasker.MASKED_VALUE,
+          scope == FailedRowsSensitivityScope.SURVIVING_COLUMN
+              ? "synthetic"
+              : PIIMasker.MASKED_VALUE,
           sample
               .reader()
               .testCases()
@@ -1815,29 +1821,6 @@ public class SystemResourceIT {
               table.getId(),
               JsonUtils.readTree(
                   "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"Unrelated edit under PII certification\"}]"));
-      if (scope != FailedRowsSensitivityScope.GLOSSARY_TABLE) {
-        Table beforeRemoval = refreshCertificationTable(table);
-        String beforeEvidence = failedRowsRemovalEvidence(table);
-        assertEquals(
-            412,
-            assertThrows(
-                    OpenMetadataException.class,
-                    () ->
-                        admin
-                            .tables()
-                            .patch(
-                                table.getId(),
-                                JsonUtils.readTree(
-                                    "[{\"op\":\"remove\",\"path\":\"/columns/1\"}]")))
-                .getStatusCode());
-        Table rejected = refreshCertificationTable(table);
-        assertEquals(beforeRemoval.getColumns(), rejected.getColumns());
-        assertEquals(beforeRemoval.getVersion(), rejected.getVersion());
-        assertEquals(beforeEvidence, failedRowsRemovalEvidence(table));
-      }
-
-      setFailedRowsCertificationClassification(originalSettings, "Certification");
-      refreshCertificationTable(table);
       admin
           .tables()
           .patch(
@@ -1848,10 +1831,21 @@ public class SystemResourceIT {
           FailedRowsSamplePolicy.decodeRemovalRecord(failedRowsRemovalEvidence(table));
       assertEquals(1L, record.sequence());
       assertEquals(
-          List.of(new FailedRowsSamplePolicy.RemovalFact(List.of("name"), true)),
+          List.of(
+              new FailedRowsSamplePolicy.RemovalFact(
+                  List.of("name"), scope != FailedRowsSensitivityScope.SURVIVING_COLUMN)),
           record.batches().getFirst().facts());
       assertEquals(
-          List.of(PIIMasker.MASKED_VALUE, "extra"),
+          List.of("id"),
+          refreshCertificationTable(table).getColumns().stream()
+              .map(column -> column.getName())
+              .toList());
+      assertEquals(
+          List.of(
+              scope == FailedRowsSensitivityScope.SURVIVING_COLUMN
+                  ? "synthetic"
+                  : PIIMasker.MASKED_VALUE,
+              "extra"),
           sample
               .reader()
               .testCases()
@@ -1861,6 +1855,51 @@ public class SystemResourceIT {
       assertEquals(
           sample.data(),
           admin.testCases().getFailedRowsSample(sample.testCase().getId().toString()));
+    } finally {
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PUT,
+              "/v1/system/settings",
+              originalSettings,
+              RequestOptions.builder().build());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = FailedRowsSensitivityScope.class,
+      names = {"TABLE", "COLUMN"})
+  void test_failedRowsPiiCertificationFreshRemoval(
+      FailedRowsSensitivityScope scope, TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String originalSettings =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/system/settings/" + SettingsType.ASSET_CERTIFICATION_SETTINGS.value(),
+                null,
+                RequestOptions.builder().build());
+    try {
+      setFailedRowsCertificationClassification(originalSettings, "Certification");
+      Table table = certificationSensitiveTable(ns, scope);
+      assertNull(failedRowsRemovalEvidence(table));
+      setFailedRowsCertificationClassification(originalSettings, "PII");
+      refreshCertificationTable(table);
+      admin
+          .tables()
+          .patch(
+              table.getId(), JsonUtils.readTree("[{\"op\":\"remove\",\"path\":\"/columns/1\"}]"));
+      Table updated = refreshCertificationTable(table);
+      assertEquals(
+          List.of("id"), updated.getColumns().stream().map(column -> column.getName()).toList());
+      FailedRowsSamplePolicy.RemovalRecord record =
+          FailedRowsSamplePolicy.decodeRemovalRecord(failedRowsRemovalEvidence(table));
+      assertEquals(1L, record.sequence());
+      assertEquals(
+          List.of(new FailedRowsSamplePolicy.RemovalFact(List.of("name"), true)),
+          record.batches().getFirst().facts());
     } finally {
       admin
           .getHttpClient()
@@ -1910,6 +1949,7 @@ public class SystemResourceIT {
     switch (scope) {
       case TABLE -> table.setTags(List.of(sensitive));
       case COLUMN -> table.getColumns().get(1).setTags(List.of(sensitive));
+      case SURVIVING_COLUMN -> table.getColumns().getFirst().setTags(List.of(sensitive));
       case GLOSSARY_TABLE -> {
         Glossary glossary = GlossaryTestFactory.createSimple(ns);
         GlossaryTerm term =
