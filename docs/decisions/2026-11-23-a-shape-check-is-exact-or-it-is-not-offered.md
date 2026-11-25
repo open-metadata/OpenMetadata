@@ -33,7 +33,7 @@ one of five outcomes.
 |---|---|
 | `check` | A test counts the records that break the part. One check for each table that holds the property. |
 | `heldByMapping` | No record can break the part, because of how the class is mapped. |
-| `notMapped` | The class binds the property in no column, or the version has no such property. |
+| `notMapped` | No identity table and no contributing table of the class binds the property, or the version has no such property. |
 | `notEnforceable` | No exact test exists. A `reason` from a closed list says why. |
 | `hidden` | The caller may not view a table that the answer rests on, or the property the constraint is about. |
 
@@ -92,7 +92,19 @@ table constraint or by the column constraint `UNIQUE`. The declaration in the ca
 its word on every engine, whether the database or a person declared it, and whether or not the
 engine enforces it.
 
-**The rule.** "Generated" is a check whose statement counts the records that the row names.
+**The rule.** "Generated" is a check whose statement counts the records that the row names. The
+table is read for a property that an identity table or a contributing table of the class binds. Two
+answers come before it.
+
+- A property that the version does not have is `notMapped`. A property that no identity table and
+  no contributing table of the class binds is `notMapped` too, with two exceptions that the table
+  of reasons names: `noIdentityTable` when the class binds it in a table with no role and has no
+  identity table, and `boundOnInverse` when the class binds a relation in no table and another
+  class binds the inverse.
+- For every part but `minCount 0`, a class whose records cannot be read is `notEnforceable`:
+  `noIdentityTable` when it has no identity table, `columnMissing` when the subject key is empty or
+  when one of its columns or the column of the row filter is not in the identity table, and
+  `valueDoesNotFitColumn` when the stored row filter no longer parses.
 
 | Part | Answer |
 |---|---|
@@ -248,9 +260,10 @@ that target the class, the properties their constraints name, the classes their 
 name, the binding rows, and the tables those rows name. It checks the caller's right to view once
 for the shapes, once for the properties and once for the tables. The number of statements does not
 grow with the number of shapes, of constraints or of tables. An administrator's request runs 46
-`SELECT` statements from the draft and 52 from a release. `OntologyShapeCheckReadsIT` counts those
-two numbers for 1, 40 and 80 constraints on a class of 6 tables, and for 40 constraints on a class
-of 3 tables and of 12. Of these, 23 read the tables with what the check of the right to view them
+`SELECT` statements from the draft and 52 from a release, and no statement locks the rows it reads.
+`OntologyShapeCheckReadsIT` counts those two numbers for 1, 40 and 80 constraints on a class of 6
+tables, and for 40 constraints on a class of 3 tables and of 12, and it finds no locking read in
+any request. Of the statements, 23 read the tables with what the check of the right to view them
 needs. The two checks of the shapes and the properties take 10 in a draft and 8 in a release. A
 server setting whose cached value has lapsed is read on top of them. Two questions cost further
 reads, and only when a constraint asks them: the declared inverse of a relation that the class
