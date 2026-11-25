@@ -51,7 +51,11 @@ class OntologyShapeCheckAnswerTest {
           + "{\"name\":\"operator\",\"value\":\"<=\"},"
           + "{\"name\":\"threshold\",\"value\":\"0\"}]";
 
-  /** The reference of a table that no catalog holds, so it names no entity type. */
+  /**
+   * The reference of the customers table without its entity type. The type of a reference comes
+   * from the registry of entity types. This test does not load the registry and another test of
+   * the same run may, so {@link #withoutEntityType} takes the type out of what is compared.
+   */
   private static final String CUSTOMERS_TABLE =
       "{\"id\":\"7cc39a8b-6fb0-313c-b68f-2dc9b46b50d5\",\"name\":\"customers\","
           + "\"fullyQualifiedName\":\"warehouse.sales.shop.customers\","
@@ -76,6 +80,16 @@ class OntologyShapeCheckAnswerTest {
         .getConstraints()
         .getFirst()
         .getParts();
+  }
+
+  /** The parts with no entity type on the table reference of a check. */
+  private static List<OntologyCheckedPart> withoutEntityType(
+      final List<OntologyCheckedPart> parts) {
+    parts.stream()
+        .filter(part -> part.getChecks() != null)
+        .flatMap(part -> part.getChecks().stream())
+        .forEach(check -> check.getTable().setType(null));
+    return parts;
   }
 
   /** The answer for a caller who may not view the tables {@code hidden} and may view the rest. */
@@ -241,11 +255,12 @@ class OntologyShapeCheckAnswerTest {
             + CUSTOMER_BINDING
             + "]}]}]",
         JsonUtils.pojoToJson(
-            parts(
-                model,
-                "Customer",
-                model.on("customerEmail").withIn(literals("mailto:a", "b")),
-                Set.of())));
+            withoutEntityType(
+                parts(
+                    model,
+                    "Customer",
+                    model.on("customerEmail").withIn(literals("mailto:a", "b")),
+                    Set.of()))));
   }
 
   @Test
