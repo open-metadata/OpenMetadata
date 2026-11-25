@@ -1,7 +1,7 @@
 # A shape check is exact or it is not offered
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads)
 - **Related:** ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints (the constraints that are compiled), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, the subject key and the row filter), ADR:2026-11-22-record-statements-start-from-the-identity-table (the record, and the statement builders that are reused), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (how a value reaches the text of a query)
@@ -150,14 +150,24 @@ shows that it reads each construct the same way.
 - The column is a text column of any table of the class. A `CHAR` column is refused, because the
   engine pads its values with spaces and nothing says whether the pattern is asked of the padding.
 - The pattern starts with `^` and ends with an unescaped `$`. Between them it holds only ASCII
-  letters, digits and spaces, a backslash before an ASCII punctuation character, `.`, character
-  classes, groups with no prefix, alternation inside a group, and the quantifiers `?`, `*`, `+`,
-  `{n}`, `{n,}` and `{n,m}` with counts up to 255. A character class holds ASCII letters, digits,
-  spaces and ranges of two digits or of two letters of one case, and may be negated.
+  letters, digits, spaces and punctuation, `.`, character classes, groups with no prefix,
+  alternation inside a group, and the quantifiers `?`, `*`, `+`, `{n}`, `{n,}` and `{n,m}` with
+  counts up to 255. No control character and no character outside ASCII is taken.
+- An ASCII punctuation character that is not a metacharacter stands for itself, outside a character
+  class and inside one. The metacharacters are `.`, `\`, `?`, `*`, `+`, `{`, `}`, `(`, `)`, `[`,
+  `]`, `|`, `^` and `$`, and inside a class also `-`. So `^O'Brien$`, `^a:b$`, `^[^@ ]+@[^@ ]+$` and
+  `^[A-Z]{2}-[0-9]{4}$` are taken.
+- A backslash is taken only before a character of the single-character escape set of XPath (XPath
+  and XQuery Functions and Operators 3.1, section 5.6.1): `n`, `r`, `t`, `\`, `|`, `.`, `?`, `*`,
+  `+`, `(`, `)`, `{`, `}`, `-`, `[`, `]`, `^` and `$`. `\n`, `\r` and `\t` are a line feed, a
+  carriage return and a tab, which Postgres reads the same way, in a class and outside one. Every
+  other escape is an error in XPath, so the pattern is `patternNotPortable`, `\:`, `\'`, `\@`,
+  `\;` and `\=` among them. The class escapes `\d`, `\s`, `\w`, `\i`, `\c`, `\p{...}` and their
+  capitals are refused as well. A character class holds the same literal characters and escapes,
+  and ranges of two digits or of two letters of one case, and may be negated.
 - An alternation outside a group is refused, because `^a|b$` means something else on an engine that
-  anchors a pattern by itself. A back reference, a look-around, a lazy or possessive quantifier, a
-  class such as `\d`, an anchor in the middle and a flag are refused. A refused pattern is
-  `patternNotPortable`.
+  anchors a pattern by itself. A back reference, a look-around, a lazy or possessive quantifier, an
+  anchor in the middle and a flag are refused too. A refused pattern is `patternNotPortable`.
 - Postgres reads one construct of that core in another way. Its `.` matches a line feed and a
   carriage return, and the `.` of XPath matches neither. The statement therefore holds
   `[^\n\r]` in place of each `.`. Refusing every pattern with a `.` was the other choice, and it
@@ -259,24 +269,35 @@ binds the filtered table later changes the answer, and a caller sees it when it 
 that target the class, the properties their constraints name, the classes their `class` parts
 name, the binding rows, and the tables those rows name. It checks the caller's right to view once
 for the shapes, once for the properties and once for the tables. The number of statements does not
-grow with the number of shapes, of constraints or of tables. An administrator's request runs 46
-`SELECT` statements from the draft and 52 from a release, and no statement locks the rows it reads.
+grow with the number of shapes, of constraints or of tables. An administrator's request runs 48
+`SELECT` statements from the draft and 56 from a release, and no statement locks the rows it reads.
 `OntologyShapeCheckReadsIT` counts those two numbers for 1, 40 and 80 constraints on a class of 6
-tables, and for 40 constraints on a class of 3 tables and of 12, and it finds no locking read in
-any request. Of the statements, 23 read the tables with what the check of the right to view them
-needs. The two checks of the shapes and the properties take 10 in a draft and 8 in a release. A
-server setting whose cached value has lapsed is read on top of them. Two questions cost further
+tables, for 40 constraints on a class of 3 tables and of 12, and for `class` parts that name 1
+class and 8 classes, and it finds no locking read in any request. A draft reads the shapes once and the properties once, and authorizes the rows it read, with no
+second read of them. The check of the right to view reads the owners and the domains of the rows
+it checks, and the compile reads none of the other fields that the check clears. A second read
+would let a row that changed between the two be compiled from one version and authorized from the
+other. A server setting whose cached value has lapsed is read on top of the statements. Two questions cost further
 reads, and only when a constraint asks them: the declared inverse of a relation that the class
 binds nowhere, and a subclass on a filtered identity table that a `class` part arrives at.
 
 **An answer is whole or it is refused.** A class that binds more than 100 tables, and a draft
-class that more than 1,000 shapes name, get 409. An answer built from a part of them would leave a
+class that more than 1,000 shapes name, get 409. The draft cap counts every live shape that names
+the class, including shapes the caller may not view, so a caller who may edit learns that more than
+1,000 exist. Counting only the shapes the caller may view would read every row the cap exists to
+bound. An answer built from a part of them would leave a
 constraint unchecked or a count short.
 
 **What a caller may not view is left out or masked.** A shape that the caller may not view is not
 in the answer, and nothing is read for it. The compile of the other shapes is the same for every
 caller, and one step after it masks the rest. A constraint about a property the caller may not view
-keeps its id, has no `path`, and has every part `hidden`. A constraint whose answer rests on a
+keeps its id, has no `path`, and has every part `hidden`. A constraint that a `class` part ties to
+a class the caller may not view has every part `hidden` too and keeps its `path`, and nothing of
+that class is in the answer: no id, binding revision, table, key column or row filter. May not
+view means `VIEW_BASIC` on `ontologyConcept`, judged on the class as this version holds it.
+`OntologyShapeCheckDefinitionRightsIT` guards it for a draft and a release, and
+`OntologyShapeCheckAnswerTest` and `OntologyShapeCheckReaderTest` guard the masking. A constraint
+whose answer rests on a
 table the caller may not view has every part `hidden` too, with no check, no reason and no column.
 Such a table is the identity table, a table that binds the property in whatever role, or the table
 a join arrives at. A hidden constraint has one entry for each part, so it does not tell how many
@@ -329,3 +350,17 @@ v2 (2026-11-24): the text above is the amended rule. Four things changed from th
 - A shape that the caller may not view is left out, and a constraint about a property that the
   caller may not view is hidden. The first version showed both to every caller who could read the
   class. The two checks add 10 statements to a draft and 8 to a release.
+
+v3 (2026-11-24): three things changed.
+
+- A `class` part whose class the caller may not view is masked. Each of its parts is `hidden`, the
+  `path` stays, and no id, binding revision, table, key column or row filter of that class is in
+  the answer.
+- The portable pattern subset takes what XPath reads (XPath Functions 3.1, section 5.6.1). A
+  backslash is taken only before one of `n r t \ | . ? * + ( ) { } - [ ] ^ $`, inside a class and
+  outside one. Any other escape, the multi-character escapes `\d \s \w \i \c \p` and their
+  capitals, and a backslash before a character outside ASCII are `patternNotPortable`. ASCII
+  punctuation that is no metacharacter stands for itself, so `^a_b$`, `^O'Brien$` and `^a:b$` are
+  taken and `^a\:b$` is refused. Postgres 15 reads each of these as XPath does.
+- A draft authorizes the shape, property and class rows it read and reads none of them again. The
+  statements are 48 from a draft and 56 from a release, where they were 46 and 52.

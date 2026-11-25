@@ -15,17 +15,21 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.client;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.readerReference;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.callerWithout;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.answer;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.bound;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.checks;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declare;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.limit;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.literals;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.on;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.parts;
 import static org.openmetadata.schema.api.data.OntologyShapeCheckOutcome.HIDDEN;
 import static org.openmetadata.schema.api.data.OntologyShapePart.CLASS;
 import static org.openmetadata.schema.api.data.OntologyShapePart.IN;
@@ -37,6 +41,7 @@ import static org.openmetadata.schema.api.data.OntologyStatementVersion.RELEASE;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
 
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -48,6 +53,7 @@ import org.openmetadata.schema.api.data.CreateOntologyShape;
 import org.openmetadata.schema.api.data.OntologyCheckedConstraint;
 import org.openmetadata.schema.api.data.OntologyCheckedPart;
 import org.openmetadata.schema.api.data.OntologyCheckedShape;
+import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyShapePart;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
@@ -55,11 +61,16 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyShape;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.OntologyBindingRole;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeSeverity;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 
 /**
  * What a reader who may not view a shape, or the property a constraint is about, reads from {@code
@@ -74,6 +85,8 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
   private static final String LINE_SHAPE = "LineShape";
   private static final String EVERY_RESOURCE = "All";
   private static final String NOT_THE_OWNER = "!isOwner()";
+  private static final String FILTER_TEXT = "SecretProductFilter";
+  private static final String OTHER_FILTER_TEXT = "OtherProductFilter";
   private static final List<OntologyStatementVersion> VERSIONS = List.of(RELEASE, DRAFT);
   private static final List<String> PROPERTIES =
       List.of("orderChannel", "contains", "itemQuantity");
@@ -160,6 +173,25 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
       return whole;
     }
 
+    /**
+     * The whole answer with the constraint of this id as a reader who may not view the class of
+     * its class part reads it: hidden for each part it states, and its path kept.
+     */
+    OntologyShapeChecks maskingClassOf(final OntologyStatementVersion version, final String id) {
+      final OntologyShapeChecks whole = whole(version);
+      for (final OntologyCheckedShape shape : whole.getShapes()) {
+        shape.setConstraints(
+            shape.getConstraints().stream()
+                .map(found -> found.getId().equals(id) ? hiddenWithPath(found) : found)
+                .toList());
+      }
+      return whole;
+    }
+
+    private static OntologyCheckedConstraint hiddenWithPath(final OntologyCheckedConstraint found) {
+      return hidden(found).withPath(found.getPath());
+    }
+
     private static OntologyCheckedConstraint hidden(final OntologyCheckedConstraint found) {
       return new OntologyCheckedConstraint()
           .withId(found.getId())
@@ -195,6 +227,18 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
             id,
             admin()
                 .ontologyShapes()
+                .get(id, "owners")
+                .withOwners(List.of(readerReference(reader))));
+  }
+
+  private static void owns(final OpenMetadataClient reader, final OntologyConcept type) {
+    final String id = type.getId().toString();
+    admin()
+        .ontologyConcepts()
+        .update(
+            id,
+            admin()
+                .ontologyConcepts()
                 .get(id, "owners")
                 .withOwners(List.of(readerReference(reader))));
   }
@@ -286,6 +330,112 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
         assertAnswer(scene.masking(version, "onProducts"), twoProperties);
         scene.assertNamesNothingOf(twoProperties, "contains");
       }
+    }
+  }
+
+  /** Product's identity binding with a row filter whose value is {@code filterValue}. */
+  private static void filterProducts(final OntologyShapeFixture fixture, final String filterValue) {
+    fixture.bind(
+        new BindingSpec(
+            "Product",
+            "products",
+            OntologyBindingRole.IDENTITY,
+            List.of("sku"),
+            new FilterSpec("title", OntologyRowFilterOperator.NOT_EQUALS, filterValue),
+            List.of(bound("productTitle", "title"))));
+  }
+
+  @Test
+  void aReaderWhoMayNotViewTheClassOfAClassPartReadsHiddenAndNothingOfThatClass(
+      final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "deniedClass");
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, LINK_TABLE);
+        var access = new RdfAccessFixtures("chkCl" + ns.shortPrefix())) {
+      final Scene scene = Scene.released(ns, ontology, fixture);
+      filterProducts(fixture, FILTER_TEXT);
+      final OpenMetadataClient reader =
+          callerWithout(
+              access, MetadataOperation.VIEW_BASIC, Entity.ONTOLOGY_CONCEPT, NOT_THE_OWNER);
+      owns(reader, scene.order());
+      final OntologyConcept product = fixture.type("Product");
+      final Table products = fixture.table("products");
+
+      for (final OntologyStatementVersion version : VERSIONS) {
+        final String body = answer(reader, scene.order(), version);
+        final String whole = answer(admin(), scene.order(), version);
+
+        assertAnswer(scene.maskingClassOf(version, "onProducts"), body);
+        final OntologyCheckedConstraint masked =
+            checks(reader, scene.order(), version).getShapes().stream()
+                .flatMap(shape -> shape.getConstraints().stream())
+                .filter(found -> found.getId().equals("onProducts"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(fixture.property("contains").getIri(), masked.getPath());
+        assertEquals(
+            List.of(MIN_COUNT, MAX_COUNT, CLASS),
+            masked.getParts().stream().map(OntologyCheckedPart::getPart).toList());
+        masked
+            .getParts()
+            .forEach(
+                part -> {
+                  assertEquals(HIDDEN, part.getOutcome());
+                  assertNull(part.getChecks());
+                });
+        assertAbsent(
+            body,
+            product.getId().toString(),
+            product.getIri().toString(),
+            products.getId().toString(),
+            products.getName(),
+            products.getFullyQualifiedName(),
+            "sku",
+            FILTER_TEXT);
+        assertTrue(whole.contains(product.getId().toString()), whole);
+        assertTrue(whole.contains(products.getName()), whole);
+        assertTrue(whole.contains(FILTER_TEXT), whole);
+        assertEquals(
+            OntologyShapeCheckOutcome.CHECK,
+            parts(checks(admin(), scene.order(), version), "onProducts", CLASS)
+                .getFirst()
+                .getOutcome());
+      }
+    }
+  }
+
+  @Test
+  void aWriteToTheBindingOfAClassThatAReaderMayNotViewChangesNothingTheReaderReads(
+      final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "deniedClassRevision");
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, LINK_TABLE);
+        var access = new RdfAccessFixtures("chkCv" + ns.shortPrefix())) {
+      final Scene scene = Scene.released(ns, ontology, fixture);
+      filterProducts(fixture, FILTER_TEXT);
+      final OpenMetadataClient reader =
+          callerWithout(
+              access, MetadataOperation.VIEW_BASIC, Entity.ONTOLOGY_CONCEPT, NOT_THE_OWNER);
+      owns(reader, scene.order());
+      final Map<OntologyStatementVersion, String> before =
+          new EnumMap<>(OntologyStatementVersion.class);
+      final Map<OntologyStatementVersion, String> adminBefore =
+          new EnumMap<>(OntologyStatementVersion.class);
+      for (final OntologyStatementVersion version : VERSIONS) {
+        before.put(version, answer(reader, scene.order(), version));
+        adminBefore.put(version, answer(admin(), scene.order(), version));
+      }
+
+      filterProducts(fixture, OTHER_FILTER_TEXT);
+
+      for (final OntologyStatementVersion version : VERSIONS) {
+        assertEquals(before.get(version), answer(reader, scene.order(), version));
+        assertNotEquals(adminBefore.get(version), answer(admin(), scene.order(), version));
+      }
+    }
+  }
+
+  private static void assertAbsent(final String body, final String... texts) {
+    for (final String text : texts) {
+      assertFalse(body.contains(text), text + " in " + body);
     }
   }
 

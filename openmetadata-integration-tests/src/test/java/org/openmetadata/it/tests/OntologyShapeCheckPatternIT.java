@@ -35,7 +35,9 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.text;
 import static org.openmetadata.schema.api.data.OntologyShapePart.PATTERN;
 import static org.openmetadata.schema.api.data.OntologyStatementVersion.DRAFT;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,6 +50,10 @@ import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.type.OntologyShapeConstraint;
+import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnBindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.ColumnSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 
 /**
@@ -100,12 +106,17 @@ class OntologyShapeCheckPatternIT extends BaseOntologyApprovalIT {
         on(fixture, "pair", "codePair").withPattern("^1.2$"),
         on(fixture, "digits", "codeDigits").withPattern("^[0-9]+$"),
         on(fixture, "word", "codeWord").withPattern("^[a-z]+$"),
-        on(fixture, "mail", "codeMail").withPattern("^[a-z]+\\@[a-z]+\\.org$"));
+        on(fixture, "mail", "codeMail").withPattern("^[a-z]+@[a-z]+\\.org$"));
     return checks(admin(), fixture.type("Code"), DRAFT);
   }
 
   private static void assertNoTestOffPostgres(final OntologyShapeChecks checks) {
-    for (final String constraint : CONSTRAINTS) {
+    assertNoTestOffPostgres(checks, CONSTRAINTS);
+  }
+
+  private static void assertNoTestOffPostgres(
+      final OntologyShapeChecks checks, final List<String> constraints) {
+    for (final String constraint : constraints) {
       final OntologyCheckedPart pattern = part(checks, constraint, PATTERN);
       assertEquals(OntologyShapeCheckOutcome.NOT_ENFORCEABLE, pattern.getOutcome(), constraint);
       assertEquals(OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED, pattern.getReason(), constraint);
@@ -164,6 +175,164 @@ class OntologyShapeCheckPatternIT extends BaseOntologyApprovalIT {
               "WHERE t0.id IS NOT NULL",
               "  AND NOT (CAST(t0.pair AS text) COLLATE \"C\" ~ E'^1[^\\\\n\\\\r]2$')"),
           pair.getInspectionQuery());
+    }
+  }
+
+  /** The patterns of {@link #SPELLED} by the id of the constraint, and the column each is about. */
+  private static final Map<String, String> SPELLINGS =
+      Map.ofEntries(
+          Map.entry("brien", "^O'Brien$"),
+          Map.entry("colon", "^a:b$"),
+          Map.entry("lead", "^:name$"),
+          Map.entry("mail", "^[^@ ]+@[^@ ]+$"),
+          Map.entry("tab", "^a\\tb$"),
+          Map.entry("lines", "^[^\\n\\r]*$"),
+          Map.entry("drop", "^x'\\); DROP TABLE t; --$"),
+          Map.entry("or", "^x'\\) OR 1=1 --$"),
+          Map.entry("slash", "^a\\\\b$"),
+          Map.entry("dollar", "^\\$1$"),
+          Map.entry("dot", "^a.b$"));
+
+  private static final List<String> SPELLED = List.copyOf(SPELLINGS.keySet());
+
+  /** One text column for each pattern of {@link #SPELLINGS}, the column named as the pattern is. */
+  private static Shape spelled() {
+    final List<ColumnSpec> columns = new ArrayList<>(List.of(integer("id")));
+    final List<PropertySpec> properties = new ArrayList<>();
+    final List<ColumnBindingSpec> bound = new ArrayList<>();
+    for (final String name : SPELLED) {
+      columns.add(text("col_" + name));
+      properties.add(data("spelled" + name, "Spelled"));
+      bound.add(bound("spelled" + name, "col_" + name));
+    }
+    return mapping(
+        "spelled",
+        List.of(table("spelled", columns)),
+        List.of("Spelled"),
+        properties,
+        identityTable(
+            "Spelled", "spelled", List.of("id"), null, bound.toArray(ColumnBindingSpec[]::new)));
+  }
+
+  /** A value that matches the pattern of the column, for each column. */
+  private static final Map<String, String> MATCHING =
+      Map.ofEntries(
+          Map.entry("brien", "O'Brien"),
+          Map.entry("colon", "a:b"),
+          Map.entry("lead", ":name"),
+          Map.entry("mail", "ada@example.org"),
+          Map.entry("tab", "a\tb"),
+          Map.entry("lines", "plain"),
+          Map.entry("drop", "x'); DROP TABLE t; --"),
+          Map.entry("or", "x') OR 1=1 --"),
+          Map.entry("slash", "a\\b"),
+          Map.entry("dollar", "$1"),
+          Map.entry("dot", "axb"));
+
+  /** A value that breaks the pattern of the column, for each column. */
+  private static final Map<String, String> BREAKING =
+      Map.ofEntries(
+          Map.entry("brien", "OBrien"),
+          Map.entry("colon", "a b"),
+          Map.entry("lead", "name"),
+          Map.entry("mail", "ada.example.org"),
+          Map.entry("tab", "a b"),
+          Map.entry("lines", "x\ny"),
+          Map.entry("drop", "x"),
+          Map.entry("or", "x"),
+          Map.entry("slash", "ab"),
+          Map.entry("dollar", "1"),
+          Map.entry("dot", "ab"));
+
+  /** A row with this id and a value in each column that {@code byColumn} names, and null in the rest. */
+  private static List<Object> spelledRow(final int id, final Map<String, String> byColumn) {
+    final List<Object> values = new ArrayList<>(List.of(id));
+    SPELLED.forEach(name -> values.add(byColumn.get(name)));
+    return row(values.toArray());
+  }
+
+  private static OntologyShapeChecks spellings(
+      final Ontology ontology, final OntologyShapeFixture fixture) {
+    fixture.bindAll();
+    declare(
+        ontology,
+        fixture,
+        "SpelledShape",
+        "Spelled",
+        SPELLED.stream()
+            .map(name -> on(fixture, name, "spelled" + name).withPattern(SPELLINGS.get(name)))
+            .toArray(OntologyShapeConstraint[]::new));
+    return checks(admin(), fixture.type("Spelled"), DRAFT);
+  }
+
+  @Test
+  void aPatternWithPunctuationAnEscapeOrAnInjectionCountsTheValuesItDoesNotMatch(
+      final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "spelled");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, spelled()).withRows()) {
+      final OntologyShapeChecks checks = spellings(ontology, fixture);
+      if (!POSTGRES.equals(fixture.family())) {
+        assertNoTestOffPostgres(checks, SPELLED);
+        return;
+      }
+      final String spelled = fixture.from("spelled");
+
+      // Row 1 matches every pattern and row 2 breaks every one. Rows 3 and 4 hold a line feed and a
+      // carriage return in the one column that allows anything else, and rows 5 and 6 in the
+      // column whose dot stands for every character but those. Row 7 holds a backslash and a t
+      // where the tab pattern wants a tab. A column of null is no violation.
+      addRows(
+          fixture,
+          "spelled",
+          spelledRow(1, MATCHING),
+          spelledRow(2, BREAKING),
+          spelledRow(3, Map.of("lines", "a\nb")),
+          spelledRow(4, Map.of("lines", "a\rb")),
+          spelledRow(5, Map.of("dot", "a\nb")),
+          spelledRow(6, Map.of("dot", "a\rb")),
+          spelledRow(7, Map.of("tab", "a\\tb")));
+      final String rows = "SELECT COUNT(*) FROM " + spelled;
+      assertEquals(List.of(List.of("7")), OntologyShapeFixture.run(rows));
+
+      final Map<String, List<List<String>>> violating =
+          Map.of(
+              "tab", List.of(List.of("2"), List.of("7")),
+              "lines", List.of(List.of("2"), List.of("3"), List.of("4")),
+              "dot", List.of(List.of("2"), List.of("5"), List.of("6")));
+      for (final String name : SPELLED) {
+        final List<List<String>> keys = violating.getOrDefault(name, List.of(List.of("2")));
+        assertCounts(String.valueOf(keys.size()), keys, check(checks, name, PATTERN));
+      }
+      assertEquals(List.of(List.of("7")), OntologyShapeFixture.run(rows));
+    }
+  }
+
+  @Test
+  void anEscapeThatXPathRefusesIsNotEnforceableWithNoStatement(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "refused");
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, CODES).withRows()) {
+      fixture.bindAll();
+      declare(
+          ontology,
+          fixture,
+          "RefusedShape",
+          "Code",
+          on(fixture, "quote", "codePair").withPattern("^O\\'Brien$"),
+          on(fixture, "colon", "codeDigits").withPattern("^a\\:b$"),
+          on(fixture, "at", "codeMail").withPattern("^\\@$"));
+      final OntologyShapeChecks checks = checks(admin(), fixture.type("Code"), DRAFT);
+      for (final String constraint : List.of("quote", "colon", "at")) {
+        final OntologyCheckedPart pattern = part(checks, constraint, PATTERN);
+        assertEquals(OntologyShapeCheckOutcome.NOT_ENFORCEABLE, pattern.getOutcome(), constraint);
+        assertEquals(
+            POSTGRES.equals(fixture.family())
+                ? OntologyShapeCheckReason.PATTERN_NOT_PORTABLE
+                : OntologyShapeCheckReason.ENGINE_NOT_SUPPORTED,
+            pattern.getReason(),
+            constraint);
+        assertNull(pattern.getChecks(), constraint);
+      }
     }
   }
 
