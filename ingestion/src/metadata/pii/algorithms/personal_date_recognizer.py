@@ -89,14 +89,25 @@ class PersonalDateRecognizer(EntityRecognizer):
             f"_{term}_" in padded for term in self._configured_context()
         )
 
-    @staticmethod
-    def _whole_candidate(text: str, result: RecognizerResult) -> bool:
+    def _date_followed_by_label(self, text: str, result: RecognizerResult) -> bool:
+        candidate = text[result.start : result.end]
+        if (
+            ":" in candidate
+            or re.search(r"\dT\d|\d{4}-\d{2}-\d{2}[ \t]\d", candidate)
+            or text[result.end : result.end + 1] != ":"
+        ):
+            return False
+        return any(
+            start >= result.end and self._adjacent(result, (start, end), text) for start, end in self._label_spans(text)
+        )
+
+    def _whole_candidate(self, text: str, result: RecognizerResult) -> bool:
         start, end = result.start, result.end
         return (
             0 <= start < end <= min(len(text), MAX_NLP_TEXT_LENGTH)
             and not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", text[start:end]) and re.match(r"[T ]\d{2}:", text[end:]))
             and not (start and (text[start - 1].isalnum() or text[start - 1] in "_./+-"))
-            and not re.match(_DATE_TOKEN_CONTINUATION, text[end:])
+            and (not re.match(_DATE_TOKEN_CONTINUATION, text[end:]) or self._date_followed_by_label(text, result))
         )
 
     def _attribute(self, candidate: RecognizerResult) -> RecognizerResult:

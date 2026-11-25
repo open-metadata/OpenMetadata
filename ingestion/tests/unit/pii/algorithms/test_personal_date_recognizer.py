@@ -218,6 +218,13 @@ def test_adjacent_label_does_not_admit_malformed_timestamp_prefix(suffix, artifa
     "text,date_text",
     [
         ("1990-04-12: date of birth", "1990-04-12"),
+        ("1990-04-12:dob", "1990-04-12"),
+        ("1990-04-12:date of birth", "1990-04-12"),
+        ("1990-04-12=dob", "1990-04-12"),
+        ("dob:1990-04-12", "1990-04-12"),
+        ("date of birth:1990-04-12", "1990-04-12"),
+        ("dob=1990-04-12", "1990-04-12"),
+        ("12/04/1990:dob", "12/04/1990"),
         ("1990-04-12 = dob", "1990-04-12"),
         ("dob: 1990-04-12T01:02:03Z.", "1990-04-12T01:02:03Z"),
         ('"dob": "1990-04-12T01:02:03+02:00"', "1990-04-12T01:02:03+02:00"),
@@ -227,3 +234,18 @@ def test_adjacent_label_does_not_admit_malformed_timestamp_prefix(suffix, artifa
 def test_date_token_boundaries_preserve_label_separators_and_terminal_punctuation(text, date_text, artifacts):
     results = recognize(PersonalDateRecognizer(), text, artifacts)
     assert {text[result.start : result.end] for result in results} == {date_text}
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["1990-04-12:xx", "1990-04-12T01:02:xx", "1990-04-12T01:02:dob", "1990-04-12T01:02:03.abc", "1990-04-12 99:99:99"],
+)
+def test_personal_column_does_not_turn_attached_continuation_into_label(text, artifacts):
+    assert recognize(PersonalDateRecognizer(), text, artifacts, context=["dob"]) == []
+
+
+def test_date_only_label_separator_uses_own_configured_terms(artifacts):
+    rec = PersonalDateRecognizer(context=["geburtsdatum"])
+    text = "1990-04-12:geburtsdatum"
+    results = recognize(rec, text, artifacts)
+    assert {text[r.start : r.end] for r in results} == {"1990-04-12"}

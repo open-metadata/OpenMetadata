@@ -1543,6 +1543,7 @@ def test_invalid_personal_date_entity_configuration_does_not_abort_other_rules()
         "1990-04-12T01:02:03Z.invalid",
         "1990-04-12 01:02:xx",
         "1990-04-12T01:02:.abc",
+        "1990-04-12T01:02:dob",
     ],
 )
 @pytest.mark.parametrize("evidence_source", ["label", "column", "mapping"])
@@ -1557,3 +1558,23 @@ def test_default_personal_date_processor_rejects_malformed_timestamp_tokens(ship
     )
     column = Column(name=column_name, fullyQualifiedName=f"db.schema.table.{column_name}", dataType=DataType.STRING)
     assert _processor(classification, [tag]).create_column_tag_labels(column, [sample]) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1990-04-12:dob",
+        "1990-04-12:date of birth",
+        "1990-04-12=dob",
+        "dob:1990-04-12",
+        "date of birth:1990-04-12",
+        "dob=1990-04-12",
+    ],
+)
+def test_default_personal_date_processor_accepts_unspaced_label_separators(shipped_pii, text):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    column = Column(name="notes", fullyQualifiedName="db.schema.table.notes", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, [text])
+    assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
+    assert labels[0].metadata.recognizer.recognizerName == "PersonalDateRecognizer"
