@@ -13,6 +13,7 @@
 package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.io.IOException;
@@ -28,6 +29,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.schema.api.data.OntologyCheckedShape;
+import org.openmetadata.schema.api.data.OntologyShapeCheck;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.service.ontology.OntologyPartOutcome.NotEnforceable;
 import org.openmetadata.service.ontology.OntologyShapeCheckGoldens.Golden;
@@ -55,17 +58,54 @@ class OntologyShapeCheckGoldenTest {
           "repeatedContribution-addressCity-pattern",
           "unfilteredIdentity-customerEmail-pattern");
 
+  /** Text that ends a string, starts a statement, opens a comment and names a parameter. */
+  private static final String INJECTION = "ZQX'; DROP TABLE t; -- :p \\ %_";
+
+  private static final String MARKER = "ZQX";
+
   static List<Golden> goldens() {
     return OntologyShapeCheckGoldens.all();
+  }
+
+  private static String file(final Golden golden) throws IOException {
+    try (InputStream file =
+        OntologyShapeCheckGoldenTest.class.getResourceAsStream("/" + golden.resource())) {
+      assertNotNull(file, "No golden file " + golden.resource());
+      return new String(file.readAllBytes(), StandardCharsets.UTF_8);
+    }
   }
 
   @ParameterizedTest
   @MethodSource("goldens")
   void aCountQueryIsTheTextOfItsGoldenFile(final Golden golden) throws IOException {
-    try (InputStream file =
-        OntologyShapeCheckGoldenTest.class.getResourceAsStream("/" + golden.resource())) {
-      assertNotNull(file, "No golden file " + golden.resource());
-      assertEquals(new String(file.readAllBytes(), StandardCharsets.UTF_8), golden.text());
+    assertEquals(file(golden), golden.text());
+  }
+
+  /**
+   * A person names and describes a shape, a property, a table and a column, and none of that text
+   * is part of a statement. With an injection as each of them, the answer names the shape with
+   * the text, the count that a test runs is still the golden file with its colons escaped, the
+   * list of keys is still the one the count is made from, and no parameter holds the injection.
+   */
+  @ParameterizedTest
+  @MethodSource("goldens")
+  void injectionTextInEveryTermReachesNoStatement(final Golden golden) throws IOException {
+    final OntologyCheckedShape shape = golden.checkedWhereEveryTermHolds(INJECTION);
+    final List<OntologyShapeCheck> checks =
+        shape.getConstraints().getFirst().getParts().getFirst().getChecks();
+    final OntologyShapeCheck first = checks.getFirst();
+    assertEquals(INJECTION, shape.getName());
+    assertEquals(
+        file(golden).stripTrailing().replace(":", "\\:"),
+        first.getParameterValues().getFirst().getValue());
+    assertEquals(golden.keys(), first.getInspectionQuery());
+    for (final OntologyShapeCheck check : checks) {
+      assertFalse(check.getInspectionQuery().contains(MARKER), check.getInspectionQuery());
+      check
+          .getParameterValues()
+          .forEach(
+              parameter ->
+                  assertFalse(parameter.getValue().contains(MARKER), parameter.getValue()));
     }
   }
 

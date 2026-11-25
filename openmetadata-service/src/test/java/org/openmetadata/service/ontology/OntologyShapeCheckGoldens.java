@@ -24,9 +24,15 @@ import static org.openmetadata.service.ontology.OntologyShapeCheckModel.literals
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.UnaryOperator;
+import org.openmetadata.schema.api.data.OntologyCheckedShape;
+import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
+import org.openmetadata.service.ontology.OntologyShapeCheckAnswer.Hidden;
 import org.openmetadata.service.ontology.OntologyShapeCheckSql.Statements;
 import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 
@@ -68,11 +74,36 @@ final class OntologyShapeCheckGoldens {
           "%s/%s/%s.sql", DIRECTORY, family.name().toLowerCase(Locale.ROOT), asked.name());
     }
 
+    private OntologyShapeCheckModel model() {
+      return new OntologyShapeCheckModel(
+          asked.shape(), OntologyStatementGoldens.SERVICE_TYPES.get(family));
+    }
+
     OntologyPartOutcome answer() {
-      final OntologyShapeCheckModel model =
-          new OntologyShapeCheckModel(
-              asked.shape(), OntologyStatementGoldens.SERVICE_TYPES.get(family));
+      final OntologyShapeCheckModel model = model();
       return model.answer(asked.type(), asked.states().apply(model.on(asked.property())));
+    }
+
+    /**
+     * The answer for the shape of this part, when {@code text} is every name and description that
+     * a person gives the shape and each property, and the display name and the description of each
+     * table and column. The names of a table and of a column stay, because a statement is written
+     * with them.
+     */
+    OntologyCheckedShape checkedWhereEveryTermHolds(final String text) {
+      final OntologyShapeCheckModel model = model();
+      asked.shape().tables().forEach(spec -> describe(model.mapping().table(spec.name()), text));
+      final OntologyShapeCheckFacts facts = model.facts(asked.type());
+      facts.properties().values().forEach(property -> describe(property, text));
+      final OntologyShape shape =
+          model
+              .targeting(asked.type(), asked.states().apply(model.on(asked.property())))
+              .withName(text)
+              .withDisplayName(text)
+              .withDescription(text)
+              .withFullyQualifiedName(text);
+      return OntologyShapeCheckAnswer.shapes(facts, List.of(shape), new Hidden(Set.of(), Set.of()))
+          .getFirst();
     }
 
     boolean isGenerated() {
@@ -148,10 +179,24 @@ final class OntologyShapeCheckGoldens {
     return List.copyOf(parts);
   }
 
+  private static void describe(final Table table, final String text) {
+    table.withDisplayName(text).withDescription(text);
+    table.getColumns().forEach(column -> column.withDisplayName(text).withDescription(text));
+  }
+
+  private static void describe(final OntologyProperty property, final String text) {
+    property
+        .withName(text)
+        .withDisplayName(text)
+        .withDescription(text)
+        .withFullyQualifiedName(text)
+        .withUnit(text);
+  }
+
   /**
    * The counts, the list and the pattern of a text property. The pattern holds each construct
    * that is written in another way than it is given: a wildcard, and a backslash before a colon,
-   * a percent sign and a quote.
+   * a dot and a quote.
    */
   private static List<Asked> valueParts(
       final Shape shape, final String type, final String property, final int count) {

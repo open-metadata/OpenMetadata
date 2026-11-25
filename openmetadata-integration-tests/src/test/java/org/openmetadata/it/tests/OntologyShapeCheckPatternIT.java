@@ -132,14 +132,6 @@ class OntologyShapeCheckPatternIT extends BaseOntologyApprovalIT {
       final OntologyShapeCheck mail = check(checks, "mail", PATTERN);
 
       assertEquals(CUSTOM_SQL, pair.getTestDefinition());
-      assertEquals(
-          String.join(
-              "\n",
-              "SELECT DISTINCT t0.id AS k0",
-              "FROM " + fixture.from("codes") + " t0",
-              "WHERE t0.id IS NOT NULL",
-              "  AND NOT (CAST(t0.pair AS text) COLLATE \"C\" ~ E'^1[^\\\\n\\\\r]2$')"),
-          pair.getInspectionQuery());
       for (final OntologyShapeCheck check : List.of(pair, digits, word, mail)) {
         assertCounts("0", NO_KEYS, check);
       }
@@ -161,6 +153,17 @@ class OntologyShapeCheckPatternIT extends BaseOntologyApprovalIT {
       assertCounts("4", List.of(List.of("3"), List.of("4"), List.of("5"), List.of("7")), digits);
       assertCounts("4", List.of(List.of("3"), List.of("4"), List.of("5"), List.of("7")), word);
       assertCounts("3", List.of(List.of("3"), List.of("4"), List.of("5")), mail);
+
+      // The text is read after the counts, so a statement that the engine reads in another way
+      // fails on the number it counts.
+      assertEquals(
+          String.join(
+              "\n",
+              "SELECT DISTINCT t0.id AS k0",
+              "FROM " + fixture.from("codes") + " t0",
+              "WHERE t0.id IS NOT NULL",
+              "  AND NOT (CAST(t0.pair AS text) COLLATE \"C\" ~ E'^1[^\\\\n\\\\r]2$')"),
+          pair.getInspectionQuery());
     }
   }
 

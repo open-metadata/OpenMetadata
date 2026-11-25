@@ -65,6 +65,7 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
  * read once for the answer, and the caller's right to view is checked once for the shapes, once
  * for the properties and once for the tables. So a class with eighty constraints is read in the
  * statements of a class with one, and a class of twelve tables in the statements of one of three.
+ * No statement of a request locks the rows it reads.
  */
 @Isolated("Counts the SQL statements that serve one request")
 @ExtendWith(TestNamespaceExtension.class)
@@ -75,6 +76,15 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String BINDING_ROWS = "from ontology_concept_binding";
   private static final String RELEASE_MEMBERS = "from ontology_release_member";
   private static final String SETTINGS = "from openmetadata_settings";
+
+  /** What a read that locks its rows ends with, on MySQL and on Postgres. */
+  private static final List<String> LOCKS =
+      List.of(
+          " for update",
+          " for share",
+          " for no key update",
+          " for key share",
+          " lock in share mode");
 
   /** Every statement of one read of the draft, as an administrator, and of the active release. */
   private static final int DRAFT_STATEMENTS = 46;
@@ -384,6 +394,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
     assertEquals(2, reads.of(PROPERTIES), reads::listed);
     assertEquals(2, reads.of(BINDING_ROWS), reads::listed);
     assertEquals(0, reads.of(RELEASE_MEMBERS), reads::listed);
+    assertNoLock(reads);
   }
 
   private static void assertReleaseReads(final Reads reads) {
@@ -392,5 +403,11 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
     assertEquals(1, reads.of(PROPERTIES), reads::listed);
     assertEquals(2, reads.of(BINDING_ROWS), reads::listed);
     assertEquals(4, reads.of(RELEASE_MEMBERS), reads::listed);
+    assertNoLock(reads);
+  }
+
+  /** A request only reads, so none of its statements may lock the rows it read. */
+  private static void assertNoLock(final Reads reads) {
+    LOCKS.forEach(lock -> assertEquals(0, reads.of(lock), reads::listed));
   }
 }
