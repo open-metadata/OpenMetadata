@@ -21,9 +21,11 @@ from typing import Any, cast
 from sqlalchemy import Column, inspect
 from sqlalchemy.sql.type_api import TypeEngine
 
+from metadata.generated.schema.entity.data.table import Column as CatalogColumn
 from metadata.generated.schema.entity.data.table import SystemProfile, TableType
 from metadata.generated.schema.security.credentials.gcpValues import SingleProjectId
 from metadata.ingestion.ometa.utils import model_str
+from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
@@ -76,15 +78,23 @@ class BigQueryProfilerInterface(SQAProfilerInterface):
         self,
         columns: Iterable[tuple[str, TypeEngine[Any]]],
         parent: str,
+        catalog_columns: list[CatalogColumn] | None = None,
     ):
-        """"""
+        """Expand STRUCT leaves while retaining available catalog type provenance."""
         # pylint: disable=import-outside-toplevel
         from sqlalchemy_bigquery import STRUCT
 
+        catalog_by_name = {model_str(column.name): column for column in catalog_columns or []}
         columns_list = []
         for key, value in columns:
+            catalog_column = catalog_by_name.get(key)
             if not isinstance(value, STRUCT):
-                col = Column(f"{parent}.{key}", value)
+                info = (
+                    {PROFILER_DATA_TYPE_KEY: catalog_column.dataType}
+                    if catalog_column is not None and catalog_column.dataType in BINARY_DATA_TYPES
+                    else {}
+                )
+                col = Column(f"{parent}.{key}", value, info=info)
                 # pylint: disable=protected-access
                 col._set_parent(
                     self.table.__table__,
@@ -94,7 +104,11 @@ class BigQueryProfilerInterface(SQAProfilerInterface):
                 # pylint: enable=protected-access
                 columns_list.append(col)
             else:
-                col = self._get_struct_columns(value.__dict__.get("_STRUCT_fields"), f"{parent}.{key}")
+                col = self._get_struct_columns(
+                    value._STRUCT_fields,
+                    f"{parent}.{key}",
+                    catalog_column.children if catalog_column is not None else None,
+                )
                 columns_list.extend(col)
         return columns_list
 
@@ -103,10 +117,18 @@ class BigQueryProfilerInterface(SQAProfilerInterface):
         # pylint: disable=import-outside-toplevel
         from sqlalchemy_bigquery import STRUCT
 
+        catalog_by_name = {model_str(column.name): column for column in self.table_entity.columns or []}
         columns = []
         for column in inspect(self.table).c:
             if isinstance(column.type, STRUCT):
-                columns.extend(self._get_struct_columns(column.type.__dict__.get("_STRUCT_fields"), column.name))
+                catalog_column = catalog_by_name.get(column.name)
+                columns.extend(
+                    self._get_struct_columns(
+                        column.type._STRUCT_fields,
+                        column.name,
+                        catalog_column.children if catalog_column is not None else None,
+                    )
+                )
             else:
                 columns.append(column)
         return columns
