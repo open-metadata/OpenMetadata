@@ -198,3 +198,24 @@ def test_value_truncated_by_sampler_is_not_reported_again(mock_logger):
 
     assert result == [sampled_value]
     mock_logger.warning.assert_not_called()
+
+
+def test_leaf_context_preserves_projection_order_and_duplicates():
+    from metadata.pii.algorithms.preprocessing import preprocess_values_with_context
+
+    values = [
+        {"profile": [{"dob": " 1990-04-12 "}, {"created_at": "1990-04-12"}], "empty": None, 7: "1990-04-12"},
+        "1990-04-12",
+    ]
+    leaves = preprocess_values_with_context(values)
+    assert [leaf.text for leaf in leaves] == preprocess_values(values)
+    assert [leaf.mapping_keys for leaf in leaves] == [("profile", "dob"), ("profile", "created_at"), (), ()]
+
+
+def test_context_omits_complete_oversized_key_without_truncating_into_dob():
+    from metadata.pii.algorithms.preprocessing import preprocess_values_with_context
+
+    leaves = preprocess_values_with_context(
+        [{"dob" + "b" * MAX_NLP_TEXT_LENGTH: "1990-04-12"}, {"dob": {"updated_at": "1990-04-12"}}]
+    )
+    assert [leaf.mapping_keys for leaf in leaves] == [(), ("dob", "updated_at")]

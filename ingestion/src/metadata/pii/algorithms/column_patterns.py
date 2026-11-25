@@ -37,6 +37,17 @@ def normalize_name(text: str) -> str:
     return "_".join(re.findall(r"[^\W_]+", text.lower()))
 
 
+PERSONAL_DATE_PATTERN_FRAGMENTS: tuple[str, ...] = (
+    r"(?:date|day)_?of_?(?:birth|death)"
+    r"|(?:birth|death)_?(?:date|day|dt|ts|time|timestamp|datetime)"
+    r"|dob|dod",
+    r"hire_?(?:date|dt)|employment_?(?:start_?|end_?)?date|employee_?(?:start|end)_?date"
+    r"|(?:termination|retirement|resignation)_?date",
+    r"(?:admission|discharge|appointment|diagnosis|treatment|medical_?test)_?date",
+    r"(?:registration|sign_?up|account|onboarding|deletion|deactivation)_?date",
+)
+
+
 # Regex patterns for PII detection in column names, not for content
 _pii_column_name_regexes: Mapping[PIITag, str | list[str]] = {
     PIITag.US_SSN: "^.*(ssn|social).*$",
@@ -54,30 +65,7 @@ _pii_column_name_regexes: Mapping[PIITag, str | list[str]] = {
     ],
     PIITag.EMAIL_ADDRESS: "^(email|e-mail|mail)(.*address)?$",
     PIITag.PERSON: "^.*(user|client|person|first|last|maiden|nick).*(name).*$",
-    # DATE_TIME content hits are only kept when there is personal-date evidence (see
-    # classifiers.py and tag_analyzer.py).  Use an allowlist of personal-date names
-    # rather than a broad "anything with 'date'" match, so operational timestamps
-    # (event_timestamp, created_at, job_start_date) are never tagged as PII.
-    # These patterns run against the normalized name (see `normalize_name`): lower-case
-    # tokens joined by "_", so "Birth.Date", "date of birth" and "dateOfBirth" all match.
-    # Each fragment must cover whole tokens, so "dob" does not match "adobe_timestamp".
-    PIITag.DATE_TIME: [
-        # Date of birth / death
-        _whole_tokens(
-            r"(?:date|day)_?of_?(?:birth|death)"
-            r"|(?:birth|death)_?(?:date|day|dt|ts|time|timestamp|datetime)"
-            r"|dob|dod"
-        ),
-        # Employment lifecycle dates; a bare "start_date" is too generic (job_start_date)
-        _whole_tokens(
-            r"hire_?(?:date|dt)|employment_?(?:start_?|end_?)?date|employee_?(?:start|end)_?date"
-            r"|(?:termination|retirement|resignation)_?date"
-        ),
-        # Medical / patient dates
-        _whole_tokens(r"(?:admission|discharge|appointment|diagnosis|treatment|medical_?test)_?date"),
-        # User / account lifecycle dates (registration, onboarding, deletion)
-        _whole_tokens(r"(?:registration|sign_?up|account|onboarding|deletion|deactivation)_?date"),
-    ],
+    PIITag.DATE_TIME: [_whole_tokens(fragment) for fragment in PERSONAL_DATE_PATTERN_FRAGMENTS],
     PIITag.NRP: "^.*(gender|nationality).*$",
     PIITag.LOCATION: "^.*(address|city|state|county|country|zipcode|zip|postal|zone|borough).*$",
     PIITag.PHONE_NUMBER: "^.*(phone).*$",

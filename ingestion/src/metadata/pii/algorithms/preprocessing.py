@@ -14,7 +14,8 @@ Preprocessing functions for the classification tasks.
 
 import datetime
 import numbers
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, cast
 
 from metadata.utils.logger import pii_logger
@@ -95,6 +96,34 @@ def preprocess_values(values: Sequence[Any]) -> list[str]:
         result.extend(converted_value)
 
     return result
+
+
+@dataclass(frozen=True)
+class PreprocessedValue:
+    text: str
+    mapping_keys: tuple[str, ...] = ()
+
+
+def preprocess_values_with_context(values: Sequence[Any]) -> list[PreprocessedValue]:
+    """Keep each scalar's own mapping ancestry without changing its text projection."""
+
+    def leaves(value: Any, keys: tuple[str, ...] = ()) -> Iterator[PreprocessedValue]:
+        if isinstance(value, Mapping):
+            for key, child in value.items():
+                child_keys = keys
+                if isinstance(key, str):
+                    remaining = MAX_NLP_TEXT_LENGTH - sum(len(part) + 1 for part in keys)
+                    if len(key) <= remaining:
+                        child_keys = (*keys, key)
+                yield from leaves(child, child_keys)
+        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+            for child in value:
+                yield from leaves(child, keys)
+        else:
+            for text in preprocess_values([value]):
+                yield PreprocessedValue(text=text, mapping_keys=keys)
+
+    return [leaf for value in values for leaf in leaves(value)]
 
 
 def ner_normalize_values(values: list[str]) -> list[str]:

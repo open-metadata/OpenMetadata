@@ -445,8 +445,10 @@ class TestTagAnalyzer:
     ) -> TagAnalyzer:
         recognizers = [
             RecognizerFactory.create(
-                name="DateRecognizer",
-                recognizerConfig=PredefinedRecognizerFactory.create(name=Name.DateRecognizer, context=context or []),
+                name="PersonalDateRecognizer",
+                recognizerConfig=PredefinedRecognizerFactory.create(
+                    name=Name.PersonalDateRecognizer, context=context or []
+                ),
                 target=Target.content,
             )
         ]
@@ -487,13 +489,13 @@ class TestTagAnalyzer:
         assert analysis.score > 0.0
         assert [r.entity_type for r in analysis.recognizer_results] == [PIIEntity.DATE_TIME.value]
 
-    def test_pii_tag_keeps_date_content_when_own_column_recognizer_matches(self, pii_classification: Classification):
+    def test_column_recognizer_does_not_bypass_personal_date_content_gate(self, pii_classification: Classification):
         analysis = self._pii_date_tag_analyzer(
             pii_classification, "fecha_nacimiento", column_name_regex="^fecha_nacimiento$"
         ).analyze(str_values=["1980-04-03"])
 
-        assert analysis.score > 0.0
-        assert [r.entity_type for r in analysis.recognizer_results] == [PIIEntity.DATE_TIME.value]
+        assert analysis.score == 0.0
+        assert analysis.recognizer_results == []
 
     def test_pii_tag_keeps_date_content_when_configured_context_matches(self, pii_classification: Classification):
         analysis = self._pii_date_tag_analyzer(pii_classification, "geburtsdatum", context=["geburtsdatum"]).analyze(
