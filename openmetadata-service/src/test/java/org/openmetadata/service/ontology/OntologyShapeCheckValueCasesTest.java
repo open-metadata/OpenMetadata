@@ -92,7 +92,7 @@ class OntologyShapeCheckValueCasesTest {
             List.of(
                 model.targeting(
                     "Customer", model.on("customerEmail").withIn(literals(run.input())))),
-            new Hidden(Set.of(), Set.of()))
+            new Hidden(Set.of(), Set.of(), Set.of()))
         .getFirst()
         .getConstraints()
         .getFirst()

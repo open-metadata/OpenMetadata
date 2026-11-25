@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.data.OntologyCheckedConstraint;
 import org.openmetadata.schema.api.data.OntologyCheckedPart;
 import org.openmetadata.schema.api.data.OntologyCheckedShape;
 import org.openmetadata.schema.api.data.OntologyShapeCheck;
@@ -98,7 +99,7 @@ class OntologyShapeCheckAnswerTest {
       final String type,
       final Set<UUID> hidden,
       final OntologyShapeConstraint... constraints) {
-    return shapes(model, type, new Hidden(hidden, Set.of()), constraints);
+    return shapes(model, type, new Hidden(hidden, Set.of(), Set.of()), constraints);
   }
 
   private static List<OntologyCheckedShape> shapes(
@@ -206,7 +207,7 @@ class OntologyShapeCheckAnswerTest {
   void patternIsTheCustomQueryTestWithItsColonsEscapedInTheCountOnly() {
     final OntologyShapeCheckModel model = customers();
     final OntologyShapeCheck check =
-        check(model, "Customer", model.on("customerEmail").withPattern("^[a-z]+\\:.$"));
+        check(model, "Customer", model.on("customerEmail").withPattern("^[a-z]+:.$"));
     assertEquals(CUSTOM_SQL, check.getTestDefinition());
     assertEquals(CUSTOMERS_LINK, check.getEntityLink());
     assertEquals(List.of(List.of("email")), check.getColumns());
@@ -217,7 +218,7 @@ class OntologyShapeCheckAnswerTest {
           SELECT DISTINCT t0.id AS k0
           FROM shop.customers t0
           WHERE t0.id IS NOT NULL
-            AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+\\\\\\:[^\\\\n\\\\r]$')
+            AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+\\:[^\\\\n\\\\r]$')
         ) c""",
         parameter(check, "sqlExpression"));
     assertEquals(
@@ -225,7 +226,7 @@ class OntologyShapeCheckAnswerTest {
         SELECT DISTINCT t0.id AS k0
         FROM shop.customers t0
         WHERE t0.id IS NOT NULL
-          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+\\\\:[^\\\\n\\\\r]$')""",
+          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+:[^\\\\n\\\\r]$')""",
         check.getInspectionQuery());
     assertEquals(PASSES_AT_NO_VIOLATION, verdict(check));
     assertEquals("[" + CUSTOMER_BINDING + "]", JsonUtils.pojoToJson(check.getReadBindings()));
@@ -351,7 +352,8 @@ class OntologyShapeCheckAnswerTest {
   @Test
   void aConstraintAboutAHiddenPropertySaysOnlyHiddenForEachPartAndDoesNotNameTheProperty() {
     final OntologyShapeCheckModel model = customers();
-    final Hidden hidden = new Hidden(Set.of(), Set.of(UNFILTERED_IDENTITY.iri("customerEmail")));
+    final Hidden hidden =
+        new Hidden(Set.of(), Set.of(UNFILTERED_IDENTITY.iri("customerEmail")), Set.of());
     assertEquals(
         "[{\"id\":\"c740db69-5948-3a3f-8958-af47e77417cb\",\"name\":\"shape\","
             + "\"severity\":\"Violation\",\"constraints\":["
@@ -375,7 +377,8 @@ class OntologyShapeCheckAnswerTest {
     final Hidden hidden =
         new Hidden(
             Set.of(model.mapping().id("customers")),
-            Set.of(UNFILTERED_IDENTITY.iri("customerEmail")));
+            Set.of(UNFILTERED_IDENTITY.iri("customerEmail")),
+            Set.of());
     assertEquals(
         "[{\"id\":\"c1\",\"parts\":[{\"part\":\"maxCount\",\"outcome\":\"hidden\"}]}]",
         JsonUtils.pojoToJson(
@@ -421,6 +424,28 @@ class OntologyShapeCheckAnswerTest {
             + "{\"id\":\"c2\",\"path\":\"https://example.org/columnRelation#orderTotal\","
             + "\"parts\":[{\"part\":\"minCount\",\"outcome\":\"heldByMapping\"}]}]",
         JsonUtils.pojoToJson(shapes.getFirst().getConstraints()));
+  }
+
+  @Test
+  void aClassPartThatNamesAHiddenClassHidesEveryPartOfItsConstraintAndKeepsThePath() {
+    final OntologyShapeCheckModel model = new OntologyShapeCheckModel(LINK_TABLE, POSTGRES);
+    final Hidden hidden = new Hidden(Set.of(), Set.of(), Set.of(LINK_TABLE.iri("Product")));
+    final List<OntologyCheckedConstraint> constraints =
+        shapes(
+                model,
+                "Order",
+                hidden,
+                model.on("contains").withMinCount(1).withClassIri(LINK_TABLE.iri("Product")),
+                model.on("orderChannel").withId("c2").withMinCount(0))
+            .getFirst()
+            .getConstraints();
+    assertEquals(
+        "[{\"id\":\"c1\",\"path\":\"https://example.org/linkTable#contains\","
+            + "\"parts\":[{\"part\":\"minCount\",\"outcome\":\"hidden\"},"
+            + "{\"part\":\"class\",\"outcome\":\"hidden\"}]},"
+            + "{\"id\":\"c2\",\"path\":\"https://example.org/linkTable#orderChannel\","
+            + "\"parts\":[{\"part\":\"minCount\",\"outcome\":\"heldByMapping\"}]}]",
+        JsonUtils.pojoToJson(constraints));
   }
 
   @Test

@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -38,7 +39,9 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
@@ -98,14 +101,13 @@ class OntologyShapeCheckReaderTest {
                       .collect(Collectors.toMap(id -> id, id -> new Table().withId(id)));
               return new TableViews(live, live.keySet());
             });
-    when(catalog.viewable(any(), anyString(), anyCollection()))
+    when(catalog.viewable(any(), anyString(), ArgumentMatchers.<OntologyDefinition>anyList()))
         .thenAnswer(
             call ->
-                call.<Collection<UUID>>getArgument(2).stream()
-                    .distinct()
+                call.<List<OntologyDefinition>>getArgument(2).stream()
                     .collect(
-                        Collectors.<UUID, UUID, EntityInterface<?>>toMap(
-                            id -> id, id -> new OntologyShape().withId(id))));
+                        Collectors.<OntologyDefinition, UUID, EntityInterface<?>>toMap(
+                            OntologyDefinition::getId, definition -> new OntologyShape())));
   }
 
   @Test
@@ -119,7 +121,7 @@ class OntologyShapeCheckReaderTest {
 
     assertEquals(Map.of(ORDER, 4L), read.facts().revisions());
     assertEquals(List.of(orders, items), rows(read));
-    assertEquals(new Hidden(Set.of(), Set.of()), read.hidden());
+    assertEquals(new Hidden(Set.of(), Set.of(), Set.of()), read.hidden());
   }
 
   @Test
@@ -225,7 +227,7 @@ class OntologyShapeCheckReaderTest {
         shape(2, "a", ORDER_IRI, on(PLACED_BY_IRI).withClassIri(PERSON_IRI));
     when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
         .thenReturn(List.of(denied, viewable));
-    when(catalog.viewable(null, Entity.ONTOLOGY_SHAPE, List.of(denied.getId(), viewable.getId())))
+    when(catalog.viewable(null, Entity.ONTOLOGY_SHAPE, List.of(denied, viewable)))
         .thenReturn(Map.of(viewable.getId(), viewable));
 
     final Read read = reader.read(null, DRAFT_ORDER);
@@ -250,14 +252,52 @@ class OntologyShapeCheckReaderTest {
                     on(PLACED_BY_IRI).withMinCount(1))));
     when(store.liveProperties(ONTOLOGY, Set.of(CHANNEL_IRI, PLACED_BY_IRI)))
         .thenReturn(List.of(channel, placedBy));
-    when(catalog.viewable(
-            null, Entity.ONTOLOGY_PROPERTY, List.of(channel.getId(), placedBy.getId())))
+    when(catalog.viewable(null, Entity.ONTOLOGY_PROPERTY, List.of(channel, placedBy)))
         .thenReturn(Map.of(channel.getId(), channel));
 
     final Read read = reader.read(null, DRAFT_ORDER);
 
-    assertEquals(new Hidden(Set.of(), Set.of(PLACED_BY_IRI)), read.hidden());
+    assertEquals(new Hidden(Set.of(), Set.of(PLACED_BY_IRI), Set.of()), read.hidden());
     assertEquals(Map.of(CHANNEL_IRI, channel, PLACED_BY_IRI, placedBy), read.facts().properties());
+  }
+
+  @Test
+  void aClassThatAPartNamesAndTheCallerMayNotViewIsNamedAsHidden() {
+    final OntologyConcept product =
+        new OntologyConcept().withId(new UUID(4, 1)).withIri(PRODUCT_IRI);
+    final OntologyConcept person = new OntologyConcept().withId(new UUID(4, 2)).withIri(PERSON_IRI);
+    when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
+        .thenReturn(
+            List.of(
+                shape(
+                    1,
+                    "a",
+                    ORDER_IRI,
+                    on(PLACED_BY_IRI).withClassIri(PERSON_IRI),
+                    on(CHANNEL_IRI).withId("c2").withClassIri(PRODUCT_IRI))));
+    when(store.liveConcepts(ONTOLOGY, Set.of(PERSON_IRI, PRODUCT_IRI)))
+        .thenReturn(List.of(person, product));
+    when(catalog.viewable(null, Entity.ONTOLOGY_CONCEPT, List.of(person, product)))
+        .thenReturn(Map.of(person.getId(), person));
+
+    final Read read = reader.read(null, DRAFT_ORDER);
+
+    assertEquals(new Hidden(Set.of(), Set.of(), Set.of(PRODUCT_IRI)), read.hidden());
+  }
+
+  @Test
+  void theDraftAuthorizesTheRowsItReadAndReadsNoneAgain() {
+    final OntologyShape order = shape(1, "a", ORDER_IRI, on(CHANNEL_IRI).withMinCount(1));
+    final OntologyProperty channel = property(1, CHANNEL_IRI);
+    when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
+        .thenReturn(List.of(order));
+    when(store.liveProperties(ONTOLOGY, Set.of(CHANNEL_IRI))).thenReturn(List.of(channel));
+
+    reader.read(null, DRAFT_ORDER);
+
+    verify(catalog).viewable(null, Entity.ONTOLOGY_SHAPE, List.of(order));
+    verify(catalog).viewable(null, Entity.ONTOLOGY_PROPERTY, List.of(channel));
+    verify(catalog, never()).viewable(any(), anyString(), anyCollection());
   }
 
   @Test

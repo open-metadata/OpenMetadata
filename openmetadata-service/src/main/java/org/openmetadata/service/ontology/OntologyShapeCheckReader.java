@@ -32,6 +32,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyShape;
@@ -57,8 +58,8 @@ import org.openmetadata.service.ontology.OntologyShapeCheckFacts.Target;
  * parts name, the binding rows between two reads of the binding revisions, and the tables those
  * rows name.
  *
- * <p>The caller's right to view is checked once for the shapes, once for the properties and once
- * for the tables. A shape that the caller may not view is left out before anything is read for
+ * <p>The caller's right to view is checked once for the shapes, once for the properties, once for
+ * the classes that {@code class} parts name and once for the tables. A shape that the caller may not view is left out before anything is read for
  * it. A property and a table are read whoever asks, because the compile is the same for every
  * caller, and what the caller may not view of them is masked afterwards.
  *
@@ -147,7 +148,10 @@ final class OntologyShapeCheckReader {
             targets(classes, rows, others, tables),
             boundOnInverse(others, tables),
             rows.revisions()),
-        new Hidden(hidden(tables), hiddenPaths(access, asked, properties)));
+        new Hidden(
+            hidden(tables),
+            hiddenIris(access, asked, Entity.ONTOLOGY_PROPERTY, properties),
+            hiddenIris(access, asked, Entity.ONTOLOGY_CONCEPT, classes)));
   }
 
   private List<OntologyShape> shapes(final Access access, final Asked asked) {
@@ -161,15 +165,19 @@ final class OntologyShapeCheckReader {
         .toList();
   }
 
-  /** The IRIs of the properties of the constraints that the caller may not view. */
-  private Set<URI> hiddenPaths(
-      final Access access, final Asked asked, final Map<URI, OntologyProperty> properties) {
+  /**
+   * The IRIs among {@code definitions} that the caller may not view, judged on the definitions as
+   * this version holds them. One batch answers for all of one type.
+   */
+  private Set<URI> hiddenIris(
+      final Access access,
+      final Asked asked,
+      final String entityType,
+      final Map<URI, ? extends OntologyDefinition> definitions) {
     final Set<UUID> viewable =
-        asked
-            .version()
-            .viewable(catalog, access, Entity.ONTOLOGY_PROPERTY, List.copyOf(properties.values()));
-    return properties.entrySet().stream()
-        .filter(property -> !viewable.contains(property.getValue().getId()))
+        asked.version().viewable(catalog, access, entityType, List.copyOf(definitions.values()));
+    return definitions.entrySet().stream()
+        .filter(definition -> !viewable.contains(definition.getValue().getId()))
         .map(Map.Entry::getKey)
         .collect(Collectors.toSet());
   }

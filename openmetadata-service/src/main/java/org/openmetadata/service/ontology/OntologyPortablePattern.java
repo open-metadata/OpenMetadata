@@ -25,15 +25,24 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>it starts with {@code ^} and ends with {@code $}, and holds no other anchor;
- *   <li>a character is an ASCII letter, a digit, a space, {@code .}, or a backslash before an
- *       ASCII punctuation character;
- *   <li>a character class holds letters, digits, spaces and ranges of them, and may be negated;
+ *   <li>a character is an ASCII letter, a digit, a space, an ASCII punctuation character that is
+ *       no metacharacter, {@code .}, or a backslash before a character of the single-character
+ *       escape set of XPath;
+ *   <li>a character class holds the same literal characters, escapes, and ranges of two digits or
+ *       of two letters of one case, and may be negated;
  *   <li>a group has no prefix such as {@code (?:}, and holds every alternation;
  *   <li>a quantifier is {@code ?}, {@code *}, {@code +}, {@code {n}}, {@code {n,}} or {@code
  *       {n,m}}, and nothing follows it that would make it lazy or possessive.
  * </ul>
  *
- * An alternation outside a group is refused because {@code ^a|b$} anchors one branch each on an
+ * The metacharacters are {@code . \ ? * + { } ( ) [ ] | ^ $}, and {@code -} inside a class. The
+ * escape set is the one of XPath and XQuery Functions and Operators 3.1, section 5.6.1: {@code n},
+ * {@code r}, {@code t}, and a backslash before {@code \ | . ? * + ( ) { } - [ ] ^ $}. Any other
+ * escape is an error in XPath, so a pattern that holds one is refused and not read as the escaped
+ * character. {@code \n}, {@code \r} and {@code \t} are a line feed, a carriage return and a tab
+ * on Postgres too, in a class and outside one.
+ *
+ * <p>An alternation outside a group is refused because {@code ^a|b$} anchors one branch each on an
  * engine that searches and both on an engine that matches the whole value.
  *
  * <p>Postgres is the one engine that was run against every construct of the core. It reads one of
@@ -41,12 +50,19 @@ import java.util.regex.Pattern;
  * XPath matches neither. So a pattern is written for Postgres with the class of every character
  * but those two in place of each {@code .}. The rest it reads as XPath does. {@code $} matches at
  * the very end only, a range in a class goes by code point whatever the collation, a negated
- * class matches a line break, and a backslash before a punctuation character is that character.
+ * class matches a line break, and each escape of the set above is the character it names.
  */
 final class OntologyPortablePattern {
   private static final Pattern COUNT = Pattern.compile("0|[1-9][0-9]{0,2}");
   private static final String ANY_BUT_A_LINE_BREAK = "[^\\n\\r]";
   private static final String QUANTIFIERS = "?*+{";
+
+  /** Every character that XPath reads as syntax outside a class. {@code -} joins them inside one. */
+  private static final String METACHARACTERS = ".\\?*+{}()[]|^$";
+
+  /** The characters after a backslash that XPath reads: the escape set of its single characters. */
+  private static final String ESCAPABLE = "nrt\\|.?*+(){}-[]^$";
+
   private static final int MOST_REPEATS = 255;
   private static final char LAST_ASCII = '~';
   private final String body;
@@ -99,7 +115,7 @@ final class OntologyPortablePattern {
 
   private boolean atom() {
     final char next = body.charAt(at);
-    if (isPlain(next) || next == '.') {
+    if (isLiteral(next) || next == '.') {
       wildcards.set(at, next == '.');
       at++;
       return true;
@@ -112,19 +128,25 @@ final class OntologyPortablePattern {
     };
   }
 
-  private static boolean isPlain(final char character) {
-    return character == ' ' || character <= LAST_ASCII && Character.isLetterOrDigit(character);
+  private static boolean isAlphanumeric(final char character) {
+    return character <= LAST_ASCII && Character.isLetterOrDigit(character);
   }
 
-  /** A backslash before a punctuation character, which is read as that character. */
+  /** A character that stands for itself outside a class. */
+  private static boolean isLiteral(final char character) {
+    return character >= ' ' && character <= LAST_ASCII && METACHARACTERS.indexOf(character) < 0;
+  }
+
+  /** A character that stands for itself inside a class, where {@code -} is syntax too. */
+  private static boolean isClassLiteral(final char character) {
+    return isLiteral(character) && character != '-';
+  }
+
+  /** A backslash before a character of the escape set, which XPath reads and Postgres agrees on. */
   private boolean escaped() {
-    final boolean punctuation =
-        at + 1 < body.length()
-            && body.charAt(at + 1) > ' '
-            && body.charAt(at + 1) <= LAST_ASCII
-            && !Character.isLetterOrDigit(body.charAt(at + 1));
+    final boolean known = at + 1 < body.length() && ESCAPABLE.indexOf(body.charAt(at + 1)) >= 0;
     at += 2;
-    return punctuation;
+    return known;
   }
 
   private boolean characterClass() {
@@ -139,10 +161,16 @@ final class OntologyPortablePattern {
     return at > first && more() && body.charAt(at++) == ']';
   }
 
-  /** One plain character of a class, or a range of two digits or of two letters of one case. */
+  /**
+   * One literal character or escape of a class, or a range of two digits or of two letters of one
+   * case.
+   */
   private boolean member() {
+    if (body.charAt(at) == '\\') {
+      return escaped();
+    }
     final char low = body.charAt(at++);
-    if (!isPlain(low)) {
+    if (!isClassLiteral(low)) {
       return false;
     }
     if (!more() || body.charAt(at) != '-') {
@@ -150,10 +178,10 @@ final class OntologyPortablePattern {
     }
     final char high = at + 1 < body.length() ? body.charAt(at + 1) : ' ';
     at += 2;
-    return isPlain(high)
+    return isAlphanumeric(low)
+        && isAlphanumeric(high)
         && low <= high
-        && Character.getType(low) == Character.getType(high)
-        && low != ' ';
+        && Character.getType(low) == Character.getType(high);
   }
 
   private boolean group() {

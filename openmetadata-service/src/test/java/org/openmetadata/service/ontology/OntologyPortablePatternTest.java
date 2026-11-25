@@ -16,8 +16,11 @@ package org.openmetadata.service.ontology;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Optional;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -40,7 +43,23 @@ class OntologyPortablePatternTest {
         "^(ab|cd)$",
         "^(a(b|c))+d$",
         "^(a|b)(c|d)$",
-        "^[0-9]{4}\\-[0-9]{2}\\-[0-9]{2}$"
+        "^[0-9]{4}\\-[0-9]{2}\\-[0-9]{2}$",
+        "^O'Brien$",
+        "^a:b$",
+        "^:name$",
+        "^[^@ ]+@[^@ ]+$",
+        "^[A-Z]{2}-[0-9]{4}$",
+        "^a_b$",
+        "^a\\tb$",
+        "^a\\nb\\rc$",
+        "^[^\\n\\r]*$",
+        "^[\\t ]+$",
+        "^[a\\-z]+$",
+        "^x'\\); DROP TABLE t; --$",
+        "^x'\\) OR 1=1 --$",
+        "^a\\\\b$",
+        "^\\$1$",
+        "^[!\"#%&',/:;<=>@_`~]+$"
       })
   void writesAPatternInsideTheCommonCoreAsItIsGiven(final String pattern) {
     assertEquals(Optional.of(pattern), OntologyPortablePattern.forPostgres(pattern));
@@ -55,7 +74,9 @@ class OntologyPortablePatternTest {
         "^.*$ => ^[^\\n\\r]*$",
         "^a\\.b.$ => ^a\\.b[^\\n\\r]$",
         "^(a|.)+.{2,3}$ => ^(a|[^\\n\\r])+[^\\n\\r]{2,3}$",
-        "^[a-z]+.[0-9]$ => ^[a-z]+[^\\n\\r][0-9]$"
+        "^[a-z]+.[0-9]$ => ^[a-z]+[^\\n\\r][0-9]$",
+        "^O'Brien.$ => ^O'Brien[^\\n\\r]$",
+        "^a.\\tb$ => ^a[^\\n\\r]\\tb$"
       })
   void writesAWildcardAsEveryCharacterButALineBreak(final String pattern, final String written) {
     assertEquals(Optional.of(written), OntologyPortablePattern.forPostgres(pattern));
@@ -101,14 +122,87 @@ class OntologyPortablePatternTest {
         "^[a-é]$",
         "^[0-٣]$",
         "^[\\d]$",
-        "^[a\\-z]$",
         "^[.]$",
         "^[[:alpha:]]$",
-        "^a_b$",
         "^café$",
-        "^a\tb$"
+        "^a\tb$",
+        "^a}$",
+        "^a]$",
+        "^{2}$",
+        "^a{$",
+        "^[a-]$",
+        "^[-a]$",
+        "^[a^]$",
+        "^[a$]$",
+        "^[a|b]$",
+        "^[(]$",
+        "^[?]$",
+        "^[a{]$",
+        "^[\\d]$",
+        "^\\D$",
+        "^\\s$",
+        "^\\S$",
+        "^\\W$",
+        "^\\i$",
+        "^\\I$",
+        "^\\c$",
+        "^\\C$",
+        "^\\p{L}$",
+        "^\\P{L}$",
+        "^O\\'Brien$",
+        "^a\\:b$",
+        "^\\@$",
+        "^\\;$",
+        "^\\=$",
+        "^\\_$",
+        "^\\ $",
+        "^\\é$",
+        "^a\\é$",
+        "^[\\@]$",
+        "^x\\'\\)\\; DROP TABLE t\\; \\-\\-$"
       })
   void refusesAPatternOutsideTheCommonCore(final String pattern) {
     assertEquals(Optional.empty(), OntologyPortablePattern.forPostgres(pattern), pattern);
+  }
+
+  /** The escapes of XPath's single characters: XPath and XQuery Functions and Operators 3.1, 5.6.1. */
+  private static final String XPATH_ESCAPES = "nrt\\|.?*+(){}-[]^$";
+
+  private static final String METACHARACTERS = ".\\?*+{}()[]|^$";
+
+  @ParameterizedTest
+  @MethodSource("asciiAfterABackslash")
+  void takesABackslashBeforeACharacterOfTheXPathEscapeSetOnly(final char escaped) {
+    final boolean read = XPATH_ESCAPES.indexOf(escaped) >= 0;
+    assertEquals(
+        read,
+        OntologyPortablePattern.forPostgres("^\\" + escaped + "$").isPresent(),
+        "outside a class, backslash then " + escaped);
+    assertEquals(
+        read,
+        OntologyPortablePattern.forPostgres("^[a\\" + escaped + "]$").isPresent(),
+        "inside a class, backslash then " + escaped);
+  }
+
+  @ParameterizedTest
+  @MethodSource("asciiPunctuationWithoutMetacharacters")
+  void takesAnAsciiPunctuationCharacterThatIsNoMetacharacterAsItself(final char punctuation) {
+    final String outside = "^a" + punctuation + "b$";
+    assertEquals(Optional.of(outside), OntologyPortablePattern.forPostgres(outside));
+    final String inside = "^[a" + punctuation + "b]$";
+    if (punctuation != '-') {
+      assertEquals(Optional.of(inside), OntologyPortablePattern.forPostgres(inside));
+    }
+  }
+
+  static Stream<Character> asciiAfterABackslash() {
+    return IntStream.rangeClosed(' ', '~').mapToObj(code -> (char) code);
+  }
+
+  static Stream<Character> asciiPunctuationWithoutMetacharacters() {
+    return IntStream.rangeClosed('!', '~')
+        .mapToObj(code -> (char) code)
+        .filter(character -> !Character.isLetterOrDigit(character))
+        .filter(character -> METACHARACTERS.indexOf(character) < 0);
   }
 }

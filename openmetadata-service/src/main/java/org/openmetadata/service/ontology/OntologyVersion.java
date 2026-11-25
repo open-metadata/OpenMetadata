@@ -90,15 +90,22 @@ sealed interface OntologyVersion {
 
   /**
    * The ids of the definitions among {@code read} that the caller may view. They are definitions
-   * of one type, read from this version whoever asks. The working draft checks the live working
-   * rows. A release checks the definitions as released, so one whose working row is deleted
-   * since is still found.
+   * of one type, read from this version whoever asks, and they are authorized as they were read,
+   * with no second read. A row that changed between a second read and the first would be compiled
+   * from one and authorized from the other. The rows of a release are the definitions as released,
+   * so one whose working row is deleted since is still found. The rows of the working draft are
+   * the live working rows. The caller's right is the policy input that the catalog holds now for
+   * the id: owners, domains and reviewers, loaded onto the rows.
    */
-  Set<UUID> viewable(
-      OntologyBindingAccess catalog,
-      Access access,
-      String entityType,
-      List<? extends OntologyDefinition> read);
+  default Set<UUID> viewable(
+      final OntologyBindingAccess catalog,
+      final Access access,
+      final String entityType,
+      final List<? extends OntologyDefinition> read) {
+    return read.isEmpty()
+        ? Set.of()
+        : Set.copyOf(catalog.viewable(access, entityType, read).keySet());
+  }
 
   /**
    * The id of the one class this version declares with one of {@code iris}, empty when it has
@@ -176,16 +183,6 @@ sealed interface OntologyVersion {
     }
 
     @Override
-    public Set<UUID> viewable(
-        final OntologyBindingAccess catalog,
-        final Access access,
-        final String entityType,
-        final List<? extends OntologyDefinition> read) {
-      final List<UUID> ids = read.stream().map(OntologyDefinition::getId).toList();
-      return Set.copyOf(catalog.viewable(access, entityType, ids).keySet());
-    }
-
-    @Override
     public Optional<UUID> classNamed(
         final OntologyConceptBindingStore store, final UUID ontologyId, final List<URI> iris) {
       return store.liveConcepts(ontologyId, iris).stream().findFirst().map(OntologyConcept::getId);
@@ -246,17 +243,6 @@ sealed interface OntologyVersion {
           .withReleaseId(release.getId())
           .withReleaseRevision(release.getReleaseRevision())
           .withSemanticVersion(release.getSemanticVersion());
-    }
-
-    @Override
-    public Set<UUID> viewable(
-        final OntologyBindingAccess catalog,
-        final Access access,
-        final String entityType,
-        final List<? extends OntologyDefinition> read) {
-      return read.isEmpty()
-          ? Set.of()
-          : Set.copyOf(catalog.viewable(access, entityType, read).keySet());
     }
 
     /**

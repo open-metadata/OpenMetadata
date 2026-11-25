@@ -24,8 +24,11 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.REPEATED_C
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.bound;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.contributing;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.data;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.identity;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.integer;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.table;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.text;
 import static org.openmetadata.service.ontology.OntologyShapeCheckModel.FILTERED_TARGET;
 import static org.openmetadata.service.ontology.OntologyShapeCheckModel.TWO_COLUMN_RELATION;
 import static org.openmetadata.service.ontology.OntologyShapeCheckModel.limit;
@@ -195,6 +198,39 @@ class OntologyShapeCheckCompilerTest {
         probe(
             FewerValues.class, filtered.check("Person", filtered.on("personName").withMinCount(1)));
     assertEquals(OntologyRowFilterOperator.EQUALS, people.reach().identity().filter().operator());
+  }
+
+  @Test
+  void minCountOneOnAContributingColumnNamedLikeAKeyColumnOfTheIdentityTableIsNotHeld() {
+    final Shape keyNamedTwice =
+        new Shape(
+            "keyNamedTwice",
+            List.of(
+                table("customers", List.of(integer("customer_id"), text("name"))),
+                table("addresses", List.of(integer("customer_id"), text("city")))),
+            List.of("Customer"),
+            List.of(
+                data("customerName", true, "Customer"), data("addressOwner", false, "Customer")),
+            List.of(
+                identity(
+                    "Customer",
+                    "customers",
+                    List.of("customer_id"),
+                    null,
+                    bound("customerName", "name")),
+                contributing(
+                    "Customer",
+                    "addresses",
+                    List.of("customer_id"),
+                    bound("addressOwner", "customer_id"))),
+            List.of());
+    final OntologyShapeCheckModel model = shape(keyNamedTwice);
+    final TableCheck check = model.check("Customer", model.on("addressOwner").withMinCount(1));
+    final FewerValues probe = probe(FewerValues.class, check);
+    assertEquals("addresses", check.place().holder().table().getName());
+    assertEquals(List.of(List.of("customer_id")), probe.columns());
+    assertEquals("addresses", probe.reach().holder().table().table().getName());
+    assertEquals(1, probe.count());
   }
 
   @Test
@@ -413,7 +449,7 @@ class OntologyShapeCheckCompilerTest {
   @Test
   void patternOnATextColumnCountsRecordsWithAValueThatDoesNotMatch() {
     final OntologyShapeCheckModel model = customers();
-    final String pattern = "^[a-z]+\\@example\\.org$";
+    final String pattern = "^[a-z]+@example\\.org$";
     final TableCheck check =
         model.check("Customer", model.on("customerEmail").withPattern(pattern));
     final Unmatched probe = probe(Unmatched.class, check);

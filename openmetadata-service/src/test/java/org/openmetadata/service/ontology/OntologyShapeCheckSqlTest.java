@@ -254,9 +254,8 @@ class OntologyShapeCheckSqlTest {
         SELECT DISTINCT t0.id AS k0
         FROM shop.customers t0
         WHERE t0.id IS NOT NULL
-          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+[^\\\\n\\\\r]\\\\@example\\\\.org$')""",
-        keys(
-            model, "Customer", model.on("customerEmail").withPattern("^[a-z]+.\\@example\\.org$")));
+          AND NOT (CAST(t0.email AS text) COLLATE "C" ~ E'^[a-z]+[^\\\\n\\\\r]@example\\\\.org$')""",
+        keys(model, "Customer", model.on("customerEmail").withPattern("^[a-z]+.@example\\.org$")));
   }
 
   @Test

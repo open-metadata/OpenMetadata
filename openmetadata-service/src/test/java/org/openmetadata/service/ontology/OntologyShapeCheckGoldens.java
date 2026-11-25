@@ -44,8 +44,8 @@ import org.openmetadata.service.ontology.sql.SqlEngineFamily;
 final class OntologyShapeCheckGoldens {
   static final String DIRECTORY = "ontology/shape-checks";
 
-  /** A wildcard, an escaped dot that is no wildcard, and a colon and a quote that a string escapes. */
-  private static final String PATTERN = "^[A-Z][a-z0-9]+.(\\:|\\.|\\')*[^ ]{2,}$";
+  /** A wildcard, an escaped dot that is no wildcard, an escaped backslash, and a colon and a quote that a string writes. */
+  private static final String PATTERN = "^[A-Z][a-z0-9]+.(:|\\.|'|\\\\)*[^ ]{2,}$";
 
   private OntologyShapeCheckGoldens() {}
 
@@ -102,7 +102,8 @@ final class OntologyShapeCheckGoldens {
               .withDisplayName(text)
               .withDescription(text)
               .withFullyQualifiedName(text);
-      return OntologyShapeCheckAnswer.shapes(facts, List.of(shape), new Hidden(Set.of(), Set.of()))
+      return OntologyShapeCheckAnswer.shapes(
+              facts, List.of(shape), new Hidden(Set.of(), Set.of(), Set.of()))
           .getFirst();
     }
 

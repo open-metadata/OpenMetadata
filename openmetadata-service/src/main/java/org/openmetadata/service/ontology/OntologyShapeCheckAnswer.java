@@ -28,6 +28,7 @@ import org.openmetadata.schema.api.data.OntologyShapePart;
 import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.ontology.OntologyPartOutcome.Check;
@@ -48,7 +49,8 @@ import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
  * caller. What a caller may not view is masked here, in one step after it. A constraint that rests
  * on a table the caller may not view answers {@code hidden} for each part it states, and says
  * nothing else about it. A constraint about a property the caller may not view answers the same,
- * and does not name the property either.
+ * and does not name the property either. So does a constraint whose {@code class} part names a
+ * class the caller may not view, which keeps its path because the caller may view the property.
  */
 final class OntologyShapeCheckAnswer {
   /** The table test that runs a statement written for the check. */
@@ -83,8 +85,10 @@ final class OntologyShapeCheckAnswer {
    *
    * @param tables the ids of the tables that exist and that the caller may not view
    * @param paths the IRIs of the properties of the constraints that the caller may not view
+   * @param classes the IRIs of the classes that the {@code class} parts name and that the caller may
+   *     not view
    */
-  record Hidden(Set<UUID> tables, Set<URI> paths) {}
+  record Hidden(Set<UUID> tables, Set<URI> paths, Set<URI> classes) {}
 
   /** The part of one constraint of one shape that a test checks. */
   private record Named(UUID shapeId, String constraintId, OntologyShapePart part) {}
@@ -113,7 +117,9 @@ final class OntologyShapeCheckAnswer {
     final URI path = found.constraint().getPath();
     final boolean aboutHiddenProperty = hidden.paths().contains(path);
     final boolean masked =
-        aboutHiddenProperty || found.rests().stream().anyMatch(hidden.tables()::contains);
+        aboutHiddenProperty
+            || namesHiddenClass(found.constraint())
+            || found.rests().stream().anyMatch(hidden.tables()::contains);
     return new OntologyCheckedConstraint()
         .withId(id)
         .withPath(aboutHiddenProperty ? null : path)
@@ -123,6 +129,10 @@ final class OntologyShapeCheckAnswer {
                 : found.parts().stream()
                     .map(part -> part(new Named(shapeId, id, part.part()), part.outcome()))
                     .toList());
+  }
+
+  private boolean namesHiddenClass(final OntologyShapeConstraint constraint) {
+    return constraint.getClassIri() != null && hidden.classes().contains(constraint.getClassIri());
   }
 
   /** One entry for each part, so the number of answers the tables gave is not told either. */
