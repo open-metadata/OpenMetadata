@@ -1533,3 +1533,27 @@ def test_invalid_personal_date_entity_configuration_does_not_abort_other_rules()
     labels = _processor(classification, [tag]).create_column_tag_labels(column, ["alice@example.com"])
     assert [label.tagFQN.root for label in labels] == ["General.Contact"]
     assert labels[0].metadata.recognizer.recognizerName == "EmailRecognizer"
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        "1990-04-12T01:02:xx",
+        "1990-04-12T01:02:03.abc",
+        "1990-04-12T01:02:03Z.invalid",
+        "1990-04-12 01:02:xx",
+        "1990-04-12T01:02:.abc",
+    ],
+)
+@pytest.mark.parametrize("evidence_source", ["label", "column", "mapping"])
+def test_default_personal_date_processor_rejects_malformed_timestamp_tokens(shipped_pii, timestamp, evidence_source):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    column_name = "dob" if evidence_source == "column" else "notes"
+    sample = (
+        {"dob": timestamp}
+        if evidence_source == "mapping"
+        else (f"dob: {timestamp}" if evidence_source == "label" else timestamp)
+    )
+    column = Column(name=column_name, fullyQualifiedName=f"db.schema.table.{column_name}", dataType=DataType.STRING)
+    assert _processor(classification, [tag]).create_column_tag_labels(column, [sample]) == []

@@ -33,9 +33,11 @@ _PERSONAL_PATHS = tuple(
 _GENERIC_CONTEXT = frozenset(
     {"date", "dates", "time", "times", "datetime", "timestamp", "ts", "dt", "day", "month", "year"}
 )
+_DATE_TOKEN_CONTINUATION = r"[\w+/-]|[:.][^\s\"'(),;{}\[\]]"
 _ISO_DATETIME = re.compile(
     r"(?<![\w.+/-])\d{4}-\d{2}-\d{2}[T ]\d{2}:[0-5]\d"
-    r"(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?[0-5]\d)?(?![\w+/-]|[:.]\d)"
+    r"(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?[0-5]\d)?"
+    rf"(?!{_DATE_TOKEN_CONTINUATION})"
 )
 _LABEL_TOKENS = re.compile(r"[^\W_]+")
 # Labels may be separated by a short copula/punctuation, never another field or clause.
@@ -94,14 +96,7 @@ class PersonalDateRecognizer(EntityRecognizer):
             0 <= start < end <= min(len(text), MAX_NLP_TEXT_LENGTH)
             and not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", text[start:end]) and re.match(r"[T ]\d{2}:", text[end:]))
             and not (start and (text[start - 1].isalnum() or text[start - 1] in "_./+-"))
-            and not (
-                end < len(text)
-                and (
-                    text[end].isalnum()
-                    or text[end] in "_/+-"
-                    or (text[end] in ".:" and text[end + 1 : end + 2].isdigit())
-                )
-            )
+            and not re.match(_DATE_TOKEN_CONTINUATION, text[end:])
         )
 
     def _attribute(self, candidate: RecognizerResult) -> RecognizerResult:

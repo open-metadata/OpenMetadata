@@ -92,6 +92,11 @@ def test_each_date_has_its_own_clause(artifacts):
         "1990-04-12 99:99:99",
         "1990-04-12T01:02:03+02:99",
         "1990-04-12T12:30:00Zjunk",
+        "1990-04-12T01:02:xx",
+        "1990-04-12T01:02:03.abc",
+        "1990-04-12T01:02:03Z.invalid",
+        "1990-04-12 01:02:xx",
+        "1990-04-12T01:02:.abc",
     ],
 )
 def test_personal_context_does_not_validate_numbers_or_malformed_dates(text, artifacts):
@@ -201,3 +206,24 @@ def test_distinct_key_carriers_do_not_change_shared_artifacts(artifacts):
     assert rec.enhance_using_context("1990-04-12", raw, [], personal)
     assert rec.enhance_using_context("1990-04-12", raw, [], operational) == []
     assert personal.to_json() == operational.to_json() == base.to_json()
+
+
+@pytest.mark.parametrize("suffix", [":xx", ".abc", ":.abc"])
+def test_adjacent_label_does_not_admit_malformed_timestamp_prefix(suffix, artifacts):
+    text = f"dob: 1990-04-12T01:02{suffix}"
+    assert recognize(PersonalDateRecognizer(), text, artifacts) == []
+
+
+@pytest.mark.parametrize(
+    "text,date_text",
+    [
+        ("1990-04-12: date of birth", "1990-04-12"),
+        ("1990-04-12 = dob", "1990-04-12"),
+        ("dob: 1990-04-12T01:02:03Z.", "1990-04-12T01:02:03Z"),
+        ('"dob": "1990-04-12T01:02:03+02:00"', "1990-04-12T01:02:03+02:00"),
+        ("1990-04-12T01:02:03Z: date of birth", "1990-04-12T01:02:03Z"),
+    ],
+)
+def test_date_token_boundaries_preserve_label_separators_and_terminal_punctuation(text, date_text, artifacts):
+    results = recognize(PersonalDateRecognizer(), text, artifacts)
+    assert {text[result.start : result.end] for result in results} == {date_text}
