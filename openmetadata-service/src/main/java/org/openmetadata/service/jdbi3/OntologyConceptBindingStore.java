@@ -404,20 +404,25 @@ public final class OntologyConceptBindingStore {
 
   public Set<String> ancestors(final OntologyConcept concept) {
     final String start = concept.getIri().toString();
-    return OntologyClassHierarchy.reachable(
-        namedParentsAbove(concept.getOntology().getId(), Set.of(start)), Set.of(start));
+    final Set<String> reached =
+        OntologyClassHierarchy.reachable(
+            namedParentsAbove(concept.getOntology().getId(), Set.of(start)), Set.of(start));
+    requireBound(reached.size());
+    return reached;
   }
 
   /**
    * The named parents of every class that a walk up from {@code starts} reaches, by the IRI of the
    * class. One statement reads each level for the whole frontier, so the statements are one per
-   * level whatever the number of starts.
+   * level whatever the number of starts. The walk is bound as a whole, by the classes it finds above
+   * the starts and by the axioms it reads. The starts themselves are not counted.
    */
   public Map<String, Set<String>> namedParentsAbove(
       final UUID ontologyId, final Collection<String> starts) {
     final Map<String, Set<String>> parents = new HashMap<>();
     final Set<String> visited = new HashSet<>(starts);
-    Set<String> pending = Set.copyOf(starts);
+    final int startCount = visited.size();
+    Set<String> pending = Set.copyOf(visited);
     int traversed = 0;
     while (!pending.isEmpty()) {
       final var axioms =
@@ -428,7 +433,7 @@ public final class OntologyConceptBindingStore {
                   MAX_ANCESTORS + 1,
                   "");
       traversed += axioms.size();
-      requireBound(Math.max(visited.size(), traversed));
+      requireBound(Math.max(visited.size() - startCount, traversed));
       pending = levelAbove(axioms, pending, visited, parents);
       visited.addAll(pending);
     }
