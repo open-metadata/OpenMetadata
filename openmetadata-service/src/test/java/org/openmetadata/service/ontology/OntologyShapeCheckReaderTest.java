@@ -54,6 +54,8 @@ import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -163,6 +165,62 @@ class OntologyShapeCheckReaderTest {
     assertEquals(after, read.facts().targets().get(PERSON_IRI).identity().row());
     verify(store, times(2)).identityFirstTables(List.of(ORDER), 101);
     verify(store, times(2)).identityRows(List.of(PERSON));
+  }
+
+  @Test
+  void filteredClassesAreReadForTheirSubclassesInOneReadOfTheRowsAndOneQuestion() {
+    final UUID placer = new UUID(5, 1);
+    final UUID buyer = new UUID(5, 2);
+    final URI placerIri = URI.create("https://example.org/shop#Placer");
+    final URI buyerIri = URI.create("https://example.org/shop#Buyer");
+    final OntologyConcept subOfPerson =
+        new OntologyConcept()
+            .withId(placer)
+            .withIri(placerIri)
+            .withOntology(new EntityReference().withId(ONTOLOGY));
+    final OntologyConcept unrelated =
+        new OntologyConcept()
+            .withId(buyer)
+            .withIri(buyerIri)
+            .withOntology(new EntityReference().withId(ONTOLOGY));
+    final BindingRow person = filtered(PERSON, 2, OntologyBindingRole.IDENTITY);
+    final BindingRow product = filtered(new UUID(4, 1), 3, OntologyBindingRole.IDENTITY);
+    when(store.shapesNamingClass(ONTOLOGY, ORDER_IRI, MOST_SHAPES_OF_A_DRAFT))
+        .thenReturn(
+            List.of(
+                shape(
+                    1,
+                    "a",
+                    ORDER_IRI,
+                    on(PLACED_BY_IRI).withClassIri(PERSON_IRI),
+                    on(CHANNEL_IRI).withId("c2").withClassIri(PRODUCT_IRI))));
+    when(store.liveConcepts(ONTOLOGY, Set.of(PERSON_IRI, PRODUCT_IRI)))
+        .thenReturn(
+            List.of(
+                new OntologyConcept().withId(PERSON).withIri(PERSON_IRI),
+                new OntologyConcept().withId(product.conceptId()).withIri(PRODUCT_IRI)));
+    when(store.identityFirstTables(List.of(ORDER), 101))
+        .thenReturn(List.of(row(1, OntologyBindingRole.IDENTITY)));
+    when(store.identityRows(anyCollection())).thenReturn(List.of(person, product));
+    when(store.firstForAssets(anyCollection(), eq(101)))
+        .thenReturn(
+            List.of(
+                person,
+                row(placer, 2, OntologyBindingRole.IDENTITY),
+                product,
+                row(buyer, 3, OntologyBindingRole.IDENTITY)));
+    when(store.liveConcepts(ArgumentMatchers.<Collection<UUID>>any()))
+        .thenReturn(List.of(subOfPerson, unrelated));
+    when(store.ancestors(subOfPerson))
+        .thenReturn(Set.of(placerIri.toString(), PERSON_IRI.toString()));
+    when(store.ancestors(unrelated)).thenReturn(Set.of(buyerIri.toString()));
+
+    final Read read = reader.read(null, DRAFT_ORDER);
+
+    assertEquals(true, read.facts().targets().get(PERSON_IRI).subclassSharesTable());
+    assertEquals(false, read.facts().targets().get(PRODUCT_IRI).subclassSharesTable());
+    verify(store, times(1)).firstForAssets(anyCollection(), eq(101));
+    verify(store, times(1)).liveConcepts(ArgumentMatchers.<Collection<UUID>>any());
   }
 
   @Test
@@ -395,6 +453,23 @@ class OntologyShapeCheckReaderTest {
 
   private static BindingRow row(final int table, final OntologyBindingRole role) {
     return row(ORDER, table, role);
+  }
+
+  private static BindingRow filtered(
+      final UUID type, final int table, final OntologyBindingRole role) {
+    final BindingRow plain = row(type, table, role);
+    return new BindingRow(
+        plain.conceptId(),
+        plain.assetId(),
+        plain.assetType(),
+        plain.assetFqnHash(),
+        plain.columns(),
+        plain.role(),
+        plain.subjectKey(),
+        new OntologyRowFilter()
+            .withColumn(List.of("title"))
+            .withOperator(OntologyRowFilterOperator.NOT_EQUALS)
+            .withValue("x"));
   }
 
   private static BindingRow row(final UUID type, final int table, final OntologyBindingRole role) {
