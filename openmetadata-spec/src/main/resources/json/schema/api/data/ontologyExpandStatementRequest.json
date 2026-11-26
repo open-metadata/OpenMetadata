@@ -20,7 +20,7 @@
       "$ref": "ontologyStatementPlan.json#/definitions/direction"
     },
     "after": {
-      "description": "The key of the last related record the client holds, in the key order of the related class, with the shape and the typing of `key`. The statement then returns the related records whose key comes after it. Leave it out to start at the first related record. A value of the wrong type for its column, or the wrong number of values, is a 400.",
+      "description": "The key of the last related record the client holds, in the key order of the related class, with the shape and the typing of `key`. The statement then returns the related records whose key comes after it. Leave it out, or send an empty list, to start at the first related record. A value of the wrong type for its column, or a number of values other than the key has, is a 400.",
       "$ref": "ontologyStatementPlan.json#/definitions/key"
     },
     "relatedClass": {

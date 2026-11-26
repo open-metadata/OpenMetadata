@@ -258,8 +258,10 @@ public final class OntologyConceptSqlGenerator {
   /**
    * The records that one record relates to: the key of the start record, then the key and the
    * display name of each related record. It asks for one row more than a page holds. The rows are
-   * ordered by the key of the related record, in key order, and a non-null {@code after} keeps
-   * only the related records whose key comes after it
+   * ordered by the key of the related record, in key order, and an {@code after} that holds values
+   * keeps only the related records whose key comes after it. A null or an empty {@code after}
+   * starts at the first related record, because a request that leaves the field out reads as an
+   * empty list
    * (ADR:2026-11-22-record-statements-start-from-the-identity-table).
    */
   static RecordStatement expand(
@@ -267,8 +269,9 @@ public final class OntologyConceptSqlGenerator {
     final MappedTable identity = path.start().identity();
     final List<TypedValue> values = TypedValues.key(identity.key(), key);
     final MappedTable related = path.related().identity();
+    final boolean continued = after != null && !after.isEmpty();
     final List<TypedValue> following =
-        after == null ? List.of() : TypedValues.key(related.key(), after, AFTER);
+        continued ? TypedValues.key(related.key(), after, AFTER) : List.of();
     final String last = alias(path.joins().size());
     final Draft draft = new Draft(identity);
     draft.list.key(path.start(), FIRST).key(path.related(), last).displayName(path.related(), last);
@@ -276,7 +279,7 @@ public final class OntologyConceptSqlGenerator {
     chain(draft, path);
     keyEquals(draft.select, identity, values);
     chainFilters(draft.select, path);
-    if (after != null) {
+    if (continued) {
       keyAfter(draft.select, related, following, last);
     }
     orderByKey(draft.select, related, last);

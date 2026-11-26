@@ -170,6 +170,12 @@ public final class OntologyMappingShapes {
           name, kind, type, matchText, key, relation, direction, columns, rows, counted, after);
     }
 
+    /** The same ask about another record. */
+    public Ask withKey(final List<Object> record) {
+      return new Ask(
+          name, kind, type, matchText, record, relation, direction, columns, rows, measure, after);
+    }
+
     /** The same ask that starts after another key. */
     public Ask withAfter(final List<Object> last) {
       return new Ask(

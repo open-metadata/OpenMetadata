@@ -475,11 +475,8 @@ class OntologyExpandStatementTest {
                 () -> expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of("a", 1, 2)))
             .getMessage());
     assertEquals(
-        "The after key has 2 columns but the request gives 0 values",
-        assertThrows(
-                BadRequestException.class,
-                () -> expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of()))
-            .getMessage());
+        sql(expand(model, "Account", "postedTo", INVERSE, List.of(1))),
+        sql(expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of())));
   }
 
   private static OntologyMappingShapeModel model(final Shape shape, final String serviceType) {
