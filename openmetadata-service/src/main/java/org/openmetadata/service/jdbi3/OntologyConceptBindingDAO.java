@@ -163,6 +163,19 @@ public interface OntologyConceptBindingDAO {
   List<BindingRow> listForAssetAfter(
       @BindUUID("assetId") UUID assetId, @Bind("after") String after, @Bind("limit") int limit);
 
+  /** The first {@code perAsset} rows of each asset in concept id order, in one statement. */
+  @SqlQuery(
+      "SELECT "
+          + COLUMNS
+          + " FROM (SELECT "
+          + COLUMNS
+          + ", ROW_NUMBER() OVER (PARTITION BY assetId ORDER BY conceptId ASC) AS bindingOrder "
+          + "FROM ontology_concept_binding WHERE assetId IN (<assetIds>)) ranked "
+          + "WHERE bindingOrder <= :perAsset ORDER BY assetId ASC, conceptId ASC")
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listFirstForAssets(
+      @BindList("assetIds") List<String> assetIds, @Bind("perAsset") int perAsset);
+
   @SqlQuery(
       "SELECT "
           + COLUMNS

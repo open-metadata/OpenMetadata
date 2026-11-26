@@ -125,11 +125,14 @@ sealed interface OntologyVersion {
       OntologyConceptBindingStore store, UUID ontologyId, Collection<URI> iris);
 
   /**
-   * True when this version declares one of the classes {@code candidates} as a subclass of the
-   * class {@code iri}, however many named subclass steps apart.
+   * The IRIs among the keys of {@code candidatesByIri} for which this version declares one of the
+   * classes in the entry as a subclass of the class with that IRI, however many named subclass
+   * steps apart. All the entries are answered together, so the statements do not grow with them.
    */
-  boolean anySubclassOf(
-      OntologyConceptBindingStore store, UUID ontologyId, Collection<UUID> candidates, URI iri);
+  Set<URI> withSubclassAmong(
+      OntologyConceptBindingStore store,
+      UUID ontologyId,
+      Map<URI, ? extends Collection<UUID>> candidatesByIri);
 
   /** The active release of {@code ontology}, or a 404 that says it has none. */
   static OntologyVersion release(final CollectionDAO dao, final EntityReference ontology) {
@@ -222,14 +225,26 @@ sealed interface OntologyVersion {
     }
 
     @Override
-    public boolean anySubclassOf(
+    public Set<URI> withSubclassAmong(
         final OntologyConceptBindingStore store,
         final UUID ontologyId,
-        final Collection<UUID> candidates,
-        final URI iri) {
-      return store.liveConcepts(candidates).stream()
+        final Map<URI, ? extends Collection<UUID>> candidatesByIri) {
+      final Map<UUID, Set<String>> ancestors = new HashMap<>();
+      store
+          .liveConcepts(
+              candidatesByIri.values().stream().flatMap(Collection::stream).distinct().toList())
+          .stream()
           .filter(candidate -> ontologyId.equals(candidate.getOntology().getId()))
-          .anyMatch(candidate -> store.ancestors(candidate).contains(iri.toString()));
+          .forEach(candidate -> ancestors.put(candidate.getId(), store.ancestors(candidate)));
+      return candidatesByIri.entrySet().stream()
+          .filter(
+              entry ->
+                  entry.getValue().stream()
+                      .map(ancestors::get)
+                      .anyMatch(
+                          found -> found != null && found.contains(entry.getKey().toString())))
+          .map(Map.Entry::getKey)
+          .collect(Collectors.toSet());
     }
   }
 
@@ -316,24 +331,33 @@ sealed interface OntologyVersion {
      * whole read of a sealed release shares.
      */
     @Override
-    public boolean anySubclassOf(
+    public Set<URI> withSubclassAmong(
         final OntologyConceptBindingStore store,
         final UUID ontologyId,
-        final Collection<UUID> candidates,
-        final URI iri) {
+        final Map<URI, ? extends Collection<UUID>> candidatesByIri) {
       final List<OntologyDefinition> members =
           new OntologyReleaseReader(dao)
               .read(release, unchecked -> {}).stream()
                   .map(member -> OntologyReleaseReader.definition(release, member))
                   .toList();
-      final Set<String> starts =
+      final List<OntologyConcept> classes =
           members.stream()
               .filter(OntologyConcept.class::isInstance)
               .map(OntologyConcept.class::cast)
-              .filter(type -> candidates.contains(type.getId()))
-              .map(type -> type.getIri().toString())
-              .collect(Collectors.toSet());
-      return reaches(namedParents(members), starts, iri.toString());
+              .toList();
+      final Map<String, Set<String>> parents = namedParents(members);
+      return candidatesByIri.entrySet().stream()
+          .filter(
+              entry ->
+                  reaches(
+                      parents,
+                      classes.stream()
+                          .filter(type -> entry.getValue().contains(type.getId()))
+                          .map(type -> type.getIri().toString())
+                          .collect(Collectors.toSet()),
+                      entry.getKey().toString()))
+          .map(Map.Entry::getKey)
+          .collect(Collectors.toSet());
     }
 
     /** The named parents that the subclass axioms give each class, by the IRI of the class. */

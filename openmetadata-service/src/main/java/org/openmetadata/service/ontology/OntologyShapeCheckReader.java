@@ -318,28 +318,48 @@ final class OntologyShapeCheckReader {
       final Asked asked,
       final Collection<OntologyConcept> classes,
       final Map<UUID, BindingRow> identity) {
+    final List<OntologyConcept> filtered =
+        classes.stream()
+            .filter(type -> identity.get(type.getId()) != null)
+            .filter(type -> identity.get(type.getId()).rowFilter() != null)
+            .toList();
+    final Map<UUID, List<BindingRow>> byTable =
+        store
+            .firstForAssets(
+                filtered.stream().map(type -> identity.get(type.getId()).assetId()).toList(),
+                MOST_CLASSES_ON_A_TABLE + 1)
+            .stream()
+            .collect(Collectors.groupingBy(BindingRow::assetId));
     final Set<UUID> sharing = new HashSet<>();
-    for (final OntologyConcept type : classes) {
-      final BindingRow row = identity.get(type.getId());
-      if (row != null && row.rowFilter() != null && sharesTable(asked, type, row)) {
+    final Map<URI, List<UUID>> asking = new HashMap<>();
+    for (final OntologyConcept type : filtered) {
+      final List<BindingRow> onTable =
+          byTable.getOrDefault(identity.get(type.getId()).assetId(), List.of());
+      if (onTable.size() > MOST_CLASSES_ON_A_TABLE) {
         sharing.add(type.getId());
+      } else {
+        final List<UUID> others = identityOthers(onTable, type.getId());
+        if (!others.isEmpty()) {
+          asking.put(type.getIri(), others);
+        }
       }
     }
+    final Set<URI> subclassed =
+        asking.isEmpty()
+            ? Set.of()
+            : asked.version().withSubclassAmong(store, asked.ontologyId(), asking);
+    filtered.stream()
+        .filter(type -> subclassed.contains(type.getIri()))
+        .forEach(type -> sharing.add(type.getId()));
     return sharing;
   }
 
-  private boolean sharesTable(final Asked asked, final OntologyConcept type, final BindingRow row) {
-    final List<BindingRow> onTable =
-        store.forAssetAfter(row.assetId(), null, MOST_CLASSES_ON_A_TABLE + 1);
-    final List<UUID> others =
-        onTable.stream()
-            .filter(other -> other.role() == OntologyBindingRole.IDENTITY)
-            .map(BindingRow::conceptId)
-            .filter(id -> !id.equals(type.getId()))
-            .toList();
-    return onTable.size() > MOST_CLASSES_ON_A_TABLE
-        || (!others.isEmpty()
-            && asked.version().anySubclassOf(store, asked.ontologyId(), others, type.getIri()));
+  private static List<UUID> identityOthers(final List<BindingRow> onTable, final UUID self) {
+    return onTable.stream()
+        .filter(other -> other.role() == OntologyBindingRole.IDENTITY)
+        .map(BindingRow::conceptId)
+        .filter(id -> !id.equals(self))
+        .toList();
   }
 
   /** The id of every table an answer can rest on or name. */

@@ -52,10 +52,12 @@ import org.openmetadata.schema.api.data.OntologyShapeCheckBinding;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
@@ -90,6 +92,18 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final int DRAFT_STATEMENTS = 48;
 
   private static final int RELEASE_STATEMENTS = 56;
+
+  /**
+   * The same reads when the identity binding of every class a part names has a row filter. The
+   * filter costs one statement that reads the binding rows of all those tables, and the count does
+   * not depend on how many classes are named.
+   */
+  private static final int FILTERED_DRAFT_STATEMENTS = DRAFT_STATEMENTS + 1;
+
+  private static final int FILTERED_RELEASE_STATEMENTS = RELEASE_STATEMENTS + 1;
+
+  private static final FilterSpec NOT_X =
+      new FilterSpec("title", OntologyRowFilterOperator.NOT_EQUALS, "x");
 
   /** A shape holds at most this many of the constraints that a test declares. */
   private static final int CONSTRAINTS_OF_A_SHAPE = 5;
@@ -152,7 +166,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
    * An order class that reaches {@code classes} other classes, each through a table of its own and
    * each with an identity table of its own, so every relation can state a {@code class} part.
    */
-  private static Shape targets(final String name, final int classes) {
+  private static Shape targets(final String name, final int classes, final FilterSpec filter) {
     final List<TableSpec> tables =
         new ArrayList<>(List.of(table(name + "_orders", List.of(integer("id"), text("channel")))));
     final List<String> types = new ArrayList<>(List.of("Order"));
@@ -177,7 +191,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
               "Target" + target,
               name + "_targets" + target,
               List.of("sku"),
-              null,
+              filter,
               bound("title" + target, "title")));
       bindings.add(
           contributing(
@@ -460,14 +474,62 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
     assertReleaseReads(eight, RELEASE_STATEMENTS);
   }
 
-  /** The statements of a read of an order class whose class parts name {@code named} classes. */
+  @Test
+  void aDraftWhoseFilteredClassPartsNameOneClassIsReadInTheStatementsOfEight(
+      final TestNamespace ns) {
+    final Reads one = classParts(ns, "oneFiltered", 1, DRAFT, NOT_X);
+
+    assertEquals(List.of(1, 8, 3), sizes(one));
+    assertEquals(FILTERED_DRAFT_STATEMENTS, one.statements().size(), one::listed);
+    assertDraftReads(one, 3);
+  }
+
+  @Test
+  void aDraftWhoseFilteredClassPartsNameEightClassesIsReadInTheStatementsOfOne(
+      final TestNamespace ns) {
+    final Reads eight = classParts(ns, "eightFiltered", 8, DRAFT, NOT_X);
+
+    assertEquals(List.of(1, 8, 17), sizes(eight));
+    assertEquals(FILTERED_DRAFT_STATEMENTS, eight.statements().size(), eight::listed);
+    assertDraftReads(eight, 3);
+  }
+
+  @Test
+  void aReleaseWhoseFilteredClassPartsNameOneClassIsReadInTheStatementsOfEight(
+      final TestNamespace ns) {
+    final Reads one = classParts(ns, "oneFiltered", 1, RELEASE, NOT_X);
+
+    assertEquals(List.of(1, 8, 3), sizes(one));
+    assertReleaseReads(one, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aReleaseWhoseFilteredClassPartsNameEightClassesIsReadInTheStatementsOfOne(
+      final TestNamespace ns) {
+    final Reads eight = classParts(ns, "eightFiltered", 8, RELEASE, NOT_X);
+
+    assertEquals(List.of(1, 8, 17), sizes(eight));
+    assertReleaseReads(eight, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
   private static Reads classParts(
       final TestNamespace ns,
       final String name,
       final int named,
       final OntologyStatementVersion version) {
+    return classParts(ns, name, named, version, null);
+  }
+
+  /** The statements of a read of an order class whose class parts name {@code named} classes. */
+  private static Reads classParts(
+      final TestNamespace ns,
+      final String name,
+      final int named,
+      final OntologyStatementVersion version,
+      final FilterSpec filter) {
     final Ontology ontology = createOntology(ns, name + version.value());
-    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, targets(name, 8))) {
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, targets(name, 8, filter))) {
       fixture.bindAll();
       declareClassParts(ontology, fixture, named);
       if (version == RELEASE) {
@@ -504,9 +566,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
   /** A draft reads the shapes and the properties once, and authorizes the rows it read. */
   private static void assertDraftReads(final Reads reads) {
+    assertDraftReads(reads, 2);
+  }
+
+  private static void assertDraftReads(final Reads reads, final int bindingReads) {
     assertEquals(1, reads.of(SHAPES), reads::listed);
     assertEquals(1, reads.of(PROPERTIES), reads::listed);
-    assertEquals(2, reads.of(BINDING_ROWS), reads::listed);
+    assertEquals(bindingReads, reads.of(BINDING_ROWS), reads::listed);
     assertEquals(0, reads.of(RELEASE_MEMBERS), reads::listed);
     assertNoLock(reads);
   }
@@ -516,10 +582,15 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   }
 
   private static void assertReleaseReads(final Reads reads, final int statements) {
+    assertReleaseReads(reads, statements, 2);
+  }
+
+  private static void assertReleaseReads(
+      final Reads reads, final int statements, final int bindingReads) {
     assertEquals(statements, reads.statements().size(), reads::listed);
     assertEquals(0, reads.of(SHAPES), reads::listed);
     assertEquals(1, reads.of(PROPERTIES), reads::listed);
-    assertEquals(2, reads.of(BINDING_ROWS), reads::listed);
+    assertEquals(bindingReads, reads.of(BINDING_ROWS), reads::listed);
     assertEquals(4, reads.of(RELEASE_MEMBERS), reads::listed);
     assertNoLock(reads);
   }

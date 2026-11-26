@@ -119,6 +119,15 @@ public final class OntologyConceptBindingStore {
         .listForAssetAfter(assetId, after == null ? FIRST_PAGE : after.toString(), limit);
   }
 
+  /** The first {@code perAsset} bindings of each of these assets in concept id order. */
+  public List<BindingRow> firstForAssets(final Collection<UUID> assetIds, final int perAsset) {
+    return assetIds.isEmpty()
+        ? List.of()
+        : EntityDAO.queryInChunks(
+            assetIds.stream().map(UUID::toString).distinct().toList(),
+            chunk -> dao.ontologyConceptBindingDAO().listFirstForAssets(chunk, perAsset));
+  }
+
   public List<BindingRow> page(final UUID conceptId, final UUID after, final int limit) {
     return dao.ontologyConceptBindingDAO()
         .listAfter(conceptId, after == null ? FIRST_PAGE : after.toString(), limit);
