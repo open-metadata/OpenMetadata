@@ -490,4 +490,43 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
               .toList());
     }
   }
+
+  @Test
+  void aReleasedClassPartIsReadAsReleasedAfterItsClassIsDeleted(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "deletedClass");
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, LINK_TABLE);
+        var access = new RdfAccessFixtures("chkClD" + ns.shortPrefix())) {
+      fixture.bindAll();
+      fixture.bind(
+          new BindingSpec(
+              "Stock", "products", OntologyBindingRole.IDENTITY, List.of("sku"), null, List.of()));
+      final OntologyConcept stock = fixture.type("Stock");
+      final OntologyShape shape =
+          declare(
+              ontology,
+              fixture,
+              ORDER_SHAPE,
+              "Order",
+              on(fixture, "onStock", "contains").withClassIri(stock.getIri()));
+      final OpenMetadataClient owner =
+          callerWithout(
+              access, MetadataOperation.VIEW_BASIC, Entity.ONTOLOGY_CONCEPT, NOT_THE_OWNER);
+      owns(owner, fixture.type("Order"));
+      owns(owner, stock);
+      activate(ns, ontology);
+      final String ownerRead = answer(owner, fixture.type("Order"), RELEASE);
+      final String everyoneRead = answer(admin(), fixture.type("Order"), RELEASE);
+      assertEquals(
+          OntologyShapeCheckOutcome.CHECK,
+          parts(checks(owner, fixture.type("Order"), RELEASE), "onStock", CLASS)
+              .getFirst()
+              .getOutcome());
+
+      admin().ontologyShapes().delete(shape.getId().toString());
+      admin().ontologyConcepts().delete(stock.getId().toString());
+
+      assertEquals(ownerRead, answer(owner, fixture.type("Order"), RELEASE));
+      assertEquals(everyoneRead, answer(admin(), fixture.type("Order"), RELEASE));
+    }
+  }
 }

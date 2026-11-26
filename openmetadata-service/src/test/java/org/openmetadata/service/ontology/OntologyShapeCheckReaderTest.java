@@ -25,6 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.ClientErrorException;
@@ -318,6 +319,21 @@ class OntologyShapeCheckReaderTest {
         release.shapesTargeting(store, ONTOLOGY, ORDER_IRI).stream()
             .map(OntologyShape::getId)
             .toList());
+  }
+
+  @Test
+  void aReleaseAuthorizesTheClassRowsItWasGivenAndNotTheirIds() {
+    final OntologyConcept released =
+        new OntologyConcept().withId(new UUID(4, 1)).withIri(PRODUCT_IRI);
+    when(catalog.viewable(null, Entity.ONTOLOGY_CONCEPT, List.of(released)))
+        .thenReturn(Map.of(released.getId(), released));
+
+    final Set<UUID> viewable =
+        release(List.of()).viewable(catalog, null, Entity.ONTOLOGY_CONCEPT, List.of(released));
+
+    assertEquals(Set.of(released.getId()), viewable);
+    verify(catalog).viewable(null, Entity.ONTOLOGY_CONCEPT, List.of(released));
+    verifyNoMoreInteractions(catalog);
   }
 
   /** A sealed release whose shape members are {@code shapes}, listed a page at a time by id. */
