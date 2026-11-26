@@ -1,9 +1,9 @@
 # A shape check is exact or it is not offered
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read) · v4 2026-11-25 (the statements do not grow with the classes a `class` part names, a filtered one included) · v5 2026-11-26 (the subclass question walks the ancestors of all the sharing classes together)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read) · v4 2026-11-25 (the statements do not grow with the classes a `class` part names, a filtered one included) · v5 2026-11-26 (the subclass question walks the ancestors of all the sharing classes together, and its bound leaves the sharing classes out)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads, and the cost of the subclass question), `OntologyConceptBindingFirstRowsIT` (the cap of the first rows is per table)
+- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads, and the cost of the subclass question), `OntologyConceptBindingFirstRowsIT` (the cap of the first rows is per table), `OntologyConceptBindingStoreAncestorsTest` (the bound of the walk, the statements of chains that meet, and a class under two classes), `OntologyConceptBindingsIT` (a property of a class reached only through a second parent is applicable)
 - **Related:** ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints (the constraints that are compiled), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, the subject key and the row filter), ADR:2026-11-22-record-statements-start-from-the-identity-table (the record, and the statement builders that are reused), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (how a value reaches the text of a query)
 
 ## Context
@@ -400,3 +400,14 @@ classes with one sharing class each. `OntologyConceptBindingFirstRowsIT` guards 
 rows counts the rows of one table and not of all the tables a call reads, and
 `OntologyShapeCheckAnswerIT` guards it on a draft and a release where one table is crowded and
 another holds one subclass.
+
+The walk is bound once for all the sharing classes together, at 10,000. It counts the classes it
+finds above the sharing classes and the axioms it reads. It does not count the sharing classes
+themselves, so the bound does not shrink with the number of them. Binding inheritance counts as it
+did: the class and the classes above it, 10,000 at most. A draft whose sharing classes have more than
+10,000 classes or axioms above them together answers 400, where its release answers, because a
+release holds no such bound. The reads test asserts 53 statements from a draft where a sharing
+class reaches the named class both directly and through a longer chain, because the class that both
+chains reach is asked for once, and where it reaches the named class only through its second parent,
+and 50 where the only class on the table is one of another ontology, which is no candidate and
+leaves nothing to walk.
