@@ -1,9 +1,9 @@
 # A shape check is exact or it is not offered
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read) · v4 2026-11-25 (the statements do not grow with the classes a `class` part names, a filtered one included)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read) · v4 2026-11-25 (the statements do not grow with the classes a `class` part names, a filtered one included) · v5 2026-11-26 (the subclass question walks the ancestors of all the sharing classes together)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads)
+- **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads, and the cost of the subclass question), `OntologyConceptBindingFirstRowsIT` (the cap of the first rows is per table)
 - **Related:** ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints (the constraints that are compiled), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, the subject key and the row filter), ADR:2026-11-22-record-statements-start-from-the-identity-table (the record, and the statement builders that are reused), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (how a value reaches the text of a query)
 
 ## Context
@@ -275,7 +275,13 @@ statement locks the rows it reads. A `class` part whose class has a row filter o
 binding adds one statement that reads the binding rows of every such table together, with the
 first 101 rows of each table, so those requests run 49 and 57 whether the parts name 1 class or 8.
 When another class has its identity binding on one of those tables, one more question asks the
-version once for all the classes that have a subclass there.
+version once for all the classes that have a subclass there. On a draft that question reads the
+sharing classes in one statement and then walks the subclass steps above all of them together, one
+statement for each level of the hierarchy and one more that finds nothing above the top. So a draft
+runs 52 statements when the sharing classes are one step below the named class and 54 when they are
+three, whether one class shares the table or eight, and whether the classes of the named parts are
+1 or 8. A release runs 57 in every case, because it answers the question from its members, which it
+reads through the cache that every sealed release shares.
 
 `OntologyShapeCheckReadsIT` counts those numbers for 1, 40 and 80 constraints on a class of 6
 tables, for 40 constraints on a class of 3 tables and of 12, and for `class` parts that name 1
@@ -381,3 +387,16 @@ and another for each class that shared the table. It now reads the binding rows 
 in one statement and asks the version once for every class that may have a subclass there. A
 request with filtered identity bindings runs 49 statements from a draft and 57 from a release,
 for 1 named class and for 8.
+
+v5 (2026-11-26): the subclass question walks the ancestors of every sharing class together. The
+first form of it walked each sharing class on its own, which cost one statement for each level of
+each class, so 8 sharing classes three steps deep cost 82 statements. A draft now reads the sharing
+classes once and runs one statement for each level of the hierarchy over the whole frontier, and it
+decides each named class in memory, as a release does. It never reads every subclass axiom of the
+ontology to answer, because that would read the whole hierarchy for each answer. The same walk gives
+a class its ancestors for binding inheritance. The reads test asserts 52 and 54 statements from a
+draft for 1 and for 8 sharing classes at depths 1 and 3, 57 from a release, and 52 for 8 named
+classes with one sharing class each. `OntologyConceptBindingFirstRowsIT` guards that the cap of 101
+rows counts the rows of one table and not of all the tables a call reads, and
+`OntologyShapeCheckAnswerIT` guards it on a draft and a release where one table is crowded and
+another holds one subclass.
