@@ -15,6 +15,9 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.bindings;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.put;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.bound;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.checks;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.contributing;
@@ -44,6 +47,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -124,6 +128,21 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final int SHARED_AT_DEPTH_ONE_DRAFT_STATEMENTS = FILTERED_DRAFT_STATEMENTS + 3;
 
   private static final int SHARED_AT_DEPTH_THREE_DRAFT_STATEMENTS = FILTERED_DRAFT_STATEMENTS + 5;
+
+  /**
+   * A walk asks for the axioms of a class once. A class that two chains reach is in the frontier of
+   * the shorter chain's level, so the longer chain finds it read and the walk stops one level
+   * sooner than a single chain of the same depth: the read of the sharing classes and three levels.
+   */
+  private static final int SHARED_BY_CHAINS_THAT_MEET_DRAFT_STATEMENTS =
+      FILTERED_DRAFT_STATEMENTS + 4;
+
+  /**
+   * A class that another ontology binds on the table is no candidate. The draft reads the classes
+   * that share the table and finds nothing to walk from.
+   */
+  private static final int SHARED_ONLY_BY_ANOTHER_ONTOLOGY_DRAFT_STATEMENTS =
+      FILTERED_DRAFT_STATEMENTS + 1;
 
   private static final FilterSpec NOT_X =
       new FilterSpec("title", OntologyRowFilterOperator.NOT_EQUALS, "x");
@@ -560,6 +579,91 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
     assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(one).getOutcome());
   }
 
+  /**
+   * The sharing class is a subclass of Product directly and also through two more classes. The
+   * class that both chains reach is asked for once, so the walk reads three levels.
+   */
+  @Test
+  void aDraftWhoseSharingClassReachesTheNamedClassDirectlyAndThroughALongerChainReadsEachClassOnce(
+      final TestNamespace ns) {
+    final Reads meeting =
+        sharedBy(
+            ns,
+            "directAndLonger",
+            DRAFT,
+            (ontology, fixture) -> {
+              final OntologyConcept sharer = sharesTable(fixture, "Sharer", "products");
+              subclassOf(ontology, sharer, fixture.type("Product"));
+              subclassOf(ontology, sharer, fixture.type("LongerOne"));
+              subclassOf(ontology, fixture.type("LongerOne"), fixture.type("LongerTwo"));
+              subclassOf(ontology, fixture.type("LongerTwo"), fixture.type("Product"));
+            });
+
+    assertEquals(
+        SHARED_BY_CHAINS_THAT_MEET_DRAFT_STATEMENTS, meeting.statements().size(), meeting::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(meeting).getReason());
+    assertDraftReads(meeting, 3);
+  }
+
+  /**
+   * The sharing class has two named parents. The one that the walk reads first leads away from the
+   * named class, and only the second leads to it. The axioms are read by name, so the first is the
+   * one whose name sorts first.
+   */
+  @Test
+  void aDraftWhoseSharingClassReachesTheNamedClassOnlyThroughItsSecondParentWalksBothParents(
+      final TestNamespace ns) {
+    final Reads second =
+        sharedBy(
+            ns,
+            "secondParent",
+            DRAFT,
+            (ontology, fixture) -> {
+              final OntologyConcept sharer = sharesTable(fixture, "Sharer", "products");
+              subclassOf(ontology, sharer, fixture.type("FirstParent"));
+              subclassOf(ontology, sharer, fixture.type("SecondParent"));
+              subclassOf(ontology, fixture.type("FirstParent"), fixture.type("Elsewhere"));
+              subclassOf(ontology, fixture.type("SecondParent"), fixture.type("Product"));
+            });
+
+    assertEquals(
+        SHARED_BY_CHAINS_THAT_MEET_DRAFT_STATEMENTS, second.statements().size(), second::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(second).getReason());
+    assertDraftReads(second, 3);
+  }
+
+  /**
+   * A class of another ontology has the IRI of a subclass of Product and binds the filtered table.
+   * It is no candidate, so the class part is checked.
+   */
+  @Test
+  void aDraftWhoseFilteredTableIsSharedOnlyByAClassOfAnotherOntologyChecksTheClassPart(
+      final TestNamespace ns) {
+    final Reads foreign =
+        sharedBy(
+            ns,
+            "foreign",
+            DRAFT,
+            (ontology, fixture) -> {
+              final OntologyConcept near = fixture.type("Near");
+              subclassOf(ontology, near, fixture.type("Product"));
+              final OntologyConcept stranger =
+                  declareClass(createOntology(ns, "otherDraft"), "Stranger", near.getIri());
+              put(
+                  admin(),
+                  stranger,
+                  binding(fixture.table("products"), OntologyBindingRole.IDENTITY, "sku"),
+                  bindings(admin(), stranger).getRevision());
+            });
+
+    assertEquals(
+        SHARED_ONLY_BY_ANOTHER_ONTOLOGY_DRAFT_STATEMENTS,
+        foreign.statements().size(),
+        foreign::listed);
+    assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(foreign).getOutcome());
+    assertDraftReads(foreign, 3);
+  }
+
   @Test
   void aReleaseWithNoClassOnTheFilteredTableIsReadInTheStatementsOfAnyFilteredRelease(
       final TestNamespace ns) {
@@ -667,6 +771,35 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
       final int depth,
       final boolean subclasses,
       final OntologyStatementVersion version) {
+    return sharedBy(
+        ns,
+        name,
+        version,
+        (ontology, fixture) -> {
+          final OntologyConcept product = fixture.type("Product");
+          final OntologyConcept elsewhere = fixture.type("Elsewhere");
+          for (int sharer = 0; sharer < sharers; sharer++) {
+            final String sharerName = "Sharer" + sharer;
+            sharesTable(fixture, sharerName, "products");
+            chain(
+                ontology,
+                fixture,
+                fixture.type(sharerName),
+                subclasses && sharer % 2 == 0 ? product : elsewhere,
+                depth);
+          }
+        });
+  }
+
+  /**
+   * Product's identity binding has a row filter, one class part of the order shape names Product,
+   * and {@code declareSharers} adds the classes that share its table and their subclass axioms.
+   */
+  private static Reads sharedBy(
+      final TestNamespace ns,
+      final String name,
+      final OntologyStatementVersion version,
+      final BiConsumer<Ontology, OntologyShapeFixture> declareSharers) {
     final Ontology ontology = createOntology(ns, name + version.value());
     try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, LINK_TABLE)) {
       fixture.bindAll();
@@ -679,17 +812,8 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
               NOT_X,
               List.of(bound("productTitle", "title"))));
       final OntologyConcept product = fixture.type("Product");
-      final OntologyConcept elsewhere = fixture.type("Elsewhere");
-      for (int sharer = 0; sharer < sharers; sharer++) {
-        final String sharerName = "Sharer" + sharer;
-        sharesTable(fixture, sharerName, "products");
-        chain(
-            ontology,
-            fixture,
-            fixture.type(sharerName),
-            subclasses && sharer % 2 == 0 ? product : elsewhere,
-            depth);
-      }
+      fixture.type("Elsewhere");
+      declareSharers.accept(ontology, fixture);
       declare(
           ontology,
           fixture,
@@ -726,11 +850,12 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
     }
   }
 
-  private static void sharesTable(
+  private static OntologyConcept sharesTable(
       final OntologyShapeFixture fixture, final String type, final String table) {
     fixture.bind(
         new BindingSpec(
             type, table, OntologyBindingRole.IDENTITY, List.of("sku"), null, List.of()));
+    return fixture.type(type);
   }
 
   /** Declares {@code depth} subclass steps from {@code bottom} up to {@code top}. */
