@@ -1,9 +1,9 @@
 # A statement about the records of a class starts from its identity table
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (the aggregate statement gains the link count of a relation)
+- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (the aggregate statement gains the link count of a relation) · v3 2026-11-26 (the expand statement orders by the related key and starts after a given key)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyExpandStatementTest`, `OntologyAggregateStatementTest`, `OntologyLinkCountIT`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`, `OntologyRecordStatementIT`, `OntologyStatementRefusalIT`, `OntologyStatementReleaseDeleteIT`, `OntologyStatementValueIT`, `OntologyConceptQueryIT`
+- **Guard:** `OntologyStatementGoldenTest`, `OntologyRecordStatementTest`, `OntologyExpandStatementTest`, `OntologyAggregateStatementTest`, `OntologyLinkCountIT`, `OntologyExpandPagingIT`, `OntologyMappingReaderTest`, `OntologyConceptSqlGeneratorTest`, `OntologyRecordStatementIT`, `OntologyStatementRefusalIT`, `OntologyStatementReleaseDeleteIT`, `OntologyStatementValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles and the subject key that a statement reads), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (amended by this record), ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (three of its rules are replaced here), ADR:2026-11-21-a-class-has-at-most-one-display-name-property
 
 ## Context
@@ -141,8 +141,8 @@ A concept that binds several tables and has no identity table got a search-aroun
 before, and now gets a 409. That request works again once someone picks its identity table. A hop
 still reaches such a concept, because the rules for a hop are unchanged.
 
-Only the relation count orders its rows. A page of `find` or `expand` is any 25 records, and no
-statement reads a second page. Paging needs an order over the key and is a later decision.
+Only the relation count and the `expand` statement order their rows (amendment v3). A page of
+`find` is any 25 records, and `find` reads no second page.
 
 A statement counts and lists joined rows. A link table that repeats one pair shows it twice in
 `expand` and counts it twice. Two contributing tables that each hold several rows for one key
@@ -213,3 +213,48 @@ forward count, so the agreement with the stored-profile count holds for the forw
 client that wants the links of the relation as a whole asks forward from the class that binds it.
 
 Guard: `OntologyAggregateStatementTest`, `OntologyStatementGoldenTest` and `OntologyLinkCountIT`.
+
+## Amendment v3: the expand statement pages by the key of the related record
+
+**The statement orders and can start after a key.** `expand` ends with `ORDER BY` the key columns
+of the identity table of the related class, ascending, in key order. The request gains `after`, the
+key of the last related record the client holds, in the key order of the related class, with the
+shape and the typing of `key`. Without `after`, or with an empty one, the statement starts at the
+first related record. With it, the statement keeps the related records whose key comes after it:
+
+    (k1 > v1) OR (k1 = v1 AND k2 > v2) OR ...
+
+The comparison is written out and not as a row-value comparison, because several engines have no
+row-value comparison. Each value goes through the escapers of ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text,
+typed by its key column. The statement still asks for 26 rows, so the 26th row says that a next page
+exists, and a client reads the next page with the key of the 25th row.
+
+**The plan says which columns hold the key.** `orderedBy` lists the indexes of the result columns
+that hold the related key, in key order, and is empty on a statement with no order. A client sends
+the values of those columns in the last row it keeps as `after`.
+
+**A bad `after` is a 400, as a bad `key` is.** A value of the wrong type for its column names the
+column, the data type and the problem. A number of values other than the key has says how many the
+key has. A request that leaves `after` out reads as an empty list, so an empty `after` cannot be a
+400 and means no `after`.
+
+**The engine compares and orders.** The statement carries no collation, so a page boundary agrees
+with the order the engine gives for its own columns. Two engines can order the same text
+differently, and so can two collations of one engine: MySQL's default collation puts `x`, `Y` and
+`z` in that order, and a binary one puts `Y` first. A client must not merge pages that came from two
+connections, and must not pass an `after` from one engine to another.
+
+**Two related rows with one key are a data fault.** A related key that more than one row holds, or
+a link table that repeats a pair, gives the same key on two rows. A page that ends between them
+starts the next page after that key, and the second row is skipped. A client folds rows by key.
+
+**A related record whose key has a null part stays out**, as before, so no page holds it and no
+`after` can name it.
+
+**`find` has no order.** A `find` over a whole table with `ORDER BY` makes each request scan and
+sort that table on a warehouse, and a first page of any 25 records is enough
+to see what a class holds. `expand` is different: the rows of one record are few, they are found
+through the join, and a client needs the second page of them.
+
+Guard: `OntologyExpandStatementTest`, `OntologyStatementGoldenTest`, `OntologyExpandPagingIT` and
+`OntologyRecordStatementIT`.
