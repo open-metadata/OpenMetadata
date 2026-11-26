@@ -75,7 +75,7 @@ final class OntologyStatementGoldens {
     return goldens;
   }
 
-  /** The six mapping shapes, then the six that hold the link counts of a relation. */
+  /** The seven mapping shapes, then the seven that hold the link counts of a relation. */
   static List<Shape> shapes() {
     return Stream.concat(OntologyMappingShapes.all().stream(), OntologyLinkShapes.all().stream())
         .toList();

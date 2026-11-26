@@ -3,3 +3,4 @@ FROM [shop].[customers] t0
 JOIN [shop].[orders] t1 ON t1.[customer_id] = t0.[id]
 WHERE t0.[id] = 2
   AND t1.[id] IS NOT NULL
+ORDER BY t1.[id]

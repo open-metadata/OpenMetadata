@@ -32,7 +32,7 @@ import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
 
 /**
- * Six small mappings, one for each shape that the table bindings of a class take. Each names its
+ * Seven small mappings, one for each shape that the table bindings of a class take. Each names its
  * tables with their rows, its classes, its properties, its bindings, and the statements to ask of
  * it with the rows each one returns when the tables hold exactly those rows.
  *
@@ -114,12 +114,13 @@ public final class OntologyMappingShapes {
    * @param type the class the request is made on
    * @param matchText for find, the text to match, or null
    * @param key for open and expand, the key of the record
+   * @param after for expand, the key of the last related record already held, or null
    * @param relation for expand and a relation aggregate, the relation to follow
    * @param columns what each result column holds, one line for each as {@link #columnPlan} writes
    *     it
    * @param rows the rows the statement can return, each value as text. It returns all of them, or
-   *     as many as its row limit when there are more. Only the rows of a relation aggregate come
-   *     in a fixed order
+   *     as many as its row limit when there are more. The rows of a relation aggregate and of an
+   *     expand come in a fixed order, the expand rows in the key order of the related class
    * @param measure for an aggregate over a relation, what it counts, or null for the default
    */
   public record Ask(
@@ -132,8 +133,9 @@ public final class OntologyMappingShapes {
       OntologyStatementDirection direction,
       List<String> columns,
       List<List<String>> rows,
-      OntologyStatementMeasure measure) {
-    /** An ask that names no measure. */
+      OntologyStatementMeasure measure,
+      List<Object> after) {
+    /** An ask that names no measure and no key to start after. */
     public Ask(
         final String name,
         final OntologyStatementKind kind,
@@ -144,12 +146,34 @@ public final class OntologyMappingShapes {
         final OntologyStatementDirection direction,
         final List<String> columns,
         final List<List<String>> rows) {
-      this(name, kind, type, matchText, key, relation, direction, columns, rows, null);
+      this(name, kind, type, matchText, key, relation, direction, columns, rows, null, null);
+    }
+
+    /** An ask that names no key to start after. */
+    public Ask(
+        final String name,
+        final OntologyStatementKind kind,
+        final String type,
+        final String matchText,
+        final List<Object> key,
+        final String relation,
+        final OntologyStatementDirection direction,
+        final List<String> columns,
+        final List<List<String>> rows,
+        final OntologyStatementMeasure measure) {
+      this(name, kind, type, matchText, key, relation, direction, columns, rows, measure, null);
     }
 
     /** The same ask with another measure. */
     public Ask withMeasure(final OntologyStatementMeasure counted) {
-      return new Ask(name, kind, type, matchText, key, relation, direction, columns, rows, counted);
+      return new Ask(
+          name, kind, type, matchText, key, relation, direction, columns, rows, counted, after);
+    }
+
+    /** The same ask that starts after another key. */
+    public Ask withAfter(final List<Object> last) {
+      return new Ask(
+          name, kind, type, matchText, key, relation, direction, columns, rows, measure, last);
     }
   }
 
@@ -500,6 +524,20 @@ public final class OntologyMappingShapes {
                   IntStream.rangeClosed(1, ORDERS_OF_FIRST_CUSTOMER)
                       .mapToObj(order -> texts("1", String.valueOf(order)))
                       .toList()),
+              new Ask(
+                  "expand-inverse-after",
+                  OntologyStatementKind.EXPAND,
+                  "Customer",
+                  null,
+                  List.of(1),
+                  "placedBy",
+                  OntologyStatementDirection.INVERSE,
+                  CUSTOMER_THEN_ORDER,
+                  IntStream.rangeClosed(26, ORDERS_OF_FIRST_CUSTOMER)
+                      .mapToObj(order -> texts("1", String.valueOf(order)))
+                      .toList(),
+                  null,
+                  List.of(25)),
               top(
                   "aggregate-forward",
                   "Order",
@@ -601,6 +639,15 @@ public final class OntologyMappingShapes {
                   columns("key Product part 0", "key Order part 0"),
                   texts("A-1", "1"),
                   texts("A-1", "2")),
+              expand(
+                      "expand-inverse-after",
+                      "Product",
+                      List.of("A-1"),
+                      "contains",
+                      OntologyStatementDirection.INVERSE,
+                      columns("key Product part 0", "key Order part 0"),
+                      texts("A-1", "2"))
+                  .withAfter(List.of(1)),
               top(
                   "aggregate-forward",
                   "Order",
@@ -619,6 +666,72 @@ public final class OntologyMappingShapes {
                       texts("B-2", "Bolt", "1"),
                       texts("C-3", "Crate", "1")))));
 
+  /** The entries of account 1: sixty, so that three pages of 25 hold them. */
+  public static final int ENTRIES_OF_FIRST_ACCOUNT = 60;
+
+  private static final List<String> ACCOUNT_THEN_ENTRY =
+      columns("key Account part 0", "key Entry part 0", "key Entry part 1");
+
+  /**
+   * 7. A relation whose related class has a two-column key, text then number. Account 1 holds 40
+   * entries of ledger {@code a} and 20 of ledger {@code b}, so the first part of the key repeats
+   * across the end of each page of 25. Account 2 holds entries of a ledger written in mixed case.
+   * Two rows have a null part in their key and are no records.
+   */
+  public static final Shape PAGED_COMPOSITE_RELATED_KEY =
+      new Shape(
+          "pagedCompositeRelatedKey",
+          List.of(
+              table(
+                  "accounts",
+                  List.of(integer("id"), text("name")),
+                  row(1, "Main Ledger"),
+                  row(2, "Mixed Ledger")),
+              new TableSpec(
+                  "entries",
+                  List.of(text("ledger"), integer("seq"), integer("account_id")),
+                  entries())),
+          List.of("Entry", "Account"),
+          List.of(data("accountName", true, "Account"), relation("postedTo", "Entry", "Account")),
+          List.of(
+              identity("Account", "accounts", List.of("id"), null, bound("accountName", "name")),
+              identity(
+                  "Entry",
+                  "entries",
+                  List.of("ledger", "seq"),
+                  null,
+                  joined("postedTo", "account_id", "accounts", "id"))),
+          List.of(
+              expandRows(
+                  "expand-inverse",
+                  "Account",
+                  List.of(1),
+                  "postedTo",
+                  OntologyStatementDirection.INVERSE,
+                  ACCOUNT_THEN_ENTRY,
+                  firstAccountEntries()),
+              expandRows(
+                      "expand-inverse-after",
+                      "Account",
+                      List.of(1),
+                      "postedTo",
+                      OntologyStatementDirection.INVERSE,
+                      ACCOUNT_THEN_ENTRY,
+                      firstAccountEntries().subList(25, 60))
+                  .withAfter(List.of("a", 25)),
+              expand(
+                  "expand-forward",
+                  "Entry",
+                  List.of("b", 7),
+                  "postedTo",
+                  OntologyStatementDirection.FORWARD,
+                  columns(
+                      "key Entry part 0",
+                      "key Entry part 1",
+                      "key Account part 0",
+                      "displayName Account accountName"),
+                  texts("b", "7", "1", "Main Ledger"))));
+
   public static List<Shape> all() {
     return List.of(
         UNFILTERED_IDENTITY,
@@ -626,7 +739,39 @@ public final class OntologyMappingShapes {
         COMPOSITE_KEY,
         REPEATED_CONTRIBUTION,
         COLUMN_RELATION,
-        LINK_TABLE);
+        LINK_TABLE,
+        PAGED_COMPOSITE_RELATED_KEY);
+  }
+
+  /** The 60 entries of account 1 in key order, each with the key of its account. */
+  private static List<List<String>> firstAccountEntries() {
+    final List<List<String>> rows = new ArrayList<>();
+    IntStream.rangeClosed(1, 40).forEach(seq -> rows.add(texts("1", "a", String.valueOf(seq))));
+    IntStream.rangeClosed(1, 20).forEach(seq -> rows.add(texts("1", "b", String.valueOf(seq))));
+    return List.copyOf(rows);
+  }
+
+  /**
+   * The rows of the entries table, in an order that is not the key order: the 60 entries of
+   * account 1, six entries of account 2, and two rows with a null part in their key.
+   */
+  private static List<List<Object>> entries() {
+    final List<List<Object>> ordered = new ArrayList<>();
+    IntStream.rangeClosed(1, 40).forEach(seq -> ordered.add(row("a", seq, 1)));
+    IntStream.rangeClosed(1, 20).forEach(seq -> ordered.add(row("b", seq, 1)));
+    final List<List<Object>> rows = new ArrayList<>();
+    for (int index = 0; index < ordered.size(); index++) {
+      rows.add(ordered.get(index * 7 % ordered.size()));
+    }
+    rows.add(row("x", 1, 2));
+    rows.add(row("Y", 2, 2));
+    rows.add(row("z", 1, 2));
+    rows.add(row("Y", 1, 2));
+    rows.add(row("x", 2, 2));
+    rows.add(row("z", 2, 2));
+    rows.add(row("c", null, 1));
+    rows.add(row(null, 3, 1));
+    return List.copyOf(rows);
   }
 
   /** The 33 orders that are records, each with its total: more than one page of find. */
@@ -787,6 +932,18 @@ public final class OntologyMappingShapes {
         direction,
         columns,
         List.of(rows));
+  }
+
+  private static Ask expandRows(
+      final String name,
+      final String type,
+      final List<Object> key,
+      final String relation,
+      final OntologyStatementDirection direction,
+      final List<String> columns,
+      final List<List<String>> rows) {
+    return new Ask(
+        name, OntologyStatementKind.EXPAND, type, null, key, relation, direction, columns, rows);
   }
 
   private static Ask top(

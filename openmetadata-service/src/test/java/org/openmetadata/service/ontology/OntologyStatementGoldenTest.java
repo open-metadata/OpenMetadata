@@ -31,12 +31,13 @@ import org.openmetadata.service.ontology.OntologyStatementGoldens.Golden;
 
 /**
  * Holds every statement about records to the SQL text that a person read and committed: nine
- * engine families, twelve mapping shapes (six that hold the other statements and six that hold the link counts of a relation) and each statement that applies to a shape. The test reads
+ * engine families, fourteen mapping shapes (seven that hold the other statements and seven that
+ * hold the link counts of a relation) and each statement that applies to a shape. The test reads
  * the files and never writes one.
  */
 class OntologyStatementGoldenTest {
   private static final int FAMILIES = 9;
-  private static final int STATEMENTS_OF_THE_SHAPES = 47;
+  private static final int STATEMENTS_OF_THE_SHAPES = 52;
 
   static List<Golden> goldens() {
     return OntologyStatementGoldens.all();

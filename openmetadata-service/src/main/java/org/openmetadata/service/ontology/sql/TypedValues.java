@@ -142,11 +142,17 @@ public final class TypedValues {
 
   /** A record key: one value for each key column, in the order of the key. */
   public static List<TypedValue> key(final List<Column> columns, final List<?> values) {
+    return key(columns, values, "key");
+  }
+
+  /** A key that the request calls {@code name}, such as the key of the record to start after. */
+  public static List<TypedValue> key(
+      final List<Column> columns, final List<?> values, final String name) {
     if (columns.size() != values.size()) {
       throw new BadRequestException(
           String.format(
-              "The key has %s but the request gives %s",
-              counted(columns.size(), "column"), counted(values.size(), "value")));
+              "The %s has %s but the request gives %s",
+              name, counted(columns.size(), "column"), counted(values.size(), "value")));
     }
     return IntStream.range(0, columns.size())
         .mapToObj(index -> value(columns.get(index), values.get(index)))

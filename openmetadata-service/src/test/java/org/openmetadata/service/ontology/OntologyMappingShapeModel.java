@@ -131,7 +131,7 @@ final class OntologyMappingShapeModel {
       case OPEN -> OntologyConceptSqlGenerator.open(
           mapped(ask.type()), contributing(ask.type()), ask.key());
       case EXPAND -> OntologyConceptSqlGenerator.expand(
-          path(ask.type(), ask.relation(), ask.direction()), ask.key());
+          path(ask.type(), ask.relation(), ask.direction()), ask.key(), ask.after());
       case AGGREGATE -> aggregate(ask);
     };
   }
