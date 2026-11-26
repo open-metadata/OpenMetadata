@@ -27,11 +27,15 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.limit;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.literals;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.mapping;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.on;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.part;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.relation;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.table;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.targets;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.text;
+import static org.openmetadata.schema.api.data.OntologyShapeCheckReason.SUBCLASS_ON_JOIN_TABLE;
 import static org.openmetadata.schema.api.data.OntologyStatementVersion.DRAFT;
 import static org.openmetadata.schema.api.data.OntologyStatementVersion.RELEASE;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -48,12 +52,22 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateOntologyAxiom;
+import org.openmetadata.schema.api.data.OntologyCheckedPart;
 import org.openmetadata.schema.api.data.OntologyShapeCheckBinding;
+import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
+import org.openmetadata.schema.api.data.OntologyShapePart;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.entity.data.OntologyConcept;
+import org.openmetadata.schema.type.OntologyAxiomType;
+import org.openmetadata.schema.type.OntologyBindingRole;
+import org.openmetadata.schema.type.OntologyExpression;
+import org.openmetadata.schema.type.OntologyExpressionKind;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
+import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
@@ -101,6 +115,15 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final int FILTERED_DRAFT_STATEMENTS = DRAFT_STATEMENTS + 1;
 
   private static final int FILTERED_RELEASE_STATEMENTS = RELEASE_STATEMENTS + 1;
+
+  /**
+   * A draft that finds classes sharing a filtered table reads those classes once and then walks the
+   * subclass steps above them, one statement for each level of the hierarchy and one more that finds
+   * nothing above the top. A release reads no more, because it is read through its cache.
+   */
+  private static final int SHARED_AT_DEPTH_ONE_DRAFT_STATEMENTS = FILTERED_DRAFT_STATEMENTS + 3;
+
+  private static final int SHARED_AT_DEPTH_THREE_DRAFT_STATEMENTS = FILTERED_DRAFT_STATEMENTS + 5;
 
   private static final FilterSpec NOT_X =
       new FilterSpec("title", OntologyRowFilterOperator.NOT_EQUALS, "x");
@@ -161,47 +184,6 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
   /** Constraints that a shape on {@link #targets} holds, as many as the targets are asked to name. */
   private static final int CONSTRAINTS_ON_TARGETS = 8;
-
-  /**
-   * An order class that reaches {@code classes} other classes, each through a table of its own and
-   * each with an identity table of its own, so every relation can state a {@code class} part.
-   */
-  private static Shape targets(final String name, final int classes, final FilterSpec filter) {
-    final List<TableSpec> tables =
-        new ArrayList<>(List.of(table(name + "_orders", List.of(integer("id"), text("channel")))));
-    final List<String> types = new ArrayList<>(List.of("Order"));
-    final List<PropertySpec> properties = new ArrayList<>(List.of(data("orderChannel", "Order")));
-    final List<BindingSpec> bindings =
-        new ArrayList<>(
-            List.of(
-                identityTable(
-                    "Order",
-                    name + "_orders",
-                    List.of("id"),
-                    null,
-                    bound("orderChannel", "channel"))));
-    for (int target = 0; target < classes; target++) {
-      tables.add(table(name + "_targets" + target, List.of(text("sku"), text("title"))));
-      tables.add(table(name + "_links" + target, List.of(integer("order_id"), text("sku"))));
-      types.add("Target" + target);
-      properties.add(data("title" + target, "Target" + target));
-      properties.add(relation("reaches" + target, "Order", "Target" + target));
-      bindings.add(
-          identityTable(
-              "Target" + target,
-              name + "_targets" + target,
-              List.of("sku"),
-              filter,
-              bound("title" + target, "title")));
-      bindings.add(
-          contributing(
-              "Order",
-              name + "_links" + target,
-              List.of("order_id"),
-              joined("reaches" + target, "sku", name + "_targets" + target, "sku")));
-    }
-    return mapping(name, tables, types, properties, bindings.toArray(BindingSpec[]::new));
-  }
 
   /**
    * One shape of the order class with eight {@code class} constraints, which name {@code named}
@@ -510,6 +492,281 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
     assertEquals(List.of(1, 8, 17), sizes(eight));
     assertReleaseReads(eight, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aDraftWithNoClassOnTheFilteredTableReadsNoSubclassStep(final TestNamespace ns) {
+    final Reads none = sharing(ns, "none", 0, 1, true, DRAFT);
+
+    assertEquals(FILTERED_DRAFT_STATEMENTS, none.statements().size(), none::listed);
+    assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(none).getOutcome());
+    assertDraftReads(none, 3);
+  }
+
+  @Test
+  void aDraftWithOneSharingClassOneStepBelowTheNamedClassWalksOneLevelAndASecond(
+      final TestNamespace ns) {
+    final Reads one = sharing(ns, "oneBelow", 1, 1, true, DRAFT);
+
+    assertEquals(SHARED_AT_DEPTH_ONE_DRAFT_STATEMENTS, one.statements().size(), one::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(one).getReason());
+    assertDraftReads(one, 3);
+  }
+
+  @Test
+  void aDraftWithOneSharingClassThreeStepsBelowTheNamedClassWalksThreeLevelsAndASecond(
+      final TestNamespace ns) {
+    final Reads one = sharing(ns, "oneDeep", 1, 3, true, DRAFT);
+
+    assertEquals(SHARED_AT_DEPTH_THREE_DRAFT_STATEMENTS, one.statements().size(), one::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(one).getReason());
+    assertDraftReads(one, 3);
+  }
+
+  @Test
+  void aDraftWithEightSharingClassesOneStepDeepIsReadInTheStatementsOfOne(final TestNamespace ns) {
+    final Reads eight = sharing(ns, "eightBelow", 8, 1, true, DRAFT);
+
+    assertEquals(SHARED_AT_DEPTH_ONE_DRAFT_STATEMENTS, eight.statements().size(), eight::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(eight).getReason());
+    assertDraftReads(eight, 3);
+  }
+
+  @Test
+  void aDraftWithEightSharingClassesThreeStepsDeepIsReadInTheStatementsOfOne(
+      final TestNamespace ns) {
+    final Reads eight = sharing(ns, "eightDeep", 8, 3, true, DRAFT);
+
+    assertEquals(SHARED_AT_DEPTH_THREE_DRAFT_STATEMENTS, eight.statements().size(), eight::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(eight).getReason());
+    assertDraftReads(eight, 3);
+  }
+
+  @Test
+  void aDraftWhoseSharingClassesReachAnotherClassStillWalksThemInOneStatementPerLevel(
+      final TestNamespace ns) {
+    final Reads eight = sharing(ns, "eightElsewhere", 8, 3, false, DRAFT);
+
+    assertEquals(SHARED_AT_DEPTH_THREE_DRAFT_STATEMENTS, eight.statements().size(), eight::listed);
+    assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(eight).getOutcome());
+    assertDraftReads(eight, 3);
+  }
+
+  @Test
+  void aDraftWithOneSharingClassThatReachesAnotherClassAnswersWithATest(final TestNamespace ns) {
+    final Reads one = sharing(ns, "oneElsewhere", 1, 1, false, DRAFT);
+
+    assertEquals(SHARED_AT_DEPTH_ONE_DRAFT_STATEMENTS, one.statements().size(), one::listed);
+    assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(one).getOutcome());
+  }
+
+  @Test
+  void aReleaseWithNoClassOnTheFilteredTableIsReadInTheStatementsOfAnyFilteredRelease(
+      final TestNamespace ns) {
+    final Reads none = sharing(ns, "none", 0, 1, true, RELEASE);
+
+    assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(none).getOutcome());
+    assertReleaseReads(none, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aReleaseWithOneSharingClassOneStepBelowIsReadInTheStatementsOfAnyFilteredRelease(
+      final TestNamespace ns) {
+    final Reads one = sharing(ns, "oneBelow", 1, 1, true, RELEASE);
+
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(one).getReason());
+    assertReleaseReads(one, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aReleaseWithOneSharingClassThreeStepsBelowIsReadInTheStatementsOfAnyFilteredRelease(
+      final TestNamespace ns) {
+    final Reads one = sharing(ns, "oneDeep", 1, 3, true, RELEASE);
+
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(one).getReason());
+    assertReleaseReads(one, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aReleaseWithEightSharingClassesOneStepBelowIsReadInTheStatementsOfAnyFilteredRelease(
+      final TestNamespace ns) {
+    final Reads eight = sharing(ns, "eightBelow", 8, 1, true, RELEASE);
+
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(eight).getReason());
+    assertReleaseReads(eight, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aReleaseWithEightSharingClassesThreeStepsBelowIsReadInTheStatementsOfAnyFilteredRelease(
+      final TestNamespace ns) {
+    final Reads eight = sharing(ns, "eightDeep", 8, 3, true, RELEASE);
+
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(eight).getReason());
+    assertReleaseReads(eight, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aReleaseWhoseSharingClassesReachAnotherClassIsReadInTheStatementsOfAnyFilteredRelease(
+      final TestNamespace ns) {
+    final Reads eight = sharing(ns, "eightElsewhere", 8, 3, false, RELEASE);
+
+    assertEquals(OntologyShapeCheckOutcome.CHECK, classPart(eight).getOutcome());
+    assertReleaseReads(eight, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  @Test
+  void aDraftNamingEightFilteredClassesWithOneSharingClassEachCostsWhatOneNamedClassCosts(
+      final TestNamespace ns) {
+    final Reads eight = namedWithSharers(ns, "eightNamed", DRAFT);
+
+    assertEquals(List.of(1, 8, 0), sizes(eight));
+    assertEquals(SHARED_AT_DEPTH_ONE_DRAFT_STATEMENTS, eight.statements().size(), eight::listed);
+    assertEveryClassPartIsNotEnforceable(eight);
+    assertDraftReads(eight, 3);
+  }
+
+  @Test
+  void aReleaseNamingEightFilteredClassesWithOneSharingClassEachCostsWhatOneNamedClassCosts(
+      final TestNamespace ns) {
+    final Reads eight = namedWithSharers(ns, "eightNamed", RELEASE);
+
+    assertEquals(List.of(1, 8, 0), sizes(eight));
+    assertEveryClassPartIsNotEnforceable(eight);
+    assertReleaseReads(eight, FILTERED_RELEASE_STATEMENTS, 3);
+  }
+
+  private static void assertEveryClassPartIsNotEnforceable(final Reads reads) {
+    final List<OntologyCheckedPart> classParts =
+        reads.answer().getShapes().stream()
+            .flatMap(shape -> shape.getConstraints().stream())
+            .flatMap(constraint -> constraint.getParts().stream())
+            .filter(part -> part.getPart() == OntologyShapePart.CLASS)
+            .toList();
+    assertEquals(CONSTRAINTS_ON_TARGETS, classParts.size());
+    classParts.forEach(
+        part -> {
+          assertEquals(OntologyShapeCheckOutcome.NOT_ENFORCEABLE, part.getOutcome());
+          assertEquals(SUBCLASS_ON_JOIN_TABLE, part.getReason());
+        });
+  }
+
+  private static OntologyCheckedPart classPart(final Reads reads) {
+    return part(reads.answer(), "onProducts", OntologyShapePart.CLASS);
+  }
+
+  /**
+   * Product's identity binding has a row filter and {@code sharers} classes bind the same table as
+   * their identity table, each below a chain of {@code depth} subclass steps. With {@code
+   * subclasses} the even ones are chained up to Product and the odd ones up to another class. With
+   * it false every one is chained up to the other class.
+   */
+  private static Reads sharing(
+      final TestNamespace ns,
+      final String name,
+      final int sharers,
+      final int depth,
+      final boolean subclasses,
+      final OntologyStatementVersion version) {
+    final Ontology ontology = createOntology(ns, name + version.value());
+    try (OntologyShapeFixture fixture = new OntologyShapeFixture(ns, ontology, LINK_TABLE)) {
+      fixture.bindAll();
+      fixture.bind(
+          new BindingSpec(
+              "Product",
+              "products",
+              OntologyBindingRole.IDENTITY,
+              List.of("sku"),
+              NOT_X,
+              List.of(bound("productTitle", "title"))));
+      final OntologyConcept product = fixture.type("Product");
+      final OntologyConcept elsewhere = fixture.type("Elsewhere");
+      for (int sharer = 0; sharer < sharers; sharer++) {
+        final String sharerName = "Sharer" + sharer;
+        sharesTable(fixture, sharerName, "products");
+        chain(
+            ontology,
+            fixture,
+            fixture.type(sharerName),
+            subclasses && sharer % 2 == 0 ? product : elsewhere,
+            depth);
+      }
+      declare(
+          ontology,
+          fixture,
+          "OrderShape",
+          "Order",
+          on(fixture, "onProducts", "contains").withClassIri(product.getIri()));
+      if (version == RELEASE) {
+        activate(ns, ontology);
+      }
+      return reads(fixture, version);
+    }
+  }
+
+  /**
+   * Eight filtered classes, each on a table of its own, with one class below it that binds the same
+   * table as its identity table.
+   */
+  private static Reads namedWithSharers(
+      final TestNamespace ns, final String name, final OntologyStatementVersion version) {
+    final Ontology ontology = createOntology(ns, name + version.value());
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, targets(name, CONSTRAINTS_ON_TARGETS, NOT_X))) {
+      fixture.bindAll();
+      for (int target = 0; target < CONSTRAINTS_ON_TARGETS; target++) {
+        final String sharerName = "Sharer" + target;
+        sharesTable(fixture, sharerName, name + "_targets" + target);
+        chain(ontology, fixture, fixture.type(sharerName), fixture.type("Target" + target), 1);
+      }
+      declareClassParts(ontology, fixture, CONSTRAINTS_ON_TARGETS);
+      if (version == RELEASE) {
+        activate(ns, ontology);
+      }
+      return reads(fixture, version);
+    }
+  }
+
+  private static void sharesTable(
+      final OntologyShapeFixture fixture, final String type, final String table) {
+    fixture.bind(
+        new BindingSpec(
+            type, table, OntologyBindingRole.IDENTITY, List.of("sku"), null, List.of()));
+  }
+
+  /** Declares {@code depth} subclass steps from {@code bottom} up to {@code top}. */
+  private static void chain(
+      final Ontology ontology,
+      final OntologyShapeFixture fixture,
+      final OntologyConcept bottom,
+      final OntologyConcept top,
+      final int depth) {
+    OntologyConcept child = bottom;
+    for (int step = 1; step < depth; step++) {
+      final OntologyConcept middle = fixture.type(bottom.getName() + "Mid" + step);
+      subclassOf(ontology, child, middle);
+      child = middle;
+    }
+    subclassOf(ontology, child, top);
+  }
+
+  private static void subclassOf(
+      final Ontology ontology, final OntologyConcept child, final OntologyConcept parent) {
+    admin()
+        .ontologyAxioms()
+        .create(
+            new CreateOntologyAxiom()
+                .withName(child.getName() + "Is" + parent.getName())
+                .withDisplayName(child.getName() + "Is" + parent.getName())
+                .withDescription("A subclass step of the hierarchy a test walks")
+                .withOntology(ontology.getFullyQualifiedName())
+                .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
+                .withSubjectIri(child.getIri())
+                .withProvenance(RelationProvenance.MANUAL)
+                .withExpressions(
+                    List.of(
+                        new OntologyExpression()
+                            .withKind(OntologyExpressionKind.NAMED_CLASS)
+                            .withClassIri(parent.getIri()))));
   }
 
   private static Reads classParts(

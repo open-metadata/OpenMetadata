@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
@@ -137,6 +138,47 @@ final class OntologyShapeCheckFixtures {
               joined("placedBy", "party_id", "parties", "id")));
 
   private OntologyShapeCheckFixtures() {}
+
+  /**
+   * An order class that reaches {@code classes} other classes, each through a table of its own and
+   * each with an identity table of its own, so every relation can state a {@code class} part.
+   */
+  static Shape targets(final String name, final int classes, final FilterSpec filter) {
+    final List<TableSpec> tables =
+        new ArrayList<>(List.of(table(name + "_orders", List.of(integer("id"), text("channel")))));
+    final List<String> types = new ArrayList<>(List.of("Order"));
+    final List<PropertySpec> properties = new ArrayList<>(List.of(data("orderChannel", "Order")));
+    final List<BindingSpec> bindings =
+        new ArrayList<>(
+            List.of(
+                identityTable(
+                    "Order",
+                    name + "_orders",
+                    List.of("id"),
+                    null,
+                    bound("orderChannel", "channel"))));
+    for (int target = 0; target < classes; target++) {
+      tables.add(table(name + "_targets" + target, List.of(text("sku"), text("title"))));
+      tables.add(table(name + "_links" + target, List.of(integer("order_id"), text("sku"))));
+      types.add("Target" + target);
+      properties.add(data("title" + target, "Target" + target));
+      properties.add(relation("reaches" + target, "Order", "Target" + target));
+      bindings.add(
+          identityTable(
+              "Target" + target,
+              name + "_targets" + target,
+              List.of("sku"),
+              filter,
+              bound("title" + target, "title")));
+      bindings.add(
+          contributing(
+              "Order",
+              name + "_links" + target,
+              List.of("order_id"),
+              joined("reaches" + target, "sku", name + "_targets" + target, "sku")));
+    }
+    return mapping(name, tables, types, properties, bindings.toArray(BindingSpec[]::new));
+  }
 
   static ColumnSpec integer(final String name) {
     return new ColumnSpec(name, ColumnDataType.INT);

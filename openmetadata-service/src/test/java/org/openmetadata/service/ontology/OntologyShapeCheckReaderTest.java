@@ -211,9 +211,8 @@ class OntologyShapeCheckReaderTest {
                 row(buyer, 3, OntologyBindingRole.IDENTITY)));
     when(store.liveConcepts(ArgumentMatchers.<Collection<UUID>>any()))
         .thenReturn(List.of(subOfPerson, unrelated));
-    when(store.ancestors(subOfPerson))
-        .thenReturn(Set.of(placerIri.toString(), PERSON_IRI.toString()));
-    when(store.ancestors(unrelated)).thenReturn(Set.of(buyerIri.toString()));
+    when(store.namedParentsAbove(ONTOLOGY, Set.of(placerIri.toString(), buyerIri.toString())))
+        .thenReturn(Map.of(placerIri.toString(), Set.of(PERSON_IRI.toString())));
 
     final Read read = reader.read(null, DRAFT_ORDER);
 
@@ -221,6 +220,7 @@ class OntologyShapeCheckReaderTest {
     assertEquals(false, read.facts().targets().get(PRODUCT_IRI).subclassSharesTable());
     verify(store, times(1)).firstForAssets(anyCollection(), eq(101));
     verify(store, times(1)).liveConcepts(ArgumentMatchers.<Collection<UUID>>any());
+    verify(store, times(1)).namedParentsAbove(eq(ONTOLOGY), anyCollection());
   }
 
   @Test

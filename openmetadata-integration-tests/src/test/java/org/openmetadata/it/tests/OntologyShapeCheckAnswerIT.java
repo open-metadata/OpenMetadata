@@ -44,6 +44,7 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.read;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.reference;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.row;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.table;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.targets;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.text;
 import static org.openmetadata.schema.api.data.OntologyShapeCheckOutcome.CHECK;
 import static org.openmetadata.schema.api.data.OntologyShapeCheckOutcome.HELD_BY_MAPPING;
@@ -58,6 +59,7 @@ import static org.openmetadata.schema.api.data.OntologyShapePart.PATTERN;
 import static org.openmetadata.schema.api.data.OntologyShapePart.RANGE;
 import static org.openmetadata.schema.api.data.OntologyStatementVersion.DRAFT;
 import static org.openmetadata.schema.api.data.OntologyStatementVersion.RELEASE;
+import static org.openmetadata.schema.type.OntologyRowFilterOperator.NOT_EQUALS;
 
 import java.net.URI;
 import java.util.List;
@@ -76,6 +78,7 @@ import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyShapePart;
+import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.api.data.OntologyStatementVersionRead;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
@@ -84,6 +87,7 @@ import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyAxiomType;
+import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
 import org.openmetadata.schema.type.OntologyPropertyKind;
@@ -92,6 +96,8 @@ import org.openmetadata.schema.type.OntologyShapeSeverity;
 import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
+import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
 
 /**
@@ -405,6 +411,85 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
       assertEquals(
           CHECK, outcome(checks(admin(), fixture.type("Order"), DRAFT), "placed-by", CLASS));
     }
+  }
+
+  @Test
+  void aCrowdOnOneFilteredTableOfADraftDoesNotHideASubclassOnAnotherFromTheCap(
+      final TestNamespace ns) {
+    assertBothClassPartsShareTheirTables(ns, DRAFT);
+  }
+
+  @Test
+  void aCrowdOnOneFilteredTableOfAReleaseDoesNotHideASubclassOnAnotherFromTheCap(
+      final TestNamespace ns) {
+    assertBothClassPartsShareTheirTables(ns, RELEASE);
+  }
+
+  /**
+   * Target0's table holds 101 identity bindings of classes that are no subclass of it, which is one
+   * more than the cap. Target1's table holds one subclass of Target1. A cap that counted both tables
+   * together would leave one of them unread and answer {@code check} for its class.
+   */
+  private static void assertBothClassPartsShareTheirTables(
+      final TestNamespace ns, final OntologyStatementVersion version) {
+    final String name = "cap" + version.value();
+    final Ontology ontology = createOntology(ns, name);
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(
+            ns, ontology, targets(name, 2, new FilterSpec("title", NOT_EQUALS, "x")))) {
+      fixture.bindAll();
+      for (int crowd = 0; crowd < 101; crowd++) {
+        sharesTable(fixture, "Crowd" + crowd, name + "_targets0");
+      }
+      sharesTable(fixture, "Sub1", name + "_targets1");
+      subclassOf(ontology, fixture.type("Sub1"), fixture.type("Target1"));
+      declare(
+          ontology,
+          fixture,
+          "Targets",
+          "Order",
+          on(fixture, "class0", "reaches0").withClassIri(fixture.type("Target0").getIri()),
+          on(fixture, "class1", "reaches1").withClassIri(fixture.type("Target1").getIri()));
+      if (version == RELEASE) {
+        activate(ns, ontology);
+      }
+      final OntologyShapeChecks answered = checks(admin(), fixture.type("Order"), version);
+
+      for (final String constraint : List.of("class0", "class1")) {
+        assertEquals(NOT_ENFORCEABLE, outcome(answered, constraint, CLASS), constraint);
+        assertEquals(
+            OntologyShapeCheckReason.SUBCLASS_ON_JOIN_TABLE,
+            reason(answered, constraint, CLASS),
+            constraint);
+      }
+    }
+  }
+
+  private static void sharesTable(
+      final OntologyShapeFixture fixture, final String type, final String table) {
+    fixture.bind(
+        new BindingSpec(
+            type, table, OntologyBindingRole.IDENTITY, List.of("sku"), null, List.of()));
+  }
+
+  private static void subclassOf(
+      final Ontology ontology, final OntologyConcept child, final OntologyConcept parent) {
+    admin()
+        .ontologyAxioms()
+        .create(
+            new CreateOntologyAxiom()
+                .withName(child.getName() + "Is" + parent.getName())
+                .withDisplayName(child.getName() + "Is" + parent.getName())
+                .withDescription("A subclass step of a class that shares a table")
+                .withOntology(ontology.getFullyQualifiedName())
+                .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
+                .withSubjectIri(child.getIri())
+                .withProvenance(RelationProvenance.MANUAL)
+                .withExpressions(
+                    List.of(
+                        new OntologyExpression()
+                            .withKind(OntologyExpressionKind.NAMED_CLASS)
+                            .withClassIri(parent.getIri()))));
   }
 
   @Test

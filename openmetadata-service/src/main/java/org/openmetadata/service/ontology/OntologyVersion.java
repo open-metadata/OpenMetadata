@@ -14,14 +14,12 @@
 package org.openmetadata.service.ontology;
 
 import java.net.URI;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -31,7 +29,6 @@ import java.util.stream.Collectors;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
 import org.openmetadata.schema.api.data.OntologyStatementVersionRead;
-import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
@@ -229,20 +226,25 @@ sealed interface OntologyVersion {
         final OntologyConceptBindingStore store,
         final UUID ontologyId,
         final Map<URI, ? extends Collection<UUID>> candidatesByIri) {
-      final Map<UUID, Set<String>> ancestors = new HashMap<>();
+      final Map<UUID, String> iriById = new HashMap<>();
       store
           .liveConcepts(
               candidatesByIri.values().stream().flatMap(Collection::stream).distinct().toList())
           .stream()
           .filter(candidate -> ontologyId.equals(candidate.getOntology().getId()))
-          .forEach(candidate -> ancestors.put(candidate.getId(), store.ancestors(candidate)));
+          .forEach(candidate -> iriById.put(candidate.getId(), candidate.getIri().toString()));
+      final Map<String, Set<String>> parents =
+          store.namedParentsAbove(ontologyId, Set.copyOf(iriById.values()));
       return candidatesByIri.entrySet().stream()
           .filter(
               entry ->
-                  entry.getValue().stream()
-                      .map(ancestors::get)
-                      .anyMatch(
-                          found -> found != null && found.contains(entry.getKey().toString())))
+                  OntologyClassHierarchy.reachable(
+                          parents,
+                          entry.getValue().stream()
+                              .map(iriById::get)
+                              .filter(Objects::nonNull)
+                              .toList())
+                      .contains(entry.getKey().toString()))
           .map(Map.Entry::getKey)
           .collect(Collectors.toSet());
     }
@@ -345,48 +347,19 @@ sealed interface OntologyVersion {
               .filter(OntologyConcept.class::isInstance)
               .map(OntologyConcept.class::cast)
               .toList();
-      final Map<String, Set<String>> parents = namedParents(members);
+      final Map<String, Set<String>> parents = OntologyClassHierarchy.namedEdges(members);
       return candidatesByIri.entrySet().stream()
           .filter(
               entry ->
-                  reaches(
-                      parents,
-                      classes.stream()
-                          .filter(type -> entry.getValue().contains(type.getId()))
-                          .map(type -> type.getIri().toString())
-                          .collect(Collectors.toSet()),
-                      entry.getKey().toString()))
+                  OntologyClassHierarchy.reachable(
+                          parents,
+                          classes.stream()
+                              .filter(type -> entry.getValue().contains(type.getId()))
+                              .map(type -> type.getIri().toString())
+                              .toList())
+                      .contains(entry.getKey().toString()))
           .map(Map.Entry::getKey)
           .collect(Collectors.toSet());
-    }
-
-    /** The named parents that the subclass axioms give each class, by the IRI of the class. */
-    private static Map<String, Set<String>> namedParents(final List<OntologyDefinition> members) {
-      final Map<String, Set<String>> parents = new HashMap<>();
-      for (final OntologyDefinition member : members) {
-        if (member instanceof OntologyAxiom axiom && axiom.getSubjectIri() != null) {
-          final Set<String> named =
-              parents.computeIfAbsent(axiom.getSubjectIri().toString(), subject -> new HashSet<>());
-          OntologyClassHierarchy.namedParents(axiom)
-              .forEach(parent -> named.add(parent.toString()));
-        }
-      }
-      return parents;
-    }
-
-    /** True when a walk up the named parents from one of {@code starts} arrives at {@code iri}. */
-    private static boolean reaches(
-        final Map<String, Set<String>> parents, final Set<String> starts, final String iri) {
-      final Set<String> visited = new HashSet<>(starts);
-      final Deque<String> pending = new ArrayDeque<>(starts);
-      while (!pending.isEmpty()) {
-        for (final String parent : parents.getOrDefault(pending.pop(), Set.of())) {
-          if (visited.add(parent)) {
-            pending.push(parent);
-          }
-        }
-      }
-      return visited.contains(iri);
     }
 
     /**

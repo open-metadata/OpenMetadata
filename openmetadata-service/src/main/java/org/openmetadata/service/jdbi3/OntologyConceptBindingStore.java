@@ -403,35 +403,54 @@ public final class OntologyConceptBindingStore {
   }
 
   public Set<String> ancestors(final OntologyConcept concept) {
-    final Set<String> visited = new HashSet<>();
-    Set<String> pending = Set.of(concept.getIri().toString());
+    final String start = concept.getIri().toString();
+    return OntologyClassHierarchy.reachable(
+        namedParentsAbove(concept.getOntology().getId(), Set.of(start)), Set.of(start));
+  }
+
+  /**
+   * The named parents of every class that a walk up from {@code starts} reaches, by the IRI of the
+   * class. One statement reads each level for the whole frontier, so the statements are one per
+   * level whatever the number of starts.
+   */
+  public Map<String, Set<String>> namedParentsAbove(
+      final UUID ontologyId, final Collection<String> starts) {
+    final Map<String, Set<String>> parents = new HashMap<>();
+    final Set<String> visited = new HashSet<>(starts);
+    Set<String> pending = Set.copyOf(starts);
     int traversed = 0;
     while (!pending.isEmpty()) {
-      visited.addAll(pending);
       final var axioms =
           dao.ontologyReferenceDAO()
               .ancestors(
-                  concept.getOntology().getId(),
+                  ontologyId,
                   pending.stream().map(DigestUtils::sha256Hex).toList(),
                   MAX_ANCESTORS + 1,
                   "");
       traversed += axioms.size();
       requireBound(Math.max(visited.size(), traversed));
-      pending = parents(axioms, pending, visited);
+      pending = levelAbove(axioms, pending, visited, parents);
+      visited.addAll(pending);
     }
-    return Set.copyOf(visited);
+    return parents;
   }
 
-  private static Set<String> parents(
-      final List<String> rows, final Set<String> pending, final Set<String> visited) {
+  private static Set<String> levelAbove(
+      final List<String> rows,
+      final Set<String> pending,
+      final Set<String> visited,
+      final Map<String, Set<String>> parents) {
     final Set<String> result = new HashSet<>();
     for (final String json : rows) {
       final var axiom = JsonUtils.readValue(json, OntologyAxiom.class);
-      if (pending.contains(axiom.getSubjectIri().toString())) {
-        OntologyClassHierarchy.namedParents(axiom).stream()
-            .map(URI::toString)
-            .filter(iri -> !visited.contains(iri))
-            .forEach(result::add);
+      final String subject = axiom.getSubjectIri().toString();
+      if (pending.contains(subject)) {
+        for (final URI parent : OntologyClassHierarchy.namedParents(axiom)) {
+          parents.computeIfAbsent(subject, ignored -> new HashSet<>()).add(parent.toString());
+          if (!visited.contains(parent.toString())) {
+            result.add(parent.toString());
+          }
+        }
         requireBound(result.size());
       }
     }
