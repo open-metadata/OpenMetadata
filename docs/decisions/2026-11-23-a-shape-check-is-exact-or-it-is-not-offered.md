@@ -1,7 +1,7 @@
 # A shape check is exact or it is not offered
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-11-24 (every check is a generated query, a pattern is checked on Postgres only, a datatype is held by engine family, and a shape or a property the caller may not view is not shown) · v3 2026-11-24 (a class that a `class` part names is masked when the caller may not view it, the pattern subset is what XPath reads, and a draft authorizes the rows it read) · v4 2026-11-25 (the statements do not grow with the classes a `class` part names, a filtered one included)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologyShapeCheckCompilerTest` (the rule), `OntologyPortablePatternTest` (the patterns), `OntologyShapeCheckGoldenTest` and `OntologyShapeCheckSqlTest` (the queries), `OntologyShapeCheckAnswerTest` (the answer and the masking), `OntologyShapeCheckReaderTest` (the revision a check names, what a caller may view, the pages of a release, and the classes that get no answer), `OntologyShapeCheckValueCasesTest` (a listed value as each engine writes it), `OntologyShapeCheckIT` (each query on rows that satisfy and rows that break it), `OntologyShapeCheckPatternIT` (a pattern on Postgres rows), `OntologyShapeCheckAnswerIT` (the answer for each outcome, and the version read), `OntologyShapeCheckRightsIT` (who is answered), `OntologyShapeCheckDefinitionRightsIT` (the shapes and the properties a caller may not view), `OntologyShapeCheckReadsIT` (the reads)
 - **Related:** ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints (the constraints that are compiled), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, the subject key and the row filter), ADR:2026-11-22-record-statements-start-from-the-identity-table (the record, and the statement builders that are reused), ADR:2026-11-22-generated-sql-keeps-typed-values-apart-from-its-text (how a value reaches the text of a query)
@@ -265,21 +265,31 @@ after three attempts it answers 409. So every row that a check was compiled from
 revision the check names. A binding that does not exist has no revision to name: a subclass that
 binds the filtered table later changes the answer, and a caller sees it when it asks again.
 
-**Each kind of input is read once.** After the class and the version, one request reads the shapes
-that target the class, the properties their constraints name, the classes their `class` parts
-name, the binding rows, and the tables those rows name. It checks the caller's right to view once
-for the shapes, once for the properties and once for the tables. The number of statements does not
-grow with the number of shapes, of constraints or of tables. An administrator's request runs 48
-`SELECT` statements from the draft and 56 from a release, and no statement locks the rows it reads.
-`OntologyShapeCheckReadsIT` counts those two numbers for 1, 40 and 80 constraints on a class of 6
+**Each kind of input is read once.** After the class and the version, one request reads the
+shapes that target the class, the properties their constraints name, the classes their `class`
+parts name, the binding rows, and the tables those rows name. It checks the caller's right to view
+once for the shapes, once for the properties and once for the tables. The number of statements does
+not grow with the number of shapes, of constraints, of tables or of named classes. An
+administrator's request runs 48 `SELECT` statements from the draft and 56 from a release, and no
+statement locks the rows it reads. A `class` part whose class has a row filter on its identity
+binding adds one statement that reads the binding rows of every such table together, with the
+first 101 rows of each table, so those requests run 49 and 57 whether the parts name 1 class or 8.
+When another class has its identity binding on one of those tables, one more question asks the
+version once for all the classes that have a subclass there.
+
+`OntologyShapeCheckReadsIT` counts those numbers for 1, 40 and 80 constraints on a class of 6
 tables, for 40 constraints on a class of 3 tables and of 12, and for `class` parts that name 1
-class and 8 classes, and it finds no locking read in any request. A draft reads the shapes once and the properties once, and authorizes the rows it read, with no
-second read of them. The check of the right to view reads the owners and the domains of the rows
-it checks, and the compile reads none of the other fields that the check clears. A second read
-would let a row that changed between the two be compiled from one version and authorized from the
-other. A server setting whose cached value has lapsed is read on top of the statements. Two questions cost further
-reads, and only when a constraint asks them: the declared inverse of a relation that the class
-binds nowhere, and a subclass on a filtered identity table that a `class` part arrives at.
+class and 8 classes, with and without a row filter on the identity bindings of those classes. It
+finds no locking read in any request.
+
+A draft reads the shapes once and the properties once, and authorizes the rows it read, with no
+second read of them. The check of the right to view loads the owners, the domains, the reviewers
+and the certification of the rows it checks, where the repository supports them, and the compile
+reads none of the other fields that the check clears. A second read would let a row that changed
+between the two be compiled from one version and authorized from the other. A server setting whose
+cached value has lapsed is read on top of the statements. Two questions cost further reads, and
+only when a constraint asks them: the declared inverse of a relation that the class binds nowhere,
+and a subclass on a filtered identity table that a `class` part arrives at.
 
 **An answer is whole or it is refused.** A class that binds more than 100 tables, and a draft
 class that more than 1,000 shapes name, get 409. The draft cap counts every live shape that names
@@ -364,3 +374,10 @@ v3 (2026-11-24): three things changed.
   taken and `^a\:b$` is refused. Postgres 15 reads each of these as XPath does.
 - A draft authorizes the shape, property and class rows it read and reads none of them again. The
   statements are 48 from a draft and 56 from a release, where they were 46 and 52.
+
+v4 (2026-11-25): the statements of a request do not grow with the number of classes that `class`
+parts name. The first read of the filtered identity tables ran one statement for each such class,
+and another for each class that shared the table. It now reads the binding rows of all those tables
+in one statement and asks the version once for every class that may have a subclass there. A
+request with filtered identity bindings runs 49 statements from a draft and 57 from a release,
+for 1 named class and for 8.
