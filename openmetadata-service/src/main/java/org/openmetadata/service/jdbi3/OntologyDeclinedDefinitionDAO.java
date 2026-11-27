@@ -28,6 +28,7 @@ import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.type.OntologyDeclinedDefinition;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
@@ -100,6 +101,10 @@ public interface OntologyDeclinedDefinitionDAO {
       @Bind("afterIriHash") String afterIriHash,
       @Bind("afterDigest") String afterDigest,
       @Bind("limit") int limit);
+
+  /** Removes every record of an ontology, as its permanent deletion does. */
+  @SqlUpdate("DELETE FROM ontology_declined_definition WHERE ontologyId = :ontologyId")
+  void deleteByOntology(@Bind("ontologyId") String ontologyId);
 
   class DeclinedDefinitionMapper implements RowMapper<OntologyDeclinedDefinition> {
     @Override

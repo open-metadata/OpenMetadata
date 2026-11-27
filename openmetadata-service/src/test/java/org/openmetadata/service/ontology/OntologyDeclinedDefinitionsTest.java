@@ -199,6 +199,11 @@ class OntologyDeclinedDefinitionsTest {
     }
 
     @Override
+    public void deleteByOntology(final String ontologyId) {
+      rows.removeIf(row -> row.ontologyId().equals(ontologyId));
+    }
+
+    @Override
     public List<OntologyDeclinedDefinition> findByIriHashes(
         final String ontologyId, final List<String> iriHashes) {
       return rows.stream()

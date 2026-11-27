@@ -346,6 +346,7 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
   @Override
   protected void entitySpecificCleanup(final Ontology entity) {
     requireNoRetainedReleases(entity.getId());
+    daoCollection.ontologyDeclinedDefinitionDAO().deleteByOntology(entity.getId().toString());
   }
 
   /**
