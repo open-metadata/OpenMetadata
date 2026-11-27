@@ -29,7 +29,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -98,7 +97,8 @@ final class OntologyShapeFixture implements AutoCloseable {
       Map.of(
           ColumnDataType.INT, "INT",
           ColumnDataType.VARCHAR, "VARCHAR(64)",
-          ColumnDataType.DECIMAL, "DECIMAL(10,2)");
+          ColumnDataType.DECIMAL, "DECIMAL(10,2)",
+          ColumnDataType.JSON, "JSON");
 
   private final Shape shape;
   private final Ontology ontology;
@@ -166,7 +166,10 @@ final class OntologyShapeFixture implements AutoCloseable {
                 .collect(Collectors.joining(", "))
             + ")");
     created.add(name);
-    final String marks = String.join(", ", Collections.nCopies(spec.columns().size(), "?"));
+    final String marks =
+        spec.columns().stream()
+            .map(column -> column.type() == ColumnDataType.JSON ? "CAST(? AS JSON)" : "?")
+            .collect(Collectors.joining(", "));
     final String insert = "INSERT INTO " + name + " VALUES (" + marks + ")";
     try (PreparedStatement row = handle.getConnection().prepareStatement(insert)) {
       for (final List<Object> values : spec.rows()) {

@@ -24,6 +24,7 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_REL
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COMPOSITE_KEY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.FILTERED_IDENTITY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.PAGED_COMPOSITE_RELATED_KEY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.REPEATED_CONTRIBUTION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.columnPlan;
@@ -113,6 +114,7 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
     assertEquals(26, rows.get("expand-inverse-page").size());
     assertEquals(25, rows.get("find").size());
     assertEquals(List.of(List.of("31", "2", "Grace Hopper")), rows.get("expand-forward"));
+    assertEquals(List.of(List.of("31", "2", "Grace Hopper")), rows.get("expand-forward-after"));
   }
 
   @Test
@@ -125,6 +127,17 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
             List.of("B-2", "Bolt", "1"),
             List.of("C-3", "Crate", "1")),
         rows.get("aggregate-inverse"));
+    assertEquals(
+        List.of(List.of("1", "B-2", "Bolt"), List.of("1", "C-3", "Crate")),
+        rows.get("expand-forward-after"));
+  }
+
+  @Test
+  void aRelatedKeyOfTwoColumnsIsFollowedBothWaysAndStartsAfterAGivenKey(final TestNamespace ns) {
+    final Map<String, List<List<String>>> rows = everyStatement(ns, PAGED_COMPOSITE_RELATED_KEY);
+
+    assertEquals(List.of(List.of("b", "7", "1", "Main Ledger")), rows.get("expand-forward"));
+    assertEquals(List.of(List.of("b", "7", "1", "Main Ledger")), rows.get("expand-forward-after"));
   }
 
   @Test

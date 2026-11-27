@@ -776,6 +776,108 @@ public final class OntologyMappingShapes {
                       texts("b", "7", "1", "Main Ledger"))
                   .withAfter(List.of(0))));
 
+  /**
+   * The items of two owners, over a related key of three columns. Not in {@link #all()}, so it has
+   * no goldens. Owner 1 holds eight records and three rows with a null part of the key, and owner 2
+   * holds three records whose keys satisfy the later disjuncts of an {@code after} that owner 1
+   * starts from.
+   */
+  public static final Shape TRIPLE_KEY_ITEMS =
+      heldItems(
+          "tripleKeyItems",
+          List.of(text("k1"), integer("k2"), decimal("k3")),
+          tripleKeyRows(),
+          List.of(
+              expandRows(
+                  "expand-inverse",
+                  "Owner",
+                  List.of(1),
+                  "heldBy",
+                  OntologyStatementDirection.INVERSE,
+                  columns(
+                      "key Owner part 0", "key Item part 0", "key Item part 1", "key Item part 2"),
+                  List.of(
+                      texts("1", "l", "5", "6.00"),
+                      texts("1", "l", "9", "9.00"),
+                      texts("1", "m", "4", "9.00"),
+                      texts("1", "m", "5", "4.00"),
+                      texts("1", "m", "5", "5.00"),
+                      texts("1", "m", "5", "6.00"),
+                      texts("1", "m", "6", "0.00"),
+                      texts("1", "n", "0", "0.00")))));
+
+  /**
+   * The items of one owner whose key is a JSON column, a type that takes no value. Not in {@link
+   * #all()}. The one record the table holds is no record on an engine that cannot compare JSON.
+   */
+  public static final Shape JSON_KEY_ITEMS =
+      heldItems(
+          "jsonKeyItems",
+          List.of(new ColumnSpec("id", ColumnDataType.JSON)),
+          List.of(row("{\"a\": 1}", 1), row("{\"a\": 2}", 1)),
+          List.of(
+              expandRows(
+                  "expand-inverse",
+                  "Owner",
+                  List.of(1),
+                  "heldBy",
+                  OntologyStatementDirection.INVERSE,
+                  columns("key Owner part 0", "key Item part 0"),
+                  List.of())));
+
+  /**
+   * An item names its owner. The items table holds the key columns, in order, and then the owner
+   * column, and the identity of an item is its key.
+   *
+   * @param rows the rows of the items table, each in column order
+   */
+  public static Shape heldItems(
+      final String name,
+      final List<ColumnSpec> key,
+      final List<List<Object>> rows,
+      final List<Ask> asks) {
+    final List<ColumnSpec> columns = new ArrayList<>(key);
+    columns.add(integer("owner_id"));
+    return new Shape(
+        name,
+        List.of(
+            new TableSpec(
+                "owners",
+                List.of(integer("id"), text("name")),
+                List.of(row(1, "One"), row(2, "Two"))),
+            new TableSpec("items", columns, rows)),
+        List.of("Owner", "Item"),
+        List.of(relation("heldBy", "Item", "Owner")),
+        List.of(
+            identity("Owner", "owners", List.of("id"), null),
+            identity(
+                "Item",
+                "items",
+                key.stream().map(ColumnSpec::name).toList(),
+                null,
+                joined("heldBy", "owner_id", "owners", "id"))),
+        asks);
+  }
+
+  /** The rows of the items table of {@link #TRIPLE_KEY_ITEMS}, in an order that is not key order. */
+  private static List<List<Object>> tripleKeyRows() {
+    return List.of(
+        row("m", 5, new BigDecimal("5"), 1),
+        row("m", 5, new BigDecimal("7"), 2),
+        row("n", 0, new BigDecimal("0"), 1),
+        row("l", 5, new BigDecimal("6"), 1),
+        row("m", null, new BigDecimal("1"), 1),
+        row("m", 5, new BigDecimal("6"), 1),
+        row("o", 0, new BigDecimal("0"), 2),
+        row("m", 4, new BigDecimal("9"), 1),
+        row(null, 1, new BigDecimal("1"), 1),
+        row("m", 6, new BigDecimal("0"), 1),
+        row("m", 5, new BigDecimal("4"), 1),
+        row("l", 9, new BigDecimal("9"), 1),
+        row("m", 7, new BigDecimal("0"), 2),
+        row("m", 1, null, 1));
+  }
+
   public static List<Shape> all() {
     return List.of(
         UNFILTERED_IDENTITY,

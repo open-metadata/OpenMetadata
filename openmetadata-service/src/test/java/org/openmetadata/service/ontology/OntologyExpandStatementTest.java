@@ -707,44 +707,8 @@ class OntologyExpandStatementTest {
         new ColumnSpec("k3", ColumnDataType.DECIMAL));
   }
 
-  /**
-   * An item names its owner. The items table holds the given key columns and the owner column, and
-   * the identity of the item is the key. Not part of {@code OntologyMappingShapes.all()}.
-   */
-  static Shape heldItems(final List<ColumnSpec> key) {
-    final List<ColumnSpec> columns = new ArrayList<>(key);
-    columns.add(new ColumnSpec("owner_id", ColumnDataType.INT));
-    return new Shape(
-        "heldItems",
-        List.of(
-            new TableSpec(
-                "owners",
-                List.of(
-                    new ColumnSpec("id", ColumnDataType.INT),
-                    new ColumnSpec("name", ColumnDataType.VARCHAR)),
-                List.of()),
-            new TableSpec("items", columns, List.of())),
-        List.of("Owner", "Item"),
-        List.of(new PropertySpec("heldBy", false, "Item", "Owner")),
-        List.of(
-            new BindingSpec(
-                "Owner", "owners", OntologyBindingRole.IDENTITY, List.of("id"), null, List.of()),
-            new BindingSpec(
-                "Item",
-                "items",
-                OntologyBindingRole.IDENTITY,
-                key.stream().map(ColumnSpec::name).toList(),
-                null,
-                List.of(
-                    new ColumnBindingSpec(
-                        "heldBy",
-                        "owner_id",
-                        new JoinSpec(
-                            "owners",
-                            OntologyJoinStatus.CONFIRMED,
-                            List.of("owner_id"),
-                            List.of("id")))))),
-        List.of());
+  private static Shape heldItems(final List<ColumnSpec> key) {
+    return OntologyMappingShapes.heldItems("heldItems", key, List.of(), List.of());
   }
 
   /** An invoice names its account with two columns, the two-column key of the accounts table. */

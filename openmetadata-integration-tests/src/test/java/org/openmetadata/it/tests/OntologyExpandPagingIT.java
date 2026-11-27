@@ -20,7 +20,9 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.schema.api.data.OntologyStatementVersion.DRAFT;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_RELATION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.ENTRIES_OF_FIRST_ACCOUNT;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.JSON_KEY_ITEMS;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.PAGED_COMPOSITE_RELATED_KEY;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.TRIPLE_KEY_ITEMS;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -200,6 +202,62 @@ class OntologyExpandPagingIT extends BaseOntologyApprovalIT {
               .ask(admin(), first.withAfter(List.of("a", 1)), DRAFT)
               .getSql()
               .contains("ORDER BY"));
+    }
+  }
+
+  @Test
+  void aKeyOfThreeColumnsPagesWithinOneOwnerAndNeverReadsAnotherOwnersRows(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "threeColumns");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, TRIPLE_KEY_ITEMS).withRows()) {
+      fixture.bindAll();
+      activate(ns, ontology);
+      final Ask first = TRIPLE_KEY_ITEMS.ask("expand-inverse");
+      final List<Object> after = List.of("m", 5, 5);
+
+      final OntologyStatementPlan plan = fixture.ask(admin(), first, null);
+      final List<List<String>> all = OntologyShapeFixture.run(plan.getSql());
+      final List<List<String>> ownerOne =
+          OntologyShapeFixture.run(fixture.ask(admin(), first.withAfter(after), null).getSql());
+      final List<List<String>> ownerTwo =
+          OntologyShapeFixture.run(
+              fixture.ask(admin(), first.withKey(List.of(2)).withAfter(after), null).getSql());
+
+      assertEquals(List.of(1, 2, 3), plan.getOrderedBy());
+      assertEquals(first.rows(), all);
+      assertEquals(
+          List.of(
+              List.of("1", "m", "5", "6.00"),
+              List.of("1", "m", "6", "0.00"),
+              List.of("1", "n", "0", "0.00")),
+          ownerOne);
+      assertEquals(
+          List.of(
+              List.of("2", "m", "5", "7.00"),
+              List.of("2", "m", "7", "0.00"),
+              List.of("2", "o", "0", "0.00")),
+          ownerTwo);
+    }
+  }
+
+  @Test
+  void aRelatedKeyOfAColumnTypeThatTakesNoValueIsAnsweredWithoutAnOrder(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "jsonKey");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, JSON_KEY_ITEMS).withRows()) {
+      fixture.bindAll();
+      activate(ns, ontology);
+      final Ask first = JSON_KEY_ITEMS.ask("expand-inverse");
+
+      final OntologyStatementPlan plan = fixture.ask(admin(), first, null);
+
+      assertEquals(List.of(), plan.getOrderedBy());
+      assertTrue(!plan.getSql().contains("ORDER BY"), plan.getSql());
+      assertEquals(2, OntologyShapeFixture.run(plan.getSql()).size());
+      assertRefused(
+          400,
+          "SQL generation does not support column type JSON of column id",
+          () -> fixture.ask(admin(), first.withAfter(List.of("1")), DRAFT));
     }
   }
 
