@@ -26,6 +26,7 @@ import org.openmetadata.schema.type.OntologyDeclinedDefinitionMatches;
 import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyChangeSetRepository;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.ontology.OntologyDeclinedDefinitions;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -55,7 +56,9 @@ final class OntologyDeclinedDefinitionEndpoint {
         securityContext,
         new OperationContext(Entity.ONTOLOGY_CHANGE_SET, MetadataOperation.EDIT_ALL),
         new ResourceContext<>(Entity.ONTOLOGY_CHANGE_SET, request.getChangeSetId(), null));
-    final OntologyChangeSet changeSet = changeSetOf(ontologyId, request.getChangeSetId());
+    final OntologyChangeSet changeSet = changeSetOf(request.getChangeSetId());
+    OntologyChangeSetReadAccess.requireRead(authorizer, securityContext, changeSet);
+    requireBelongs(changeSet, ontologyId);
     return declined.decline(
         changeSet,
         request.getOperationIds(),
@@ -85,15 +88,25 @@ final class OntologyDeclinedDefinitionEndpoint {
         authorizer, securityContext, new ResourceContext<>(Entity.ONTOLOGY, ontologyId, null));
   }
 
-  private static OntologyChangeSet changeSetOf(final UUID ontologyId, final UUID changeSetId) {
+  private static OntologyChangeSet changeSetOf(final UUID changeSetId) {
     final OntologyChangeSetRepository repository =
         (OntologyChangeSetRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CHANGE_SET);
-    final OntologyChangeSet changeSet =
-        repository.get(null, changeSetId, repository.getFields("operations"), Include.ALL, false);
+    return repository.get(
+        null,
+        changeSetId,
+        repository.getFields(OntologyChangeSetReadAccess.SCOPE_FIELDS),
+        Include.ALL,
+        false);
+  }
+
+  private static void requireBelongs(final OntologyChangeSet changeSet, final UUID ontologyId) {
     if (changeSet.getOntology() == null || !ontologyId.equals(changeSet.getOntology().getId())) {
       throw new BadRequestException(
-          "Change set '" + changeSetId + "' does not belong to ontology '" + ontologyId + "'");
+          "Change set '"
+              + changeSet.getId()
+              + "' does not belong to ontology '"
+              + ontologyId
+              + "'");
     }
-    return changeSet;
   }
 }
