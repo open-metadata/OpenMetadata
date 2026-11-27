@@ -9,10 +9,10 @@
     "suggestionType": {
       "description": "Type of suggestion.",
       "type": "string",
-      "enum": ["Description", "Tag", "Owner", "Tier", "Domain", "CustomProperty"]
+      "enum": ["Description", "Tag", "Owner", "Tier", "Domain", "CustomProperty", "TableConstraint"]
     },
     "fieldPath": {
-      "description": "Path to the property being updated. For a Description or Tag suggestion it is written as <container>.<name>[.<child name>...].<description|tags>, for example 'columns.customer_id.description', or 'description' / 'tags' alone for the entity itself.",
+      "description": "Path to the property being updated. For a Description or Tag suggestion it is written as <container>.<name>[.<child name>...].<description|tags>, for example 'columns.customer_id.description', or 'description' / 'tags' alone for the entity itself. A TableConstraint suggestion's path is 'tableConstraints'.",
       "type": "string"
     },
     "currentValue": {
@@ -20,7 +20,7 @@
       "type": "string"
     },
     "suggestedValue": {
-      "description": "Suggested new value for the field.",
+      "description": "Suggested new value for the field. For a TableConstraint suggestion it is one tableConstraint object written as JSON: its constraintType (PRIMARY_KEY, UNIQUE or FOREIGN_KEY), its columns, and for a foreign key its referredColumns as full column names and its relationshipType.",
       "type": "string"
     },
     "confidence": {

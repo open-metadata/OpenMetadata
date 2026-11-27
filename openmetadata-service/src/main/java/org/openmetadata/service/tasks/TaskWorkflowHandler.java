@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
@@ -48,6 +49,7 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskComment;
@@ -198,6 +200,9 @@ public class TaskWorkflowHandler {
         effectiveResolutionType,
         user);
     TaskFieldTarget.requireToApply(task, effectiveResolutionType, resolvedPayload);
+    if (isPositiveResolution(effectiveResolutionType)) {
+      TableConstraintSuggestion.requireToApply(task, resolvedPayload, newValue);
+    }
 
     ReviewOutcome outcome =
         ApprovalDecisionService.recordForTask(task, effectiveResolutionType, review, comment, user);
@@ -840,6 +845,10 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
+      if (TableConstraintSuggestion.isTableConstraint(task)) {
+        // The task stays open: approving it must not report a constraint that was not added.
+        throw e;
+      }
     }
   }
 
@@ -1378,12 +1387,45 @@ public class TaskWorkflowHandler {
               tags.size(),
               entity.getName());
         }
+      } else if (TableConstraintSuggestion.TYPE.equals(suggestionType)) {
+        applyTableConstraint(payloadNode, entity, repository, user);
       } else {
         LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
       }
     } catch (Exception e) {
       LOG.error("[TaskWorkflowHandler] Failed to apply Suggestion", e);
+      if (TableConstraintSuggestion.isTableConstraint(task)) {
+        throw e;
+      }
     }
+  }
+
+  /**
+   * Adds the suggested constraint to the table as the approver, through the table repository's own
+   * validation. An equal constraint already on the table is left as it is.
+   */
+  private void applyTableConstraint(
+      JsonNode payloadNode,
+      EntityInterface<?> entity,
+      EntityRepository<?> repository,
+      String user) {
+    Table table = (Table) entity;
+    TableConstraint constraint = TableConstraintSuggestion.constraintOf(payloadNode);
+    Optional<TableConstraint> toAdd = TableConstraintSuggestion.toAdd(table, constraint);
+    if (toAdd.isEmpty()) {
+      LOG.info(
+          "[TaskWorkflowHandler] Table '{}' already has the suggested {} constraint",
+          table.getFullyQualifiedName(),
+          constraint.getConstraintType());
+      return;
+    }
+    String before = JsonUtils.pojoToJson(table);
+    table.setTableConstraints(TableConstraintSuggestion.withConstraint(table, toAdd.get()));
+    saveChange(table, repository, user, before, null);
+    LOG.info(
+        "[TaskWorkflowHandler] Applied {} constraint suggestion to table '{}'",
+        constraint.getConstraintType(),
+        table.getFullyQualifiedName());
   }
 
   private void applyEntityLevelTags(
