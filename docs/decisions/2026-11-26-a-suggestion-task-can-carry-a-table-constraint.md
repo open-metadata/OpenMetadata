@@ -1,9 +1,9 @@
 # A suggestion task can carry a table constraint, and approving it adds the constraint as the approver
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TableConstraintSuggestionTest`, `SuggestionTypeRoutingTest`, `TaskTableConstraintSuggestionIT`
+- **Guard:** `TableConstraintSuggestionTest` (the type check on a resolution, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskTableConstraintSuggestionIT`
 - **Related:** ADR:2026-11-18-suggestion-task-form-schemas-resolve-by-stamped-id-then-suggestion-type
 
 ## Context
@@ -35,6 +35,14 @@ declined.
   the existing one, before anything is written, and the task stays open. A failure while applying
   a constraint is raised to the caller, unlike the other suggestion types, so a task is never
   `Approved` for a constraint that was not added.
+- A resolution cannot change a suggestion task's type to or from `TableConstraint`. Approving is
+  authorized for the type the task was filed with, so a resolution payload that names another type
+  would add a constraint on the right to edit something narrower. Such a resolution is refused with
+  a 400 before the workflow moves, and a change between the other types is as it was.
+- Before the workflow moves, approving runs the table repository's own validation on the table's
+  constraints with the new one added, so a constraint set the write would refuse (for example a
+  foreign key to a table that was deleted) is refused with a 400 while the task is still open and
+  can still be rejected.
 - Rejecting leaves the table unchanged and the task `Rejected`.
 - A client finds the suggestions already made for a table, and the ones declined, by listing the
   tasks about that table with type `Suggestion` and a status, and reading `payload.suggestionType`

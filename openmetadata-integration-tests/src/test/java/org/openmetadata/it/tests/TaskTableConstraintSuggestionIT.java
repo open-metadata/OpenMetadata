@@ -142,6 +142,7 @@ public class TaskTableConstraintSuggestionIT {
     TableConstraint proposed = constraint(ConstraintType.PRIMARY_KEY, "id");
     Task task = suggest(ns, table, "reject", proposed, null);
     awaitWorkflowTask(task);
+    addConstraint(table, constraint(ConstraintType.PRIMARY_KEY, "name"));
 
     Task rejected =
         SdkClients.adminClient()
@@ -153,7 +154,10 @@ public class TaskTableConstraintSuggestionIT {
                     .withComment("id is not unique"));
 
     assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
-    assertEquals(List.of(), constraintsOf(table));
+    List<TableConstraint> kept = constraintsOf(table);
+    assertEquals(1, kept.size());
+    assertEquals(ConstraintType.PRIMARY_KEY, kept.get(0).getConstraintType());
+    assertEquals(List.of("name"), kept.get(0).getColumns());
     ListParams params = new ListParams();
     params.addFilter("aboutEntity", table.getFullyQualifiedName());
     params.addFilter("type", "Suggestion");
@@ -257,6 +261,160 @@ public class TaskTableConstraintSuggestionIT {
     assertEquals("Orders placed by customers", updated.getDescription());
     assertEquals(
         List.of("PII.Sensitive"), updated.getTags().stream().map(t -> t.getTagFQN()).toList());
+  }
+
+  private static final String TYPE_CHANGE_REFUSED =
+      "A resolution cannot change the suggestion type of a task to or from TableConstraint: "
+          + "the task is '%s', the resolution says '%s'";
+
+  @Test
+  void aDescriptionSuggestionCannotBeResolvedIntoAConstraintByAnAssigneeWhoMayOnlyEditDescriptions(
+      TestNamespace ns) {
+    Table table = adminTable(ns, "switch");
+    String before = descriptionOf(table);
+    Task task =
+        file(
+            ns,
+            table,
+            "switch",
+            Map.of(
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", "a description"),
+            List.of(SharedEntities.get().USER2.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+
+    InvalidRequestException refused =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                resolve(
+                    SdkClients.user2Client(),
+                    task,
+                    payload(JsonUtils.pojoToJson(constraint(ConstraintType.PRIMARY_KEY, "id")))));
+
+    assertTrue(
+        refused
+            .getMessage()
+            .contains(TYPE_CHANGE_REFUSED.formatted("Description", "TableConstraint")),
+        refused.getMessage());
+    assertEquals(List.of(), constraintsOf(table));
+    assertEquals(before, descriptionOf(table));
+    assertStillOpen(task);
+  }
+
+  @Test
+  void aConstraintSuggestionCannotBeResolvedAsAnotherType(TestNamespace ns) {
+    Table table = adminTable(ns, "asowner");
+    Task task = suggest(ns, table, "asowner", constraint(ConstraintType.PRIMARY_KEY, "id"), null);
+    awaitWorkflowTask(task);
+
+    InvalidRequestException refused =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> resolve(SdkClients.adminClient(), task, Map.of("suggestionType", "Owner")));
+
+    assertTrue(
+        refused.getMessage().contains(TYPE_CHANGE_REFUSED.formatted("TableConstraint", "Owner")),
+        refused.getMessage());
+    assertEquals(List.of(), constraintsOf(table));
+    assertStillOpen(task);
+  }
+
+  @Test
+  void aDescriptionSuggestionResolvedWithATagPayloadStillAppliesTheTags(TestNamespace ns) {
+    Table table = ownedTable(ns, "todescription");
+    String before = descriptionOf(table);
+    Task task =
+        file(
+            ns,
+            table,
+            "totag",
+            Map.of(
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", "a description"),
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+    Map<String, Object> tagPayload = new LinkedHashMap<>();
+    tagPayload.put("suggestionType", "Tag");
+    tagPayload.put("fieldPath", "tags");
+    tagPayload.put(
+        "suggestedValue",
+        "[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\","
+            + "\"labelType\":\"Manual\",\"state\":\"Confirmed\"}]");
+
+    Task resolved = resolve(SdkClients.user3Client(), task, tagPayload);
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    Table updated =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), TABLE_FIELDS);
+    assertEquals(
+        List.of("PII.Sensitive"), updated.getTags().stream().map(t -> t.getTagFQN()).toList());
+    assertEquals(before, descriptionOf(table));
+  }
+
+  @Test
+  void approvingIsRefusedWhileAnExistingForeignKeyReferstoADeletedTableAndTheTaskCanBeRejected(
+      TestNamespace ns) {
+    Table orders = adminTable(ns, "stuckorders");
+    Table customers = adminTable(ns, "stuckcustomers");
+    String customerId = FullyQualifiedName.add(customers.getFullyQualifiedName(), "id");
+    addConstraint(
+        orders,
+        constraint(ConstraintType.FOREIGN_KEY, "id")
+            .withReferredColumns(List.of(customerId))
+            .withRelationshipType(RelationshipType.MANY_TO_ONE));
+    SdkClients.adminClient()
+        .tables()
+        .delete(customers.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    Task task = suggest(ns, orders, "stuck", constraint(ConstraintType.UNIQUE, "name"), null);
+    awaitWorkflowTask(task);
+
+    InvalidRequestException refused =
+        assertThrows(InvalidRequestException.class, () -> apply(SdkClients.adminClient(), task));
+
+    assertTrue(
+        refused.getMessage().contains("Table not found: " + customers.getFullyQualifiedName()),
+        refused.getMessage());
+    assertEquals(1, constraintsOf(orders).size());
+    assertStillOpen(task);
+    assertTrue(WorkflowHandler.getInstance().hasActiveRuntimeTask(task.getId()));
+
+    Task rejected =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+  }
+
+  private static String descriptionOf(Table table) {
+    return SdkClients.adminClient()
+        .tables()
+        .getByName(table.getFullyQualifiedName(), TABLE_FIELDS)
+        .getDescription();
+  }
+
+  private static void assertStillOpen(Task task) {
+    assertEquals(
+        TaskEntityStatus.Open,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+    assertTrue(WorkflowHandler.getInstance().hasActiveRuntimeTask(task.getId()));
+  }
+
+  private static Task resolve(OpenMetadataClient client, Task task, Map<String, Object> payload) {
+    return client
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Approved)
+                .withPayload(
+                    JsonUtils.convertValue(
+                        payload, org.openmetadata.schema.api.tasks.Payload.class)));
   }
 
   private static String fileRefused(
