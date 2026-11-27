@@ -250,10 +250,11 @@ class OntologyExpandPagingIT extends BaseOntologyApprovalIT {
       final Ask first = JSON_KEY_ITEMS.ask("expand-inverse");
 
       final OntologyStatementPlan plan = fixture.ask(admin(), first, null);
+      final List<List<String>> rows = OntologyShapeFixture.run(plan.getSql());
 
+      assertEquals(2, rows.size());
       assertEquals(List.of(), plan.getOrderedBy());
       assertTrue(!plan.getSql().contains("ORDER BY"), plan.getSql());
-      assertEquals(2, OntologyShapeFixture.run(plan.getSql()).size());
       assertRefused(
           400,
           "SQL generation does not support column type JSON of column id",
