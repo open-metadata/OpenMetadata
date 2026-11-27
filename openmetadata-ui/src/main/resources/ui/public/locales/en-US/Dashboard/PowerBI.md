@@ -142,3 +142,9 @@ Hidden tables, columns and measures are ingested into the Dashboard Data Model. 
 - `Disabled`
 Hidden tables, columns and measures are skipped. Hidden fields that were already ingested are removed on the next ingestion, together with their tags and descriptions. Metrics already created for measures of hidden tables are not removed.
 $$
+
+$$section
+### PowerBI .pbit Files Source $(id="pbitFilesSource")
+
+Optional file source (`local`, `s3`, `azure`, or `gcs`) used to extract table and column lineage from Power BI `.pbit` templates and PBIP/TMDL semantic model folders (`*.SemanticModel/definition/*.tmdl`, `.platform`, and sibling `*.Report/definition.pbir`). Both `.pbit` archives and TMDL directories can coexist under the same path or bucket prefix.
+$$
