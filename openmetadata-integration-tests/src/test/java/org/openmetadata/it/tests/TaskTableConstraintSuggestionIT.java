@@ -32,6 +32,7 @@ import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -39,8 +40,12 @@ import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.feed.FormSchema;
+import org.openmetadata.schema.entity.feed.TaskFormSchema;
+import org.openmetadata.schema.entity.feed.UiSchema;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
@@ -396,6 +401,114 @@ public class TaskTableConstraintSuggestionIT {
         .tables()
         .getByName(table.getFullyQualifiedName(), TABLE_FIELDS)
         .getDescription();
+  }
+
+  /**
+   * A form that applies suggestions to a custom task, and lets a user who may only edit descriptions
+   * resolve it, gives that user no way to add a table constraint. The form is bound to custom tasks
+   * of the Review category, which no other test files, so it cannot change another test's task.
+   */
+  @Test
+  void aCustomTaskCarryingAConstraintPayloadAddsNoConstraintForAUserWhoMayOnlyEditDescriptions(
+      TestNamespace ns) {
+    User editor = UserTestFactory.createUser(ns, "constraint_editor");
+    OpenMetadataClient editorClient =
+        SdkClients.createClient(editor.getName(), editor.getEmail(), new String[] {});
+    String assignee = editor.getFullyQualifiedName();
+    Table filed = adminTable(ns, "customfiled");
+    Table switched = adminTable(ns, "customswitched");
+    TaskFormSchema form = createSuggestionForm(ns);
+    try {
+      Task constraintTask =
+          fileCustom(
+              ns,
+              filed,
+              "filed",
+              payload(JsonUtils.pojoToJson(constraint(ConstraintType.SORT_KEY, "id"))),
+              assignee);
+      Task descriptionTask =
+          fileCustom(
+              ns,
+              switched,
+              "switched",
+              Map.of(
+                  "suggestionType", "Description",
+                  "fieldPath", "description",
+                  "suggestedValue", "a description"),
+              assignee);
+      String filedUpdatedBy = updatedByOf(filed);
+      String switchedUpdatedBy = updatedByOf(switched);
+
+      Task approvedConstraint =
+          editorClient
+              .tasks()
+              .resolve(
+                  constraintTask.getId().toString(),
+                  new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+      Task approvedSwitch =
+          resolve(
+              editorClient,
+              descriptionTask,
+              payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))));
+
+      assertEquals(TaskEntityStatus.Approved, approvedConstraint.getStatus());
+      assertEquals(
+          TaskEntityStatus.Approved,
+          SdkClients.adminClient().tasks().get(constraintTask.getId().toString()).getStatus());
+      assertEquals(List.of(), constraintsOf(filed));
+      assertEquals(filedUpdatedBy, updatedByOf(filed));
+      assertEquals(TaskEntityStatus.Approved, approvedSwitch.getStatus());
+      assertEquals(
+          TaskEntityStatus.Approved,
+          SdkClients.adminClient().tasks().get(descriptionTask.getId().toString()).getStatus());
+      assertEquals(List.of(), constraintsOf(switched));
+      assertEquals(switchedUpdatedBy, updatedByOf(switched));
+    } finally {
+      SdkClients.adminClient()
+          .taskFormSchemas()
+          .delete(form.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    }
+  }
+
+  private static TaskFormSchema createSuggestionForm(TestNamespace ns) {
+    return SdkClients.adminClient()
+        .taskFormSchemas()
+        .create(
+            new TaskFormSchema()
+                .withId(UUID.randomUUID())
+                .withName(ns.prefix("suggestion-form"))
+                .withTaskType(TaskEntityType.CustomTask.value())
+                .withTaskCategory(TaskCategory.Review.value())
+                .withFormSchema(
+                    new FormSchema()
+                        .withAdditionalProperty("type", "object")
+                        .withAdditionalProperty("properties", Map.of()))
+                .withUiSchema(
+                    new UiSchema()
+                        .withAdditionalProperty(
+                            "ui:handler",
+                            Map.of("type", "suggestion", "permission", "EditDescription"))));
+  }
+
+  private static Task fileCustom(
+      TestNamespace ns, Table table, String label, Map<String, Object> payload, String assignee) {
+    return SdkClients.adminClient()
+        .tasks()
+        .create(
+            new CreateTask()
+                .withName(ns.prefix("custom-" + label))
+                .withCategory(TaskCategory.Review)
+                .withType(TaskEntityType.CustomTask)
+                .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+                .withPayload(payload)
+                .withAssignees(List.of(assignee)));
+  }
+
+  private static String updatedByOf(Table table) {
+    return SdkClients.adminClient()
+        .tables()
+        .getByName(table.getFullyQualifiedName(), TABLE_FIELDS)
+        .getUpdatedBy();
   }
 
   private static void assertStillOpen(Task task) {

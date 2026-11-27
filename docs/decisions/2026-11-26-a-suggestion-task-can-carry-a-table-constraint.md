@@ -1,9 +1,9 @@
 # A suggestion task can carry a table constraint, and approving it adds the constraint as the approver
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TableConstraintSuggestionTest` (the type check on a resolution, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskTableConstraintSuggestionIT`
+- **Guard:** `TableConstraintSuggestionTest` (the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskTableConstraintSuggestionIT`
 - **Related:** ADR:2026-11-18-suggestion-task-form-schemas-resolve-by-stamped-id-then-suggestion-type
 
 ## Context
@@ -43,6 +43,10 @@ declined.
   constraints with the new one added, so a constraint set the write would refuse (for example a
   foreign key to a table that was deleted) is refused with a 400 while the task is still open and
   can still be rejected.
+- Only a task of type `Suggestion` adds a table constraint. A task of another type whose payload
+  names one is handled as before this change and adds nothing, whatever form it is bound to.
+- The suggestion type is compared exactly. A resolution that spells `TableConstraint` with another
+  case or with a space around it is refused like any other change of type.
 - Rejecting leaves the table unchanged and the task `Rejected`.
 - A client finds the suggestions already made for a table, and the ones declined, by listing the
   tasks about that table with type `Suggestion` and a status, and reading `payload.suggestionType`

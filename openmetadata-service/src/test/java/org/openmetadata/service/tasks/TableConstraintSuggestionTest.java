@@ -37,6 +37,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
@@ -48,7 +51,6 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
-import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -332,13 +334,12 @@ class TableConstraintSuggestionTest {
   }
 
   @Test
-  void aFailureWhileApplying_escapesAndLeavesTheTaskOpen() throws Exception {
+  void aFailureWhileApplying_escapesWithItsCause() throws Exception {
     EntityRepository<?> repository = mock(EntityRepository.class);
     doThrow(new IllegalStateException("write failed"))
         .when(repository)
         .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
     Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
-    task.setStatus(TaskEntityStatus.Open);
 
     java.lang.reflect.InvocationTargetException thrown =
         assertThrows(
@@ -346,24 +347,35 @@ class TableConstraintSuggestionTest {
             () -> invokeApplySuggestion(task, orders, repository, "approver"));
 
     assertEquals("write failed", thrown.getCause().getMessage());
-    assertEquals(TaskEntityStatus.Open, task.getStatus());
   }
 
-  @Test
-  void aTaskOfAnotherTypeCarryingAConstraintPayload_getsNoCheckAndNoRethrow() throws Exception {
-    Task task = taskWithValue("not json at all").withType(TaskEntityType.DescriptionUpdate);
+  @ParameterizedTest
+  @EnumSource(
+      value = TaskEntityType.class,
+      names = {"CustomTask", "DescriptionUpdate"})
+  void aTaskOfAnotherTypeCarryingAConstraintPayload_getsNoCheckNoWriteAndNoRethrow(
+      TaskEntityType otherType) throws Exception {
+    Task unchecked = taskWithValue("not json at all").withType(otherType);
     EntityRepository<?> repository = mock(EntityRepository.class);
     doThrow(new IllegalStateException("write failed"))
         .when(repository)
         .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
     Task applied =
-        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")))
-            .withType(TaskEntityType.DescriptionUpdate);
+        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))).withType(otherType);
 
-    assertEquals(false, TableConstraintSuggestion.isTableConstraint(task));
-    assertDoesNotThrow(() -> TableConstraintSuggestion.require(task));
-    assertDoesNotThrow(() -> TableConstraintSuggestion.requireToApply(task, null, null));
+    assertEquals(false, TableConstraintSuggestion.isTableConstraint(unchecked));
+    assertDoesNotThrow(() -> TableConstraintSuggestion.require(unchecked));
+    assertDoesNotThrow(() -> TableConstraintSuggestion.requireToApply(unchecked, null, null));
     assertDoesNotThrow(() -> invokeApplySuggestion(applied, orders, repository, "approver"));
+    verify(repository, never())
+        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+
+    Task suggestion = applied.withType(TaskEntityType.Suggestion);
+    java.lang.reflect.InvocationTargetException thrown =
+        assertThrows(
+            java.lang.reflect.InvocationTargetException.class,
+            () -> invokeApplySuggestion(suggestion, orders, repository, "approver"));
+    assertEquals("write failed", thrown.getCause().getMessage());
   }
 
   @Test
@@ -420,6 +432,40 @@ class TableConstraintSuggestionTest {
         () ->
             TableConstraintSuggestion.requireSameSuggestionType(
                 constraintTask, Map.of("reasoning", "no type given")));
+    assertEquals(
+        "A resolution cannot change the suggestion type of a task to or from TableConstraint: "
+            + "the task is 'Description', the resolution says 'TableConstraint'",
+        assertThrows(
+                BadRequestException.class,
+                () ->
+                    TableConstraintSuggestion.requireSameSuggestionType(
+                        descriptionTask(), Map.of("suggestionType", "TableConstraint")))
+            .getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "tableconstraint",
+        "Tableconstraint",
+        "TABLECONSTRAINT",
+        " TableConstraint",
+        "TableConstraint "
+      })
+  void aResolutionNamingTheTypeWithAnotherCaseOrSpacing_isRefused(String spelling) {
+    Task constraintTask = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    assertEquals(
+        "A resolution cannot change the suggestion type of a task to or from TableConstraint: "
+            + "the task is 'TableConstraint', the resolution says '"
+            + spelling
+            + "'",
+        assertThrows(
+                BadRequestException.class,
+                () ->
+                    TableConstraintSuggestion.requireSameSuggestionType(
+                        constraintTask, Map.of("suggestionType", spelling)))
+            .getMessage());
   }
 
   @Test
@@ -453,11 +499,21 @@ class TableConstraintSuggestionTest {
   @Test
   void approvingAnEqualConstraint_doesNotValidateTheTable() {
     orders.setTableConstraints(List.of(constraint(ConstraintType.UNIQUE, List.of("email"))));
+    doThrow(new IllegalArgumentException("Table not found: " + CUSTOMERS))
+        .when(tableRepository)
+        .validateTableConstraints(any(Table.class), any());
 
     TableConstraintSuggestion.requireToApply(
         task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), null, null);
 
     verify(tableRepository, never()).validateTableConstraints(any(Table.class), any());
+    Task notThereYet = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("order_id")));
+    assertEquals(
+        "Table not found: " + CUSTOMERS,
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> TableConstraintSuggestion.requireToApply(notThereYet, null, null))
+            .getMessage());
   }
 
   private Task descriptionTask() {

@@ -1388,7 +1388,8 @@ public class TaskWorkflowHandler {
               tags.size(),
               entity.getName());
         }
-      } else if (TableConstraintSuggestion.TYPE.equals(suggestionType)) {
+      } else if (TableConstraintSuggestion.isTableConstraint(task)
+          && TableConstraintSuggestion.TYPE.equals(suggestionType)) {
         applyTableConstraint(payloadNode, entity, repository, user);
       } else {
         LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
