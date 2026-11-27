@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -29,10 +30,12 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
+import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -43,11 +46,13 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * <p>A task is refused when it is filed, and again when it is approved with the resolver's payload
  * laid over it, unless it names a table, a supported constraint type, columns of that table and, for
  * a foreign key, referred columns of existing tables. Approving also refuses a second primary key
- * (ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint).
+ * (ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint). A resolution cannot change a
+ * task's suggestion type to or from {@code TableConstraint}.
  */
 public final class TableConstraintSuggestion {
   public static final String TYPE = "TableConstraint";
   public static final String FIELD_PATH = "tableConstraints";
+  private static final String SUGGESTION_TYPE = "suggestionType";
   private static final String TABLE_FIELDS = "columns,tableConstraints";
   private static final Set<ConstraintType> SUPPORTED =
       EnumSet.of(ConstraintType.PRIMARY_KEY, ConstraintType.UNIQUE, ConstraintType.FOREIGN_KEY);
@@ -56,8 +61,31 @@ public final class TableConstraintSuggestion {
 
   public static boolean isTableConstraint(Task task) {
     return task != null
-        && task.getPayload() != null
-        && TYPE.equals(JsonUtils.valueToTree(task.getPayload()).path("suggestionType").asText(""));
+        && task.getType() == TaskEntityType.Suggestion
+        && TYPE.equals(suggestionTypeOf(task.getPayload()));
+  }
+
+  private static String suggestionTypeOf(Object payload) {
+    return payload == null ? "" : JsonUtils.valueToTree(payload).path(SUGGESTION_TYPE).asText("");
+  }
+
+  /**
+   * Refuses a resolution whose payload changes the task's suggestion type to or from {@code
+   * TableConstraint}. Approving is authorized for the type the task was filed with, so a changed
+   * type would write a table constraint on the right to edit a description.
+   */
+  public static void requireSameSuggestionType(Task task, Object requestPayload) {
+    if (task == null || task.getType() != TaskEntityType.Suggestion || requestPayload == null) {
+      return;
+    }
+    String stored = suggestionTypeOf(task.getPayload());
+    String requested = suggestionTypeOf(requestPayload);
+    boolean changed = !requested.isEmpty() && !requested.equals(stored);
+    if (changed && (TYPE.equals(stored) || TYPE.equals(requested))) {
+      throw BadRequestException.of(
+          "A resolution cannot change the suggestion type of a task to or from %s: the task is '%s', the resolution says '%s'"
+              .formatted(TYPE, stored, requested));
+    }
   }
 
   /** Refuses filing a table constraint suggestion that names no valid constraint of its table. */
@@ -78,7 +106,11 @@ public final class TableConstraintSuggestion {
               TaskWorkflowHandler.mergeResolutionPayload(task, requestPayload, newValue));
       Table table = loadTable(task);
       TableConstraint constraint = validate(task, merged, table);
-      toAdd(table, constraint);
+      toAdd(table, constraint)
+          .ifPresent(
+              added ->
+                  tableRepository()
+                      .validateTableConstraints(tableWith(table, added), Collections.emptySet()));
     }
   }
 
@@ -105,6 +137,19 @@ public final class TableConstraintSuggestion {
               });
     }
     return Optional.of(constraint);
+  }
+
+  private static TableRepository tableRepository() {
+    return (TableRepository) Entity.getEntityRepository(Entity.TABLE);
+  }
+
+  /** What the table repository validates on a write: the table's constraints with one added. */
+  private static Table tableWith(Table table, TableConstraint added) {
+    return new Table()
+        .withName(table.getName())
+        .withFullyQualifiedName(table.getFullyQualifiedName())
+        .withColumns(table.getColumns())
+        .withTableConstraints(withConstraint(table, added));
   }
 
   /** The table's constraints with {@code constraint} added. */

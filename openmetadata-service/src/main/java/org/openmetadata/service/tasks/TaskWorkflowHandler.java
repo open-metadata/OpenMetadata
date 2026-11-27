@@ -201,6 +201,7 @@ public class TaskWorkflowHandler {
         user);
     TaskFieldTarget.requireToApply(task, effectiveResolutionType, resolvedPayload);
     if (isPositiveResolution(effectiveResolutionType)) {
+      TableConstraintSuggestion.requireSameSuggestionType(task, resolvedPayload);
       TableConstraintSuggestion.requireToApply(task, resolvedPayload, newValue);
     }
 

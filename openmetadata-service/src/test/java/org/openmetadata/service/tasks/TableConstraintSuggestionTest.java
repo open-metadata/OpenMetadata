@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -31,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,24 +48,29 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TableRepository;
 
 class TableConstraintSuggestionTest {
   private static final String ORDERS = "svc.db.schema.orders";
   private static final String CUSTOMERS = "svc.db.schema.customers";
   private MockedStatic<Entity> entity;
   private Table orders;
+  private TableRepository tableRepository;
 
   @BeforeEach
   void setUp() {
     orders = table("orders", ORDERS, "order_id", "customer_id", "email");
     Table customers = table("customers", CUSTOMERS, "id");
+    tableRepository = mock(TableRepository.class);
     entity = mockStatic(Entity.class);
+    entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenAnswer(i -> tableRepository);
     entity
         .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
         .thenAnswer(invocation -> orders);
@@ -269,6 +276,204 @@ class TableConstraintSuggestionTest {
     verify(repository, never())
         .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
     assertEquals(1, orders.getTableConstraints().size());
+  }
+
+  @Test
+  void aForeignKeyOnTheSameColumnsReferringToAnotherColumn_isNotTheSuggestedOne() {
+    TableConstraint present =
+        constraint(ConstraintType.FOREIGN_KEY, List.of("customer_id"))
+            .withReferredColumns(List.of(CUSTOMERS + ".other"));
+    orders.setTableConstraints(List.of(present));
+    TableConstraint suggested =
+        constraint(ConstraintType.FOREIGN_KEY, List.of("customer_id"))
+            .withReferredColumns(List.of(CUSTOMERS + ".id"));
+
+    assertEquals(Optional.of(suggested), TableConstraintSuggestion.toAdd(orders, suggested));
+  }
+
+  @Test
+  void aForeignKeyOfTwoColumnsWithOneReferredColumn_isRefused() {
+    TableConstraint foreignKey =
+        constraint(ConstraintType.FOREIGN_KEY, List.of("customer_id", "order_id"))
+            .withReferredColumns(List.of(CUSTOMERS + ".id"));
+
+    assertEquals(
+        "A foreign key needs one referred column for each of its 2 columns, not 1",
+        assertThrows(
+                BadRequestException.class,
+                () -> TableConstraintSuggestion.require(task(Entity.TABLE, foreignKey)))
+            .getMessage());
+  }
+
+  @Test
+  void aForeignKeyWithNoReferredColumns_isRefused() {
+    TableConstraint foreignKey = constraint(ConstraintType.FOREIGN_KEY, List.of("customer_id"));
+
+    assertEquals(
+        "A foreign key needs one referred column for each of its 1 columns, not 0",
+        assertThrows(
+                BadRequestException.class,
+                () -> TableConstraintSuggestion.require(task(Entity.TABLE, foreignKey)))
+            .getMessage());
+  }
+
+  @Test
+  void aUniqueConstraintWithReferredColumns_isRefused() {
+    TableConstraint unique =
+        constraint(ConstraintType.UNIQUE, List.of("email"))
+            .withReferredColumns(List.of(CUSTOMERS + ".id"));
+
+    assertEquals(
+        "Only a foreign key has referredColumns, not UNIQUE",
+        assertThrows(
+                BadRequestException.class,
+                () -> TableConstraintSuggestion.require(task(Entity.TABLE, unique)))
+            .getMessage());
+  }
+
+  @Test
+  void aFailureWhileApplying_escapesAndLeavesTheTaskOpen() throws Exception {
+    EntityRepository<?> repository = mock(EntityRepository.class);
+    doThrow(new IllegalStateException("write failed"))
+        .when(repository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+    task.setStatus(TaskEntityStatus.Open);
+
+    java.lang.reflect.InvocationTargetException thrown =
+        assertThrows(
+            java.lang.reflect.InvocationTargetException.class,
+            () -> invokeApplySuggestion(task, orders, repository, "approver"));
+
+    assertEquals("write failed", thrown.getCause().getMessage());
+    assertEquals(TaskEntityStatus.Open, task.getStatus());
+  }
+
+  @Test
+  void aTaskOfAnotherTypeCarryingAConstraintPayload_getsNoCheckAndNoRethrow() throws Exception {
+    Task task = taskWithValue("not json at all").withType(TaskEntityType.DescriptionUpdate);
+    EntityRepository<?> repository = mock(EntityRepository.class);
+    doThrow(new IllegalStateException("write failed"))
+        .when(repository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+    Task applied =
+        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")))
+            .withType(TaskEntityType.DescriptionUpdate);
+
+    assertEquals(false, TableConstraintSuggestion.isTableConstraint(task));
+    assertDoesNotThrow(() -> TableConstraintSuggestion.require(task));
+    assertDoesNotThrow(() -> TableConstraintSuggestion.requireToApply(task, null, null));
+    assertDoesNotThrow(() -> invokeApplySuggestion(applied, orders, repository, "approver"));
+  }
+
+  @Test
+  void aResolutionCannotTurnADescriptionSuggestionIntoAConstraint() {
+    Task description = descriptionTask();
+    Map<String, Object> resolution =
+        Map.of(
+            "suggestionType",
+            "TableConstraint",
+            "fieldPath",
+            "tableConstraints",
+            "suggestedValue",
+            JsonUtils.pojoToJson(constraint(ConstraintType.PRIMARY_KEY, List.of("order_id"))));
+
+    assertEquals(
+        "A resolution cannot change the suggestion type of a task to or from TableConstraint: "
+            + "the task is 'Description', the resolution says 'TableConstraint'",
+        assertThrows(
+                BadRequestException.class,
+                () -> TableConstraintSuggestion.requireSameSuggestionType(description, resolution))
+            .getMessage());
+  }
+
+  @Test
+  void aResolutionCannotTurnAConstraintSuggestionIntoAnotherType() {
+    Task constraintTask = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    assertEquals(
+        "A resolution cannot change the suggestion type of a task to or from TableConstraint: "
+            + "the task is 'TableConstraint', the resolution says 'Owner'",
+        assertThrows(
+                BadRequestException.class,
+                () ->
+                    TableConstraintSuggestion.requireSameSuggestionType(
+                        constraintTask, Map.of("suggestionType", "Owner")))
+            .getMessage());
+  }
+
+  @Test
+  void aResolutionBetweenOtherTypesOrOfTheSameType_isNotRefusedHere() {
+    Task constraintTask = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    assertDoesNotThrow(
+        () ->
+            TableConstraintSuggestion.requireSameSuggestionType(
+                descriptionTask(), Map.of("suggestionType", "Tag")));
+    assertDoesNotThrow(
+        () ->
+            TableConstraintSuggestion.requireSameSuggestionType(
+                constraintTask, Map.of("suggestionType", "TableConstraint")));
+    assertDoesNotThrow(
+        () -> TableConstraintSuggestion.requireSameSuggestionType(constraintTask, null));
+    assertDoesNotThrow(
+        () ->
+            TableConstraintSuggestion.requireSameSuggestionType(
+                constraintTask, Map.of("reasoning", "no type given")));
+  }
+
+  @Test
+  void approving_runsTheTableRepositoryValidationOnTheConstraintsWithTheNewOneAdded() {
+    TableConstraint present = constraint(ConstraintType.UNIQUE, List.of("order_id"));
+    orders.setTableConstraints(List.of(present));
+    TableConstraint suggested = constraint(ConstraintType.UNIQUE, List.of("email"));
+
+    TableConstraintSuggestion.requireToApply(task(Entity.TABLE, suggested), null, null);
+
+    ArgumentCaptor<Table> validated = ArgumentCaptor.forClass(Table.class);
+    verify(tableRepository).validateTableConstraints(validated.capture(), eq(Set.of()));
+    assertEquals(List.of(present, suggested), validated.getValue().getTableConstraints());
+  }
+
+  @Test
+  void aTableRepositoryRefusalOfTheConstraints_refusesApproving() {
+    doThrow(new IllegalArgumentException("Table not found: " + CUSTOMERS))
+        .when(tableRepository)
+        .validateTableConstraints(any(Table.class), any());
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    assertEquals(
+        "Table not found: " + CUSTOMERS,
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> TableConstraintSuggestion.requireToApply(task, null, null))
+            .getMessage());
+  }
+
+  @Test
+  void approvingAnEqualConstraint_doesNotValidateTheTable() {
+    orders.setTableConstraints(List.of(constraint(ConstraintType.UNIQUE, List.of("email"))));
+
+    TableConstraintSuggestion.requireToApply(
+        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), null, null);
+
+    verify(tableRepository, never()).validateTableConstraints(any(Table.class), any());
+  }
+
+  private Task descriptionTask() {
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("suggestionType", "Description");
+    payload.put("fieldPath", "description");
+    payload.put("suggestedValue", "a description");
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withType(TaskEntityType.Suggestion)
+        .withAbout(
+            new EntityReference()
+                .withId(orders.getId())
+                .withType(Entity.TABLE)
+                .withFullyQualifiedName(ORDERS))
+        .withPayload(payload);
   }
 
   private static void invokeApplySuggestion(
