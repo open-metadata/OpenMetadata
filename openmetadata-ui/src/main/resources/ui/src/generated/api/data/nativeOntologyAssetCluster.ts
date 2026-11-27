@@ -31,6 +31,11 @@ export interface NativeOntologyAssetCluster {
      * Concept represented by the cluster.
      */
     concept: EntityReference;
+    /**
+     * How many records the concept has, from the stored profiles of its identity table. Absent
+     * when the concept binds no table.
+     */
+    records?: NativeOntologyCount;
 }
 
 export interface Asset {
@@ -39,6 +44,24 @@ export interface Asset {
      * Number of column paths bound on this asset.
      */
     columnCount: number;
+    /**
+     * Time the asset's latest stored profile was taken. Present only for a table the caller may
+     * view the data profile of that has a stored profile.
+     */
+    profiledAt?: number;
+    /**
+     * Row count of the asset's latest stored profile, always measured on the whole table.
+     * Present only for a table the caller may view the data profile of, whose latest profile
+     * records a row count.
+     */
+    rowCount?: number;
+    /**
+     * True when that profile's column metrics were computed on a sample, as the profile itself
+     * records through its profileSample and profileSampleType. Nothing else is read, so a
+     * profile computed on a partition or a custom query reports false. Present exactly when
+     * profiledAt is.
+     */
+    sampled?: boolean;
     /**
      * Service type of the asset, for asset types that record one.
      */
@@ -94,4 +117,52 @@ export interface EntityReference {
      * `dashboardService`...
      */
     type: string;
+}
+
+/**
+ * How many records the concept has, from the stored profiles of its identity table. Absent
+ * when the concept binds no table.
+ *
+ * A count that the stored profiles of a table give exactly, or the reason they do not. A
+ * count is exact or it is absent: a profile's row count is never used, because the profiler
+ * may take it from the engine's catalog, which can be an estimate.
+ */
+export interface NativeOntologyCount {
+    /**
+     * Time of the profile run whose metrics gave the count. Present exactly when state is exact.
+     */
+    profiledAt?: number;
+    /**
+     * exact: the stored profiles give the number. noIdentityTable: the class binds tables and
+     * none is its identity table. identityTableHidden: the class has an identity table that the
+     * caller may not view, or that is deleted. noProfile: the caller may not view the data
+     * profile of the table, or the table has no stored profile. joinNotConfirmed: the relation
+     * has a join onto the identity table of the related class and it is not confirmed. noJoin:
+     * the relation has no join onto it. notDerivable: the stored profiles cannot give the exact
+     * number, and a query over the table could.
+     */
+    state: State;
+    /**
+     * The count. Present exactly when state is exact.
+     */
+    value?: number;
+}
+
+/**
+ * exact: the stored profiles give the number. noIdentityTable: the class binds tables and
+ * none is its identity table. identityTableHidden: the class has an identity table that the
+ * caller may not view, or that is deleted. noProfile: the caller may not view the data
+ * profile of the table, or the table has no stored profile. joinNotConfirmed: the relation
+ * has a join onto the identity table of the related class and it is not confirmed. noJoin:
+ * the relation has no join onto it. notDerivable: the stored profiles cannot give the exact
+ * number, and a query over the table could.
+ */
+export enum State {
+    Exact = "exact",
+    IdentityTableHidden = "identityTableHidden",
+    JoinNotConfirmed = "joinNotConfirmed",
+    NoIdentityTable = "noIdentityTable",
+    NoJoin = "noJoin",
+    NoProfile = "noProfile",
+    NotDerivable = "notDerivable",
 }

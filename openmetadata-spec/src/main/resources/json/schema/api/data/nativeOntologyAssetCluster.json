@@ -63,6 +63,10 @@
     "after": {
       "description": "Cursor the concept's bindings endpoint accepts for the next page of viewable assets. Absent when this page holds every viewable asset.",
       "type": "string"
+    },
+    "records": {
+      "description": "How many records the concept has, from the stored profiles of its identity table. Absent when the concept binds no table.",
+      "$ref": "nativeOntologyCount.json"
     }
   },
   "required": ["concept", "assetCount", "assets"],

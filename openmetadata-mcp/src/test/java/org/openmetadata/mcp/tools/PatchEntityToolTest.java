@@ -403,6 +403,21 @@ class PatchEntityToolTest {
   }
 
   @Test
+  void execute_refusesAChangeSetWithoutNamingAnEndpointItLacks() {
+    Map<String, Object> params = new HashMap<>();
+    params.put("entityType", "ontologyChangeSet");
+    params.put("fqn", "target");
+    params.put("patch", "[]");
+
+    assertThatThrownBy(() -> new PatchEntityTool().execute(authorizer, securityContext, params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("A change set has no PATCH endpoint")
+        .hasMessageNotContaining("dedicated OpenMetadata REST PATCH API")
+        .hasMessageContaining("Nothing was changed");
+    verifyNoInteractions(authorizer);
+  }
+
+  @Test
   void execute_rejectsTimeSeriesEntitiesBeforeAuthorization() {
     Map<String, Object> params = new HashMap<>();
     params.put("entityType", Entity.TEST_CASE_RESOLUTION_STATUS);

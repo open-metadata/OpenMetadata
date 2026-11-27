@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -22,6 +23,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
@@ -68,7 +71,9 @@ public class CommonUtils {
   /**
    * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
-   * ContextMemoryEvidenceAccess}); a metric's or metric group's relations keep only the entities
+   * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
+   * about tables the caller may view, as in every REST change set response ({@link
+   * OntologyChangeEvidenceView}); a metric's or metric group's relations keep only the entities
    * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
    * is. Applied where a tool answers with the entity, not on reads it only checks.
    */
@@ -79,6 +84,10 @@ public class CommonUtils {
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
       ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
       return copy;
+    }
+    if (entity instanceof OntologyChangeSet changeSet) {
+      return OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
+          .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
     }
     return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
   }

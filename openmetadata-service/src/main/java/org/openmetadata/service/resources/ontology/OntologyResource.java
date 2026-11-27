@@ -159,7 +159,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           bindingStore,
           (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
           authorizer,
-          Entity::getEntityReferencesByIds);
+          Entity::getEntityReferencesByIds,
+          Entity::getEntityRepository);
   private final NativeOntologyDataGraphPager dataGraphPages =
       new NativeOntologyDataGraphPager(
           dataGraph,

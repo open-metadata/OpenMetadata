@@ -19,6 +19,7 @@ import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -39,8 +40,13 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
+import org.openmetadata.schema.api.data.OntologyAggregateStatementRequest;
 import org.openmetadata.schema.api.data.OntologyConceptDeleteImpact;
 import org.openmetadata.schema.api.data.OntologyConceptQuery;
+import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
+import org.openmetadata.schema.api.data.OntologyFindStatementRequest;
+import org.openmetadata.schema.api.data.OntologyOpenStatementRequest;
+import org.openmetadata.schema.api.data.OntologyStatementPlan;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.data.UpdateOntologyConceptBinding;
 import org.openmetadata.schema.entity.data.OntologyConcept;
@@ -58,6 +64,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyConceptQueryService;
+import org.openmetadata.service.ontology.OntologyStatementService;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
@@ -77,6 +84,7 @@ public class OntologyConceptResource
   private final OntologyConceptMapper mapper = new OntologyConceptMapper();
   private final OntologyConceptBindingService bindings;
   private final OntologyConceptQueryService queries;
+  private final OntologyStatementService statements;
 
   public OntologyConceptResource(final Authorizer authorizer, final Limits limits) {
     super(Entity.ONTOLOGY_CONCEPT, authorizer, limits);
@@ -86,6 +94,15 @@ public class OntologyConceptResource
             Entity.getCollectionDAO(), OntologyConceptBindingStore.registeredAssetTables());
     bindings = new OntologyConceptBindingService(store, authorizer, Entity::getEntityRepository);
     queries = new OntologyConceptQueryService(store, authorizer, Entity::getEntityRepository);
+    statements =
+        new OntologyStatementService(
+            store,
+            Entity.getCollectionDAO(),
+            authorizer,
+            Entity::getEntityRepository,
+            (context, ontologyId) ->
+                OntologyResourceAccess.requireDraftRead(
+                    authorizer, context, new ResourceContext<>(Entity.ONTOLOGY, ontologyId, null)));
   }
 
   public static class OntologyConceptList extends ResultList<OntologyConcept> {}
@@ -234,6 +251,71 @@ public class OntologyConceptResource
       @PathParam("id") final UUID id,
       @Valid final OntologyConceptQuery request) {
     return queries.generate(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @POST
+  @Path("/{id}/statements/find")
+  @Operation(
+      operationId = "generateOntologyFindStatement",
+      summary = "Generate the SELECT that lists records of a class",
+      description =
+          "Returns one SELECT over the identity table of the class, at most 25 rows, with a column"
+              + " plan. Nothing runs and nothing is stored.")
+  public OntologyStatementPlan findStatement(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final OntologyFindStatementRequest request) {
+    return statements.find(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @POST
+  @Path("/{id}/statements/open")
+  @Operation(
+      operationId = "generateOntologyOpenStatement",
+      summary = "Generate the SELECT that reads every bound column of one record",
+      description =
+          "Returns one SELECT that joins the contributing tables of the class to its identity"
+              + " table on the subject key. Nothing runs and nothing is stored.")
+  public OntologyStatementPlan openStatement(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid @NotNull final OntologyOpenStatementRequest request) {
+    return statements.open(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @POST
+  @Path("/{id}/statements/expand")
+  @Operation(
+      operationId = "generateOntologyExpandStatement",
+      summary = "Generate the SELECT that lists the records one record relates to",
+      description =
+          "Returns one SELECT that follows a confirmed join of the relation and asks for one row"
+              + " more than a page of 25. Nothing runs and nothing is stored.")
+  public OntologyStatementPlan expandStatement(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid @NotNull final OntologyExpandStatementRequest request) {
+    return statements.expand(new Access(uriInfo, securityContext), id, request);
+  }
+
+  @POST
+  @Path("/{id}/statements/aggregate")
+  @Operation(
+      operationId = "generateOntologyAggregateStatement",
+      summary = "Generate the SELECT that counts records of a class",
+      description =
+          "With no relation, returns the SELECT that counts the records of the class. With a"
+              + " relation and a direction, returns the SELECT that lists the 8 records related to"
+              + " the most records. Nothing runs and nothing is stored.")
+  public OntologyStatementPlan aggregateStatement(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final OntologyAggregateStatementRequest request) {
+    return statements.aggregate(new Access(uriInfo, securityContext), id, request);
   }
 
   @GET

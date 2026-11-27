@@ -14,6 +14,7 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.bindingsPath;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.column;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.conceptsBoundTo;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.dataProperty;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.filter;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.join;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.objectProperty;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.ownedTable;
@@ -41,7 +42,6 @@ import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyJoinStatus;
-import org.openmetadata.schema.type.OntologyRowFilter;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -521,14 +521,6 @@ class IndependentOntologyTableBindingIT extends BaseOntologyApprovalIT {
             List.of(
                 column(relation, "customer_id")
                     .withJoin(join(target, OntologyJoinStatus.CONFIRMED, "customer_id", "id"))));
-  }
-
-  private static OntologyRowFilter filter(
-      final String column, final OntologyRowFilterOperator operator, final Object value) {
-    return new OntologyRowFilter()
-        .withColumn(List.of(column))
-        .withOperator(operator)
-        .withValue(value);
   }
 
   private static void assertStatus(final int status, final Runnable request) {

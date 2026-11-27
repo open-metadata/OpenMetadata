@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.api.data.NativeOntologyAssetCluster;
@@ -51,6 +52,7 @@ import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingPosition;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.ConceptAssetCount;
@@ -90,18 +92,26 @@ public final class NativeOntologyDataGraphService {
   private final OntologyConceptRepository concepts;
   private final ViewPermissionFilter visibility;
   private final ReferenceLookup references;
+  private final OntologyCountReader counts;
 
   public NativeOntologyDataGraphService(
       final CollectionDAO dao,
       final OntologyConceptBindingStore store,
       final OntologyConceptRepository concepts,
       final Authorizer authorizer,
-      final ReferenceLookup references) {
+      final ReferenceLookup references,
+      final Function<String, EntityRepository<?>> repositories) {
     this.dao = dao;
     this.store = store;
     this.concepts = concepts;
     this.visibility = new ViewPermissionFilter(authorizer);
     this.references = references;
+    this.counts =
+        new OntologyCountReader(
+            dao,
+            store,
+            new OntologyBindingAccess(authorizer, repositories),
+            (access, refs, operation) -> viewableIds(access, refs, operation));
   }
 
   /** The caller's right to view the ontology itself is checked by the resource. */
@@ -113,9 +123,12 @@ public final class NativeOntologyDataGraphService {
             store.boundConcepts(ontologyId, query.limit(), query.offset()),
             query.assetsPerConcept());
     addProfileFacts(access, clusters);
+    final var responses = clusters.stream().map(Cluster::response).toList();
+    final var edges = edges(access, ontologyId, clusters, query.edgeLimit());
+    addCounts(access, responses, edges);
     return new NativeOntologyDataGraph()
-        .withClusters(clusters.stream().map(Cluster::response).toList())
-        .withEdges(edges(access, ontologyId, clusters, query.edgeLimit()))
+        .withClusters(responses)
+        .withEdges(edges)
         .withLineageEdges(lineage(clusters, query.lineageEdgeLimit()))
         .withPaging(
             new Paging()
@@ -168,6 +181,35 @@ public final class NativeOntologyDataGraphService {
                                 .withProfiledAt(facts.profiledAt())
                                 .withSampled(facts.sampled())))
             .toList());
+  }
+
+  /**
+   * Gives each cluster the records of its class and each edge the links of its relation, as the
+   * stored profiles of identity tables state them. The edges' classes are read whether or not they
+   * have a cluster in this response. All of it is read once for the response, whatever its size.
+   */
+  void addCounts(
+      final Access access,
+      final List<NativeOntologyAssetCluster> clusters,
+      final List<NativeOntologyConceptEdge> edges) {
+    final var relations = edges.stream().map(NativeOntologyDataGraphService::relation).toList();
+    final var read =
+        counts.read(
+            access,
+            clusters.stream().map(cluster -> cluster.getConcept().getId()).toList(),
+            relations);
+    clusters.forEach(
+        cluster -> cluster.withRecords(read.records().get(cluster.getConcept().getId())));
+    for (int index = 0; index < edges.size(); index++) {
+      edges.get(index).withLinks(read.links().get(relations.get(index)));
+    }
+  }
+
+  private static OntologyCountRules.Relation relation(final NativeOntologyConceptEdge edge) {
+    return new OntologyCountRules.Relation(
+        edge.getFromConceptId(),
+        edge.getToConceptId(),
+        edge.getProperty() == null ? null : edge.getProperty().getId());
   }
 
   /** The same facts, under the same rules, for the tables of one page of a concept's bindings. */

@@ -7,15 +7,19 @@ import java.util.Objects;
 import java.util.UUID;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyAssetBinding;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyColumnJoin;
+import org.openmetadata.schema.type.OntologyRowFilter;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.ontology.sql.TypedRowFilter;
+import org.openmetadata.service.ontology.sql.TypedValues;
 
 /**
  * What a table binding must satisfy before it is saved. Every check runs under the ontology lock,
@@ -110,7 +114,8 @@ final class OntologyTableBindingChecks {
 
   /**
    * A row filter is a question about the rows of a table, so setting or changing one takes the
-   * right that reads those rows. Removing a filter, or sending the stored one back, asks nothing.
+   * right that reads those rows. Its column must exist and each value must parse as the data type
+   * of that column. Removing a filter, or sending the stored one back, asks nothing.
    */
   private void requireRowFilter(final Write write) {
     final var filter = write.asset().getRowFilter();
@@ -119,11 +124,41 @@ final class OntologyTableBindingChecks {
     if (filter == null || unchanged) {
       return;
     }
-    if (OntologyBindingRules.resolveColumn(write.table(), filter.getColumn()) == null) {
-      throw new BadRequestException(MISSING_FILTER_COLUMN);
-    }
+    typedRowFilter(write.table(), filter);
     targets.require(
         write.access(), Entity.TABLE, write.table(), MetadataOperation.VIEW_SAMPLE_DATA);
+  }
+
+  /**
+   * The filter with each value parsed as the data type of its column, or a 400 that names what
+   * fails. A write runs it, and so does every statement built over the binding, because the column
+   * can change after the binding is saved.
+   */
+  static TypedRowFilter typedRowFilter(final Table table, final OntologyRowFilter filter) {
+    final Column column = OntologyBindingRules.resolveColumn(table, filter.getColumn());
+    if (column == null) {
+      throw new BadRequestException(MISSING_FILTER_COLUMN);
+    }
+    return TypedValues.rowFilter(column, filter);
+  }
+
+  /**
+   * The stored row filter of a binding, parsed again for a statement that reads the table, or null
+   * when the binding has none. The filter column may have changed its data type or left the table
+   * since the binding was saved, and a filter that no longer applies is a 400 that names the table.
+   */
+  static TypedRowFilter storedRowFilter(final Table table, final OntologyRowFilter filter) {
+    if (filter == null) {
+      return null;
+    }
+    try {
+      return typedRowFilter(table, filter);
+    } catch (final BadRequestException refused) {
+      throw new BadRequestException(
+          String.format(
+              "The row filter of %s no longer applies. %s",
+              table.getFullyQualifiedName(), refused.getMessage()));
+    }
   }
 
   private static UUID databaseOf(final Table table) {

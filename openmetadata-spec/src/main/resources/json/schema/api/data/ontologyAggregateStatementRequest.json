@@ -1,0 +1,29 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/ontologyAggregateStatementRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyAggregateStatementRequest",
+  "description": "Asks for a counting statement. Without a relation it counts the records of the class. With a relation and a direction it returns, by default, the 8 records of the class that relate to the most records along that relation, each with its count. With the measure `linkCount` it returns one number, the links of the relation. A link is a pair of a record of the class that binds the relation and an object key with no null part. Forward from the binding class the count is every link. Inverse from the other class it is the links whose object is a record of the class asked, and the row filter of the object class applies only when the count starts from it.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.OntologyAggregateStatementRequest",
+  "properties": {
+    "version": {
+      "$ref": "ontologyStatementPlan.json#/definitions/version"
+    },
+    "relation": {
+      "description": "Id of the object property to follow.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "direction": {
+      "$ref": "ontologyStatementPlan.json#/definitions/direction"
+    },
+    "measure": {
+      "description": "What to count along the relation. Only a request that names a relation and a direction takes one, and a request that names none counts `topRecords`.",
+      "$ref": "ontologyStatementPlan.json#/definitions/measure"
+    },
+    "relatedClass": {
+      "description": "Id of the class at the far end of the relation. Leave it out when the relation names one class on that side, its range for `forward` and its domain for `inverse`.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    }
+  },
+  "additionalProperties": false
+}

@@ -30,7 +30,8 @@ import org.openmetadata.service.Entity;
 public final class RdfExcludedEntities {
   private static final String AI_CHART = "aiChart";
 
-  // Native ontology meaning is published only through the active release's dedicated graph.
+  // Native ontology meaning is published only through the active release's dedicated graph. A
+  // change set is a draft: its operations and their evidence are read through the draft read right.
   public static final Set<String> EXCLUDED_ENTITY_TYPES =
       Set.of(
           AI_CHART,
@@ -39,7 +40,8 @@ public final class RdfExcludedEntities {
           Entity.ONTOLOGY_PROPERTY,
           Entity.ONTOLOGY_AXIOM,
           Entity.ONTOLOGY_SHAPE,
-          Entity.ONTOLOGY_RELEASE);
+          Entity.ONTOLOGY_RELEASE,
+          Entity.ONTOLOGY_CHANGE_SET);
 
   private RdfExcludedEntities() {}
 

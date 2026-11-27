@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -13,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
@@ -29,6 +31,7 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.ConceptAssetCount;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.LiveAsset;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
+import org.openmetadata.service.jdbi3.RdfInfraDAOs.OntologyMemberDAO;
 import org.openmetadata.service.ontology.OntologyClassHierarchy;
 import org.openmetadata.service.ontology.OntologyWriteClosureLimits;
 import org.openmetadata.service.util.FreshReadScope;
@@ -53,6 +56,8 @@ public final class OntologyConceptBindingStore {
 
   private static final String SCHEMA = "ontologyConceptBindings";
   private static final String FIRST_PAGE = "";
+  // A deleted row and a live one can hold the same IRI, so more than one row per IRI is read.
+  private static final int WORKING_ROWS_PER_IRI = 8;
   private static final int MAX_ANCESTORS = OntologyWriteClosureLimits.BINDING_ANCESTORS;
   private final CollectionDAO dao;
   private final Function<OntologyBindingAssetType, String> assetTables;
@@ -132,18 +137,27 @@ public final class OntologyConceptBindingStore {
 
   /** The live properties of one ontology declared with these IRIs, in one statement. */
   public List<OntologyProperty> liveProperties(final UUID ontologyId, final Collection<URI> iris) {
-    final var properties = dao.ontologyPropertyDAO();
+    return declared(dao.ontologyPropertyDAO(), ontologyId, iris);
+  }
+
+  /** The live concepts of one ontology declared with these IRIs, in one statement. */
+  public List<OntologyConcept> liveConcepts(final UUID ontologyId, final Collection<URI> iris) {
+    return declared(dao.ontologyConceptDAO(), ontologyId, iris);
+  }
+
+  private static <T extends OntologyDefinition> List<T> declared(
+      final OntologyMemberDAO<T> members, final UUID ontologyId, final Collection<URI> iris) {
     return iris.isEmpty()
         ? List.of()
-        : properties
+        : members
             .findDeclarations(
-                properties.getTableName(),
+                members.getTableName(),
                 ontologyId,
                 iris.stream().map(iri -> DigestUtils.md5Hex(iri.toString())).toList(),
                 iris.size(),
                 "")
             .stream()
-            .map(json -> JsonUtils.readValue(json, OntologyProperty.class))
+            .map(json -> JsonUtils.readValue(json, members.getEntityClass()))
             .toList();
   }
 
@@ -154,6 +168,30 @@ public final class OntologyConceptBindingStore {
         : EntityDAO.queryInChunks(
             conceptIds.stream().map(UUID::toString).distinct().toList(),
             chunk -> dao.ontologyConceptBindingDAO().listIdentityRows(chunk));
+  }
+
+  /** The first {@code limit} contributing table rows of one concept, in asset id order. */
+  public List<BindingRow> contributingRows(final UUID conceptId, final int limit) {
+    return dao.ontologyConceptBindingDAO().listContributingRows(conceptId, limit);
+  }
+
+  /**
+   * The working rows of one ontology declared with these IRIs, soft-deleted ones included, in one
+   * statement. A release answers for a class that was deleted from the draft after it was sealed.
+   */
+  public List<OntologyConcept> workingConcepts(final UUID ontologyId, final Collection<URI> iris) {
+    final var concepts = dao.ontologyConceptDAO();
+    return iris.isEmpty()
+        ? List.of()
+        : concepts
+            .findDeclarationsIncludingDeleted(
+                concepts.getTableName(),
+                ontologyId,
+                iris.stream().map(iri -> DigestUtils.md5Hex(iri.toString())).toList(),
+                WORKING_ROWS_PER_IRI * iris.size())
+            .stream()
+            .map(json -> JsonUtils.readValue(json, OntologyConcept.class))
+            .toList();
   }
 
   /** One page of an ontology's table rows in concept then asset id order, after a position. */
@@ -193,6 +231,47 @@ public final class OntologyConceptBindingStore {
         : dao.ontologyConceptBindingDAO()
             .listFirstTablesForConcepts(
                 conceptIds.stream().map(UUID::toString).toList(), perConcept);
+  }
+
+  /**
+   * The identity table row of each concept, when it has one, then its other table rows in asset id
+   * order, up to {@code perConcept} rows in all. One statement reads up to {@link
+   * #SCAN_PAGE_SIZE} rows, so the concepts go in groups that keep it there, and a page of
+   * concepts is one statement.
+   */
+  public List<BindingRow> identityFirstTables(
+      final Collection<UUID> conceptIds, final int perConcept) {
+    return grouped(
+        conceptIds,
+        perConcept,
+        dao.ontologyConceptBindingDAO()::listIdentityFirstTablesForConcepts);
+  }
+
+  /**
+   * The identity table row of each concept, when it has one, then its contributing table rows in
+   * asset id order, up to {@code perConcept} rows in all, grouped as {@link #identityFirstTables}.
+   */
+  public List<BindingRow> joinHolderTables(
+      final Collection<UUID> conceptIds, final int perConcept) {
+    return grouped(
+        conceptIds, perConcept, dao.ontologyConceptBindingDAO()::listJoinHoldersForConcepts);
+  }
+
+  @FunctionalInterface
+  private interface RankedRead {
+    List<BindingRow> read(List<String> conceptIds, int perConcept, int limit);
+  }
+
+  private static List<BindingRow> grouped(
+      final Collection<UUID> conceptIds, final int perConcept, final RankedRead read) {
+    final List<String> ids = conceptIds.stream().map(UUID::toString).distinct().toList();
+    final int group = Math.max(1, SCAN_PAGE_SIZE / perConcept);
+    final List<BindingRow> rows = new ArrayList<>();
+    for (int from = 0; from < ids.size(); from += group) {
+      final List<String> chunk = ids.subList(from, Math.min(ids.size(), from + group));
+      rows.addAll(read.read(chunk, perConcept, chunk.size() * perConcept));
+    }
+    return rows;
   }
 
   public List<ConceptAssetCount> boundConcepts(

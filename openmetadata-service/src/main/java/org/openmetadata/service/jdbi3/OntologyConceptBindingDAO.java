@@ -51,6 +51,7 @@ public interface OntologyConceptBindingDAO {
       "binding.conceptId, binding.assetId, binding.assetType, binding.assetFqnHash, "
           + "binding.columnBindings, binding.bindingRole, binding.subjectKey, binding.rowFilter";
   String IDENTITY_ROLE = "identity";
+  String CONTRIBUTING_ROLE = "contributing";
   String BOUND_CONCEPTS =
       "FROM ontology_concept_binding binding "
           + "JOIN ontology_concept_entity concept ON concept.id = binding.conceptId "
@@ -200,6 +201,52 @@ public interface OntologyConceptBindingDAO {
   List<BindingRow> listFirstTablesForConcepts(
       @BindList("conceptIds") List<String> conceptIds, @Bind("perConcept") int perConcept);
 
+  String IDENTITY_FIRST_RANKED =
+      " FROM (SELECT "
+          + COLUMNS
+          + ", ROW_NUMBER() OVER (PARTITION BY conceptId ORDER BY "
+          + "CASE WHEN bindingRole = '"
+          + IDENTITY_ROLE
+          + "' THEN 0 ELSE 1 END ASC, assetId ASC) AS bindingOrder "
+          + "FROM ontology_concept_binding WHERE conceptId IN (<conceptIds>) "
+          + "AND assetType = 'table'";
+  String RANKED_PAGE =
+      ") ranked WHERE bindingOrder <= :perConcept "
+          + "ORDER BY conceptId ASC, assetId ASC LIMIT :limit";
+
+  /**
+   * For each concept, its identity table row first and then its other table rows in asset id
+   * order, up to {@code perConcept} rows, in one statement. The statement carries a limit of {@code
+   * perConcept} rows for each concept asked about, which it can never reach.
+   */
+  @SqlQuery("SELECT " + COLUMNS + IDENTITY_FIRST_RANKED + RANKED_PAGE)
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listIdentityFirstTablesForConcepts(
+      @BindList("conceptIds") List<String> conceptIds,
+      @Bind("perConcept") int perConcept,
+      @Bind("limit") int limit);
+
+  /**
+   * For each concept, its identity table row first and then its contributing table rows in asset
+   * id order, up to {@code perConcept} rows, in one statement: the rows that can hold a join.
+   * Unassigned rows are left out, so they never take a place from a contributing row.
+   */
+  @SqlQuery(
+      "SELECT "
+          + COLUMNS
+          + IDENTITY_FIRST_RANKED
+          + " AND bindingRole IN ('"
+          + IDENTITY_ROLE
+          + "', '"
+          + CONTRIBUTING_ROLE
+          + "')"
+          + RANKED_PAGE)
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listJoinHoldersForConcepts(
+      @BindList("conceptIds") List<String> conceptIds,
+      @Bind("perConcept") int perConcept,
+      @Bind("limit") int limit);
+
   /** The identity table rows of these concepts. A concept holds at most one live identity table. */
   @SqlQuery(
       "SELECT "
@@ -210,6 +257,18 @@ public interface OntologyConceptBindingDAO {
           + "' ORDER BY conceptId ASC, assetId ASC")
   @RegisterRowMapper(BindingRowMapper.class)
   List<BindingRow> listIdentityRows(@BindList("conceptIds") List<String> conceptIds);
+
+  /** The first contributing table rows of one concept, in asset id order. */
+  @SqlQuery(
+      "SELECT "
+          + COLUMNS
+          + " FROM ontology_concept_binding WHERE conceptId = :conceptId "
+          + "AND bindingRole = '"
+          + CONTRIBUTING_ROLE
+          + "' ORDER BY assetId ASC LIMIT :limit")
+  @RegisterRowMapper(BindingRowMapper.class)
+  List<BindingRow> listContributingRows(
+      @BindUUID("conceptId") UUID conceptId, @Bind("limit") int limit);
 
   /** One page of the table rows of an ontology's live concepts, in concept then asset id order. */
   @SqlQuery(

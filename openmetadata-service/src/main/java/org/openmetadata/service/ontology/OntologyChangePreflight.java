@@ -162,6 +162,12 @@ public final class OntologyChangePreflight {
                         + "' has a class expression with more than 10000 steps");
               });
           case UPSERT_PROPERTY -> OntologyClassHierarchy.classPositions(operation.getProperty());
+          case UPSERT_BINDING -> List.of(
+              new OntologyClassHierarchy.ClassPosition(
+                  "/binding/classIri", operation.getBinding().getClassIri()));
+          case UPSERT_SHAPE -> List.of(
+              new OntologyClassHierarchy.ClassPosition(
+                  "/shape/targetConcept", operation.getShape().getTargetConcept()));
           default -> List.of();
         };
     return positions.stream()
@@ -246,6 +252,8 @@ public final class OntologyChangePreflight {
           UPSERT_AXIOM,
           DELETE_AXIOM -> throw new BadRequestException(
           "Axioms must be authored in an ontology, not a glossary change set");
+      case UPSERT_BINDING, UPSERT_SHAPE -> throw new BadRequestException(
+          "Bindings and shapes must be authored in an ontology, not a glossary change set");
     }
   }
 

@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-19 (initial) · v2 2026-10-23 (binding rows, bounded paging, the ontology data graph) · v3 2026-10-24 (write confirmation and complete read recovery) · v4 2026-10-26 (paged cleanup under the lock, lineage between returned assets) · v5 2026-10-26 (stateless combined graph pages) · v6 2026-10-30 (Data mode bindings page size and stale reload budget) · v7 2026-11-15 (UI guards moved to Collate)
   · v8 2026-11-21 (a table binding carries a role, a subject key, a row filter and joins)
+  · v9 2026-11-22 (a change set operation also writes a binding)
 - **Deciders:** Ontology Studio implementation review
 - **Guard:** OntologyConceptBindingsIT, OntologyConceptBindingCleanupIT, NativeOntologyDataGraphIT, NativeOntologyDataGraphEdgeScanIT, NativeOntologyDataGraphBindingScanIT, NativeOntologyDataGraphPageIT, NativeOntologyDataGraphContextIT, NativeOntologyDataGraphPagerTest, NativeOntologyDataGraphPagerRequestTest (including #aTokenTheServerKeySealedGetsTheRandomBytesRefusalBeforeAnyRead and #withoutAServerKeyAContinuedTopologyIssuesACursorTheNextRequestAccepts), NativeOntologyTopologyCursorCodecTest (including #aCursorKeyIsTheHmacOfItsServerKeyAndTheCursorLabel, #aCursorSealedUnderTheDerivedSecondKeyOfARotatedListStillOpens, #withoutAServerKeyOneKeyHeldForTheProcessSealsAndOpensCursors and #withoutAServerKeyACursorSealedWithAnotherKeyGetsTheSameRefusal), OntologyPrefixLineageDaoTest, OntologyBindingRulesTest, OntologyConceptBindingMigrationTest, ontologyAPI.test.ts, useOntologyConceptBindings.test.tsx *(openmetadata-collate)*, OntologyConceptAssets.test.tsx *(openmetadata-collate)*, OntologyColumnBindingEditor.test.tsx *(openmetadata-collate)*, OntologyPropertyBindings.test.tsx *(openmetadata-collate)*, OntologyConceptDataGraph.test.tsx, OntologyConceptInspector.test.tsx *(openmetadata-collate)*
 - **Related:** ADR:2026-10-17-glossaries-do-not-own-ontology-models,
@@ -81,3 +82,13 @@ Writes still require concept `EditAll` and target `ViewBasic`. A write that sets
 The decision above describes a column assignment as a data-property UUID. The API also accepts an OBJECT property, and a column assignment to one that a write adds or changes must now carry a join. Once the ontology names a mapping source, a table binding that a write adds or changes must sit in that database.
 
 The identical-retry rule is unchanged. A write that repeats the stored row is a no-op and is checked against none of these rules, so a row written before them stays as it is until someone changes it. The tests that the new record names guard this amendment.
+
+## Amendment 2026-11-22. A change set operation also writes a binding
+
+The Decision gives the concept bindings API as the writer of bindings. An `UPSERT_BINDING` operation of a change set now writes one too (ADR:2026-11-22-an-ontology-change-set-can-carry-table-bindings-and-shapes).
+
+The operation writes through the step that checks and saves a binding row for the API, under the same ontology lock, and as the caller who applies the change set. Every rule of this record and of ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records therefore holds for it: the rights on the concept and the target, the single revision increment for each write that changes something, the cleanup of links to deleted assets, and the identical retry that is a no-op.
+
+Two things differ from the API. An operation proves what it read with the binding revision it carries, where the API takes `expectedRevision`. A stale operation is a 412 that names the binding, where the API answers 409. And the join that an operation writes is always stored as `inferred`. Only the API stores `confirmed`.
+
+Bindings stay operational metadata. A binding operation changes no definition, so applying it does not move the semantic working revision, and bindings stay out of concept JSON, release digests and RDF import and export. The tests that the new record names guard this amendment.

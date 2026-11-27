@@ -25,6 +25,7 @@ import org.openmetadata.schema.type.OntologyRowFilter;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
+import org.openmetadata.service.ontology.sql.TypedValues;
 import org.openmetadata.service.util.ChildFieldResolver;
 
 public final class OntologyBindingRules {
@@ -32,11 +33,11 @@ public final class OntologyBindingRules {
   public static final int MAX_CONCEPT_COLUMNS = 500;
   public static final int MAX_KEY_COLUMNS = 16;
   public static final int MAX_JOIN_PAIRS = 16;
-  public static final int MAX_FILTER_VALUES = 100;
-  public static final int MAX_FILTER_TEXT_LENGTH = 1024;
+  public static final int MAX_FILTER_VALUES = TypedValues.MAX_LIST_VALUES;
+  public static final int MAX_FILTER_TEXT_LENGTH = TypedValues.MAX_TEXT_LENGTH;
   private static final int MAX_PATH_DEPTH = 32;
   private static final int MAX_SEGMENT_LENGTH = 256;
-  private static final long MAX_REVISION = 9_007_199_254_740_991L;
+  static final long MAX_REVISION = 9_007_199_254_740_991L;
   private static final Set<OntologyPropertyKind> BINDABLE_KINDS =
       Set.of(OntologyPropertyKind.DATA, OntologyPropertyKind.OBJECT);
 

@@ -161,6 +161,16 @@ public interface RdfInfraDAOs {
         @BindList("iriHashes") List<String> iriHashes,
         @Bind("limit") int limit,
         @Define("locking") String locking);
+
+    /** The rows that declare these IRIs, soft-deleted ones included. */
+    @SqlQuery(
+        "SELECT json FROM <table> WHERE ontologyId = :ontologyId "
+            + "AND iriHash IN (<iriHashes>) ORDER BY name, id LIMIT :limit")
+    List<String> findDeclarationsIncludingDeleted(
+        @Define("table") String table,
+        @BindUUID("ontologyId") UUID ontologyId,
+        @BindList("iriHashes") List<String> iriHashes,
+        @Bind("limit") int limit);
   }
 
   interface OntologyConceptDAO extends OntologyMemberDAO<OntologyConcept> {

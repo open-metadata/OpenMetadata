@@ -29,6 +29,8 @@ import org.openmetadata.schema.type.OntologyConceptBindingsResponse;
 import org.openmetadata.schema.type.OntologyJoinColumnPair;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -126,6 +128,14 @@ final class OntologyMappingFixtures {
     return new OntologyColumnBinding()
         .withPropertyId(property.getId())
         .withColumnPath(List.of(name));
+  }
+
+  static OntologyRowFilter filter(
+      final String column, final OntologyRowFilterOperator operator, final Object value) {
+    return new OntologyRowFilter()
+        .withColumn(List.of(column))
+        .withOperator(operator)
+        .withValue(value);
   }
 
   static OntologyColumnJoin join(
