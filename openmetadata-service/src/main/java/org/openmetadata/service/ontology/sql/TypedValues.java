@@ -218,7 +218,25 @@ public final class TypedValues {
     return list.stream().map(member -> value(column, member)).toList();
   }
 
+  /**
+   * Whether every column of {@code columns} has a data type whose values the generator writes.
+   * {@link #value} refuses a column for which this is false, so a statement can ask it before it
+   * orders by a key whose values it could never write.
+   */
+  public static boolean takeValues(final List<Column> columns) {
+    return columns.stream().allMatch(column -> kind(column) != null);
+  }
+
   private static Kind kindOf(final Column column) {
+    final Kind kind = kind(column);
+    if (kind == null) {
+      throw unsupported(column);
+    }
+    return kind;
+  }
+
+  /** The kind of the data type of {@code column}, or null for a type that takes no value. */
+  private static Kind kind(final Column column) {
     return switch (column.getDataType()) {
       case TINYINT, BYTEINT, SMALLINT, INT, BIGINT, LARGEINT -> Kind.WHOLE;
       case DECIMAL, NUMERIC, NUMBER, FLOAT, DOUBLE -> Kind.DECIMAL;
@@ -228,7 +246,7 @@ public final class TypedValues {
       case TIME -> Kind.TIME;
       case TIMESTAMP, TIMESTAMPZ, DATETIME -> Kind.TIMESTAMP;
       case UUID -> Kind.UUID;
-      default -> throw unsupported(column);
+      default -> null;
     };
   }
 

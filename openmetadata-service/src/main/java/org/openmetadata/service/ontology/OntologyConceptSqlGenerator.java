@@ -261,7 +261,8 @@ public final class OntologyConceptSqlGenerator {
    * ordered by the key of the related record, in key order, and an {@code after} that holds values
    * keeps only the related records whose key comes after it. A null or an empty {@code after}
    * starts at the first related record, because a request that leaves the field out reads as an
-   * empty list
+   * empty list. A related key with a column of a type that takes no value, such as JSON, gives a
+   * statement with no order and an empty {@code orderedBy}, and {@code after} on it is refused
    * (ADR:2026-11-22-record-statements-start-from-the-identity-table).
    */
   static RecordStatement expand(
@@ -282,13 +283,18 @@ public final class OntologyConceptSqlGenerator {
     if (continued) {
       keyAfter(draft.select, related, following, last);
     }
-    orderByKey(draft.select, related, last);
+    final boolean ordered = TypedValues.takeValues(related.key());
+    if (ordered) {
+      orderByKey(draft.select, related, last);
+    }
     draft.select.limit(EXPAND_ROWS + 1);
     final int relatedKey = identity.keyPaths().size();
     return draft.finished(
         EXPAND_ROWS,
         true,
-        IntStream.range(relatedKey, relatedKey + related.keyPaths().size()).boxed().toList());
+        ordered
+            ? IntStream.range(relatedKey, relatedKey + related.keyPaths().size()).boxed().toList()
+            : List.of());
   }
 
   /** The number of records of the class in one row: the distinct keys of its identity table. */

@@ -479,6 +479,85 @@ class OntologyExpandStatementTest {
         sql(expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of())));
   }
 
+  @Test
+  void aKeyOfThreeColumnsKeepsEveryEqualityOfTheLeadingPartsInEachLaterDisjunct() {
+    final OntologyMappingShapeModel model = model(heldItems(tripleKey()), POSTGRES);
+
+    final RecordStatement page =
+        expand(model, "Owner", "heldBy", INVERSE, List.of(1), List.of("m", 5, 5));
+
+    assertEquals(
+        "SELECT t0.id, t1.k1, t1.k2, t1.k3\nFROM shop.owners t0\n"
+            + "JOIN shop.items t1 ON t1.owner_id = t0.id\n"
+            + "WHERE t0.id = 1\n  AND t1.k1 IS NOT NULL\n  AND t1.k2 IS NOT NULL\n"
+            + "  AND t1.k3 IS NOT NULL\n"
+            + "  AND (t1.k1 > 'm' OR (t1.k1 = 'm' AND t1.k2 > 5)"
+            + " OR (t1.k1 = 'm' AND t1.k2 = 5 AND t1.k3 > 5))\n"
+            + "ORDER BY t1.k1, t1.k2, t1.k3\nLIMIT 26",
+        sql(page));
+    assertEquals(List.of(1, 2, 3), page.orderedBy());
+  }
+
+  @Test
+  void aRelatedKeyWithAJsonColumnWritesNoOrderAndNoOrderedByAndTakesNoAfter() {
+    final OntologyMappingShapeModel model =
+        model(heldItems(List.of(new ColumnSpec("id", ColumnDataType.JSON))), POSTGRES);
+
+    final RecordStatement first = expand(model, "Owner", "heldBy", INVERSE, List.of(1));
+
+    assertEquals(
+        "SELECT t0.id, t1.id\nFROM shop.owners t0\n"
+            + "JOIN shop.items t1 ON t1.owner_id = t0.id\n"
+            + "WHERE t0.id = 1\n  AND t1.id IS NOT NULL\nLIMIT 26",
+        sql(first));
+    assertEquals(List.of(), first.orderedBy());
+    assertEquals(
+        "SQL generation does not support column type JSON of column id",
+        assertThrows(
+                BadRequestException.class,
+                () -> expand(model, "Owner", "heldBy", INVERSE, List.of(1), List.of(1)))
+            .getMessage());
+  }
+
+  @Test
+  void aRelatedKeyWithABlobOrAnArrayColumnAmongOthersWritesNoOrder() {
+    for (final ColumnDataType type : List.of(ColumnDataType.BLOB, ColumnDataType.ARRAY)) {
+      final OntologyMappingShapeModel model =
+          model(
+              heldItems(
+                  List.of(new ColumnSpec("k1", ColumnDataType.INT), new ColumnSpec("k2", type))),
+              POSTGRES);
+
+      final RecordStatement first = expand(model, "Owner", "heldBy", INVERSE, List.of(1));
+
+      assertEquals(
+          "SELECT t0.id, t1.k1, t1.k2\nFROM shop.owners t0\n"
+              + "JOIN shop.items t1 ON t1.owner_id = t0.id\n"
+              + "WHERE t0.id = 1\n  AND t1.k1 IS NOT NULL\n  AND t1.k2 IS NOT NULL\nLIMIT 26",
+          sql(first));
+      assertEquals(List.of(), first.orderedBy());
+      assertEquals(
+          "SQL generation does not support column type " + type.value() + " of column k2",
+          assertThrows(
+                  BadRequestException.class,
+                  () -> expand(model, "Owner", "heldBy", INVERSE, List.of(1), List.of(1, 1)))
+              .getMessage());
+    }
+  }
+
+  @Test
+  void aStartKeyWithAJsonColumnIsRefusedAsBefore() {
+    final OntologyMappingShapeModel model =
+        model(heldItems(List.of(new ColumnSpec("id", ColumnDataType.JSON))), POSTGRES);
+
+    assertEquals(
+        "SQL generation does not support column type JSON of column id",
+        assertThrows(
+                BadRequestException.class,
+                () -> expand(model, "Item", "heldBy", FORWARD, List.of(1)))
+            .getMessage());
+  }
+
   private static OntologyMappingShapeModel model(final Shape shape, final String serviceType) {
     return new OntologyMappingShapeModel(shape, serviceType);
   }
@@ -617,6 +696,53 @@ class OntologyExpandStatementTest {
                             "employees",
                             OntologyJoinStatus.CONFIRMED,
                             List.of("manager_id"),
+                            List.of("id")))))),
+        List.of());
+  }
+
+  private static List<ColumnSpec> tripleKey() {
+    return List.of(
+        new ColumnSpec("k1", ColumnDataType.VARCHAR),
+        new ColumnSpec("k2", ColumnDataType.INT),
+        new ColumnSpec("k3", ColumnDataType.DECIMAL));
+  }
+
+  /**
+   * An item names its owner. The items table holds the given key columns and the owner column, and
+   * the identity of the item is the key. Not part of {@code OntologyMappingShapes.all()}.
+   */
+  static Shape heldItems(final List<ColumnSpec> key) {
+    final List<ColumnSpec> columns = new ArrayList<>(key);
+    columns.add(new ColumnSpec("owner_id", ColumnDataType.INT));
+    return new Shape(
+        "heldItems",
+        List.of(
+            new TableSpec(
+                "owners",
+                List.of(
+                    new ColumnSpec("id", ColumnDataType.INT),
+                    new ColumnSpec("name", ColumnDataType.VARCHAR)),
+                List.of()),
+            new TableSpec("items", columns, List.of())),
+        List.of("Owner", "Item"),
+        List.of(new PropertySpec("heldBy", false, "Item", "Owner")),
+        List.of(
+            new BindingSpec(
+                "Owner", "owners", OntologyBindingRole.IDENTITY, List.of("id"), null, List.of()),
+            new BindingSpec(
+                "Item",
+                "items",
+                OntologyBindingRole.IDENTITY,
+                key.stream().map(ColumnSpec::name).toList(),
+                null,
+                List.of(
+                    new ColumnBindingSpec(
+                        "heldBy",
+                        "owner_id",
+                        new JoinSpec(
+                            "owners",
+                            OntologyJoinStatus.CONFIRMED,
+                            List.of("owner_id"),
                             List.of("id")))))),
         List.of());
   }
