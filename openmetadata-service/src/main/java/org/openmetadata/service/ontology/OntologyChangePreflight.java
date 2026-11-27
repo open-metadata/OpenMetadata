@@ -90,26 +90,12 @@ public final class OntologyChangePreflight {
    */
   private void requireReferencedConcepts(
       final UUID ontologyId, final List<OntologyChangeOperation> operations) {
-    final Set<String> created =
-        operations.stream()
-            .filter(
-                operation ->
-                    operation.getOperationType() == OntologyChangeOperationType.UPSERT_CONCEPT
-                        && operation.getConcept() != null)
-            .map(operation -> operation.getConcept().getIri().toString())
-            .collect(Collectors.toSet());
+    final Set<String> created = createdConceptIris(operations);
     final Predicate<URI> isDataProperty = dataProperties(operations);
     final Map<OntologyChangeOperation, Set<String>> unresolved = new LinkedHashMap<>();
     for (final OntologyChangeOperation operation : operations) {
-      final Set<String> missing = new TreeSet<>(classPositions(operation, isDataProperty));
-      if (operation.getRequiresConceptIris() != null) {
-        operation.getRequiresConceptIris().forEach(iri -> missing.add(iri.toString()));
-      }
-      missing.removeIf(
-          iri ->
-              created.contains(iri)
-                  || OntologyClassHierarchy.isVocabularyClass(iri)
-                  || OwlEntityDeclarations.isDatatype(iri));
+      final Set<String> missing = neededClassIris(operation, isDataProperty);
+      missing.removeIf(created::contains);
       if (!missing.isEmpty()) {
         unresolved.put(operation, missing);
       }
@@ -133,6 +119,33 @@ public final class OntologyChangePreflight {
                     + ", which is not part of this change set");
           }
         });
+  }
+
+  /** The IRIs of the concepts these operations create. */
+  public static Set<String> createdConceptIris(final List<OntologyChangeOperation> operations) {
+    return operations.stream()
+        .filter(
+            operation ->
+                operation.getOperationType() == OntologyChangeOperationType.UPSERT_CONCEPT
+                    && operation.getConcept() != null)
+        .map(operation -> operation.getConcept().getIri().toString())
+        .collect(Collectors.toSet());
+  }
+
+  /**
+   * The class IRIs the operation needs, in sorted order and as a set the caller may shrink:
+   * vocabulary classes and datatypes are never needed from the ontology.
+   */
+  public static Set<String> neededClassIris(
+      final OntologyChangeOperation operation, final Predicate<URI> isDataProperty) {
+    final Set<String> needed = new TreeSet<>(classPositions(operation, isDataProperty));
+    if (operation.getRequiresConceptIris() != null) {
+      operation.getRequiresConceptIris().forEach(iri -> needed.add(iri.toString()));
+    }
+    needed.removeIf(
+        iri ->
+            OntologyClassHierarchy.isVocabularyClass(iri) || OwlEntityDeclarations.isDatatype(iri));
+    return needed;
   }
 
   private static Set<String> classPositions(
@@ -164,7 +177,8 @@ public final class OntologyChangePreflight {
         .collect(Collectors.toSet());
   }
 
-  private static Predicate<URI> dataProperties(final List<OntologyChangeOperation> operations) {
+  /** Whether an IRI is a data property, by the properties these operations declare. */
+  public static Predicate<URI> dataProperties(final List<OntologyChangeOperation> operations) {
     final Map<String, OntologyProperty> inSet = new HashMap<>();
     operations.stream()
         .filter(

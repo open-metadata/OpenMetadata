@@ -37,3 +37,22 @@ SET @ontology_concept_binding_role_ddl = (
 PREPARE ontology_concept_binding_role_stmt FROM @ontology_concept_binding_role_ddl;
 EXECUTE ontology_concept_binding_role_stmt;
 DEALLOCATE PREPARE ontology_concept_binding_role_stmt;
+
+-- Definitions a person declined to add to an ontology. A later draft that proposes the same
+-- definition, with the same content, is matched against these rows. The key is the ontology, the
+-- operation type, the SHA-256 of the definition's IRI and the SHA-256 of its canonical content.
+-- ADR:2026-11-22-a-declined-definition-is-remembered-by-content
+CREATE TABLE IF NOT EXISTS ontology_declined_definition (
+  ontologyId VARCHAR(36) NOT NULL,
+  operationType VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  iri TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  iriHash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  payloadDigest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  declinedBy VARCHAR(256) NOT NULL,
+  declinedAt BIGINT NOT NULL,
+  reason TEXT NULL,
+  changeSetId VARCHAR(36) NOT NULL,
+  operationId VARCHAR(36) NOT NULL,
+  PRIMARY KEY (ontologyId, operationType, iriHash, payloadDigest),
+  KEY ontology_declined_definition_listing_index (ontologyId, declinedAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

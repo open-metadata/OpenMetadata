@@ -37,8 +37,10 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ontology.OntologyChangeApplicationService;
 import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
 import org.openmetadata.service.ontology.OntologyChangeSetValidator;
+import org.openmetadata.service.ontology.OntologyDraftNarrowing;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackInstallations;
 import org.openmetadata.service.resources.ontology.OntologyChangeSetResource;
@@ -280,9 +282,16 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
       final List<OntologyChangeOperation> operations,
       final int undoCursor) {
     final OntologyChangeSet updated = editableCopy(id);
+    final List<OntologyChangeOperation> stored = updated.getOperations();
     updated.setOperations(operations);
     updated.setUndoCursor(undoCursor);
-    return persist(uriInfo, updated, user);
+    return persist(
+        uriInfo,
+        updated,
+        user,
+        () ->
+            OntologyDraftNarrowing.requireNoLostClasses(
+                updated, stored, OntologyChangeApplicationService::declaredConcepts));
   }
 
   public PutResponse<OntologyChangeSet> moveCursor(
@@ -308,7 +317,17 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
 
   private PutResponse<OntologyChangeSet> persist(
       final UriInfo uriInfo, final OntologyChangeSet updated, final String user) {
+    return persist(uriInfo, updated, user, () -> {});
+  }
+
+  // The check runs once the replacement is validated, so a malformed set reports its own error.
+  private PutResponse<OntologyChangeSet> persist(
+      final UriInfo uriInfo,
+      final OntologyChangeSet updated,
+      final String user,
+      final Runnable requirement) {
     prepareInternal(updated, true);
+    requirement.run();
     return createOrUpdate(uriInfo, updated, user);
   }
 

@@ -54,7 +54,9 @@ import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
 import org.openmetadata.schema.api.data.CreateOntology;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
+import org.openmetadata.schema.api.data.DeclineOntologyDefinitions;
 import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
+import org.openmetadata.schema.api.data.MatchOntologyDeclinedDefinitions;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraph;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPageRequest;
@@ -77,6 +79,8 @@ import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.OntologyDeclinedDefinitionMatches;
+import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
 import org.openmetadata.schema.type.OntologyReference;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyState;
@@ -166,6 +170,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           NativeOntologyTopologyCursorCodec.forServerKeys(Fernet.getInstance().getCachedKeys()));
   private final OntologyMappingHealthService mappingHealth =
       new OntologyMappingHealthService(bindingStore, authorizer, Entity::getEntityRepository);
+  private final OntologyDeclinedDefinitionEndpoint declinedDefinitions =
+      new OntologyDeclinedDefinitionEndpoint(authorizer);
 
   public OntologyResource(final Authorizer authorizer, final Limits limits) {
     super(Entity.ONTOLOGY, authorizer, limits);
@@ -287,6 +293,43 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
             user(securityContext),
             definition ->
                 OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
+  }
+
+  @POST
+  @Path("/{id}/declinedDefinitions")
+  @Operation(
+      operationId = "declineOntologyDefinitions",
+      summary = "Decline the definitions of operations of a change set")
+  public OntologyDeclinedDefinitionPage declineDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final DeclineOntologyDefinitions request) {
+    return declinedDefinitions.decline(securityContext, id, request);
+  }
+
+  @GET
+  @Path("/{id}/declinedDefinitions")
+  @Operation(
+      operationId = "listOntologyDeclinedDefinitions",
+      summary = "List the definitions declined for an ontology")
+  public OntologyDeclinedDefinitionPage listDeclinedDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) final int limit,
+      @QueryParam("after") final String after) {
+    return declinedDefinitions.list(securityContext, id, limit, after);
+  }
+
+  @POST
+  @Path("/{id}/declinedDefinitions/match")
+  @Operation(
+      operationId = "matchOntologyDeclinedDefinitions",
+      summary = "Match candidate operations against the declined definitions")
+  public OntologyDeclinedDefinitionMatches matchDeclinedDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final MatchOntologyDeclinedDefinitions request) {
+    return declinedDefinitions.match(securityContext, id, request);
   }
 
   @GET

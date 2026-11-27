@@ -81,6 +81,9 @@ public interface RdfInfraDAOs {
   OntologyChangeSetDAO ontologyChangeSetDAO();
 
   @CreateSqlObject
+  OntologyDeclinedDefinitionDAO ontologyDeclinedDefinitionDAO();
+
+  @CreateSqlObject
   OntologyAnnexDAO ontologyAnnexDAO();
 
   @CreateSqlObject
