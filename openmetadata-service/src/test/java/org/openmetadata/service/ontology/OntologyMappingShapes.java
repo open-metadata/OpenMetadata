@@ -510,6 +510,18 @@ public final class OntologyMappingShapes {
                       "displayName Customer customerName"),
                   texts("31", "2", "Grace Hopper")),
               expand(
+                      "expand-forward-after",
+                      "Order",
+                      List.of(31),
+                      "placedBy",
+                      OntologyStatementDirection.FORWARD,
+                      columns(
+                          "key Order part 0",
+                          "key Customer part 0",
+                          "displayName Customer customerName"),
+                      texts("31", "2", "Grace Hopper"))
+                  .withAfter(List.of(1)),
+              expand(
                   "expand-inverse",
                   "Customer",
                   List.of(2),
@@ -637,6 +649,19 @@ public final class OntologyMappingShapes {
                   texts("1", "B-2", "Bolt"),
                   texts("1", "C-3", "Crate")),
               expand(
+                      "expand-forward-after",
+                      "Order",
+                      List.of(1),
+                      "contains",
+                      OntologyStatementDirection.FORWARD,
+                      columns(
+                          "key Order part 0",
+                          "key Product part 0",
+                          "displayName Product productTitle"),
+                      texts("1", "B-2", "Bolt"),
+                      texts("1", "C-3", "Crate"))
+                  .withAfter(List.of("A-1")),
+              expand(
                   "expand-inverse",
                   "Product",
                   List.of("A-1"),
@@ -736,7 +761,20 @@ public final class OntologyMappingShapes {
                       "key Entry part 1",
                       "key Account part 0",
                       "displayName Account accountName"),
-                  texts("b", "7", "1", "Main Ledger"))));
+                  texts("b", "7", "1", "Main Ledger")),
+              expand(
+                      "expand-forward-after",
+                      "Entry",
+                      List.of("b", 7),
+                      "postedTo",
+                      OntologyStatementDirection.FORWARD,
+                      columns(
+                          "key Entry part 0",
+                          "key Entry part 1",
+                          "key Account part 0",
+                          "displayName Account accountName"),
+                      texts("b", "7", "1", "Main Ledger"))
+                  .withAfter(List.of(0))));
 
   public static List<Shape> all() {
     return List.of(
