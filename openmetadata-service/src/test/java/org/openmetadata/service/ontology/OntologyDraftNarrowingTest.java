@@ -120,6 +120,150 @@ class OntologyDraftNarrowingTest {
         () -> narrow(List.of(total, order), 1, List.of(order, total), Set.of()));
   }
 
+  @Test
+  void namesAClassKeptPastTheUndoCursorAsUndoneAndNotAsRemoved() {
+    final OntologyChangeOperation order = concept(ORDER);
+    final OntologyChangeOperation total = dataProperty("total", ORDER);
+
+    final BadRequestException refusal =
+        assertThrows(
+            BadRequestException.class,
+            () -> narrow(List.of(total, order), 1, List.of(order, total), Set.of()));
+
+    assertEquals(
+        "Ontology operations need classes that only kept operations past the undo cursor create: "
+            + "https://example.org/sales/Order. Move the undo cursor past the operation that"
+            + " creates each class, or remove the operations that need it.",
+        refusal.getMessage());
+  }
+
+  @Test
+  void namesBothKindsOfLostClassInOneRefusal() {
+    final OntologyChangeOperation order = concept(ORDER);
+    final OntologyChangeOperation customer = concept(CUSTOMER);
+    final OntologyChangeOperation placedBy = objectProperty("placedBy", ORDER, CUSTOMER);
+    final OntologyChangeOperation lateCustomer = concept(CUSTOMER);
+
+    final BadRequestException refusal =
+        assertThrows(
+            BadRequestException.class,
+            () ->
+                narrow(
+                    List.of(placedBy, lateCustomer),
+                    1,
+                    List.of(order, customer, placedBy, lateCustomer),
+                    Set.of()));
+
+    assertEquals(
+        REFUSAL_HEAD
+            + "https://example.org/sales/Order. Keep the operation that creates each class, or"
+            + " remove the operations that need it."
+            + " Ontology operations need classes that only kept operations past the undo cursor"
+            + " create: https://example.org/sales/Customer. Move the undo cursor past the"
+            + " operation that creates each class, or remove the operations that need it.",
+        refusal.getMessage());
+  }
+
+  @Test
+  void refusesAClassOnlyARemovedOperationCreatedWhenARedoWouldActivateTheOperationThatNeedsIt() {
+    final OntologyChangeOperation order = concept(ORDER);
+    final OntologyChangeOperation total = dataProperty("total", ORDER);
+
+    final BadRequestException refusal =
+        assertThrows(
+            BadRequestException.class,
+            () -> narrow(List.of(total), 0, List.of(order, total), Set.of()));
+
+    assertEquals(
+        REFUSAL_HEAD
+            + "https://example.org/sales/Order. Keep the operation that creates each class, or"
+            + " remove the operations that need it.",
+        refusal.getMessage());
+  }
+
+  /**
+   * Over every subset of a six-operation draft, every undo cursor and every redo target, a
+   * narrowing that is accepted leaves a draft that applies at each of the cursors a redo can
+   * reach, and one that is refused would fail at one of them.
+   */
+  @Test
+  void aNarrowingIsAcceptedExactlyWhenEveryRedoTargetApplies() {
+    final URI existing = URI.create("https://example.org/sales/Existing");
+    final OntologyChangeOperation classA = concept(ORDER);
+    final OntologyChangeOperation classB = concept(CUSTOMER);
+    final OntologyChangeOperation axiom = subclassOf(CUSTOMER, ORDER);
+    final OntologyChangeOperation p1 = dataProperty("p1", ORDER);
+    final OntologyChangeOperation p2 = objectProperty("p2", CUSTOMER, ORDER);
+    final OntologyChangeOperation p3 = dataProperty("p3", existing);
+    final List<OntologyChangeOperation> draft = List.of(classA, classB, axiom, p1, p2, p3);
+    final Set<String> declared = Set.of(existing.toString());
+    int accepted = 0;
+    int refused = 0;
+    int accepting = 0;
+
+    for (int mask = 0; mask < (1 << draft.size()); mask++) {
+      final List<OntologyChangeOperation> kept = new java.util.ArrayList<>();
+      for (int bit = 0; bit < draft.size(); bit++) {
+        if ((mask & (1 << bit)) != 0) {
+          kept.add(draft.get(bit));
+        }
+      }
+      for (int cursor = 0; cursor <= kept.size(); cursor++) {
+        boolean narrowed = true;
+        try {
+          narrow(kept, cursor, draft, declared);
+        } catch (BadRequestException refusal) {
+          narrowed = false;
+        }
+        boolean everyTargetApplies = true;
+        for (int target = cursor; target <= kept.size(); target++) {
+          everyTargetApplies &= applies(kept.subList(0, target), draft, declared);
+        }
+        assertEquals(everyTargetApplies, narrowed, "subset " + mask + " cursor " + cursor);
+        accepted += narrowed ? 1 : 0;
+        refused += narrowed ? 0 : 1;
+        accepting += narrowed && everyTargetApplies ? 1 : 0;
+      }
+    }
+
+    assertEquals(100, accepted);
+    assertEquals(156, refused);
+    assertEquals(accepted, accepting);
+  }
+
+  /** What apply decides for the active operations: each class a stored operation made is there. */
+  private static boolean applies(
+      final List<OntologyChangeOperation> active,
+      final List<OntologyChangeOperation> stored,
+      final Set<String> declared) {
+    final Set<String> storedClasses = OntologyChangePreflight.createdConceptIris(stored);
+    final Set<String> created = OntologyChangePreflight.createdConceptIris(active);
+    final var dataProperties = OntologyChangePreflight.dataProperties(active);
+    return active.stream()
+        .flatMap(
+            operation ->
+                OntologyChangePreflight.neededClassIris(operation, dataProperties).stream())
+        .filter(storedClasses::contains)
+        .allMatch(iri -> created.contains(iri) || declared.contains(iri));
+  }
+
+  private static OntologyChangeOperation subclassOf(final URI child, final URI parent) {
+    return new OntologyChangeOperation()
+        .withId(UUID.randomUUID())
+        .withOperationType(OntologyChangeOperationType.UPSERT_AXIOM)
+        .withAxiom(
+            new org.openmetadata.schema.entity.data.OntologyAxiom()
+                .withId(UUID.randomUUID())
+                .withAxiomType(org.openmetadata.schema.type.OntologyAxiomType.SUBCLASS_OF)
+                .withSubjectIri(child)
+                .withExpressions(
+                    List.of(
+                        new org.openmetadata.schema.type.OntologyExpression()
+                            .withKind(
+                                org.openmetadata.schema.type.OntologyExpressionKind.NAMED_CLASS)
+                            .withClassIri(parent))));
+  }
+
   private static void narrow(
       final List<OntologyChangeOperation> kept,
       final List<OntologyChangeOperation> stored,
