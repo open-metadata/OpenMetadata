@@ -206,7 +206,7 @@
       "default": false
     },
     "orderedBy": {
-      "description": "The indexes of the result columns that hold the key the statement orders by, in key order, when the statement is ordered. An `expand` statement orders by the key of the related record, and a client sends the values of these columns in the last row as `after` to read the next page. Empty on a statement that has no order.",
+      "description": "The indexes of the result columns that hold the key of the related record, in key order, for a client to send the values of these columns in the last row it keeps as `after` and read the next page. Only an `expand` statement sets it, and only when every column of its related key has a type the generator writes values for, such as a number or a string and not JSON. Every other statement leaves it empty, `topRecords` too, though it orders by its count. An empty list means the statement takes no `after`.",
       "type": "array",
       "items": { "type": "integer", "minimum": 0 },
       "default": []

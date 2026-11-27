@@ -28,7 +28,7 @@ request and returns an `OntologyStatementPlan`: one `SELECT` and a column plan.
 |---|---|---|---|
 | `/find` | optional `matchText` | the key, the display name, then the other bound columns of the identity table | 25 |
 | `/open` | `key` | the same, then the bound columns of each contributing table | 100, and one more |
-| `/expand` | `key`, `relation`, `direction` | the key of the start record, then the key and the display name of each related record | 25, and one more |
+| `/expand` | `key`, `relation`, `direction`, optional `after` | the key of the start record, then the key and the display name of each related record | 25, and one more |
 | `/aggregate` | nothing | the number of records | 1 |
 | `/aggregate` | `relation`, `direction` | the key and the display name of the records that relate to the most records, each with its count | 8 |
 
@@ -141,7 +141,7 @@ A concept that binds several tables and has no identity table got a search-aroun
 before, and now gets a 409. That request works again once someone picks its identity table. A hop
 still reaches such a concept, because the rules for a hop are unchanged.
 
-Only the relation count and the `expand` statement order their rows (amendment v3). A page of
+Only `topRecords` and the `expand` statement order their rows (amendment v3). A page of
 `find` is any 25 records, and `find` reads no second page.
 
 A statement counts and lists joined rows. A link table that repeats one pair shows it twice in
@@ -230,8 +230,18 @@ typed by its key column. The statement still asks for 26 rows, so the 26th row s
 exists, and a client reads the next page with the key of the 25th row.
 
 **The plan says which columns hold the key.** `orderedBy` lists the indexes of the result columns
-that hold the related key, in key order, and is empty on a statement with no order. A client sends
-the values of those columns in the last row it keeps as `after`.
+that hold the related key, in key order. Only an `expand` statement sets it, and only when its
+related key takes values, as the next paragraph says. Every other statement leaves it empty,
+`topRecords` too, though it orders by its count. An empty list means the statement takes no
+`after`. A client sends the values of those columns in the last row it keeps as `after`.
+
+**A related key that takes no value is not ordered.** An `expand` statement whose related key has a
+column of a type the generator writes no value for, such as JSON, has no order, an empty `orderedBy`
+and no `after`, as before this revision. No `after` could follow its first page, and several engines
+cannot order such a type. One predicate decides both, so the order and the 400 on `after` cannot
+disagree: the statement orders by the related key only when every column of that key has a type
+that takes a value. A start key keeps its rule, and a column without such a type is a 400 there, as
+for `open`.
 
 **A bad `after` is a 400, as a bad `key` is.** A value of the wrong type for its column names the
 column, the data type and the problem. A number of values other than the key has says how many the
@@ -241,7 +251,10 @@ key has. A request that leaves `after` out reads as an empty list, so an empty `
 **The engine compares and orders.** The statement carries no collation, so a page boundary agrees
 with the order the engine gives for its own columns. Two engines can order the same text
 differently, and so can two collations of one engine: MySQL's default collation puts `x`, `Y` and
-`z` in that order, and a binary one puts `Y` first. A client must not merge pages that came from two
+`z` in that order, and a binary one puts `Y` first. Two keys that the engine's collation holds equal
+compare as one key, such as `x` and `X`, or `e` and `é`, under MySQL's default collation, which
+ignores case and accents. A page that ends on one of them starts after both, so the other is
+skipped, as for two rows with one key. A client must not merge pages that came from two
 connections, and must not pass an `after` from one engine to another.
 
 **Two related rows with one key are a data fault.** A related key that more than one row holds, or
@@ -256,5 +269,7 @@ sort that table on a warehouse, and a first page of any 25 records is enough
 to see what a class holds. `expand` is different: the rows of one record are few, they are found
 through the join, and a client needs the second page of them.
 
-Guard: `OntologyExpandStatementTest`, `OntologyStatementGoldenTest`, `OntologyExpandPagingIT` and
+Guard: `OntologyExpandStatementTest` (including a related key of three columns, and a related key
+with a JSON, BLOB or ARRAY column), `OntologyStatementGoldenTest` (the forward statements with
+`after` too), `OntologyExpandPagingIT` (including the three-column pages and the JSON key) and
 `OntologyRecordStatementIT`.
