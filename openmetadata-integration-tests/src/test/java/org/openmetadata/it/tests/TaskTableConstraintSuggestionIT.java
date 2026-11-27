@@ -1,0 +1,366 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.it.tests;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.tasks.CreateTask;
+import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.type.TableConstraint;
+import org.openmetadata.schema.type.TableConstraint.ConstraintType;
+import org.openmetadata.schema.type.TableConstraint.RelationshipType;
+import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityStatus;
+import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.util.FullyQualifiedName;
+
+/**
+ * A suggestion task can propose a table constraint. Approving it needs EditAll on the table and adds
+ * the constraint as the approver; rejecting it leaves the table as it was.
+ */
+@Execution(ExecutionMode.CONCURRENT)
+@ExtendWith(TestNamespaceExtension.class)
+public class TaskTableConstraintSuggestionIT {
+  private static final String TABLE_FIELDS = "tableConstraints,tags,description";
+
+  @Test
+  void approvingAsAnOwnerAddsThePrimaryKeyToTheTable(TestNamespace ns) {
+    Table table = ownedTable(ns, "pk");
+    Task task = suggest(ns, table, "pk", constraint(ConstraintType.PRIMARY_KEY, "id"), null);
+
+    Task approved = apply(SdkClients.user3Client(), task);
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(table);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.PRIMARY_KEY, constraints.get(0).getConstraintType());
+    assertEquals(List.of("id"), constraints.get(0).getColumns());
+  }
+
+  @Test
+  void approvingAForeignKeyToAnotherTablesColumnAddsItWithItsRelationshipType(TestNamespace ns) {
+    Table orders = adminTable(ns, "orders");
+    Table customers = adminTable(ns, "customers");
+    String customerId = FullyQualifiedName.add(customers.getFullyQualifiedName(), "id");
+    TableConstraint foreignKey =
+        constraint(ConstraintType.FOREIGN_KEY, "id")
+            .withReferredColumns(List.of(customerId))
+            .withRelationshipType(RelationshipType.MANY_TO_ONE);
+    Task task = suggest(ns, orders, "fk", foreignKey, null);
+
+    Task approved = apply(SdkClients.adminClient(), task);
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(orders);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.FOREIGN_KEY, constraints.get(0).getConstraintType());
+    assertEquals(List.of("id"), constraints.get(0).getColumns());
+    assertEquals(List.of(customerId), constraints.get(0).getReferredColumns());
+    assertEquals(RelationshipType.MANY_TO_ONE, constraints.get(0).getRelationshipType());
+  }
+
+  @Test
+  void approvingWithoutEditAllIsForbiddenAndLeavesTheTableAndTaskAsTheyWere(TestNamespace ns) {
+    Table table = ownedTable(ns, "denied");
+    Task task =
+        suggest(
+            ns,
+            table,
+            "denied",
+            constraint(ConstraintType.UNIQUE, "name"),
+            List.of(SharedEntities.get().USER2.getFullyQualifiedName()));
+
+    ForbiddenException denied =
+        assertThrows(ForbiddenException.class, () -> apply(SdkClients.user2Client(), task));
+
+    assertTrue(denied.getMessage().contains("EditAll"), denied.getMessage());
+    assertEquals(List.of(), constraintsOf(table));
+    assertEquals(
+        TaskEntityStatus.Open,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+  }
+
+  @Test
+  void approvingWhenAnEqualConstraintIsPresentLeavesOneConstraint(TestNamespace ns) {
+    Table table = adminTable(ns, "equal");
+    addConstraint(table, constraint(ConstraintType.UNIQUE, "name"));
+    Task task = suggest(ns, table, "equal", constraint(ConstraintType.UNIQUE, "name"), null);
+
+    Task approved = apply(SdkClients.adminClient(), task);
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    assertEquals(1, constraintsOf(table).size());
+    assertEquals(ConstraintType.UNIQUE, constraintsOf(table).get(0).getConstraintType());
+  }
+
+  @Test
+  void rejectingLeavesTheTableAsItWasAndTheRejectionIsListedByTableAndStatus(TestNamespace ns) {
+    Table table = adminTable(ns, "reject");
+    TableConstraint proposed = constraint(ConstraintType.PRIMARY_KEY, "id");
+    Task task = suggest(ns, table, "reject", proposed, null);
+    awaitWorkflowTask(task);
+
+    Task rejected =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("id is not unique"));
+
+    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    assertEquals(List.of(), constraintsOf(table));
+    ListParams params = new ListParams();
+    params.addFilter("aboutEntity", table.getFullyQualifiedName());
+    params.addFilter("type", "Suggestion");
+    params.addFilter("status", "Rejected");
+    List<Task> listed = SdkClients.adminClient().tasks().list(params).getData();
+    assertEquals(1, listed.size());
+    assertEquals(task.getId(), listed.get(0).getId());
+    Map<?, ?> payload = JsonUtils.convertValue(listed.get(0).getPayload(), Map.class);
+    assertEquals("TableConstraint", payload.get("suggestionType"));
+    assertEquals(JsonUtils.pojoToJson(proposed), payload.get("suggestedValue"));
+  }
+
+  @Test
+  void aSecondPrimaryKeyIsRefusedNamingTheExistingOneAndTheTaskStaysOpen(TestNamespace ns) {
+    Table table = adminTable(ns, "second");
+    addConstraint(table, constraint(ConstraintType.PRIMARY_KEY, "id"));
+    Task task = suggest(ns, table, "second", constraint(ConstraintType.PRIMARY_KEY, "name"), null);
+
+    InvalidRequestException refused =
+        assertThrows(InvalidRequestException.class, () -> apply(SdkClients.adminClient(), task));
+
+    assertTrue(
+        refused
+            .getMessage()
+            .contains(
+                "Table '"
+                    + table.getFullyQualifiedName()
+                    + "' already has a primary key on columns [id]; a table has one primary key"),
+        refused.getMessage());
+    assertEquals(
+        TaskEntityStatus.Open,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+    assertEquals(1, constraintsOf(table).size());
+    assertEquals(List.of("id"), constraintsOf(table).get(0).getColumns());
+  }
+
+  @Test
+  void aSuggestionThatNamesNoValidConstraintIsRefusedWhenFiled(TestNamespace ns) {
+    Table table = adminTable(ns, "invalid");
+    String tableFqn = table.getFullyQualifiedName();
+
+    assertEquals(
+        "Table constraint type SORT_KEY cannot be suggested; use PRIMARY_KEY, UNIQUE or FOREIGN_KEY",
+        fileRefused(
+            ns, table, "sort", JsonUtils.pojoToJson(constraint(ConstraintType.SORT_KEY, "id"))));
+    assertEquals(
+        "Column 'missing' is not a column of table '" + tableFqn + "'",
+        fileRefused(
+            ns,
+            table,
+            "column",
+            JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "missing"))));
+    assertEquals(
+        "Referred column '"
+            + tableFqn
+            + ".ghost' does not resolve to a column of an existing table",
+        fileRefused(
+            ns,
+            table,
+            "referred",
+            JsonUtils.pojoToJson(
+                constraint(ConstraintType.FOREIGN_KEY, "id")
+                    .withReferredColumns(List.of(tableFqn + ".ghost")))));
+    assertEquals(
+        "Suggested value is not a table constraint: not a constraint",
+        fileRefused(ns, table, "malformed", "not a constraint"));
+  }
+
+  @Test
+  void aDescriptionAndATagSuggestionStillApply(TestNamespace ns) {
+    Table table = adminTable(ns, "others");
+    Task description =
+        file(
+            ns,
+            table,
+            "description",
+            Map.of(
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", "Orders placed by customers"),
+            null);
+    Task tag =
+        file(
+            ns,
+            table,
+            "tag",
+            Map.of(
+                "suggestionType", "Tag",
+                "fieldPath", "tags",
+                "suggestedValue",
+                    "[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\","
+                        + "\"labelType\":\"Manual\",\"state\":\"Confirmed\"}]"),
+            null);
+
+    assertEquals(
+        TaskEntityStatus.Approved, apply(SdkClients.adminClient(), description).getStatus());
+    assertEquals(TaskEntityStatus.Approved, apply(SdkClients.adminClient(), tag).getStatus());
+
+    Table updated =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), TABLE_FIELDS);
+    assertEquals("Orders placed by customers", updated.getDescription());
+    assertEquals(
+        List.of("PII.Sensitive"), updated.getTags().stream().map(t -> t.getTagFQN()).toList());
+  }
+
+  private static String fileRefused(
+      TestNamespace ns, Table table, String label, String suggestedValue) {
+    return assertThrows(
+            InvalidRequestException.class,
+            () -> file(ns, table, label, payload(suggestedValue), null))
+        .getMessage();
+  }
+
+  private static Table adminTable(TestNamespace ns, String label) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    return TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), label);
+  }
+
+  /** A table the shared third user owns, which gives that user EditAll on it. */
+  private static Table ownedTable(TestNamespace ns, String label) {
+    Table table = adminTable(ns, label);
+    table.setOwners(List.of(SharedEntities.get().USER3_REF));
+    return SdkClients.adminClient().tables().update(table.getId().toString(), table);
+  }
+
+  private static void addConstraint(Table table, TableConstraint constraint) {
+    SdkClients.adminClient()
+        .tables()
+        .patch(
+            table.getId().toString(),
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/tableConstraints\",\"value\":["
+                    + JsonUtils.pojoToJson(constraint)
+                    + "]}]"));
+  }
+
+  private static List<TableConstraint> constraintsOf(Table table) {
+    Table stored =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), TABLE_FIELDS);
+    return stored.getTableConstraints() == null ? List.of() : stored.getTableConstraints();
+  }
+
+  private static TableConstraint constraint(ConstraintType type, String... columns) {
+    return new TableConstraint().withConstraintType(type).withColumns(List.of(columns));
+  }
+
+  private static Task suggest(
+      TestNamespace ns,
+      Table table,
+      String label,
+      TableConstraint constraint,
+      List<String> assignees) {
+    return file(ns, table, label, payload(JsonUtils.pojoToJson(constraint)), assignees);
+  }
+
+  private static Map<String, Object> payload(String suggestedValue) {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("suggestionType", "TableConstraint");
+    payload.put("fieldPath", "tableConstraints");
+    payload.put("suggestedValue", suggestedValue);
+    payload.put("source", "Agent");
+    payload.put("confidence", 80.0);
+    payload.put("reasoning", "The column is unique in the sampled rows");
+    return payload;
+  }
+
+  private static Task file(
+      TestNamespace ns,
+      Table table,
+      String label,
+      Map<String, Object> payload,
+      List<String> assignees) {
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("constraint-" + label))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.Suggestion)
+            .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+            .withPayload(payload);
+    if (assignees != null) {
+      request.setAssignees(assignees);
+    }
+    return SdkClients.adminClient().tasks().create(request);
+  }
+
+  private static Task apply(OpenMetadataClient client, Task task) {
+    awaitWorkflowTask(task);
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT, "/v1/tasks/" + task.getId() + "/suggestion/apply", null, Task.class);
+  }
+
+  private static void awaitWorkflowTask(Task task) {
+    UUID taskId = task.getId();
+    Awaitility.await("workflow task for " + taskId)
+        .atMost(Duration.ofSeconds(20))
+        .pollInterval(Duration.ofMillis(250))
+        .untilAsserted(
+            () -> {
+              Task stored =
+                  SdkClients.adminClient()
+                      .tasks()
+                      .get(taskId.toString(), "status,workflowDefinitionId,workflowStageId");
+              assertNotNull(stored.getWorkflowStageId());
+              assertTrue(WorkflowHandler.getInstance().hasActiveRuntimeTask(taskId));
+            });
+  }
+}
