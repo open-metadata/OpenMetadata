@@ -1,11 +1,12 @@
 # A declined definition is remembered by its content, and narrowing a draft keeps its classes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-26 (canonical form stated in full and made stable for set order, empty lists and server-derived fields; narrowing checks every kept operation; a permanent delete removes the rows; declining asks the draft read right)
 - **Deciders:** Ontology maintainers
 - **Guard:** `OntologyDefinitionDigestTest`, `OntologyDeclinedDefinitionsTest`,
   `OntologyDeclinedDefinitionDaoTest`, `OntologyDraftNarrowingTest`,
-  `OntologyDeclinedDefinitionIT` and `OntologyRolesMigrationIT`
+  `OntologyDeclinedDefinitionRightsTest`, `OntologyDeclinedDefinitionIT`,
+  `OntologyDeclinedDefinitionReadIT` and `OntologyRolesMigrationIT`
 - **Related:** ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights
 
 ## Context
@@ -24,14 +25,45 @@ declined definition. Its key is the ontology id, the operation type, the SHA-256
 definition's IRI and the payload digest. A row also keeps who declined, when, an optional reason,
 the change set and the operation the definition came from.
 
-**The digest.** The payload digest is the lower-case hexadecimal SHA-256 of the canonical JSON of
-the definition, built by `OntologyDefinitionDigest`:
+**The digest.** The payload digest is the lower-case hexadecimal SHA-256 of the UTF-8 bytes of the
+definition's canonical JSON, built by `OntologyDefinitionDigest` in these steps, in this order:
 
-- object keys sorted, arrays in their order, numbers without trailing zeros, null fields left out;
-- `id`, `version`, `updatedAt`, `updatedBy`, `href` and `changeDescription` left out, because a tool
-  makes a fresh id on every run and the server sets the rest;
-- the `ontology` reference reduced to its `id` and `type`, because the ontology is already in the
-  key and its display name or description can change between runs.
+1. **Round trip and defaults.** Write the definition to JSON without its null fields, read that
+   back into its own type, and write it again. A field that was `null` or left out takes the
+   schema's default, so the two give one digest. The defaults that carry a value are, for a
+   concept: `deleted` false, `provider` "user", `abstract` false, `deprecated` false and
+   `conceptType` "BOTH"; for a property: `deleted` false, `provider` "user", `isIdentifier` false
+   and `deprecated` false; for an axiom: `deleted` false, `provider` "user" and `provenance`
+   "Manual". Every list a schema defaults has the default `[]`.
+2. **Dropped fields.** Remove these top-level fields: `id`, `version`, `updatedAt`, `updatedBy`,
+   `href`, `changeDescription`, `incrementalChangeDescription`, `impersonatedBy`,
+   `lifecycleStatus`, `superClasses` and `subClasses`. A tool makes a fresh id on every run, and
+   the server sets the next five on every write. The last three are `readOnly` in the schema and
+   derived from other rows: the superclasses and subclasses from the subclass axioms, the lifecycle
+   status from the ontology's releases. A parent class a person sets stays in the digest through
+   the axiom's `targetIri`, and a property's `superProperties` is a field a person sets, so both
+   stay.
+3. **References.** Reduce the `ontology` reference and each entry of `owners` to its `id` and
+   `type`, because the other fields of a reference (name, display name, description, `href`) change
+   when something is renamed or served by another route.
+4. **Empty values.** Remove every field whose value is `null` and every field whose value is an
+   empty array, at any depth, so `owners: []` and a missing `owners` agree.
+5. **Order.** Sort object keys by their code points at every depth. An array keeps its order,
+   except the arrays the schema marks `uniqueItems`, which are sets: at the top level of a concept
+   `synonyms`; of a property `domain`, `range`, `enumValues`, `characteristics`, `disjointWith` and
+   `superProperties`; of an axiom none. Sort the elements of a set by the compact JSON text of each
+   element and drop duplicates. `propertyChain` and an axiom's `expressions` are ordered, and keep
+   their order.
+6. **Numbers.** Write a number as its decimal value with trailing zeros removed, in the form of
+   Java's `BigDecimal.toString`: `1.50` is `1.5`, and `10` is `1E+1`.
+7. **Text.** Write compact JSON, with no space after `:` or `,`, strings in UTF-8 with no `\u`
+   escapes except where JSON requires them, and hash those bytes.
+
+The canonical text of the class `Order` in the unit test is
+`{"abstract":false,"conceptType":"OWL_CLASS","deleted":false,"deprecated":false,"description":"A purchase a customer placed","displayName":"Order","fullyQualifiedName":"sales.Order","iri":"https://example.org/sales/Order","name":"Order","ontology":{"id":"00000000-0000-0000-0000-0000000000a1","type":"ontology"},"provider":"user"}`
+and its digest is `d1bef0ebba86898d77e8b761c7d6c1c67a6de316a2d48a8e1595a714077b991b`. The data
+property `total` of the same test gives
+`dede90b4844e19579b0fc16accf3937493626d37d4cc668960eb95bdece30d10`.
 
 Only the server computes digests. A client never canonicalizes JSON. A definition that changes in
 any other field gets a new digest, so it no longer matches and is proposed again.
@@ -44,21 +76,32 @@ carries no definition, such as a delete, cannot be declined.
 
 - `POST` declines operations of one change set, named by change set id and operation ids, with an
   optional reason. The server reads the stored operations and writes one row each. A definition
-  declined before keeps its first row, so declining twice changes nothing. It needs the right to
-  edit the change set.
+  declined before keeps its first row, so declining twice changes nothing. It answers with the IRI
+  and digest of each operation, so it asks the same right as reading the draft, in this order:
+  edit on the change set, then edit on the ontology that owns the change set (the draft read
+  right), and only then does it read the operations or write a row. The check that the change set
+  belongs to the ontology in the path comes after the read right, so a caller who may not read the
+  draft is refused as the read is and learns nothing from a mismatch.
 - `GET` lists rows oldest first, in pages of at most 1000 with an opaque `after` cursor. It needs
   the right that reads the ontology's working-draft change sets, which is edit on the ontology
-  (ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights).
+  (ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights), asked on the ontology in the
+  path.
 - `POST .../match` takes up to 1000 candidate operations and returns, for each in order, whether a
-  row matches its type, IRI and digest, with the digest and the row. It needs the same right as
-  `GET`.
+  row matches its type, IRI and digest, with the digest and the row. It asks the same right as
+  `GET`, edit on the ontology.
 
 **Narrowing.** `PUT /v1/ontologyChangeSets/{id}/operations` refuses a native draft with a 400 when
 an operation it keeps needs a class that only a removed operation of the same draft creates. The
 message names the class IRIs. The needs are the class positions preflight computes, plus the IRIs
-in `requiresConceptIris`. Only the operations before the undo cursor count. A need is met by a
-vocabulary class, a datatype, a class a kept operation creates, or a class the ontology already
-declares. A class that nothing in the draft creates is left to the check at apply, as before.
+in `requiresConceptIris`. Every kept operation is checked, not only the ones before the undo cursor,
+because a redo moves the cursor forward and makes a kept operation active. The operation at index
+`i` of the kept list is active together with `kept[0 .. max(i + 1, cursor))`, so each class it needs
+must be created in that prefix, be a vocabulary class or a datatype, or be one the ontology already
+declares. A class that a stored operation created and the prefix does not create is refused. When no
+kept operation creates it, the message says that only removed operations create it. When a kept
+operation creates it past the prefix, the message says that only kept operations past the undo
+cursor create it, and asks to move the cursor past that operation. A class that nothing in the draft
+creates is left to the check at apply, as before.
 
 ## Consequences
 A tool matches its next draft against the rows and leaves out what a person declined, and brings a
@@ -69,8 +112,11 @@ The digest covers server defaults too: a field that gains a default in a later r
 digest of every definition declined before it. Revisit the canonical form before adding such a
 default.
 
-Deleting an ontology leaves its rows, as it leaves its other side tables.
+A permanent delete of an ontology removes its rows in the same transaction, after the check for
+retained releases. A soft delete keeps them, and a restore serves them again.
 
-Narrowing costs one read of the ontology's declared classes when a removed operation creates a class
-a kept operation needs. The undo and redo endpoints move the cursor and are not checked, so a
-cursor moved past a class's creation fails at apply, as before.
+Narrowing costs one read of the ontology's declared classes when a stored operation created a class
+that a kept operation needs and its prefix lacks, and one scan of the kept operations for each
+distinct prefix length, which the limit of 1000 operations bounds. The undo and redo endpoints move
+the cursor by one operation and are not checked, because a narrowing that passed leaves every
+cursor a redo can reach applicable.

@@ -17,15 +17,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -51,8 +56,11 @@ import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
 import org.openmetadata.schema.type.OntologyEditLeaseToken;
 import org.openmetadata.schema.type.OntologyEditLock;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 /**
  * Declining the definitions of a draft, matching a later draft against them, and refusing to narrow
@@ -298,6 +306,250 @@ public class OntologyDeclinedDefinitionIT extends BaseOntologyApprovalIT {
     assertEquals(3, narrowed.getOperations().size());
     assertEquals(OntologyChangeSetState.APPLIED, applied.getState());
     assertEquals(3, applied.getApplicationResult().getOperationsApplied());
+  }
+
+  @Test
+  void definitionsSentWithExplicitNullsAreMatchedAgainWithFreshIdsAndTheSameNulls(
+      final TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns, "nulls");
+    final OntologyChangeOperation order = concept(ontology, "Order", "A purchase");
+    final OntologyChangeOperation total = property(ontology, "total", order.getConcept().getIri());
+    final OntologyChangeSet draft = draftSentWithNulls(ns, ontology, List.of(order, total));
+    client
+        .ontologyDeclinedDefinitions()
+        .decline(ontology.getId(), decline(draft, null, order.getId(), total.getId()));
+
+    final OntologyChangeOperation freshOrder = concept(ontology, "Order", "A purchase");
+    final OntologyChangeOperation freshTotal =
+        property(ontology, "total", order.getConcept().getIri());
+    final String withNulls = matchSentWithNulls(ontology, List.of(freshOrder, freshTotal));
+    final String withoutThem =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                DECLINED + ontology.getId() + "/declinedDefinitions/match",
+                candidates(freshOrder, freshTotal));
+
+    assertEquals(List.of(true, true), declinedFlags(withNulls));
+    assertEquals(List.of(true, true), declinedFlags(withoutThem));
+  }
+
+  @Test
+  void undoNarrowRedoAndApplyIsRefusedAtTheNarrowNamingTheClass(final TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns, "undone");
+    final OntologyChangeOperation order = concept(ontology, "Order", "A purchase");
+    final OntologyChangeOperation total = property(ontology, "total", order.getConcept().getIri());
+    final OntologyChangeSet draft = draft(ns, ontology, List.of(order, total));
+    final OntologyEditLeaseToken lease = lease(draft);
+    final OntologyChangeSetCommand command = new OntologyChangeSetCommand().withLease(lease);
+    client.ontologyChangeSets().undo(draft.getId(), command);
+
+    final OpenMetadataException refusal =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .ontologyChangeSets()
+                    .replaceOperations(
+                        draft.getId(),
+                        new UpdateOntologyChangeSet()
+                            .withLease(lease)
+                            .withOperations(List.of(total))
+                            .withUndoCursor(0)));
+
+    assertEquals(400, refusal.getStatusCode());
+    assertTrue(
+        refusal
+            .getMessage()
+            .contains(
+                "Ontology operations need classes that only removed operations create: "
+                    + order.getConcept().getIri()
+                    + "."),
+        refusal.getMessage());
+    final OntologyChangeSet unchanged =
+        client.ontologyChangeSets().get(draft.getId().toString(), "operations");
+    assertEquals(2, unchanged.getOperations().size());
+    assertEquals(1, unchanged.getUndoCursor());
+  }
+
+  @Test
+  void aClassKeptButUndoneIsRefusedWithTheMessageForAnUndoneClass(final TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns, "cursor");
+    final OntologyChangeOperation order = concept(ontology, "Order", "A purchase");
+    final OntologyChangeOperation total = property(ontology, "total", order.getConcept().getIri());
+    final OntologyChangeSet draft = draft(ns, ontology, List.of(order, total));
+    final OntologyEditLeaseToken lease = lease(draft);
+
+    final OpenMetadataException refusal =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                client
+                    .ontologyChangeSets()
+                    .replaceOperations(
+                        draft.getId(),
+                        new UpdateOntologyChangeSet()
+                            .withLease(lease)
+                            .withOperations(List.of(total, order))
+                            .withUndoCursor(1)));
+
+    assertEquals(400, refusal.getStatusCode());
+    assertTrue(
+        refusal
+            .getMessage()
+            .contains(
+                "Ontology operations need classes that only kept operations past the undo cursor"
+                    + " create: "
+                    + order.getConcept().getIri()
+                    + ". Move the undo cursor past the operation that creates each class, or"
+                    + " remove the operations that need it."),
+        refusal.getMessage());
+  }
+
+  @Test
+  void aPermanentDeleteOfAnOntologyRemovesItsDeclinedDefinitions(final TestNamespace ns) {
+    assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's rows");
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Ontology ontology = client.ontologies().create(request(ns).withName(ns.prefix("purged")));
+    final OntologyChangeOperation order = concept(ontology, "Order", "A purchase");
+    final OntologyChangeOperation customer = concept(ontology, "Customer", "A buyer");
+    final OntologyChangeSet draft = draft(ns, ontology, List.of(order, customer));
+    client
+        .ontologyDeclinedDefinitions()
+        .decline(ontology.getId(), decline(draft, null, order.getId(), customer.getId()));
+    assertEquals(2, declinedRows(ontology));
+
+    client
+        .ontologies()
+        .delete(ontology.getId().toString(), Map.of("recursive", "true", "hardDelete", "true"));
+
+    assertEquals(0, declinedRows(ontology));
+  }
+
+  @Test
+  void aSoftDeleteKeepsTheDeclinedDefinitionsAndARestoreServesThemAgain(final TestNamespace ns) {
+    assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's rows");
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Ontology ontology = createOntology(ns, "archived");
+    final OntologyChangeOperation order = concept(ontology, "Order", "A purchase");
+    final OntologyChangeSet draft = draft(ns, ontology, List.of(order));
+    client
+        .ontologyDeclinedDefinitions()
+        .decline(ontology.getId(), decline(draft, null, order.getId()));
+
+    client.ontologies().delete(ontology.getId().toString(), Map.of("recursive", "true"));
+    assertEquals(1, declinedRows(ontology));
+    client.ontologies().restore(ontology.getId());
+
+    assertEquals(1, declinedRows(ontology));
+    assertEquals(
+        1,
+        client
+            .ontologyDeclinedDefinitions()
+            .list(ontology.getId(), null, null)
+            .getRecords()
+            .size());
+    assertTrue(
+        client
+            .ontologyDeclinedDefinitions()
+            .match(ontology.getId(), candidates(concept(ontology, "Order", "A purchase")))
+            .getMatches()
+            .getFirst()
+            .getDeclined());
+  }
+
+  private static final String DECLINED = "/v1/ontologies/";
+  private static final List<String> CONCEPT_NULLS =
+      List.of(
+          "synonyms",
+          "conceptMappings",
+          "deleted",
+          "provider",
+          "abstract",
+          "deprecated",
+          "superClasses",
+          "subClasses",
+          "owners",
+          "replacedBy");
+  private static final List<String> PROPERTY_NULLS =
+      List.of(
+          "deleted",
+          "provider",
+          "enumValues",
+          "isIdentifier",
+          "characteristics",
+          "propertyChain",
+          "disjointWith",
+          "superProperties",
+          "deprecated",
+          "owners",
+          "unit",
+          "replacedBy");
+
+  private static int declinedRows(final Ontology ontology) {
+    return Entity.getCollectionDAO()
+        .ontologyDeclinedDefinitionDAO()
+        .listAfter(ontology.getId().toString(), false, 0L, "", "", "", 100)
+        .size();
+  }
+
+  /** The operations as a generator that writes every optional field as null sends them. */
+  private static ArrayNode operationsWithNulls(final List<OntologyChangeOperation> operations) {
+    final ArrayNode nodes = JsonUtils.getObjectMapper().createArrayNode();
+    for (final OntologyChangeOperation operation : operations) {
+      final ObjectNode node = (ObjectNode) JsonUtils.valueToTree(operation);
+      if (node.has("concept")) {
+        CONCEPT_NULLS.forEach(field -> ((ObjectNode) node.get("concept")).putNull(field));
+      }
+      if (node.has("property")) {
+        PROPERTY_NULLS.forEach(field -> ((ObjectNode) node.get("property")).putNull(field));
+      }
+      nodes.add(node);
+    }
+    return nodes;
+  }
+
+  private static OntologyChangeSet draftSentWithNulls(
+      final TestNamespace ns,
+      final Ontology ontology,
+      final List<OntologyChangeOperation> operations) {
+    final var client = SdkClients.adminClient();
+    final ObjectNode request =
+        (ObjectNode)
+            JsonUtils.valueToTree(
+                new CreateOntologyChangeSet()
+                    .withName(ns.prefix("draft") + UUID.randomUUID())
+                    .withDisplayName("Proposed definitions")
+                    .withDescription("Definitions proposed for review")
+                    .withOntology(ontology.getFullyQualifiedName())
+                    .withBaseWorkingRevision(
+                        client.ontologies().state(ontology.getId()).getWorkingRevision()));
+    request.set("operations", operationsWithNulls(operations));
+    final String created =
+        client.getHttpClient().executeForString(HttpMethod.POST, "/v1/ontologyChangeSets", request);
+    return ns.trackRoot("ontologyChangeSet", JsonUtils.readValue(created, OntologyChangeSet.class));
+  }
+
+  private static String matchSentWithNulls(
+      final Ontology ontology, final List<OntologyChangeOperation> operations) {
+    final ObjectNode request = JsonUtils.getObjectNode();
+    request.set("candidates", operationsWithNulls(operations));
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST, DECLINED + ontology.getId() + "/declinedDefinitions/match", request);
+  }
+
+  private static List<Boolean> declinedFlags(final String matches) {
+    final List<Boolean> flags = new java.util.ArrayList<>();
+    JsonUtils.readTree(matches)
+        .path("matches")
+        .forEach(match -> flags.add(match.path("declined").asBoolean()));
+    return flags;
   }
 
   private static UpdateOntologyChangeSet narrowTo(
