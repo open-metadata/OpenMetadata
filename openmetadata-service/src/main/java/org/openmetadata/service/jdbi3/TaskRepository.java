@@ -90,6 +90,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
@@ -417,6 +418,7 @@ public class TaskRepository extends EntityRepository<Task> {
       TaskFieldValidator.validateDataAccessRequestExpiry(task);
       TaskFieldTarget.fillDefault(task);
       TaskFieldTarget.require(task);
+      TableConstraintSuggestion.require(task);
     }
     validateNoDuplicateActiveDataAccessRequest(task);
 
@@ -1456,6 +1458,12 @@ public class TaskRepository extends EntityRepository<Task> {
       return null;
     }
 
+    // No task form lowers the right to add a table constraint: whatever form the task's category
+    // matches, approving needs EditAll on the table.
+    if (TableConstraintSuggestion.isTableConstraint(task)) {
+      return MetadataOperation.EDIT_ALL;
+    }
+
     MetadataOperation schemaBoundOperation =
         TaskFormExecutionResolver.resolve(task).permissionOperation();
     if (schemaBoundOperation != null) {
@@ -1506,6 +1514,8 @@ public class TaskRepository extends EntityRepository<Task> {
       case TIER -> MetadataOperation.EDIT_TIER;
       case DOMAIN -> MetadataOperation.EDIT_ALL;
       case CUSTOM_PROPERTY -> MetadataOperation.EDIT_CUSTOM_FIELDS;
+        // No narrower operation covers tableConstraints: a PATCH of that field needs EditAll.
+      case TABLE_CONSTRAINT -> MetadataOperation.EDIT_ALL;
     };
   }
 

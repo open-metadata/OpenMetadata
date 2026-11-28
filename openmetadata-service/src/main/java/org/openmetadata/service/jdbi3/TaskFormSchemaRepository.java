@@ -394,6 +394,7 @@ public class TaskFormSchemaRepository extends EntityRepository<TaskFormSchema> {
     return switch (suggestionType.trim().toLowerCase(Locale.ROOT)) {
       case "description" -> Optional.of("DescriptionSuggestion");
       case "tag" -> Optional.of("TagSuggestion");
+      case "tableconstraint" -> Optional.of("TableConstraintSuggestion");
       default -> Optional.empty();
     };
   }

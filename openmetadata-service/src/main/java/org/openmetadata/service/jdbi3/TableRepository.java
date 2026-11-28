@@ -2307,7 +2307,7 @@ public class TableRepository extends EntityRepository<Table> {
         CustomMetric.class);
   }
 
-  private void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+  public void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
     if (!nullOrEmpty(table.getTableConstraints())) {
       Set<TableConstraint> constraintSet = new HashSet<>();
       for (TableConstraint constraint : table.getTableConstraints()) {

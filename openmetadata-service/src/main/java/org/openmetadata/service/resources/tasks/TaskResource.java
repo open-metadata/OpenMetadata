@@ -115,6 +115,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -1430,6 +1431,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     rejectPayloadOrAboutEditAfterOpen(original, patched);
     rejectServerOpenedTaskEdit(original, patched);
     rejectWorkflowBindingEdits(original, patched);
+    rejectUndeclaredConstraintKeys(original, patched);
+  }
+
+  /** A table constraint suggestion's payload holds only the keys the suggestion payload declares. */
+  private static void rejectUndeclaredConstraintKeys(Task original, Task patched) {
+    if (!Objects.equals(original.getPayload(), patched.getPayload())) {
+      TableConstraintSuggestion.requireDeclaredKeys(patched);
+    }
   }
 
   /** The type and category of a task decide which resolve rules apply to it. */
