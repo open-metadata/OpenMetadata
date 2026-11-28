@@ -18,6 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,6 +69,7 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -762,26 +769,6 @@ public class TaskTableConstraintSuggestionIT {
         KEYS_REFUSED + "newOwners",
         patchRefused(task, "[{\"op\":\"add\",\"path\":\"/payload/newOwners\",\"value\":[]}]"));
     assertEquals(filed, storedPayloadKeys(task));
-    CreateTask putAgain =
-        new CreateTask()
-            .withName(ns.prefix("constraint-frozen"))
-            .withCategory(TaskCategory.MetadataUpdate)
-            .withType(TaskEntityType.Suggestion)
-            .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
-            .withPayload(
-                withKey(
-                    payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
-                    "newOwners",
-                    List.of()));
-    assertEquals(
-        KEYS_REFUSED + "newOwners",
-        assertThrows(
-                InvalidRequestException.class,
-                () ->
-                    SdkClients.adminClient()
-                        .getHttpClient()
-                        .execute(HttpMethod.PUT, "/v1/tasks", putAgain, Task.class))
-            .getMessage());
     assertEquals(filed, storedPayloadKeys(task));
     assertStillOpen(task);
 
@@ -834,6 +821,206 @@ public class TaskTableConstraintSuggestionIT {
     assertEquals(
         List.of(),
         storedPayloadKeys(task).stream().filter(k -> k.equals("changeRequestId")).toList());
+  }
+
+  @Test
+  void aSuggestionFiledByPutWithAKeyOutsideTheSchemaIsRefusedAndNoTaskIsStored(TestNamespace ns) {
+    Table table = ownedTable(ns, "putkey");
+    CreateTask put =
+        new CreateTask()
+            .withName(ns.prefix("constraint-putkey"))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.Suggestion)
+            .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+            .withPayload(
+                withKey(
+                    payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+                    "newOwners",
+                    List.of()));
+
+    assertEquals(
+        KEYS_REFUSED + "newOwners",
+        assertThrows(
+                InvalidRequestException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .getHttpClient()
+                        .execute(HttpMethod.PUT, "/v1/tasks", put, Task.class))
+            .getMessage());
+
+    assertEquals(List.of(), tasksAbout(table));
+  }
+
+  @Test
+  void aPatchThatTurnsADescriptionSuggestionIntoAConstraintCannotAddAKey(TestNamespace ns) {
+    Table table = ownedTable(ns, "typepatch");
+    Task task =
+        file(
+            ns,
+            table,
+            "typepatch",
+            Map.of(
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", "Orders placed by customers"),
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+    List<String> filed = storedPayloadKeys(task);
+
+    assertEquals(
+        KEYS_REFUSED + "newOwners",
+        patchRefused(
+            task,
+            "[{\"op\":\"replace\",\"path\":\"/payload/suggestionType\",\"value\":\"TableConstraint\"},"
+                + "{\"op\":\"replace\",\"path\":\"/payload/fieldPath\",\"value\":\"tableConstraints\"},"
+                + "{\"op\":\"replace\",\"path\":\"/payload/suggestedValue\",\"value\":"
+                + JsonUtils.pojoToJson(
+                    JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name")))
+                + "},{\"op\":\"add\",\"path\":\"/payload/newOwners\",\"value\":[]}]"));
+
+    Map<String, Object> stored =
+        JsonUtils.getMap(
+            SdkClients.adminClient().tasks().get(task.getId().toString(), "*").getPayload());
+    assertEquals("Description", stored.get("suggestionType"));
+    assertEquals(filed, storedPayloadKeys(task));
+    assertStillOpen(task);
+  }
+
+  @Test
+  void aVoteThatWouldWriteAKeyOutsideTheSchemaIsRefusedWhateverItDecidesAndTheTaskStaysOpen(
+      TestNamespace ns) {
+    String workflowName = "constraintVotes" + UUID.randomUUID().toString().substring(0, 8);
+    JsonNode workflow = createVotingWorkflow(workflowName);
+    TaskFormSchema form = null;
+    try {
+      form = createVotingForm(ns, workflowName, "changeRequestId");
+      Table table = ownedTable(ns, "votes");
+      Task task = fileForVotes(ns, table, "votes");
+      List<String> filed = storedPayloadKeys(task);
+
+      assertEquals(
+          KEYS_REFUSED + "changeRequestId",
+          assertThrows(
+                  InvalidRequestException.class,
+                  () ->
+                      vote(
+                          SdkClients.user3Client(),
+                          task,
+                          TaskResolutionType.Rejected,
+                          UUID.randomUUID().toString()))
+              .getMessage());
+      assertEquals(filed, storedPayloadKeys(task));
+      assertStillOpen(task);
+
+      assertEquals(
+          TaskEntityStatus.Open,
+          vote(SdkClients.user3Client(), task, TaskResolutionType.Rejected, null).getStatus());
+      assertEquals(filed, storedPayloadKeys(task));
+      assertStillOpen(task);
+      assertEquals(List.of(), constraintsOf(table));
+
+      Table approvedTable = ownedTable(ns, "votesapproved");
+      Task approving = fileForVotes(ns, approvedTable, "votesapproved");
+      vote(SdkClients.user3Client(), approving, TaskResolutionType.Approved, null);
+      Task approved = vote(SdkClients.adminClient(), approving, TaskResolutionType.Approved, null);
+
+      assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+      List<TableConstraint> constraints = constraintsOf(approvedTable);
+      assertEquals(1, constraints.size());
+      assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+      assertEquals(List.of("name"), constraints.get(0).getColumns());
+    } finally {
+      if (form != null) {
+        deleteForm(form);
+      }
+      deleteWorkflow(workflow);
+    }
+  }
+
+  private static JsonNode createVotingWorkflow(String name) {
+    ObjectNode workflow;
+    try (InputStream in =
+        TaskTableConstraintSuggestionIT.class.getResourceAsStream(
+            "/json/data/governance/workflows/SuggestionTaskWorkflow.json")) {
+      workflow =
+          (ObjectNode) JsonUtils.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    workflow.put("name", name).put("displayName", name);
+    workflow.remove("fullyQualifiedName");
+    ObjectNode review = (ObjectNode) workflow.get("nodes").get(1).get("config");
+    review.put("approvalThreshold", 2).put("rejectionThreshold", 2);
+    return JsonUtils.readTree(
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                "/v1/governance/workflowDefinitions",
+                JsonUtils.convertValue(workflow, Map.class),
+                RequestOptions.builder().build()));
+  }
+
+  private static void deleteWorkflow(JsonNode workflow) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "/v1/governance/workflowDefinitions/"
+                + workflow.get("id").asText()
+                + "?hardDelete=true&recursive=true",
+            null,
+            RequestOptions.builder().build());
+  }
+
+  private static TaskFormSchema createVotingForm(
+      TestNamespace ns, String workflowName, String valueField) {
+    return SdkClients.adminClient()
+        .taskFormSchemas()
+        .create(
+            new TaskFormSchema()
+                .withId(UUID.randomUUID())
+                .withName(ns.prefix("form-votes"))
+                .withTaskType(TaskEntityType.Suggestion.value())
+                .withTaskCategory(TaskCategory.Review.value())
+                .withWorkflowDefinitionRef(workflowName)
+                .withFormSchema(
+                    new FormSchema()
+                        .withAdditionalProperty("type", "object")
+                        .withAdditionalProperty("properties", Map.of()))
+                .withUiSchema(
+                    new UiSchema()
+                        .withAdditionalProperty(
+                            "ui:handler",
+                            Map.of(
+                                "type",
+                                "suggestion",
+                                "permission",
+                                "EditAll",
+                                "valueField",
+                                valueField))));
+  }
+
+  /** Files a constraint suggestion for the voting workflow, assigned to two users. */
+  private static Task fileForVotes(TestNamespace ns, Table table, String label) {
+    Task task =
+        fileConstraintTo(
+            ns,
+            TaskCategory.Review,
+            table,
+            label,
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName(), "admin"));
+    awaitWorkflowTask(task);
+    return task;
+  }
+
+  private static Task vote(
+      OpenMetadataClient client, Task task, TaskResolutionType type, String newValue) {
+    ResolveTask request = new ResolveTask().withResolutionType(type).withComment("vote");
+    if (newValue != null) {
+      request.setNewValue(newValue);
+    }
+    return client.tasks().resolve(task.getId().toString(), request);
   }
 
   private static Map<String, Object> withKey(
@@ -892,13 +1079,19 @@ public class TaskTableConstraintSuggestionIT {
 
   private static Task fileConstraint(
       TestNamespace ns, TaskCategory category, Table table, String label, String assignee) {
+    return fileConstraintTo(
+        ns, category, table, label, assignee == null ? null : List.of(assignee));
+  }
+
+  private static Task fileConstraintTo(
+      TestNamespace ns, TaskCategory category, Table table, String label, List<String> assignees) {
     return fileIn(
         ns,
         category,
         table,
         label,
         payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
-        assignee == null ? null : List.of(assignee));
+        assignees);
   }
 
   private static TaskFormSchema createSuggestionFormFor(

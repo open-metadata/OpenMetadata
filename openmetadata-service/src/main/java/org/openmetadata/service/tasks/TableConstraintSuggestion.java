@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -109,13 +110,26 @@ public final class TableConstraintSuggestion {
   }
 
   /**
-   * Refuses a resolution whose payload adds a key the suggestion payload does not declare to a
-   * table constraint suggestion, whatever the resolution is.
+   * Refuses a resolution that would write a key the suggestion payload does not declare into a
+   * table constraint suggestion, whatever the resolution is: a key of the request's payload, or the
+   * form's value field when the request carries a new value. A key the task already stores is not
+   * the resolution's, so it does not refuse a resolution that adds no key.
    */
-  public static void requireDeclaredKeys(Task task, Object requestPayload) {
-    if (isTableConstraint(task) && requestPayload != null) {
-      requireDeclaredKeys(JsonUtils.valueToTree(requestPayload));
+  public static void requireNoNewKeys(Task task, Object requestPayload, String newValue) {
+    if (!isTableConstraint(task)) {
+      return;
     }
+    ObjectNode added = JsonUtils.getObjectNode();
+    if (requestPayload != null) {
+      JsonUtils.valueToTree(requestPayload)
+          .fields()
+          .forEachRemaining(e -> added.set(e.getKey(), e.getValue()));
+    }
+    String valueField = TaskFormExecutionResolver.resolve(task).valueField();
+    if (newValue != null && valueField != null) {
+      added.put(valueField, newValue);
+    }
+    requireDeclaredKeys(added);
   }
 
   public static boolean isTableConstraint(Task task) {

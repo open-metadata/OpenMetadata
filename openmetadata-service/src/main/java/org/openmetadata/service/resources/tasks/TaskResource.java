@@ -1159,7 +1159,6 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     }
     requireCreatableThroughApi(create);
     Task task = getTask(create, securityContext.getUserPrincipal().getName());
-    TableConstraintSuggestion.requireDeclaredKeys(task);
     enforceDomainOnlyPolicyForTask(securityContext, task);
     authorizeCreateTaskOnAboutEntity(securityContext, task);
     return createOrUpdate(uriInfo, securityContext, task);

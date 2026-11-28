@@ -56,10 +56,12 @@ import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
@@ -458,15 +460,81 @@ class TableConstraintSuggestionTest {
         KEYS_REFUSED + "changeRequestId",
         assertThrows(
                 BadRequestException.class,
-                () -> TableConstraintSuggestion.requireDeclaredKeys(constraintTask, resolution))
+                () -> TableConstraintSuggestion.requireNoNewKeys(constraintTask, resolution, null))
             .getMessage());
     assertDoesNotThrow(
         () ->
-            TableConstraintSuggestion.requireDeclaredKeys(
-                constraintTask, Map.of("source", "User")));
-    assertDoesNotThrow(() -> TableConstraintSuggestion.requireDeclaredKeys(constraintTask, null));
+            TableConstraintSuggestion.requireNoNewKeys(
+                constraintTask, Map.of("source", "User"), null));
     assertDoesNotThrow(
-        () -> TableConstraintSuggestion.requireDeclaredKeys(descriptionTask, resolution));
+        () -> TableConstraintSuggestion.requireNoNewKeys(constraintTask, null, null));
+    assertDoesNotThrow(
+        () -> TableConstraintSuggestion.requireNoNewKeys(descriptionTask, resolution, null));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = TaskResolutionType.class,
+      names = {"Approved", "Rejected"})
+  void aNewValueUnderAnUndeclaredValueField_isRefusedForEveryResolution(TaskResolutionType type) {
+    boundTo(form(Map.of("type", "suggestion", "valueField", "changeRequestId"), Map.of()));
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    BadRequestException refused =
+        assertThrows(
+            BadRequestException.class, () -> resolve(task, type, UUID.randomUUID().toString()));
+
+    assertEquals(KEYS_REFUSED + "changeRequestId", refused.getMessage());
+  }
+
+  @Test
+  void aRejectionWithNoNewValueUnderAnUndeclaredValueField_passesTheKeyCheck() {
+    boundTo(form(Map.of("type", "suggestion", "valueField", "changeRequestId"), Map.of()));
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    assertEquals(DECISION_REACHED, resolveToTheDecision(task, TaskResolutionType.Rejected, null));
+  }
+
+  @Test
+  void aNewValueUnderADeclaredValueField_passesTheKeyCheck() {
+    boundTo(form(Map.of("type", "suggestion", "valueField", "reasoning"), Map.of()));
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+
+    assertEquals(DECISION_REACHED, resolveToTheDecision(task, TaskResolutionType.Rejected, "why"));
+  }
+
+  @Test
+  void aStoredLifecycleMove_doesNotStopARejectionAndStopsApproval() {
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+    payloadOf(task).put("lifecycleMove", "Archive");
+
+    assertEquals(DECISION_REACHED, resolveToTheDecision(task, TaskResolutionType.Rejected, null));
+    assertEquals(
+        KEYS_REFUSED + "lifecycleMove",
+        assertThrows(
+                BadRequestException.class, () -> resolve(task, TaskResolutionType.Approved, null))
+            .getMessage());
+  }
+
+  private static final String DECISION_REACHED = "the decision was recorded";
+
+  private static void resolve(Task task, TaskResolutionType type, String newValue) {
+    TaskWorkflowHandler.getInstance()
+        .resolveTask(task, null, type, newValue, null, null, "approver");
+  }
+
+  /** Runs a resolution up to the point where it would record the resolver's decision. */
+  private static String resolveToTheDecision(Task task, TaskResolutionType type, String newValue) {
+    try (MockedStatic<ApprovalDecisionService> decisions =
+        mockStatic(ApprovalDecisionService.class)) {
+      decisions
+          .when(() -> ApprovalDecisionService.recordForTask(any(), any(), any(), any(), any()))
+          .thenThrow(new IllegalStateException(DECISION_REACHED));
+      resolve(task, type, newValue);
+      return "the resolution went on";
+    } catch (IllegalStateException reached) {
+      return reached.getMessage();
+    }
   }
 
   @SuppressWarnings("unchecked")
@@ -720,6 +788,10 @@ class TableConstraintSuggestionTest {
     verify(tableRepository, times(1))
         .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any(), (String) any());
     assertTrue(patch.getValue().toJsonArray().toString().contains("/description"));
+  }
+
+  private void boundTo(TaskFormSchema form) {
+    when(formRepository.resolve(anyString(), any(), any())).thenReturn(Optional.of(form));
   }
 
   private void boundTo(String formName) {
