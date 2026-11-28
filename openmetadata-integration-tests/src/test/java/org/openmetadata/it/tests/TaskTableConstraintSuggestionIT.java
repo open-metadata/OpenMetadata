@@ -609,6 +609,57 @@ public class TaskTableConstraintSuggestionIT {
     }
   }
 
+  /**
+   * A task of another type that carries a constraint payload keeps what its form says: the form's
+   * action runs, and no constraint is added. The form is bound to custom tasks of the Incident
+   * category, which no other test files.
+   */
+  @Test
+  void aCustomTaskCarryingAConstraintPayloadStillRunsItsFormsActionsAndAddsNoConstraint(
+      TestNamespace ns) {
+    Table table = adminTable(ns, "customactions");
+    TaskFormSchema form =
+        createFormFor(
+            ns,
+            TaskEntityType.CustomTask,
+            TaskCategory.Incident,
+            List.of(
+                Map.of(
+                    "type",
+                    "patchEntityField",
+                    "entityField",
+                    "description",
+                    "value",
+                    "from form")));
+    try {
+      Task task =
+          SdkClients.adminClient()
+              .tasks()
+              .create(
+                  new CreateTask()
+                      .withName(ns.prefix("custom-actions"))
+                      .withCategory(TaskCategory.Incident)
+                      .withType(TaskEntityType.CustomTask)
+                      .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+                      .withPayload(
+                          payload(
+                              JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name")))));
+
+      Task approved =
+          SdkClients.adminClient()
+              .tasks()
+              .resolve(
+                  task.getId().toString(),
+                  new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+      assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+      assertEquals("from form", descriptionOf(table));
+      assertEquals(List.of(), constraintsOf(table));
+    } finally {
+      deleteForm(form);
+    }
+  }
+
   private static Task fileConstraint(
       TestNamespace ns, TaskCategory category, Table table, String label, String assignee) {
     return fileIn(
@@ -622,6 +673,20 @@ public class TaskTableConstraintSuggestionIT {
 
   private static TaskFormSchema createSuggestionFormFor(
       TestNamespace ns, TaskCategory category, String handler, Object approveActions) {
+    return createFormFor(ns, TaskEntityType.Suggestion, category, handler, approveActions);
+  }
+
+  private static TaskFormSchema createFormFor(
+      TestNamespace ns, TaskEntityType type, TaskCategory category, Object approveActions) {
+    return createFormFor(ns, type, category, "custom", approveActions);
+  }
+
+  private static TaskFormSchema createFormFor(
+      TestNamespace ns,
+      TaskEntityType type,
+      TaskCategory category,
+      String handler,
+      Object approveActions) {
     UiSchema ui =
         new UiSchema()
             .withAdditionalProperty(
@@ -635,8 +700,8 @@ public class TaskTableConstraintSuggestionIT {
         .create(
             new TaskFormSchema()
                 .withId(UUID.randomUUID())
-                .withName(ns.prefix("suggestion-form-" + category.value().toLowerCase()))
-                .withTaskType(TaskEntityType.Suggestion.value())
+                .withName(ns.prefix("form-" + type.value() + "-" + category.value().toLowerCase()))
+                .withTaskType(type.value())
                 .withTaskCategory(category.value())
                 .withFormSchema(
                     new FormSchema()
