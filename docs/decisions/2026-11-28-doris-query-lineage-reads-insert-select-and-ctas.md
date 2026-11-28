@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-28 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `test_lineage_reads_insert_select_and_ctas`, `test_ddl_of_views_and_materialized_views_is_not_read`, `test_load_label_and_hints_are_removed_before_parsing`, `test_doris_write_statements_parse_into_table_lineage` and `test_view_lineage_alone_does_not_probe_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_query_lineage.py`; `test_query_lineage_resolves_the_internal_catalog_of_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_view_lineage.py`
+- **Guard:** `test_lineage_reads_insert_select_and_ctas`, `test_ddl_of_views_and_materialized_views_is_not_read`, `test_clauses_the_parser_cannot_read_are_removed`, `test_doris_write_statements_parse_into_table_lineage` and `test_view_lineage_alone_does_not_probe_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_query_lineage.py`; `test_query_lineage_resolves_the_internal_catalog_of_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_view_lineage.py`
 - **Related:** issue #37546, issue #37537, ADR:2026-11-20-doris-usage-reads-the-audit-log-in-doris-time, ADR:2026-11-13-doris-internal-catalog-names-the-service-database
 
 ## Context
@@ -19,8 +19,10 @@ once it runs `SHOW TABLE STATUS`. Statistics collection writes its results with 
 internal session whose database is `__internal_schema`; partition statistics are an
 `INSERT ... SELECT`. The refresh of a materialized view is logged as an `INSERT` whose statement
 describes the task. An `INSERT` can name its load and carry hints in brackets,
-`INSERT INTO t WITH LABEL l (a) [shuffle] SELECT ...`: SqlGlot fails on both under the MySQL dialect
-Doris maps to, and SqlFluff then reads no source or no target table.
+`INSERT INTO t WITH LABEL l (a) [shuffle] SELECT ...`, and write partitions as
+`TEMPORARY PARTITION (tp1)`, `PARTITIONS (p1, p2)` or `PARTITION p1`: SqlGlot fails on these under the
+MySQL dialect Doris maps to, and SqlFluff then reads no source or no target table. `PARTITION (p1)` and
+`PARTITION (*)` parse.
 
 ## Decision
 
@@ -32,8 +34,9 @@ Doris maps to, and SqlFluff then reads no source or no target table.
   current definitions. The source drops a statement that starts, after any comments, with
   `CREATE [OR REPLACE] VIEW` or `CREATE MATERIALIZED VIEW`. It steps over the comments one at a
   time, so a run of them costs no more than its length.
-- The label of a load and the hints in brackets are removed before parsing, so the lineage stores the
-  statement without them.
+- The label of a load, the hints in brackets and, in an `INSERT`, the partitions in the forms the
+  parser cannot read are removed before parsing, so the lineage stores the statement without them. The
+  clauses are looked for before the query, after any comments.
 - View lineage alone does not probe the query log in `prepare()` or record a warning about it; the
   connection test still runs its `GetQueries` step.
 

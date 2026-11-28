@@ -52,7 +52,7 @@ from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.doris import lineage_utils
-from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, remove_label_and_hints
+from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, parseable_statement
 from metadata.ingestion.source.database.doris.lineage_utils import get_view_lineage_parser
 from metadata.ingestion.source.database.doris.resolution import internal_database_cache
 from metadata.ingestion.source.models import TableView
@@ -416,7 +416,7 @@ def test_query_lineage_resolves_the_internal_catalog_of_the_query_log(database_n
         doris_table(fqn("orders"), ("id", "region", "amount")),
         doris_table(fqn("region_totals"), ("region", "total")),
     )
-    query = remove_label_and_hints(
+    query = parseable_statement(
         "INSERT INTO region_totals WITH LABEL daily_totals (region, total) "
         "SELECT region, SUM(amount) FROM internal.sales.orders GROUP BY region"
     )

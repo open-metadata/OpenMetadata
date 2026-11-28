@@ -23,7 +23,7 @@ from sqlglot import exp
 
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.lineage.parser import LineageParser
-from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, remove_label_and_hints
+from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, parseable_statement
 from metadata.ingestion.source.database.doris.queries import DORIS_TEST_GET_QUERIES
 
 LINEAGE_SOURCE = {
@@ -134,10 +134,30 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
         # A bracket inside a quoted name, and an array in the query, are left alone
         ("INSERT INTO `t[1]` SELECT a FROM s", "INSERT INTO `t[1]` SELECT a FROM s"),
         ("INSERT INTO t SELECT [1, 2] FROM s", "INSERT INTO t SELECT [1, 2] FROM s"),
+        # The partitions written as TEMPORARY PARTITION, PARTITIONS or a name without parentheses
+        ("INSERT INTO t TEMPORARY PARTITION (tp1) SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+        ("INSERT INTO t TEMPORARY PARTITION tp1 SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+        ("INSERT INTO t PARTITIONS (p1, p2) WITH LABEL l6 SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+        ("insert overwrite table t partitions(*) select a from s", "insert overwrite table t select a from s"),
+        ("insert overwrite table t partition p1 select a from s", "insert overwrite table t select a from s"),
+        # The partitions the parser reads, and the partitioning of a CTAS, are left alone
+        (
+            "INSERT OVERWRITE TABLE t PARTITION (*) SELECT a FROM s",
+            "INSERT OVERWRITE TABLE t PARTITION (*) SELECT a FROM s",
+        ),
+        (
+            "CREATE TABLE t PARTITION BY RANGE(k) () DISTRIBUTED BY HASH(k) AS SELECT k FROM s",
+            "CREATE TABLE t PARTITION BY RANGE(k) () DISTRIBUTED BY HASH(k) AS SELECT k FROM s",
+        ),
+        # A comment before the statement is stepped over, even one that holds "select"
+        (
+            "/* select new orders */ INSERT INTO t WITH LABEL l7 SELECT a FROM s",
+            "/* select new orders */ INSERT INTO t SELECT a FROM s",
+        ),
     ],
 )
-def test_load_label_and_hints_are_removed_before_parsing(statement, parsed):
-    assert remove_label_and_hints(statement) == parsed
+def test_clauses_the_parser_cannot_read_are_removed(statement, parsed):
+    assert parseable_statement(statement) == parsed
 
 
 def query_log_row(query_text: str) -> MagicMock:
@@ -296,6 +316,32 @@ def table_names(tables) -> set[str]:
             id="label_and_bracket_hint",
         ),
         pytest.param(
+            "INSERT INTO om_verify.t_uniq_copy TEMPORARY PARTITION (tp_east) SELECT * FROM om_verify.t_uniq "
+            "WHERE region = 'EAST'",
+            {"om_verify.t_uniq"},
+            "om_verify.t_uniq_copy",
+            id="temporary_partition",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_uniq_copy PARTITIONS (p_east, p_west) SELECT * FROM om_verify.t_uniq",
+            {"om_verify.t_uniq"},
+            "om_verify.t_uniq_copy",
+            id="partitions",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_uniq_copy PARTITION p_east SELECT * FROM om_verify.t_uniq WHERE region = 'EAST'",
+            {"om_verify.t_uniq"},
+            "om_verify.t_uniq_copy",
+            id="partition_without_parentheses",
+        ),
+        pytest.param(
+            "/* select new orders */ INSERT INTO om_verify.t_target WITH LABEL lbl_4 (region, total) "
+            "SELECT region, SUM(score) FROM om_verify.t_uniq GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="comment_holding_select",
+        ),
+        pytest.param(
             "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
             "TABLET(10001) GROUP BY region",
             {"om_verify.t_uniq"},
@@ -319,7 +365,7 @@ def table_names(tables) -> set[str]:
     ],
 )
 def test_doris_write_statements_parse_into_table_lineage(statement, sources, target):
-    parser = LineageParser(remove_label_and_hints(statement), dialect=DORIS_DIALECT)
+    parser = LineageParser(parseable_statement(statement), dialect=DORIS_DIALECT)
 
     assert table_names(parser.source_tables) == sources
     assert table_names(parser.target_tables) == {target}
@@ -332,7 +378,7 @@ def test_doris_insert_with_a_column_list_links_every_column(label):
         "FROM om_verify.t_uniq u JOIN om_verify.t_types t ON u.user_id = t.k_id GROUP BY u.region"
     )
 
-    parser = LineageParser(remove_label_and_hints(statement), dialect=DORIS_DIALECT)
+    parser = LineageParser(parseable_statement(statement), dialect=DORIS_DIALECT)
 
     assert sorted(f"{source}->{target}" for source, target in parser.column_lineage) == [
         "om_verify.t_types.c_dec->om_verify.t_target.total",
