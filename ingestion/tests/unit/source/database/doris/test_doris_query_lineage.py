@@ -9,7 +9,8 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 """
-Doris query lineage: the statements of `__internal_schema.audit_log` that write a table from a query
+Doris query lineage: the `INSERT ... SELECT` and `CREATE TABLE ... AS SELECT` statements of
+`__internal_schema.audit_log`
 """
 
 from copy import deepcopy
@@ -22,7 +23,7 @@ from sqlglot import exp
 
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.lineage.parser import LineageParser
-from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, remove_load_label
+from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, remove_label_and_hints
 from metadata.ingestion.source.database.doris.queries import DORIS_TEST_GET_QUERIES
 
 LINEAGE_SOURCE = {
@@ -74,7 +75,7 @@ def test_doris_connections_run_query_lineage(caplog):
     ],
     ids=["filters", "filters_and_filter_condition"],
 )
-def test_lineage_reads_the_statements_that_write_a_table_from_a_query(filter_condition, end_of_filters):
+def test_lineage_reads_insert_select_and_ctas(filter_condition, end_of_filters):
     sql = lineage_statement(filterCondition=filter_condition)
 
     sqlglot.parse_one(sql, read="doris")
@@ -98,7 +99,8 @@ def test_probe_reads_every_column_of_the_lineage_statement():
 
 
 @pytest.mark.parametrize(("process_query_lineage", "probed"), [(True, True), (False, False)])
-def test_view_lineage_alone_does_not_read_the_query_log(process_query_lineage, probed):
+def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, probed):
+    """prepare() leaves the query log alone; the connection test, patched out here, runs its own step"""
     source = lineage_source(processQueryLineage=process_query_lineage)
     audit_enabled = MagicMock()
     audit_enabled.scalar.return_value = 1
@@ -125,10 +127,17 @@ def test_view_lineage_alone_does_not_read_the_query_log(process_query_lineage, p
         ),
         ("INSERT INTO t SELECT 'with label l4' FROM s", "INSERT INTO t SELECT 'with label l4' FROM s"),
         ("INSERT INTO t SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+        # The hints in brackets, after the table, the label or the column list
+        ("INSERT INTO t [noshuffle] SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+        ("INSERT INTO t WITH LABEL l5 (a) [shuffle] SELECT a FROM s", "INSERT INTO t (a) SELECT a FROM s"),
+        ("insert into t (a, b)[ shuffle , streaming ] select a, b from s", "insert into t (a, b)select a, b from s"),
+        # A bracket inside a quoted name, and an array in the query, are left alone
+        ("INSERT INTO `t[1]` SELECT a FROM s", "INSERT INTO `t[1]` SELECT a FROM s"),
+        ("INSERT INTO t SELECT [1, 2] FROM s", "INSERT INTO t SELECT [1, 2] FROM s"),
     ],
 )
-def test_load_label_is_removed_before_parsing(statement, parsed):
-    assert remove_load_label(statement) == parsed
+def test_load_label_and_hints_are_removed_before_parsing(statement, parsed):
+    assert remove_label_and_hints(statement) == parsed
 
 
 def query_log_row(query_text: str) -> MagicMock:
@@ -182,6 +191,18 @@ def test_query_log_rows_become_lineage_queries():
             id="materialized_view_after_comments",
         ),
         pytest.param("CREATE OR REPLACE VIEW v_table AS SELECT region FROM t_uniq", False, id="view"),
+        # Comments are stepped over one at a time: a run of them takes no longer than its length
+        pytest.param(
+            "/* etl */ " * 1000
+            + "INSERT INTO t_target SELECT region, COUNT(*), SUM(score) FROM t_uniq GROUP BY region",
+            True,
+            id="insert_after_a_thousand_comments",
+        ),
+        pytest.param(
+            "/* etl */ " * 1000 + "CREATE VIEW v_t AS SELECT region FROM t_uniq",
+            False,
+            id="view_after_a_thousand_comments",
+        ),
     ],
 )
 def test_ddl_of_views_and_materialized_views_is_not_read(statement, read):
@@ -261,6 +282,20 @@ def table_names(tables) -> set[str]:
             id="source_partition",
         ),
         pytest.param(
+            "INSERT INTO om_verify.t_target [noshuffle] SELECT region, COUNT(*), SUM(score) FROM om_verify.t_uniq "
+            "GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="bracket_hint",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target WITH LABEL lbl_3 (region, total) [shuffle] SELECT region, SUM(score) "
+            "FROM om_verify.t_uniq GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="label_and_bracket_hint",
+        ),
+        pytest.param(
             "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
             "TABLET(10001) GROUP BY region",
             {"om_verify.t_uniq"},
@@ -284,7 +319,7 @@ def table_names(tables) -> set[str]:
     ],
 )
 def test_doris_write_statements_parse_into_table_lineage(statement, sources, target):
-    parser = LineageParser(remove_load_label(statement), dialect=DORIS_DIALECT)
+    parser = LineageParser(remove_label_and_hints(statement), dialect=DORIS_DIALECT)
 
     assert table_names(parser.source_tables) == sources
     assert table_names(parser.target_tables) == {target}
@@ -297,7 +332,7 @@ def test_doris_insert_with_a_column_list_links_every_column(label):
         "FROM om_verify.t_uniq u JOIN om_verify.t_types t ON u.user_id = t.k_id GROUP BY u.region"
     )
 
-    parser = LineageParser(remove_load_label(statement), dialect=DORIS_DIALECT)
+    parser = LineageParser(remove_label_and_hints(statement), dialect=DORIS_DIALECT)
 
     assert sorted(f"{source}->{target}" for source, target in parser.column_lineage) == [
         "om_verify.t_types.c_dec->om_verify.t_target.total",

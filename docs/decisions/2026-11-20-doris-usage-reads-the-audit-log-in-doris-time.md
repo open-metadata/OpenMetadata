@@ -49,4 +49,4 @@ writing `time` in the global time zone.
 ## Amendment
 
 v2 (2026-11-28): query lineage is issue #37546, not #37548. It reads the statement with its own
-filters, recorded in ADR:2026-11-28-doris-query-lineage-reads-the-statements-that-write-a-table.
+filters, recorded in ADR:2026-11-28-doris-query-lineage-reads-insert-select-and-ctas.
