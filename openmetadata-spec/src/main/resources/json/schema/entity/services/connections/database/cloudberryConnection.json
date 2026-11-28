@@ -82,7 +82,7 @@
       "$ref": "../../../../type/filterPattern.json#/definitions/filterPattern",
       "default": {
         "includes": [],
-        "excludes": ["^information_schema$", "^gp_toolkit$"]
+        "excludes": ["^information_schema$", "^gp_toolkit$", "^pg_.*"]
       }
     },
     "tableFilterPattern": {

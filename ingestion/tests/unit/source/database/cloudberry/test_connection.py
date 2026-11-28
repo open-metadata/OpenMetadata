@@ -10,12 +10,42 @@
 #  limitations under the License.
 """Tests for Cloudberry connection discovery."""
 
+import pytest
+
 from metadata.generated.schema.entity.services.connections.database.cloudberryConnection import (
     CloudberryConnection,
 )
 from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
 from metadata.ingestion.source.connections import create_connection
+from metadata.utils.filters import filter_by_schema
 from metadata.utils.ssl_manager import check_ssl_and_init
+
+
+@pytest.mark.parametrize(
+    ("schema", "excluded"),
+    [
+        ("information_schema", True),
+        ("gp_toolkit", True),
+        ("pg_catalog", True),
+        ("pg_toast", True),
+        ("pg_aoseg", True),
+        ("pg_bitmapindex", True),
+        ("pg_temp_123", True),
+        ("public", False),
+        ("warehouse", False),
+        ("gp_reporting", False),
+    ],
+)
+def test_cloudberry_default_schema_filters(schema, excluded):
+    config = CloudberryConnection.model_validate(
+        {
+            "username": "catalog",
+            "authType": {"password": "test-password"},
+            "hostPort": "localhost:5432",
+            "database": "analytics",
+        }
+    )
+    assert bool(filter_by_schema(config.schemaFilterPattern, schema)) is excluded
 
 
 def test_cloudberry_config_resolves_to_postgresql_engine():

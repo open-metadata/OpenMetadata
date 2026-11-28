@@ -22,3 +22,18 @@ CREATE FOREIGN TABLE warehouse.foreign_events (id int) SERVER om_files
 GRANT USAGE ON SCHEMA warehouse TO om_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA warehouse TO om_reader;
 CREATE DATABASE om_cloudberry_second;
+
+CREATE SCHEMA physical_metadata;
+CREATE TABLE physical_metadata.composite_distribution (
+    id int, region int, payload text, PRIMARY KEY (region, id)
+) DISTRIBUTED BY (region, id);
+CREATE TABLE physical_metadata.random_distribution (id int) DISTRIBUTED RANDOMLY;
+CREATE TABLE physical_metadata.replicated_distribution (id int) DISTRIBUTED REPLICATED;
+CREATE TABLE physical_metadata.compressed_row (id int, payload text)
+    USING ao_row WITH (compresstype=zlib, compresslevel=5) DISTRIBUTED BY (id);
+CREATE TABLE physical_metadata.compressed_column (id int, payload text)
+    USING ao_column WITH (compresstype=zstd, compresslevel=19) DISTRIBUTED BY (id);
+CREATE TABLE physical_metadata.uncompressed (id int, payload text)
+    USING ao_column WITH (compresstype=none) DISTRIBUTED RANDOMLY;
+GRANT USAGE ON SCHEMA physical_metadata TO om_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA physical_metadata TO om_reader;

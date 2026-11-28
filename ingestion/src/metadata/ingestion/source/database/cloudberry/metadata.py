@@ -19,8 +19,14 @@ from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.generated.schema.entity.data.table import (
+    Column,
+    CompressionStrategy,
+    CompressionType,
+    ConstraintType,
     PartitionColumnDetails,
     PartitionIntervalTypes,
+    Table,
+    TableConstraint,
     TablePartition,
     TableType,
 )
@@ -28,7 +34,9 @@ from metadata.generated.schema.entity.services.connections.database.cloudberryCo
     CloudberryConnection,
 )
 from metadata.generated.schema.metadataIngestion.workflow import Source as WorkflowSource
+from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.cloudberry.connection import SYSTEM_SCHEMAS
 from metadata.ingestion.source.database.common_db_source import (
@@ -40,6 +48,8 @@ from metadata.ingestion.source.database.common_pg_mappings import (
     RELKIND_MAP,
     PgMatviewMixin,
 )
+from metadata.ingestion.source.database.database_service import DatabaseServiceTopology
+from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -74,6 +84,28 @@ GET_PARTITION_KEYS = text("""
     ORDER BY k.position
 """)
 
+GET_DISTRIBUTION_KEYS = text("""
+    SELECT a.attname
+    FROM pg_catalog.gp_distribution_policy p
+    JOIN pg_catalog.pg_class c ON c.oid = p.localoid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL unnest(p.distkey) WITH ORDINALITY AS k(attnum, position)
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+    WHERE n.nspname = :schema AND c.relname = :table AND p.policytype = 'p'
+      AND NOT a.attisdropped
+    ORDER BY k.position
+""")
+
+GET_COMPRESSION = text("""
+    SELECT c.relname, a.compresstype, a.compresslevel
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_am m ON m.oid = c.relam
+    LEFT JOIN pg_catalog.pg_appendonly a ON a.relid = c.oid
+    WHERE n.nspname = :schema AND c.relkind IN ('r', 'm') AND NOT c.relispartition
+      AND m.amname IN ('heap', 'ao_row', 'ao_column')
+""")
+
 GET_VIEW_DEFINITION = text("""
     SELECT pg_catalog.pg_get_viewdef(c.oid)
     FROM pg_catalog.pg_class c
@@ -82,10 +114,17 @@ GET_VIEW_DEFINITION = text("""
 """)
 
 PARTITION_STRATEGIES = {"l": "list", "h": "hash", "r": "range"}
+COMPRESSION_FIELDS = {"compressionEnabled": True, "compressionCodec": True, "compressionStrategy": True}
+CLOUDBERRY_TOPOLOGY = DatabaseServiceTopology()
+CLOUDBERRY_TOPOLOGY.table.post_process = [
+    *(CLOUDBERRY_TOPOLOGY.table.post_process or []),
+    "yield_table_compression",
+]
 
 
 class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
     service_connection: CloudberryConnection
+    topology = CLOUDBERRY_TOPOLOGY
 
     @classmethod
     def create(cls, config_dict: dict[str, Any], metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -125,6 +164,63 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
     def query_table_names_and_types(self, schema_name: str) -> Iterable[TableNameAndType]:
         for name, kind, external in self.connection.execute(GET_TABLES, {"schema": schema_name}):
             yield TableNameAndType(name=name, type_=TableType.External if external else RELKIND_MAP[kind])
+
+    def update_table_constraints(
+        self,
+        table_name: str,
+        schema_name: str,
+        db_name: str,
+        table_constraints: list[TableConstraint] | None,
+        foreign_columns: list[dict[str, Any]],
+        columns: list[Column],
+    ) -> list[TableConstraint]:
+        constraints = list(table_constraints or [])
+        keys = (
+            self.connection.execute(GET_DISTRIBUTION_KEYS, {"schema": schema_name, "table": table_name}).scalars().all()
+        )
+        if keys:
+            constraints.append(TableConstraint(constraintType=ConstraintType.DIST_KEY, columns=list(keys)))
+        return super().update_table_constraints(table_name, schema_name, db_name, constraints, foreign_columns, columns)
+
+    def yield_table_compression(self) -> Iterable[Either[Barrier]]:
+        # Compression fields are absent from CreateTableRequest; flush the schema before patching them.
+        yield Either(left=None, right=Barrier(reason="cloudberry_compression_flush"))
+        context = vars(self.context.get())
+        schema_name = context["database_schema"]
+        for name, codec, level in self.connection.execute(GET_COMPRESSION, {"schema": schema_name}):
+            table_fqn = fqn.build(
+                self.metadata,
+                entity_type=Table,
+                service_name=context["database_service"],
+                database_name=context["database"],
+                schema_name=schema_name,
+                table_name=name,
+                skip_es_search=True,
+            )
+            if not table_fqn or table_fqn not in self.database_source_state:
+                continue
+            table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
+            if table is None:
+                raise ValueError(f"Cloudberry table {table_fqn} was not persisted before compression metadata")
+            updated = table.model_copy(deep=True)
+            updated.compressionEnabled = bool(codec and codec != "none")
+            updated.compressionCodec = codec if updated.compressionEnabled else None
+            updated.compressionStrategy = (
+                CompressionStrategy(
+                    compressionType=CompressionType.MANUAL,
+                    # Cloudberry permits ZSTD levels up to 19; OpenMetadata represents only 1-9.
+                    compressionLevel=level if level is not None and 1 <= level <= 9 else None,
+                )
+                if updated.compressionEnabled
+                else None
+            )
+            self.metadata.patch(
+                entity=Table,
+                source=table,
+                destination=updated,
+                allowed_fields=COMPRESSION_FIELDS,
+                skip_on_failure=False,
+            )
 
     def get_table_partition_details(
         self, table_name: str, schema_name: str, inspector: Inspector

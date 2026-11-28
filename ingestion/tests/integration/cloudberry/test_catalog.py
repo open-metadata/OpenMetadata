@@ -16,7 +16,8 @@ from uuid import uuid4
 
 import pytest
 
-from metadata.generated.schema.entity.data.table import Table, TableType
+from metadata.generated.schema.api.services.createDatabaseService import CreateDatabaseServiceRequest
+from metadata.generated.schema.entity.data.table import CompressionStrategy, ConstraintType, Table, TableType
 from metadata.generated.schema.entity.services.connections.testConnectionDefinition import (
     TestConnectionDefinition,
 )
@@ -28,6 +29,16 @@ from metadata.ingestion.source.database.cloudberry.lineage import CloudberryLine
 from metadata.ingestion.source.database.cloudberry.metadata import CloudberrySource
 from metadata.ingestion.source.models import TableView
 from metadata.utils.service_spec.service_spec import import_source_class
+from metadata.workflow.metadata import MetadataWorkflow
+
+
+@pytest.fixture(scope="module")
+def create_service_request(cloudberry_connection):
+    return CreateDatabaseServiceRequest(
+        name=f"cloudberry_catalog_{uuid4().hex[:8]}",
+        serviceType=DatabaseServiceType.Cloudberry,
+        connection=cloudberry_connection,
+    )
 
 
 @pytest.fixture
@@ -143,3 +154,84 @@ def test_cloudberry_discovers_and_switches_databases(source_config, metadata_cli
         ]
     finally:
         source.close()
+
+
+@pytest.mark.parametrize(
+    ("table_name", "expected_keys"),
+    [
+        ("composite_distribution", ["region", "id"]),
+        ("compressed_row", ["id"]),
+        ("random_distribution", []),
+        ("replicated_distribution", []),
+    ],
+)
+def test_cloudberry_ingests_distribution_keys(source_config, metadata_client, table_name, expected_keys):
+    source = CloudberrySource.create(source_config, metadata_client)
+    try:
+        source.context.get().upsert("database_service", "cloudberry_test")
+        source.context.get().upsert("database", "om_cloudberry")
+        source.context.get().upsert("database_schema", "physical_metadata")
+        [result] = list(source.yield_table((table_name, TableType.Regular)))
+        assert result.left is None, result.left
+        constraints = result.right.tableConstraints or []
+        assert [
+            constraint.columns for constraint in constraints if constraint.constraintType is ConstraintType.DIST_KEY
+        ] == ([expected_keys] if expected_keys else [])
+        if table_name == "composite_distribution":
+            assert any(constraint.constraintType is ConstraintType.PRIMARY_KEY for constraint in constraints)
+    finally:
+        source.close()
+
+
+def test_cloudberry_persists_native_compression(db_service, ingestion_config, metadata, run_workflow):
+    config = ingestion_config
+    config["source"]["sourceConfig"]["config"].update(
+        schemaFilterPattern={"includes": ["^physical_metadata$"]},
+        tableFilterPattern={"excludes": ["^replicated_distribution$"]},
+        markDeletedTables=False,
+    )
+    run_workflow(MetadataWorkflow, config)
+    prefix = f"{db_service.name.root}.om_cloudberry.physical_metadata"
+    expected = {
+        "composite_distribution": (False, None, None),
+        "compressed_row": (True, "zlib", 5),
+        "compressed_column": (True, "zstd", None),
+        "uncompressed": (False, None, None),
+    }
+    versions = {}
+    for name, (enabled, codec, level) in expected.items():
+        table = metadata.get_by_name(Table, f"{prefix}.{name}", fields=["tableConstraints"])
+        assert table is not None
+        assert table.compressionEnabled is enabled
+        assert table.compressionCodec == codec
+        if enabled:
+            assert table.compressionStrategy.compressionType.value == "MANUAL"
+            assert table.compressionStrategy.compressionLevel == level
+        else:
+            assert table.compressionStrategy is None
+        assert table.extension is None
+        versions[name] = table.version
+        if name == "composite_distribution":
+            assert {constraint.constraintType for constraint in table.tableConstraints} == {
+                ConstraintType.PRIMARY_KEY,
+                ConstraintType.DIST_KEY,
+            }
+    assert metadata.get_by_name(Table, f"{prefix}.replicated_distribution") is None
+
+    run_workflow(MetadataWorkflow, config)
+    for name, version in versions.items():
+        assert metadata.get_by_name(Table, f"{prefix}.{name}").version == version
+
+    uncompressed = metadata.get_by_name(Table, f"{prefix}.uncompressed")
+    stale = uncompressed.model_copy(deep=True)
+    stale.compressionEnabled = True
+    stale.compressionCodec = "zlib"
+    stale.compressionStrategy = CompressionStrategy(compressionType="MANUAL", compressionLevel=5)
+    metadata.patch(entity=Table, source=uncompressed, destination=stale, skip_on_failure=False)
+    config["source"]["sourceConfig"]["config"]["tableFilterPattern"] = {"includes": ["^uncompressed$"]}
+    run_workflow(MetadataWorkflow, config)
+    refreshed = metadata.get_by_name(Table, f"{prefix}.uncompressed")
+    assert refreshed.compressionEnabled is False
+    assert refreshed.compressionCodec is None
+    assert refreshed.compressionStrategy is None
+    assert metadata.get_by_name(Table, f"{prefix}.compressed_row").version == versions["compressed_row"]

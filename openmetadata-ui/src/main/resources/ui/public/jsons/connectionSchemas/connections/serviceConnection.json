@@ -23985,7 +23985,8 @@
                         "includes": [],
                         "excludes": [
                           "^information_schema$",
-                          "^gp_toolkit$"
+                          "^gp_toolkit$",
+                          "^pg_.*"
                         ]
                       },
                       "type": "object",
@@ -62842,7 +62843,8 @@
                         "includes": [],
                         "excludes": [
                           "^information_schema$",
-                          "^gp_toolkit$"
+                          "^gp_toolkit$",
+                          "^pg_.*"
                         ]
                       },
                       "type": "object",
