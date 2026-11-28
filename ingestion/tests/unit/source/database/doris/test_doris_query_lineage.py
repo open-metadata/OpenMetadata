@@ -1,0 +1,305 @@
+#  Copyright 2025 Collate
+#  Licensed under the Collate Community License, Version 1.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  https://github.com/open-metadata/OpenMetadata/blob/main/ingestion/LICENSE
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+"""
+Doris query lineage: the statements of `__internal_schema.audit_log` that write a table from a query
+"""
+
+from copy import deepcopy
+from datetime import datetime
+from unittest.mock import MagicMock, patch
+
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
+from metadata.ingestion.lineage.parser import LineageParser
+from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, remove_load_label
+from metadata.ingestion.source.database.doris.queries import DORIS_TEST_GET_QUERIES
+
+LINEAGE_SOURCE = {
+    "type": "doris-lineage",
+    "serviceName": "local_doris",
+    "serviceConnection": {"config": {"type": "Doris", "username": "om", "hostPort": "doris:9030"}},
+    "sourceConfig": {"config": {"type": "DatabaseLineage", "resultLimit": 500}},
+}
+
+DORIS_DIALECT = ConnectionTypeDialectMapper.dialect_of("Doris")
+
+
+def lineage_source(**source_config) -> DorisLineageSource:
+    config = deepcopy(LINEAGE_SOURCE)
+    config["sourceConfig"]["config"].update(source_config)
+    with patch("metadata.ingestion.source.database.query_parser_source.QueryParserSource.test_connection"):
+        return DorisLineageSource.create(config, MagicMock())
+
+
+def connected(source: DorisLineageSource, *results) -> MagicMock:
+    """Give the source an engine whose connection answers its statements with `results`, in order"""
+    conn = MagicMock()
+    conn.execute.side_effect = results
+    source.engine = MagicMock()
+    source.engine.connect.return_value.__enter__.return_value = conn
+    return conn
+
+
+def lineage_statement(**source_config) -> str:
+    return lineage_source(**source_config).get_sql_statement(
+        start_time=datetime(2026, 11, 19), end_time=datetime(2026, 11, 20)
+    )
+
+
+def test_doris_connections_run_query_lineage(caplog):
+    """The workflow parses the query log only for a connection that declares supportsLineageExtraction"""
+    source = lineage_source(processViewLineage=False)
+
+    with patch.object(DorisLineageSource, "yield_query_lineage", return_value=iter(["query lineage"])):
+        assert list(source._iter()) == ["query lineage"]
+    assert "Lineage extraction is not supported" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("filter_condition", "end_of_filters"),
+    [
+        (None, "  )\nORDER BY `time` DESC"),
+        ("`user` <> 'etl'", "  ) AND (`user` <> 'etl')\nORDER BY `time` DESC"),
+    ],
+    ids=["filters", "filters_and_filter_condition"],
+)
+def test_lineage_reads_the_statements_that_write_a_table_from_a_query(filter_condition, end_of_filters):
+    sql = lineage_statement(filterCondition=filter_condition)
+
+    sqlglot.parse_one(sql, read="doris")
+    assert "AND stmt_type IN ('INSERT', 'CREATE')" in sql
+    # Statistics collection; a session marked internal by SHOW TABLE STATUS still counts
+    assert "AND NOT (is_internal = 1 AND db = '__internal_schema')" in sql
+    assert "is_internal = 0" not in sql
+    for statement in ("insert%%into%%select", "insert%%overwrite%%select", "create%%table%%as%%select"):
+        assert f"LOWER(stmt) LIKE '%%{statement}%%'" in sql
+    # Materialized views get their lineage from their definition; their DDL is dropped after the read (see below)
+    assert "materialized" not in sql.lower()
+    assert end_of_filters in sql
+
+
+def test_probe_reads_every_column_of_the_lineage_statement():
+    def columns(sql: str) -> set[str]:
+        return {column.name for column in sqlglot.parse_one(sql, read="doris").find_all(exp.Column)}
+
+    # prepare() and the GetQueries step catch a query log the statement cannot read
+    assert columns(lineage_statement()) <= columns(DORIS_TEST_GET_QUERIES)
+
+
+@pytest.mark.parametrize(("process_query_lineage", "probed"), [(True, True), (False, False)])
+def test_view_lineage_alone_does_not_read_the_query_log(process_query_lineage, probed):
+    source = lineage_source(processQueryLineage=process_query_lineage)
+    audit_enabled = MagicMock()
+    audit_enabled.scalar.return_value = 1
+    conn = connected(source, MagicMock(), audit_enabled)
+
+    source.prepare()
+
+    assert conn.execute.called is probed
+
+
+@pytest.mark.parametrize(
+    ("statement", "parsed"),
+    [
+        ("INSERT INTO t WITH LABEL l1 SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+        ("insert into db.t with label `load-2` (a) select a from s", "insert into db.t (a) select a from s"),
+        (
+            "INSERT OVERWRITE TABLE t PARTITION(p1) WITH LABEL l3 SELECT a FROM s",
+            "INSERT OVERWRITE TABLE t PARTITION(p1) SELECT a FROM s",
+        ),
+        # A CTE named label, and a label in the query, are left alone
+        (
+            "INSERT INTO t WITH label AS (SELECT a FROM s) SELECT a FROM label",
+            "INSERT INTO t WITH label AS (SELECT a FROM s) SELECT a FROM label",
+        ),
+        ("INSERT INTO t SELECT 'with label l4' FROM s", "INSERT INTO t SELECT 'with label l4' FROM s"),
+        ("INSERT INTO t SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
+    ],
+)
+def test_load_label_is_removed_before_parsing(statement, parsed):
+    assert remove_load_label(statement) == parsed
+
+
+def query_log_row(query_text: str) -> MagicMock:
+    row = MagicMock()
+    row._asdict.return_value = {
+        "start_time": datetime(2026, 11, 20, 8, 45, 33),
+        "end_time": datetime(2026, 11, 20, 8, 45, 35),
+        "duration": 2104,
+        "database_name": "internal",
+        "schema_name": "om_verify",
+        "user_name": "etl",
+        "aborted": False,
+        "query_text": query_text,
+    }
+    return row
+
+
+def test_query_log_rows_become_lineage_queries():
+    source = lineage_source()
+    connected(source, [query_log_row("INSERT INTO t_target WITH LABEL lbl_1 (region) SELECT region FROM t_uniq")])
+
+    queries = list(source.query_lineage_producer())
+
+    assert [query.query for query in queries] == ["INSERT INTO t_target (region) SELECT region FROM t_uniq"]
+    # The catalog: lineage resolves `internal` to the service's database (test_doris_view_lineage.py)
+    assert queries[0].databaseName == "internal"
+    assert queries[0].databaseSchema == "om_verify"
+    assert queries[0].dialect == Dialect.MYSQL.value
+
+
+@pytest.mark.parametrize(
+    ("statement", "read"),
+    [
+        pytest.param("CREATE TABLE t_ctas AS SELECT region FROM t_uniq", True, id="ctas"),
+        pytest.param(
+            "CREATE TABLE t_views AS SELECT mv_name FROM materialized_view_log",
+            True,
+            id="ctas_reading_a_table_named_after_views",
+        ),
+        # Its name, a property or a comment with "table" in it makes the DDL match the CTAS pattern
+        pytest.param(
+            "CREATE MATERIALIZED VIEW mv_region_table BUILD IMMEDIATE REFRESH COMPLETE ON MANUAL "
+            "DISTRIBUTED BY RANDOM BUCKETS 1 AS SELECT region, COUNT(*) AS c FROM t_uniq GROUP BY region",
+            False,
+            id="materialized_view",
+        ),
+        pytest.param(
+            "/* nightly */\n-- rebuilt by etl\ncreate  materialized\nview IF NOT EXISTS mv_a "
+            "PROPERTIES ('excluded_trigger_tables' = 't_dim') AS SELECT region FROM t_uniq",
+            False,
+            id="materialized_view_after_comments",
+        ),
+        pytest.param("CREATE OR REPLACE VIEW v_table AS SELECT region FROM t_uniq", False, id="view"),
+    ],
+)
+def test_ddl_of_views_and_materialized_views_is_not_read(statement, read):
+    """View lineage reads their current definitions"""
+    source = lineage_source()
+    connected(source, [query_log_row(statement)])
+
+    assert [query.query for query in source.query_lineage_producer()] == ([statement] if read else [])
+
+
+def table_names(tables) -> set[str]:
+    return {str(table) for table in tables}
+
+
+@pytest.mark.parametrize(
+    ("statement", "sources", "target"),
+    [
+        pytest.param(
+            "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
+            "GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="insert_select",
+        ),
+        pytest.param(
+            "INSERT OVERWRITE TABLE om_verify.t_target SELECT region, SUM(score) FROM om_verify.t_uniq GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="insert_overwrite",
+        ),
+        pytest.param(
+            "INSERT OVERWRITE TABLE om_verify.t_types PARTITION(p202601) SELECT * FROM om_verify.t_types WHERE k_id > 0",
+            {"om_verify.t_types"},
+            "om_verify.t_types",
+            id="insert_overwrite_partition",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target WITH LABEL lbl_1 SELECT region, SUM(score) FROM om_verify.t_uniq "
+            "GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="insert_with_label",
+        ),
+        pytest.param(
+            "CREATE TABLE om_verify.t_ctas AGGREGATE KEY(region) DISTRIBUTED BY HASH(region) BUCKETS 1 "
+            'PROPERTIES("replication_num"="1") AS SELECT region, SUM(score) AS s FROM om_verify.t_uniq GROUP BY region',
+            {"om_verify.t_uniq"},
+            "om_verify.t_ctas",
+            id="create_table_as_select",
+        ),
+        pytest.param(
+            "INSERT INTO internal.om_verify.t_target SELECT o.region, SUM(o.amount) FROM hive_prod.sales.orders o "
+            "GROUP BY o.region",
+            {"hive_prod.sales.orders"},
+            "internal.om_verify.t_target",
+            id="catalog_qualified_names",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target (region, total) WITH s AS (SELECT region, score FROM om_verify.t_uniq) "
+            "SELECT region, SUM(score) FROM s GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="cte",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target (region, total) SELECT /*+ SET_VAR(query_timeout = 600) */ region, "
+            "SUM(score) FROM om_verify.t_uniq GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="hint",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
+            "PARTITION(p1) GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="source_partition",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
+            "TABLET(10001) GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="source_tablet",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
+            "TABLESAMPLE(10 PERCENT) GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="tablesample",
+        ),
+        pytest.param(
+            "INSERT INTO t_target SELECT region, COUNT(*), SUM(e) FROM t_uniq LATERAL VIEW explode([1,2,3]) tmp AS e "
+            "GROUP BY region",
+            {"<default>.t_uniq"},
+            "<default>.t_target",
+            id="lateral_view",
+        ),
+    ],
+)
+def test_doris_write_statements_parse_into_table_lineage(statement, sources, target):
+    parser = LineageParser(remove_load_label(statement), dialect=DORIS_DIALECT)
+
+    assert table_names(parser.source_tables) == sources
+    assert table_names(parser.target_tables) == {target}
+
+
+@pytest.mark.parametrize("label", ["", "WITH LABEL lbl_2 "])
+def test_doris_insert_with_a_column_list_links_every_column(label):
+    statement = (
+        f"INSERT INTO om_verify.t_target {label}(region, total) SELECT u.region, SUM(t.c_dec) "
+        "FROM om_verify.t_uniq u JOIN om_verify.t_types t ON u.user_id = t.k_id GROUP BY u.region"
+    )
+
+    parser = LineageParser(remove_load_label(statement), dialect=DORIS_DIALECT)
+
+    assert sorted(f"{source}->{target}" for source, target in parser.column_lineage) == [
+        "om_verify.t_types.c_dec->om_verify.t_target.total",
+        "om_verify.t_uniq.region->om_verify.t_target.region",
+    ]

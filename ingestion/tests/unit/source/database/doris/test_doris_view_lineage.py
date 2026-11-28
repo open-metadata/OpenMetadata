@@ -41,13 +41,18 @@ from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig 
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.parser import LineageParser
-from metadata.ingestion.lineage.sql_lineage import database_service_type_cache, search_cache, search_table_entities
+from metadata.ingestion.lineage.sql_lineage import (
+    database_service_type_cache,
+    get_lineage_by_query,
+    search_cache,
+    search_table_entities,
+)
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest
 from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.doris import lineage_utils
-from metadata.ingestion.source.database.doris.lineage import DorisLineageSource
+from metadata.ingestion.source.database.doris.lineage import DorisLineageSource, remove_load_label
 from metadata.ingestion.source.database.doris.lineage_utils import get_view_lineage_parser
 from metadata.ingestion.source.database.doris.resolution import internal_database_cache
 from metadata.ingestion.source.models import TableView
@@ -397,6 +402,44 @@ def test_usage_resolves_the_internal_catalog_of_the_query_log(table, database_na
     )
 
     assert found == (orders,)
+
+
+@pytest.mark.parametrize(("database_name", "database"), [(None, "default"), ("doris_prod", "doris_prod")])
+def test_query_lineage_resolves_the_internal_catalog_of_the_query_log(database_name, database):
+    """A statement of the query log names its tables in the session's `internal` catalog"""
+
+    def fqn(name):
+        return f"{SERVICE}.{database}.sales.{name}"
+
+    metadata, _ = connect(
+        doris_service(database_name),
+        doris_table(fqn("orders"), ("id", "region", "amount")),
+        doris_table(fqn("region_totals"), ("region", "total")),
+    )
+    query = remove_load_label(
+        "INSERT INTO region_totals WITH LABEL daily_totals (region, total) "
+        "SELECT region, SUM(amount) FROM internal.sales.orders GROUP BY region"
+    )
+
+    edges = {}
+    for either in get_lineage_by_query(
+        metadata=metadata,
+        service_names=[SERVICE],
+        database_name="internal",
+        schema_name="sales",
+        query=query,
+        dialect=Dialect.MYSQL,
+    ):
+        assert either.left is None, either.left
+        request = either.right
+        assert isinstance(request, OMetaFQNLineageRequest)
+        assert request.to_entity_fqn == fqn("region_totals")
+        edges[request.from_entity_fqn] = sorted(
+            f"{model_str(column.fromColumns[0]).rsplit('.', 1)[-1]}->{model_str(column.toColumn).rsplit('.', 1)[-1]}"
+            for column in request.lineage_details.columnsLineage
+        )
+
+    assert edges == {fqn("orders"): ["amount->total", "region->region"]}
 
 
 @pytest.mark.parametrize(("database_name", "database"), [(None, "default"), ("doris_prod", "doris_prod")])

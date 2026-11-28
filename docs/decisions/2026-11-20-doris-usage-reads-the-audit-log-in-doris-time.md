@@ -1,7 +1,7 @@
 # Doris usage reads `__internal_schema.audit_log`, whose times are in the Doris global time zone
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-20 (initial)
+- **Revisions:** v1 2026-11-20 (initial) · v2 2026-11-28 (query lineage is issue #37546)
 - **Deciders:** Ingestion maintainers
 - **Guard:** `test_query_log_window_is_converted_to_the_doris_time_zone`, `test_usage_reads_the_queries_users_ran`, `test_probe_reads_every_column_of_the_query_log_statement` and `test_unreadable_query_log_is_reported_without_failing_the_run` in `ingestion/tests/unit/source/database/doris/test_doris_usage.py`; `test_usage_resolves_the_internal_catalog_of_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_view_lineage.py`
 - **Related:** issue #37545, issue #37537, ADR:2026-11-13-doris-internal-catalog-names-the-service-database
@@ -45,3 +45,8 @@ it runs `SHOW TABLE STATUS`, or `SHOW TABLES`, `SHOW DATABASES` or `SHOW [FULL] 
 counted; that is a Doris bug, to be fixed there. Query lineage (issue #37548) is
 meant to reuse the statement with its own filters. Revisit if Doris records a UTC time or stops
 writing `time` in the global time zone.
+
+## Amendment
+
+v2 (2026-11-28): query lineage is issue #37546, not #37548. It reads the statement with its own
+filters, recorded in ADR:2026-11-28-doris-query-lineage-reads-the-statements-that-write-a-table.
