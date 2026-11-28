@@ -23,6 +23,7 @@ import static org.openmetadata.service.ontology.OntologyMappingShapeModel.read;
 import static org.openmetadata.service.ontology.OntologyMappingShapeModel.sql;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_RELATION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.PAGED_COMPOSITE_RELATED_KEY;
 
 import jakarta.ws.rs.ClientErrorException;
 import java.util.ArrayList;
@@ -63,7 +64,7 @@ class OntologyExpandStatementTest {
     assertEquals(
         "SELECT t0.id, t1.id, t1.name\nFROM shop.orders t0\n"
             + "JOIN shop.customers t1 ON t1.id = t0.customer_id\n"
-            + "WHERE t0.id = 31\n  AND t1.id IS NOT NULL\nLIMIT 26",
+            + "WHERE t0.id = 31\n  AND t1.id IS NOT NULL\nORDER BY t1.id\nLIMIT 26",
         sql(expand));
     assertEquals(
         List.of(
@@ -82,7 +83,7 @@ class OntologyExpandStatementTest {
     assertEquals(
         "SELECT t0.`id`, t1.`id`\nFROM `shop`.`customers` t0\n"
             + "JOIN `shop`.`orders` t1 ON t1.`customer_id` = t0.`id`\n"
-            + "WHERE t0.`id` = 2\n  AND t1.`id` IS NOT NULL\nLIMIT 26",
+            + "WHERE t0.`id` = 2\n  AND t1.`id` IS NOT NULL\nORDER BY t1.`id`\nLIMIT 26",
         sql(expand));
     assertEquals(List.of("0 key Customer part 0", "1 key Order part 0"), plan(expand));
   }
@@ -96,14 +97,14 @@ class OntologyExpandStatementTest {
             + "JOIN shop.order_items t1 ON t1.order_id = t0.id\n"
             + "JOIN shop.products t2 ON t2.sku = t1.product_sku\n"
             + "WHERE t0.id = 1\n  AND t0.channel = 'web'\n  AND t1.quantity > 0\n"
-            + "  AND t2.sku IS NOT NULL\n  AND t2.title <> 'Drill'\nLIMIT 26",
+            + "  AND t2.sku IS NOT NULL\n  AND t2.title <> 'Drill'\nORDER BY t2.sku\nLIMIT 26",
         sql(expand(model, "Order", "contains", FORWARD, List.of(1))));
     assertEquals(
         "SELECT t0.sku, t2.id\nFROM shop.products t0\n"
             + "JOIN shop.order_items t1 ON t1.product_sku = t0.sku\n"
             + "JOIN shop.orders t2 ON t2.id = t1.order_id\n"
             + "WHERE t0.sku = 'A-1'\n  AND t0.title <> 'Drill'\n  AND t1.quantity > 0\n"
-            + "  AND t2.id IS NOT NULL\n  AND t2.channel = 'web'\nLIMIT 26",
+            + "  AND t2.id IS NOT NULL\n  AND t2.channel = 'web'\nORDER BY t2.id\nLIMIT 26",
         sql(expand(model, "Product", "contains", INVERSE, List.of("A-1"))));
   }
 
@@ -112,7 +113,7 @@ class OntologyExpandStatementTest {
     assertEquals(
         "SELECT TOP 26 t0.[id], t1.[id], t1.[name]\nFROM [shop].[orders] t0\n"
             + "JOIN [shop].[customers] t1 ON t1.[id] = t0.[customer_id]\n"
-            + "WHERE t0.[id] = 31\n  AND t1.[id] IS NOT NULL",
+            + "WHERE t0.[id] = 31\n  AND t1.[id] IS NOT NULL\nORDER BY t1.[id]",
         sql(expand(model(COLUMN_RELATION, "Mssql"), "Order", "placedBy", FORWARD, List.of(31))));
   }
 
@@ -123,12 +124,12 @@ class OntologyExpandStatementTest {
     assertEquals(
         "SELECT t0.id, t1.id, t1.name\nFROM shop.employees t0\n"
             + "JOIN shop.employees t1 ON t1.id = t0.manager_id\n"
-            + "WHERE t0.id = 5\n  AND t1.id IS NOT NULL\nLIMIT 26",
+            + "WHERE t0.id = 5\n  AND t1.id IS NOT NULL\nORDER BY t1.id\nLIMIT 26",
         sql(expand(model, "Employee", "reportsTo", FORWARD, List.of(5))));
     assertEquals(
         "SELECT t0.id, t1.id, t1.name\nFROM shop.employees t0\n"
             + "JOIN shop.employees t1 ON t1.manager_id = t0.id\n"
-            + "WHERE t0.id = 1\n  AND t1.id IS NOT NULL\nLIMIT 26",
+            + "WHERE t0.id = 1\n  AND t1.id IS NOT NULL\nORDER BY t1.id\nLIMIT 26",
         sql(expand(model, "Employee", "reportsTo", INVERSE, List.of(1))));
   }
 
@@ -138,7 +139,7 @@ class OntologyExpandStatementTest {
         "SELECT t0.id, t1.tenant_id, t1.account_id\nFROM shop.invoices t0\n"
             + "JOIN shop.accounts t1 ON t1.tenant_id = t0.tenant AND t1.account_id = t0.account\n"
             + "WHERE t0.id = 9\n  AND t1.tenant_id IS NOT NULL\n  AND t1.account_id IS NOT NULL\n"
-            + "LIMIT 26",
+            + "ORDER BY t1.tenant_id, t1.account_id\nLIMIT 26",
         sql(expand(model(billing(), POSTGRES), "Invoice", "billedTo", FORWARD, List.of(9))));
   }
 
@@ -359,6 +360,204 @@ class OntologyExpandStatementTest {
             .getMessage());
   }
 
+  @Test
+  void aKeyOfOneColumnPagesByTheRelatedKeyAndStartsAfterTheGivenOne() {
+    final OntologyMappingShapeModel model = model(COLUMN_RELATION, POSTGRES);
+
+    assertEquals(
+        "SELECT t0.id, t1.id\nFROM shop.customers t0\n"
+            + "JOIN shop.orders t1 ON t1.customer_id = t0.id\n"
+            + "WHERE t0.id = 1\n  AND t1.id IS NOT NULL\n  AND t1.id > 25\n"
+            + "ORDER BY t1.id\nLIMIT 26",
+        sql(expand(model, "Customer", "placedBy", INVERSE, List.of(1), List.of(25))));
+  }
+
+  @Test
+  void aKeyOfTwoColumnsComparesTheFirstPartThenTheSecondWithoutARowValue() {
+    final OntologyMappingShapeModel model = model(PAGED_COMPOSITE_RELATED_KEY, POSTGRES);
+
+    assertEquals(
+        "SELECT t0.id, t1.ledger, t1.seq\nFROM shop.accounts t0\n"
+            + "JOIN shop.entries t1 ON t1.account_id = t0.id\n"
+            + "WHERE t0.id = 1\n  AND t1.ledger IS NOT NULL\n  AND t1.seq IS NOT NULL\n"
+            + "  AND (t1.ledger > 'a' OR (t1.ledger = 'a' AND t1.seq > 25))\n"
+            + "ORDER BY t1.ledger, t1.seq\nLIMIT 26",
+        sql(expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of("a", 25))));
+    assertEquals(
+        "SELECT TOP 26 t0.[id], t1.[ledger], t1.[seq]\nFROM [shop].[accounts] t0\n"
+            + "JOIN [shop].[entries] t1 ON t1.[account_id] = t0.[id]\n"
+            + "WHERE t0.[id] = 1\n  AND t1.[ledger] IS NOT NULL\n  AND t1.[seq] IS NOT NULL\n"
+            + "  AND (t1.[ledger] > N'a' OR (t1.[ledger] = N'a' AND t1.[seq] > 25))\n"
+            + "ORDER BY t1.[ledger], t1.[seq]",
+        sql(
+            expand(
+                model(PAGED_COMPOSITE_RELATED_KEY, "Mssql"),
+                "Account",
+                "postedTo",
+                INVERSE,
+                List.of(1),
+                List.of("a", 25))));
+  }
+
+  @Test
+  void aKeyOfTwoColumnsOrdersByBothPartsInKeyOrderWhenNoKeyIsGiven() {
+    assertEquals(
+        "SELECT t0.`id`, t1.`ledger`, t1.`seq`\nFROM `shop`.`accounts` t0\n"
+            + "JOIN `shop`.`entries` t1 ON t1.`account_id` = t0.`id`\n"
+            + "WHERE t0.`id` = 1\n  AND t1.`ledger` IS NOT NULL\n  AND t1.`seq` IS NOT NULL\n"
+            + "ORDER BY t1.`ledger`, t1.`seq`\nLIMIT 26",
+        sql(
+            expand(
+                model(PAGED_COMPOSITE_RELATED_KEY, "Mysql"),
+                "Account",
+                "postedTo",
+                INVERSE,
+                List.of(1))));
+  }
+
+  @Test
+  void theOrderIsTheKeyOfTheRelatedClassAndTheStartKeyNeverOrdersTheRows() {
+    final OntologyMappingShapeModel model = model(PAGED_COMPOSITE_RELATED_KEY, POSTGRES);
+
+    assertEquals(
+        List.of(1, 2), expand(model, "Account", "postedTo", INVERSE, List.of(1), null).orderedBy());
+    assertEquals(
+        List.of(2), expand(model, "Entry", "postedTo", FORWARD, List.of("b", 7), null).orderedBy());
+    assertEquals(
+        "SELECT t0.ledger, t0.seq, t1.id, t1.name\nFROM shop.entries t0\n"
+            + "JOIN shop.accounts t1 ON t1.id = t0.account_id\n"
+            + "WHERE t0.ledger = 'b'\n  AND t0.seq = 7\n  AND t1.id IS NOT NULL\n"
+            + "  AND t1.id > 0\nORDER BY t1.id\nLIMIT 26",
+        sql(expand(model, "Entry", "postedTo", FORWARD, List.of("b", 7), List.of(0))));
+  }
+
+  @Test
+  void aFindStatementStaysWithoutAnOrderAndOnlyAnExpandStatementIsOrdered() {
+    final OntologyMappingShapeModel model = model(COLUMN_RELATION, POSTGRES);
+    final RecordStatement find = OntologyConceptSqlGenerator.find(model.mapped("Customer"), null);
+
+    assertEquals(
+        "SELECT t0.id, t0.name\nFROM shop.customers t0\nWHERE t0.id IS NOT NULL\nLIMIT 25",
+        sql(find));
+    assertEquals(List.of(), find.orderedBy());
+    assertEquals(
+        List.of(1), expand(model, "Customer", "placedBy", INVERSE, List.of(1), null).orderedBy());
+  }
+
+  @Test
+  void anAfterOfTheWrongTypeOrTheWrongLengthIsRefusedAsTheKeyIs() {
+    final OntologyMappingShapeModel model = model(PAGED_COMPOSITE_RELATED_KEY, POSTGRES);
+
+    assertEquals(
+        "The value for column seq does not parse as INT: a whole number is written in ASCII"
+            + " digits, with a leading minus sign when negative and no leading zeros",
+        assertThrows(
+                BadRequestException.class,
+                () ->
+                    expand(
+                        model,
+                        "Account",
+                        "postedTo",
+                        INVERSE,
+                        List.of(1),
+                        List.of("a", "25 OR 1=1")))
+            .getMessage());
+    assertEquals(
+        "The after key has 2 columns but the request gives 1 value",
+        assertThrows(
+                BadRequestException.class,
+                () -> expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of("a")))
+            .getMessage());
+    assertEquals(
+        "The after key has 2 columns but the request gives 3 values",
+        assertThrows(
+                BadRequestException.class,
+                () -> expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of("a", 1, 2)))
+            .getMessage());
+    assertEquals(
+        sql(expand(model, "Account", "postedTo", INVERSE, List.of(1))),
+        sql(expand(model, "Account", "postedTo", INVERSE, List.of(1), List.of())));
+  }
+
+  @Test
+  void aKeyOfThreeColumnsKeepsEveryEqualityOfTheLeadingPartsInEachLaterDisjunct() {
+    final OntologyMappingShapeModel model = model(heldItems(tripleKey()), POSTGRES);
+
+    final RecordStatement page =
+        expand(model, "Owner", "heldBy", INVERSE, List.of(1), List.of("m", 5, 5));
+
+    assertEquals(
+        "SELECT t0.id, t1.k1, t1.k2, t1.k3\nFROM shop.owners t0\n"
+            + "JOIN shop.items t1 ON t1.owner_id = t0.id\n"
+            + "WHERE t0.id = 1\n  AND t1.k1 IS NOT NULL\n  AND t1.k2 IS NOT NULL\n"
+            + "  AND t1.k3 IS NOT NULL\n"
+            + "  AND (t1.k1 > 'm' OR (t1.k1 = 'm' AND t1.k2 > 5)"
+            + " OR (t1.k1 = 'm' AND t1.k2 = 5 AND t1.k3 > 5))\n"
+            + "ORDER BY t1.k1, t1.k2, t1.k3\nLIMIT 26",
+        sql(page));
+    assertEquals(List.of(1, 2, 3), page.orderedBy());
+  }
+
+  @Test
+  void aRelatedKeyWithAJsonColumnWritesNoOrderAndNoOrderedByAndTakesNoAfter() {
+    final OntologyMappingShapeModel model =
+        model(heldItems(List.of(new ColumnSpec("id", ColumnDataType.JSON))), POSTGRES);
+
+    final RecordStatement first = expand(model, "Owner", "heldBy", INVERSE, List.of(1));
+
+    assertEquals(
+        "SELECT t0.id, t1.id\nFROM shop.owners t0\n"
+            + "JOIN shop.items t1 ON t1.owner_id = t0.id\n"
+            + "WHERE t0.id = 1\n  AND t1.id IS NOT NULL\nLIMIT 26",
+        sql(first));
+    assertEquals(List.of(), first.orderedBy());
+    assertEquals(
+        "SQL generation does not support column type JSON of column id",
+        assertThrows(
+                BadRequestException.class,
+                () -> expand(model, "Owner", "heldBy", INVERSE, List.of(1), List.of(1)))
+            .getMessage());
+  }
+
+  @Test
+  void aRelatedKeyWithABlobOrAnArrayColumnAmongOthersWritesNoOrder() {
+    for (final ColumnDataType type : List.of(ColumnDataType.BLOB, ColumnDataType.ARRAY)) {
+      final OntologyMappingShapeModel model =
+          model(
+              heldItems(
+                  List.of(new ColumnSpec("k1", ColumnDataType.INT), new ColumnSpec("k2", type))),
+              POSTGRES);
+
+      final RecordStatement first = expand(model, "Owner", "heldBy", INVERSE, List.of(1));
+
+      assertEquals(
+          "SELECT t0.id, t1.k1, t1.k2\nFROM shop.owners t0\n"
+              + "JOIN shop.items t1 ON t1.owner_id = t0.id\n"
+              + "WHERE t0.id = 1\n  AND t1.k1 IS NOT NULL\n  AND t1.k2 IS NOT NULL\nLIMIT 26",
+          sql(first));
+      assertEquals(List.of(), first.orderedBy());
+      assertEquals(
+          "SQL generation does not support column type " + type.value() + " of column k2",
+          assertThrows(
+                  BadRequestException.class,
+                  () -> expand(model, "Owner", "heldBy", INVERSE, List.of(1), List.of(1, 1)))
+              .getMessage());
+    }
+  }
+
+  @Test
+  void aStartKeyWithAJsonColumnIsRefusedAsBefore() {
+    final OntologyMappingShapeModel model =
+        model(heldItems(List.of(new ColumnSpec("id", ColumnDataType.JSON))), POSTGRES);
+
+    assertEquals(
+        "SQL generation does not support column type JSON of column id",
+        assertThrows(
+                BadRequestException.class,
+                () -> expand(model, "Item", "heldBy", FORWARD, List.of(1)))
+            .getMessage());
+  }
+
   private static OntologyMappingShapeModel model(final Shape shape, final String serviceType) {
     return new OntologyMappingShapeModel(shape, serviceType);
   }
@@ -369,7 +568,17 @@ class OntologyExpandStatementTest {
       final String relation,
       final OntologyStatementDirection direction,
       final List<?> key) {
-    return OntologyConceptSqlGenerator.expand(model.path(type, relation, direction), key);
+    return expand(model, type, relation, direction, key, null);
+  }
+
+  private static RecordStatement expand(
+      final OntologyMappingShapeModel model,
+      final String type,
+      final String relation,
+      final OntologyStatementDirection direction,
+      final List<?> key,
+      final List<?> after) {
+    return OntologyConceptSqlGenerator.expand(model.path(type, relation, direction), key, after);
   }
 
   /** The orders table of the column relation shape, with another join for its relation or none. */
@@ -489,6 +698,17 @@ class OntologyExpandStatementTest {
                             List.of("manager_id"),
                             List.of("id")))))),
         List.of());
+  }
+
+  private static List<ColumnSpec> tripleKey() {
+    return List.of(
+        new ColumnSpec("k1", ColumnDataType.VARCHAR),
+        new ColumnSpec("k2", ColumnDataType.INT),
+        new ColumnSpec("k3", ColumnDataType.DECIMAL));
+  }
+
+  private static Shape heldItems(final List<ColumnSpec> key) {
+    return OntologyMappingShapes.heldItems("heldItems", key, List.of(), List.of());
   }
 
   /** An invoice names its account with two columns, the two-column key of the accounts table. */

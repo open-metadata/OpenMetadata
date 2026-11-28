@@ -142,11 +142,17 @@ public final class TypedValues {
 
   /** A record key: one value for each key column, in the order of the key. */
   public static List<TypedValue> key(final List<Column> columns, final List<?> values) {
+    return key(columns, values, "key");
+  }
+
+  /** A key that the request calls {@code name}, such as the key of the record to start after. */
+  public static List<TypedValue> key(
+      final List<Column> columns, final List<?> values, final String name) {
     if (columns.size() != values.size()) {
       throw new BadRequestException(
           String.format(
-              "The key has %s but the request gives %s",
-              counted(columns.size(), "column"), counted(values.size(), "value")));
+              "The %s has %s but the request gives %s",
+              name, counted(columns.size(), "column"), counted(values.size(), "value")));
     }
     return IntStream.range(0, columns.size())
         .mapToObj(index -> value(columns.get(index), values.get(index)))
@@ -212,7 +218,25 @@ public final class TypedValues {
     return list.stream().map(member -> value(column, member)).toList();
   }
 
+  /**
+   * Whether every column of {@code columns} has a data type whose values the generator writes.
+   * {@link #value} refuses a column for which this is false, so a statement can ask it before it
+   * orders by a key whose values it could never write.
+   */
+  public static boolean takeValues(final List<Column> columns) {
+    return columns.stream().allMatch(column -> kind(column) != null);
+  }
+
   private static Kind kindOf(final Column column) {
+    final Kind kind = kind(column);
+    if (kind == null) {
+      throw unsupported(column);
+    }
+    return kind;
+  }
+
+  /** The kind of the data type of {@code column}, or null for a type that takes no value. */
+  private static Kind kind(final Column column) {
     return switch (column.getDataType()) {
       case TINYINT, BYTEINT, SMALLINT, INT, BIGINT, LARGEINT -> Kind.WHOLE;
       case DECIMAL, NUMERIC, NUMBER, FLOAT, DOUBLE -> Kind.DECIMAL;
@@ -222,7 +246,7 @@ public final class TypedValues {
       case TIME -> Kind.TIME;
       case TIMESTAMP, TIMESTAMPZ, DATETIME -> Kind.TIMESTAMP;
       case UUID -> Kind.UUID;
-      default -> throw unsupported(column);
+      default -> null;
     };
   }
 

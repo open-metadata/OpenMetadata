@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import org.openmetadata.schema.api.data.OntologyConceptQueryDialect;
 import org.openmetadata.schema.api.data.OntologyStatementColumn;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
@@ -68,6 +69,7 @@ public final class OntologyConceptSqlGenerator {
           + OntologyConceptQueryService.TABLE_BINDINGS_READ
           + " table bindings";
   private static final String FIRST = alias(0);
+  private static final String AFTER = "after key";
   private static final String COUNT = "COUNT(*) AS records";
   private static final String COUNT_LINKS = "COUNT(*) AS links";
   private static final String INNER_JOIN = "JOIN";
@@ -151,6 +153,8 @@ public final class OntologyConceptSqlGenerator {
    * @param rowCap the most rows a reader takes
    * @param extraRow whether the statement asks for one row more than {@code rowCap}
    * @param read the tables the statement reads, in join order
+   * @param orderedBy the indexes of the result columns that hold the key the statement orders by,
+   *     in order, or empty when the statement has no order
    */
   record RecordStatement(
       TypedStatement text,
@@ -158,7 +162,8 @@ public final class OntologyConceptSqlGenerator {
       List<OntologyStatementColumn> columns,
       int rowCap,
       boolean extraRow,
-      List<MappedTable> read) {}
+      List<MappedTable> read,
+      List<Integer> orderedBy) {}
 
   /** One statement about records while it is written. */
   private static final class Draft {
@@ -175,8 +180,13 @@ public final class OntologyConceptSqlGenerator {
     }
 
     RecordStatement finished(final int rowCap, final boolean extraRow) {
+      return finished(rowCap, extraRow, List.of());
+    }
+
+    RecordStatement finished(
+        final int rowCap, final boolean extraRow, final List<Integer> orderedBy) {
       return new RecordStatement(
-          sql.build(), family, list.columns(), rowCap, extraRow, List.copyOf(read));
+          sql.build(), family, list.columns(), rowCap, extraRow, List.copyOf(read), orderedBy);
     }
   }
 
@@ -247,11 +257,22 @@ public final class OntologyConceptSqlGenerator {
 
   /**
    * The records that one record relates to: the key of the start record, then the key and the
-   * display name of each related record. It asks for one row more than a page holds.
+   * display name of each related record. It asks for one row more than a page holds. The rows are
+   * ordered by the key of the related record, in key order, and an {@code after} that holds values
+   * keeps only the related records whose key comes after it. A null or an empty {@code after}
+   * starts at the first related record, because a request that leaves the field out reads as an
+   * empty list. A related key with a column of a type that takes no value, such as JSON, gives a
+   * statement with no order and an empty {@code orderedBy}, and {@code after} on it is refused
+   * (ADR:2026-11-22-record-statements-start-from-the-identity-table).
    */
-  static RecordStatement expand(final OntologyRelationPath path, final List<?> key) {
+  static RecordStatement expand(
+      final OntologyRelationPath path, final List<?> key, final List<?> after) {
     final MappedTable identity = path.start().identity();
     final List<TypedValue> values = TypedValues.key(identity.key(), key);
+    final MappedTable related = path.related().identity();
+    final boolean continued = after != null && !after.isEmpty();
+    final List<TypedValue> following =
+        continued ? TypedValues.key(related.key(), after, AFTER) : List.of();
     final String last = alias(path.joins().size());
     final Draft draft = new Draft(identity);
     draft.list.key(path.start(), FIRST).key(path.related(), last).displayName(path.related(), last);
@@ -259,8 +280,21 @@ public final class OntologyConceptSqlGenerator {
     chain(draft, path);
     keyEquals(draft.select, identity, values);
     chainFilters(draft.select, path);
+    if (continued) {
+      keyAfter(draft.select, related, following, last);
+    }
+    final boolean ordered = TypedValues.takeValues(related.key());
+    if (ordered) {
+      orderByKey(draft.select, related, last);
+    }
     draft.select.limit(EXPAND_ROWS + 1);
-    return draft.finished(EXPAND_ROWS, true);
+    final int relatedKey = identity.keyPaths().size();
+    return draft.finished(
+        EXPAND_ROWS,
+        true,
+        ordered
+            ? IntStream.range(relatedKey, relatedKey + related.keyPaths().size()).boxed().toList()
+            : List.of());
   }
 
   /** The number of records of the class in one row: the distinct keys of its identity table. */
@@ -453,6 +487,41 @@ public final class OntologyConceptSqlGenerator {
     final List<List<String>> key = identity.keyPaths();
     for (int part = 0; part < key.size(); part++) {
       select.where().column(FIRST, key.get(part)).sql(" = ").value(values.get(part));
+    }
+  }
+
+  /**
+   * Keeps the rows whose key comes after {@code values} in key order, written as {@code (k1 > v1)
+   * OR (k1 = v1 AND k2 > v2) ...} because several engines have no row-value comparison. The engine
+   * compares, with its own collation.
+   */
+  private static void keyAfter(
+      final OntologySelectText select,
+      final MappedTable table,
+      final List<TypedValue> values,
+      final String alias) {
+    final List<List<String>> key = table.keyPaths();
+    final TypedStatement.Builder sql = select.where();
+    final boolean several = key.size() > 1;
+    sql.sql(several ? "(" : "");
+    for (int part = 0; part < key.size(); part++) {
+      sql.sql(part == 0 ? "" : " OR ").sql(part == 0 ? "" : "(");
+      for (int equal = 0; equal < part; equal++) {
+        sql.column(alias, key.get(equal)).sql(" = ").value(values.get(equal)).sql(" AND ");
+      }
+      sql.column(alias, key.get(part)).sql(" > ").value(values.get(part));
+      sql.sql(part == 0 ? "" : ")");
+    }
+    sql.sql(several ? ")" : "");
+  }
+
+  /** {@code ORDER BY} the key columns of {@code table}, ascending, in key order. */
+  private static void orderByKey(
+      final OntologySelectText select, final MappedTable table, final String alias) {
+    final TypedStatement.Builder sql = select.clause("ORDER BY");
+    final List<List<String>> key = table.keyPaths();
+    for (int part = 0; part < key.size(); part++) {
+      sql.sql(part == 0 ? "" : ", ").column(alias, key.get(part));
     }
   }
 

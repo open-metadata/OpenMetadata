@@ -24,6 +24,7 @@ import static org.openmetadata.service.ontology.OntologyMappingShapes.COLUMN_REL
 import static org.openmetadata.service.ontology.OntologyMappingShapes.COMPOSITE_KEY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.FILTERED_IDENTITY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.LINK_TABLE;
+import static org.openmetadata.service.ontology.OntologyMappingShapes.PAGED_COMPOSITE_RELATED_KEY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.REPEATED_CONTRIBUTION;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.UNFILTERED_IDENTITY;
 import static org.openmetadata.service.ontology.OntologyMappingShapes.columnPlan;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
@@ -112,6 +114,7 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
     assertEquals(26, rows.get("expand-inverse-page").size());
     assertEquals(25, rows.get("find").size());
     assertEquals(List.of(List.of("31", "2", "Grace Hopper")), rows.get("expand-forward"));
+    assertEquals(List.of(List.of("31", "2", "Grace Hopper")), rows.get("expand-forward-after"));
   }
 
   @Test
@@ -124,6 +127,17 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
             List.of("B-2", "Bolt", "1"),
             List.of("C-3", "Crate", "1")),
         rows.get("aggregate-inverse"));
+    assertEquals(
+        List.of(List.of("1", "B-2", "Bolt"), List.of("1", "C-3", "Crate")),
+        rows.get("expand-forward-after"));
+  }
+
+  @Test
+  void aRelatedKeyOfTwoColumnsIsFollowedBothWaysAndStartsAfterAGivenKey(final TestNamespace ns) {
+    final Map<String, List<List<String>>> rows = everyStatement(ns, PAGED_COMPOSITE_RELATED_KEY);
+
+    assertEquals(List.of(List.of("b", "7", "1", "Main Ledger")), rows.get("expand-forward"));
+    assertEquals(List.of(List.of("b", "7", "1", "Main Ledger")), rows.get("expand-forward-after"));
   }
 
   @Test
@@ -325,6 +339,7 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
     assertEquals(relationOf(shape, ask), plan.getRelation(), name + " relation");
     assertEquals(limit.rowCap(), plan.getRowCap(), name + " rowCap");
     assertEquals(limit.extraRow(), plan.getExtraRow(), name + " extraRow");
+    assertEquals(orderedBy(shape, ask), plan.getOrderedBy(), name + " orderedBy");
     assertEquals(releaseRead(release), plan.getVersion(), name + " version");
     assertEquals(revisionsOf(fixture, shape, ask), plan.getBindingRevisions(), name + " revisions");
     final List<List<String>> rows = OntologyShapeFixture.run(plan.getSql());
@@ -350,11 +365,31 @@ class OntologyRecordStatementIT extends BaseOntologyApprovalIT {
       assertEquals(ask.rows(), rows, ask.name() + " rows");
       return;
     }
+    if (ask.kind() == OntologyStatementKind.EXPAND) {
+      final int kept = Math.min(ask.rows().size(), limit.rows());
+      assertEquals(ask.rows().subList(0, kept), rows, ask.name() + " rows");
+      return;
+    }
     final List<List<String>> listed = new ArrayList<>(ask.rows());
     for (final List<String> row : rows) {
       assertTrue(listed.remove(row), () -> ask.name() + " returned " + row);
     }
     assertEquals(Math.min(ask.rows().size(), limit.rows()), rows.size(), ask.name() + " row count");
+  }
+
+  /**
+   * The result columns that hold the key of the related record when the statement is an expand,
+   * and none for another statement.
+   */
+  private static List<Integer> orderedBy(final Shape shape, final Ask ask) {
+    if (ask.kind() != OntologyStatementKind.EXPAND) {
+      return List.of();
+    }
+    final String related = "key " + relatedTo(shape, ask) + " part";
+    return IntStream.range(0, ask.columns().size())
+        .filter(index -> ask.columns().get(index).contains(related))
+        .boxed()
+        .toList();
   }
 
   /** What a plan says about the relation that the ask follows, and null when it follows none. */

@@ -213,7 +213,8 @@ public final class OntologyStatementService {
               new Along(request.getRelation(), request.getDirection(), request.getRelatedClass()));
       return plan(
               OntologyStatementKind.EXPAND,
-              OntologyConceptSqlGenerator.expand(route.path(), request.getKey()))
+              OntologyConceptSqlGenerator.expand(
+                  route.path(), request.getKey(), request.getAfter()))
           .withRelation(route.relation())
           .withVersion(start.version().read())
           .withBindingRevisions(route.revisions());
@@ -495,7 +496,8 @@ public final class OntologyStatementService {
         .withTables(statement.read().stream().map(MappedTable::fullyQualifiedName).toList())
         .withColumns(statement.columns())
         .withRowCap(statement.rowCap())
-        .withExtraRow(statement.extraRow());
+        .withExtraRow(statement.extraRow())
+        .withOrderedBy(statement.orderedBy());
   }
 
   private static List<OntologyStatementBindingRevision> revisions(
