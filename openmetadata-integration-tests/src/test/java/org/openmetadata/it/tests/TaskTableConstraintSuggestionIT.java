@@ -36,6 +36,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.tasks.BulkTaskOperation;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -46,6 +47,9 @@ import org.openmetadata.schema.entity.feed.UiSchema;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.BulkTaskOperationParams;
+import org.openmetadata.schema.type.BulkTaskOperationResult;
+import org.openmetadata.schema.type.BulkTaskOperationType;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
@@ -470,6 +474,194 @@ public class TaskTableConstraintSuggestionIT {
     }
   }
 
+  private static final String EDIT_ALL_REQUIRED =
+      "Principal: CatalogPrincipal{name='shared_user2'} operations [EditAll] not allowed";
+
+  /**
+   * A task form bound to the category of a constraint suggestion can narrow the right to resolve
+   * the task. It cannot narrow the right to add a table constraint: that stays EditAll on the table
+   * for each way of resolving. No other test files a suggestion of the Review category, so the
+   * form cannot reach another test's task.
+   */
+  @Test
+  void aFormNamingEditDescriptionDoesNotLowerTheRightToApproveAConstraintSuggestion(
+      TestNamespace ns) {
+    String user2 = SharedEntities.get().USER2.getFullyQualifiedName();
+    OpenMetadataClient user2Client = SdkClients.user2Client();
+    Table table = ownedTable(ns, "formperm");
+    Table applied = ownedTable(ns, "formpermapply");
+    Table bulked = ownedTable(ns, "formpermbulk");
+    TaskFormSchema form = createSuggestionFormFor(ns, TaskCategory.Review, "suggestion", null);
+    try {
+      Task resolved = fileConstraint(ns, TaskCategory.Review, table, "resolve", user2);
+      Task viaApply = fileConstraint(ns, TaskCategory.Review, applied, "apply", user2);
+      Task viaBulk = fileConstraint(ns, TaskCategory.Review, bulked, "bulk", user2);
+      String updatedBy = updatedByOf(table);
+      awaitWorkflowTask(resolved);
+      awaitWorkflowTask(viaApply);
+      awaitWorkflowTask(viaBulk);
+
+      ForbiddenException resolveDenied =
+          assertThrows(
+              ForbiddenException.class,
+              () ->
+                  user2Client
+                      .tasks()
+                      .resolve(
+                          resolved.getId().toString(),
+                          new ResolveTask().withResolutionType(TaskResolutionType.Approved)));
+      ForbiddenException applyDenied =
+          assertThrows(ForbiddenException.class, () -> apply(user2Client, viaApply));
+      BulkTaskOperationResult bulkResult = bulkApprove(user2Client, viaBulk);
+
+      assertEquals(EDIT_ALL_REQUIRED, resolveDenied.getMessage());
+      assertEquals(EDIT_ALL_REQUIRED, applyDenied.getMessage());
+      assertEquals(0, bulkResult.getSuccessful());
+      assertEquals(1, bulkResult.getFailed());
+      assertEquals(EDIT_ALL_REQUIRED, bulkResult.getResults().get(0).getError());
+      for (Task task : List.of(resolved, viaApply, viaBulk)) {
+        assertStillOpen(task);
+      }
+      assertEquals(List.of(), constraintsOf(table));
+      assertEquals(List.of(), constraintsOf(applied));
+      assertEquals(List.of(), constraintsOf(bulked));
+      assertEquals(updatedBy, updatedByOf(table));
+
+      Task approved =
+          SdkClients.user3Client()
+              .tasks()
+              .resolve(
+                  resolved.getId().toString(),
+                  new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+      assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+      List<TableConstraint> constraints = constraintsOf(table);
+      assertEquals(1, constraints.size());
+      assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+      assertEquals(List.of("name"), constraints.get(0).getColumns());
+      assertEquals("shared_user3", updatedByOf(table));
+    } finally {
+      deleteForm(form);
+    }
+  }
+
+  /**
+   * What approving a constraint suggestion does comes from the suggestion, not from a form bound to
+   * its category: under a form that names another handler, no action, or an action that writes
+   * another field, approving adds the constraint and nothing else, and rejecting writes nothing.
+   * Each form has a category of its own that no other test files a suggestion under.
+   */
+  @Test
+  void aFormNamingAnotherHandlerOrActionsChangesNothingApprovingAConstraintSuggestionDoes(
+      TestNamespace ns) {
+    Object noActions = List.of();
+    Object patchesTheDescription =
+        List.of(
+            Map.of(
+                "type",
+                "patchEntityField",
+                "entityField",
+                "description",
+                "value",
+                "from the form"));
+    Object[][] forms = {
+      {TaskCategory.Approval, "approval", noActions},
+      {TaskCategory.Incident, "suggestion", patchesTheDescription},
+      {TaskCategory.Custom, "custom", List.of(Map.of("type", "setDescription"))}
+    };
+    for (Object[] bound : forms) {
+      TaskCategory category = (TaskCategory) bound[0];
+      Table approvedTable = ownedTable(ns, "approve" + category.value().toLowerCase());
+      Table rejectedTable = ownedTable(ns, "reject" + category.value().toLowerCase());
+      TaskFormSchema form = createSuggestionFormFor(ns, category, (String) bound[1], bound[2]);
+      try {
+        Task approving = fileConstraint(ns, category, approvedTable, "approve", null);
+        Task rejecting = fileConstraint(ns, category, rejectedTable, "reject", null);
+        awaitWorkflowTask(approving);
+        awaitWorkflowTask(rejecting);
+        String descriptionBefore = descriptionOf(approvedTable);
+
+        Task approved =
+            SdkClients.user3Client()
+                .tasks()
+                .resolve(
+                    approving.getId().toString(),
+                    new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+        Task rejected =
+            SdkClients.user3Client()
+                .tasks()
+                .resolve(
+                    rejecting.getId().toString(),
+                    new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+        assertEquals(TaskEntityStatus.Approved, approved.getStatus(), category.value());
+        List<TableConstraint> constraints = constraintsOf(approvedTable);
+        assertEquals(1, constraints.size(), category.value());
+        assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+        assertEquals(List.of("name"), constraints.get(0).getColumns());
+        assertEquals(descriptionBefore, descriptionOf(approvedTable), category.value());
+        assertEquals(TaskEntityStatus.Rejected, rejected.getStatus(), category.value());
+        assertEquals(List.of(), constraintsOf(rejectedTable), category.value());
+        assertEquals(descriptionBefore, descriptionOf(rejectedTable), category.value());
+      } finally {
+        deleteForm(form);
+      }
+    }
+  }
+
+  private static Task fileConstraint(
+      TestNamespace ns, TaskCategory category, Table table, String label, String assignee) {
+    return fileIn(
+        ns,
+        category,
+        table,
+        label,
+        payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+        assignee == null ? null : List.of(assignee));
+  }
+
+  private static TaskFormSchema createSuggestionFormFor(
+      TestNamespace ns, TaskCategory category, String handler, Object approveActions) {
+    UiSchema ui =
+        new UiSchema()
+            .withAdditionalProperty(
+                "ui:handler", Map.of("type", handler, "permission", "EditDescription"));
+    if (approveActions != null) {
+      ui.withAdditionalProperty(
+          "ui:execution", Map.of("approve", Map.of("actions", approveActions)));
+    }
+    return SdkClients.adminClient()
+        .taskFormSchemas()
+        .create(
+            new TaskFormSchema()
+                .withId(UUID.randomUUID())
+                .withName(ns.prefix("suggestion-form-" + category.value().toLowerCase()))
+                .withTaskType(TaskEntityType.Suggestion.value())
+                .withTaskCategory(category.value())
+                .withFormSchema(
+                    new FormSchema()
+                        .withAdditionalProperty("type", "object")
+                        .withAdditionalProperty("properties", Map.of()))
+                .withUiSchema(ui));
+  }
+
+  private static void deleteForm(TaskFormSchema form) {
+    SdkClients.adminClient()
+        .taskFormSchemas()
+        .delete(form.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+  }
+
+  private static BulkTaskOperationResult bulkApprove(OpenMetadataClient client, Task task) {
+    BulkTaskOperation operation =
+        new BulkTaskOperation()
+            .withTaskIds(List.of(task.getId().toString()))
+            .withOperation(BulkTaskOperationType.Approve)
+            .withParams(new BulkTaskOperationParams().withComment("approve"));
+    return client
+        .getHttpClient()
+        .execute(HttpMethod.POST, "/v1/tasks/bulk", operation, BulkTaskOperationResult.class);
+  }
+
   private static TaskFormSchema createSuggestionForm(TestNamespace ns) {
     return SdkClients.adminClient()
         .taskFormSchemas()
@@ -598,10 +790,20 @@ public class TaskTableConstraintSuggestionIT {
       String label,
       Map<String, Object> payload,
       List<String> assignees) {
+    return fileIn(ns, TaskCategory.MetadataUpdate, table, label, payload, assignees);
+  }
+
+  private static Task fileIn(
+      TestNamespace ns,
+      TaskCategory category,
+      Table table,
+      String label,
+      Map<String, Object> payload,
+      List<String> assignees) {
     CreateTask request =
         new CreateTask()
             .withName(ns.prefix("constraint-" + label))
-            .withCategory(TaskCategory.MetadataUpdate)
+            .withCategory(category)
             .withType(TaskEntityType.Suggestion)
             .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
             .withPayload(payload);

@@ -1,9 +1,9 @@
 # A suggestion task can carry a table constraint, and approving it adds the constraint as the approver
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TableConstraintSuggestionTest` (the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskTableConstraintSuggestionIT`
+- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category)
 - **Related:** ADR:2026-11-18-suggestion-task-form-schemas-resolve-by-stamped-id-then-suggestion-type
 
 ## Context
@@ -27,8 +27,12 @@ declined.
   is a column of an existing table. A foreign key has one referred column for each column, and
   another type has none. Approving repeats these checks on the payload the approver resolved with.
 - Approving needs `EditAll` on the table. A PATCH of `tableConstraints` maps to no narrower
-  operation in `ResourceRegistry`, so `TaskRepository#getOperationForSuggestion` returns `EDIT_ALL`
-  and the task's own authorization check runs before anything is written.
+  operation in `ResourceRegistry`, so `TaskRepository#getOperationForTask` returns `EDIT_ALL` for a
+  constraint suggestion, before it reads any task form, and the task's own authorization check
+  runs before anything is written.
+- No task form changes what approving a constraint suggestion needs or does. Approving needs
+  `EditAll` on the table and adds the constraint, whatever form the task's category matches.
+  A form's permission, handler and actions apply to other tasks as before.
 - Applying patches the table as the approver through the table repository, so its own validation
   runs. A constraint equal to one already on the table (same type, columns and referred columns)
   writes nothing and the task still resolves. A second primary key is refused with a 400 naming

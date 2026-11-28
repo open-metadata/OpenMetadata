@@ -24,7 +24,9 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import jakarta.json.JsonPatch;
 import java.lang.reflect.Method;
@@ -44,6 +46,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.feed.TaskFormSchema;
+import org.openmetadata.schema.entity.feed.UiSchema;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
@@ -58,6 +62,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
 
 class TableConstraintSuggestionTest {
   private static final String ORDERS = "svc.db.schema.orders";
@@ -65,14 +70,19 @@ class TableConstraintSuggestionTest {
   private MockedStatic<Entity> entity;
   private Table orders;
   private TableRepository tableRepository;
+  private TaskFormSchemaRepository formRepository;
 
   @BeforeEach
   void setUp() {
     orders = table("orders", ORDERS, "order_id", "customer_id", "email");
     Table customers = table("customers", CUSTOMERS, "id");
     tableRepository = mock(TableRepository.class);
+    formRepository = mock(TaskFormSchemaRepository.class);
     entity = mockStatic(Entity.class);
     entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenAnswer(i -> tableRepository);
+    entity
+        .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
+        .thenAnswer(i -> formRepository);
     entity
         .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
         .thenAnswer(invocation -> orders);
@@ -514,6 +524,161 @@ class TableConstraintSuggestionTest {
                 IllegalArgumentException.class,
                 () -> TableConstraintSuggestion.requireToApply(notThereYet, null, null))
             .getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "approval handler with no approve actions",
+        "suggestion handler with the approve action setDescription",
+        "suggestion handler with the approve action patchEntityField",
+        "custom handler with the approve action replaceOwners"
+      })
+  void approving_underAnyForm_addsTheConstraintAndMakesNoOtherChange(String formName)
+      throws Exception {
+    boundTo(formName);
+    EntityRepository<?> repository = tableRepository;
+    TableConstraint unique = constraint(ConstraintType.UNIQUE, List.of("email"));
+
+    invokeApplyEntityChanges(task(Entity.TABLE, unique), true, repository);
+
+    ArgumentCaptor<JsonPatch> patch = ArgumentCaptor.forClass(JsonPatch.class);
+    verify(repository, times(1))
+        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any(), (String) any());
+    assertEquals(
+        "[{\"op\":\"add\",\"path\":\"/tableConstraints\",\"value\":[{\"constraintType\":\"UNIQUE\","
+            + "\"columns\":[\"email\"]}]}]",
+        patch.getValue().toJsonArray().toString());
+    assertEquals(null, orders.getDescription());
+  }
+
+  @Test
+  void approving_withTheDefaultForm_addsTheSameConstraint() throws Exception {
+    EntityRepository<?> repository = tableRepository;
+
+    invokeApplyEntityChanges(
+        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), true, repository);
+
+    verify(repository, times(1))
+        .patch(
+            any(), eq(orders.getId()), eq("approver"), any(JsonPatch.class), any(), (String) any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "approval handler with no approve actions",
+        "suggestion handler with the approve action setDescription"
+      })
+  void rejecting_underAnyForm_writesNothing(String formName) throws Exception {
+    boundTo(formName);
+    EntityRepository<?> repository = tableRepository;
+
+    invokeApplyEntityChanges(
+        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), false, repository);
+
+    verify(repository, never())
+        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+  }
+
+  @Test
+  void rejecting_underAFormWhoseRejectActionAppliesTheSuggestion_writesNothing() throws Exception {
+    when(formRepository.resolve(anyString(), any(), any()))
+        .thenReturn(
+            Optional.of(
+                form(
+                    Map.of("type", "suggestion"),
+                    Map.of(
+                        "reject", Map.of("actions", List.of(Map.of("type", "applySuggestion")))))));
+    EntityRepository<?> repository = tableRepository;
+
+    invokeApplyEntityChanges(
+        task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), false, repository);
+
+    verify(repository, never())
+        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+  }
+
+  @Test
+  void aFailureWhileApprovingUnderAnyForm_escapesSoTheTaskStaysOpen() throws Exception {
+    boundTo("approval handler with no approve actions");
+    doThrow(new IllegalStateException("write failed"))
+        .when(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+
+    java.lang.reflect.InvocationTargetException thrown =
+        assertThrows(
+            java.lang.reflect.InvocationTargetException.class,
+            () ->
+                invokeApplyEntityChanges(
+                    task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))),
+                    true,
+                    tableRepository));
+
+    assertEquals("write failed", thrown.getCause().getMessage());
+  }
+
+  @Test
+  void aDescriptionSuggestionUnderTheDefaultForm_isStillAppliedByTheSameCall() throws Exception {
+    ArgumentCaptor<JsonPatch> patch = ArgumentCaptor.forClass(JsonPatch.class);
+
+    invokeApplyEntityChanges(descriptionTask(), true, tableRepository);
+
+    verify(tableRepository, times(1))
+        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any(), (String) any());
+    assertTrue(patch.getValue().toJsonArray().toString().contains("/description"));
+  }
+
+  private void boundTo(String formName) {
+    TaskFormSchema form =
+        switch (formName) {
+          case "approval handler with no approve actions" -> form(
+              Map.of("type", "approval"), Map.of("approve", Map.of("actions", List.of())));
+          case "suggestion handler with the approve action setDescription" -> form(
+              Map.of("type", "suggestion"),
+              Map.of("approve", Map.of("actions", List.of(Map.of("type", "setDescription")))));
+          case "suggestion handler with the approve action patchEntityField" -> form(
+              Map.of("type", "suggestion"),
+              Map.of(
+                  "approve",
+                  Map.of(
+                      "actions",
+                      List.of(
+                          Map.of(
+                              "type",
+                              "patchEntityField",
+                              "entityField",
+                              "description",
+                              "value",
+                              "patched by the form")))));
+          default -> form(
+              Map.of("type", "custom"),
+              Map.of("approve", Map.of("actions", List.of(Map.of("type", "replaceOwners")))));
+        };
+    when(formRepository.resolve(anyString(), any(), any())).thenReturn(Optional.of(form));
+  }
+
+  private static TaskFormSchema form(Map<String, Object> handler, Map<String, Object> execution) {
+    return new TaskFormSchema()
+        .withUiSchema(
+            new UiSchema()
+                .withAdditionalProperty("ui:handler", handler)
+                .withAdditionalProperty("ui:execution", execution));
+  }
+
+  private static void invokeApplyEntityChanges(
+      Task task, boolean approved, EntityRepository<?> repository) throws Exception {
+    Method applyEntityChanges =
+        TaskWorkflowHandler.class.getDeclaredMethod(
+            "applyEntityChanges",
+            Task.class,
+            boolean.class,
+            String.class,
+            Object.class,
+            String.class);
+    applyEntityChanges.setAccessible(true);
+    applyEntityChanges.invoke(
+        TaskWorkflowHandler.getInstance(), task, approved, null, null, "approver");
   }
 
   private Task descriptionTask() {

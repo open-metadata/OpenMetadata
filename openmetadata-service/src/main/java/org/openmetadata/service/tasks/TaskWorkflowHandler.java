@@ -830,6 +830,15 @@ public class TaskWorkflowHandler {
       EntityInterface<?> entity = Entity.getEntity(aboutRef, "*", Include.ALL);
       EntityRepository<?> repository = Entity.getEntityRepository(aboutRef.getType());
 
+      // No task form changes what approving a table constraint does: it adds the constraint and
+      // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
+      if (TableConstraintSuggestion.isTableConstraint(task)) {
+        if (approved) {
+          applySuggestion(task, effectivePayload, entity, repository, user);
+        }
+        return;
+      }
+
       List<TaskExecutionAction> actions =
           approved ? executionPlan.approveActions() : executionPlan.rejectActions();
       if (actions == null || actions.isEmpty()) {

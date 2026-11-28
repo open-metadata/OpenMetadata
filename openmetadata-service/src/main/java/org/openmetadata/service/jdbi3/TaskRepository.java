@@ -1458,6 +1458,12 @@ public class TaskRepository extends EntityRepository<Task> {
       return null;
     }
 
+    // No task form lowers the right to add a table constraint: whatever form the task's category
+    // matches, approving needs EditAll on the table.
+    if (TableConstraintSuggestion.isTableConstraint(task)) {
+      return MetadataOperation.EDIT_ALL;
+    }
+
     MetadataOperation schemaBoundOperation =
         TaskFormExecutionResolver.resolve(task).permissionOperation();
     if (schemaBoundOperation != null) {
