@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -481,16 +482,20 @@ public class TaskTableConstraintSuggestionIT {
     }
   }
 
+  /** A form is found by its task type and category, so two forms for one pair must not coexist. */
+  private static final String REVIEW_FORMS = "suggestionReviewForms";
+
   private static final String EDIT_ALL_REQUIRED =
       "Principal: CatalogPrincipal{name='shared_user2'} operations [EditAll] not allowed";
 
   /**
    * A task form bound to the category of a constraint suggestion can narrow the right to resolve
    * the task. It cannot narrow the right to add a table constraint: that stays EditAll on the table
-   * for each way of resolving. No other test files a suggestion of the Review category, so the
-   * form cannot reach another test's task.
+   * for each way of resolving. Another test also binds a form to suggestions of the Review
+   * category, so the two hold {@link #REVIEW_FORMS} and never run together.
    */
   @Test
+  @ResourceLock(REVIEW_FORMS)
   void aFormNamingEditDescriptionDoesNotLowerTheRightToApproveAConstraintSuggestion(
       TestNamespace ns) {
     String user2 = SharedEntities.get().USER2.getFullyQualifiedName();
@@ -887,6 +892,7 @@ public class TaskTableConstraintSuggestionIT {
   }
 
   @Test
+  @ResourceLock(REVIEW_FORMS)
   void aVoteThatWouldWriteAKeyOutsideTheSchemaIsRefusedWhateverItDecidesAndTheTaskStaysOpen(
       TestNamespace ns) {
     String workflowName = "constraintVotes" + UUID.randomUUID().toString().substring(0, 8);
