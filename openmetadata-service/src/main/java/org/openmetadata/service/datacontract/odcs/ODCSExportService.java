@@ -47,8 +47,12 @@ public final class ODCSExportService {
   }
 
   public Result export(DataContract contract, String version) {
+    return export(contract, version, ODCSExportContext.EMPTY);
+  }
+
+  public Result export(DataContract contract, String version, ODCSExportContext context) {
     ODCSVersionAdapter adapter = ODCSProfiles.adapter(version);
-    JsonNode nativeDocument = adapter.write(contract, qualityRules.apply(contract));
+    JsonNode nativeDocument = adapter.write(contract, qualityRules.apply(contract), context);
     JsonNode restored =
         ODCSMetadataOverlay.applyVersioned(contract, adapter.preservationView(nativeDocument));
     JsonNode document =

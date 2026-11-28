@@ -38,6 +38,7 @@ public final class ODCSPreservedFields {
   private static final String LOGICAL_TYPE = "logicalType";
   private static final String OBJECT = "object";
   private static final Set<String> GENERATED_FIELDS = Set.of("version", "contractCreatedTs");
+  private static final Set<String> ENTITY_DERIVED_FIELDS = Set.of("domain", "dataProduct");
   private static final Map<Section, String> IDENTITIES =
       Map.of(
           Section.SCHEMA_OBJECT,
@@ -262,7 +263,8 @@ public final class ODCSPreservedFields {
       }
     } else if ((!ODCSFieldCoverage.isMapped(parent, field.getKey())
             && location.section() == null
-            && !field.getKey().equals(IDENTITIES.get(parent)))
+            && !field.getKey().equals(IDENTITIES.get(parent))
+            && !(parent == Section.ROOT && ENTITY_DERIVED_FIELDS.contains(field.getKey())))
         || !result.hasNonNull(field.getKey())) {
       result.set(field.getKey(), saved.deepCopy());
     }

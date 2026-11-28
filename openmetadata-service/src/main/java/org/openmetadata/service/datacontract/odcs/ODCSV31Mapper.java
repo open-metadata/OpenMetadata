@@ -48,6 +48,7 @@ import org.openmetadata.schema.type.datacontract.odcs.v310.ServiceLevelAgreement
 import org.openmetadata.schema.type.datacontract.odcs.v310.Team;
 import org.openmetadata.schema.type.datacontract.odcs.v310.TeamMember;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Writes the v3.1.0 model directly; the reader's compatibility fields never become output. */
@@ -74,11 +75,25 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
 
   @Override
   public JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules) {
-    return write(contract, nativeRules, null);
+    return write(contract, nativeRules, null, ODCSExportContext.EMPTY);
+  }
+
+  @Override
+  public JsonNode write(
+      DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context) {
+    return write(contract, nativeRules, null, context);
   }
 
   JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules, String sourceObject) {
-    OdcsContract document = document(contract);
+    return write(contract, nativeRules, sourceObject, ODCSExportContext.EMPTY);
+  }
+
+  JsonNode write(
+      DataContract contract,
+      List<ODCSQualityRule> nativeRules,
+      String sourceObject,
+      ODCSExportContext context) {
+    OdcsContract document = document(contract, context);
     List<ODCSQualityRule> rules = new ArrayList<>(ODCSQualityRuleExporter.importedRules(contract));
     rules.addAll(listOrEmpty(nativeRules));
     List<RuleMetadata> metadata = new ArrayList<>();
@@ -110,7 +125,7 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
     return document;
   }
 
-  private static OdcsContract document(DataContract contract) {
+  private static OdcsContract document(DataContract contract, ODCSExportContext context) {
     OdcsContract document =
         new OdcsContract()
             .withKind(OdcsContract.Kind.fromValue("DataContract"))
@@ -124,14 +139,7 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
             .withStatus(status(contract.getEntityStatus()));
     if (contract.getDescription() != null)
       document.setDescription(new Description().withPurpose(contract.getDescription()));
-    if (contract.getEntity() != null) {
-      String name = contract.getEntity().getFullyQualifiedName();
-      document.setDataProduct(name);
-      if (name != null) {
-        String[] parts = FullyQualifiedName.split(name);
-        document.setDomain(parts.length >= 2 ? parts[0] + "." + parts[1] : parts[0]);
-      }
-    }
+    applyGovernanceMetadata(document, contract, context);
     if (!nullOrEmpty(contract.getOwners()) || !nullOrEmpty(contract.getReviewers())) {
       document.setTeam(team(contract.getOwners(), contract.getReviewers()));
     }
@@ -159,6 +167,23 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
       document.setCustomProperties(properties);
     }
     return document;
+  }
+
+  private static void applyGovernanceMetadata(
+      OdcsContract document, DataContract contract, ODCSExportContext context) {
+    ODCSExportContext effectiveContext = context == null ? ODCSExportContext.EMPTY : context;
+    String dataProduct = effectiveContext.dataProduct();
+    if (nullOrEmpty(dataProduct)
+        && contract.getEntity() != null
+        && Entity.DATA_PRODUCT.equals(contract.getEntity().getType())) {
+      dataProduct = ODCSExportContext.referenceLabel(contract.getEntity());
+    }
+    if (!nullOrEmpty(dataProduct)) {
+      document.setDataProduct(dataProduct);
+    }
+    if (!nullOrEmpty(effectiveContext.domain())) {
+      document.setDomain(effectiveContext.domain());
+    }
   }
 
   private static String status(EntityStatus status) {

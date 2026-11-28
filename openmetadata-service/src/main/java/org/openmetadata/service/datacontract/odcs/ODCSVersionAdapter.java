@@ -26,6 +26,11 @@ public interface ODCSVersionAdapter {
 
   JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules);
 
+  default JsonNode write(
+      DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context) {
+    return write(contract, nativeRules);
+  }
+
   /** Repairs recognized historical input before the shared pipeline revalidates it. */
   ODCSNormalizationResult normalizeLegacy(JsonNode source);
 
