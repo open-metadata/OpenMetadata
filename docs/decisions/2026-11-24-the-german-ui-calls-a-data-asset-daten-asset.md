@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer")
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -96,3 +96,17 @@ governance.
 - Not affected: "Kontoinhaber" for the owner of a GitHub account (`message.git-sink-signing-key-hint`)
   and "Verantwortung übernehmen" for "take ownership" in general prose
   (`message.create-new-domain-guide`).
+
+## Amendment — 2026-11-28: tier, classification, test case, data product and connector
+
+Remaining terms from the glossary in #38630, tracked in #39207, plus "connector", which the
+glossary did not list. Each was already translated one way in most keys; the rest used the English
+word, a second German word or was still English.
+
+- "tier" is "Stufe" ("Stufe 1", "Automatische Stufe"); "Ebene" stays reserved for "level".
+- "classification" is "Klassifizierung", not "Klassifikation".
+- "test case" is "Testfall", not "TestCase" or "test case".
+- "data product" is "Datenprodukt", not "Datenerzeugnis". Not affected: the standard name
+  "Open Data Product Standard (ODPS)".
+- "connector" is "Konnektor", not "Verbinder" or "Connector". Compounds follow the v4 rule:
+  "Erfassungskonnektoren", "Dienstkonnektoren".
