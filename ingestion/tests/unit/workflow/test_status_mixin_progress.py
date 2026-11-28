@@ -347,9 +347,7 @@ class TestHttpTerminalPersistence:
 
         class StatusEndpoint(BaseHTTPRequestHandler):
             def do_GET(self):
-                payload = json.dumps(
-                    {"state": state["status"], "finished": state["finished"]}
-                ).encode("utf-8")
+                payload = json.dumps({"state": state["status"], "finished": state["finished"]}).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -473,17 +471,16 @@ class TestTerminalStatusRetryBudget:
                     requests.exceptions.Timeout("read timed out"),
                     response(204 if sequence == "mixed_recovered" else 503),
                 ]
+            def operation():
+                if method == "GET":
+                    return harness._read_pipeline_status("svc.pipeline", "run-1", terminal=True)
+                return harness._write_pipeline_status("svc.pipeline", status, terminal=True)
+
             with (
                 patch.object(client._session, "request", side_effect=failures) as request,
                 patch("metadata.ingestion.ometa.client.time.sleep") as rest_delay,
                 patch("metadata.workflow.workflow_status_mixin.sleep") as outer_delay,
             ):
-
-                def operation():
-                    if method == "GET":
-                        return harness._read_pipeline_status("svc.pipeline", "run-1", terminal=True)
-                    return harness._write_pipeline_status("svc.pipeline", status, terminal=True)
-
                 if sequence == "mixed_recovered":
                     operation()
                 else:

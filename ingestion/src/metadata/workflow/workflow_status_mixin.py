@@ -113,9 +113,7 @@ class WorkflowStatusMixin:
             pipeline_status.metadata = None
         return pipeline_status
 
-    def _run_pipeline_status_request(
-        self, request: Callable[[], _StatusResponse], terminal: bool
-    ) -> _StatusResponse:
+    def _run_pipeline_status_request(self, request: Callable[[], _StatusResponse], terminal: bool) -> _StatusResponse:
         """Retry the terminal read and write separately on short transient failures.
 
         Terminal callers disable the REST client's HTTP retry loop per call, so
@@ -141,26 +139,20 @@ class WorkflowStatusMixin:
                     attempts,
                     exc,
                 )
-                delay = (
-                    TERMINAL_STATUS_GATEWAY_RETRY_DELAY
-                    if http_status in SLOW_RECOVERY_HTTP_CODES
-                    else TERMINAL_STATUS_WRITE_RETRY_DELAY
-                )
+                delay = TERMINAL_STATUS_WRITE_RETRY_DELAY
+                if http_status in SLOW_RECOVERY_HTTP_CODES:
+                    delay = TERMINAL_STATUS_GATEWAY_RETRY_DELAY
                 sleep(delay * (attempt + 1))
         raise RuntimeError("Terminal pipeline status retry loop did not complete")
 
-    def _write_pipeline_status(
-        self, fqn: str, status: PipelineStatus, terminal: bool
-    ) -> None:
+    def _write_pipeline_status(self, fqn: str, status: PipelineStatus, terminal: bool) -> None:
         """Repeat an idempotent final status PUT without changing the run's outcome."""
         self._run_pipeline_status_request(
             lambda: self.metadata.create_or_update_pipeline_status(fqn, status, **({"retries": 0} if terminal else {})),
             terminal=terminal,
         )
 
-    def _read_pipeline_status(
-        self, fqn: str, run_id: str, terminal: bool
-    ) -> PipelineStatus | None:
+    def _read_pipeline_status(self, fqn: str, run_id: str, terminal: bool) -> PipelineStatus | None:
         """Do not abandon a terminal status because its preceding GET times out."""
         return self._run_pipeline_status_request(
             lambda: self.metadata.get_pipeline_status(fqn, run_id, **({"retries": 0} if terminal else {})),
