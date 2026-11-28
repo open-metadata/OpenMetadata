@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -24,10 +25,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.SuggestionPayload;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TaskEntityType;
@@ -48,6 +52,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * a foreign key, referred columns of existing tables. Approving also refuses a second primary key
  * (ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint). A resolution cannot change a
  * task's suggestion type to or from {@code TableConstraint}.
+ *
+ * <p>Its payload holds only the keys that {@link SuggestionPayload} declares, so no other key can
+ * decide what approving the task needs or does.
  */
 public final class TableConstraintSuggestion {
   public static final String TYPE = "TableConstraint";
@@ -57,7 +64,59 @@ public final class TableConstraintSuggestion {
   private static final Set<ConstraintType> SUPPORTED =
       EnumSet.of(ConstraintType.PRIMARY_KEY, ConstraintType.UNIQUE, ConstraintType.FOREIGN_KEY);
 
+  private static final Set<String> DECLARED_KEYS = declaredKeys();
+
   private TableConstraintSuggestion() {}
+
+  /** The property names of the generated {@link SuggestionPayload}, which follow its schema. */
+  private static Set<String> declaredKeys() {
+    var mapper = JsonUtils.getObjectMapper();
+    return mapper
+        .getSerializationConfig()
+        .introspect(mapper.constructType(SuggestionPayload.class))
+        .findProperties()
+        .stream()
+        .map(BeanPropertyDefinition::getName)
+        .collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  /**
+   * Refuses a payload that has a top-level key {@link SuggestionPayload} does not declare. Keys are
+   * compared exactly, so {@code SuggestedValue} is not {@code suggestedValue}.
+   */
+  public static void requireDeclaredKeys(JsonNode payload) {
+    Set<String> undeclared = new TreeSet<>();
+    payload
+        .fieldNames()
+        .forEachRemaining(
+            key -> {
+              if (!DECLARED_KEYS.contains(key)) {
+                undeclared.add(key);
+              }
+            });
+    if (!undeclared.isEmpty()) {
+      throw BadRequestException.of(
+          "A table constraint suggestion carries only the keys of the suggestion payload (%s); not allowed: %s"
+              .formatted(String.join(", ", DECLARED_KEYS), String.join(", ", undeclared)));
+    }
+  }
+
+  /** Refuses a payload of a table constraint suggestion that has a key the schema does not declare. */
+  public static void requireDeclaredKeys(Task task) {
+    if (isTableConstraint(task)) {
+      requireDeclaredKeys(JsonUtils.valueToTree(task.getPayload()));
+    }
+  }
+
+  /**
+   * Refuses a resolution whose payload adds a key the suggestion payload does not declare to a
+   * table constraint suggestion, whatever the resolution is.
+   */
+  public static void requireDeclaredKeys(Task task, Object requestPayload) {
+    if (isTableConstraint(task) && requestPayload != null) {
+      requireDeclaredKeys(JsonUtils.valueToTree(requestPayload));
+    }
+  }
 
   public static boolean isTableConstraint(Task task) {
     return task != null
@@ -91,6 +150,7 @@ public final class TableConstraintSuggestion {
   /** Refuses filing a table constraint suggestion that names no valid constraint of its table. */
   public static void require(Task task) {
     if (isTableConstraint(task)) {
+      requireDeclaredKeys(task);
       validate(task, JsonUtils.valueToTree(task.getPayload()));
     }
   }
@@ -104,6 +164,7 @@ public final class TableConstraintSuggestion {
       JsonNode merged =
           JsonUtils.valueToTree(
               TaskWorkflowHandler.mergeResolutionPayload(task, requestPayload, newValue));
+      requireDeclaredKeys(merged);
       Table table = loadTable(task);
       TableConstraint constraint = validate(task, merged, table);
       toAdd(table, constraint)

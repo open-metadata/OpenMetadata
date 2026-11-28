@@ -1,9 +1,9 @@
 # A suggestion task can carry a table constraint, and approving it adds the constraint as the approver
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does); v5 2026-11-27 (a constraint suggestion's payload holds only the keys of the suggestion payload schema)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category)
+- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category; the keys refused when filing, patching, replacing and resolving; a task that carries every declared key)
 - **Related:** ADR:2026-11-18-suggestion-task-form-schemas-resolve-by-stamped-id-then-suggestion-type
 
 ## Context
@@ -33,6 +33,11 @@ declined.
 - No task form changes what approving a constraint suggestion needs or does. Approving needs
   `EditAll` on the table and adds the constraint, whatever form the task's category matches.
   A form's permission, handler and actions apply to other tasks as before.
+- A constraint suggestion's payload holds only the keys of the suggestion payload schema, so no
+  other key decides what approving it needs or does. Filing, replacing or patching a task, and a
+  resolution whose payload adds a key, are refused with a 400 that names each key the schema does
+  not declare, and approving repeats the check on the merged payload. Keys are compared exactly.
+  The names come from the generated `SuggestionPayload`, so the rule follows the schema.
 - Applying patches the table as the approver through the table repository, so its own validation
   runs. A constraint equal to one already on the table (same type, columns and referred columns)
   writes nothing and the task still resolves. A second primary key is refused with a 400 naming
@@ -52,6 +57,8 @@ declined.
 - The suggestion type is compared exactly. A resolution that spells `TableConstraint` with another
   case or with a space around it is refused like any other change of type.
 - Rejecting leaves the table unchanged and the task `Rejected`.
+- A timer that an administrator adds to a workflow can close a task without applying it, as for
+  every task type.
 - A client finds the suggestions already made for a table, and the ones declined, by listing the
   tasks about that table with type `Suggestion` and a status, and reading `payload.suggestionType`
   and `payload.suggestedValue`. No list filter was added for it.

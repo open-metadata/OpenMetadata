@@ -388,6 +388,92 @@ class TableConstraintSuggestionTest {
     assertEquals("write failed", thrown.getCause().getMessage());
   }
 
+  private static final String KEYS_REFUSED =
+      "A table constraint suggestion carries only the keys of the suggestion payload (confidence, "
+          + "currentValue, fieldPath, reasoning, source, suggestedValue, suggestionType); not allowed: ";
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "changeRequestId",
+        "newOwners",
+        "feedback",
+        "expirationDate",
+        "lifecycleMove",
+        "proposedChanges",
+        "assignees",
+        "SuggestedValue",
+        "suggestedvalue",
+        " suggestedValue"
+      })
+  void aKeyTheSuggestionPayloadDoesNotDeclare_isRefusedWhenFiledAndWhenApproved(String key) {
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+    payloadOf(task).put(key, "x");
+
+    assertEquals(
+        KEYS_REFUSED + key,
+        assertThrows(BadRequestException.class, () -> TableConstraintSuggestion.require(task))
+            .getMessage());
+    assertEquals(
+        KEYS_REFUSED + key,
+        assertThrows(
+                BadRequestException.class,
+                () -> TableConstraintSuggestion.requireToApply(task, null, null))
+            .getMessage());
+  }
+
+  @Test
+  void everyKeyTheSuggestionPayloadDeclares_isAccepted() {
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+    Map<String, Object> payload = payloadOf(task);
+    payload.put("currentValue", "[]");
+    payload.put("confidence", 80.0);
+    payload.put("source", "Agent");
+    payload.put("reasoning", "The column is unique in the sampled rows");
+
+    assertEquals(7, payload.size());
+    assertDoesNotThrow(() -> TableConstraintSuggestion.require(task));
+    assertDoesNotThrow(() -> TableConstraintSuggestion.requireToApply(task, null, null));
+  }
+
+  @Test
+  void severalUndeclaredKeys_areAllNamedInOrder() {
+    Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+    payloadOf(task).put("newOwners", "x");
+    payloadOf(task).put("changeRequestId", "y");
+
+    assertEquals(
+        KEYS_REFUSED + "changeRequestId, newOwners",
+        assertThrows(BadRequestException.class, () -> TableConstraintSuggestion.require(task))
+            .getMessage());
+  }
+
+  @Test
+  void aResolutionPayloadThatAddsAnUndeclaredKey_isRefusedForAConstraintSuggestionOnly() {
+    Task constraintTask = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
+    Task descriptionTask = descriptionTask();
+    Map<String, Object> resolution = Map.of("changeRequestId", "x");
+
+    assertEquals(
+        KEYS_REFUSED + "changeRequestId",
+        assertThrows(
+                BadRequestException.class,
+                () -> TableConstraintSuggestion.requireDeclaredKeys(constraintTask, resolution))
+            .getMessage());
+    assertDoesNotThrow(
+        () ->
+            TableConstraintSuggestion.requireDeclaredKeys(
+                constraintTask, Map.of("source", "User")));
+    assertDoesNotThrow(() -> TableConstraintSuggestion.requireDeclaredKeys(constraintTask, null));
+    assertDoesNotThrow(
+        () -> TableConstraintSuggestion.requireDeclaredKeys(descriptionTask, resolution));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> payloadOf(Task task) {
+    return (Map<String, Object>) task.getPayload();
+  }
+
   @Test
   void aResolutionCannotTurnADescriptionSuggestionIntoAConstraint() {
     Task description = descriptionTask();
@@ -539,8 +625,14 @@ class TableConstraintSuggestionTest {
     boundTo(formName);
     EntityRepository<?> repository = tableRepository;
     TableConstraint unique = constraint(ConstraintType.UNIQUE, List.of("email"));
+    Task approved = task(Entity.TABLE, unique);
+    payloadOf(approved)
+        .put(
+            "newOwners",
+            List.of(
+                Map.of("id", UUID.randomUUID().toString(), "type", "user", "name", "newcomer")));
 
-    invokeApplyEntityChanges(task(Entity.TABLE, unique), true, repository);
+    invokeApplyEntityChanges(approved, true, repository);
 
     ArgumentCaptor<JsonPatch> patch = ArgumentCaptor.forClass(JsonPatch.class);
     verify(repository, times(1))
@@ -550,6 +642,7 @@ class TableConstraintSuggestionTest {
             + "\"columns\":[\"email\"]}]}]",
         patch.getValue().toJsonArray().toString());
     assertEquals(null, orders.getDescription());
+    assertEquals(null, orders.getOwners());
   }
 
   @Test

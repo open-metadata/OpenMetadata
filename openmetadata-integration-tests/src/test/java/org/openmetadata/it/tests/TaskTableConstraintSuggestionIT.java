@@ -660,6 +660,236 @@ public class TaskTableConstraintSuggestionIT {
     }
   }
 
+  private static final String KEYS_REFUSED =
+      "A table constraint suggestion carries only the keys of the suggestion payload (confidence, "
+          + "currentValue, fieldPath, reasoning, source, suggestedValue, suggestionType); not allowed: ";
+
+  @Test
+  void aSuggestionNamingAChangeRequestIsRefusedWhenFiledAndNoTaskIsStored(TestNamespace ns) {
+    Table table = ownedTable(ns, "crkey");
+
+    assertEquals(
+        KEYS_REFUSED + "changeRequestId",
+        fileWithExtraKey(ns, table, "crkey", "changeRequestId", UUID.randomUUID().toString()));
+
+    assertEquals(List.of(), tasksAbout(table));
+    assertEquals(List.of(), constraintsOf(table));
+  }
+
+  @Test
+  void aSuggestionCarryingTheKeyOfAFormActionIsRefusedWhenFiledAndNoTaskIsStored(TestNamespace ns) {
+    Table table = ownedTable(ns, "ownerskey");
+    List<Map<String, String>> newOwners =
+        List.of(Map.of("id", SharedEntities.get().USER2.getId().toString(), "type", "user"));
+
+    assertEquals(
+        KEYS_REFUSED + "newOwners",
+        fileWithExtraKey(ns, table, "ownerskey", "newOwners", newOwners));
+
+    assertEquals(List.of(), tasksAbout(table));
+  }
+
+  @Test
+  void aKeyThatDiffersFromADeclaredKeyOnlyInCaseIsRefused(TestNamespace ns) {
+    Table table = ownedTable(ns, "casekey");
+
+    assertEquals(
+        KEYS_REFUSED + "SuggestedValue",
+        fileWithExtraKey(ns, table, "casekey", "SuggestedValue", "x"));
+    assertEquals(List.of(), tasksAbout(table));
+  }
+
+  @Test
+  void aSuggestionCarryingEveryDeclaredKeyIsFiledAndApprovingAddsExactlyItsConstraint(
+      TestNamespace ns) {
+    Table table = ownedTable(ns, "allkeys");
+    Map<String, Object> payload =
+        payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name")));
+    payload.put("currentValue", "[]");
+
+    Task task =
+        file(
+            ns,
+            table,
+            "allkeys",
+            payload,
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+
+    assertEquals(
+        List.of(
+            "confidence",
+            "currentValue",
+            "fieldPath",
+            "reasoning",
+            "source",
+            "suggestedValue",
+            "suggestionType"),
+        storedPayloadKeys(task));
+    awaitWorkflowTask(task);
+    Task approved = resolve(SdkClients.user3Client(), task, null);
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(table);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+    assertEquals(List.of("name"), constraints.get(0).getColumns());
+    assertEquals(null, constraints.get(0).getReferredColumns());
+    assertEquals("shared_user3", updatedByOf(table));
+  }
+
+  @Test
+  void theKeysOfAnOpenSuggestionCannotChangeAfterItIsFiled(TestNamespace ns) {
+    Table table = ownedTable(ns, "frozen");
+    Task task =
+        file(
+            ns,
+            table,
+            "frozen",
+            payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+    List<String> filed = storedPayloadKeys(task);
+
+    assertEquals(
+        KEYS_REFUSED + "changeRequestId",
+        patchRefused(
+            task,
+            "[{\"op\":\"add\",\"path\":\"/payload/changeRequestId\",\"value\":\""
+                + UUID.randomUUID()
+                + "\"}]"));
+    assertEquals(filed, storedPayloadKeys(task));
+    assertEquals(
+        KEYS_REFUSED + "newOwners",
+        patchRefused(task, "[{\"op\":\"add\",\"path\":\"/payload/newOwners\",\"value\":[]}]"));
+    assertEquals(filed, storedPayloadKeys(task));
+    CreateTask putAgain =
+        new CreateTask()
+            .withName(ns.prefix("constraint-frozen"))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.Suggestion)
+            .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+            .withPayload(
+                withKey(
+                    payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+                    "newOwners",
+                    List.of()));
+    assertEquals(
+        KEYS_REFUSED + "newOwners",
+        assertThrows(
+                InvalidRequestException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .getHttpClient()
+                        .execute(HttpMethod.PUT, "/v1/tasks", putAgain, Task.class))
+            .getMessage());
+    assertEquals(filed, storedPayloadKeys(task));
+    assertStillOpen(task);
+
+    patchAccepted(
+        task, "[{\"op\":\"replace\",\"path\":\"/payload/reasoning\",\"value\":\"edited\"}]");
+    assertEquals(
+        "edited",
+        JsonUtils.getMap(
+                SdkClients.adminClient().tasks().get(task.getId().toString(), "*").getPayload())
+            .get("reasoning"));
+    assertStillOpen(task);
+  }
+
+  @Test
+  void aResolutionThatAddsAKeyIsRefusedAndTheTaskStaysOpen(TestNamespace ns) {
+    Table table = ownedTable(ns, "reskey");
+    Task task =
+        file(
+            ns,
+            table,
+            "reskey",
+            payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+    Map<String, Object> extra = Map.of("changeRequestId", UUID.randomUUID().toString());
+
+    assertEquals(
+        KEYS_REFUSED + "changeRequestId",
+        assertThrows(
+                InvalidRequestException.class, () -> resolve(SdkClients.user3Client(), task, extra))
+            .getMessage());
+    assertEquals(
+        KEYS_REFUSED + "changeRequestId",
+        assertThrows(
+                InvalidRequestException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .tasks()
+                        .resolve(
+                            task.getId().toString(),
+                            new ResolveTask()
+                                .withResolutionType(TaskResolutionType.Rejected)
+                                .withPayload(
+                                    JsonUtils.convertValue(
+                                        extra, org.openmetadata.schema.api.tasks.Payload.class))))
+            .getMessage());
+
+    assertEquals(List.of(), constraintsOf(table));
+    assertStillOpen(task);
+    assertEquals(
+        List.of(),
+        storedPayloadKeys(task).stream().filter(k -> k.equals("changeRequestId")).toList());
+  }
+
+  private static Map<String, Object> withKey(
+      Map<String, Object> payload, String key, Object value) {
+    payload.put(key, value);
+    return payload;
+  }
+
+  private static String fileWithExtraKey(
+      TestNamespace ns, Table table, String label, String key, Object value) {
+    return assertThrows(
+            InvalidRequestException.class,
+            () ->
+                file(
+                    ns,
+                    table,
+                    label,
+                    withKey(
+                        payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+                        key,
+                        value),
+                    List.of(SharedEntities.get().USER3.getFullyQualifiedName())))
+        .getMessage();
+  }
+
+  private static List<Task> tasksAbout(Table table) {
+    ListParams params = new ListParams();
+    params.addFilter("aboutEntity", table.getFullyQualifiedName());
+    return SdkClients.adminClient().tasks().list(params).getData();
+  }
+
+  private static List<String> storedPayloadKeys(Task task) {
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    return JsonUtils.getMap(stored.getPayload()).keySet().stream().sorted().toList();
+  }
+
+  private static String patchRefused(Task task, String patch) {
+    return assertThrows(InvalidRequestException.class, () -> patchTask(task, patch)).getMessage();
+  }
+
+  private static void patchAccepted(Task task, String patch) {
+    patchTask(task, patch);
+  }
+
+  private static void patchTask(Task task, String patch) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/tasks/" + task.getId(),
+            patch,
+            org.openmetadata.sdk.network.RequestOptions.builder()
+                .header("Content-Type", "application/json-patch+json")
+                .build());
+  }
+
   private static Task fileConstraint(
       TestNamespace ns, TaskCategory category, Table table, String label, String assignee) {
     return fileIn(
