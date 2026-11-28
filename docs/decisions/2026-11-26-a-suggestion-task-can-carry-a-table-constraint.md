@@ -1,9 +1,9 @@
 # A suggestion task can carry a table constraint, and approving it adds the constraint as the approver
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does); v5 2026-11-27 (a constraint suggestion's payload holds only the keys of the suggestion payload schema)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does); v5 2026-11-27 (a constraint suggestion's payload holds only the keys of the suggestion payload schema); v6 2026-11-28 (a resolution of any type cannot write a key outside that schema; approving is authorized for the task's current type)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category; the keys refused when filing, patching, replacing and resolving; a task that carries every declared key)
+- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply, a new value under a value field outside the schema, a stored key that does not stop a rejection), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category; the keys refused when filing by POST or PUT, patching, resolving and voting, a vote refused without storing its key, a patch that changes the type of a task; a task that carries every declared key)
 - **Related:** ADR:2026-11-18-suggestion-task-form-schemas-resolve-by-stamped-id-then-suggestion-type
 
 ## Context
@@ -34,10 +34,18 @@ declined.
   `EditAll` on the table and adds the constraint, whatever form the task's category matches.
   A form's permission, handler and actions apply to other tasks as before.
 - A constraint suggestion's payload holds only the keys of the suggestion payload schema, so no
-  other key decides what approving it needs or does. Filing, replacing or patching a task, and a
-  resolution whose payload adds a key, are refused with a 400 that names each key the schema does
-  not declare, and approving repeats the check on the merged payload. Keys are compared exactly.
-  The names come from the generated `SuggestionPayload`, so the rule follows the schema.
+  other key decides what approving it needs or does. Filing by POST or PUT, patching, and a
+  resolution of any type whose payload or new value would add a key are refused with a 400 that
+  names each key the schema does not declare, before anything is recorded or stored. A new value
+  adds the key that the task form names as its value field, so it is refused when that key is
+  not declared. The seeded suggestion forms name no value field. A key the task already stores
+  does not refuse a resolution that adds none, and approving checks the merged payload. Keys are
+  compared exactly. The names come from the generated `SuggestionPayload`, so the rule follows
+  the schema.
+- A workflow that an administrator configures to write a key into a task's payload, such as a
+  lifecycle move, makes a constraint suggestion bound to it impossible to approve, because
+  approving checks the merged payload. The suggestion can still be rejected, and the table stays
+  unchanged.
 - Applying patches the table as the approver through the table repository, so its own validation
   runs. A constraint equal to one already on the table (same type, columns and referred columns)
   writes nothing and the task still resolves. A second primary key is refused with a 400 naming
@@ -45,9 +53,10 @@ declined.
   a constraint is raised to the caller, unlike the other suggestion types, so a task is never
   `Approved` for a constraint that was not added.
 - A resolution cannot change a suggestion task's type to or from `TableConstraint`. Approving is
-  authorized for the type the task was filed with, so a resolution payload that names another type
-  would add a constraint on the right to edit something narrower. Such a resolution is refused with
-  a 400 before the workflow moves, and a change between the other types is as it was.
+  authorized for the task's current type, which a PATCH of an open task can change, so a resolution
+  payload that names another type would add a constraint on the right to edit something
+  narrower. Such a resolution is refused with a 400 before the workflow moves, and a change
+  between the other types is as it was.
 - Before the workflow moves, approving runs the table repository's own validation on the table's
   constraints with the new one added, so a constraint set the write would refuse (for example a
   foreign key to a table that was deleted) is refused with a 400 while the task is still open and
