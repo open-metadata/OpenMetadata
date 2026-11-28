@@ -26,6 +26,7 @@ export interface SuggestionPayload {
      * Path to the property being updated. For a Description or Tag suggestion it is written as
      * <container>.<name>[.<child name>...].<description|tags>, for example
      * 'columns.customer_id.description', or 'description' / 'tags' alone for the entity itself.
+     * A TableConstraint suggestion's path is 'tableConstraints'.
      */
     fieldPath: string;
     /**
@@ -37,7 +38,10 @@ export interface SuggestionPayload {
      */
     source?: Source;
     /**
-     * Suggested new value for the field.
+     * Suggested new value for the field. For a TableConstraint suggestion it is one
+     * tableConstraint object written as JSON: its constraintType (PRIMARY_KEY, UNIQUE or
+     * FOREIGN_KEY), its columns, and for a foreign key its referredColumns as full column names
+     * and its relationshipType.
      */
     suggestedValue: string;
     /**
@@ -64,6 +68,7 @@ export enum SuggestionType {
     Description = "Description",
     Domain = "Domain",
     Owner = "Owner",
+    TableConstraint = "TableConstraint",
     Tag = "Tag",
     Tier = "Tier",
 }
