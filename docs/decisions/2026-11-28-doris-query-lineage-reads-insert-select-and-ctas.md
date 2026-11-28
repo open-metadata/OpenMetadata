@@ -34,9 +34,10 @@ MySQL dialect Doris maps to, and SqlFluff then reads no source or no target tabl
   current definitions. The source drops a statement that starts, after any comments, with
   `CREATE [OR REPLACE] VIEW` or `CREATE MATERIALIZED VIEW`. It steps over the comments one at a
   time, so a run of them costs no more than its length.
-- The label of a load, the hints in brackets and, in an `INSERT`, the partitions in the forms the
-  parser cannot read are removed before parsing, so the lineage stores the statement without them. The
-  clauses are looked for before the query, after any comments.
+- The label of a load and the hints in brackets are removed before parsing, so the lineage stores the
+  statement without them. They are looked for before the query, after any comments. The partitions the
+  parser cannot read are kept: without them the stored statement would read as a write to the whole
+  table.
 - View lineage alone does not probe the query log in `prepare()` or record a warning about it; the
   connection test still runs its `GetQueries` step.
 
@@ -44,6 +45,7 @@ MySQL dialect Doris maps to, and SqlFluff then reads no source or no target tabl
 
 Query lineage needs the grant usage needs, `SELECT_PRIV` on the table. An `INSERT` without a column
 list links only the selected columns named like the columns of the target. A table function such as
-`s3()` reads as a table of that name. `UPDATE ... FROM` and `MERGE INTO`, which also write a table
-from a query, are not read: this change covers the statements issue #37546 names. Revisit if Doris
-records the table a statement writes, or stops keeping a session internal.
+`s3()` reads as a table of that name. An `INSERT` that writes `TEMPORARY PARTITION (tp1)`,
+`PARTITIONS (p1, p2)` or `PARTITION p1` gives no lineage. `UPDATE ... FROM` and `MERGE INTO`, which
+also write a table from a query, are not read: this change covers the statements issue #37546 names.
+Revisit if Doris records the table a statement writes, or stops keeping a session internal.

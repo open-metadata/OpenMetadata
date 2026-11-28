@@ -134,21 +134,6 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
         # A bracket inside a quoted name, and an array in the query, are left alone
         ("INSERT INTO `t[1]` SELECT a FROM s", "INSERT INTO `t[1]` SELECT a FROM s"),
         ("INSERT INTO t SELECT [1, 2] FROM s", "INSERT INTO t SELECT [1, 2] FROM s"),
-        # The partitions written as TEMPORARY PARTITION, PARTITIONS or a name without parentheses
-        ("INSERT INTO t TEMPORARY PARTITION (tp1) SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
-        ("INSERT INTO t TEMPORARY PARTITION tp1 SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
-        ("INSERT INTO t PARTITIONS (p1, p2) WITH LABEL l6 SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
-        ("insert overwrite table t partitions(*) select a from s", "insert overwrite table t select a from s"),
-        ("insert overwrite table t partition p1 select a from s", "insert overwrite table t select a from s"),
-        # The partitions the parser reads, and the partitioning of a CTAS, are left alone
-        (
-            "INSERT OVERWRITE TABLE t PARTITION (*) SELECT a FROM s",
-            "INSERT OVERWRITE TABLE t PARTITION (*) SELECT a FROM s",
-        ),
-        (
-            "CREATE TABLE t PARTITION BY RANGE(k) () DISTRIBUTED BY HASH(k) AS SELECT k FROM s",
-            "CREATE TABLE t PARTITION BY RANGE(k) () DISTRIBUTED BY HASH(k) AS SELECT k FROM s",
-        ),
         # A comment before the statement is stepped over, even one that holds "select"
         (
             "/* select new orders */ INSERT INTO t WITH LABEL l7 SELECT a FROM s",
@@ -314,25 +299,6 @@ def table_names(tables) -> set[str]:
             {"om_verify.t_uniq"},
             "om_verify.t_target",
             id="label_and_bracket_hint",
-        ),
-        pytest.param(
-            "INSERT INTO om_verify.t_uniq_copy TEMPORARY PARTITION (tp_east) SELECT * FROM om_verify.t_uniq "
-            "WHERE region = 'EAST'",
-            {"om_verify.t_uniq"},
-            "om_verify.t_uniq_copy",
-            id="temporary_partition",
-        ),
-        pytest.param(
-            "INSERT INTO om_verify.t_uniq_copy PARTITIONS (p_east, p_west) SELECT * FROM om_verify.t_uniq",
-            {"om_verify.t_uniq"},
-            "om_verify.t_uniq_copy",
-            id="partitions",
-        ),
-        pytest.param(
-            "INSERT INTO om_verify.t_uniq_copy PARTITION p_east SELECT * FROM om_verify.t_uniq WHERE region = 'EAST'",
-            {"om_verify.t_uniq"},
-            "om_verify.t_uniq_copy",
-            id="partition_without_parentheses",
         ),
         pytest.param(
             "/* select new orders */ INSERT INTO om_verify.t_target WITH LABEL lbl_4 (region, total) "

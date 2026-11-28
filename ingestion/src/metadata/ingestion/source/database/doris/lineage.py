@@ -24,18 +24,13 @@ from metadata.ingestion.source.database.doris.query_parser import DorisQueryPars
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.utils.db_utils import ViewLineageParserFactory
 
-# `INSERT INTO t [PARTITION ...] [WITH LABEL l] [(columns)] [[hints]] SELECT ...`: SqlGlot fails on the label of the
-# load, on the hints in brackets and on the partitions written as `TEMPORARY PARTITION`, `PARTITIONS` or a name without
-# parentheses, and SqlFluff then reads no source or no target table. `PARTITION (p1)` and `PARTITION (*)` parse and are
-# kept. A CTE named `label` is followed by AS. The hints follow a space or the column list, unlike a bracket inside a
-# quoted name.
+# `INSERT INTO t [PARTITION (...)] [WITH LABEL l] [(columns)] [[hints]] SELECT ...`: SqlGlot fails on the label of
+# the load and on the hints in brackets, and SqlFluff then reads no source or no target table. A CTE named `label` is
+# followed by AS. The hints follow a space or the column list, unlike a bracket inside a quoted name. Partitions
+# written as `TEMPORARY PARTITION`, `PARTITIONS` or a name without parentheses fail the same way but stay: without
+# them the stored statement would read as a write to the whole table.
 LOAD_LABEL = re.compile(r"\bWITH\s+LABEL\s+(?!AS\b)(?:`[^`]*`|\w+)\s*", re.IGNORECASE)
 INSERT_HINTS = re.compile(r"(?<=[\s)])\[\s*\w+(?:\s*,\s*\w+)*\s*\]\s*")
-INSERT_PARTITIONS = re.compile(
-    r"\b(?:TEMPORARY\s+PARTITIONS?|PARTITIONS)\s*(?:\([^)]*\)|`[^`]*`|\w+)\s*|\bPARTITION\s+(?!\()(?:`[^`]*`|\w+)\s*",
-    re.IGNORECASE,
-)
-INSERT = re.compile(r"\s*INSERT\b", re.IGNORECASE)
 FIRST_SELECT = re.compile(r"\bSELECT\b", re.IGNORECASE)
 # A comment before the statement. Comments are stepped over one at a time, as the Glue connector does: a repeated
 # group whose body can also match the "*/" that ends it backtracks exponentially on a run of comments, which any
@@ -55,14 +50,12 @@ def statement_start(query: str) -> int:
 
 
 def parseable_statement(query: str) -> str:
-    """The statement without the clauses before its query that the parser cannot read: the label of the load, the
-    hints in brackets and, in an INSERT, the partitions written in the forms above"""
+    """The statement without the clauses before its query that the parser cannot read: the label of the load and the
+    hints in brackets"""
     start = statement_start(query)
     select = FIRST_SELECT.search(query, start)
     head_end = select.start() if select else len(query)
     head = INSERT_HINTS.sub("", LOAD_LABEL.sub("", query[start:head_end], count=1), count=1)
-    if INSERT.match(query, start):
-        head = INSERT_PARTITIONS.sub("", head, count=1)
     return query[:start] + head + query[head_end:]
 
 
