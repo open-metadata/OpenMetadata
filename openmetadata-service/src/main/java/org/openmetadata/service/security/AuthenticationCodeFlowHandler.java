@@ -1214,6 +1214,12 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
             .collect(Collectors.toUnmodifiableSet());
   }
 
+  /**
+   * A configured {@code acr_values} is a requirement, not a hint: the browser can edit it on the
+   * authorize redirect, so the ID token's {@code acr} must be exactly one of the configured values.
+   * Refresh and bearer verification do not call this, because a provider may leave {@code acr} out
+   * of a refreshed ID token (ADR:2026-11-28-a-configured-acr-values-is-a-sign-in-requirement).
+   */
   static void validateAcrIfRequired(OidcConfiguration configuration, JWTClaimsSet claimsSet)
       throws BadJOSEException {
     Set<String> expectedAcrValues = configuredAcrValues(configuration);
