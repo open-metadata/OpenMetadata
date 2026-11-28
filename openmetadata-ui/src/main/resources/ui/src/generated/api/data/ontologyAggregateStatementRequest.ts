@@ -13,12 +13,17 @@
 /**
  * Asks for a counting statement. Without a relation it counts the records of the class.
  * With a relation and a direction it returns, by default, the 8 records of the class that
- * relate to the most records along that relation, each with its count. With the measure
- * `linkCount` it returns one number, the links of the relation. A link is a pair of a
- * record of the class that binds the relation and an object key with no null part. Forward
- * from the binding class the count is every link. Inverse from the other class it is the
- * links whose object is a record of the class asked, and the row filter of the object class
- * applies only when the count starts from it.
+ * relate to the most records along that relation, each with its count. Each record's number
+ * counts its joined rows, so a pair that two rows hold counts twice. In either direction
+ * the related record must exist, with a whole key, and pass the row filter of its class,
+ * which a forward link count does not ask. So the numbers need not add up to `linkCount`.
+ * With the measure `linkCount` it returns one number, the links of the relation. A link is
+ * a pair of a record of the class that binds the relation and an object key with no null
+ * part. The record passes the row filter of its class, and a row of a link table or another
+ * contributing table counts only when it passes that table's own row filter. Forward from
+ * the binding class the count is every link. The object need not be a record. Inverse from
+ * the other class it is the links whose object is a record of the class asked, and the row
+ * filter of the object class applies only when the count starts from it.
  */
 export interface OntologyAggregateStatementRequest {
     direction?: Direction;
@@ -54,12 +59,17 @@ export enum Direction {
  * takes one, and a request that names none counts `topRecords`.
  *
  * What an aggregate over a relation counts. `topRecords` returns the 8 records of the class
- * that relate to the most records along the relation, each with its count. `linkCount`
- * returns one number, the links of the relation. A link is a pair of a record of the class
- * that binds the relation and an object key with no null part. Forward from the binding
- * class the count is every link. Inverse from the other class it is the links whose object
- * is a record of the start class, and the object need not be a record when the count starts
- * from the binding class. A request that names none asks for `topRecords`.
+ * that relate to the most records along the relation, each with its count. Each record's
+ * number counts its joined rows, so a pair that two rows hold counts twice. In either
+ * direction the related record must exist, with a whole key, and pass the row filter of its
+ * class, which a forward link count does not ask. So the numbers need not add up to
+ * `linkCount`. `linkCount` returns one number, the links of the relation. A link is a pair
+ * of a record of the class that binds the relation and an object key with no null part. The
+ * record passes the row filter of its class, and a row of a link table or another
+ * contributing table counts only when it passes that table's own row filter. Forward from
+ * the binding class the count is every link. Inverse from the other class it is the links
+ * whose object is a record of the start class, and the object need not be a record when the
+ * count starts from the binding class. A request that names none asks for `topRecords`.
  */
 export enum Measure {
     LinkCount = "linkCount",

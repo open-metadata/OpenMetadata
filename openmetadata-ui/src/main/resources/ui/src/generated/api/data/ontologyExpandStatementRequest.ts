@@ -12,9 +12,23 @@
  */
 /**
  * Asks for the statement that lists the records one record relates to along one relation.
- * The statement asks for 26 rows, and the 26th says only that more exist.
+ * The statement asks for 26 rows, and the 26th says only that more exist. It orders the
+ * related records by their key, so a client reads the next page by sending the key of the
+ * last related record it holds as `after`. The engine compares and orders with its own
+ * collation, so a client must not merge pages that came from two connections.
  */
 export interface OntologyExpandStatementRequest {
+    /**
+     * The key of the last related record the client holds, in the key order of the related
+     * class, typed as `key` is: one value for each column of the related key, each parsed as
+     * the data type of its column. The statement then returns the related records whose key
+     * comes after it. Leave it out, or send an empty list, to start at the first related
+     * record. A value of the wrong type for its column, or a number of values other than the
+     * key has, is a 400. Two keys that the engine's collation holds equal compare as one key,
+     * such as `x` and `X` under MySQL's default collation, so a page that ends on one of them
+     * starts after both and the other is skipped.
+     */
+    after?:    any[];
     direction: Direction;
     key:       any[];
     /**
