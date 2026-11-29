@@ -614,6 +614,7 @@ public class CreateTask implements TaskListener {
       }
       // Display name, description and priority stay as stored: the start variables are a snapshot
       // of the draft, so applying them on a stage advance would undo edits made since the start.
+      // ADR:2026-11-29-a-reused-workflow-task-keeps-its-stored-name-description-and-priority
       Long effectiveDueDate =
           resolveEffectiveDueDate(stageStatus, taskType, requestedPayload, requestedDueDate);
       if (effectiveDueDate != null) {
