@@ -196,6 +196,15 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
             "INSERT INTO t WITH LABEL l10 [shuffle] SELECT a FROM c",
             "INSERT INTO t WITH c AS (SELECT a FROM s /* was: WHERE x IN (SELECT y FROM z /* old */) */) SELECT a FROM c",
         ),
+        # A query in parentheses after the table is no column list: the CTE goes in front of it
+        (
+            "WITH c AS (SELECT a FROM s) INSERT INTO t (SELECT a FROM c)",
+            "INSERT INTO t WITH c AS (SELECT a FROM s) (SELECT a FROM c)",
+        ),
+        (
+            "WITH c AS (SELECT a FROM s) INSERT INTO t WITH LABEL l11 (SELECT a FROM c)",
+            "INSERT INTO t WITH c AS (SELECT a FROM s) (SELECT a FROM c)",
+        ),
         # A line comment after the CTE keeps the newline that ends it
         (
             "WITH c AS (SELECT a FROM s)\n-- nightly\nINSERT INTO t [shuffle] SELECT a FROM c",
@@ -443,6 +452,13 @@ def table_names(tables) -> set[str]:
             {"om_verify.t_uniq"},
             "om_verify.t_target",
             id="leading_cte_and_bracket_hint",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT region, amount FROM staging.orders WHERE amount > 0) "
+            "INSERT INTO sales.region_totals (SELECT region, amount AS total FROM orders)",
+            {"staging.orders"},
+            "sales.region_totals",
+            id="leading_cte_and_parenthesized_query",
         ),
         pytest.param(
             "CREATE JOB j_daily ON SCHEDULE EVERY 1 DAY DO INSERT INTO om_verify.t_target SELECT region, COUNT(*), "

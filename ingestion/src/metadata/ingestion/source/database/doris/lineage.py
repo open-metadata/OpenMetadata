@@ -28,14 +28,14 @@ from metadata.utils.db_utils import ViewLineageParserFactory
 NAME = r"(?:`(?:[^`]|``)*`|\w+)"
 # The clauses between the table of an INSERT and its query, of which SqlGlot reads only the column list and
 # `PARTITION (...)` (ADR:2026-11-28-doris-query-lineage-reads-insert-select-and-ctas). A CTE named `label` is followed
-# by AS.
+# by AS; the column list is a list of names, unlike a query in parentheses.
 INSERT_HEAD = re.compile(
     rf"INSERT\s+(?:INTO|OVERWRITE\s+TABLE)\s+(?P<table>{NAME}(?:\s*\.\s*{NAME}){{0,2}})"
     rf"(?P<branch>\s*@\s*BRANCH\s*\(\s*{NAME}\s*\))?"
     rf"(?P<partition_clause>\s*(?P<temporary>TEMPORARY\s+)?(?P<keyword>PARTITIONS?)\s*"
     rf"(?:\((?P<partitions>[^()]*)\)|(?P<partition>{NAME})))?"
     rf"(?P<label>\s*WITH\s+LABEL\s+(?!AS\b){NAME})?"
-    rf"(?P<columns>\s*\([^()]*\))?"
+    rf"(?P<columns>\s*\(\s*{NAME}(?:\s*,\s*{NAME})*\s*\))?"
     rf"(?P<hints>\s*\[[^\[\]]*\])?",
     re.IGNORECASE,
 )
