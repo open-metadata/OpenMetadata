@@ -207,7 +207,7 @@ function lookup(catalog: unknown, dottedKey: string): unknown {
 describe('i18n schemaFields keys', () => {
   it('contains exactly the designed schemaFields keys in both catalogs', async () => {
     const expected = (await expectedKeys()).map((entry) => entry.key).sort();
-    expect(expected).toHaveLength(372);
+    expect(expected).toHaveLength(366);
     expect(new Set(expected).size).toBe(expected.length);
     const enKeys = leafKeys(enUS.forms.schemaFields).map((key) => `forms.schemaFields.${key}`).sort();
     const zhKeys = leafKeys(zhCN.forms.schemaFields).map((key) => `forms.schemaFields.${key}`).sort();
@@ -224,7 +224,7 @@ describe('i18n schemaFields keys', () => {
 
   it('keeps zh-CN values translated (zh != en unless whitelisted)', async () => {
     const expected = await expectedKeys();
-    expect(expected).toHaveLength(372);
+    expect(expected).toHaveLength(366);
     const expectedKeySet = new Set(expected.map((entry) => entry.key));
     for (const key of ZH_EQUALS_EN_WHITELIST) {
       expect(expectedKeySet.has(key)).toBe(true);

@@ -88,7 +88,6 @@ def test_metadata_database_knobs_carried() -> None:
                 "storedProcedureFilterPattern": {"includes": ["^sp_"]},
                 "incremental": {"enabled": True, "lookbackDays": 3},
                 "ownerConfig": {"default": "team-a"},
-                "shardedTables": {"enabled": True},
             },
         ),
         "metadata",
@@ -115,7 +114,6 @@ def test_metadata_database_knobs_carried() -> None:
     assert source.incremental.enabled is True
     assert source.incremental.lookback_days == 3
     assert source.owner_config.default == "team-a"
-    assert source.sharded_tables.enabled is True
 
 
 def test_metadata_defaults_and_reconcile_split() -> None:

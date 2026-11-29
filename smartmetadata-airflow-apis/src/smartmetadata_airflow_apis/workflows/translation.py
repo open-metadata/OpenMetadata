@@ -249,7 +249,6 @@ _OBJECT_KNOBS: tuple[str, ...] = (
     "profileSampleConfig",
     "processingEngine",
     "lineageInformation",
-    "shardedTables",
 )
 
 # Every sourceConfig key the five pipeline schemas (plus the legacy

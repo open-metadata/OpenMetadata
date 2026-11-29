@@ -197,15 +197,6 @@ class OwnerConfig(CamelModel):
     enable_inheritance: bool = True
 
 
-class ShardedTablesConfig(CamelModel):
-    """BigQuery daily-shard grouping. Present only in the UI schema copy
-    (``smartmetadata-ui/src/ingestion/schemas/``); the in-repo spec copy
-    lacks it (C-15 stale snapshot). Omitted configuration stays disabled.
-    """
-
-    enabled: bool = False
-
-
 class LineageInformationConfig(CamelModel):
     """The dashboard/ML/pipeline metadata schemas' ``lineageInformation``."""
 
@@ -439,7 +430,6 @@ class SourceConfig(CamelModel):
     owner_config: OwnerConfig | None = None
     lineage_information: LineageInformationConfig | None = None
     default_manifest: str | None = None
-    sharded_tables: ShardedTablesConfig | None = None
     # Metadata: extraction behavior.
     use_fqn_for_filtering: bool = False
     threads: int = 1

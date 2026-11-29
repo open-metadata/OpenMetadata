@@ -233,4 +233,48 @@ describe('EntityDetailShell', () => {
     expect(wrapper.findAll('.ant-tabs-tabpane-active')).toHaveLength(1);
     wrapper.unmount();
   });
+
+  it('gives the Tabs root full width and keeps tab-bar-extra in the nav row', async () => {
+    // Official entity-detail tabs keep the nav + optional extra on one
+    // row and the panels as a full-width block underneath. The shell
+    // must not wrap the entire Tabs unit (nav and panels) in a
+    // space-between flex row, which squeezed tab bodies to the left.
+    const { wrapper } = await mountShell(
+      {
+        tabs: [
+          { key: 'overview', label: 'Overview', testId: 'tab-overview' },
+          { key: 'roles', label: 'Roles', testId: 'tab-roles' },
+        ],
+        activeTab: 'overview',
+      },
+      {
+        overview: '<p data-testid="overview-body">overview body</p>',
+        roles: '<p>roles body</p>',
+        'tab-bar-extra': '<button data-testid="tab-extra">Extra</button>',
+      },
+    );
+    const tabs = wrapper.get('[data-testid="entity-detail-tabs"]');
+    expect(tabs.classes()).toContain('entity-detail-tabs');
+    const extra = wrapper.get('[data-testid="tab-extra"]');
+    expect(extra.element.closest('.ant-tabs-nav')).not.toBeNull();
+    expect(tabs.element.contains(extra.element)).toBe(true);
+    const panel = wrapper.get('[data-testid="overview-body"]');
+    expect(panel.element.closest('.ant-tabs-tabpane')).not.toBeNull();
+    expect(panel.element.closest('.ant-tabs-nav')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('keeps the Card frame by default and can render unframed for PageLayout pages', async () => {
+    const framed = await mountShell();
+    expect(framed.wrapper.get('[data-testid="entity-detail-shell"]').classes()).toContain('ant-card');
+    expect(framed.wrapper.get('[data-testid="entity-detail-shell"]').classes()).not.toContain(
+      'entity-detail-shell--unframed',
+    );
+    framed.wrapper.unmount();
+    const bare = await mountShell({ framed: false });
+    const shell = bare.wrapper.get('[data-testid="entity-detail-shell"]');
+    expect(shell.classes()).toContain('entity-detail-shell--unframed');
+    expect(shell.classes()).not.toContain('ant-card');
+    bare.wrapper.unmount();
+  });
 });

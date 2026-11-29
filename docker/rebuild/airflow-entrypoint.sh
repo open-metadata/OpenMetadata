@@ -3,9 +3,9 @@
 # in one container (LocalExecutor, metadata DB on the shared MySQL), with
 # the SimpleAuthManager admin user the server's pipeline client logs in
 # as. Clean-room rewrite of the behaviour of the official
-# ingestion_dependency.sh (CCL): same env defaults, same export names,
-# same three-process shape, same unconditional `airflow db migrate` on
-# every start. Two deliberate differences, both documented here:
+# ingestion_dependency.sh (CCL, 对照 only, not copied): same env defaults,
+# same export names, same three-process shape, same unconditional
+# `airflow db migrate` on every start. Deliberate differences:
 #  - the admin default is admin/admin (Bai 2026-11-06 17:18: follow the
 #    official defaults exactly);
 #  - the password is passed to the inline Python through the environment
@@ -14,10 +14,19 @@
 #  - the logs dir is created explicitly before the servers start (the
 #    official script relies on migrate to create it; the mkdir only
 #    covers a failed-migrate path so the servers' own error output is
-#    still captured instead of failing on the redirect).
+#    still captured instead of failing on the redirect);
+#  - official Airflow 3 startup ordering: api-server starts first, and
+#    dag-processor + scheduler start only after the execution API on
+#    :8080 is listening. Official ingestion_dependency.sh starts all
+#    three back-to-back with no wait, which under Airflow 3 can enqueue
+#    tasks before Uvicorn accepts connections (Pre Execute SIGKILL).
+#    This gate waits for a TCP accept on 127.0.0.1:8080, not the later
+#    compose plugin /health check, and is not a product-only
+#    last_dag_logs fallback. Container readiness for compose remains
+#    `depends_on` mysql healthy plus the airflow healthcheck.
 # No `set -e`: like the official script, a failed migrate does not stop
-# the later steps. Readiness is the compose layer's job (`depends_on`
-# mysql healthy), not this script's.
+# the later steps. A failed execution-API wait does stop the script
+# (`exit 1`) so the scheduler cannot enqueue before the API listens.
 
 DB_HOST=${DB_HOST:-mysql}
 DB_PORT=${DB_PORT:-3306}
@@ -99,8 +108,32 @@ rm -f "${AIRFLOW_HOME}/airflow-webserver-monitor.pid"
 # output in the log files instead of failing on the redirect itself.
 mkdir -p "${AIRFLOW_HOME}/logs"
 
-# Start Airflow 3.x components
-echo "Starting Airflow 3.x components..."
+# Official Airflow 3 startup ordering: the scheduler must not enqueue
+# work until the execution API (api-server on :8080) is listening.
+echo "Starting Airflow 3.x api-server (execution API on :8080)..."
 nohup airflow api-server --port 8080 > "${AIRFLOW_HOME}/logs/api-server.log" 2>&1 &
+
+export AIRFLOW_EXECUTION_API_HOST="${AIRFLOW_EXECUTION_API_HOST:-127.0.0.1}"
+export AIRFLOW_EXECUTION_API_PORT="${AIRFLOW_EXECUTION_API_PORT:-8080}"
+export AIRFLOW_EXECUTION_API_WAIT_SECONDS="${AIRFLOW_EXECUTION_API_WAIT_SECONDS:-120}"
+echo "Waiting up to ${AIRFLOW_EXECUTION_API_WAIT_SECONDS}s for the execution API to listen on ${AIRFLOW_EXECUTION_API_HOST}:${AIRFLOW_EXECUTION_API_PORT}..."
+python3 -c "
+import os, socket, sys, time
+
+host = os.environ.get('AIRFLOW_EXECUTION_API_HOST', '127.0.0.1')
+port = int(os.environ.get('AIRFLOW_EXECUTION_API_PORT', '8080'))
+deadline = time.time() + int(os.environ.get('AIRFLOW_EXECUTION_API_WAIT_SECONDS', '120'))
+while time.time() < deadline:
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            print('Airflow execution API is listening on %s:%s' % (host, port))
+            sys.exit(0)
+    except OSError:
+        time.sleep(0.5)
+print('Timed out waiting for Airflow execution API on %s:%s' % (host, port), file=sys.stderr)
+sys.exit(1)
+" || exit 1
+
+echo "Starting Airflow 3.x dag-processor and scheduler..."
 nohup airflow dag-processor > "${AIRFLOW_HOME}/logs/dag-processor.log" 2>&1 &
 airflow scheduler

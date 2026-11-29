@@ -7,6 +7,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Alert, Button, Input, Modal, Spin, message } from 'ant-design-vue';
 import { entityLabel } from '@/features/crud/paging';
+import { SM_Z } from '@/theme/tokens';
 import { isPipelineRunActive } from '@/ingestion/pipelineDisplay';
 import { useIngestionLogs } from '@/ingestion/useIngestionLogs';
 import type { IngestionPipeline } from '@/types/ingestion';
@@ -93,6 +94,8 @@ async function onCopy(): Promise<void> {
     :title="title"
     :footer="null"
     width="900"
+    destroy-on-close
+    :z-index="SM_Z.modal"
     data-testid="ingestion-logs-modal"
     @cancel="emit('close')"
   >

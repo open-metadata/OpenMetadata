@@ -9,6 +9,8 @@ import Antd from 'ant-design-vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { createTestI18n } from '@/test/i18n';
 import type { CursorPagingState } from '@/catalog/servicePaging';
+import ResizablePanels from '@/components/shared/ResizablePanels.vue';
+import { COMMON_RESIZABLE_PANEL_CONFIG } from '@/components/shared/resizablePanelConstants';
 import ServiceMainTab, {
   type CursorPagingInfoProp,
   type ServiceChildRow,
@@ -567,6 +569,16 @@ describe('ServiceMainTab', () => {
     expect(headings).toEqual(['Data Products', 'Tags', 'Glossary Terms']);
     expect(panel.text()).toContain('DP One');
     expect(panel.text()).not.toContain('Custom Properties');
+    const panels = wrapper.getComponent(ResizablePanels);
+    expect(panels.props('firstPanel')).toMatchObject({
+      ...COMMON_RESIZABLE_PANEL_CONFIG.LEFT_PANEL,
+      wrapInCard: true,
+    });
+    expect(panels.props('secondPanel')).toMatchObject({
+      ...COMMON_RESIZABLE_PANEL_CONFIG.RIGHT_PANEL,
+      wrapInCard: true,
+    });
+    expect(panels.props('hideSecondPanel')).not.toBe(true);
     wrapper.unmount();
   });
 

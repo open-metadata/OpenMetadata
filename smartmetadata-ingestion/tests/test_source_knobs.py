@@ -142,8 +142,6 @@ def test_owner_config_levels() -> None:
 def test_nested_objects_reject_unknown_keys() -> None:
     with pytest.raises(ValidationError):
         _source(incremental={"enabled": True, "bogus": 1})
-    with pytest.raises(ValidationError):
-        _source(shardedTables={"enabled": True, "bogus": 1})
 
 
 def test_dead_knob_is_carried_but_has_no_reader_contract() -> None:

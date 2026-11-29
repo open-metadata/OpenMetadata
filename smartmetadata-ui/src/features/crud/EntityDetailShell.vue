@@ -31,6 +31,13 @@ const props = withDefaults(
     entityPageHeaderTestId?: string;
     isBeta?: boolean;
     learningPageId?: string;
+    /**
+     * When true (default), wrap the shell in a Card so existing entity
+     * pages keep their current chrome. Official ServiceDetailsPage uses
+     * PageLayoutV1 without a page-level card around header, tabs, and
+     * columns; service detail opts out with framed=false.
+     */
+    framed?: boolean;
   }>(),
   {
     name: '',
@@ -48,6 +55,7 @@ const props = withDefaults(
     entityPageHeaderTestId: undefined,
     isBeta: false,
     learningPageId: undefined,
+    framed: true,
   },
 );
 
@@ -82,6 +90,7 @@ const currentTab = computed(() => {
   return props.tabs[0]?.key || '';
 });
 const emptyDescription = computed(() => t('crud.empty'));
+const shellRoot = computed(() => (props.framed ? Card : 'div'));
 
 function onBreadcrumb(item: EntityBreadcrumb): void {
   if (item.to) {
@@ -100,7 +109,11 @@ function onBreadcrumb(item: EntityBreadcrumb): void {
 </script>
 
 <template>
-  <Card data-testid="entity-detail-shell">
+  <component
+    :is="shellRoot"
+    data-testid="entity-detail-shell"
+    :class="{ 'entity-detail-shell--unframed': !framed }"
+  >
     <Spin :spinning="loading">
       <Space direction="vertical" size="middle" style="width: 100%">
         <div
@@ -192,6 +205,11 @@ function onBreadcrumb(item: EntityBreadcrumb): void {
               :active-key="currentTab"
               @change="(key: string | number) => emit('update:activeTab', String(key))"
             >
+            <template v-if="$slots['tab-bar-extra']" #rightExtra>
+              <div class="entity-detail__tab-extra">
+                <slot name="tab-bar-extra" />
+              </div>
+            </template>
             <Tabs.TabPane v-for="tab in tabs" :key="tab.key" force-render>
               <!-- Official Tabs.Item puts data-testid on the tab label
                    (TestCaseClassBase labelProps.id), not the panel. -->
@@ -212,15 +230,12 @@ function onBreadcrumb(item: EntityBreadcrumb): void {
               <slot :name="tab.key" />
             </Tabs.TabPane>
             </Tabs>
-            <div v-if="$slots['tab-bar-extra']" class="entity-detail__tab-extra">
-              <slot name="tab-bar-extra" />
-            </div>
           </div>
           <slot v-else />
         </template>
       </Space>
     </Spin>
-  </Card>
+  </component>
 </template>
 
 <style scoped>
@@ -254,11 +269,19 @@ function onBreadcrumb(item: EntityBreadcrumb): void {
 }
 
 .entity-detail__tab-bar {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid var(--sm-border-secondary);
+  width: 100%;
+  min-width: 0;
+}
+
+.entity-detail-tabs {
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.entity-detail-shell--unframed {
+  width: 100%;
+  min-width: 0;
 }
 
 .entity-detail__tab-bar--with-extra {

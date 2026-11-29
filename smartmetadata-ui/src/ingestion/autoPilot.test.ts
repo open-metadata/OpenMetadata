@@ -16,6 +16,7 @@ import {
   getDayAgoStartGMTinMillis,
   isAutoPilotServiceType,
   isExcludedAutoPilotServiceType,
+  shouldTriggerAutoPilot,
 } from './autoPilot';
 
 describe('autoPilot constants (official ServiceType / Applications constants)', () => {
@@ -68,6 +69,17 @@ describe('autoPilot constants (official ServiceType / Applications constants)', 
     }
     expect(isAutoPilotServiceType('unknownService')).toBe(false);
     expect(isExcludedAutoPilotServiceType('unknownService')).toBe(false);
+  });
+
+  it('triggers AutoPilot only for official service types minus security', () => {
+    expect(shouldTriggerAutoPilot('databaseService')).toBe(true);
+    expect(shouldTriggerAutoPilot('dashboardService')).toBe(true);
+    expect(shouldTriggerAutoPilot('messagingService')).toBe(true);
+    expect(shouldTriggerAutoPilot('storageService')).toBe(true);
+    expect(shouldTriggerAutoPilot('securityService')).toBe(false);
+    expect(shouldTriggerAutoPilot('llmService')).toBe(false);
+    expect(shouldTriggerAutoPilot('mcpService')).toBe(false);
+    expect(shouldTriggerAutoPilot('unknownService')).toBe(false);
   });
 });
 

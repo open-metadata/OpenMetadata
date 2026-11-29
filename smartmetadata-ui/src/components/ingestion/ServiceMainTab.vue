@@ -23,6 +23,8 @@ import { getCountLabel } from '@/catalog/serviceCountLabel';
 import type { CursorPagingState } from '@/catalog/servicePaging';
 import SmMarkdown from '@/components/shared/SmMarkdown.vue';
 import SmTable from '@/components/shared/SmTable.vue';
+import ResizablePanels, { type AppResizablePanelConfig } from '@/components/shared/ResizablePanels.vue';
+import { COMMON_RESIZABLE_PANEL_CONFIG } from '@/components/shared/resizablePanelConstants';
 import { DEFAULT_ENTITY_PERMISSION } from '@/composables/useEntityPermissions';
 import { toTagLabel } from '@/governance/assetPatch';
 import {
@@ -514,10 +516,26 @@ async function saveDataProductsEdit(): Promise<void> {
     savingDataProducts.value = false;
   }
 }
+
+const leftPanel: AppResizablePanelConfig = {
+  ...COMMON_RESIZABLE_PANEL_CONFIG.LEFT_PANEL,
+  className: 'entity-resizable-panel-container',
+  wrapInCard: true,
+};
+const rightPanel: AppResizablePanelConfig = {
+  ...COMMON_RESIZABLE_PANEL_CONFIG.RIGHT_PANEL,
+  className: 'entity-resizable-right-panel-container entity-resizable-panel-container',
+  wrapInCard: true,
+};
 </script>
 
 <template>
-  <div class="service-main-tab">
+  <ResizablePanels
+    class-name="service-main-tab"
+    :first-panel="leftPanel"
+    :second-panel="rightPanel"
+  >
+    <template #first>
     <div class="service-main-tab__content">
       <section data-testid="description-container" class="service-main-tab__description">
         <template v-if="editingDescription">
@@ -682,7 +700,9 @@ async function saveDataProductsEdit(): Promise<void> {
         />
       </div>
     </div>
+    </template>
 
+    <template #second>
     <aside data-testid="entity-right-panel" class="service-main-tab__panel">
       <section v-if="showDataProducts" class="service-main-tab__face">
         <h3>{{ t('explore.facets.dataProduct') }}</h3>
@@ -827,24 +847,16 @@ async function saveDataProductsEdit(): Promise<void> {
         </template>
       </section>
     </aside>
-  </div>
+    </template>
+  </ResizablePanels>
 </template>
 
 <style scoped>
-.service-main-tab {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-}
-
 .service-main-tab__content {
-  flex: 1 1 480px;
   min-width: 0;
 }
 
 .service-main-tab__panel {
-  flex: 0 0 300px;
-  min-width: 260px;
   display: flex;
   flex-direction: column;
   gap: 20px;

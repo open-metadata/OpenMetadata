@@ -270,24 +270,21 @@ async function resolveWorkflowSchema(
  * Port of official `getSchemaByWorkflowType` (minus the custom
  * properties — see `getWorkflowCustomProperties`): the pipeline schema
  * for a `(pipelineType, serviceCategory)` pair, with official's
- * schema-level omissions applied. `shardedTables` is omitted unless
- * the service type is BigQuery (`IngestionWorkflowForm`); the six
- * ElasticSearch-connection fields are omitted for
- * `elasticSearchReindex` pipelines.
+ * schema-level omissions applied. The six ElasticSearch-connection
+ * fields are omitted for `elasticSearchReindex` pipelines. Official
+ * dropped `shardedTables` from the metadata schema, so there is no
+ * BigQuery special-case.
  */
 export async function getSchemaByWorkflowType(
   pipelineType: PipelineType,
   serviceCategory: ServiceCategory | undefined,
-  serviceType?: string,
+  _serviceType?: string,
 ): Promise<RjsfSchema> {
   const schema = await resolveWorkflowSchema(pipelineType, serviceCategory);
   if (!schema.properties) {
     return schema;
   }
   const properties = { ...schema.properties };
-  if (serviceType !== 'BigQuery') {
-    delete properties.shardedTables;
-  }
   if (pipelineType === 'elasticSearchReindex') {
     for (const field of ELASTIC_SEARCH_OMITTED_FIELDS) {
       delete properties[field];

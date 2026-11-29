@@ -559,28 +559,17 @@ describe('SchemaDrivenSourceConfigForm i18n keys', () => {
     en.wrapper.unmount();
   });
 
-  it('renders shardedTables in Chinese for BigQuery only', async () => {
+  it('does not render shardedTables, including for BigQuery', async () => {
     const bigQuery = await mountI18nForm({
       pipelineType: 'metadata',
       serviceType: 'BigQuery',
       locale: 'zh-CN',
     });
     await expandSection(bigQuery.wrapper, 'scope');
-    const group = bigQuery.wrapper.find('[data-testid="schema-field-shardedTables"]');
-    expect(group.exists()).toBe(true);
-    expect(group.text()).toContain('分片表');
-    expect(group.text()).toContain('分片表分组');
+    expect(bigQuery.wrapper.find('[data-testid="schema-field-shardedTables"]').exists()).toBe(
+      false,
+    );
     bigQuery.wrapper.unmount();
-
-    const bigQueryEn = await mountI18nForm({
-      pipelineType: 'metadata',
-      serviceType: 'BigQuery',
-    });
-    await expandSection(bigQueryEn.wrapper, 'scope');
-    const groupEn = bigQueryEn.wrapper.find('[data-testid="schema-field-shardedTables"]');
-    expect(groupEn.text()).toContain('Sharded Tables');
-    expect(groupEn.text()).toContain('Group Sharded Tables');
-    bigQueryEn.wrapper.unmount();
 
     const mysql = await mountI18nForm({ pipelineType: 'metadata', locale: 'zh-CN' });
     expect(mysql.wrapper.find('[data-testid="schema-field-shardedTables"]').exists()).toBe(false);

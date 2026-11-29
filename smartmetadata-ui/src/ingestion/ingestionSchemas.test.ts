@@ -29,10 +29,10 @@ import { startCase } from '@/utils/text';
  * The default-seeding expectations below are ground truth from running
  * `@rjsf/utils@5.24.13` `getDefaultFormState` (the pin's version)
  * against the vendored schemas — see `/tmp/rjsf-probe/probe*.cjs`.
- * The resolver omits `shardedTables` for non-BigQuery services and the
- * six ElasticSearch-connection fields for `elasticSearchReindex`
- * pipelines, so those keys are absent from the resolved-schema
- * expectations even though the raw-schema probe seeds them.
+ * The resolver omits the six ElasticSearch-connection fields for
+ * `elasticSearchReindex` pipelines, so those keys are absent from the
+ * resolved-schema expectations even though the raw-schema probe seeds
+ * them. Official metadata schemas no longer include `shardedTables`.
  */
 describe('ingestion schemas', () => {
   it('resolves the metadata schema per service category', async () => {
@@ -78,11 +78,16 @@ describe('ingestion schemas', () => {
     expect(storage.properties?.bucketFilterPattern).toBeDefined();
   });
 
-  it('omits shardedTables unless the service type is BigQuery', async () => {
+  it('does not expose shardedTables, including for BigQuery', async () => {
     const plain = await getSchemaByWorkflowType('metadata', 'DATABASE_SERVICES', 'Postgres');
     expect(plain.properties?.shardedTables).toBeUndefined();
     const bigQuery = await getSchemaByWorkflowType('metadata', 'DATABASE_SERVICES', 'BigQuery');
-    expect(bigQuery.properties?.shardedTables).toBeDefined();
+    expect(bigQuery.properties?.shardedTables).toBeUndefined();
+  });
+
+  it('resolves dashboard metadata without includeCustomProperties', async () => {
+    const dashboard = await getSchemaByWorkflowType('metadata', 'DASHBOARD_SERVICES');
+    expect(dashboard.properties?.includeCustomProperties).toBeUndefined();
   });
 
   it('omits the ElasticSearch-connection fields for elasticSearchReindex', async () => {
@@ -127,15 +132,15 @@ describe('ingestion schemas', () => {
     });
   });
 
-  it('seeds shardedTables for BigQuery and fills saved values on edit', async () => {
+  it('fills saved database metadata values on edit without seeding shardedTables', async () => {
     const schema = await getSchemaByWorkflowType('metadata', 'DATABASE_SERVICES', 'BigQuery');
     const seeded = applySchemaDefaults(schema, {});
-    expect(seeded.shardedTables).toEqual({ enabled: false });
+    expect(seeded.shardedTables).toBeUndefined();
     // A saved config wins over defaults; missing defaults still fill in.
     const edited = applySchemaDefaults(schema, { type: 'DatabaseMetadata', includeViews: true });
     expect(edited.includeViews).toBe(true);
     expect(edited.markDeletedTables).toBe(true);
-    expect(edited.shardedTables).toEqual({ enabled: false });
+    expect(edited.shardedTables).toBeUndefined();
   });
 
   it('seeds profiler defaults exactly like RJSF', async () => {

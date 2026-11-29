@@ -6,7 +6,7 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""The 109-key knob census, as a regression test (T-F5).
+"""The 108-key knob census, as a regression test (T-F5).
 
 The census used to exist only as a one-off audit log. These tests
 load the 17 openmetadata-spec pipeline schemas plus the UI schema
@@ -15,8 +15,8 @@ so "0 unaccounted" stays true by construction: a schema that gains a
 key fails the census until translation accounts for it. Expected key
 lists are never hardcoded — every expectation is derived from the
 schema files plus the knob tables themselves. The recount method: 108
-distinct keys across the 17 spec schemas, plus exactly one UI-only key
-carried as an object knob, for 109 total.
+distinct keys across the 17 spec schemas, and the UI schema copies
+declare no additional keys.
 """
 
 from __future__ import annotations
@@ -129,11 +129,10 @@ def test_census_counts_reproduce() -> None:
     assert len(_PIPELINE_SCHEMA_FILES) == 17
     assert len(_SPEC_KEYS) == 108
     ui_only = _UI_KEYS - _SPEC_KEYS
-    assert len(ui_only) == 1
-    # The single UI-only key is carried as an object knob, so it is
-    # accounted for by the knob tables, not by a special case.
-    assert ui_only <= set(_OBJECT_KNOBS)
-    assert len(_ALL_SCHEMA_KEYS) == 109
+    # Official UI metadata schemas no longer declare keys the in-repo
+    # spec does not (shardedTables was the last UI-only object knob).
+    assert ui_only == set()
+    assert len(_ALL_SCHEMA_KEYS) == 108
 
 
 def test_every_schema_key_is_known() -> None:

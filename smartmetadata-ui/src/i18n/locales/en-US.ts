@@ -7735,10 +7735,6 @@ const enUS = {
         dataModelFilterPattern: {
           description: 'Regex exclude or include data models that matches the pattern.',
         },
-        includeCustomProperties: {
-          description: 'Optional configuration to toggle the ingestion of source-specific custom properties (e.g. the app views, last run status, run time and refresh time of Hex projects) onto the dashboard extension. The custom property definitions are shared by every dashboard in OpenMetadata, so this is disabled by default.',
-          label: 'Include Custom Properties',
-        },
         includeDataModels: {
           description: 'Optional configuration to toggle the ingestion of data models.',
           label: 'Include Data Models',
@@ -7949,14 +7945,6 @@ const enUS = {
         },
         schemaFilterPattern: {
           description: 'Regex to only include/exclude schemas that matches the pattern.',
-        },
-        shardedTables: {
-          description: 'BigQuery daily shard grouping. Omitted configuration remains disabled.',
-          enabled: {
-            description: 'Group BigQuery daily shards into a stable logical table using the newest shard for columns and execution.',
-            label: 'Group Sharded Tables',
-          },
-          label: 'Sharded Tables',
         },
         storedProcedureFilterPattern: {
           description: 'Regex to only include/exclude stored procedures that matches the pattern.',

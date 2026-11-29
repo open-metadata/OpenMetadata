@@ -623,6 +623,52 @@ describe('ServiceDetailView', () => {
     expect(document.body.querySelector('[data-testid="run-history-drawer"]')).toBeNull();
   });
 
+  it('wraps the service page in PageLayout without a page-level card', async () => {
+    const { wrapper } = await mountView();
+    expect(wrapper.find('[data-testid="page-layout"]').exists()).toBe(true);
+    const shell = wrapper.get('[data-testid="entity-detail-shell"]');
+    expect(shell.classes()).toContain('entity-detail-shell--unframed');
+    expect(shell.classes()).not.toContain('ant-card');
+  });
+
+  it('stacks the raw-logs modal above the open run-history drawer', async () => {
+    const { wrapper } = await mountView();
+    expect(document.body.querySelector('[data-testid="ingestion-logs-modal"]')).toBeNull();
+    await wrapper.find('[data-testid="view-run-history-button"]').trigger('click');
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="run-history-drawer"]')).not.toBeNull();
+    // The raw-logs control stays disabled until the orchestrator probe
+    // settles; wait for that official-aligned enabled state, then click.
+    await vi.waitFor(() => {
+      const button = document.body.querySelector<HTMLButtonElement>('[data-testid="raw-logs-button"]');
+      expect(button).not.toBeNull();
+      expect(button!.disabled).toBe(false);
+    });
+    // The drawer also fetches run history; wait for that to settle so
+    // the click lands on the live button node, not a replaced one.
+    await flushPromises();
+    const rawLogs = document.body.querySelector<HTMLButtonElement>('[data-testid="raw-logs-button"]');
+    expect(rawLogs).not.toBeNull();
+    expect(rawLogs!.disabled).toBe(false);
+    rawLogs!.click();
+    await flushPromises();
+    await vi.waitFor(() => {
+      const modal =
+        document.body.querySelector('[data-testid="ingestion-logs-modal"]') ||
+        document.body.querySelector('[data-testid="log-viewer-search"]') ||
+        document.body.querySelector('.ant-modal-wrap');
+      expect(modal).not.toBeNull();
+    });
+    expect(document.body.querySelector('[data-testid="run-history-drawer"]')).not.toBeNull();
+    const modalWrap = document.body.querySelector('.ant-modal-wrap') as HTMLElement | null;
+    const drawer = document.body.querySelector('.ant-drawer') as HTMLElement | null;
+    expect(modalWrap).not.toBeNull();
+    expect(drawer).not.toBeNull();
+    const modalZ = Number(modalWrap!.style.zIndex || getComputedStyle(modalWrap!).zIndex);
+    const drawerZ = Number(drawer!.style.zIndex || getComputedStyle(drawer!).zIndex);
+    expect(modalZ).toBeGreaterThan(drawerZ);
+  });
+
   it('renders the structured connection details and attributes card on the connection tab', async () => {
     const { wrapper } = await mountView({ tab: 'connection' });
     expect(wrapper.find('[data-testid="service-connection-details"]').exists()).toBe(true);

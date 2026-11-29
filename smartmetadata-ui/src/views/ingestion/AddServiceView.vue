@@ -23,7 +23,7 @@ import ServiceFlowStepper from '@/components/ingestion/ServiceFlowStepper.vue';
 import ServiceLogo from '@/components/ingestion/ServiceLogo.vue';
 import ServiceNameCard from '@/components/ingestion/ServiceNameCard.vue';
 import { useNavigationGuard } from '@/composables/useNavigationGuard';
-import { AUTO_PILOT_APP_NAME, isExcludedAutoPilotServiceType } from '@/ingestion/autoPilot';
+import { AUTO_PILOT_APP_NAME, shouldTriggerAutoPilot } from '@/ingestion/autoPilot';
 import { createEmptyServiceForm, entityTypeForKind } from '@/ingestion/connections';
 import { connectionDisplayHost } from '@/ingestion/connectionFields';
 import { useFieldFocus } from '@/ingestion/fieldFocus';
@@ -338,7 +338,7 @@ async function handleFiltersSave(filterValues: Record<string, FilterPatternConfi
     });
     createdFqn = created.fullyQualifiedName;
     const entityType = entityTypeForKind(form.kind);
-    if (!isExcludedAutoPilotServiceType(entityType)) {
+    if (shouldTriggerAutoPilot(entityType)) {
       await triggerAutoPilotApplication(entityType, created.fullyQualifiedName);
       message.success(t('ingestion.agents.autoPilotTriggeredMessage'), 5);
     }

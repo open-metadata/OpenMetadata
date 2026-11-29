@@ -13,10 +13,9 @@
  * a3012259ca): the application name the wizard and the service header
  * trigger, the workflow definition whose instances gate the header
  * button, and the service entity types AutoPilot applies to. The fork
- * has two service kinds outside the pin list — `llmService` and
- * `mcpService` — which therefore get no Trigger AutoPilot button
- * (the wizard trigger is exclusion-only, so it still applies to them,
- * matching the pin).
+ * has two service kinds outside the official list — `llmService` and
+ * `mcpService` — which get neither the header Trigger AutoPilot
+ * button nor the add-service wizard AutoPilot trigger.
  */
 
 export const AUTO_PILOT_APP_NAME = 'AutoPilotApplication';
@@ -47,6 +46,16 @@ export function isAutoPilotServiceType(entityType: string): boolean {
 
 export function isExcludedAutoPilotServiceType(entityType: string): boolean {
   return (EXCLUDE_AUTO_PILOT_SERVICE_TYPES as readonly string[]).includes(entityType);
+}
+
+/**
+ * Whether creating or triggering AutoPilot is allowed for this entity
+ * type: official AutoPilot service types minus the official exclusion
+ * list (`securityService`). Product-only `llmService` / `mcpService`
+ * are outside `AUTO_PILOT_SERVICE_TYPES` and must not be triggered.
+ */
+export function shouldTriggerAutoPilot(entityType: string): boolean {
+  return isAutoPilotServiceType(entityType) && !isExcludedAutoPilotServiceType(entityType);
 }
 
 /**

@@ -99,7 +99,6 @@ export const OPTIONAL_SCOPE_PROPERTIES = new Set([
 
 /** Official INGESTION_BOOLEAN_CONFIG_FIELDS (ServiceType.constant.ts). */
 export const INGESTION_BOOLEAN_CONFIG_FIELDS = [
-  'shardedTables',
   'includeTables',
   'includeViews',
   'includeTags',
