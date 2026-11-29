@@ -24,18 +24,34 @@ from metadata.ingestion.source.database.doris.query_parser import DorisQueryPars
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.utils.db_utils import ViewLineageParserFactory
 
-# `INSERT INTO t [PARTITION (...)] [WITH LABEL l] [(columns)] [[hints]] SELECT ...`: SqlGlot fails on the label of
-# the load and on the hints in brackets, and SqlFluff then reads no source or no target table. A CTE named `label` is
-# followed by AS. The hints follow a space or the column list, unlike a bracket inside a quoted name. Partitions
-# written as `TEMPORARY PARTITION`, `PARTITIONS` or a name without parentheses fail the same way but stay: without
-# them the stored statement would read as a write to the whole table.
-LOAD_LABEL = re.compile(r"\bWITH\s+LABEL\s+(?!AS\b)(?:`[^`]*`|\w+)\s*", re.IGNORECASE)
-INSERT_HINTS = re.compile(r"(?<=[\s)])\[\s*\w+(?:\s*,\s*\w+)*\s*\]\s*")
-FIRST_SELECT = re.compile(r"\bSELECT\b", re.IGNORECASE)
+NAME = r"(?:`(?:[^`]|``)*`|\w+)"
+# The clauses of `INSERT (INTO | OVERWRITE TABLE) t [@branch(b)] [<partitions>] [WITH LABEL l] [(columns)] [[hints]]`
+# before its query. SqlGlot fails on all but the column list and `PARTITION (...)`, and SqlFluff then reads no source
+# or no target table, so the branch, the label of the load and the hints in brackets are dropped, and a temporary
+# partition, `PARTITIONS (...)` and a partition named without parentheses are written as `PARTITION (...)`: with the
+# partitions the stored statement still reads as a write to them, not to the whole table. A CTE named `label` is
+# followed by AS. Only the INSERT itself is rewritten, not a CTE before it, the query or a CTAS.
+INSERT_HEAD = re.compile(
+    rf"\s*INSERT\s+(?:INTO|OVERWRITE\s+TABLE)\s+(?P<table>{NAME}(?:\s*\.\s*{NAME}){{0,2}})"
+    rf"(?P<branch>\s*@\s*BRANCH\s*\(\s*{NAME}\s*\))?"
+    rf"(?P<partition_clause>\s*(?P<temporary>TEMPORARY\s+)?(?P<keyword>PARTITIONS?)\s*"
+    rf"(?:\((?P<partitions>[^()]*)\)|(?P<partition>{NAME})))?"
+    rf"(?P<label>\s*WITH\s+LABEL\s+(?!AS\b){NAME})?"
+    rf"(?P<columns>\s*\([^()]*\))?"
+    rf"(?P<hints>\s*\[[^\[\]]*\])?",
+    re.IGNORECASE,
+)
 # A comment before the statement. Comments are stepped over one at a time, as the Glue connector does: a repeated
 # group whose body can also match the "*/" that ends it backtracks exponentially on a run of comments, which any
 # user who can run an INSERT can write into the query log.
 LEADING_COMMENT = re.compile(r"\s*(?:/\*.*?\*/|--[^\n]*)", re.DOTALL)
+LEADING_CTE = re.compile(r"\s*WITH\b", re.IGNORECASE)
+# What the search for the INSERT after a leading CTE steps over: strings, quoted names and comments, each up to its end
+# or to the end of the statement, so that every character is read once, and parentheses, whose depth it counts
+CTE_TOKEN = re.compile(
+    r"'(?:[^'\\]|\\.)*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|`[^`]*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\n]*|[()]|\bINSERT\b",
+    re.IGNORECASE | re.DOTALL,
+)
 # `CREATE [OR REPLACE] VIEW` and `CREATE MATERIALIZED VIEW`. Their DDL matches the CTAS pattern when the name, a
 # property or a comment holds "table"; view lineage reads their current definitions instead.
 VIEW_DDL = re.compile(r"\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\b", re.IGNORECASE)
@@ -49,14 +65,38 @@ def statement_start(query: str) -> int:
     return position
 
 
-def parseable_statement(query: str) -> str:
-    """The statement without the clauses before its query that the parser cannot read: the label of the load and the
-    hints in brackets"""
+def insert_start(query: str) -> int | None:
+    """Where the INSERT starts: after any comments and after a CTE that leads it, `WITH c AS (...) INSERT ...`"""
     start = statement_start(query)
-    select = FIRST_SELECT.search(query, start)
-    head_end = select.start() if select else len(query)
-    head = INSERT_HINTS.sub("", LOAD_LABEL.sub("", query[start:head_end], count=1), count=1)
-    return query[:start] + head + query[head_end:]
+    if LEADING_CTE.match(query, start) is None:
+        return start
+    depth = 0
+    for token in CTE_TOKEN.finditer(query, start):
+        if token.group() == "(":
+            depth += 1
+        elif token.group() == ")":
+            depth -= 1
+        elif depth == 0 and token.group().upper() == "INSERT":
+            return token.start()
+    return None
+
+
+def parseable_statement(query: str) -> str:
+    """The statement with the clauses of its INSERT that the parser cannot read dropped or rewritten"""
+    start = insert_start(query)
+    head = INSERT_HEAD.match(query, start) if start is not None else None
+    if head is None:
+        return query
+    rewritten = query[: head.end("table")]
+    if head["branch"]:
+        rewritten += f" /* {head['branch'].strip()} */"
+    if head["partition_clause"]:
+        if head["temporary"] or head["partition"] or head["keyword"].upper() == "PARTITIONS":
+            partitions = head["partition"] or head["partitions"].strip()
+            rewritten += f"{' /* TEMPORARY */' if head['temporary'] else ''} PARTITION ({partitions})"
+        else:
+            rewritten += head["partition_clause"]
+    return rewritten + (head["columns"] or "") + query[head.end() :]
 
 
 def is_view_ddl(query: str) -> bool:
@@ -74,13 +114,14 @@ class DorisLineageSource(DorisQueryParserSource, LineageSource):
 
     # Not filtered on is_internal: Doris marks a session internal for good once it runs SHOW TABLE STATUS
     # (ADR:2026-11-20-doris-usage-reads-the-audit-log-in-doris-time). Statistics collection writes with INSERT
-    # from an internal session in __internal_schema. The DDL of views and materialized views is dropped below.
+    # from an internal session in __internal_schema. A CTAS can leave out AS. The DDL of views and materialized
+    # views is dropped below.
     filters = """AND stmt_type IN ('INSERT', 'CREATE')
   AND NOT (is_internal = 1 AND db = '__internal_schema')
   AND (
     LOWER(stmt) LIKE '%%insert%%into%%select%%'
     OR LOWER(stmt) LIKE '%%insert%%overwrite%%select%%'
-    OR LOWER(stmt) LIKE '%%create%%table%%as%%select%%'
+    OR LOWER(stmt) LIKE '%%create%%table%%select%%'
   )"""
 
     def prepare(self):

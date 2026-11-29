@@ -83,7 +83,8 @@ def test_lineage_reads_insert_select_and_ctas(filter_condition, end_of_filters):
     # Statistics collection; a session marked internal by SHOW TABLE STATUS still counts
     assert "AND NOT (is_internal = 1 AND db = '__internal_schema')" in sql
     assert "is_internal = 0" not in sql
-    for statement in ("insert%%into%%select", "insert%%overwrite%%select", "create%%table%%as%%select"):
+    # A CTAS can leave out AS
+    for statement in ("insert%%into%%select", "insert%%overwrite%%select", "create%%table%%select"):
         assert f"LOWER(stmt) LIKE '%%{statement}%%'" in sql
     # Materialized views get their lineage from their definition; their DDL is dropped after the read (see below)
     assert "materialized" not in sql.lower()
@@ -130,7 +131,7 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
         # The hints in brackets, after the table, the label or the column list
         ("INSERT INTO t [noshuffle] SELECT a FROM s", "INSERT INTO t SELECT a FROM s"),
         ("INSERT INTO t WITH LABEL l5 (a) [shuffle] SELECT a FROM s", "INSERT INTO t (a) SELECT a FROM s"),
-        ("insert into t (a, b)[ shuffle , streaming ] select a, b from s", "insert into t (a, b)select a, b from s"),
+        ("insert into t (a, b)[ shuffle , streaming ] select a, b from s", "insert into t (a, b) select a, b from s"),
         # A bracket inside a quoted name, and an array in the query, are left alone
         ("INSERT INTO `t[1]` SELECT a FROM s", "INSERT INTO `t[1]` SELECT a FROM s"),
         ("INSERT INTO t SELECT [1, 2] FROM s", "INSERT INTO t SELECT [1, 2] FROM s"),
@@ -139,9 +140,63 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
             "/* select new orders */ INSERT INTO t WITH LABEL l7 SELECT a FROM s",
             "/* select new orders */ INSERT INTO t SELECT a FROM s",
         ),
+        # Partitions are written as PARTITION (...), the one way the parser reads; TEMPORARY stays as a comment
+        (
+            "INSERT INTO t TEMPORARY PARTITION (tp1) SELECT a FROM s",
+            "INSERT INTO t /* TEMPORARY */ PARTITION (tp1) SELECT a FROM s",
+        ),
+        (
+            "INSERT INTO t temporary partitions (tp1, tp2) WITH LABEL l8 SELECT a FROM s",
+            "INSERT INTO t /* TEMPORARY */ PARTITION (tp1, tp2) SELECT a FROM s",
+        ),
+        ("INSERT INTO t PARTITIONS (p1, p2) SELECT a FROM s", "INSERT INTO t PARTITION (p1, p2) SELECT a FROM s"),
+        (
+            "INSERT INTO t PARTITION p1 (a) [shuffle] SELECT a FROM s",
+            "INSERT INTO t PARTITION (p1) (a) SELECT a FROM s",
+        ),
+        (
+            "INSERT INTO t TEMPORARY PARTITION `tp-1` SELECT a FROM s",
+            "INSERT INTO t /* TEMPORARY */ PARTITION (`tp-1`) SELECT a FROM s",
+        ),
+        (
+            "INSERT OVERWRITE TABLE t PARTITIONS (*) SELECT a FROM s",
+            "INSERT OVERWRITE TABLE t PARTITION (*) SELECT a FROM s",
+        ),
+        # Those the parser reads are left as written: auto-detected and static partitions
+        (
+            "INSERT OVERWRITE TABLE t PARTITION(*) SELECT a FROM s",
+            "INSERT OVERWRITE TABLE t PARTITION(*) SELECT a FROM s",
+        ),
+        (
+            "INSERT INTO t PARTITION (dt = '2026-11-29') SELECT a FROM s",
+            "INSERT INTO t PARTITION (dt = '2026-11-29') SELECT a FROM s",
+        ),
+        # A table and a column named partitions
+        ("INSERT INTO partitions (partitions) SELECT a FROM s", "INSERT INTO partitions (partitions) SELECT a FROM s"),
+        # The branch of the table stays as a comment
+        ("INSERT INTO db.t@branch(b1) SELECT a FROM s", "INSERT INTO db.t /* @branch(b1) */ SELECT a FROM s"),
+        # The INSERT after a CTE, wherever the CTE holds parentheses, an "insert" or brackets
+        (
+            "WITH c AS (SELECT a FROM s) INSERT INTO t [shuffle] SELECT a FROM c",
+            "WITH c AS (SELECT a FROM s) INSERT INTO t SELECT a FROM c",
+        ),
+        (
+            "with c as (select ')insert into x [y]' as a, max(b) from s) insert into t with label l9 select a from c",
+            "with c as (select ')insert into x [y]' as a, max(b) from s) insert into t select a from c",
+        ),
+        # A CTE that leads no INSERT is left as written
+        (
+            "WITH c AS (SELECT 'insert into x [y]' AS a FROM s) SELECT a FROM c",
+            "WITH c AS (SELECT 'insert into x [y]' AS a FROM s) SELECT a FROM c",
+        ),
+        # A CTAS is left as written, its comment too
+        (
+            "CREATE TABLE t2 COMMENT 'nightly [etl] copy, with label x' AS SELECT a FROM s",
+            "CREATE TABLE t2 COMMENT 'nightly [etl] copy, with label x' AS SELECT a FROM s",
+        ),
     ],
 )
-def test_clauses_the_parser_cannot_read_are_removed(statement, parsed):
+def test_clauses_the_parser_cannot_read_are_rewritten(statement, parsed):
     assert parseable_statement(statement) == parsed
 
 
@@ -177,6 +232,7 @@ def test_query_log_rows_become_lineage_queries():
     ("statement", "read"),
     [
         pytest.param("CREATE TABLE t_ctas AS SELECT region FROM t_uniq", True, id="ctas"),
+        pytest.param("CREATE TABLE t_copy SELECT region FROM t_uniq", True, id="ctas_without_as"),
         pytest.param(
             "CREATE TABLE t_views AS SELECT mv_name FROM materialized_view_log",
             True,
@@ -306,6 +362,49 @@ def table_names(tables) -> set[str]:
             {"om_verify.t_uniq"},
             "om_verify.t_target",
             id="comment_holding_select",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_types TEMPORARY PARTITION (tp202601) SELECT * FROM om_verify.t_types WHERE k_id > 0",
+            {"om_verify.t_types"},
+            "om_verify.t_types",
+            id="temporary_partition",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_types PARTITIONS (p202601, p202602) SELECT * FROM om_verify.t_types WHERE k_id > 0",
+            {"om_verify.t_types"},
+            "om_verify.t_types",
+            id="partitions",
+        ),
+        pytest.param(
+            "INSERT INTO om_verify.t_types PARTITION p202601 SELECT * FROM om_verify.t_types WHERE k_id > 0",
+            {"om_verify.t_types"},
+            "om_verify.t_types",
+            id="partition_without_parentheses",
+        ),
+        pytest.param(
+            "INSERT OVERWRITE TABLE om_verify.t_types PARTITIONS (*) SELECT * FROM om_verify.t_types WHERE k_id > 0",
+            {"om_verify.t_types"},
+            "om_verify.t_types",
+            id="auto_detected_partitions",
+        ),
+        pytest.param(
+            "INSERT INTO iceberg_prod.sales.orders@branch(audit) SELECT * FROM om_verify.t_orders",
+            {"om_verify.t_orders"},
+            "iceberg_prod.sales.orders",
+            id="branch",
+        ),
+        pytest.param(
+            "WITH s AS (SELECT region, score FROM om_verify.t_uniq) INSERT INTO om_verify.t_target [shuffle] "
+            "SELECT region, SUM(score) FROM s GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="leading_cte_and_bracket_hint",
+        ),
+        pytest.param(
+            "CREATE TABLE om_verify.t_copy DISTRIBUTED BY HASH(region) BUCKETS 1 SELECT region, score FROM om_verify.t_uniq",
+            {"om_verify.t_uniq"},
+            "om_verify.t_copy",
+            id="create_table_select_without_as",
         ),
         pytest.param(
             "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM om_verify.t_uniq "
