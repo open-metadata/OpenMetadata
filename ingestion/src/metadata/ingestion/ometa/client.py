@@ -435,9 +435,9 @@ class REST:
         Returns:
             Response
         """
-        return self._request(
-            "GET", path, data, headers=headers, **({"retries": retries} if retries is not None else {})
-        )
+        if retries is None:
+            return self._request("GET", path, data, headers=headers)
+        return self._request("GET", path, data, headers=headers, retries=retries)
 
     def get_raw(
         self,
@@ -555,9 +555,9 @@ class REST:
         Returns:
             Response
         """
-        return self._request(
-            "PUT", path, data, json=json, headers=headers, **({"retries": retries} if retries is not None else {})
-        )
+        if retries is None:
+            return self._request("PUT", path, data, json=json, headers=headers)
+        return self._request("PUT", path, data, json=json, headers=headers, retries=retries)
 
     def patch(self, path, data=None, headers=None):
         """
