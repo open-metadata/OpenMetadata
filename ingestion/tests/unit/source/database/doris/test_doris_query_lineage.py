@@ -13,6 +13,7 @@ Doris query lineage: the `INSERT ... SELECT` and `CREATE TABLE ... AS SELECT` st
 `__internal_schema.audit_log`
 """
 
+import time
 from copy import deepcopy
 from datetime import datetime
 from unittest.mock import MagicMock, patch
@@ -175,14 +176,19 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
         ("INSERT INTO partitions (partitions) SELECT a FROM s", "INSERT INTO partitions (partitions) SELECT a FROM s"),
         # The branch of the table stays as a comment
         ("INSERT INTO db.t@branch(b1) SELECT a FROM s", "INSERT INTO db.t /* @branch(b1) */ SELECT a FROM s"),
-        # The INSERT after a CTE, wherever the CTE holds parentheses, an "insert" or brackets
+        # A CTE that leads the INSERT moves in front of its query, wherever it holds parentheses, an "insert" or
+        # brackets
         (
             "WITH c AS (SELECT a FROM s) INSERT INTO t [shuffle] SELECT a FROM c",
-            "WITH c AS (SELECT a FROM s) INSERT INTO t SELECT a FROM c",
+            "INSERT INTO t WITH c AS (SELECT a FROM s) SELECT a FROM c",
         ),
         (
             "with c as (select ')insert into x [y]' as a, max(b) from s) insert into t with label l9 select a from c",
-            "with c as (select ')insert into x [y]' as a, max(b) from s) insert into t select a from c",
+            "insert into t with c as (select ')insert into x [y]' as a, max(b) from s) select a from c",
+        ),
+        (
+            "/* nightly */ WITH c AS (SELECT a FROM s) INSERT INTO t PARTITIONS (p1) (a) SELECT a FROM c",
+            "/* nightly */ INSERT INTO t PARTITION (p1) (a) WITH c AS (SELECT a FROM s) SELECT a FROM c",
         ),
         # A CTE that leads no INSERT is left as written
         (
@@ -198,6 +204,17 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
 )
 def test_clauses_the_parser_cannot_read_are_rewritten(statement, parsed):
     assert parseable_statement(statement) == parsed
+
+
+def test_a_crafted_cte_does_not_stall_the_search_for_the_insert():
+    """A string that ended at a backslash at the end of the statement matched nowhere, and the search started over at
+    each quote: quadratic in a statement the query log keeps up to 2 MB, 8.6 s at 64 KB"""
+    crafted = "WITH c AS (SELECT 1 AS a /* x /* y */ " + "'\\" * 50000 + " */) INSERT INTO t SELECT a FROM c -- \\"
+
+    start = time.perf_counter()
+    parseable_statement(crafted)
+
+    assert time.perf_counter() - start < 5
 
 
 def query_log_row(query_text: str) -> MagicMock:
@@ -436,16 +453,31 @@ def test_doris_write_statements_parse_into_table_lineage(statement, sources, tar
     assert table_names(parser.target_tables) == {target}
 
 
-@pytest.mark.parametrize("label", ["", "WITH LABEL lbl_2 "])
-def test_doris_insert_with_a_column_list_links_every_column(label):
-    statement = (
-        f"INSERT INTO om_verify.t_target {label}(region, total) SELECT u.region, SUM(t.c_dec) "
-        "FROM om_verify.t_uniq u JOIN om_verify.t_types t ON u.user_id = t.k_id GROUP BY u.region"
-    )
+JOINED = "FROM om_verify.t_uniq u JOIN om_verify.t_types t ON u.user_id = t.k_id GROUP BY u.region"
 
+
+@pytest.mark.parametrize(
+    ("statement", "columns"),
+    [
+        pytest.param(
+            f"INSERT INTO om_verify.t_target (region, total) SELECT u.region, SUM(t.c_dec) {JOINED}",
+            ["om_verify.t_types.c_dec->om_verify.t_target.total", "om_verify.t_uniq.region->om_verify.t_target.region"],
+            id="column_list",
+        ),
+        pytest.param(
+            f"INSERT INTO om_verify.t_target WITH LABEL lbl_2 (region, total) SELECT u.region, SUM(t.c_dec) {JOINED}",
+            ["om_verify.t_types.c_dec->om_verify.t_target.total", "om_verify.t_uniq.region->om_verify.t_target.region"],
+            id="label",
+        ),
+        pytest.param(
+            "WITH s AS (SELECT region, score FROM om_verify.t_uniq) "
+            "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM s GROUP BY region",
+            ["om_verify.t_uniq.region->om_verify.t_target.region", "om_verify.t_uniq.score->om_verify.t_target.total"],
+            id="leading_cte",
+        ),
+    ],
+)
+def test_doris_insert_with_a_column_list_links_every_column(statement, columns):
     parser = LineageParser(parseable_statement(statement), dialect=DORIS_DIALECT)
 
-    assert sorted(f"{source}->{target}" for source, target in parser.column_lineage) == [
-        "om_verify.t_types.c_dec->om_verify.t_target.total",
-        "om_verify.t_uniq.region->om_verify.t_target.region",
-    ]
+    assert sorted(f"{source}->{target}" for source, target in parser.column_lineage) == columns

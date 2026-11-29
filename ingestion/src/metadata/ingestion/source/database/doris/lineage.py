@@ -30,7 +30,8 @@ NAME = r"(?:`(?:[^`]|``)*`|\w+)"
 # or no target table, so the branch, the label of the load and the hints in brackets are dropped, and a temporary
 # partition, `PARTITIONS (...)` and a partition named without parentheses are written as `PARTITION (...)`: with the
 # partitions the stored statement still reads as a write to them, not to the whole table. A CTE named `label` is
-# followed by AS. Only the INSERT itself is rewritten, not a CTE before it, the query or a CTAS.
+# followed by AS. Only the INSERT itself is rewritten: a CTE that leads it moves in front of its query, and the query
+# and a CTAS stay as written.
 INSERT_HEAD = re.compile(
     rf"\s*INSERT\s+(?:INTO|OVERWRITE\s+TABLE)\s+(?P<table>{NAME}(?:\s*\.\s*{NAME}){{0,2}})"
     rf"(?P<branch>\s*@\s*BRANCH\s*\(\s*{NAME}\s*\))?"
@@ -46,10 +47,12 @@ INSERT_HEAD = re.compile(
 # user who can run an INSERT can write into the query log.
 LEADING_COMMENT = re.compile(r"\s*(?:/\*.*?\*/|--[^\n]*)", re.DOTALL)
 LEADING_CTE = re.compile(r"\s*WITH\b", re.IGNORECASE)
-# What the search for the INSERT after a leading CTE steps over: strings, quoted names and comments, each up to its end
-# or to the end of the statement, so that every character is read once, and parentheses, whose depth it counts
+# What the search for the INSERT after a leading CTE steps over: strings, quoted names and comments, and parentheses,
+# whose depth it counts. Each of them ends at its end or at the end of the statement, a string also after a backslash
+# there, so that every one matches where it starts and every character is read once.
 CTE_TOKEN = re.compile(
-    r"'(?:[^'\\]|\\.)*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|`[^`]*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\n]*|[()]|\bINSERT\b",
+    r"'(?:[^'\\]|\\(?:.|\Z))*(?:'|\Z)|\"(?:[^\"\\]|\\(?:.|\Z))*(?:\"|\Z)|`[^`]*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\n]*"
+    r"|[()]|\bINSERT\b",
     re.IGNORECASE | re.DOTALL,
 )
 # `CREATE [OR REPLACE] VIEW` and `CREATE MATERIALIZED VIEW`. Their DDL matches the CTAS pattern when the name, a
@@ -65,38 +68,44 @@ def statement_start(query: str) -> int:
     return position
 
 
-def insert_start(query: str) -> int | None:
-    """Where the INSERT starts: after any comments and after a CTE that leads it, `WITH c AS (...) INSERT ...`"""
-    start = statement_start(query)
-    if LEADING_CTE.match(query, start) is None:
-        return start
+def leading_cte(query: str, start: int) -> tuple[int, int] | None:
+    """The CTE that leads an INSERT, `WITH c AS (...) INSERT ...`: where its WITH and the INSERT start"""
+    cte = LEADING_CTE.match(query, start)
+    if cte is None:
+        return None
     depth = 0
-    for token in CTE_TOKEN.finditer(query, start):
+    for token in CTE_TOKEN.finditer(query, cte.end()):
         if token.group() == "(":
             depth += 1
         elif token.group() == ")":
             depth -= 1
         elif depth == 0 and token.group().upper() == "INSERT":
-            return token.start()
+            return cte.end() - len("WITH"), token.start()
     return None
 
 
 def parseable_statement(query: str) -> str:
-    """The statement with the clauses of its INSERT that the parser cannot read dropped or rewritten"""
-    start = insert_start(query)
-    head = INSERT_HEAD.match(query, start) if start is not None else None
+    """The statement with the clauses of its INSERT that the parser cannot read dropped or rewritten, and with a CTE
+    that leads the INSERT moved in front of its query, where SqlGlot follows the columns through it"""
+    start = statement_start(query)
+    cte = leading_cte(query, start)
+    head = INSERT_HEAD.match(query, cte[1] if cte else start)
     if head is None:
         return query
-    rewritten = query[: head.end("table")]
+    clauses = query[head.start() : head.end("table")]
     if head["branch"]:
-        rewritten += f" /* {head['branch'].strip()} */"
+        clauses += f" /* {head['branch'].strip()} */"
     if head["partition_clause"]:
         if head["temporary"] or head["partition"] or head["keyword"].upper() == "PARTITIONS":
             partitions = head["partition"] or head["partitions"].strip()
-            rewritten += f"{' /* TEMPORARY */' if head['temporary'] else ''} PARTITION ({partitions})"
+            clauses += f"{' /* TEMPORARY */' if head['temporary'] else ''} PARTITION ({partitions})"
         else:
-            rewritten += head["partition_clause"]
-    return rewritten + (head["columns"] or "") + query[head.end() :]
+            clauses += head["partition_clause"]
+    clauses += head["columns"] or ""
+    if cte is None:
+        return query[: head.start()] + clauses + query[head.end() :]
+    with_start, insert = cte
+    return query[:with_start] + clauses.lstrip() + " " + query[with_start:insert].strip() + query[head.end() :]
 
 
 def is_view_ddl(query: str) -> bool:

@@ -39,8 +39,9 @@ table. `PARTITION (p1)`, `PARTITION (*)` and a static `PARTITION (dt = '...')` p
   lineage stores the statement as rewritten. The label of the load and the hints are dropped; the branch
   and `TEMPORARY` stay as comments; the partitions are written as `PARTITION (...)`, so that the stored
   statement still reads as a write to them and not to the whole table. The clauses are looked for only
-  in the `INSERT` itself, after any comments and after a CTE that leads it: the CTE, the query and a
-  `CREATE TABLE ... AS SELECT` are left as written.
+  in the `INSERT` itself, after any comments and after a CTE that leads it. That CTE moves in front of
+  the query, `INSERT INTO t WITH c AS (...) SELECT ...`, where SqlGlot follows the columns through it;
+  the query and a `CREATE TABLE ... AS SELECT` are left as written.
 - View lineage alone does not probe the query log in `prepare()` or record a warning about it; the
   connection test still runs its `GetQueries` step.
 
@@ -48,8 +49,8 @@ table. `PARTITION (p1)`, `PARTITION (*)` and a static `PARTITION (dt = '...')` p
 
 Query lineage needs the grant usage needs, `SELECT_PRIV` on the table. An `INSERT` without a column
 list links only the selected columns named like the columns of the target. A table function such as
-`s3()` reads as a table of that name, and Doris masks its properties in the audit log. An `INSERT`
-led by a CTE gets table lineage but no column lineage from SqlGlot. Loads that differ only by label are
-stored as one query. `UPDATE ... FROM` and `MERGE INTO`, which also write a table from a query, are not
+`s3()` reads as a table of that name, and Doris masks its properties in the audit log: for an
+`INSERT ... SELECT` already, for a `CREATE TABLE ... AS SELECT` and a function in a CTE or a subquery
+from apache/doris#71116 on. Loads that differ only by label are stored as one query. `UPDATE ... FROM` and `MERGE INTO`, which also write a table from a query, are not
 read: this change covers the statements issue #37546 names. Revisit if Doris records the table a
 statement writes, or stops keeping a session internal.
