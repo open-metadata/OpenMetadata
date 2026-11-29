@@ -261,6 +261,13 @@ def test_query_log_rows_become_lineage_queries():
     [
         pytest.param("CREATE TABLE t_ctas AS SELECT region FROM t_uniq", True, id="ctas"),
         pytest.param("CREATE TABLE t_copy SELECT region FROM t_uniq", True, id="ctas_without_as"),
+        # Doris does not audit the runs of a scheduled insert job, so its definition is the trace of the flow
+        pytest.param(
+            "CREATE JOB j_daily ON SCHEDULE EVERY 1 DAY DO INSERT INTO t_target SELECT region, COUNT(*), SUM(score) "
+            "FROM t_uniq GROUP BY region",
+            True,
+            id="insert_job",
+        ),
         pytest.param(
             "CREATE TABLE t_views AS SELECT mv_name FROM materialized_view_log",
             True,
@@ -436,6 +443,13 @@ def table_names(tables) -> set[str]:
             {"om_verify.t_uniq"},
             "om_verify.t_target",
             id="leading_cte_and_bracket_hint",
+        ),
+        pytest.param(
+            "CREATE JOB j_daily ON SCHEDULE EVERY 1 DAY DO INSERT INTO om_verify.t_target SELECT region, COUNT(*), "
+            "SUM(score) FROM om_verify.t_uniq GROUP BY region",
+            {"om_verify.t_uniq"},
+            "om_verify.t_target",
+            id="insert_job",
         ),
         pytest.param(
             "CREATE TABLE om_verify.t_copy DISTRIBUTED BY HASH(region) BUCKETS 1 SELECT region, score FROM om_verify.t_uniq",

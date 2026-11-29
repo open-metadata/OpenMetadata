@@ -37,6 +37,8 @@ table. `PARTITION (p1)`, `PARTITION (*)` and a static `PARTITION (dt = '...')` p
   after any comments, with `CREATE [OR REPLACE] VIEW`, `CREATE MATERIALIZED VIEW` or
   `CREATE TABLE <name> LIKE`. It steps over the comments, nested block comments included, with the
   query-header code's `executable_start`, in one pass.
+- `CREATE JOB ... DO INSERT INTO ... SELECT` is read: Doris does not audit the runs of a scheduled
+  insert job, so its definition is the only trace of the flow it runs.
 - Before parsing, the clauses of the `INSERT` that the parser cannot read are rewritten, and the
   lineage stores the statement as rewritten. The label of the load and the hints are dropped; the branch
   and `TEMPORARY` stay as comments; the partitions are written as `PARTITION (...)`, so that the stored
