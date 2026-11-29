@@ -1,7 +1,7 @@
 # MCP service server names are unique, and a masked value is kept only where a stored value exists
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-14 (checked on any server change, order included); v3 2026-11-19 (secret ids of list elements stay distinct once cleaned); v4 2026-11-23 (allocate a fresh id when another element still references a list element's default id); v5 2026-11-27 (stage replacements for committed fresh ids and retire them after commit); v6 2026-11-27 (retain references shared between configurations)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-14 (checked on any server change, order included); v3 2026-11-19 (secret ids of list elements stay distinct once cleaned); v4 2026-11-23 (allocate a fresh id when another element still references a list element's default id); v5 2026-11-27 (stage replacements for committed fresh ids and retire them after commit); v6 2026-11-27 (retain references shared between configurations); v7 2026-11-29 (reject ambiguous list credential changes before provider access)
 - **Deciders:** backend
 - **Guard:** `PasswordEntityMaskerTest.testMaskedSecretWithNoStoredValueIsRejected`, `PasswordEntityMaskerTest.testNamesSharingASecretIdKeepTheirOwnKeysWhenReordered`; `ReflectionUtilCollectionKeysTest`, `SecretMapEntriesExternalStoreTest.reorderingServersThatShareACleanedNameThenReplacingOneKeyKeepsTheOther`, `SecretMapEntriesExternalStoreTest.renamingAServerThenReusingItsOldNameInALaterSaveKeepsBothKeys`, `ListSecretReferenceAllocationTest`, `SecretsManagerNullSecretIT.renamedMcpServerKeepsItsApiKeyWhenOldNameIsReusedAndSwapped`, `SecretsManagerNullSecretIT.replacingACommittedFreshReferenceStagesItsValueUntilCommit`, `SecretsManagerNullSecretIT.clearingARenamedFreshReferenceRetainsItUntilItsLastAliasCommits`, `SecretsManagerNullSecretIT.anotherServiceCanResolveTheCredentialAfterItsOwnerChanges`, `SecretsManagerNullSecretIT.anExistingPipelineReferenceProtectsADeletedServicesCredential`, `SecretsManagerNullSecretIT.aStoredTestConnectionWorkflowKeepsItsCredentialUntilHardDeletion`; `McpServiceResourceIT.post_mcpServiceWithDuplicateServerNames_400`, `McpServiceResourceIT.put_renamedServerWithMaskedApiKey_400_keepsStoredKey`, `McpServiceResourceIT.put_reorderedStoredServersWithSameName_400_otherEditsStillSave`
 - **Related:** open-metadata/openmetadata-collate#7962, ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
@@ -118,3 +118,23 @@ delete retains the workflow and discards its cleanup record.
 Validate every configuration in a service or ingestion pipeline batch before writing to the credential provider.
 The ownership ledger records the names returned by the provider for values that OpenMetadata wrote.
 A masked update preserves the existing reference. Cleanup releases an owned value after its last persisted reference is removed.
+
+## Amendment (v7, 2026-11-29)
+
+With an external secrets manager, a save returns HTTP 400 when two list credential fields in
+one configuration resolve to the same provider secret id and either field receives a plaintext
+value, including an empty string, or is left unset after having a saved credential. Service and
+ingestion pipeline updates match saved credentials by list entry and field using the stored
+configuration locked within the transaction. The batch is validated before accessing the secret
+provider.
+
+An optional credential with no saved value can stay unset, including on creation. A masked
+value can retain its stored reference under the existing masked-value rule.
+
+Regression guards in `ListSecretReferenceAllocationTest`
+
+- `kubernetesRejectsWritesToAmbiguousSlotsBeforeProviderAccess`
+- `kubernetesRejectsClearingAmbiguousSlotsBeforeProviderAccess`
+- `kubernetesAllowsAlreadyAbsentCredentialsInAmbiguousSlots`
+- `kubernetesAllowsAnAbsentCredentialBesideAnUnchangedSavedReference`
+- `kubernetesKeepsMaskedCredentialsInAmbiguousSlots`
