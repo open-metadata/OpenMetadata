@@ -878,7 +878,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       write.run();
       return;
     }
-    List<String> roots = entities.stream().map(manager::validatePipelineSecretWrite).toList();
     executeInTransaction(
         () -> {
           SecretMapOwnership ownership =
@@ -888,6 +887,11 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
               entities.stream()
                   .map(entity -> update ? lockStoredForSecretWrite(entity) : null)
                   .toList();
+          final List<String> roots = new ArrayList<>(entities.size());
+          for (int i = 0; i < entities.size(); i++) {
+            roots.add(
+                manager.validatePipelineSecretWrite(entities.get(i), originalEntities.get(i)));
+          }
           List<SecretInventory> originals =
               originalEntities.stream()
                   .map(original -> original == null ? null : secretInventory(manager, original))

@@ -621,6 +621,37 @@ class ListSecretReferenceAllocationTest {
     assertRejectedBeforeProviderAccess(fixture, incoming, original);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void kubernetesAllowsAlreadyAbsentCredentialsInAmbiguousSlots(boolean update) {
+    final KubernetesValidationFixture fixture = kubernetesValidationFixture();
+    final McpConnection original = update ? fixtureConnection(null, null) : null;
+    final McpConnection incoming = fixtureConnection(null, null);
+    incoming.getServers().getFirst().setUrl("https://edited.example.com/mcp");
+
+    validateFixtureServiceWrite(fixture, incoming, original);
+    final McpConnection encrypted = encryptFixtureConnection(fixture, incoming, original);
+
+    assertNull(referenceOf(encrypted, LEFT_SERVER));
+    assertNull(referenceOf(encrypted, RIGHT_SERVER));
+    verifyNoInteractions(fixture.api());
+  }
+
+  @Test
+  void kubernetesAllowsAnAbsentCredentialBesideAnUnchangedSavedReference() {
+    final KubernetesValidationFixture fixture = kubernetesValidationFixture();
+    final McpConnection original = fixtureConnection(null, RIGHT_REFERENCE);
+    final McpConnection incoming = fixtureConnection(null, RIGHT_REFERENCE);
+    incoming.getServers().getFirst().setUrl("https://edited.example.com/mcp");
+
+    validateFixtureServiceWrite(fixture, incoming, original);
+    final McpConnection encrypted = encryptFixtureConnection(fixture, incoming, original);
+
+    assertNull(referenceOf(encrypted, LEFT_SERVER));
+    assertEquals(RIGHT_REFERENCE, referenceOf(encrypted, RIGHT_SERVER));
+    verifyNoInteractions(fixture.api());
+  }
+
   @Test
   void kubernetesKeepsMaskedCredentialsInAmbiguousSlots() {
     final KubernetesValidationFixture fixture = kubernetesValidationFixture();
@@ -632,12 +663,7 @@ class ListSecretReferenceAllocationTest {
       final Object restored =
           EntityMaskerFactory.createEntityMasker()
               .unmaskServiceConnectionConfig(masked, original, "Mcp", ServiceType.MCP);
-      final McpConnection preserved =
-          (McpConnection)
-              fixture
-                  .manager()
-                  .encryptServiceConnectionConfig(
-                      restored, original, "Mcp", SERVICE, ServiceType.MCP);
+      final McpConnection preserved = encryptFixtureConnection(fixture, restored, original);
 
       assertEquals(LEFT_REFERENCE, referenceOf(preserved, LEFT_SERVER));
       assertEquals(RIGHT_REFERENCE, referenceOf(preserved, RIGHT_SERVER));
@@ -686,17 +712,38 @@ class ListSecretReferenceAllocationTest {
 
   private static void assertRejectedBeforeProviderAccess(
       KubernetesValidationFixture fixture, McpConnection incoming, McpConnection original) {
+    final SecretsManagerException preflightRejection =
+        assertThrows(
+            SecretsManagerException.class,
+            () -> validateFixtureServiceWrite(fixture, incoming, original));
+    assertEquals(400, preflightRejection.getResponse().getStatus());
+
     final SecretsManagerException rejected =
         assertThrows(
             SecretsManagerException.class,
-            () ->
-                fixture
-                    .manager()
-                    .encryptServiceConnectionConfig(
-                        incoming, original, "Mcp", SERVICE, ServiceType.MCP));
+            () -> encryptFixtureConnection(fixture, incoming, original));
     assertEquals(400, rejected.getResponse().getStatus());
     assertTrue(rejected.getMessage().contains("Shorten or rename"));
     verifyNoInteractions(fixture.api());
+  }
+
+  private static void validateFixtureServiceWrite(
+      KubernetesValidationFixture fixture, McpConnection incoming, McpConnection original) {
+    final UUID id = UUID.randomUUID();
+    fixture
+        .manager()
+        .validateServiceSecretWrite(
+            mcpService(id, incoming.getServers()),
+            original == null ? null : mcpService(id, original.getServers()),
+            ServiceType.MCP);
+  }
+
+  private static McpConnection encryptFixtureConnection(
+      KubernetesValidationFixture fixture, Object incoming, McpConnection original) {
+    return (McpConnection)
+        fixture
+            .manager()
+            .encryptServiceConnectionConfig(incoming, original, "Mcp", SERVICE, ServiceType.MCP);
   }
 
   private static McpConnection fixtureConnection(String leftValue, String rightValue) {
@@ -714,11 +761,9 @@ class ListSecretReferenceAllocationTest {
     final CoreV1Api api = mock(CoreV1Api.class);
     manager.setApiClient(api);
     final String root = manager.buildSecretId(true, ServiceType.MCP.value(), SERVICE);
-    final String list = manager.buildSecretId(false, root, "servers");
-    final String leftSlot = manager.buildSecretId(false, list, LEFT_SERVER, "apikey");
-    final String rightSlot = manager.buildSecretId(false, list, RIGHT_SERVER, "apikey");
-    doReturn(SHARED_SLOT).when(manager).canonicalSecretName(leftSlot);
-    doReturn(SHARED_SLOT).when(manager).canonicalSecretName(rightSlot);
+    final String sharedElement = manager.buildSecretId(false, root, "servers", SHARED_SLOT);
+    doReturn(sharedElement).when(manager).buildSecretId(false, root, "servers", LEFT_SERVER);
+    doReturn(sharedElement).when(manager).buildSecretId(false, root, "servers", RIGHT_SERVER);
     return new KubernetesValidationFixture(manager, api);
   }
 

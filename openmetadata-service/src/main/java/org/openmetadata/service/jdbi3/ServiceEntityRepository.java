@@ -277,10 +277,6 @@ public abstract class ServiceEntityRepository<
       write.accept(Collections.nCopies(entities.size(), null));
       return;
     }
-    List<String> roots =
-        entities.stream()
-            .map(entity -> manager.validateServiceSecretWrite(entity, serviceType))
-            .toList();
     executeInTransaction(
         () -> {
           SecretMapOwnership ownership =
@@ -290,6 +286,12 @@ public abstract class ServiceEntityRepository<
               entities.stream()
                   .map(entity -> update ? lockStoredForSecretWrite(entity) : null)
                   .toList();
+          final List<String> roots = new ArrayList<>(entities.size());
+          for (int i = 0; i < entities.size(); i++) {
+            roots.add(
+                manager.validateServiceSecretWrite(
+                    entities.get(i), originalEntities.get(i), serviceType));
+          }
           List<SecretInventory> originals =
               originalEntities.stream()
                   .map(original -> original == null ? null : secretInventory(manager, original))
