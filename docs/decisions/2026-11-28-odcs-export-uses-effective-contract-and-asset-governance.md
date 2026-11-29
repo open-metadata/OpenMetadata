@@ -27,6 +27,10 @@ own FQN as `dataProduct` and its `service.database` prefix as `domain`.
 3. ODCS v2.2 exports derive `datasetName` from the governed entity's FQN parent segment rather than
    splitting `quantumName`, so v2.2 contracts remain schema-valid when `quantumName` holds a real
    Data Product name or falls back to the contract name.
+4. Every ODCS export endpoint requires `VIEW_BASIC` on the contract's governed asset in addition
+   to read access on the contract itself. A caller denied it receives 403, so the asset's
+   governance labels and the inherited parent sections are never exported to them. Before this
+   record, contract read access alone was enough to export.
 
 ## Consequences
 Exported ODCS documents include inherited SLA, security, and terms of use mapped by ODCS across
