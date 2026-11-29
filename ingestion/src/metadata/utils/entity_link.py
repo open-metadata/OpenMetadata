@@ -62,7 +62,8 @@ def get_decoded_column(entity_link: str) -> str:
     """Extract and decode the column name from an entity link or bare column name.
 
     Reverts reserved entity-link separator tokens without URL-decoding, because
-    entity link producers store column names verbatim.
+    entity link producers store column names verbatim
+    (ADR:2026-11-29-a-test-case-entity-link-carries-its-column-path-verbatim).
 
     Examples:
         >>> get_decoded_column("<#E::table::rds.dev.dbt_jaffle.orders::columns::total+sales>")
