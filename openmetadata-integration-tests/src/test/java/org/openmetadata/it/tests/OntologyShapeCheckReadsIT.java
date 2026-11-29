@@ -633,6 +633,33 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   }
 
   /**
+   * The same two parents with the order reversed: the parent that leads to the named class has the
+   * axiom whose name sorts first, so it is read first and the dead end second. The answer and the
+   * statements are those of the case above, whichever parent is read first.
+   */
+  @Test
+  void aDraftWhoseSharingClassReachesTheNamedClassThroughItsFirstParentAlsoWalksBothParents(
+      final TestNamespace ns) {
+    final Reads first =
+        sharedBy(
+            ns,
+            "firstParent",
+            DRAFT,
+            (ontology, fixture) -> {
+              final OntologyConcept sharer = sharesTable(fixture, "Sharer", "products");
+              subclassOf(ontology, sharer, fixture.type("AParent"));
+              subclassOf(ontology, sharer, fixture.type("BParent"));
+              subclassOf(ontology, fixture.type("AParent"), fixture.type("Product"));
+              subclassOf(ontology, fixture.type("BParent"), fixture.type("Elsewhere"));
+            });
+
+    assertEquals(
+        SHARED_BY_CHAINS_THAT_MEET_DRAFT_STATEMENTS, first.statements().size(), first::listed);
+    assertEquals(SUBCLASS_ON_JOIN_TABLE, classPart(first).getReason());
+    assertDraftReads(first, 3);
+  }
+
+  /**
    * A class of another ontology has the IRI of a subclass of Product and binds the filtered table.
    * It is no candidate, so the class part is checked.
    */
