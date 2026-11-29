@@ -129,6 +129,11 @@ import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtil
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
 import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
+import {
+  updateCanvasEdgesOfStoredEdge,
+  updateLineageEdgesOfStoredEdge,
+  withSavedEdgeDetails,
+} from '../../../utils/Lineage/edgeDetailsUpdate.utils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
@@ -563,7 +568,6 @@ export const Lineage = ({
     removeEdgeById,
     removeEdgesBySourceTarget,
     removeEdgesByDocId,
-    updateEdge,
     onNodesChange,
   } = useMapBasedNodesEdges([], []);
   const [loading, setLoading] = useState(true);
@@ -1878,23 +1882,28 @@ export const Lineage = ({
           };
         });
 
-        if (selectedEdge?.id) {
-          updateEdge(selectedEdge.id, (edge) => ({
-            ...edge,
-            animated: !isEmpty(pipelineData),
-            data: {
-              ...edge.data,
-              edge: {
-                ...edge.data?.edge,
-                pipeline: pipelineData,
-                pipelineEntityType: pipelineData?.type as
-                  | EntityType.PIPELINE
-                  | EntityType.STORED_PROCEDURE
-                  | undefined,
-              },
-            },
-          }));
-        }
+        const pipelineEntityType = pipelineData?.type as
+          | EntityType.PIPELINE
+          | EntityType.STORED_PROCEDURE
+          | undefined;
+        // The column edges of this entity edge carry their own copy of the
+        // stored edge; an edge-drawer save from one of them sends its
+        // pipeline, so they must all hold the new one.
+        setEdges((prev) =>
+          updateCanvasEdgesOfStoredEdge(
+            prev,
+            { fromEntity: { id: source }, toEntity: { id: target } },
+            (edgeDetails) => ({
+              ...edgeDetails,
+              pipeline: pipelineData,
+              pipelineEntityType,
+            })
+          ).map((edge) =>
+            edge.id === selectedEdge.id
+              ? { ...edge, animated: !isEmpty(pipelineData) }
+              : edge
+          )
+        );
       } catch {
         setLoading(false);
       } finally {
@@ -1907,7 +1916,7 @@ export const Lineage = ({
       selectedEdge,
       entityLineage,
       bumpLineageMutationTick,
-      updateEdge,
+      setEdges,
       handleModalCancel,
     ]
   );
@@ -1920,26 +1929,15 @@ export const Lineage = ({
       try {
         await updateLineageEdge(updatedEdgeDetails);
         bumpLineageMutationTick();
-        const updatedEdges = (entityLineage.edges ?? []).map((edge) => {
-          if (
-            edge.fromEntity.id === updatedEdgeDetails.edge.fromEntity.id &&
-            edge.toEntity.id === updatedEdgeDetails.edge.toEntity.id
-          ) {
-            return {
-              ...edge,
-              description,
-              sqlQuery,
-            };
-          }
-
-          return edge;
-        });
-        setEntityLineage((prev) => {
-          return {
-            ...prev,
-            edges: updatedEdges,
-          };
-        });
+        const applySave = withSavedEdgeDetails(updatedEdgeDetails.edge);
+        setEntityLineage((prev) => ({
+          ...prev,
+          edges: updateLineageEdgesOfStoredEdge(
+            prev.edges ?? [],
+            updatedEdgeDetails.edge,
+            applySave
+          ),
+        }));
         const currentSelectedEdge = useLineageStore.getState().selectedEdge;
         if (currentSelectedEdge) {
           setSelectedEdge({
@@ -1955,32 +1953,20 @@ export const Lineage = ({
             },
           } as Edge);
         }
-        if (selectedEdge?.id) {
-          updateEdge(selectedEdge.id, (edge) => ({
-            ...edge,
-            data: {
-              ...edge.data,
-              edge: {
-                ...edge.data?.edge,
-                columns: updatedEdgeDetails.edge.lineageDetails?.columnsLineage,
-                description,
-                sqlQuery,
-              },
-            },
-          }));
-        }
+        // Every column edge of this entity edge carries its own copy of the
+        // stored edge, so refresh all of them, not just the selected one.
+        setEdges((prev) =>
+          updateCanvasEdgesOfStoredEdge(
+            prev,
+            updatedEdgeDetails.edge,
+            applySave
+          )
+        );
       } catch (err) {
         showErrorToast(err as AxiosError);
       }
     },
-    [
-      setEntityLineage,
-      bumpLineageMutationTick,
-      entityLineage.edges,
-      selectedEdge,
-      setSelectedEdge,
-      updateEdge,
-    ]
+    [setEntityLineage, bumpLineageMutationTick, setSelectedEdge, setEdges]
   );
 
   const onNodeCollapse = useCallback(
