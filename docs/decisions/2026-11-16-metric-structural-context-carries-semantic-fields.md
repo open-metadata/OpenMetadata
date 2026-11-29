@@ -18,9 +18,10 @@ Add optional `dimensions`, `measures`, `filters` and related metric FQNs to
 `assetContext.generic` in structured JSON. Reuse the metric schemas and the concept builder's
 non-blank filter conditions. Related FQNs are distinct references already admitted to the existing
 visible, Approved-or-unset, bounded concept metric knowledge list. After checking the first 50
-knowledge candidates, structured metric JSON checks omitted related references in batches of 50.
+knowledge candidates, structured metric JSON checks at most two additional batches of up to 50
+omitted references each. Two batches let it find a visible relation after one fully hidden batch.
 It stops at the first visible, Approved-or-unset omission and sets the truncation marker.
-A relation the caller cannot view does not set the marker.
+Related references beyond the lookahead remain unexamined.
 
 Keep `conceptContext` JSON and default concept Markdown unchanged, including its granularity,
 units and parenthesized AND conjunction of all filters. The earlier accepted decision remains

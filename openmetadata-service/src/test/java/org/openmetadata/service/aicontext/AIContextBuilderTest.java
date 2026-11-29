@@ -390,12 +390,21 @@ class AIContextBuilderTest {
         IntStream.range(0, 151)
             .mapToObj(index -> new EntityReference().withFullyQualifiedName("metric_" + index))
             .toList();
+    final List<Integer> batchSizes = new ArrayList<>();
     final AIContextBuilder.ResolvedMetrics resolved =
-        AIContextBuilder.resolveBoundedMetrics(references, references, ref -> null, batch -> false);
+        AIContextBuilder.resolveBoundedMetrics(
+            references,
+            references,
+            ref -> null,
+            batch -> {
+              batchSizes.add(batch.size());
+              return false;
+            });
     final GenericAssetContext generic = fitRelatedMetricProjection(references, resolved);
 
     assertNull(generic.getRelatedMetrics());
     assertNull(generic.getSemanticFieldsTruncated());
+    assertEquals(List.of(50, 50), batchSizes);
   }
 
   @Test

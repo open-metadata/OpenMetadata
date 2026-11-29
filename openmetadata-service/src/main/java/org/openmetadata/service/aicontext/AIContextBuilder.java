@@ -112,6 +112,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @Slf4j
 public class AIContextBuilder {
   private static final int MAX_KNOWLEDGE_ITEMS = 50;
+  private static final int MAX_RELATED_METRIC_LOOKAHEAD_BATCHES = 2;
   private static final int MAX_ARTICLES = 20;
 
   /** Bounds the batch of attached pills loaded to find {@link #MAX_ARTICLES} usable ones. */
@@ -1194,7 +1195,9 @@ public class AIContextBuilder {
             .filter(ref -> !inspected.contains(ref.getFullyQualifiedName()))
             .iterator();
     final Iterator<List<EntityReference>> batches =
-        Iterators.partition(omitted, MAX_KNOWLEDGE_ITEMS);
+        Iterators.limit(
+            Iterators.partition(omitted, MAX_KNOWLEDGE_ITEMS),
+            MAX_RELATED_METRIC_LOOKAHEAD_BATCHES);
     boolean eligible = false;
     while (!eligible && batches.hasNext()) {
       eligible = containsEligibleMetric.test(batches.next());
