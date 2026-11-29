@@ -17,6 +17,7 @@ import uuid
 from copy import deepcopy
 from unittest.mock import patch
 
+import pytest
 import sqlalchemy as sqa
 from pytest import raises
 from sqlalchemy.orm import DeclarativeBase
@@ -498,9 +499,29 @@ def test_profile_def(mock_context_entities, mocked_method, *_):  # pylint: disab
     return_value=True,
 )
 @patch("metadata.profiler.source.database.base.profiler_source.get_context_entities")
-def test_profile_def_timeout_seconds(mock_context_entities, mocked_method, *_):
+@pytest.mark.parametrize(
+    "profiler_timeout, pipeline_timeout, expected",
+    [
+        ({"timeout_seconds": 1800}, None, 1800),
+        ({"timeoutSeconds": 1800}, None, 1800),
+        ({"timeout_seconds": 1800}, 600, 1800),
+        ({}, 600, 600),
+    ],
+    ids=["profiler-def", "camel-case-alias", "profiler-def-beats-pipeline", "pipeline-fallback"],
+)
+def test_profile_def_timeout_seconds(  # pylint: disable=too-many-arguments
+    mock_context_entities,
+    mocked_method,
+    _table,
+    _orm_schema,
+    _orm_database,
+    _test_connection,
+    profiler_timeout,
+    pipeline_timeout,
+    expected,
+):
     """
-    Validate that timeout_seconds configured in ProfilerDef is consumed by profiler_interface
+    The ProfilerDef timeout overrides the pipeline timeoutSeconds, which applies when it is unset
     """
     mock_context_entities.return_value = (None, None, None)
 
@@ -508,8 +529,10 @@ def test_profile_def_timeout_seconds(mock_context_entities, mocked_method, *_):
     profile_config["processor"]["config"]["profiler"] = {
         "name": "my_profiler",
         "metrics": ["rowCount"],
-        "timeout_seconds": 1800,
+        **profiler_timeout,
     }
+    if pipeline_timeout is not None:
+        profile_config["source"]["sourceConfig"]["config"]["timeoutSeconds"] = pipeline_timeout
 
     profile_workflow = ProfilerWorkflow.create(profile_config)
     mocked_method.assert_called()
@@ -527,8 +550,7 @@ def test_profile_def_timeout_seconds(mock_context_entities, mocked_method, *_):
     )
     profiler_runner = profiler_source.get_profiler_runner(TABLE, profiler_processor_step.profiler_config)
 
-    assert profiler_processor_step.profiler_config.profiler.timeout_seconds == 1800
-    assert profiler_runner.profiler_interface.timeout_seconds == 1800
+    assert profiler_runner.profiler_interface.timeout_seconds == expected
 
 
 @patch.object(ProfilerWorkflow, "test_connection")

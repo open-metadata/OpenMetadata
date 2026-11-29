@@ -57,5 +57,5 @@ class ProfilerDef(BaseModel):
     timeout_seconds: int | None = Field(
         default=None,
         validation_alias=AliasChoices("timeout_seconds", "timeoutSeconds"),
-    )  # Stop running a query after X seconds and continue
+    )  # Seconds to wait for each metric computation; overrides the pipeline timeoutSeconds
     metrics: list[ValidMetric] | None = None

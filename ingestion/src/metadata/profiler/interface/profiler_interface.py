@@ -41,6 +41,8 @@ from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.collaborative_super import Root
 from metadata.utils.ssl_manager import get_ssl_connection
 
+DEFAULT_PROFILER_TIMEOUT_SECONDS = 43200
+
 
 class ProfilerProcessorStatus(Status):
     """Keep track of the entity being processed"""
@@ -71,7 +73,7 @@ class ProfilerInterface(Root, ABC):
         source_config: DatabaseServiceProfilerPipeline,
         sampler: SamplerInterface,
         thread_count: int | None = None,
-        timeout_seconds: int = 43200,
+        timeout_seconds: int = DEFAULT_PROFILER_TIMEOUT_SECONDS,
         **kwargs,
     ):
         """Required attribute for the interface"""
@@ -131,16 +133,21 @@ class ProfilerInterface(Root, ABC):
             service_connection_config (_type_): connection for the service
             sampler (SamplerInterface): sampler object
             ometa_client (Optional[OpenMetadata]): ometa client object
-            timeout_seconds (Optional[int]): per-query or execution timeout in seconds
+            timeout_seconds (Optional[int]): seconds to wait for each metric computation before
+                giving up on it; overrides the pipeline's timeoutSeconds when set
 
         Returns:
             ProfilerInterface
         """
-        thread_count = kwargs.get("thread_count") or (source_config.threadCount if source_config else None)
+        thread_count = source_config.threadCount if source_config else None
+        pipeline_timeout = source_config.timeoutSeconds if source_config else None
+        # ADR:2026-11-29-profiler-def-timeout-overrides-pipeline-timeout
         resolved_timeout = (
             timeout_seconds
             if timeout_seconds is not None
-            else (kwargs.get("timeout_seconds") or (source_config.timeoutSeconds if source_config else 43200))
+            else pipeline_timeout
+            if pipeline_timeout is not None
+            else DEFAULT_PROFILER_TIMEOUT_SECONDS
         )
 
         return cls(
