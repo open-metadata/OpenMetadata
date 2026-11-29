@@ -33,8 +33,8 @@ table. `PARTITION (p1)`, `PARTITION (*)` and a static `PARTITION (dt = '...')` p
   statements run in `__internal_schema`, which are statistics collection.
 - The DDL of views and materialized views is not read: view lineage takes their lineage from their
   current definitions. The source drops a statement that starts, after any comments, with
-  `CREATE [OR REPLACE] VIEW` or `CREATE MATERIALIZED VIEW`. It steps over the comments one at a
-  time, so a run of them costs no more than its length.
+  `CREATE [OR REPLACE] VIEW` or `CREATE MATERIALIZED VIEW`. It steps over the comments, nested block
+  comments included, with the query-header code's `executable_start`, in one pass.
 - Before parsing, the clauses of the `INSERT` that the parser cannot read are rewritten, and the
   lineage stores the statement as rewritten. The label of the load and the hints are dropped; the branch
   and `TEMPORARY` stay as comments; the partitions are written as `PARTITION (...)`, so that the stored

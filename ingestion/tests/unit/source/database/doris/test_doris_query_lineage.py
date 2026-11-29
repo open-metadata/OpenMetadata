@@ -190,6 +190,11 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
             "/* nightly */ WITH c AS (SELECT a FROM s) INSERT INTO t PARTITIONS (p1) (a) SELECT a FROM c",
             "/* nightly */ INSERT INTO t PARTITION (p1) (a) WITH c AS (SELECT a FROM s) SELECT a FROM c",
         ),
+        # A line comment after the CTE keeps the newline that ends it
+        (
+            "WITH c AS (SELECT a FROM s)\n-- nightly\nINSERT INTO t [shuffle] SELECT a FROM c",
+            "INSERT INTO t WITH c AS (SELECT a FROM s)\n-- nightly\n SELECT a FROM c",
+        ),
         # A CTE that leads no INSERT is left as written
         (
             "WITH c AS (SELECT 'insert into x [y]' AS a FROM s) SELECT a FROM c",
@@ -207,8 +212,8 @@ def test_clauses_the_parser_cannot_read_are_rewritten(statement, parsed):
 
 
 def test_a_crafted_cte_does_not_stall_the_search_for_the_insert():
-    """A string that ended at a backslash at the end of the statement matched nowhere, and the search started over at
-    each quote: quadratic in a statement the query log keeps up to 2 MB, 8.6 s at 64 KB"""
+    """The search for the INSERT after a CTE reads each character once, a string that ends at a backslash at the end of
+    the statement too"""
     crafted = "WITH c AS (SELECT 1 AS a /* x /* y */ " + "'\\" * 50000 + " */) INSERT INTO t SELECT a FROM c -- \\"
 
     start = time.perf_counter()
@@ -280,6 +285,12 @@ def test_query_log_rows_become_lineage_queries():
             "/* etl */ " * 1000 + "CREATE VIEW v_t AS SELECT region FROM t_uniq",
             False,
             id="view_after_a_thousand_comments",
+        ),
+        # Doris nests block comments
+        pytest.param(
+            "/* nightly /* v2 */ rebuild */ CREATE VIEW v_table AS SELECT region FROM t_uniq",
+            False,
+            id="view_after_a_nested_comment",
         ),
     ],
 )
@@ -474,6 +485,12 @@ JOINED = "FROM om_verify.t_uniq u JOIN om_verify.t_types t ON u.user_id = t.k_id
             "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM s GROUP BY region",
             ["om_verify.t_uniq.region->om_verify.t_target.region", "om_verify.t_uniq.score->om_verify.t_target.total"],
             id="leading_cte",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT region, score FROM om_verify.t_uniq)\n-- nightly load\n"
+            "INSERT INTO om_verify.t_target (region, total) SELECT region, SUM(score) FROM c GROUP BY region",
+            ["om_verify.t_uniq.region->om_verify.t_target.region", "om_verify.t_uniq.score->om_verify.t_target.total"],
+            id="leading_cte_and_line_comment",
         ),
     ],
 )

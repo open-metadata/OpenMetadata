@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterator
 
 from metadata.generated.schema.type.tableQuery import TableQuery
+from metadata.ingestion.connections.headers import executable_start
 from metadata.ingestion.source.database.doris.lineage_utils import get_view_lineage_parser
 from metadata.ingestion.source.database.doris.queries import DORIS_SQL_STATEMENT
 from metadata.ingestion.source.database.doris.query_parser import DorisQueryParserSource
@@ -25,15 +26,11 @@ from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.utils.db_utils import ViewLineageParserFactory
 
 NAME = r"(?:`(?:[^`]|``)*`|\w+)"
-# The clauses of `INSERT (INTO | OVERWRITE TABLE) t [@branch(b)] [<partitions>] [WITH LABEL l] [(columns)] [[hints]]`
-# before its query. SqlGlot fails on all but the column list and `PARTITION (...)`, and SqlFluff then reads no source
-# or no target table, so the branch, the label of the load and the hints in brackets are dropped, and a temporary
-# partition, `PARTITIONS (...)` and a partition named without parentheses are written as `PARTITION (...)`: with the
-# partitions the stored statement still reads as a write to them, not to the whole table. A CTE named `label` is
-# followed by AS. Only the INSERT itself is rewritten: a CTE that leads it moves in front of its query, and the query
-# and a CTAS stay as written.
+# The clauses between the table of an INSERT and its query, of which SqlGlot reads only the column list and
+# `PARTITION (...)` (ADR:2026-11-28-doris-query-lineage-reads-insert-select-and-ctas). A CTE named `label` is followed
+# by AS.
 INSERT_HEAD = re.compile(
-    rf"\s*INSERT\s+(?:INTO|OVERWRITE\s+TABLE)\s+(?P<table>{NAME}(?:\s*\.\s*{NAME}){{0,2}})"
+    rf"INSERT\s+(?:INTO|OVERWRITE\s+TABLE)\s+(?P<table>{NAME}(?:\s*\.\s*{NAME}){{0,2}})"
     rf"(?P<branch>\s*@\s*BRANCH\s*\(\s*{NAME}\s*\))?"
     rf"(?P<partition_clause>\s*(?P<temporary>TEMPORARY\s+)?(?P<keyword>PARTITIONS?)\s*"
     rf"(?:\((?P<partitions>[^()]*)\)|(?P<partition>{NAME})))?"
@@ -42,34 +39,21 @@ INSERT_HEAD = re.compile(
     rf"(?P<hints>\s*\[[^\[\]]*\])?",
     re.IGNORECASE,
 )
-# A comment before the statement. Comments are stepped over one at a time, as the Glue connector does: a repeated
-# group whose body can also match the "*/" that ends it backtracks exponentially on a run of comments, which any
-# user who can run an INSERT can write into the query log.
-LEADING_COMMENT = re.compile(r"\s*(?:/\*.*?\*/|--[^\n]*)", re.DOTALL)
-LEADING_CTE = re.compile(r"\s*WITH\b", re.IGNORECASE)
-# What the search for the INSERT after a leading CTE steps over: strings, quoted names and comments, and parentheses,
-# whose depth it counts. Each of them ends at its end or at the end of the statement, a string also after a backslash
-# there, so that every one matches where it starts and every character is read once.
+LEADING_CTE = re.compile(r"WITH\b", re.IGNORECASE)
+# What the search for the INSERT after a leading CTE steps over, and the parentheses whose depth it counts. Each token
+# ends at the end of the statement at the latest, so the search reads every character once.
 CTE_TOKEN = re.compile(
     r"'(?:[^'\\]|\\(?:.|\Z))*(?:'|\Z)|\"(?:[^\"\\]|\\(?:.|\Z))*(?:\"|\Z)|`[^`]*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\n]*"
     r"|[()]|\bINSERT\b",
     re.IGNORECASE | re.DOTALL,
 )
-# `CREATE [OR REPLACE] VIEW` and `CREATE MATERIALIZED VIEW`. Their DDL matches the CTAS pattern when the name, a
-# property or a comment holds "table"; view lineage reads their current definitions instead.
-VIEW_DDL = re.compile(r"\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\b", re.IGNORECASE)
+# `CREATE [OR REPLACE] VIEW` and `CREATE MATERIALIZED VIEW`, whose DDL matches the CTAS pattern when a name, a property
+# or a comment holds "table"; view lineage reads their current definitions instead.
+VIEW_DDL = re.compile(r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\b", re.IGNORECASE)
 
 
-def statement_start(query: str) -> int:
-    """Where the statement starts, after any comments"""
-    position = 0
-    while (comment := LEADING_COMMENT.match(query, position)) is not None:
-        position = comment.end()
-    return position
-
-
-def leading_cte(query: str, start: int) -> tuple[int, int] | None:
-    """The CTE that leads an INSERT, `WITH c AS (...) INSERT ...`: where its WITH and the INSERT start"""
+def leading_cte(query: str, start: int) -> int | None:
+    """Where the INSERT that a CTE leads, `WITH c AS (...) INSERT ...`, starts"""
     cte = LEADING_CTE.match(query, start)
     if cte is None:
         return None
@@ -80,16 +64,18 @@ def leading_cte(query: str, start: int) -> tuple[int, int] | None:
         elif token.group() == ")":
             depth -= 1
         elif depth == 0 and token.group().upper() == "INSERT":
-            return cte.end() - len("WITH"), token.start()
+            return token.start()
     return None
 
 
 def parseable_statement(query: str) -> str:
     """The statement with the clauses of its INSERT that the parser cannot read dropped or rewritten, and with a CTE
     that leads the INSERT moved in front of its query, where SqlGlot follows the columns through it"""
-    start = statement_start(query)
-    cte = leading_cte(query, start)
-    head = INSERT_HEAD.match(query, cte[1] if cte else start)
+    start = executable_start(query)
+    if start is None:
+        return query
+    insert = leading_cte(query, start)
+    head = INSERT_HEAD.match(query, start if insert is None else insert)
     if head is None:
         return query
     clauses = query[head.start() : head.end("table")]
@@ -102,15 +88,16 @@ def parseable_statement(query: str) -> str:
         else:
             clauses += head["partition_clause"]
     clauses += head["columns"] or ""
-    if cte is None:
-        return query[: head.start()] + clauses + query[head.end() :]
-    with_start, insert = cte
-    return query[:with_start] + clauses.lstrip() + " " + query[with_start:insert].strip() + query[head.end() :]
+    if insert is None:
+        return query[:start] + clauses + query[head.end() :]
+    # The CTE keeps the newline that ends a comment after it
+    return query[:start] + clauses + " " + query[start:insert].rstrip(" \t") + query[head.end() :]
 
 
 def is_view_ddl(query: str) -> bool:
     """Whether the statement creates a view or a materialized view"""
-    return VIEW_DDL.match(query, statement_start(query)) is not None
+    start = executable_start(query)
+    return start is not None and VIEW_DDL.match(query, start) is not None
 
 
 class DorisLineageSource(DorisQueryParserSource, LineageSource):
