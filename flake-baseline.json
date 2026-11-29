@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-28T03:20:45Z",
+  "generatedAt": "2026-11-29T03:20:37Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "44502789545",
-      "sourceSha": "eac56d0fd889168ae450ffd5faee3c0c026972cf",
-      "recordedAt": "2026-11-19T10:43:34Z"
-    },
     {
       "runId": "44661891093",
       "sourceSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
@@ -53,6 +48,11 @@
       "runId": "46098833241",
       "sourceSha": "730a1e0c7ed613732e4d7515285afd8d39eeb650",
       "recordedAt": "2026-11-28T03:20:45Z"
+    },
+    {
+      "runId": "46216597406",
+      "sourceSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
+      "recordedAt": "2026-11-29T03:20:37Z"
     }
   ],
   "entries": {
@@ -153,6 +153,16 @@
       "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
       "hardFailure": false
     },
+    "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
+      "observations": [
+        "46216597406"
+      ],
+      "project": "Ingestion",
+      "file": "Flow/ServiceForm.spec.ts",
+      "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
+      "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
+      "hardFailure": false
+    },
     "Ingestion :: Pages/DataContracts.spec.ts :: Data Contracts \u203a Create Data Contract and validate for Table": {
       "observations": [
         "45743567989"
@@ -163,25 +173,24 @@
       "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
       "hardFailure": false
     },
+    "IntakeForm :: Pages/IntakeForm.spec.ts :: IntakeForm \u2014 custom-property type regressions \u203a Data Product serializes each custom-property type for the create API": {
+      "observations": [
+        "46216597406"
+      ],
+      "project": "IntakeForm",
+      "file": "Pages/IntakeForm.spec.ts",
+      "title": "IntakeForm \u2014 custom-property type regressions \u203a Data Product serializes each custom-property type for the create API",
+      "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
+      "hardFailure": false
+    },
     "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
       "observations": [
-        "44502789545",
         "44976793294"
       ],
       "project": "Knowledge Graph",
       "file": "Features/KnowledgeGraph.spec.ts",
       "title": "Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
       "lastSeenSha": "78e4716b17be950e79e3634c49f0b52323d6732a",
-      "hardFailure": false
-    },
-    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a the level dropdown is keyboard accessible, maps levels to depths 1, 1 and 2 and shows the entity profile at level 1": {
-      "observations": [
-        "44502789545"
-      ],
-      "project": "Knowledge Graph",
-      "file": "Features/KnowledgeGraph.spec.ts",
-      "title": "Knowledge Graph \u203a the level dropdown is keyboard accessible, maps levels to depths 1, 1 and 2 and shows the entity profile at level 1",
-      "lastSeenSha": "eac56d0fd889168ae450ffd5faee3c0c026972cf",
       "hardFailure": false
     },
     "Reindex :: Features/DataQuality/ProfilerSettingsAfterReindex.spec.ts :: Profiler settings survive a table reindex": {
@@ -343,12 +352,13 @@
     },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex": {
       "observations": [
-        "46098833241"
+        "46098833241",
+        "46216597406"
       ],
       "project": "chromium",
       "file": "Pages/Lineage/DataAssetLineage.spec.ts",
       "title": "Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex",
-      "lastSeenSha": "730a1e0c7ed613732e4d7515285afd8d39eeb650",
+      "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
       "hardFailure": false
     },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for searchIndex -> searchIndex": {
@@ -367,12 +377,12 @@
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
     "Ingestion :: Features/DataQuality/DataQuality.spec.ts :: Data Quality \u203a shows every section for a scheduled failed test case run",
     "Ingestion :: Features/IncidentManager.spec.ts :: Incident Manager \u203a Complete Incident lifecycle with table owner",
-    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
     "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog",
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason",
     "chromium :: Features/AIMode/InboxTasks.spec.ts :: Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count",
-    "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches"
+    "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
+    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
   ],
   "hardFailureStableIds": [
     "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown",
