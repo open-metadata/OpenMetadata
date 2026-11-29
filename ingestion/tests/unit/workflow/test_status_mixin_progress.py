@@ -471,6 +471,7 @@ class TestTerminalStatusRetryBudget:
                     requests.exceptions.Timeout("read timed out"),
                     response(204 if sequence == "mixed_recovered" else 503),
                 ]
+
             def operation():
                 if method == "GET":
                     return harness._read_pipeline_status("svc.pipeline", "run-1", terminal=True)
