@@ -248,6 +248,9 @@ base_requirements = {
 }
 
 plugins: dict[str, set[str]] = {
+    "otel": {
+        VERSIONS["opentelemetry-exporter-otlp"],  # pulls opentelemetry-api/sdk; enables OTLP traces + metrics export
+    },
     "airflow": {
         VERSIONS["opentelemetry-exporter-otlp"],
         "attrs",

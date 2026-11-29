@@ -12,9 +12,12 @@
 Module centralising logger configs
 """
 
+import json
 import logging
+import os
 import re
 from copy import deepcopy
+from datetime import datetime, timezone
 from enum import Enum
 from functools import singledispatch
 from types import DynamicClassAttribute
@@ -46,7 +49,78 @@ METADATA_LOGGER = "metadata"
 # collate-data-diff logs a long Table Diff's progress here, at INFO: about once a minute, and when it completes
 DATA_DIFF_PROGRESS_LOGGER = "data_diff.progress"
 BASE_LOGGING_FORMAT = "[%(asctime)s] %(levelname)-8s {%(name)s:%(module)s:%(lineno)d} - %(message)s"
+LOG_FORMAT_ENV_VAR = "OPENMETADATA_LOG_FORMAT"
+LOG_FORMAT_TEXT = "text"
+LOG_FORMAT_JSON = "json"
+SUPPORTED_LOG_FORMATS = (LOG_FORMAT_TEXT, LOG_FORMAT_JSON)
+
+
+class JsonLogFormatter(logging.Formatter):
+    """
+    Render each record as a single-line JSON object so log collectors can parse it
+    without multiline or regex rules. When an OpenTelemetry span is active, its
+    trace_id/span_id are added so logs can be correlated with traces.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, Any] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "logger": record.name,
+            "module": record.module,
+            "line": record.lineno,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        if record.stack_info:
+            payload["stack"] = self.formatStack(record.stack_info)
+        payload.update(_current_trace_context())
+        return json.dumps(payload, default=str)
+
+
+def _current_trace_context() -> dict[str, str]:
+    """trace_id/span_id of the active span, empty when OpenTelemetry is absent or no span is recording"""
+    try:
+        from opentelemetry import trace  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        return {}
+    context = trace.get_current_span().get_span_context()
+    if not context.is_valid:
+        return {}
+    return {"trace_id": format(context.trace_id, "032x"), "span_id": format(context.span_id, "016x")}
+
+
+def configure_log_format(log_format: str | None = None) -> str:
+    """
+    Apply the `text` or `json` format to the root logger handlers.
+
+    :param log_format: `text` or `json`. Defaults to the OPENMETADATA_LOG_FORMAT env var, then `text`.
+    :return: the format applied. An unsupported value is reported and `text` is used.
+    """
+    requested = (log_format or os.getenv(LOG_FORMAT_ENV_VAR) or LOG_FORMAT_TEXT).strip().lower()
+    applied = requested
+    if requested not in SUPPORTED_LOG_FORMATS:
+        applied = LOG_FORMAT_TEXT
+        logging.getLogger(METADATA_LOGGER).warning(
+            "Unsupported log format [%s]; expected one of %s. Using [%s].",
+            requested,
+            ", ".join(SUPPORTED_LOG_FORMATS),
+            applied,
+        )
+
+    formatter: logging.Formatter = (
+        JsonLogFormatter()
+        if applied == LOG_FORMAT_JSON
+        else logging.Formatter(BASE_LOGGING_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
+    )
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(formatter)
+    return applied
+
+
 logging.basicConfig(format=BASE_LOGGING_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
+configure_log_format()
 
 REDACTED_KEYS = {"serviceConnection", "securityConfig"}
 

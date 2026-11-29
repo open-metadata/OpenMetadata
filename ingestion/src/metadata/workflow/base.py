@@ -62,6 +62,11 @@ from metadata.utils.class_helper import (
 )
 from metadata.utils.helpers import datetime_to_ts
 from metadata.utils.logger import ingestion_logger, set_loggers_level
+from metadata.utils.telemetry import (
+    record_workflow_run,
+    setup_telemetry,
+    start_span,
+)
 from metadata.utils.operation_metrics import OperationMetricsState
 from metadata.utils.progress_tracker import ProgressTrackerState
 from metadata.utils.streamable_logger import (
@@ -117,6 +122,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
         self._start_ts = datetime_to_ts(datetime.now())
 
         set_loggers_level(self.workflow_config.loggerLevel.value)
+        setup_telemetry()
 
         # We create the ometa client at the workflow level and pass it to the steps
         self.metadata = create_ometa_client(
@@ -314,6 +320,14 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
         try:
             self.timer.trigger()
             with (
+                start_span(
+                    "workflow.execute",
+                    {
+                        "workflow.type": type(self).__name__,
+                        "openmetadata.pipeline.fqn": pipeline_fqn or "",
+                        "openmetadata.pipeline.run_id": self.run_id,
+                    },
+                ),
                 diagnostics.operation("workflow.execute", fqn=pipeline_fqn),
                 diagnostics.dump_on_memory_error(),
             ):
@@ -355,6 +369,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
                 finally:
                     self.send_progress_update(self.terminal_progress_update_type(pipeline_state))
                 self.print_status()
+                self._record_telemetry(pipeline_state)
             finally:
                 # `stop()` is in the outer `finally` so it runs even if
                 # `build_ingestion_status()` (or any later emitter) raises —
@@ -366,6 +381,19 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
                 finally:
                     # Must run after every other emitter so the tail is captured.
                     cleanup_streamable_logging()
+
+    def _record_telemetry(self, pipeline_state: PipelineState) -> None:
+        """Report the run outcome as OpenTelemetry metrics. No-op unless export is enabled."""
+        statuses = [step.get_status() for step in self.workflow_steps()]
+        record_workflow_run(
+            workflow_type=type(self).__name__,
+            state=pipeline_state.value,
+            duration_seconds=(datetime_to_ts(datetime.now()) - self._start_ts) / 1000,
+            records=sum(len(status.records) for status in statuses),
+            updated_records=sum(len(status.updated_records) for status in statuses),
+            failures=sum(len(status.failures) for status in statuses),
+            warnings=sum(len(status.warnings) for status in statuses),
+        )
 
     @property
     def run_id(self) -> str:

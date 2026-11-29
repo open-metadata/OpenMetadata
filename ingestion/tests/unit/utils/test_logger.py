@@ -19,6 +19,7 @@ from metadata.cli.ingest import run_ingest
 from metadata.utils.logger import (
     DATA_DIFF_PROGRESS_LOGGER,
     METADATA_LOGGER,
+    configure_log_format,
     redacted_config,
     sanitize_url_credentials,
     set_loggers_level,
@@ -148,3 +149,55 @@ def test_table_diff_progress_follows_the_workflow_log_level(restore_logger_level
     )
 
     assert bool(caplog.records) is shown
+
+
+class TestLogFormat:
+    @staticmethod
+    def _record(msg="hello %s", args=("world",), exc_info=None):
+        return logging.LogRecord("metadata.Test", logging.INFO, __file__, 42, msg, args, exc_info)
+
+    def test_json_formatter_emits_single_line_object(self):
+        from metadata.utils.logger import JsonLogFormatter
+
+        out = JsonLogFormatter().format(self._record("multi\nline %s", ("msg",)))
+        parsed = json.loads(out)
+
+        assert "\n" not in out
+        assert parsed["message"] == "multi\nline msg"
+        assert parsed["level"] == "INFO"
+        assert parsed["logger"] == "metadata.Test"
+        assert parsed["line"] == 42
+        assert "trace_id" not in parsed
+
+    def test_json_formatter_includes_exception(self):
+        import sys
+
+        from metadata.utils.logger import JsonLogFormatter
+
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            record = self._record(exc_info=sys.exc_info())
+
+        assert "ValueError: boom" in json.loads(JsonLogFormatter().format(record))["exception"]
+
+    def test_configure_log_format_switches_root_handlers(self, monkeypatch):
+        from metadata.utils.logger import JsonLogFormatter
+
+        handler = logging.StreamHandler()
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            assert configure_log_format("json") == "json"
+            assert isinstance(handler.formatter, JsonLogFormatter)
+
+            monkeypatch.setenv("OPENMETADATA_LOG_FORMAT", "text")
+            assert configure_log_format() == "text"
+            assert not isinstance(handler.formatter, JsonLogFormatter)
+        finally:
+            root.removeHandler(handler)
+
+    def test_configure_log_format_rejects_unknown_value(self, caplog):
+        with caplog.at_level(logging.WARNING, logger=METADATA_LOGGER):
+            assert configure_log_format("yaml") == "text"
+        assert "Unsupported log format" in caplog.text
