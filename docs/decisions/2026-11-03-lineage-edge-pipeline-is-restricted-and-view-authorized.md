@@ -67,7 +67,10 @@ one read of the row the write replaces. It still runs first, on the pipeline as 
 the ends or the pipeline are looked up, as it did in the resources. So a caller denied view on
 pipelines gets 403 whether the pipeline exists, is soft-deleted or never existed, and nothing is
 written; only a caller allowed to view it learns that it is gone (404). The pipeline is then
-resolved by the id that was checked, so a concurrent write cannot swap in a different one.
+resolved by the id that was checked, so a concurrent write cannot swap in a different one. The
+write takes the edge's guard-row locks before that read
+(ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order); the locks are taken by
+id and look nothing up, so the order a caller observes is unchanged.
 
 PATCH keeps the v2 order: `linkEdgePipeline` resolves the patched pipeline from the row it is about
 to write, then checks the one it newly links. A PATCH naming a pipeline that does not exist is
