@@ -699,10 +699,10 @@ public abstract class SecretsManager {
         true,
         secret -> {
           String clear = fernet.decryptIfApplies(secret.value());
-          boolean changing = clear != null && !Boolean.TRUE.equals(isSecret(clear));
+          boolean hasCredentialChange = clear == null || !Boolean.TRUE.equals(isSecret(clear));
           if (secret.inCollection()) {
             String slot = canonicalSecretName(secret.slot());
-            if (changing) {
+            if (hasCredentialChange) {
               changedSlots.add(slot);
             }
             if (!seenSlots.add(slot) && changedSlots.contains(slot)) {
@@ -711,7 +711,7 @@ public abstract class SecretsManager {
                   "Multiple list fields resolve to the same secret id. Shorten or rename one of the entries before changing its credentials.");
             }
           }
-          if (changing && !clear.isEmpty()) {
+          if (hasCredentialChange && !CommonUtil.nullOrEmpty(clear)) {
             validateSecretValue(secret.fieldName(), clear);
           }
         });

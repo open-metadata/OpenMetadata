@@ -22,8 +22,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.azure.core.exception.HttpResponseException;
@@ -36,9 +39,11 @@ import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.V1Secret;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
@@ -49,6 +54,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.openmetadata.schema.api.services.CreateMcpService.McpServiceType;
@@ -65,6 +71,9 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityExtensionDAO;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
+import org.openmetadata.service.secrets.masker.EntityMasker;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 /**
  * Edge cases for reference-based secret id allocation on list elements: failed saves, batch
@@ -76,6 +85,11 @@ class ListSecretReferenceAllocationTest {
   private static final String FERNET_KEY = "mFNuF9gyyS4zNItmwvFq8wAf9TUFnNwj6m6pW1P5RjE=";
   private static final String CLUSTER = "openmetadata";
   private static final String SERVICE = "mcp-edge";
+  private static final String LEFT_SERVER = "fixture-left";
+  private static final String RIGHT_SERVER = "fixture-right";
+  private static final String LEFT_REFERENCE = SecretsManager.SECRET_FIELD_PREFIX + "stored-left";
+  private static final String RIGHT_REFERENCE = SecretsManager.SECRET_FIELD_PREFIX + "stored-right";
+  private static final String SHARED_SLOT = "fixture-shared-slot";
 
   private SecretsManager originalManager;
   private List<Key> originalKeys;
@@ -585,6 +599,130 @@ class ListSecretReferenceAllocationTest {
     assertEquals("gcp-1", resolveKey(gcpStyle, gcpReused, "beta"));
     assertEquals("gcp-2", resolveKey(gcpStyle, gcpReused, "alpha"));
   }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void kubernetesRejectsWritesToAmbiguousSlotsBeforeProviderAccess(boolean update) {
+    final KubernetesValidationFixture fixture = kubernetesValidationFixture();
+    final McpConnection original =
+        update ? fixtureConnection(LEFT_REFERENCE, RIGHT_REFERENCE) : null;
+    final McpConnection incoming = fixtureConnection("fixture-value", RIGHT_REFERENCE);
+
+    assertRejectedBeforeProviderAccess(fixture, incoming, original);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  void kubernetesRejectsClearingAmbiguousSlotsBeforeProviderAccess(String clearValue) {
+    final KubernetesValidationFixture fixture = kubernetesValidationFixture();
+    final McpConnection original = fixtureConnection(LEFT_REFERENCE, RIGHT_REFERENCE);
+    final McpConnection incoming = fixtureConnection(clearValue, RIGHT_REFERENCE);
+
+    assertRejectedBeforeProviderAccess(fixture, incoming, original);
+  }
+
+  @Test
+  void kubernetesKeepsMaskedCredentialsInAmbiguousSlots() {
+    final KubernetesValidationFixture fixture = kubernetesValidationFixture();
+    final McpConnection original = fixtureConnection(LEFT_REFERENCE, RIGHT_REFERENCE);
+    final McpConnection masked =
+        fixtureConnection(PasswordEntityMasker.PASSWORD_MASK, PasswordEntityMasker.PASSWORD_MASK);
+    final EntityMasker previousMasker = EntityMaskerFactory.getEntityMasker();
+    try {
+      final Object restored =
+          EntityMaskerFactory.createEntityMasker()
+              .unmaskServiceConnectionConfig(masked, original, "Mcp", ServiceType.MCP);
+      final McpConnection preserved =
+          (McpConnection)
+              fixture
+                  .manager()
+                  .encryptServiceConnectionConfig(
+                      restored, original, "Mcp", SERVICE, ServiceType.MCP);
+
+      assertEquals(LEFT_REFERENCE, referenceOf(preserved, LEFT_SERVER));
+      assertEquals(RIGHT_REFERENCE, referenceOf(preserved, RIGHT_SERVER));
+      verifyNoInteractions(fixture.api());
+    } finally {
+      EntityMaskerFactory.setEntityMasker(previousMasker);
+    }
+  }
+
+  @Test
+  void hardDeleteRemovesEveryTrackedWriteFromAnAmbiguousInventory() {
+    final InMemorySecretsManager vault = inMemoryVault();
+    final SecretMapOwnership ownership = new SecretMapOwnership(mockExtensionDao(), vault);
+    final String root = vault.buildSecretId(true, ServiceType.MCP.value(), SERVICE);
+    final UUID owner = UUID.randomUUID();
+    final SecretMapOwnership.WriteContext<Object> write =
+        SecretMapOwnership.WriteContext.untracked(null);
+    vault.encryptServiceConnectionConfigForWrite(
+        fixtureConnection("fixture-value-left", "fixture-value-right"),
+        "Mcp",
+        SERVICE,
+        ServiceType.MCP,
+        write);
+    assertEquals(2, vault.getSecretsMap().size());
+
+    final String borrowed = root + "/borrowed";
+    final Set<String> references = new HashSet<>(vault.getSecretsMap().keySet());
+    references.add(borrowed);
+    vault.upsertSecret(borrowed, "fixture-borrowed");
+    final SecretsManager.SecretInventory stored =
+        new SecretsManager.SecretInventory(
+            root,
+            Set.of(),
+            Set.of(),
+            Set.of(),
+            Set.of(),
+            references,
+            Map.of(SHARED_SLOT, references));
+
+    ownership.recordWrite(owner, null, stored, write);
+    ownership.removeOwner(owner, stored);
+    ownership.clean(root);
+
+    assertEquals(Map.of(borrowed, "fixture-borrowed"), vault.getSecretsMap());
+  }
+
+  private static void assertRejectedBeforeProviderAccess(
+      KubernetesValidationFixture fixture, McpConnection incoming, McpConnection original) {
+    final SecretsManagerException rejected =
+        assertThrows(
+            SecretsManagerException.class,
+            () ->
+                fixture
+                    .manager()
+                    .encryptServiceConnectionConfig(
+                        incoming, original, "Mcp", SERVICE, ServiceType.MCP));
+    assertEquals(400, rejected.getResponse().getStatus());
+    assertTrue(rejected.getMessage().contains("Shorten or rename"));
+    verifyNoInteractions(fixture.api());
+  }
+
+  private static McpConnection fixtureConnection(String leftValue, String rightValue) {
+    return new McpConnection()
+        .withServers(List.of(server(LEFT_SERVER, leftValue), server(RIGHT_SERVER, rightValue)));
+  }
+
+  private static KubernetesValidationFixture kubernetesValidationFixture() {
+    final Parameters params = new Parameters();
+    params.setAdditionalProperty("skipInit", "true");
+    final KubernetesSecretsManager manager =
+        spy(
+            KubernetesSecretsManager.getInstance(
+                new SecretsManager.SecretsConfig(CLUSTER, "prefix", List.of(), params)));
+    final CoreV1Api api = mock(CoreV1Api.class);
+    manager.setApiClient(api);
+    final String root = manager.buildSecretId(true, ServiceType.MCP.value(), SERVICE);
+    final String list = manager.buildSecretId(false, root, "servers");
+    final String leftSlot = manager.buildSecretId(false, list, LEFT_SERVER, "apikey");
+    final String rightSlot = manager.buildSecretId(false, list, RIGHT_SERVER, "apikey");
+    doReturn(SHARED_SLOT).when(manager).canonicalSecretName(leftSlot);
+    doReturn(SHARED_SLOT).when(manager).canonicalSecretName(rightSlot);
+    return new KubernetesValidationFixture(manager, api);
+  }
+
+  private record KubernetesValidationFixture(KubernetesSecretsManager manager, CoreV1Api api) {}
 
   @Test
   void kubernetesLongServerNameUsesCompactFreshIdWithoutTruncatingSuffix() throws Exception {
