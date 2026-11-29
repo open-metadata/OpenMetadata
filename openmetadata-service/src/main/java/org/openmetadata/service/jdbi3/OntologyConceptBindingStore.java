@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -414,24 +415,24 @@ public final class OntologyConceptBindingStore {
   /**
    * The named parents of every class that a walk up from {@code starts} reaches, by the IRI of the
    * class. One statement reads each level for the whole frontier, so the statements are one per
-   * level whatever the number of starts. The walk is bound as a whole, by the classes it finds above
-   * the starts and by the axioms it reads. The starts themselves are not counted.
+   * level whatever the number of starts, except that a first level longer than one IN list is read
+   * in chunks, in the order of the starts. The walk is bound as a whole, chunks included, by the
+   * classes it finds above the starts and by the axioms it reads. The starts themselves are not
+   * counted.
    */
   public Map<String, Set<String>> namedParentsAbove(
       final UUID ontologyId, final Collection<String> starts) {
     final Map<String, Set<String>> parents = new HashMap<>();
-    final Set<String> visited = new HashSet<>(starts);
+    final Set<String> visited = new LinkedHashSet<>(starts);
     final int startCount = visited.size();
-    Set<String> pending = Set.copyOf(visited);
+    Set<String> pending = new LinkedHashSet<>(visited);
     int traversed = 0;
     while (!pending.isEmpty()) {
       final var axioms =
-          dao.ontologyReferenceDAO()
-              .ancestors(
-                  ontologyId,
-                  pending.stream().map(DigestUtils::sha256Hex).toList(),
-                  MAX_ANCESTORS + 1,
-                  "");
+          EntityDAO.queryInChunks(
+              pending.stream().map(DigestUtils::sha256Hex).toList(),
+              chunk ->
+                  dao.ontologyReferenceDAO().ancestors(ontologyId, chunk, MAX_ANCESTORS + 1, ""));
       traversed += axioms.size();
       requireBound(Math.max(visited.size() - startCount, traversed));
       pending = levelAbove(axioms, pending, visited, parents);

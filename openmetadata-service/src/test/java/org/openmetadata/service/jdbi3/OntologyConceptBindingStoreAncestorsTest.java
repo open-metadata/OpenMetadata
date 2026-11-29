@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +60,7 @@ class OntologyConceptBindingStoreAncestorsTest {
   private static final class Axioms {
     private final List<Stored> stored = new ArrayList<>();
     private final AtomicInteger statements = new AtomicInteger();
+    private final AtomicInteger mostHashes = new AtomicInteger();
     private final OntologyConceptBindingStore store;
 
     private record Stored(String name, String subjectHash, String json) {}
@@ -71,7 +73,9 @@ class OntologyConceptBindingStoreAncestorsTest {
           .thenAnswer(
               call -> {
                 statements.incrementAndGet();
-                final List<String> hashes = call.getArgument(1);
+                final List<String> asked = call.getArgument(1);
+                mostHashes.accumulateAndGet(asked.size(), Math::max);
+                final Set<String> hashes = new HashSet<>(asked);
                 final int limit = call.getArgument(2);
                 return stored.stream()
                     .filter(axiom -> hashes.contains(axiom.subjectHash()))
@@ -102,6 +106,28 @@ class OntologyConceptBindingStoreAncestorsTest {
       return this;
     }
 
+    /** One axiom that puts {@code child} under every one of {@code parents}. */
+    Axioms subclassOfAll(final String name, final String child, final List<String> parents) {
+      final OntologyAxiom axiom =
+          new OntologyAxiom()
+              .withId(UUID.randomUUID())
+              .withName(name)
+              .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
+              .withSubjectIri(iri(child))
+              .withExpressions(
+                  parents.stream()
+                      .map(
+                          parent ->
+                              new OntologyExpression()
+                                  .withKind(OntologyExpressionKind.NAMED_CLASS)
+                                  .withClassIri(iri(parent)))
+                      .toList());
+      stored.add(
+          new Stored(
+              name, DigestUtils.sha256Hex(iri(child).toString()), JsonUtils.pojoToJson(axiom)));
+      return this;
+    }
+
     /** {@code length} single-parent steps above {@code bottom}, each class named for its step. */
     Axioms chain(final String bottom, final int length) {
       String child = bottom;
@@ -124,6 +150,10 @@ class OntologyConceptBindingStoreAncestorsTest {
 
     int statements() {
       return statements.get();
+    }
+
+    int mostHashesInAStatement() {
+      return mostHashes.get();
     }
   }
 
@@ -198,6 +228,140 @@ class OntologyConceptBindingStoreAncestorsTest {
     final Axioms axioms = new Axioms().chain("Start", 9_999);
 
     assertEquals(10_000, axioms.ancestors("Start").size());
+  }
+
+  private static String step(final int index) {
+    return index == 0 ? "Start" : "StartAbove" + index;
+  }
+
+  /** The chain of 5,999 steps over Start, and {@code skips} axioms that put step i under i + 2. */
+  private static Axioms chainWithSkips(final int skips) {
+    final Axioms axioms = new Axioms().chain("Start", 5_999);
+    for (int i = 0; i < skips; i++) {
+      axioms.subclass("Skip" + i, step(i), step(i + 2));
+    }
+    return axioms;
+  }
+
+  /** 5,999 classes above Start, 5,999 + 4,002 = 10,001 axioms: over the bound by the axioms. */
+  @Test
+  void oneStartWithMoreAxiomsThanClassesAboveItIsRefusedByTheAxioms() {
+    final Axioms axioms = chainWithSkips(4_002);
+
+    final BadRequestException refusedAbove =
+        assertThrows(BadRequestException.class, () -> axioms.above("Start"));
+    final BadRequestException refusedAncestors =
+        assertThrows(BadRequestException.class, () -> axioms.ancestors("Start"));
+
+    assertEquals(REFUSED, refusedAbove.getMessage());
+    assertEquals(REFUSED, refusedAncestors.getMessage());
+  }
+
+  /** The same 5,999 classes above Start and 10,000 axioms: at the bound, answered. */
+  @Test
+  void oneStartWithExactlyTheBoundInAxiomsAndFewerClassesAboveItIsWalked() {
+    final Axioms axioms = chainWithSkips(4_001);
+
+    assertEquals(5_999, axioms.above("Start").size());
+    assertEquals(6_000, axioms.ancestors("Start").size());
+  }
+
+  /** 10,001 starts with one axiom each under one class: 1 class above, 10,001 axioms in one read. */
+  @Test
+  void startsWhoseAxiomsAreMoreThanTheBoundAreRefusedAfterTheFirstStatement() {
+    final Axioms axioms = new Axioms();
+    final List<String> starts = new ArrayList<>();
+    for (int i = 0; i < 10_001; i++) {
+      starts.add("Sharing" + i);
+      axioms.subclass("Axiom" + i, "Sharing" + i, "Named");
+    }
+
+    final BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> axioms.above(starts.toArray(String[]::new)));
+
+    assertEquals(REFUSED, refused.getMessage());
+    assertEquals(1, axioms.statements());
+  }
+
+  /** Two axioms of 5,001 named parents each: 10,002 classes in the one level, refused at once. */
+  @Test
+  void aLevelOfMoreClassesThanTheBoundIsRefusedBeforeAnotherStatementIsAsked() {
+    final List<String> first = new ArrayList<>();
+    final List<String> second = new ArrayList<>();
+    for (int i = 0; i < 5_001; i++) {
+      first.add("ParentA" + i);
+      second.add("ParentB" + i);
+    }
+    final Axioms axioms =
+        new Axioms()
+            .subclassOfAll("AxiomA", "Start", first)
+            .subclassOfAll("AxiomB", "Start", second);
+
+    final BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> axioms.above("Start"));
+
+    assertEquals(REFUSED, refused.getMessage());
+    assertEquals(1, axioms.statements());
+  }
+
+  /** 30,001 starts, a chunk of 30,000 and one more. 5,001 of them are under Named: 1 class above. */
+  @Test
+  void startsLongerThanOneChunkAreReadInChunksAndWalkedOnce() {
+    final Axioms axioms = new Axioms();
+    final String[] starts = new String[CHUNK + 1];
+    for (int i = 0; i <= CHUNK; i++) {
+      starts[i] = "Sharing" + i;
+    }
+    for (int i = 0; i < 5_000; i++) {
+      axioms.subclass("Axiom" + i, "Sharing" + i, "Named");
+    }
+    axioms.subclass("AxiomLast", "Sharing" + CHUNK, "Named");
+
+    final Map<String, Set<String>> parents = axioms.above(starts);
+
+    assertEquals(5_001, parents.size());
+    assertEquals(Set.of(iri("Named").toString()), parents.get(iri("Sharing30000").toString()));
+    assertEquals(30_000, axioms.mostHashesInAStatement());
+    assertEquals(3, axioms.statements());
+  }
+
+  /**
+   * The first chunk of starts holds 9,999 axioms and the last start, alone in the second chunk, 1:
+   * 10,000 axioms in two statements, which the bound allows. With 2 on the last start the two
+   * chunks together hold 10,001, though neither is over the limit of its own statement.
+   */
+  @Test
+  void theChunksOfTheFirstLevelAreBoundTogether() {
+    final BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> chunkedStarts(2).above(chunkedStartNames()));
+    final Axioms control = chunkedStarts(1);
+
+    assertEquals(REFUSED, refused.getMessage());
+    assertEquals(1, control.above(chunkedStartNames()).get(iri("Last").toString()).size());
+    assertEquals(3, control.statements());
+  }
+
+  private static final int CHUNK = 30_000;
+
+  private static String[] chunkedStartNames() {
+    final String[] starts = new String[CHUNK + 1];
+    for (int i = 0; i < CHUNK; i++) {
+      starts[i] = "Sharing" + i;
+    }
+    starts[CHUNK] = "Last";
+    return starts;
+  }
+
+  /** 9,999 starts of the first chunk have an axiom each, and Last, in the second, {@code last}. */
+  private static Axioms chunkedStarts(final int last) {
+    final Axioms axioms = new Axioms();
+    for (int i = 0; i < 9_999; i++) {
+      axioms.subclass("Axiom" + i, "Sharing" + i, "Named");
+    }
+    for (int i = 0; i < last; i++) {
+      axioms.subclass("Last" + i, "Last", "Named" + i);
+    }
+    return axioms;
   }
 
   @Test
