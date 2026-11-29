@@ -18,7 +18,7 @@ import re
 from collections.abc import Iterator
 
 from metadata.generated.schema.type.tableQuery import TableQuery
-from metadata.ingestion.connections.headers import executable_start
+from metadata.ingestion.connections.headers import executable_start, past_block_comment
 from metadata.ingestion.source.database.doris.lineage_utils import get_view_lineage_parser
 from metadata.ingestion.source.database.doris.queries import DORIS_SQL_STATEMENT
 from metadata.ingestion.source.database.doris.query_parser import DorisQueryParserSource
@@ -41,15 +41,20 @@ INSERT_HEAD = re.compile(
 )
 LEADING_CTE = re.compile(r"WITH\b", re.IGNORECASE)
 # What the search for the INSERT after a leading CTE steps over, and the parentheses whose depth it counts. Each token
-# ends at the end of the statement at the latest, so the search reads every character once.
+# ends at the end of the statement at the latest, so the search reads every character once; a block comment, which
+# nests in Doris, is stepped over from its opening.
 CTE_TOKEN = re.compile(
-    r"'(?:[^'\\]|\\(?:.|\Z))*(?:'|\Z)|\"(?:[^\"\\]|\\(?:.|\Z))*(?:\"|\Z)|`[^`]*(?:`|\Z)|/\*.*?(?:\*/|\Z)|--[^\n]*"
-    r"|[()]|\bINSERT\b",
+    r"'(?:[^'\\]|\\(?:.|\Z))*(?:'|\Z)|\"(?:[^\"\\]|\\(?:.|\Z))*(?:\"|\Z)|`[^`]*(?:`|\Z)|/\*|--[^\n]*|[()]|\bINSERT\b",
     re.IGNORECASE | re.DOTALL,
 )
-# `CREATE [OR REPLACE] VIEW` and `CREATE MATERIALIZED VIEW`, whose DDL matches the CTAS pattern when a name, a property
-# or a comment holds "table"; view lineage reads their current definitions instead.
-VIEW_DDL = re.compile(r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\b", re.IGNORECASE)
+# DDL that the text conditions take for a CTAS but that is no query lineage: a view or a materialized view, whose
+# current definition view lineage reads, when a name, a property or a comment holds "table"; and `CREATE TABLE ...
+# LIKE`, which copies no rows, when a name holds "select".
+NOT_QUERY_LINEAGE = re.compile(
+    r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\b"
+    rf"|CREATE\s+(?:(?:EXTERNAL|TEMPORARY)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{NAME}(?:\s*\.\s*{NAME}){{0,2}}\s+LIKE\b",
+    re.IGNORECASE,
+)
 
 
 def leading_cte(query: str, start: int) -> int | None:
@@ -57,9 +62,15 @@ def leading_cte(query: str, start: int) -> int | None:
     cte = LEADING_CTE.match(query, start)
     if cte is None:
         return None
-    depth = 0
-    for token in CTE_TOKEN.finditer(query, cte.end()):
-        if token.group() == "(":
+    depth, position = 0, cte.end()
+    while (token := CTE_TOKEN.search(query, position)) is not None:
+        position = token.end()
+        if token.group() == "/*":
+            comment_end = past_block_comment(query, token.start())
+            if comment_end is None:
+                return None
+            position = comment_end
+        elif token.group() == "(":
             depth += 1
         elif token.group() == ")":
             depth -= 1
@@ -94,10 +105,10 @@ def parseable_statement(query: str) -> str:
     return query[:start] + clauses + " " + query[start:insert].rstrip(" \t") + query[head.end() :]
 
 
-def is_view_ddl(query: str) -> bool:
-    """Whether the statement creates a view or a materialized view"""
+def is_not_query_lineage(query: str) -> bool:
+    """Whether the statement creates a view, a materialized view or a table LIKE another"""
     start = executable_start(query)
-    return start is not None and VIEW_DDL.match(query, start) is not None
+    return start is not None and NOT_QUERY_LINEAGE.match(query, start) is not None
 
 
 class DorisLineageSource(DorisQueryParserSource, LineageSource):
@@ -110,8 +121,8 @@ class DorisLineageSource(DorisQueryParserSource, LineageSource):
 
     # Not filtered on is_internal: Doris marks a session internal for good once it runs SHOW TABLE STATUS
     # (ADR:2026-11-20-doris-usage-reads-the-audit-log-in-doris-time). Statistics collection writes with INSERT
-    # from an internal session in __internal_schema. A CTAS can leave out AS. The DDL of views and materialized
-    # views is dropped below.
+    # from an internal session in __internal_schema. A CTAS can leave out AS. The DDL the text conditions take
+    # for a CTAS but that is no query lineage is dropped below.
     filters = """AND stmt_type IN ('INSERT', 'CREATE')
   AND NOT (is_internal = 1 AND db = '__internal_schema')
   AND (
@@ -127,7 +138,7 @@ class DorisLineageSource(DorisQueryParserSource, LineageSource):
 
     def query_lineage_producer(self) -> Iterator[TableQuery]:
         for table_query in super().query_lineage_producer():
-            if is_view_ddl(table_query.query):
+            if is_not_query_lineage(table_query.query):
                 continue
             yield table_query.model_copy(update={"query": parseable_statement(table_query.query)})
 

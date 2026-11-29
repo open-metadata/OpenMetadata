@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-28 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `test_lineage_reads_insert_select_and_ctas`, `test_ddl_of_views_and_materialized_views_is_not_read`, `test_clauses_the_parser_cannot_read_are_rewritten`, `test_doris_write_statements_parse_into_table_lineage` and `test_view_lineage_alone_does_not_probe_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_query_lineage.py`; `test_query_lineage_resolves_the_internal_catalog_of_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_view_lineage.py`
+- **Guard:** `test_lineage_reads_insert_select_and_ctas`, `test_ddl_without_query_lineage_is_not_read`, `test_clauses_the_parser_cannot_read_are_rewritten`, `test_doris_write_statements_parse_into_table_lineage` and `test_view_lineage_alone_does_not_probe_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_query_lineage.py`; `test_query_lineage_resolves_the_internal_catalog_of_the_query_log` in `ingestion/tests/unit/source/database/doris/test_doris_view_lineage.py`
 - **Related:** issue #37546, issue #37537, ADR:2026-11-20-doris-usage-reads-the-audit-log-in-doris-time, ADR:2026-11-13-doris-internal-catalog-names-the-service-database
 
 ## Context
@@ -32,9 +32,11 @@ table. `PARTITION (p1)`, `PARTITION (*)` and a static `PARTITION (dt = '...')` p
   `CREATE TABLE ... [AS] SELECT`. It does not filter on `is_internal`; it leaves out the internal
   statements run in `__internal_schema`, which are statistics collection.
 - The DDL of views and materialized views is not read: view lineage takes their lineage from their
-  current definitions. The source drops a statement that starts, after any comments, with
-  `CREATE [OR REPLACE] VIEW` or `CREATE MATERIALIZED VIEW`. It steps over the comments, nested block
-  comments included, with the query-header code's `executable_start`, in one pass.
+  current definitions. Nor is `CREATE TABLE ... LIKE`, which copies no rows; it matches the text of a
+  `CREATE TABLE ... SELECT` when a name holds `select`. The source drops a statement that starts,
+  after any comments, with `CREATE [OR REPLACE] VIEW`, `CREATE MATERIALIZED VIEW` or
+  `CREATE TABLE <name> LIKE`. It steps over the comments, nested block comments included, with the
+  query-header code's `executable_start`, in one pass.
 - Before parsing, the clauses of the `INSERT` that the parser cannot read are rewritten, and the
   lineage stores the statement as rewritten. The label of the load and the hints are dropped; the branch
   and `TEMPORARY` stay as comments; the partitions are written as `PARTITION (...)`, so that the stored

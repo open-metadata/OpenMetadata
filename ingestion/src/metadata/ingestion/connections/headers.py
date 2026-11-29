@@ -68,7 +68,7 @@ def _(_, conn, cursor, statement, parameters, context, executemany):
     return statement_with_header, parameters
 
 
-def _past_block_comment(statement: str, index: int) -> int | None:
+def past_block_comment(statement: str, index: int) -> int | None:
     """Index just past the block comment opening at ``index``, or None if unclosed.
 
     T-SQL nests block comments, so stopping at the first ``*/`` would leave the
@@ -100,7 +100,7 @@ def executable_start(statement: str) -> int | None:
             line_end = statement.find("\n", index)
             index = length if line_end == -1 else line_end + 1
         elif statement.startswith("/*", index):
-            past_comment = _past_block_comment(statement, index)
+            past_comment = past_block_comment(statement, index)
             if past_comment is None:
                 return None
             index = past_comment

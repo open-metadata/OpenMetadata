@@ -190,6 +190,12 @@ def test_view_lineage_alone_does_not_probe_the_query_log(process_query_lineage, 
             "/* nightly */ WITH c AS (SELECT a FROM s) INSERT INTO t PARTITIONS (p1) (a) SELECT a FROM c",
             "/* nightly */ INSERT INTO t PARTITION (p1) (a) WITH c AS (SELECT a FROM s) SELECT a FROM c",
         ),
+        # Doris nests block comments, in the CTE too
+        (
+            "WITH c AS (SELECT a FROM s /* was: WHERE x IN (SELECT y FROM z /* old */) */) "
+            "INSERT INTO t WITH LABEL l10 [shuffle] SELECT a FROM c",
+            "INSERT INTO t WITH c AS (SELECT a FROM s /* was: WHERE x IN (SELECT y FROM z /* old */) */) SELECT a FROM c",
+        ),
         # A line comment after the CTE keeps the newline that ends it
         (
             "WITH c AS (SELECT a FROM s)\n-- nightly\nINSERT INTO t [shuffle] SELECT a FROM c",
@@ -292,10 +298,13 @@ def test_query_log_rows_become_lineage_queries():
             False,
             id="view_after_a_nested_comment",
         ),
+        # A name holding "select" makes a CREATE TABLE ... LIKE, which copies no rows, match the CTAS pattern
+        pytest.param("CREATE TABLE IF NOT EXISTS sales.orders_selected LIKE sales.orders", False, id="table_like"),
     ],
 )
-def test_ddl_of_views_and_materialized_views_is_not_read(statement, read):
-    """View lineage reads their current definitions"""
+def test_ddl_without_query_lineage_is_not_read(statement, read):
+    """View lineage reads the current definitions of views and materialized views; CREATE TABLE ... LIKE copies no
+    rows"""
     source = lineage_source()
     connected(source, [query_log_row(statement)])
 
