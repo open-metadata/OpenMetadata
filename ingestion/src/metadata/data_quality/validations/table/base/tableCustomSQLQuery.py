@@ -246,10 +246,10 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
         """Calculate passed/failed rows when test failed"""
         if operator in (">", ">="):
             return self._calculate_greater_than_failure(len_rows, row_count)
-        if operator in ("<", "<=", "=="):
-            # For ==, the rows the query returns are the failed rows, whether the
-            # test passes or fails, the same as for <=.
+        if operator in ("<", "<="):
             return self._calculate_less_than_failure(len_rows, row_count)
+        if operator == "==":
+            return self._calculate_equal_failure(threshold, len_rows, row_count)
 
         failed_rows = row_count if row_count else len_rows
         return 0, max(0, failed_rows)
@@ -263,6 +263,18 @@ class BaseTableCustomSQLQueryValidator(BaseTestValidator):
     def _calculate_less_than_failure(self, len_rows: int, row_count: int) -> tuple[int, int]:
         """Calculate rows for < or <= operator failure (expected fewer rows)"""
         failed_rows = len_rows
+        passed_rows = (row_count - failed_rows) if row_count else 0
+
+        return max(0, passed_rows), max(0, failed_rows)
+
+    def _calculate_equal_failure(self, threshold: int, len_rows: int, row_count: int) -> tuple[int, int]:
+        """Calculate rows for == operator failure (expected exact count)
+
+        The rows the result is off by, above or below the expected count, are the failed rows.
+        """
+        failed_rows = abs(len_rows - threshold)
+        if row_count:
+            failed_rows = min(failed_rows, row_count)
         passed_rows = (row_count - failed_rows) if row_count else 0
 
         return max(0, passed_rows), max(0, failed_rows)
