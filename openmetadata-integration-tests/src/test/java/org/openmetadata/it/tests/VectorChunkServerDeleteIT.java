@@ -161,7 +161,11 @@ class VectorChunkServerDeleteIT {
 
     SdkClients.adminClient().databaseServices().restore(id(tree.service()));
     awaitChunks("the restored tables get their chunks back", tree.tables(), true);
-    assertEquals(3, storedChunkIds(tree.tables().getLast()).size());
+    // A restore writes chunk 0 before the others, so the long table can briefly hold one chunk.
+    Awaitility.await("the long table gets its 3 chunks back")
+        .atMost(CLEANUP_TIMEOUT)
+        .pollInterval(Duration.ofMillis(200))
+        .until(() -> storedChunkIds(tree.tables().getLast()).size() == 3);
   }
 
   /**

@@ -90,8 +90,9 @@ class VectorEmbeddingIntegrationIT {
       return;
     }
 
-    OpenSearchVectorService.init(openSearchClient, embeddingClient);
-    vectorService = OpenSearchVectorService.getInstance();
+    // Not init: that also sets the static instance and registers a handler on the server's
+    // dispatcher, both bound to this class's container, and later classes in the JVM keep them.
+    vectorService = new OpenSearchVectorService(openSearchClient, embeddingClient);
 
     mapper = new ObjectMapper();
   }
