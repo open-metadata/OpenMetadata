@@ -669,7 +669,12 @@
     },
     {
       "_comment": "The query builder's JsonLogic/Elasticsearch save and load pipeline, shared by workflow conditions, advanced search, curated assets and data contract semantics.",
-      "sources": ["openmetadata-ui/src/main/resources/ui/src/utils/queryBuilder/**"],
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/utils/queryBuilder/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/common/QueryBuilder/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/queryBuilderWidgets/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/AdvancedSearchClassBase*"
+      ],
       "specs": [
         "playwright/e2e/Features/Workflows/**/*.spec.ts",
         "playwright/e2e/Features/AdvancedSearch.spec.ts",
