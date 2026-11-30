@@ -776,7 +776,7 @@ describe('a SHACL export', () => {
     await exportOntologyRelease('release-id', 'shacl');
 
     expect(APIClient.get).toHaveBeenLastCalledWith(
-      '/ontology/releases/release-id/export',
+      '/ontologyReleases/release-id/export',
       {
         params: { format: 'shacl' },
         headers: { Accept: 'text/turtle' },
