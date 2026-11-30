@@ -6,11 +6,18 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Divider, Tooltip } from 'ant-design-vue';
+import { HistoryOutlined } from '@ant-design/icons-vue';
 import type { TextDiffResult } from '@/ingestion/versionDiff';
-import type { DiffLabel, DiffReference, TierDisplay } from '@/ingestion/versionDiff';
+import {
+  hasTierDisplay,
+  type DiffLabel,
+  type DiffReference,
+  type TierDisplay,
+} from '@/ingestion/versionDiff';
 import { getEntityName } from '@/components/shared/profilePictureUtils';
 import SmBreadcrumb from '@/components/shared/SmBreadcrumb.vue';
 import VersionDiffText from '@/components/ingestion/VersionDiffText.vue';
+import ServiceLogo from '@/components/ingestion/ServiceLogo.vue';
 import type { AssetDetail } from '@/types/api';
 
 const props = defineProps<{
@@ -36,6 +43,16 @@ const crumbs = computed(() =>
   (props.breadcrumbLinks ?? []).map((link) => ({ label: link.name, to: link.path })),
 );
 
+const logoSource = computed(() => {
+  const serviceType = props.currentVersionData.serviceType;
+  if (!serviceType) {
+    return undefined;
+  }
+  return { serviceType };
+});
+
+const owners = computed(() => props.ownerRef ?? props.currentVersionData.owners ?? []);
+
 function ownerLabel(owner: DiffReference): DiffLabel | string {
   const key = owner.id || owner.fullyQualifiedName || owner.name || '';
   return props.ownerDisplayName?.get(key) ?? getEntityName(owner) ?? owner.name ?? '';
@@ -45,18 +62,21 @@ function isDiffLabel(value: unknown): value is DiffLabel {
   return Boolean(value && typeof value === 'object' && 'text' in (value as object) && 'change' in (value as object));
 }
 
-function tierText(value: TierDisplay | undefined): string {
-  if (!value) {
-    return '';
+function diffChangeClass(value: DiffLabel | string | undefined): string {
+  if (isDiffLabel(value) && (value.change === 'added' || value.change === 'removed')) {
+    return `is-${value.change}`;
   }
-  if (typeof value === 'string') {
-    return value;
-  }
+  return '';
+}
+
+function diffText(value: DiffLabel | string | undefined, fallback = ''): string {
   if (isDiffLabel(value)) {
     return value.text;
   }
-  return String(value);
+  return typeof value === 'string' ? value : fallback;
 }
+
+const showTierDiff = computed(() => hasTierDisplay(props.tierDisplayName));
 </script>
 
 <template>
@@ -64,22 +84,40 @@ function tierText(value: TierDisplay | undefined): string {
     <div class="data-assets-version-header__main">
       <SmBreadcrumb v-if="crumbs.length" :items="crumbs" />
       <div class="data-assets-version-header__title">
-        <h1 data-testid="entity-header-name">
-          <VersionDiffText :diff="displayName" />
-        </h1>
-        <span v-if="currentVersionData.name && currentVersionData.name !== entityName" class="data-assets-version-header__name">
-          {{ currentVersionData.name }}
-        </span>
-        <span v-if="deleted" class="data-assets-version-header__deleted" data-testid="deleted-badge">
-          {{ t('label.deleted') }}
-        </span>
+        <ServiceLogo
+          v-if="logoSource"
+          class="data-assets-version-header__icon"
+          :source="logoSource"
+        />
+        <div class="data-assets-version-header__title-text">
+          <h1 data-testid="entity-header-name">
+            <VersionDiffText :diff="displayName" />
+          </h1>
+          <span
+            v-if="currentVersionData.name && currentVersionData.name !== entityName"
+            class="data-assets-version-header__name"
+          >
+            {{ currentVersionData.name }}
+          </span>
+          <span v-if="deleted" class="data-assets-version-header__deleted" data-testid="deleted-badge">
+            {{ t('label.deleted') }}
+          </span>
+        </div>
       </div>
       <div class="data-assets-version-header__meta" data-testid="entity-header-info">
         <template v-if="entityType !== 'metadataService'">
           <span class="data-assets-version-header__domains" data-testid="domain">
             <template v-if="domains?.length">
-              <span v-for="(domain, index) in domains" :key="domain.id || domain.fullyQualifiedName || index">
-                {{ isDiffLabel(domainDisplayName?.[index]) ? domainDisplayName?.[index]?.text : (getEntityName(domain) || domain.name) }}
+              <span
+                v-for="(domain, index) in domains"
+                :key="domain.id || domain.fullyQualifiedName || index"
+                :class="diffChangeClass(domainDisplayName?.[index])"
+              >
+                {{
+                  isDiffLabel(domainDisplayName?.[index])
+                    ? domainDisplayName?.[index]?.text
+                    : (getEntityName(domain) || domain.name)
+                }}
               </span>
             </template>
             <span v-else>{{ t('label.no-entity', { entity: t('label.domain-plural') }) }}</span>
@@ -87,22 +125,28 @@ function tierText(value: TierDisplay | undefined): string {
           <Divider type="vertical" />
         </template>
         <span class="data-assets-version-header__owners" data-testid="owner-label">
-          <template v-if="(ownerRef ?? currentVersionData.owners)?.length">
-            <span v-for="owner in (ownerRef ?? currentVersionData.owners)" :key="owner.id || owner.name">
-              {{ isDiffLabel(ownerLabel(owner)) ? (ownerLabel(owner) as DiffLabel).text : ownerLabel(owner) }}
+          <template v-if="owners.length">
+            <span
+              v-for="owner in owners"
+              :key="owner.id || owner.name"
+              :class="diffChangeClass(ownerLabel(owner))"
+            >
+              {{ diffText(ownerLabel(owner), owner.name || '') }}
             </span>
           </template>
           <span v-else>{{ t('label.no-entity', { entity: t('label.owner-plural') }) }}</span>
         </span>
         <Divider type="vertical" />
         <span data-testid="Tier" class="data-assets-version-header__tier">
-          {{ tierText(tierDisplayName) || t('label.no-entity', { entity: t('label.tier') }) }}
+          <VersionDiffText v-if="showTierDiff && tierDisplayName" :diff="tierDisplayName" />
+          <template v-else>{{ t('label.no-entity', { entity: t('label.tier') }) }}</template>
         </span>
       </div>
     </div>
     <div class="data-assets-version-header__actions">
       <Tooltip :title="t('label.exit-version-history')">
         <Button data-testid="version-button" @click="emit('versionClick')">
+          <template #icon><HistoryOutlined /></template>
           {{ version }}
         </Button>
       </Tooltip>
@@ -117,6 +161,7 @@ function tierText(value: TierDisplay | undefined): string {
   gap: 16px;
   flex-wrap: wrap;
   align-items: flex-start;
+  padding: 8px 0 12px;
 }
 .data-assets-version-header__main {
   flex: 1 1 70%;
@@ -127,9 +172,21 @@ function tierText(value: TierDisplay | undefined): string {
 }
 .data-assets-version-header__title {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.data-assets-version-header__icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+}
+.data-assets-version-header__title-text {
+  display: flex;
   align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .data-assets-version-header__title h1 {
   margin: 0;
@@ -155,6 +212,21 @@ function tierText(value: TierDisplay | undefined): string {
   gap: 4px;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+}
+.data-assets-version-header__domains,
+.data-assets-version-header__owners,
+.data-assets-version-header__tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.data-assets-version-header__meta .is-added {
+  text-decoration: underline;
+}
+.data-assets-version-header__meta .is-removed {
+  text-decoration: line-through;
+  color: var(--sm-color-text-secondary, rgba(0, 0, 0, 0.45));
 }
 .data-assets-version-header__actions {
   flex: 0 0 auto;

@@ -42,10 +42,12 @@ def test_timescale_matches_postgres() -> None:
     assert "s.query ILIKE '%SELECT%INTO%FROM%'" in spec.filters
 
 
-def test_mysql_fragment_wraps_column_in_upper() -> None:
+def test_mysql_fragment_uses_official_general_log_column() -> None:
     spec = lineage_spec_for(MYSQL_QUERY_LOG_SPEC)
-    assert "UPPER(e.SQL_TEXT) LIKE '%INSERT%SELECT%'" in spec.filters
+    assert "LOWER(CONVERT(argument USING utf8mb4)) LIKE '%insert%into%select%'" in spec.filters
+    assert "LOWER(CONVERT(argument USING utf8mb4)) LIKE '%create%table%select%'" in spec.filters
     assert "%SELECT%INTO%FROM%" not in spec.filters
+    assert "e.SQL_TEXT" not in spec.filters
 
 
 def test_mssql_fragment_has_select_into() -> None:

@@ -158,7 +158,7 @@ def test_unitycatalog_reuses_databricks_statement_shape() -> None:
 @pytest.mark.parametrize(
     ("source_cls", "source_type", "view_fragment"),
     [
-        (MysqlUsageSource, "mysql-usage", "events_statements_history_long"),
+        (MysqlUsageSource, "mysql-usage", "mysql.general_log"),
         (SnowflakeUsageSource, "snowflake-usage", "SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY"),
         (RedshiftUsageSource, "redshift-usage", "STL_QUERY"),
         (MssqlUsageSource, "mssql-usage", "sys.dm_exec_query_stats"),
@@ -187,10 +187,12 @@ def test_windowed_engine_queries_its_history_view(
     assert "00:00:00" in statement
 
 
-def test_mysql_statement_converts_picosecond_timers() -> None:
-    assert "TIMER_START / 1000000000000" in MYSQL_QUERY_LOG_SPEC.sql_template
-    assert "TIMER_WAIT / 1000000000" in MYSQL_QUERY_LOG_SPEC.sql_template
-    assert "global_status" in MYSQL_QUERY_LOG_SPEC.sql_template
+def test_mysql_statement_uses_official_general_log() -> None:
+    assert "argument `query_text`" in MYSQL_QUERY_LOG_SPEC.sql_template
+    assert "event_time `start_time`" in MYSQL_QUERY_LOG_SPEC.sql_template
+    assert "command_type = 'Query'" in MYSQL_QUERY_LOG_SPEC.sql_template
+    assert MYSQL_QUERY_LOG_SPEC.statement_source_default == "mysql.general_log"
+    assert "TIMER_START" not in MYSQL_QUERY_LOG_SPEC.sql_template
 
 
 def test_snowflake_lifecycle_types_match_exactly() -> None:

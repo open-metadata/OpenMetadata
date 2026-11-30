@@ -202,7 +202,20 @@ onMounted(() => {
 <style scoped>
 .tags-page {
   height: 100%;
-  min-height: calc(100vh - 120px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Official .content-height-with-resizable-panel
+   (resizable-panels-component.less): viewport minus shell chrome
+   minus in-page offset. Scoped to this official host only. */
+:deep(.content-height-with-resizable-panel) {
+  height: calc(
+    100vh - var(--sm-header-height, 64px) - var(--content-panel-offset, 20px) -
+      var(--page-alert-offset, 0px)
+  );
+  overflow-y: hidden;
 }
 /* Official TagsPage wraps FeaturesPlaceholder in a position:relative
    host so the absolute empty shell stays in the content pane. The same

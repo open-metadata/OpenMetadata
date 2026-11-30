@@ -14,9 +14,9 @@ from __future__ import annotations
 from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors import mysql_common as mysql
 from smartmetadata_ingestion.connectors.mysql_query_log import (
-    MYSQL_QUERY_LOG_SPEC,
     mysql_connect_builder,
     mysql_engines,
+    mysql_query_log_spec_for_connection,
 )
 from smartmetadata_ingestion.connectors.registry import register_source
 from smartmetadata_ingestion.lineage.dialect import dialect_for_connection_type
@@ -64,7 +64,7 @@ class MysqlLineageSource(LineageSource):
     def _build_query_log_source(self) -> QueryLogSource:
         return QueryLogSource(
             self._config,
-            lineage_spec_for(MYSQL_QUERY_LOG_SPEC),
+            lineage_spec_for(mysql_query_log_spec_for_connection(self._config.connection)),
             mysql_connect_builder,
             mysql_engines,
             connect=self._query_log_connect,

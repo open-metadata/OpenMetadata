@@ -269,6 +269,11 @@ describe('getCommonExtraInfoForVersionDetails', () => {
     expect(info.tierDisplayName).toEqual({ type: 'plain', text: 'Tier1' });
   });
 
+  it('uses an empty plain tier when no tier is set, matching official falsy ReactNode', () => {
+    const info = getCommonExtraInfoForVersionDetails({}, [], undefined, []);
+    expect(info.tierDisplayName).toEqual({ type: 'plain', text: '' });
+  });
+
   it('accepts already-parsed arrays for owner field values', () => {
     const change: ChangeDescription = {
       fieldsUpdated: [

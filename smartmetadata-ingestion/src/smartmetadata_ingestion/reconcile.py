@@ -28,6 +28,7 @@ from smartmetadata_ingestion.client.rest import (
     RestClient,
 )
 from smartmetadata_ingestion.errors import WorkflowExecutionError
+from smartmetadata_ingestion.fqn import parent_fqn
 from smartmetadata_ingestion.topology import SeenSet
 
 logger = logging.getLogger(__name__)
@@ -73,11 +74,13 @@ def service_family_for_source_type(source_type: str) -> str:
 
 
 # Hierarchy level -> (include-list attribute, exclude-list attribute) on
-# SourceConfig. A kind's level name is its kind name; ancestor levels
-# narrow the kind exactly as its own patterns do, because the server's
-# deleteStale deletes every entity under the service scope not in the
-# seen set (EntityRepository.bulkDeleteStaleEntities): a run that
-# listed one database must never reconcile tables service-wide.
+# SourceConfig. Schema and database kinds still use service-scoped
+# deleteStale, so an include/exclude at their level (or a database
+# ancestor of schema) narrows them and they must not reconcile
+# service-wide. Table and storedProcedure kinds follow official
+# mark_tables_as_deleted / mark_stored_procedures_as_deleted: one
+# deleteStale per filtered-in databaseSchema. Ancestor schema or
+# database patterns therefore do not disable those kinds.
 _LEVEL_PATTERNS: dict[str, tuple[str, str]] = {
     "table": ("include_tables", "exclude_tables"),
     "schema": ("include_schemas", "exclude_schemas"),
@@ -90,13 +93,20 @@ _LEVEL_PATTERNS: dict[str, tuple[str, str]] = {
     "pipeline": ("include_pipelines", "exclude_pipelines"),
 }
 
-# Kind -> ancestor levels whose narrowing also narrows the kind. Flat
-# kinds (topic, chart, ...) have no ancestors in this hierarchy.
+# Kind -> ancestor levels whose narrowing also narrows the kind when
+# the kind is still reconciled at service scope. Table and stored
+# procedure are omitted: official scopes them per databaseSchema, so
+# a schema/database filter does not disable the kind.
 _KIND_ANCESTORS: dict[str, tuple[str, ...]] = {
-    "table": ("database", "schema"),
-    "storedProcedure": ("database", "schema"),
     "schema": ("database",),
 }
+
+# Official mark_tables_as_deleted / mark_stored_procedures_as_deleted
+# call deleteStale with scopeEntityType=databaseSchema for each
+# filtered-in schema (ingestion/.../database_service.py). Product
+# must use the same parent scope; a service-wide table deleteStale
+# would be unsafe once schema excludes no longer disable the kind.
+_PER_SCHEMA_KINDS = frozenset({"table", "storedProcedure"})
 
 
 @dataclass(frozen=True)
@@ -225,36 +235,37 @@ def enabled_reconcile_kinds(source: Any, *, skipped: list[str] | None = None) ->
     """The kinds this run may reconcile: flag on AND listing complete.
 
     A kind reconciles only when its own ``markDeleted*`` flag is true
-    AND nothing narrowed its listing at its own level or any ancestor
-    level: a filter pattern on a database or schema, a toggle that
-    suppresses part of the kind (``includeTables``/``includeViews``
-    off leaves views or tables out of the seen set), or a
-    connection-implied scope (a database/schema fallback, or an
-    entry-database reader) makes the seen set partial, and the
-    service-scoped ``deleteStale`` would delete live entities the run
-    never listed. There is no default exclusion:
-    ``SourceConfig.exclude_schemas`` defaults to an empty list, so an
-    explicit exclude of a system-schema name narrows exactly like any
-    other exclude. Flag-on kinds excluded by the
-    gate are appended to ``skipped`` when provided (one entry per
-    kind) so the workflow can count them as sink-step warnings
-    (C-11/B-4); kinds whose flag is off are never reported — reconcile
-    was never requested for them.
+    AND its *own-level* listing is complete enough for the scope
+    ``reconcile_stale`` will use. A toggle that suppresses part of the
+    kind (``includeTables``/``includeViews`` off leaves views or
+    tables out of the seen set) still disables table/procedure
+    reconcile: the seen set would be missing a subset of the kind.
+    The same is true of an include/exclude pattern on the kind
+    itself. Schema and database kinds are still service-scoped, so a
+    schema/database include, exclude, or connection-implied scope
+    still disables those kinds.
 
-    Remainder, documented rather than fixed here: connectors also
-    hardcode system exclusions (MySQL-family
+    Table and storedProcedure follow official
+    ``mark_tables_as_deleted`` / ``mark_stored_procedures_as_deleted``:
+    ``reconcile_stale`` issues one ``deleteStale`` per seen parent
+    ``databaseSchema``. A schema or database filter, or a
+    connection-implied parent scope, therefore must not disable those
+    kinds — official still marks deleted tables inside the schemas
+    the run listed. Flag-on kinds excluded by the gate are appended
+    to ``skipped`` when provided (one entry per kind) so the workflow
+    can count them as sink-step warnings (C-11/B-4); kinds whose flag
+    is off are never reported — reconcile was never requested for
+    them.
+
+    Remainder: connectors also hardcode system exclusions (MySQL-family
     schemas, Doris/MSSQL system schemas, system databases/catalogs on
-    Snowflake, MSSQL, the Postgres family, and Databricks). Those names
-    are treated as non-catalogable, but an entity under such a name cataloged by
-    other means would still be deleted by a service-scoped reconcile
-    of its kind, because the gate cannot see catalog state. Likewise,
-    single-database connectors reconcile schema/table/procedure kinds
-    at service scope on the invariant that the service catalogs
-    exactly one database; repointing the connection at another
-    database leaves the previous database's descendants exposed.
-    Closing either remainder needs per-parent deleteStale scoping
-    (one call per listed parent instead of one service-scoped call),
-    which is a follow-up, not part of this gate.
+    Snowflake, MSSQL, the Postgres family, and Databricks). Those
+    names are treated as non-catalogable. Because table/procedure
+    reconcile is now per listed schema, an entity under a
+    never-listed system schema is left untouched, matching official
+    per-schema ``delete_entity_from_source``. Schema and database
+    kinds remain service-scoped and stay gated when their listing is
+    partial.
     ADR:2026-11-14-agent-capability-batch1
     """
     # Kind -> (flag attribute, suppressing-toggle attributes that must
@@ -366,6 +377,78 @@ def _summarize_failed_entries(failed: list[Any], *, limit: int = 3) -> str:
     return "; ".join(parts)
 
 
+def _parent_schema_scopes(seen: SeenSet, kind: str) -> dict[str, list[str]]:
+    """Group seen child FQNs by official databaseSchema parent."""
+    grouped: dict[str, list[str]] = {}
+    for fqn in seen.fqns(kind):
+        try:
+            parent = parent_fqn(fqn)
+        except ValueError:
+            logger.warning(
+                "reconcile skipped %s FQN with no parent schema: %r",
+                kind,
+                fqn,
+            )
+            continue
+        grouped.setdefault(parent, []).append(fqn)
+    return grouped
+
+
+def _call_delete_stale(
+    client: RestClient,
+    *,
+    path: str,
+    kind: str,
+    scope_fqn: str,
+    scope_entity_type: str,
+    seen_fqns: list[str],
+    dry_run: bool,
+    results: list[dict[str, Any]],
+    failures: list[str],
+) -> None:
+    try:
+        payload = client.delete_stale(
+            path,
+            scope_fqn=scope_fqn,
+            scope_entity_type=scope_entity_type,
+            seen_fqns=seen_fqns,
+            dry_run=dry_run,
+            hard_delete=False,
+            recursive=True,
+        )
+    except Exception as exc:
+        failures.append(f"{kind}: {exc}")
+        logger.warning(
+            "reconcile deleteStale failed path=%s scope=%s: %s",
+            path,
+            scope_fqn,
+            exc,
+        )
+        return
+    failed = _failed_stale_entries(payload)
+    if failed:
+        failures.append(
+            f"{kind}: deleteStale reported {len(failed)} failed "
+            f"request(s): {_summarize_failed_entries(failed)}"
+        )
+        logger.warning(
+            "reconcile deleteStale partial failure path=%s scope=%s failed=%s",
+            path,
+            scope_fqn,
+            len(failed),
+        )
+        return
+    results.append({"path": path, "kind": kind, "result": payload})
+    logger.info(
+        "reconcile deleteStale path=%s scope=%s entityType=%s seen=%s dryRun=%s",
+        path,
+        scope_fqn,
+        scope_entity_type,
+        len(seen_fqns),
+        dry_run,
+    )
+
+
 def reconcile_stale(
     client: RestClient,
     *,
@@ -378,8 +461,11 @@ def reconcile_stale(
 ) -> list[dict[str, Any]]:
     """Soft-delete entities in scope that were not seen this run.
 
-    One ``deleteStale`` call per enabled kind in the scope's family,
-    guarded against empty listings: a kind with no seen FQNs is never
+    Table and storedProcedure kinds, when the workflow scope is a
+    databaseService, use official per-schema deleteStale
+    (``scopeEntityType=databaseSchema``, one call per parent schema
+    that listed at least one child). Other kinds keep one service-
+    scoped call. A kind or parent with no seen FQNs is never
     reconciled — an empty listing cannot be told apart from a listing
     that never ran, and the server's ``allowEmptySeenFqns`` default
     (false) is the backstop, never set here. Empty-listing skips are
@@ -399,6 +485,31 @@ def reconcile_stale(
     for path, kind, expected_scope in _RECONCILE_TARGETS:
         if expected_scope != scope_entity_type or kind not in enabled:
             continue
+        if kind in _PER_SCHEMA_KINDS and scope_entity_type == "databaseService":
+            scopes = _parent_schema_scopes(seen, kind)
+            if not scopes:
+                logger.info(
+                    "reconcile skipped path=%s scope=%s: empty listing (no %s seen)",
+                    path,
+                    scope_fqn,
+                    kind,
+                )
+                if skipped is not None:
+                    skipped.append(kind)
+                continue
+            for schema_fqn, child_fqns in scopes.items():
+                _call_delete_stale(
+                    client,
+                    path=path,
+                    kind=kind,
+                    scope_fqn=schema_fqn,
+                    scope_entity_type="databaseSchema",
+                    seen_fqns=child_fqns,
+                    dry_run=dry_run,
+                    results=results,
+                    failures=failures,
+                )
+            continue
         seen_fqns = seen.fqns(kind)
         if not seen_fqns:
             logger.info(
@@ -410,45 +521,16 @@ def reconcile_stale(
             if skipped is not None:
                 skipped.append(kind)
             continue
-        try:
-            payload = client.delete_stale(
-                path,
-                scope_fqn=scope_fqn,
-                scope_entity_type=scope_entity_type,
-                seen_fqns=seen_fqns,
-                dry_run=dry_run,
-                hard_delete=False,
-                recursive=True,
-            )
-        except Exception as exc:
-            failures.append(f"{kind}: {exc}")
-            logger.warning(
-                "reconcile deleteStale failed path=%s scope=%s: %s",
-                path,
-                scope_fqn,
-                exc,
-            )
-            continue
-        failed = _failed_stale_entries(payload)
-        if failed:
-            failures.append(
-                f"{kind}: deleteStale reported {len(failed)} failed "
-                f"request(s): {_summarize_failed_entries(failed)}"
-            )
-            logger.warning(
-                "reconcile deleteStale partial failure path=%s scope=%s failed=%s",
-                path,
-                scope_fqn,
-                len(failed),
-            )
-            continue
-        results.append({"path": path, "kind": kind, "result": payload})
-        logger.info(
-            "reconcile deleteStale path=%s scope=%s seen=%s dryRun=%s",
-            path,
-            scope_fqn,
-            len(seen_fqns),
-            dry_run,
+        _call_delete_stale(
+            client,
+            path=path,
+            kind=kind,
+            scope_fqn=scope_fqn,
+            scope_entity_type=scope_entity_type,
+            seen_fqns=seen_fqns,
+            dry_run=dry_run,
+            results=results,
+            failures=failures,
         )
     if failures:
         raise WorkflowExecutionError(

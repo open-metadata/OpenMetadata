@@ -1389,6 +1389,9 @@ onMounted(() => {
 }
 .glossary--embedded {
   grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 .glossary__pane {
   border: 1px solid var(--sm-border-secondary);

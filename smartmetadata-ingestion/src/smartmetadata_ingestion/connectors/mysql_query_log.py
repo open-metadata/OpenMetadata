@@ -6,25 +6,21 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""MySQL query-log spec: history SQL, engine provider, registration.
+"""MySQL query-log spec aligned with official MysqlQueryParserSource.
 
-Authored from MySQL's own public views:
-``performance_schema.events_statements_history_long`` carries the
-statement text, per-execution timers, error numbers, and the current
-schema; ``performance_schema.threads`` supplies the executing user.
-
-The history view's timers count picoseconds since server start, not
-wall time, so start/end times are derived from the server uptime
-(``performance_schema.global_status``): a timer value is that many
-picoseconds after startup, and startup was ``uptime`` seconds ago.
-Duration is ``TIMER_WAIT`` in milliseconds, matching the Query
-schema's millisecond unit. Statement types are not reported by the
-view; the processor derives them from the leading keyword.
+Official usage and lineage read ``mysql.general_log`` (column
+``argument``, ``event_time``) by default, or ``mysql.slow_log``
+(column ``sql_text``, ``start_time``) when the connection sets
+``useSlowLogs``. ``queryHistoryTable`` overrides that default table
+name. See official ``ingestion/src/metadata/ingestion/source/database/mysql/queries.py``
+and ``query_parser.py``.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import re
+import textwrap
+from typing import Any, Mapping
 
 from smartmetadata_ingestion.connectors import mysql_common as mysql
 from smartmetadata_ingestion.lineage.dialect import Dialect
@@ -34,56 +30,105 @@ from smartmetadata_ingestion.usage.query_log import (
     single_engine_provider,
 )
 
-# performance_schema timers count picoseconds since server start; the
-# divisor converts a timer value to seconds for the uptime arithmetic
-# below (start/end times derive from uptime minus the timer in seconds).
-_PICOSECONDS_PER_SECOND = 1_000_000_000_000
-
-# CURRENT_SCHEMA is the physical database the statement ran in,
-# which is the catalog SCHEMA segment for a MySQL-family service:
-# the catalog database segment is the synthetic connection name,
-# supplied later by the shared naming rule, not by this query. The
-# aliases therefore swap the physical value into schema_name and
-# leave database_name NULL for the defaults to fill. This alias
-# change is the swap's only site — no row handling re-swaps it —
-# and CSV rows never pass through this template, so file input
-# keeps its own two-column meaning.
-# ADR:2026-11-17-dl2c-binding-context
-MYSQL_SQL_TEMPLATE = (
-    "SELECT e.SQL_TEXT AS query_text, t.PROCESSLIST_USER AS user_name, "
-    f"DATE_SUB(NOW(6), INTERVAL (g.uptime - e.TIMER_START / {_PICOSECONDS_PER_SECOND}) "
-    "SECOND) AS start_time, "
-    f"DATE_SUB(NOW(6), INTERVAL (g.uptime - e.TIMER_END / {_PICOSECONDS_PER_SECOND}) "
-    "SECOND) AS end_time, "
-    "e.TIMER_WAIT / 1000000000 AS duration, NULL AS cost, "
-    "NULL AS query_type, (e.MYSQL_ERRNO <> 0) AS aborted, "
-    "e.CURRENT_SCHEMA AS schema_name, NULL AS database_name "
-    "FROM performance_schema.events_statements_history_long e "
-    "JOIN performance_schema.threads t ON t.THREAD_ID = e.THREAD_ID "
-    "CROSS JOIN (SELECT VARIABLE_VALUE AS uptime FROM performance_schema.global_status "
-    "WHERE VARIABLE_NAME = 'Uptime') g "
-    "WHERE e.SQL_TEXT IS NOT NULL AND t.PROCESSLIST_USER IS NOT NULL "
-    f"AND DATE_SUB(NOW(6), INTERVAL (g.uptime - e.TIMER_START / {_PICOSECONDS_PER_SECOND}) "
-    "SECOND) "
-    ">= '{start_time}' "
-    f"AND DATE_SUB(NOW(6), INTERVAL (g.uptime - e.TIMER_START / {_PICOSECONDS_PER_SECOND}) "
-    "SECOND) "
-    "< '{end_time}' "
-    "{filters} "
-    "ORDER BY e.TIMER_START DESC LIMIT {result_limit}"
+# Identifier shape for a custom official queryHistoryTable
+# (schema.table or table). Same role as other engines' injection guard.
+_MYSQL_HISTORY_TABLE_PATTERN = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$"
 )
+
+# Official MYSQL_SQL_STATEMENT. {query_statement_source} is the product
+# QueryLogSpec placeholder for official {query_history_table}.
+MYSQL_SQL_TEMPLATE = textwrap.dedent(
+    """
+SELECT
+	NULL `database_name`,
+	argument `query_text`,
+	event_time `start_time`,
+    NULL `end_time`,
+	NULL `duration`,
+	NULL `schema_name`,
+    NULL `query_type`,
+    NULL `user_name`,
+    NULL `aborted`
+FROM {query_statement_source}
+WHERE command_type = 'Query'
+    AND event_time between '{start_time}' and '{end_time}'
+    AND argument NOT LIKE '/* {{"app": "OpenMetadata", %%}} */%%'
+    AND argument NOT LIKE '/* {{"app": "dbt", %%}} */%%'
+    {filters}
+ORDER BY event_time desc
+LIMIT {result_limit};
+"""
+)
+
+# Official MYSQL_SQL_STATEMENT_SLOW_LOGS.
+MYSQL_SLOW_LOG_SQL_TEMPLATE = textwrap.dedent(
+    """
+SELECT
+	NULL `database_name`,
+	sql_text `query_text`,
+	start_time `start_time`,
+    NULL `end_time`,
+	NULL  `duration`,
+	NULL `schema_name`,
+    NULL `query_type`,
+    NULL `user_name`,
+    NULL `aborted`
+FROM {query_statement_source}
+WHERE start_time between '{start_time}' and '{end_time}'
+    AND sql_text NOT LIKE '/* {{"app": "OpenMetadata", %%}} */%%'
+    AND sql_text NOT LIKE '/* {{"app": "dbt", %%}} */%%'
+    {filters}
+ORDER BY start_time desc
+LIMIT {result_limit};
+"""
+)
+
+_HISTORY_KWARGS = dict(
+    engine_key="mysql",
+    dialect=Dialect.MYSQL,
+    statement_source_key="queryHistoryTable",
+    statement_source_pattern=_MYSQL_HISTORY_TABLE_PATTERN,
+    # Official general_log / slow_log do not swap catalog segments.
+    swapped_native_context=False,
+)
+
+
+def _spec(*, sql_template: str, statement_source_default: str) -> QueryLogSpec:
+    return QueryLogSpec(
+        sql_template=sql_template,
+        statement_source_default=statement_source_default,
+        **_HISTORY_KWARGS,
+    )
+
 
 MYSQL_QUERY_LOG_SPEC = register_query_log_spec(
-    QueryLogSpec(
-        engine_key="mysql",
+    _spec(
         sql_template=MYSQL_SQL_TEMPLATE,
-        dialect=Dialect.MYSQL,
-        # The native rows arrive with the context segments swapped
-        # (see above); record production marks their provenance so
-        # the swapped rows stay distinguishable from CSV rows.
-        swapped_native_context=True,
+        statement_source_default="mysql.general_log",
     )
 )
+
+# Not registered under the same engine key (registration is 1:1).
+# Selected at runtime when connection.useSlowLogs is true.
+MYSQL_SLOW_LOG_SPEC = _spec(
+    sql_template=MYSQL_SLOW_LOG_SQL_TEMPLATE,
+    statement_source_default="mysql.slow_log",
+)
+
+
+def mysql_uses_slow_logs(connection: Mapping[str, Any] | None) -> bool:
+    return bool((connection or {}).get("useSlowLogs"))
+
+
+def mysql_query_log_spec_for_connection(
+    connection: Mapping[str, Any] | None = None,
+) -> QueryLogSpec:
+    """Official query-parser branch: slow_log vs general_log."""
+    if mysql_uses_slow_logs(connection):
+        return MYSQL_SLOW_LOG_SPEC
+    return MYSQL_QUERY_LOG_SPEC
+
 
 mysql_engines = single_engine_provider
 

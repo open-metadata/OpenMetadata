@@ -13,9 +13,9 @@ from __future__ import annotations
 from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors import mysql_common as mysql
 from smartmetadata_ingestion.connectors.mysql_query_log import (
-    MYSQL_QUERY_LOG_SPEC,
     mysql_connect_builder,
     mysql_engines,
+    mysql_query_log_spec_for_connection,
 )
 from smartmetadata_ingestion.connectors.registry import register_source
 from smartmetadata_ingestion.usage.query_log import ConnectFactory, QueryLogSource
@@ -31,7 +31,7 @@ class MysqlUsageSource(QueryLogSource):
     ) -> None:
         super().__init__(
             config,
-            MYSQL_QUERY_LOG_SPEC,
+            mysql_query_log_spec_for_connection(config.connection),
             mysql_connect_builder,
             mysql_engines,
             connect=connect,

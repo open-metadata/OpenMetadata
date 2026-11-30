@@ -1,0 +1,69 @@
+/**
+ * Official DataAssetsVersionHeader: empty tier is the no-tier label,
+ * never the string "[object Object]".
+ */
+import { describe, expect, it } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { createI18n } from 'vue-i18n';
+import DataAssetsVersionHeader from './DataAssetsVersionHeader.vue';
+import type { AssetDetail } from '@/types/api';
+
+function mountHeader(props: Record<string, unknown> = {}) {
+  const i18n = createI18n({
+    legacy: false,
+    locale: 'en-US',
+    messages: {
+      'en-US': {
+        label: {
+          'no-entity': 'No {entity}',
+          'domain-plural': 'Domains',
+          'owner-plural': 'Owners',
+          tier: 'Tier',
+          deleted: 'Deleted',
+          'exit-version-history': 'Exit version history',
+        },
+      },
+    },
+  });
+  return mount(DataAssetsVersionHeader, {
+    props: {
+      version: '0.2',
+      displayName: { type: 'plain', text: 'fact_work_order' },
+      currentVersionData: { name: 'fact_work_order', fullyQualifiedName: 'svc.db.schema.fact_work_order' } as AssetDetail,
+      entityType: 'table',
+      ...props,
+    },
+    global: {
+      plugins: [i18n],
+      stubs: {
+        SmBreadcrumb: true,
+        ServiceLogo: true,
+        VersionDiffText: {
+          props: ['diff'],
+          template: '<span class="stub-diff">{{ typeof diff === "object" ? (diff.text || "diff") : diff }}</span>',
+        },
+      },
+    },
+  });
+}
+
+describe('DataAssetsVersionHeader', () => {
+  it('renders the official no-tier label instead of [object Object]', () => {
+    const wrapper = mountHeader({
+      tierDisplayName: { type: 'plain', text: '' },
+    });
+    const tier = wrapper.get('[data-testid="Tier"]');
+    expect(tier.text()).toContain('No Tier');
+    expect(wrapper.text()).not.toContain('[object Object]');
+    expect(wrapper.get('[data-testid="domain"]').text()).toContain('No Domains');
+    expect(wrapper.get('[data-testid="owner-label"]').text()).toContain('No Owners');
+  });
+
+  it('renders a plain tier label through the diff text', () => {
+    const wrapper = mountHeader({
+      tierDisplayName: { type: 'plain', text: 'Tier1' },
+    });
+    expect(wrapper.get('[data-testid="Tier"]').text()).toContain('Tier1');
+    expect(wrapper.get('[data-testid="Tier"]').text()).not.toContain('No Tier');
+  });
+});

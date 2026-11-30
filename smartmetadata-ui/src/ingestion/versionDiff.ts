@@ -505,11 +505,25 @@ export function getDomainDiff(
 
 export type TierDisplay = TextDiffResult;
 
+/** Official empty tier is a falsy ReactNode (`''`). A plain empty
+ *  TextDiffResult is the Vue equivalent and must not be stringified. */
+export function hasTierDisplay(value: TierDisplay | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  if (value.type === 'plain') {
+    return Boolean(value.text);
+  }
+  return value.type === 'diff' && value.parts.length > 0;
+}
+
 /**
  * Official `getCommonExtraInfoForVersionDetails`
  * (EntityVersionUtilsPure.ts:513-558). The tier lookup uses a
  * `Tier` prefix match (no dot), unlike `isTierTag`'s `Tier.` — both
- * are ported as written.
+ * are ported as written. Official initializes `tierDisplayName` to
+ * `''`; the product uses `{ type: 'plain', text: '' }`, which the
+ * version header must treat as empty via `hasTierDisplay`.
  */
 export function getCommonExtraInfoForVersionDetails(
   changeDescription: ChangeDescription | undefined,

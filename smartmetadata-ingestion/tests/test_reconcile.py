@@ -70,7 +70,8 @@ def test_reconcile_stale_calls_only_enabled_kinds() -> None:
     assert [item["path"] for item in results] == ["/v1/tables"]
     assert client.calls[0]["dry_run"] is True
     assert client.calls[0]["seen_fqns"] == ["svc.db.public.t"]
-    assert client.calls[0]["scope_entity_type"] == "databaseService"
+    assert client.calls[0]["scope_fqn"] == "svc.db.public"
+    assert client.calls[0]["scope_entity_type"] == "databaseSchema"
 
 
 def test_reconcile_stale_includes_stored_procedures_when_seen() -> None:
@@ -244,33 +245,37 @@ def test_enabled_kinds_skip_suppressed_listings() -> None:
 
 
 def test_enabled_kinds_skip_ancestor_pattern_narrowing() -> None:
-    # A database or schema pattern narrows every descendant kind: the
-    # run listed one parent, so service-scoped reconcile of tables or
-    # procedures would delete entities it never saw.
+    # Schema and database kinds stay gated: they are still
+    # service-scoped. Table and storedProcedure follow official
+    # per-schema deleteStale, so a schema/database include or exclude
+    # (including official MySQL system-schema excludes) must not
+    # disable those kinds.
     narrowed = _source(
         mark_deleted_schemas=True,
         mark_deleted_databases=True,
         include_databases=["^db1$"],
     )
     assert enabled_reconcile_kinds(narrowed) == {
+        "table",
+        "storedProcedure",
         "topic",
         "chart",
         "dashboard",
         "container",
         "pipeline",
     }
-    assert "table" not in enabled_reconcile_kinds(_source(exclude_databases=["scratch"]))
-    assert "storedProcedure" not in enabled_reconcile_kinds(
+    assert "table" in enabled_reconcile_kinds(_source(exclude_databases=["scratch"]))
+    assert "storedProcedure" in enabled_reconcile_kinds(
         _source(exclude_databases=["scratch"])
     )
     assert "schema" not in enabled_reconcile_kinds(
         _source(mark_deleted_schemas=True, include_databases=["^db1$"])
     )
-    assert "table" not in enabled_reconcile_kinds(_source(include_schemas=["^public$"]))
-    assert "storedProcedure" not in enabled_reconcile_kinds(
+    assert "table" in enabled_reconcile_kinds(_source(include_schemas=["^public$"]))
+    assert "storedProcedure" in enabled_reconcile_kinds(
         _source(include_schemas=["^public$"])
     )
-    assert "table" not in enabled_reconcile_kinds(
+    assert "table" in enabled_reconcile_kinds(
         _source(exclude_schemas=["information_schema", "pg_catalog", "pg_toast", "archive"])
     )
 
@@ -288,7 +293,7 @@ def test_enabled_kinds_narrowing_does_not_flow_downward() -> None:
         include_schemas=["^public$"],
     )
     assert "database" in enabled_reconcile_kinds(source)
-    assert "table" not in enabled_reconcile_kinds(source)
+    assert "table" in enabled_reconcile_kinds(source)
     source = _source(
         mark_deleted_schemas=True, include_tables=["^orders$"]
     )
@@ -310,8 +315,8 @@ def test_enabled_kinds_empty_default_excludes_do_not_narrow_descendants() -> Non
     narrowed_kinds = enabled_reconcile_kinds(
         _source(exclude_schemas=["information_schema", "pg_catalog", "pg_toast"])
     )
-    assert "table" not in narrowed_kinds
-    assert "storedProcedure" not in narrowed_kinds
+    assert "table" in narrowed_kinds
+    assert "storedProcedure" in narrowed_kinds
 
 
 @pytest.mark.parametrize(
@@ -340,6 +345,8 @@ def test_enabled_kinds_skip_connection_database_narrowing(
         mark_deleted_databases=True,
     )
     assert enabled_reconcile_kinds(source) == {
+        "table",
+        "storedProcedure",
         "topic",
         "chart",
         "dashboard",
@@ -394,8 +401,8 @@ def test_enabled_kinds_skip_connection_schema_narrowing(
     )
     kinds = enabled_reconcile_kinds(source)
     assert "schema" not in kinds
-    assert "table" not in kinds
-    assert "storedProcedure" not in kinds
+    assert "table" in kinds
+    assert "storedProcedure" in kinds
     if source_type in {"mssql", "greenplum", "timescale", "redshift", "databricks", "unitycatalog"}:
         assert "database" in kinds
 
@@ -451,9 +458,9 @@ def test_enabled_kinds_connection_scope_uses_base_source_type() -> None:
     # Usage/lineage-suffixed source types resolve to their base
     # connector's connection scope.
     source = _source(type="snowflake-usage", connection={"database": "ANALYTICS"})
-    assert "table" not in enabled_reconcile_kinds(source)
+    assert "table" in enabled_reconcile_kinds(source)
     source = _source(type="mssql-lineage", connection={"databaseSchema": "dbo"})
-    assert "table" not in enabled_reconcile_kinds(source)
+    assert "table" in enabled_reconcile_kinds(source)
 
 
 def test_enabled_kinds_ignore_connection_keys_for_unlisted_types() -> None:
@@ -492,12 +499,11 @@ def test_enabled_kinds_reports_gate_skipped_kinds() -> None:
     )
     assert "table" not in enabled
     assert "schema" not in enabled
-    assert "storedProcedure" not in enabled
-    # M-F1 ancestor gate: the schema narrowing also excludes
-    # storedProcedure, whose ancestor levels include schema — the gate
-    # reports every flag-on kind it excludes, not only kinds narrowed
-    # at their own level.
-    assert sorted(skipped) == ["schema", "storedProcedure", "table"]
+    assert "storedProcedure" in enabled
+    # include_tables still disables the table kind (own-level
+    # listing is partial). A schema include no longer disables
+    # storedProcedure: official reconciles procedures per schema.
+    assert sorted(skipped) == ["schema", "table"]
 
 
 def test_enabled_kinds_does_not_report_flag_off_kinds() -> None:
@@ -521,3 +527,50 @@ def test_reconcile_stale_reports_empty_listing_skips() -> None:
     )
     assert [item["path"] for item in results] == ["/v1/tables"]
     assert skipped == ["storedProcedure"]
+
+
+def test_reconcile_stale_tables_use_official_per_schema_scope() -> None:
+    # Official mark_tables_as_deleted calls deleteStale once per
+    # databaseSchema, not once for the whole databaseService.
+    client = FakeClient()
+    seen = _seen(
+        table={
+            "svc.db.aetherforge.kept",
+            "svc.db.nova_commerce.orders",
+        },
+        schema={"svc.db.aetherforge", "svc.db.nova_commerce"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"table"},
+    )
+    assert [item["path"] for item in results] == ["/v1/tables", "/v1/tables"]
+    calls = sorted(client.calls, key=lambda c: c["scope_fqn"])
+    assert [c["scope_entity_type"] for c in calls] == ["databaseSchema", "databaseSchema"]
+    assert [c["scope_fqn"] for c in calls] == [
+        "svc.db.aetherforge",
+        "svc.db.nova_commerce",
+    ]
+    assert calls[0]["seen_fqns"] == ["svc.db.aetherforge.kept"]
+    assert calls[1]["seen_fqns"] == ["svc.db.nova_commerce.orders"]
+
+
+def test_mysql_system_schema_excludes_enable_table_reconcile() -> None:
+    # The official MySQL metadata default excludes information_schema,
+    # performance_schema, mysql, and sys. That must not skip table
+    # markDeleted (Alma t503u drop-run regression).
+    source = _source(
+        type="mysql",
+        exclude_schemas=[
+            "^information_schema$",
+            "^performance_schema$",
+            "^mysql$",
+            "^sys$",
+        ],
+    )
+    assert "table" in enabled_reconcile_kinds(source)
+    assert "storedProcedure" in enabled_reconcile_kinds(source)
+

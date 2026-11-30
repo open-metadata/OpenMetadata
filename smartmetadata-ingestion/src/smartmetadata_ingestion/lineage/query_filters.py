@@ -76,6 +76,26 @@ def _ilike_fragment(column: str, *, select_into: bool = False) -> str:
     return f"({terms})"
 
 
+
+def mysql_lineage_filters(*, use_slow_logs: bool) -> str:
+    """Official MysqlLineageSource.filters, with the official log column.
+
+    Official (mysql/lineage.py) matches CREATE TABLE SELECT, INSERT INTO
+    SELECT, UPDATE, and MERGE on ``argument`` (general_log) or
+    ``sql_text`` (slow_log). A plain SELECT or INSERT VALUES is not
+    official query-lineage input.
+    """
+    sql_column = "sql_text" if use_slow_logs else "argument"
+    return (
+        "("
+        f"LOWER(CONVERT({sql_column} USING utf8mb4)) LIKE '%create%table%select%' "
+        f"OR LOWER(CONVERT({sql_column} USING utf8mb4)) LIKE '%insert%into%select%' "
+        f"OR LOWER(CONVERT({sql_column} USING utf8mb4)) LIKE '%update%' "
+        f"OR LOWER(CONVERT({sql_column} USING utf8mb4)) LIKE '%merge%'"
+        ")"
+    )
+
+
 # Engine key → DML fragment over the engine template's query-text
 # column. Postgres-family templates use ILIKE (their column is
 # already the comparison target); the rest wrap the column in UPPER
@@ -85,12 +105,13 @@ def _ilike_fragment(column: str, *, select_into: bool = False) -> str:
 LINEAGE_DML_FILTERS: dict[str, str] = {
     "postgres": _ilike_fragment("s.query", select_into=True),
     "timescale": _ilike_fragment("s.query", select_into=True),
-    "mysql": _fragment("UPPER(e.SQL_TEXT)"),
+    "mysql": mysql_lineage_filters(use_slow_logs=False),
     "mssql": _fragment("UPPER(t.text)", select_into=True),
     "snowflake": _fragment("UPPER(QUERY_TEXT)"),
     "databricks": _fragment("UPPER(statement_text)"),
     "unitycatalog": _fragment("UPPER(statement_text)"),
 }
+
 
 
 def lineage_spec_for(spec: QueryLogSpec) -> QueryLogSpec:
@@ -101,7 +122,12 @@ def lineage_spec_for(spec: QueryLogSpec) -> QueryLogSpec:
     and COPY rows from lineage reads. A spec copy is returned — the
     registered usage spec is untouched — and an engine with no
     fragment keeps its spec unchanged."""
-    fragment = LINEAGE_DML_FILTERS.get(spec.engine_key)
+    if spec.engine_key == "mysql":
+        fragment = mysql_lineage_filters(
+            use_slow_logs=spec.statement_source_default == "mysql.slow_log"
+        )
+    else:
+        fragment = LINEAGE_DML_FILTERS.get(spec.engine_key)
     if not fragment:
         return spec
     return replace(spec, filters=fragment)
