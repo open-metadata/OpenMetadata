@@ -1,0 +1,38 @@
+# A data product accepts assets from its domain's whole subtree
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-11-30 (initial)
+- **Deciders:** karanh37
+- **Guard:** `RuleEngineTest#assetInASubdomainOfTheDataProductDomainSatisfiesTheDomainRule`,
+  `DataProductResourceIT` (`test_subdomainAssetJoinsParentDomainDataProduct`,
+  `test_domainChangeRehomesSubdomainAssets`, `test_hardDeletingSubdomainDetachesParentDomainDataProduct`),
+  `DomainFilterUtils.test.ts`, `dataProductAPI.test.ts`
+- **Related:** #37376
+
+## Context
+With "Data Product Domain Validation" enabled, a data product took only assets assigned directly
+to one of its domains, while the domain's Assets tab counts every asset in its subdomains. A parent
+domain's data product could not hold assets its own domain page lists.
+
+## Decision
+An asset satisfies the rule when one of its effective domains is one of the data product's domains
+or a subdomain of one, at any depth, by FQN ancestry (`DomainRepository.isWithinAnyDomain`). The
+reverse does not hold: a subdomain's data product does not accept an asset of its parent domain,
+and a domain whose name merely shares a prefix is not a subdomain.
+
+Every path that applies the rule uses that one check: the rule operation (`LogicOps`), the
+detach-on-domain-change mirror (`DataProductRepository#conflicts`), the Add Assets picker
+(`getQueryFilterToIncludeDomain`), and the asset page's data-product picker
+(`fetchDataProductsElasticSearch`, which widens the asset's domains to their ancestors).
+
+Paths that re-home or strip an asset's domain keep the rule true for subtree assets:
+- moving a data product to another domain removes its assets from the old domains' whole subtree,
+  not just the old domain, so an asset never ends up in two domains;
+- hard-deleting a domain detaches, from each of its assets, the data products the asset's remaining
+  own domains no longer match, as removing the asset from the domain on the Domain page does.
+
+## Consequences
+A data product can be scoped to a parent domain and collect assets owned by teams' subdomains.
+Code that compares asset and data-product domains must go through `isWithinAnyDomain`, never an id
+equality or `Collections.disjoint`. Making the rule exact-match again requires reverting all five
+paths together and a migration for assignments made under this rule.
