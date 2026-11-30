@@ -1038,7 +1038,10 @@ describe('getTaskDetailDescriptor for an approval request', () => {
           proposedChanges: {
             'extension.notes': {
               removed: [],
-              added: ['<p>Reviewed by <strong>finance</strong></p>', '# of Orders'],
+              added: [
+                '<p>Reviewed by <strong>finance</strong></p>',
+                '# of Orders',
+              ],
             },
           },
         }),

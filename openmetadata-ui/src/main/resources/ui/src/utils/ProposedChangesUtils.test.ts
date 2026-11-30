@@ -55,7 +55,11 @@ describe('isRichTextProposedValue', () => {
 
 describe('getProposedChangeText', () => {
   it.each([
-    ['extension.notes', '<p>Reviewed by the team&#39;s lead</p>', "Reviewed by the team's lead"],
+    [
+      'extension.notes',
+      '<p>Reviewed by the team&#39;s lead</p>',
+      "Reviewed by the team's lead",
+    ],
     ['description', 'Old **text**', 'Old text'],
     ['displayName', '# of Orders', '# of Orders'],
   ])('reads %s = %p as %p', (field, value, expected) => {

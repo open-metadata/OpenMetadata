@@ -629,7 +629,9 @@ const toProposedActivityChange = ([field, { added, removed }]: [
       isRichTextProposedValue(field, value)
     );
   const toValues = (values: string[]) =>
-    isText ? values : values.map((value) => getProposedChangeText(field, value));
+    isText
+      ? values
+      : values.map((value) => getProposedChangeText(field, value));
 
   return {
     labelKey: 'label.field',
