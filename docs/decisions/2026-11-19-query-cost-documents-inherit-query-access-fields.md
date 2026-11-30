@@ -27,6 +27,8 @@ index is rebuilt from the database instead, without an admin step (see the amend
   for it, by an asynchronous update by query on `query.id`, as a pipeline's fields are copied onto
   its runs.
 - The `migrate` command rebuilds the cost index from the database when the index-mapping version
-  table does not record it as built from the current mapping, then records it. `migrate` runs before
-  the upgraded servers start, so nothing reads the index while it is rebuilt; a failed rebuild is
-  not recorded and the next `migrate` runs it again.
+  table does not record it as built from the current mapping. It fills a staged index with the
+  current mapping, 500 records per bulk request, and promotes it as a recreate reindex does: the
+  live index serves until the aliases swap in one step, and the promotion records the mapping as
+  current. A rebuild that fails before its index is promoted is not recorded, so the next
+  `migrate` runs it again.

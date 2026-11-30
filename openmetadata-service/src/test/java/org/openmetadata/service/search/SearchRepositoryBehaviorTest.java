@@ -559,7 +559,7 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   void deleteIndexDeletesTheRebuiltIndexBehindAnAliasedCanonicalName() {
-    // The search engine reports an alias name as existing, but refuses to delete an index through it.
+    // The engine reports an alias name as existing but refuses to delete an index through it.
     when(searchClient.indexExists("cluster_table_search_index")).thenReturn(true);
     when(searchClient.getIndicesByAlias("cluster_table_search_index"))
         .thenReturn(Set.of("cluster_table_search_index_rebuild_1"));
