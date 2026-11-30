@@ -30,19 +30,46 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.clients.pipeline.k8s.CronOMJob;
 import org.openmetadata.service.clients.pipeline.k8s.OMJob;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper;
+import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor;
 
 /**
  * The server writes OMJobs and CronOMJobs with the official Kubernetes client, and the operator
  * reads them and writes their status with fabric8. These tests pin that JSON contract, so a
- * fabric8 or Jackson upgrade cannot change it without failing here.
+ * fabric8 or Jackson upgrade, or a new status field, cannot change it without failing here.
  */
 class WireFormatTest {
 
   private static final KubernetesSerialization FABRIC8 = new KubernetesSerialization();
   private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  /**
+   * The status properties the OMJob and CronOMJob CRDs declare in the Helm chart
+   * (openmetadata-helm-charts, charts/openmetadata/templates/omjob-crd.yaml and
+   * cronomjob-crd.yaml). The operator writes status with server-side apply, which rejects any
+   * other field, so a new status field is added to the chart's CRD before the operator uses it.
+   */
+  private static final Set<String> OMJOB_CRD_STATUS_FIELDS =
+      new TreeSet<>(
+          Set.of(
+              "phase",
+              "mainPodName",
+              "exitHandlerPodName",
+              "startTime",
+              "completionTime",
+              "message",
+              "mainPodExitCode"));
+
+  private static final Set<String> CRONOMJOB_CRD_STATUS_FIELDS =
+      new TreeSet<>(Set.of("lastScheduleTime", "lastOMJobName", "message"));
 
   @Test
   void operatorReadsTheOMJobTheServerWrites() {
@@ -101,6 +128,12 @@ class WireFormatTest {
   }
 
   @Test
+  void statusSerializesOnlyTheFieldsTheChartCrdDeclares() {
+    assertEquals(OMJOB_CRD_STATUS_FIELDS, serializedProperties(OMJobStatus.class));
+    assertEquals(CRONOMJOB_CRD_STATUS_FIELDS, serializedProperties(CronOMJobStatus.class));
+  }
+
+  @Test
   void omJobStatusKeepsItsJsonShape() throws Exception {
     OMJobStatus status = new OMJobStatus();
     status.setPhase(OMJobPhase.EXIT_HANDLER_RUNNING);
@@ -108,30 +141,22 @@ class WireFormatTest {
     status.setExitHandlerPodName("ingest-run-exit");
     status.setStartTime(Instant.parse("2026-01-02T03:04:05.678Z"));
     status.setCompletionTime(Instant.parse("2026-01-02T04:05:06Z"));
-    status.setLastTransitionTime(Instant.parse("2026-01-02T03:30:00.001Z"));
     status.setMessage("Main pod completed with exit code: 1");
     status.setMainPodExitCode(1);
-    status.setObservedGeneration(3L);
     OMJobResource omJob = new OMJobResource();
     omJob.setStatus(status);
 
     String json = FABRIC8.asJson(omJob);
 
-    // completed, durationSeconds, lastTransitionTime and observedGeneration are not in the Helm
-    // chart's CRD schema. That is why the operator writes status without server-side apply.
     assertEquals(
-        Map.ofEntries(
-            Map.entry("phase", "ExitHandlerRunning"),
-            Map.entry("completed", false),
-            Map.entry("durationSeconds", 3661),
-            Map.entry("mainPodName", "ingest-run-main"),
-            Map.entry("exitHandlerPodName", "ingest-run-exit"),
-            Map.entry("startTime", "2026-01-02T03:04:05Z"),
-            Map.entry("completionTime", "2026-01-02T04:05:06Z"),
-            Map.entry("lastTransitionTime", "2026-01-02T03:30:00Z"),
-            Map.entry("message", "Main pod completed with exit code: 1"),
-            Map.entry("mainPodExitCode", 1),
-            Map.entry("observedGeneration", 3)),
+        Map.of(
+            "phase", "ExitHandlerRunning",
+            "mainPodName", "ingest-run-main",
+            "exitHandlerPodName", "ingest-run-exit",
+            "startTime", "2026-01-02T03:04:05Z",
+            "completionTime", "2026-01-02T04:05:06Z",
+            "message", "Main pod completed with exit code: 1",
+            "mainPodExitCode", 1),
         MAPPER.readValue(json, Map.class).get("status"));
     OMJobStatus readBack = FABRIC8.unmarshal(json, OMJobResource.class).getStatus();
     assertEquals(OMJobPhase.EXIT_HANDLER_RUNNING, readBack.getPhase());
@@ -158,6 +183,30 @@ class WireFormatTest {
     assertEquals(
         Instant.parse("2026-01-02T02:00:00Z"),
         FABRIC8.unmarshal(json, CronOMJobResource.class).getStatus().getLastScheduleTime());
+  }
+
+  private static Set<String> serializedProperties(Class<?> type) {
+    Set<String> names = new TreeSet<>();
+    JsonMapper.shared()
+        .acceptJsonFormatVisitor(
+            type,
+            new JsonFormatVisitorWrapper.Base() {
+              @Override
+              public JsonObjectFormatVisitor expectObjectFormat(JavaType objectType) {
+                return new JsonObjectFormatVisitor.Base(getContext()) {
+                  @Override
+                  public void property(BeanProperty property) {
+                    names.add(property.getName());
+                  }
+
+                  @Override
+                  public void optionalProperty(BeanProperty property) {
+                    names.add(property.getName());
+                  }
+                };
+              }
+            });
+    return names;
   }
 
   private static OMJob.OMJobSpec serverSpec() {

@@ -80,7 +80,7 @@
     <!-- fabric8 serializes with Jackson 3 (tools-jackson.version), not jackson.version. Only the
          k8s operator uses it, through the Java Operator SDK, so move it together with
          java-operator-sdk.version in openmetadata-k8s-operator/pom.xml
-         (ADR:2026-11-30-the-omjob-operator-writes-status-without-server-side-apply). -->
+         (ADR:2026-11-30-omjob-status-carries-only-the-fields-the-chart-crd-declares). -->
     <fabric8.version>8.0.0</fabric8.version>
     <tools-jackson.version>3.3.0</tools-jackson.version>
     <plexus-utils.version>4.2.0</plexus-utils.version>
