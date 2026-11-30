@@ -24,12 +24,14 @@ import { Direction } from '../generated/api/data/ontologyConceptQuery';
 import { AssetType } from '../generated/api/data/updateOntologyConceptBinding';
 import { OntologyChangeSetState } from '../generated/entity/data/ontologyChangeSet';
 import APIClient from './axiosClient';
+import { NATIVE_EXPORT_EXTENSIONS } from './ontologyExport.constants';
 import {
   activateOntologyRelease,
   captureOntologyRelease,
   createOntology,
   createOntologyConcept,
   deleteOntologyConceptBinding,
+  exportOntologyDraft,
   exportOntologyRelease,
   generateOntologyConceptQuery,
   generateOntologyDomainDraft,
@@ -764,5 +766,43 @@ it('reads a bounded review page with the server total and after cursor', async (
   expect(APIClient.get).toHaveBeenLastCalledWith('/ontologies/reviews', {
     params: { view: 'pending', limit: 1, after: 'current' },
     signal,
+  });
+});
+
+describe('a SHACL export', () => {
+  it('asks a release for the format shacl as text/turtle', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({ data: '@prefix sh:' });
+
+    await exportOntologyRelease('release-id', 'shacl');
+
+    expect(APIClient.get).toHaveBeenLastCalledWith(
+      '/ontology/releases/release-id/export',
+      {
+        params: { format: 'shacl' },
+        headers: { Accept: 'text/turtle' },
+        responseType: 'text',
+        signal: undefined,
+      }
+    );
+  });
+
+  it('asks the draft for the format shacl as text/turtle', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({ data: '@prefix sh:' });
+
+    await exportOntologyDraft('ontology-id', 'shacl');
+
+    expect(APIClient.get).toHaveBeenLastCalledWith(
+      '/ontologies/ontology-id/export',
+      {
+        params: { format: 'shacl' },
+        headers: { Accept: 'text/turtle' },
+        responseType: 'text',
+        signal: undefined,
+      }
+    );
+  });
+
+  it('names a file with the extension ttl', () => {
+    expect(NATIVE_EXPORT_EXTENSIONS.shacl).toBe('ttl');
   });
 });
