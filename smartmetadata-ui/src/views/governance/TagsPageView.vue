@@ -134,12 +134,16 @@ onMounted(() => {
     <div v-if="!viewChecked || (loading && !classifications.length)" class="tags-page__loading">
       <Spin data-testid="tags-page-loading" :tip="t('shared.loading')" />
     </div>
-    <PermissionPlaceholder
-      v-else-if="!canView"
-      data-testid="permission-error-placeholder"
-      :permission-value="t('label.view-entity', { entity: t('label.classification-plural') })"
-    />
-    <template v-else-if="!fqn && !loading && !classifications.length">
+    <div v-else-if="!canView" class="tags-page__permission-host">
+      <PermissionPlaceholder
+        data-testid="permission-error-placeholder"
+        :permission-value="t('label.view-entity', { entity: t('label.classification-plural') })"
+      />
+    </div>
+    <div
+      v-else-if="!fqn && !loading && !classifications.length"
+      class="tags-page__empty-host"
+    >
       <FeaturesPlaceholder
         test-id="classification-empty-state"
         :title="t('message.classification-empty-state-title')"
@@ -153,7 +157,7 @@ onMounted(() => {
           </Button>
         </template>
       </FeaturesPlaceholder>
-    </template>
+    </div>
     <ResizablePanels
       v-else
       :first-panel="{
@@ -199,6 +203,23 @@ onMounted(() => {
 .tags-page {
   height: 100%;
   min-height: calc(100vh - 120px);
+}
+/* Official TagsPage wraps FeaturesPlaceholder in a position:relative
+   host so the absolute empty shell stays in the content pane. The same
+   host is applied to the permission branch (official GlossaryPage
+   shape), which also renders EmptyPlaceholder. */
+.tags-page__empty-host {
+  position: relative;
+  overflow: hidden;
+  height: 100%;
+  border-radius: 10px;
+}
+.tags-page__permission-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 15rem;
+  border-radius: 12px;
 }
 .tags-page__loading {
   display: flex;

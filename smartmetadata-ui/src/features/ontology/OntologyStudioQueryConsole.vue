@@ -336,13 +336,13 @@ defineExpose({ handleNewQuery });
             {{ t('label.discard') }}
           </Button>
           <Button v-if="activeSavedQuery && isDirty" data-testid="ontology-query-update" @click="handleUpdateSavedQuery">
-            {{ t('label.save') }}
+            {{ t('label.save-changes') }}
           </Button>
           <Button data-testid="ontology-query-save" @click="saveTarget = 'personal'; saveName = activeSavedQuery?.name ?? ''; saveModalOpen = true">
-            {{ t('label.save') }}
+            {{ activeSavedQuery ? t('label.save-as-new') : t('label.save-as-my-query') }}
           </Button>
           <Button v-if="isAdminUser" data-testid="ontology-query-save-template" @click="saveTarget = 'template'; saveName = ''; saveModalOpen = true">
-            {{ t('label.save') }}
+            {{ t('label.save-as-sample-query') }}
           </Button>
           <Button type="primary" :loading="running" data-testid="ontology-sparql-run" @click="executeQuery(query)">
             {{ t('label.run') }}

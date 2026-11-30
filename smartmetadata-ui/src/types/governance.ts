@@ -99,6 +99,8 @@ export interface CreateGlossaryTermRequest {
   parent?: string;
   relatedTerms?: string[];
   mutuallyExclusive?: boolean;
+  /** Official CreateGlossaryTerm.iri; used by OntologyConceptDraftInspector. */
+  iri?: string;
 }
 
 /** Official ProviderType (generated entity/bot). */

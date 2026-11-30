@@ -107,6 +107,9 @@ describe('TagsPageView', () => {
     expect(wrapper.find('[data-testid="classification-empty-state"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="add-classification"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Bring order to your data with tags');
+    const emptyHost = wrapper.find('.tags-page__empty-host');
+    expect(emptyHost.exists()).toBe(true);
+    expect(emptyHost.find('[data-testid="classification-empty-state"]').exists()).toBe(true);
   });
 
   it('hides the page behind the official permission placeholder', async () => {
@@ -120,5 +123,8 @@ describe('TagsPageView', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="permission-error-placeholder"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="tags-left-panel"]').exists()).toBe(false);
+    const permissionHost = wrapper.find('.tags-page__permission-host');
+    expect(permissionHost.exists()).toBe(true);
+    expect(permissionHost.find('[data-testid="permission-error-placeholder"]').exists()).toBe(true);
   });
 });

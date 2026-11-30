@@ -177,12 +177,16 @@ onUnmounted(() => {
     <div v-if="!viewChecked || (loading && !glossaries.length)" class="glossary-page__loading">
       <Spin data-testid="glossary-page-loading" :tip="t('shared.loading')" />
     </div>
-    <PermissionPlaceholder
-      v-else-if="!canView"
-      data-testid="permission-error-placeholder"
-      :permission-value="t('label.view-entity', { entity: t('label.glossary') })"
-    />
-    <template v-else-if="!fqn && !loading && !glossaries.length">
+    <div v-else-if="!canView" class="glossary-page__permission-host">
+      <PermissionPlaceholder
+        data-testid="permission-error-placeholder"
+        :permission-value="t('label.view-entity', { entity: t('label.glossary') })"
+      />
+    </div>
+    <div
+      v-else-if="!fqn && !loading && !glossaries.length"
+      class="glossary-page__empty-host"
+    >
       <FeaturesPlaceholder
         test-id="glossary-empty-state"
         :title="t('message.build-your-business-dictionary')"
@@ -196,7 +200,7 @@ onUnmounted(() => {
           </Button>
         </template>
       </FeaturesPlaceholder>
-    </template>
+    </div>
     <ResizablePanels
       v-else
       :first-panel="{
@@ -242,6 +246,22 @@ onUnmounted(() => {
 .glossary-page {
   height: 100%;
   min-height: calc(100vh - 120px);
+}
+/* Official GlossaryPage wraps FeaturesPlaceholder / PermissionPlaceholder
+   in a position:relative host so the absolute empty shell stays in the
+   content pane and does not cover the app sider. */
+.glossary-page__empty-host {
+  position: relative;
+  overflow: hidden;
+  height: 100%;
+  border-radius: 8px;
+}
+.glossary-page__permission-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 15rem;
+  border-radius: 12px;
 }
 .glossary-page__loading {
   display: flex;

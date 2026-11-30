@@ -251,6 +251,19 @@ function getNodePositions(): Record<string, { x: number; y: number }> {
   return positions;
 }
 
+function setNodePositions(positions?: Record<string, { x: number; y: number }>): void {
+  if (!graph || !positions) {
+    return;
+  }
+  const updates = Object.entries(positions).map(([id, position]) => ({
+    id,
+    style: { x: position.x, y: position.y },
+  }));
+  if (updates.length) {
+    graph.updateNodeData(updates);
+  }
+}
+
 async function fitView(): Promise<void> {
   if (!graph) {
     return;
@@ -555,6 +568,7 @@ defineExpose({
   runLayout: () => graph?.layout(),
   focusNode: (nodeId: string) => graph?.focusElement(nodeId, { duration: 0 }),
   getNodePositions,
+  setNodePositions,
   exportAsPng,
   exportAsSvg,
 });

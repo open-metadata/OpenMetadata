@@ -115,6 +115,9 @@ describe('GlossaryPageView', () => {
     expect(wrapper.find('[data-testid="glossary-empty-state"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="add-glossary"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Build your business dictionary');
+    const emptyHost = wrapper.find('.glossary-page__empty-host');
+    expect(emptyHost.exists()).toBe(true);
+    expect(emptyHost.find('[data-testid="glossary-empty-state"]').exists()).toBe(true);
   });
 
   it('hides the page behind the official permission placeholder', async () => {
@@ -128,5 +131,8 @@ describe('GlossaryPageView', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="permission-error-placeholder"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="glossary-left-panel"]').exists()).toBe(false);
+    const permissionHost = wrapper.find('.glossary-page__permission-host');
+    expect(permissionHost.exists()).toBe(true);
+    expect(permissionHost.find('[data-testid="permission-error-placeholder"]').exists()).toBe(true);
   });
 });

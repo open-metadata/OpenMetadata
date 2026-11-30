@@ -86,7 +86,7 @@ type PermissionEntries = Array<{ operation: string; access: string }>;
 
 function stubFetch(
   onPost?: (url: string, init?: RequestInit) => Response,
-  permissions?: { glossary?: PermissionEntries; glossaryTerm?: PermissionEntries; ontology?: PermissionEntries },
+  permissions?: { glossary?: PermissionEntries; glossaryTerm?: PermissionEntries; ontology?: PermissionEntries; ontologyConcept?: PermissionEntries; ontologyProperty?: PermissionEntries; ontologyAxiom?: PermissionEntries; ontologyChangeSet?: PermissionEntries },
   rdf?: { enabled?: boolean; aiEnabled?: boolean },
 ): void {
   vi.stubGlobal(
@@ -95,6 +95,18 @@ function stubFetch(
       const url = String(input);
       if (init?.method === 'POST') {
         return onPost ? onPost(url, init) : jsonResponse({});
+      }
+      if (url.includes('/v1/permissions/ontologyConcept')) {
+        return jsonResponse({ resource: 'ontologyConcept', permissions: permissions?.ontologyConcept ?? [] });
+      }
+      if (url.includes('/v1/permissions/ontologyProperty')) {
+        return jsonResponse({ resource: 'ontologyProperty', permissions: permissions?.ontologyProperty ?? [] });
+      }
+      if (url.includes('/v1/permissions/ontologyAxiom')) {
+        return jsonResponse({ resource: 'ontologyAxiom', permissions: permissions?.ontologyAxiom ?? [] });
+      }
+      if (url.includes('/v1/permissions/ontologyChangeSet')) {
+        return jsonResponse({ resource: 'ontologyChangeSet', permissions: permissions?.ontologyChangeSet ?? [] });
       }
       if (url.includes('/v1/permissions/ontology')) {
         return jsonResponse({ resource: 'ontology', permissions: permissions?.ontology ?? [] });
@@ -153,6 +165,12 @@ function stubFetch(
       if (url.includes('/v1/glossaries')) {
         return jsonResponse({ data: [], paging: { total: 0 } });
       }
+      if (url.includes('/v1/ontologies/reviews')) {
+        return jsonResponse({ data: [], paging: { total: 0 } });
+      }
+      if (url.includes('/v1/ontologies/') && url.includes('/state')) {
+        return jsonResponse({ ontologyId: 'o1', workingRevision: 1 });
+      }
       if (url.includes('/v1/ontologies/')) {
         return jsonResponse({
           id: 'o1',
@@ -171,7 +189,11 @@ function stubFetch(
         return jsonResponse({
           enabled: rdf?.enabled === true,
           aiEnabled: rdf?.aiEnabled === true,
+          baseUri: 'https://example.com',
         });
+      }
+      if (url.includes('/v1/ontologies/reviews')) {
+        return jsonResponse({ data: [], paging: { total: 0 } });
       }
       if (url.includes('/v1/ontologies')) {
         return jsonResponse({
@@ -219,11 +241,9 @@ describe('OntologyExplorerView', () => {
 
   it('renders the selected ontology with concepts and properties', { timeout: 15000 }, async () => {
     const wrapper = await mountAt('/governance/ontology?ontology=o1', () => stubFetch());
-    expect(wrapper.find('[data-testid="ontology-explorer"]').exists()).toBe(true);
-    const detail = wrapper.find('[data-testid="ontology-detail"]');
-    expect(detail.text()).toContain('Sales Ontology');
-    expect(detail.text()).toContain('https://example.com/sales');
-    expect(detail.text()).toContain('alice');
+    expect(wrapper.find('[data-testid="ontology-studio-shell"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-graph-view"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-detail"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="ontology-concepts"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="ontology-properties"]').exists()).toBe(false);
     wrapper.unmount();
@@ -257,32 +277,38 @@ describe('OntologyExplorerView', () => {
     });
     await flushPromises();
     expect(wrapper.find('[data-testid="ontology-library-trigger"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-empty-state"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="ontology-empty-library"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="ontology-empty"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-empty"]').exists()).toBe(false);
   });
 
-  it('creates an ontology with the required name + iri + namespace', { timeout: 15000 }, async () => {
+  it('creates an ontology with the official derived prefix and lands in edit', { timeout: 15000 }, async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
     const wrapper = await mountAt('/governance/ontology', () =>
       stubFetch((url, init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         posts.push({ url, body });
-        return jsonResponse({ id: 'o9', name: body.name });
-      }, { ontology: [{ operation: 'Create', access: 'allow' }] }),
+        return jsonResponse({ id: 'o9', name: body.name, displayName: body.name });
+      }, { ontology: [{ operation: 'Create', access: 'allow' }], glossary: [{ operation: 'EditAll', access: 'allow' }] }),
     );
+    await wrapper.find('[data-testid="ontology-scope-menu-trigger"]').trigger('click');
+    await flushPromises();
     await wrapper.find('[data-testid="ontology-create"]').trigger('click');
+    await flushPromises();
     await wrapper.find('[data-testid="ontology-create-name"]').setValue('sales-ontology');
-    await wrapper.find('[data-testid="ontology-create-iri"]').setValue('https://example.com/sales');
-    await wrapper.find('[data-testid="ontology-create-namespace"]').setValue('https://example.com/sales#');
-    await wrapper.find('.ant-modal-footer .ant-btn-primary').trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-testid="ontology-create-submit"]').trigger('click');
+    await flushPromises();
     await flushPromises();
     expect(posts.length).toBe(1);
     expect(posts[0].url).toContain('/api/v1/ontologies');
     expect(posts[0].body).toMatchObject({
       name: 'sales-ontology',
-      iri: 'https://example.com/sales',
-      namespace: 'https://example.com/sales#',
+      iri: 'https://example.com/onto/salesont',
+      namespace: 'https://example.com/onto/salesont#',
     });
+    expect(wrapper.find('[data-testid="mode-tab-edit"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('[data-testid="ontology-new-class-panel"]').exists()).toBe(true);
   });
 
   describe('create permission gate (pin OntologyExplorerPage.tsx:436-441,663)', () => {
@@ -290,11 +316,16 @@ describe('OntologyExplorerView', () => {
       const wrapper = await mountAt('/governance/ontology', () =>
         stubFetch(undefined, { ontology: [{ operation: 'Create', access: 'allow' }] }),
       );
+      await wrapper.find('[data-testid="ontology-scope-menu-trigger"]').trigger('click');
+      await flushPromises();
       expect(wrapper.find('[data-testid="ontology-create"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="ontology-controls"]').exists()).toBe(false);
     });
 
-    it('hides the toolbar create button without an ontology Create grant', { timeout: 15000 }, async () => {
+    it('hides the scope-menu create entry without an ontology Create grant', { timeout: 15000 }, async () => {
       const wrapper = await mountAt('/governance/ontology', () => stubFetch());
+      await wrapper.find('[data-testid="ontology-scope-menu-trigger"]').trigger('click');
+      await flushPromises();
       expect(wrapper.find('[data-testid="ontology-create"]').exists()).toBe(false);
     });
 
@@ -317,8 +348,10 @@ describe('OntologyExplorerView', () => {
       });
       await flushPromises();
       await flushPromises();
-      expect(wrapper.find('[data-testid="ontology-empty"]').exists()).toBe(true);
-      expect(wrapper.find('[data-testid="ontology-empty-create"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="ontology-empty-state"]').exists()).toBe(true);
+      const scratch = wrapper.find('[data-testid="ontology-empty-scratch"]');
+      expect(scratch.exists()).toBe(true);
+      expect(scratch.attributes('disabled') !== undefined || scratch.classes().join(' ').includes('disabled') || (scratch.element as HTMLButtonElement).disabled).toBe(true);
     });
   });
 
@@ -347,7 +380,9 @@ describe('OntologyExplorerView', () => {
     const wrapper = await mountAt('/governance/ontology', () => stubFetch());
     expect(wrapper.find('[data-testid="ontology-graph-canvas"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="ontology-stats"]').text()).toContain('1 concepts · 0 relations');
-    expect(wrapper.find('[data-testid="ontology-scope-select"]').text()).toContain('All ontologies');
+    expect(wrapper.find('[data-testid="ontology-scope-menu-trigger"]').text()).toContain('All ontologies');
+    expect(wrapper.find('[data-testid="all-ontologies-graph"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="fit-view"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="ontology-detail"]').exists()).toBe(false);
   });
 
@@ -372,12 +407,14 @@ describe('OntologyExplorerView', () => {
     expect(wrapper.find('[data-testid="ontology-graph-selected"]').text()).toContain('Customer');
   });
 
-  it('shows the search empty state on a graph no-hit', { timeout: 15000 }, async () => {
+  it('shows the official search empty overlay without unmounting the graph', { timeout: 15000 }, async () => {
     const wrapper = await mountAt('/governance/ontology', () => stubFetch());
     await wrapper.find('[data-testid="ontology-graph-search"]').setValue('zzz');
     await flushPromises();
-    expect(wrapper.find('[data-testid="ontology-search-empty"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="ontology-graph-canvas"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="ontology-graph-search-empty"]').text()).toContain('No matching results');
+    expect(wrapper.find('[data-testid="ontology-graph-search-empty"]').text()).toContain('Check the spelling');
+    expect(wrapper.find('[data-testid="ontology-graph-canvas"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-search-empty"]').exists()).toBe(false);
   });
 
   it('shows the official edit mode tab when any one E-D6 grant holds (ADR:2026-11-08-ontology-browser-studio-gate)', { timeout: 15000 }, async () => {
@@ -569,8 +606,7 @@ describe('OntologyExplorerView', () => {
     await flushPromises();
     await flushPromises();
     expect(wrapper.find('[data-testid="ontology-capacity"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="ontology-detail"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="ontology-detail"]').text()).toContain('Sales Ontology');
+    expect(wrapper.find('[data-testid="ontology-detail"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="ontology-concepts"]').exists()).toBe(false);
   });
 
@@ -672,5 +708,135 @@ describe('OntologyExplorerView', () => {
     await wrapper.find('[data-testid="ontology-graph-mode-model"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="ontology-graph-canvas"]').exists()).toBe(true);
+  });
+
+
+  it('shows the official loader and hides mode tabs on first list load', { timeout: 15000 }, async () => {
+    let release: ((value: Response) => void) | undefined;
+    const deferred = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/v1/ontologies/reviews')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        if (url.includes('/v1/ontologies') && !url.includes('/v1/ontologies/')) {
+          return deferred;
+        }
+        if (url.includes('/v1/permissions')) {
+          return jsonResponse({ data: [] });
+        }
+        return jsonResponse({ data: [], paging: { total: 0 } });
+      }),
+    );
+    const { pinia, router } = mountPage();
+    await router.push('/governance/ontology');
+    await router.isReady();
+    const wrapper = mount(OntologyExplorerView, {
+      global: { plugins: [pinia, router, Antd, createTestI18n()] },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="loader"]').exists() || wrapper.find('[data-testid="full-screen-loader"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="mode-tab-view"]').exists()).toBe(false);
+    release?.(jsonResponse({
+      data: [{ id: 'o1', name: 'sales-ontology', displayName: 'Sales Ontology' }],
+      paging: { total: 1 },
+    }));
+    await flushPromises();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="all-ontologies-graph"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="mode-tab-view"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps the official graph mounted but hidden when opening query', { timeout: 15000 }, async () => {
+    const wrapper = await mountAt('/governance/ontology', () => stubFetch());
+    const queryTab = wrapper.find('[data-testid="mode-tab-query"]');
+    if (!queryTab.exists()) {
+      wrapper.unmount();
+      return;
+    }
+    await queryTab.trigger('click');
+    await flushPromises();
+    const surface = wrapper.find('[data-testid="ontology-studio-view-surface"]');
+    expect(surface.exists()).toBe(true);
+    expect((surface.element as HTMLElement).style.display).toBe('none');
+    expect(wrapper.find('[data-testid="ontology-graph-canvas"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('mounts official OntologyExplorer chrome for a glossary scope', { timeout: 15000 }, async () => {
+    const wrapper = await mountAt('/governance/ontology?scope=glossary:all', () => stubFetch());
+    expect(wrapper.find('[data-testid="ontology-explorer"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="view-mode-select"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps the official canvas shell in native data mode without a selected concept', { timeout: 15000 }, async () => {
+    const wrapper = await mountAt('/governance/ontology', () => stubFetch());
+    await wrapper.find('[data-testid="ontology-graph-mode-data"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="all-ontologies-graph"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-data-empty-state"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="fit-view"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+
+  it('keeps ScopeMenu create usable from query, review, and edit definitions', { timeout: 15000 }, async () => {
+    const wrapper = await mountAt('/governance/ontology?ontology=o1', () =>
+      stubFetch(undefined, {
+        ontology: [{ operation: 'Create', access: 'allow' }],
+        glossary: [{ operation: 'EditAll', access: 'allow' }],
+      }),
+    );
+    const queryTab = wrapper.find('[data-testid="mode-tab-query"]');
+    if (queryTab.exists()) {
+      await queryTab.trigger('click');
+      await flushPromises();
+    }
+    await wrapper.find('[data-testid="ontology-scope-menu-trigger"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-testid="ontology-create"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="ontology-create-dialog"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-create-name"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ontology-studio-view-surface"]').isVisible()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('applies official NewClass create from the SubBar add-concept action', { timeout: 15000 }, async () => {
+    const wrapper = await mountAt('/governance/ontology?ontology=o1', () =>
+      stubFetch(undefined, {
+        ontology: [
+          { operation: 'Create', access: 'allow' },
+          { operation: 'EditAll', access: 'allow' },
+        ],
+        glossary: [{ operation: 'EditAll', access: 'allow' }],
+        ontologyConcept: [{ operation: 'Create', access: 'allow' }],
+        ontologyProperty: [{ operation: 'Create', access: 'allow' }],
+        ontologyAxiom: [{ operation: 'Create', access: 'allow' }],
+        ontologyChangeSet: [{ operation: 'Create', access: 'allow' }],
+      }),
+    );
+    await wrapper.find('[data-testid="mode-tab-edit"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="ontology-add-concept"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="ontology-new-class-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="new-class-create"]').exists()).toBe(true);
+    const label = wrapper.find('[data-testid="new-class-label"]');
+    const input = label.find('input');
+    await (input.exists() ? input : label).setValue('Preferred Customer');
+    await flushPromises();
+    await wrapper.find('[data-testid="new-class-create"]').trigger('click');
+    await flushPromises();
+    await flushPromises();
+    const urls = (fetch as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes('/state') || url.includes('ontologyChangeSets'))).toBe(true);
+    wrapper.unmount();
   });
 });

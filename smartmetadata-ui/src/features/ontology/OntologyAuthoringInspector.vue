@@ -34,6 +34,8 @@ import type { OntologyGraphEdge, OntologyGraphNode } from './ontologyGraph';
  */
 const props = defineProps<{
   node: OntologyGraphNode;
+  /** Official AuthoringInspector isEditable={isEditMode}. */
+  isEditable?: boolean;
   nodes: readonly OntologyGraphNode[];
   edges: readonly OntologyGraphEdge[];
   term: GlossaryTerm | null;

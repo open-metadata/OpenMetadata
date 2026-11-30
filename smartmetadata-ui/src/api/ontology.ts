@@ -276,6 +276,21 @@ export async function createOntology(body: CreateOntologyRequest): Promise<Ontol
   return mapped;
 }
 
+/** Official getOntologyReleaseReviews: GET /v1/ontologies/reviews. */
+export function getOntologyReleaseReviews(query?: {
+  view?: string;
+  limit?: number;
+  after?: string;
+}): Promise<Paged<OntologyRelease>> {
+  return apiRequest<unknown>(`${ONTOLOGIES_PATH}/reviews`, {
+    query: {
+      view: query?.view,
+      limit: query?.limit,
+      after: query?.after,
+    },
+  }).then((payload) => parsePaged(payload, mapOntologyRelease));
+}
+
 export function listOntologyConcepts(
   query: ListOntologyDefinitionsQuery,
 ): Promise<Paged<OntologyConcept>> {

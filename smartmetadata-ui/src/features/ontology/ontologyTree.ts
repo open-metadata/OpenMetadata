@@ -46,6 +46,20 @@ function normalizeRelationType(relationType: string): string {
   return relationType.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+/** Official-has: also match the IRI local name (…#subClassOf / …/subClassOf). */
+function relationTypeTokens(relationType: string): string[] {
+  const hash = relationType.lastIndexOf('#');
+  const slash = relationType.lastIndexOf('/');
+  const cut = Math.max(hash, slash);
+  const local = cut >= 0 ? relationType.slice(cut + 1) : relationType;
+  const tokens = [normalizeRelationType(relationType)];
+  const localToken = normalizeRelationType(local);
+  if (localToken && localToken !== tokens[0]) {
+    tokens.push(localToken);
+  }
+  return tokens;
+}
+
 /**
  * Official buildParentMap: hierarchical relation names by edge direction.
  * The inverse of a child-to-parent relation points from the parent, so it
@@ -70,10 +84,10 @@ function buildParentMap(
     if (!termIds.has(edge.source) || !termIds.has(edge.target)) {
       continue;
     }
-    const relationType = normalizeRelationType(edge.relationType);
-    if (PARENT_TO_CHILD_RELATIONS.has(relationType)) {
+    const tokens = relationTypeTokens(edge.relationType);
+    if (tokens.some((token) => PARENT_TO_CHILD_RELATIONS.has(token))) {
       addParent(edge.target, edge.source);
-    } else if (CHILD_TO_PARENT_RELATIONS.has(relationType) || hierarchicalTypes.has(relationType)) {
+    } else if (tokens.some((token) => CHILD_TO_PARENT_RELATIONS.has(token) || hierarchicalTypes.has(token))) {
       addParent(edge.source, edge.target);
     }
   }

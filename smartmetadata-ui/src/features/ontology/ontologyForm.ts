@@ -79,6 +79,27 @@ export function ontologyIris(baseUri: string, prefix: string): { iri: string; na
   return { iri, namespace: `${iri}#` };
 }
 
+/** Official CreateOntology payload: derived IRI/namespace, optional owner. */
+export function newOntologyRequest(
+  draft: { name: string; description: string; baseUri: string; prefix: string },
+  currentUserId?: string,
+): {
+  name: string;
+  description?: string;
+  iri: string;
+  namespace: string;
+  owners?: { id: string; type: string }[];
+} {
+  const iris = ontologyIris(draft.baseUri, draft.prefix);
+  return {
+    name: draft.name.trim(),
+    description: draft.description.trim() || undefined,
+    iri: iris.iri,
+    namespace: iris.namespace,
+    owners: currentUserId ? [{ id: currentUserId, type: 'user' }] : undefined,
+  };
+}
+
 export function ontologyPatch(ontology: Ontology, values: OntologyFormValues): JsonPatchOperation[] {
   const fields = ['displayName', 'description', 'namespace', 'layer', 'owners', 'reviewers'];
   const current = ontologyRequest(ontologyFormValues(ontology));
