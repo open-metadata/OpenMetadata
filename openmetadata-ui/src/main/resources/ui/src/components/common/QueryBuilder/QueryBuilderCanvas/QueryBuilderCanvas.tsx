@@ -13,6 +13,7 @@
 import { Box } from '@openmetadata/ui-core-components';
 import { Utils as QbUtils } from '@react-awesome-query-builder/ui';
 import { FC, Fragment, useMemo } from 'react';
+import { getRuleValueScopeFilter } from '../../../../utils/queryBuilder/valueScope';
 import QueryBuilderAddGroup from './QueryBuilderAddGroup';
 import type {
   QueryBuilderCanvasProps,
@@ -39,6 +40,7 @@ const QueryBuilderCanvas: FC<QueryBuilderCanvasProps> = ({
   readonly,
   showConjunction,
   allowRemoveLastRule = false,
+  valueOptionsScope,
 }) => {
   const root = useMemo(
     () =>
@@ -59,6 +61,18 @@ const QueryBuilderCanvas: FC<QueryBuilderCanvasProps> = ({
       showConjunction,
       canRemoveRule: allowRemoveLastRule || countRules(root) > 1,
       ruleIndexById: buildRuleIndex(root),
+      valueScope: valueOptionsScope
+        ? {
+            searchIndex: valueOptionsScope.searchIndex,
+            getQueryFilter: (ruleId: string) =>
+              getRuleValueScopeFilter({
+                root,
+                ruleId,
+                config,
+                baseQueryFilter: valueOptionsScope.baseQueryFilter,
+              }),
+          }
+        : undefined,
     }),
     [
       actions,
@@ -70,6 +84,7 @@ const QueryBuilderCanvas: FC<QueryBuilderCanvasProps> = ({
       showConjunction,
       allowRemoveLastRule,
       root,
+      valueOptionsScope,
     ]
   );
 

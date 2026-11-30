@@ -16,6 +16,8 @@ import type {
   FieldProps,
 } from '@react-awesome-query-builder/ui';
 import type { ReactNode } from 'react';
+import type { SearchIndex } from '../../../../enums/search.enum';
+import type { QueryFilterInterface } from '../../../../interface/queryFilter.interface';
 import type { QueryBuilderSurface } from '../../../../utils/queryBuilder/types';
 
 // One node of the tree as `QbUtils.getTree` hands it back.
@@ -43,6 +45,14 @@ export interface QueryBuilderNode {
   children1?: QueryBuilderNode[];
 }
 
+// Draws each rule's value options from the assets the rest of the tree still allows.
+export interface QueryBuilderValueOptionsScope {
+  // The assets the builder searches.
+  searchIndex: SearchIndex | SearchIndex[];
+  // ANDed with every rule's constraints, e.g. the entity types the caller is limited to.
+  baseQueryFilter?: QueryFilterInterface;
+}
+
 // What every node in the canvas needs, and what none of them own.
 interface QueryBuilderCanvasContext {
   actions: Actions;
@@ -61,6 +71,12 @@ interface QueryBuilderCanvasContext {
   // A builder emptied to nothing leaves the user no way back, so the last remaining condition keeps no delete control
   // unless the caller opts in with `allowRemoveLastRule`.
   canRemoveRule: boolean;
+  // Set only when the caller opts in to narrowing value options.
+  valueScope?: {
+    searchIndex: SearchIndex | SearchIndex[];
+    // The serialised filter a rule's options must satisfy, or undefined when nothing narrows it.
+    getQueryFilter: (ruleId: string) => string | undefined;
+  };
 }
 
 // One Field control of a row: the node it edits and what it may choose.
@@ -148,9 +164,10 @@ export interface QueryBuilderGroupCardProps {
 
 export type QueryBuilderCanvasProps = Omit<
   QueryBuilderCanvasContext,
-  'canRemoveRule' | 'ruleIndexById'
+  'canRemoveRule' | 'ruleIndexById' | 'valueScope'
 > & {
   tree: unknown;
+  valueOptionsScope?: QueryBuilderValueOptionsScope;
   // Lets the last remaining condition be removed, for a caller that handles an emptied builder itself.
   allowRemoveLastRule?: boolean;
 };

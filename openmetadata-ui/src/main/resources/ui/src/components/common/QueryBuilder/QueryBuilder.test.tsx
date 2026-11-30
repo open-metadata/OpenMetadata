@@ -38,6 +38,21 @@ jest.mock('../../../rest/searchAPI', () => ({
   searchQuery: jest.fn(),
 }));
 
+jest.mock('../../../rest/miscAPI', () => ({
+  getAggregateFieldOptions: jest.fn(),
+}));
+
+// Option lookups go straight through: the debounce has its own tests (`asyncOptions.test.ts`), and lodash keeps the
+// clock it loaded with, which the suites below that reinstall fake timers would leave stale.
+jest.mock('../../../utils/queryBuilder/asyncOptions', () => ({
+  createDebouncedOptionsFetch:
+    (fetchOptions: (search: string) => Promise<unknown[]>) =>
+    (search: string | null) =>
+      fetchOptions(search ?? '')
+        .then((values) => ({ values, hasMore: false }))
+        .catch(() => ({ values: [], hasMore: false })),
+}));
+
 jest.mock('../../../utils/RouterUtils', () => ({
   getExplorePath: jest.fn(),
 }));
@@ -75,12 +90,18 @@ const COUNT_DEBOUNCE_WINDOW = 1000;
 
 const { searchQuery } = jest.requireMock('../../../rest/searchAPI');
 const { getExplorePath } = jest.requireMock('../../../utils/RouterUtils');
+const { getAggregateFieldOptions } = jest.requireMock('../../../rest/miscAPI');
 
 // jest.config sets `clearMocks: true`, which strips implementations declared in
 // a module factory after the first test that runs. Re-arm them each time.
 beforeEach(() => {
   searchQuery.mockResolvedValue({ hits: { total: { value: 42 } } });
   getExplorePath.mockReturnValue('/explore?');
+  getAggregateFieldOptions.mockImplementation((_index: string, field: string) =>
+    Promise.resolve({
+      data: { aggregations: { [`sterms#${field}`]: { buckets: [] } } },
+    })
+  );
 });
 
 const renderBuilder = (props = {}) =>
@@ -856,5 +877,162 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 
     expect(searchQuery).not.toHaveBeenCalled();
     expect(countBanner()).toBeNull();
+  });
+});
+
+describe('QueryBuilder – value options scope', () => {
+  const SERVICE_FIELD = 'service.displayName.keyword';
+  const DATABASE_FIELD = 'database.displayName.keyword';
+
+  const serviceAndDatabase = (conjunction: 'AND' | 'OR') =>
+    ({
+      id: 'root',
+      type: 'group',
+      properties: { conjunction, not: false },
+      children1: {
+        r1: {
+          type: 'rule',
+          id: 'r1',
+          properties: {
+            field: SERVICE_FIELD,
+            operator: 'select_equals',
+            value: ['service_a'],
+            valueSrc: ['value'],
+            valueType: ['select'],
+          },
+        },
+        r2: {
+          type: 'rule',
+          id: 'r2',
+          properties: {
+            field: DATABASE_FIELD,
+            operator: 'select_equals',
+            value: ['sales'],
+            valueSrc: ['value'],
+            valueType: ['select'],
+          },
+        },
+      },
+    } as never);
+
+  const renderScoped = (
+    conjunction: 'AND' | 'OR',
+    valueOptionsScope?: Record<string, unknown>
+  ) =>
+    render(
+      <QueryBuilder
+        entityType={EntityType.TABLE}
+        groupMode="flat"
+        outputType={SearchOutputType.ElasticSearch}
+        showCountPreview={false}
+        tree={serviceAndDatabase(conjunction)}
+        valueOptionsScope={valueOptionsScope}
+      />
+    );
+
+  const databaseLookup = () =>
+    waitFor(() => {
+      const call = getAggregateFieldOptions.mock.calls.find(
+        ([, field]: [string, string]) =>
+          field === DATABASE_FIELD || field === 'displayName.keyword'
+      );
+
+      expect(call).toBeDefined();
+
+      return call;
+    });
+
+  it('should draw a rule options from the assets its AND-ed rules allow', async () => {
+    renderScoped('AND', {});
+
+    const [index, field, , q] = await databaseLookup();
+
+    expect(index).toBe(SearchIndex.TABLE);
+    expect(field).toBe(DATABASE_FIELD);
+    expect(JSON.parse(q)).toEqual({
+      query: { bool: { must: [{ term: { [SERVICE_FIELD]: 'service_a' } }] } },
+    });
+  });
+
+  it('should aggregate on the index and base filter the caller names', async () => {
+    const baseQueryFilter = { query: { term: { entityType: 'table' } } };
+    renderScoped('AND', {
+      searchIndex: [SearchIndex.ALL, SearchIndex.DATA_CONTRACT],
+      baseQueryFilter,
+    });
+
+    const [index, , , q] = await databaseLookup();
+
+    expect(index).toEqual([SearchIndex.ALL, SearchIndex.DATA_CONTRACT]);
+    expect(JSON.parse(q).query.bool.must[0]).toEqual(baseQueryFilter.query);
+  });
+
+  it('should not narrow by rules that are OR-ed alternatives', async () => {
+    renderScoped('OR', {});
+
+    const [index, field] = await databaseLookup();
+
+    expect(index).toBe(SearchIndex.DATABASE);
+    expect(field).toBe('displayName.keyword');
+  });
+
+  const databaseLookupCount = () =>
+    getAggregateFieldOptions.mock.calls.filter(([, field]: [string, string]) =>
+      [DATABASE_FIELD, 'displayName.keyword'].includes(field)
+    ).length;
+
+  // Lets every lookup a render started resolve and re-render.
+  const settle = () => act(() => jest.advanceTimersByTimeAsync(0));
+
+  const withServiceValue = (conjunction: 'AND' | 'OR', service: string) => {
+    const tree = serviceAndDatabase(conjunction) as unknown as {
+      children1: { r1: { properties: { value: string[] } } };
+    };
+    tree.children1.r1.properties.value = [service];
+
+    return tree as never;
+  };
+
+  it.each([
+    ['narrows', {}, 1],
+    ['does not narrow', undefined, 0],
+  ])(
+    'should look the options up again only when the constraints change, for a builder that %s',
+    async (_, valueOptionsScope, refetches) => {
+      const props = {
+        entityType: EntityType.TABLE,
+        groupMode: 'flat' as const,
+        outputType: SearchOutputType.ElasticSearch,
+        showCountPreview: false,
+        valueOptionsScope,
+      };
+      const { rerender } = render(
+        <QueryBuilder {...props} tree={serviceAndDatabase('AND')} />
+      );
+      await databaseLookup();
+      await settle();
+      const settled = databaseLookupCount();
+      await settle();
+
+      // Settled: nothing keeps asking while nothing changes.
+      expect(databaseLookupCount()).toBe(settled);
+
+      rerender(
+        <QueryBuilder {...props} tree={withServiceValue('AND', 'service_b')} />
+      );
+      await settle();
+
+      expect(databaseLookupCount() - settled).toBe(refetches);
+    }
+  );
+
+  it('should list every value for a caller that does not opt in', async () => {
+    renderScoped('AND');
+
+    const [index, field, , q] = await databaseLookup();
+
+    expect(index).toBe(SearchIndex.DATABASE);
+    expect(field).toBe('displayName.keyword');
+    expect(q).toBe('');
   });
 });

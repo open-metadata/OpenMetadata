@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { AsyncFetchListValuesFn } from '@react-awesome-query-builder/ui';
+import type { SearchIndex } from '../../enums/search.enum';
 
 // Whether the user may create their own bracketed sub-groups.
 export const QUERY_BUILDER_GROUP_MODE = {
@@ -75,3 +77,18 @@ export interface QueryBuilderConfigModes {
 // offers: the label is core's own <Text slot="label"> and carries its `truncate`.
 export const QUERY_BUILDER_POPOVER_CLASS =
   'tw:[&_[slot=label]]:line-clamp-3 tw:[&_[slot=label]]:whitespace-normal';
+
+// Where a rule's value options come from once the other rules narrow it: the rule's own field, aggregated over the
+// assets the builder searches, filtered by what the rest of the tree already requires.
+export interface QueryBuilderValueScope {
+  searchIndex: SearchIndex | SearchIndex[];
+  field: string;
+  // Serialised Elasticsearch filter, `{ "query": … }`.
+  queryFilter: string;
+}
+
+// An `asyncFetch` whose options can be drawn from the matching assets. Only fields whose option value is the stored
+// rule value offer `withScope`; the rest keep their own lookup.
+export type ScopableAsyncFetch = AsyncFetchListValuesFn & {
+  withScope?: (scope: QueryBuilderValueScope) => AsyncFetchListValuesFn;
+};

@@ -16,6 +16,7 @@ import type { FieldProps } from '@react-awesome-query-builder/ui';
 import classNames from 'classnames';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ScopableAsyncFetch } from '../../../../utils/queryBuilder/types';
 import {
   getQueryBuilderColumnRatios,
   QUERY_BUILDER_FIELD_TEST_ID,
@@ -72,6 +73,38 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
 
   const takesNoValue = operatorTakesNoValue(config, field, operator);
 
+  const fieldConfig = useMemo(
+    () => (field ? configUtils.getFieldConfig(config, field) : undefined),
+    [config, field]
+  );
+  const fieldAsyncFetch = (
+    fieldConfig?.fieldSettings as
+      | { asyncFetch?: ScopableAsyncFetch }
+      | undefined
+  )?.asyncFetch;
+  const scopeIndex = context.valueScope?.searchIndex;
+  // A string, so the fetcher below is rebuilt only when the constraints themselves change, not on every edit.
+  const scopeQueryFilter = context.valueScope?.getQueryFilter(String(rule.id));
+
+  // Options this rule can still match given the rest of the tree, when the caller asked for that and the field can
+  // draw its options from the assets.
+  const asyncFetch = useMemo(() => {
+    if (
+      !field ||
+      !scopeIndex ||
+      !scopeQueryFilter ||
+      !fieldAsyncFetch?.withScope
+    ) {
+      return fieldAsyncFetch;
+    }
+
+    return fieldAsyncFetch.withScope({
+      searchIndex: scopeIndex,
+      field,
+      queryFilter: scopeQueryFilter,
+    });
+  }, [field, scopeIndex, scopeQueryFilter, fieldAsyncFetch]);
+
   // Delegate the value cell to the widget the config already names for this field/operator pair.
   const valueCells = useMemo(() => {
     if (!field || !operator) {
@@ -99,7 +132,6 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       return [];
     }
 
-    const fieldConfig = configUtils.getFieldConfig(config, field);
     // What kind of value RAQB is storing.
     const valueType =
       widgetDef?.type ?? (fieldConfig?.type as string | undefined) ?? 'text';
@@ -108,6 +140,7 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       id: `${field}:${operator}:${delta}`,
       node: factory({
         ...(fieldConfig?.fieldSettings ?? {}),
+        ...(asyncFetch ? { asyncFetch } : {}),
         config,
         // Which value slot this widget owns.
         delta,
@@ -124,7 +157,17 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
           ),
       } as never),
     }));
-  }, [config, field, operator, rule, actions, path, readonly]);
+  }, [
+    config,
+    field,
+    operator,
+    rule,
+    actions,
+    path,
+    readonly,
+    fieldConfig,
+    asyncFetch,
+  ]);
 
   return (
     <Box

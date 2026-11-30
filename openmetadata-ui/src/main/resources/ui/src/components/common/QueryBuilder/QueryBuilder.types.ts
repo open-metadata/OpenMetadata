@@ -24,7 +24,10 @@ import type {
   QueryBuilderSurface,
 } from '../../../utils/queryBuilder/types';
 import type { SearchOutputType } from '../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
-import type { QueryBuilderButtonPreset } from './QueryBuilderCanvas/QueryBuilderCanvas.types';
+import type {
+  QueryBuilderButtonPreset,
+  QueryBuilderValueOptionsScope,
+} from './QueryBuilderCanvas/QueryBuilderCanvas.types';
 
 // Everything a change produced, beyond the serialised value the caller persists.
 interface QueryBuilderChangeMeta {
@@ -64,6 +67,11 @@ export interface QueryBuilderProps {
   showCountPreview?: boolean;
   // Turns the count banner into a link to Explore.
   showExploreLink?: boolean;
+
+  // ---- value options ----
+  // Offers each rule only the values the assets matching its AND-ed rules still hold, so picking one cannot empty the
+  // result. Unset by default: Explore's Advanced Search lists every value. `searchIndex` defaults to the entity type's.
+  valueOptionsScope?: Partial<QueryBuilderValueOptionsScope>;
 
   // ---- escape hatch ----
   // Merged last, after every mode flag.

@@ -249,6 +249,74 @@ describe('QueryBuilderRuleRow', () => {
     });
   });
 
+  describe('value options scope', () => {
+    const SCOPED_FETCH = jest.fn();
+    const withScope = jest.fn(() => SCOPED_FETCH);
+    const SCOPE_FILTER = '{"query":{"term":{"service":"a"}}}';
+    const rule = { id: 'r1', properties: { field: 'name', operator: '==' } };
+
+    beforeEach(() => {
+      withScope.mockClear();
+      utils.configUtils.getFieldConfig = () => ({
+        fieldSettings: {
+          asyncFetch: Object.assign(jest.fn(), { withScope }),
+          useAsyncSearch: true,
+        },
+        type: 'text',
+      });
+    });
+
+    it('should hand the widget a fetch narrowed to what the other rules allow', () => {
+      const getQueryFilter = jest.fn(() => SCOPE_FILTER);
+
+      renderRow(rule, {
+        valueScope: { searchIndex: 'all', getQueryFilter },
+      });
+
+      expect(getQueryFilter).toHaveBeenCalledWith('r1');
+      expect(withScope).toHaveBeenCalledWith({
+        searchIndex: 'all',
+        field: 'name',
+        queryFilter: SCOPE_FILTER,
+      });
+      expect(widgetProps.at(-1)?.asyncFetch).toBe(SCOPED_FETCH);
+    });
+
+    it('should keep the field fetch when nothing narrows the rule', () => {
+      renderRow(rule, {
+        valueScope: { searchIndex: 'all', getQueryFilter: () => undefined },
+      });
+
+      expect(withScope).not.toHaveBeenCalled();
+      expect(widgetProps.at(-1)?.asyncFetch).not.toBe(SCOPED_FETCH);
+    });
+
+    it('should keep the field fetch for a caller that does not narrow', () => {
+      renderRow(rule);
+
+      expect(withScope).not.toHaveBeenCalled();
+    });
+
+    it('should reuse the narrowed fetch while the constraints stay the same', () => {
+      const valueScope = {
+        searchIndex: 'all',
+        getQueryFilter: () => SCOPE_FILTER,
+      };
+      const { rerender } = renderRow(rule, { valueScope });
+
+      rerender(
+        <QueryBuilderRuleRow
+          cells={[{ field: 'name', prefix: '', path: ['root', 'r1'] }]}
+          context={{ ...context, valueScope } as never}
+          path={['root', 'r1']}
+          rule={{ ...rule, properties: { ...rule.properties, value: ['x'] } }}
+        />
+      );
+
+      expect(withScope).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('should give a two-valued operator a widget per value', () => {
     renderRow({
       properties: { field: 'name', operator: 'between', value: [1, 9] },

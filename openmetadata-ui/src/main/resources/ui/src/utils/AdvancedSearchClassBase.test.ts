@@ -1639,3 +1639,142 @@ beforeEach(() => {
     ],
   });
 });
+
+describe('autocomplete withScope', () => {
+  type AggregateResponse = Awaited<ReturnType<typeof getAggregateFieldOptions>>;
+
+  const SCOPE_FILTER = JSON.stringify({
+    query: { term: { 'service.displayName.keyword': 'service_a' } },
+  });
+
+  const bucketsFor = (field: string, keys: string[]): AggregateResponse => ({
+    data: {
+      hits: { total: { value: keys.length }, hits: [] },
+      aggregations: {
+        [`sterms#${field}`]: {
+          buckets: keys.map((key) => ({ key, doc_count: 1 })),
+        },
+      },
+    },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+  });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockGetAggregateFieldOptions.mockReset();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  it('draws the options from the field on the assets, filtered by the scope', async () => {
+    mockGetAggregateFieldOptions.mockResolvedValue(
+      bucketsFor(EntityFields.DATABASE, ['sales'])
+    );
+    const autocomplete = new AdvancedSearchClassBase().autocomplete({
+      searchIndex: SearchIndex.DATABASE,
+      entityField: EntityFields.DISPLAY_NAME_KEYWORD,
+    });
+
+    const scoped = autocomplete.withScope?.({
+      searchIndex: SearchIndex.ALL,
+      field: EntityFields.DATABASE,
+      queryFilter: SCOPE_FILTER,
+    });
+    const result = scoped?.('sa');
+    await jest.advanceTimersByTimeAsync(300);
+
+    await expect(result).resolves.toEqual({
+      values: [{ value: 'sales', title: 'sales' }],
+      hasMore: false,
+    });
+    expect(mockGetAggregateFieldOptions).toHaveBeenCalledWith(
+      SearchIndex.ALL,
+      EntityFields.DATABASE,
+      'sa',
+      SCOPE_FILTER
+    );
+  });
+
+  it('falls back to the unscoped options when the assets cannot answer', async () => {
+    mockGetAggregateFieldOptions
+      .mockRejectedValueOnce(new Error('not aggregatable'))
+      .mockResolvedValueOnce(
+        bucketsFor(EntityFields.DISPLAY_NAME_KEYWORD, ['sales', 'hr'])
+      );
+    const autocomplete = new AdvancedSearchClassBase().autocomplete({
+      searchIndex: SearchIndex.DATABASE,
+      entityField: EntityFields.DISPLAY_NAME_KEYWORD,
+    });
+
+    const result = autocomplete.withScope?.({
+      searchIndex: SearchIndex.ALL,
+      field: EntityFields.DATABASE,
+      queryFilter: SCOPE_FILTER,
+    })?.('');
+    await jest.advanceTimersByTimeAsync(300);
+
+    await expect(result).resolves.toEqual({
+      values: [
+        { value: 'sales', title: 'sales' },
+        { value: 'hr', title: 'hr' },
+      ],
+      hasMore: false,
+    });
+    expect(mockGetAggregateFieldOptions).toHaveBeenLastCalledWith(
+      SearchIndex.DATABASE,
+      EntityFields.DISPLAY_NAME_KEYWORD,
+      '',
+      '',
+      undefined
+    );
+  });
+
+  it('keeps each scope in its own debounce slot', async () => {
+    mockGetAggregateFieldOptions.mockResolvedValue(
+      bucketsFor(EntityFields.TAG, ['PII.Sensitive'])
+    );
+    const autocomplete = new AdvancedSearchClassBase().autocomplete({
+      searchIndex: SearchIndex.TABLE,
+      entityField: EntityFields.TAG,
+    });
+    const scope = {
+      searchIndex: SearchIndex.ALL,
+      field: EntityFields.TAG,
+      queryFilter: SCOPE_FILTER,
+    };
+
+    const first = autocomplete.withScope?.(scope)?.('');
+    const second = autocomplete.withScope?.(scope)?.('');
+    await jest.advanceTimersByTimeAsync(300);
+
+    const expected = {
+      values: [{ value: 'PII.Sensitive', title: 'PII.Sensitive' }],
+      hasMore: false,
+    };
+
+    await expect(first).resolves.toEqual(expected);
+    await expect(second).resolves.toEqual(expected);
+  });
+
+  it.each([
+    [
+      'a source lookup',
+      { sourceFields: 'displayName,fullyQualifiedName' } as const,
+    ],
+    ['an index-specific query', { q: '{"query":{"match_all":{}}}' } as const],
+  ])('offers no scope for a field with %s', (_, extra) => {
+    const autocomplete = new AdvancedSearchClassBase().autocomplete({
+      searchIndex: SearchIndex.USER,
+      entityField: EntityFields.DISPLAY_NAME_KEYWORD,
+      ...extra,
+    });
+
+    expect(autocomplete.withScope).toBeUndefined();
+  });
+});
