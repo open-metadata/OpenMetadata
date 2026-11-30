@@ -1091,7 +1091,8 @@ public class SearchRepository {
             new ImmutablePair<>("query.id", loaded.getId().toString()),
             new ImmutablePair<>(
                 RESTAMP_COST_RECORDS_SCRIPT, QueryCostRecordIndex.accessFields(loaded)));
-      } catch (IOException | EntityNotFoundException e) {
+      } catch (IOException | RuntimeException e) {
+        // Best effort: the query's own document is written, and must not be retried for this.
         LOG.error(
             "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
       }
