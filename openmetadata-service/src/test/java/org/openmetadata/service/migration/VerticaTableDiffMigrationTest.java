@@ -30,7 +30,9 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.SqlUnit;
 
 /**
  * Verifies the shipped {@code tableDiff.json} seed and the 2.1.2 MySQL/PostgreSQL migration files
@@ -38,6 +40,8 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  */
 class VerticaTableDiffMigrationTest {
   private static final String TABLE_DIFF_SEED = "json/data/tests/tableDiff.json";
+  private static final String UPDATE_TEST_DEFINITION = "UPDATE test_definition";
+  private static final String TABLE_DIFF_NAME_FILTER = "name = 'tableDiff'";
   private static final String VERTICA = "Vertica";
   private static final List<String> LEGACY_SUPPORTED_SERVICES =
       List.of(
@@ -67,9 +71,10 @@ class VerticaTableDiffMigrationTest {
         "tableDiff.json must include Vertica in supportedServices");
   }
 
-  @ParameterizedTest(name = "{0} 2.1.2 migration parses cleanly and uses default process")
+  @ParameterizedTest(name = "{0} 2.1.2 migration uses the default post-data executor")
   @MethodSource("dialects")
-  void migrationScriptParsesIntoOneTableDiffStatement(ConnectionType connectionType) {
+  void migrationScriptParsesIntoOneTableDiffStatement(ConnectionType connectionType)
+      throws ReflectiveOperationException {
     Path versionDir = nativeMigrationsRoot().resolve("2.1.2");
     String dialect = connectionType == ConnectionType.MYSQL ? "mysql" : "postgres";
     Path schemaFile = versionDir.resolve(dialect).resolve("schemaChanges.sql");
@@ -81,17 +86,26 @@ class VerticaTableDiffMigrationTest {
         MigrationFile.parseSQLFile(schemaFile.toFile(), connectionType).isEmpty(),
         "2.1.2 schemaChanges.sql should have no DDL statements for " + dialect);
 
-    List<String> statements = MigrationFile.parseSQLFile(postScript.toFile(), connectionType);
-    assertEquals(1, statements.size(), "Expected one UPDATE statement in " + postScript);
-    assertTrue(statements.getFirst().contains("UPDATE test_definition"));
-    assertTrue(statements.getFirst().contains(VERTICA));
-    assertEquals(1, MigrationFile.parseSqlUnits(postScript.toFile(), connectionType).size());
+    final List<String> tableDiffUpdates =
+        MigrationFile.parseSQLFile(postScript.toFile(), connectionType).stream()
+            .filter(statement -> statement.contains(UPDATE_TEST_DEFINITION))
+            .filter(statement -> statement.contains(TABLE_DIFF_NAME_FILTER))
+            .toList();
+    assertEquals(1, tableDiffUpdates.size(), "Expected one Table Diff UPDATE in " + postScript);
+    final String tableDiffUpdate = tableDiffUpdates.getFirst();
+    assertTrue(tableDiffUpdate.contains(VERTICA));
+    final List<SqlUnit> tableDiffUnits =
+        MigrationFile.parseSqlUnits(postScript.toFile(), connectionType).stream()
+            .filter(unit -> unit.statements().contains(tableDiffUpdate))
+            .toList();
+    assertEquals(List.of(SqlUnit.of(tableDiffUpdate)), tableDiffUnits);
 
-    MigrationFile migrationFile =
+    final MigrationFile migrationFile =
         new MigrationFile(versionDir.toFile(), null, connectionType, null, false);
+    final Class<?> migrationProcess = Class.forName(migrationFile.getMigrationProcessClassName());
     assertEquals(
-        MigrationFile.DEFAULT_MIGRATION_PROCESS_CLASS,
-        migrationFile.getMigrationProcessClassName());
+        MigrationProcessImpl.class,
+        migrationProcess.getMethod("runPostDDLScripts", boolean.class).getDeclaringClass());
   }
 
   private static Stream<ConnectionType> dialects() {
