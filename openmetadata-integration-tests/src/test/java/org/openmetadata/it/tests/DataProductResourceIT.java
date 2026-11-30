@@ -1066,10 +1066,13 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 .withFullyQualifiedName(sales.getFullyQualifiedName() + ".forged")));
     forged.setDataProducts(List.of(product.getEntityReference()));
 
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged),
-        "The rule must judge the asset's domain by its stored FQN, not the one in the request");
+    // The rule must judge the asset's domain by its stored FQN, not the one in the request.
+    InvalidRequestException rejected =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
+    assertTrue(
+        rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
     assertFalse(
         hasDataProduct(
             SdkClients.adminClient()
