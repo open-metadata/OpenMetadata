@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -52,6 +54,7 @@ class TagPersonalDateUpgradeIT {
       assertEquals("DateRecognizer", cachedBefore.getRecognizers().getFirst().getName());
       Entity.getSearchRepository().updateEntity(reference(fixture.tag()));
       awaitSearch(fixture.tag(), cachedBefore);
+      assertCachedReads(fixture.tag(), before);
 
       Adapter first = new Adapter();
       Adapter second = new Adapter();
@@ -94,6 +97,7 @@ class TagPersonalDateUpgradeIT {
       assertEquals(
           before.path("recognizers").get(1).path("recognizerConfig").path("context"),
           after.path("recognizers").get(1).path("recognizerConfig").path("context"));
+      assertCachedReads(fixture.tag(), after);
       Tag current = api(fixture.tag());
       assertEquals("PersonalDateRecognizer", current.getRecognizers().getFirst().getName());
       awaitSearch(fixture.tag(), current);
@@ -168,12 +172,14 @@ class TagPersonalDateUpgradeIT {
     Tag old = api(fixture.tag());
     Entity.getSearchRepository().updateEntity(reference(old));
     awaitSearch(old, old);
+    assertCachedReads(fixture.tag(), raw(fixture.tag()));
     SearchRepository unavailable = spy(Entity.getSearchRepository());
     doThrow(new IllegalStateException("synthetic search boundary outage"))
         .when(unavailable)
         .updateEntity(any(EntityReference.class));
     Adapter adapter = new Adapter(unavailable);
     adapter.reconcile(fixture.seed(), fixture.tag().getId());
+    assertCachedReads(fixture.tag(), raw(fixture.tag()));
     Tag committed = api(fixture.tag());
     assertEquals("PersonalDateRecognizer", committed.getRecognizers().getFirst().getName());
     // The application retry worker may already have consumed our owned row and repaired it.
@@ -354,6 +360,43 @@ class TagPersonalDateUpgradeIT {
   private static void write(Tag tag, ObjectNode json) {
     dao().update(tag.getId(), tag.getFullyQualifiedName(), json.toString());
     EntityRepository.invalidateCacheForEntity(Entity.TAG, tag.getId(), tag.getFullyQualifiedName());
+  }
+
+  private static void assertCachedReads(Tag tag, ObjectNode expected) {
+    TagRepository repository = (TagRepository) Entity.getEntityRepository(Entity.TAG);
+    Tag byId =
+        repository.get(
+            null, tag.getId(), repository.getFields("recognizers"), Include.NON_DELETED, true);
+    Tag byName =
+        repository.getByName(
+            null,
+            tag.getFullyQualifiedName(),
+            repository.getFields("recognizers"),
+            Include.NON_DELETED,
+            true);
+    assertCachedPolicy(expected, byId);
+    assertCachedPolicy(expected, byName);
+    assertCachedJson(
+        expected,
+        EntityRepository.CACHE_WITH_ID.getIfPresent(new ImmutablePair<>(Entity.TAG, tag.getId())));
+    assertCachedJson(
+        expected,
+        EntityRepository.CACHE_WITH_NAME.getIfPresent(
+            new ImmutablePair<>(Entity.TAG, tag.getFullyQualifiedName())));
+  }
+
+  private static void assertCachedJson(ObjectNode expected, String cachedJson) {
+    assertNotNull(cachedJson, "The direct repository read must populate the Guava cache");
+    assertCachedPolicy(expected, JsonUtils.readValue(cachedJson, Tag.class));
+  }
+
+  private static void assertCachedPolicy(ObjectNode expected, Tag actual) {
+    JsonNode actualJson = JsonUtils.readTree(JsonUtils.pojoToJson(actual));
+    for (String field :
+        List.of(
+            "recognizers", "disabled", "autoClassificationEnabled", "autoClassificationPriority")) {
+      assertEquals(expected.path(field), actualJson.path(field), "Cached tag field " + field);
+    }
   }
 
   private static Tag api(Tag tag) {
