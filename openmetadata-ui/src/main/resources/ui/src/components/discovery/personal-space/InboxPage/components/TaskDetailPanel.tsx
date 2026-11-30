@@ -931,6 +931,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           <TaskDetailSummary
             callout={descriptor.callout}
             change={withExistingValues(descriptor.change, task, about?.entity)}
+            proposedChanges={descriptor.proposedChanges}
             rows={descriptor.rows}
           />
         )}
