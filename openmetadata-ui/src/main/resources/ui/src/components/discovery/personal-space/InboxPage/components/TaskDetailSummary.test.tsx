@@ -170,4 +170,32 @@ describe('TaskDetailSummary', () => {
     expect(preview).toHaveTextContent('>@dana</a>');
     expect(preview).not.toHaveTextContent('<#E::user::');
   });
+
+  it("draws one change per field of an approval's proposed changes", () => {
+    render(
+      <TaskDetailSummary
+        proposedChanges={[
+          {
+            labelKey: 'label.field',
+            label: 'Description',
+            before: ['Old text'],
+            after: ['New text'],
+            isText: true,
+          },
+          {
+            labelKey: 'label.field',
+            label: 'Owners',
+            before: ['Data Team'],
+            after: ['Data Platform'],
+            isText: false,
+          },
+        ]}
+        rows={[]}
+      />
+    );
+
+    expect(screen.getAllByTestId('activity-change-panel')).toHaveLength(2);
+    expect(screen.getByText('Description')).toBeInTheDocument();
+    expect(screen.getByText('+ Data Platform')).toBeInTheDocument();
+  });
 });
