@@ -35,6 +35,7 @@ import com.google.common.collect.Lists;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1249,11 +1250,12 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
             "Migrating {} assets/ports to new domain(s) for data product {}",
             allRecords.size(),
             updated.getFullyQualifiedName());
-        batchMigrateAssetDomains(allRecords, origDomains, updatedDomains);
+        List<EntityReference> migratedFrom = oldDomainsHoldingAssets(origDomains, allRecords);
+        batchMigrateAssetDomains(allRecords, migratedFrom, updatedDomains);
 
         if (searchRepository != null) {
           List<String> oldDomainFqns =
-              origDomains.stream().map(EntityReference::getFullyQualifiedName).toList();
+              migratedFrom.stream().map(EntityReference::getFullyQualifiedName).toList();
           List<UUID> assetIds =
               allRecords.stream().map(CollectionDAO.EntityRelationshipRecord::getId).toList();
           searchRepository.updateAssetDomainsByIds(assetIds, oldDomainFqns, updatedDomains);
@@ -1304,6 +1306,34 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
         addRelationship(
             domain.getId(), updated.getId(), DOMAIN, DATA_PRODUCT, Relationship.CONTAINS);
       }
+    }
+
+    /**
+     * The old domains plus each subdomain of theirs that directly holds one of the assets. A data
+     * product's assets may sit anywhere in its domain's subtree, so re-homing them must take them
+     * out of the whole subtree, not just the old domain itself.
+     */
+    private List<EntityReference> oldDomainsHoldingAssets(
+        List<EntityReference> oldDomains, List<CollectionDAO.EntityRelationshipRecord> assets) {
+      Set<UUID> subtreeIds =
+          oldDomains.stream()
+              .flatMap(domain -> Arrays.stream(EntityUtil.domainAndSubDomainIds(domain).split(",")))
+              .map(UUID::fromString)
+              .collect(Collectors.toSet());
+      Set<UUID> heldDomainIds =
+          oldDomains.stream().map(EntityReference::getId).collect(Collectors.toSet());
+      daoCollection
+          .relationshipDAO()
+          .findFromBatch(
+              assets.stream().map(asset -> asset.getId().toString()).toList(),
+              Relationship.HAS.ordinal(),
+              DOMAIN,
+              ALL)
+          .stream()
+          .map(row -> UUID.fromString(row.getFromId()))
+          .filter(subtreeIds::contains)
+          .forEach(heldDomainIds::add);
+      return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(heldDomainIds), ALL);
     }
 
     private void batchMigrateAssetDomains(
@@ -1423,6 +1453,10 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     // root's descendant from being re-reconciled against inherited domains it doesn't use.
     reconcileInheritingDescendants(
         assets, directDomains, new HashSet<>(directDomains.keySet()), reindexQueue);
+    deferReindex(reindexQueue);
+  }
+
+  private void deferReindex(List<EntityReference> reindexQueue) {
     if (searchRepository != null && !reindexQueue.isEmpty()) {
       // This runs inside the domain-change @Transaction. Defer the batched reindex until commit so
       // its re-reads see the committed (post-detach) rows rather than the in-flight transaction
@@ -1546,6 +1580,32 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     conflictsByAsset.forEach(
         (assetId, dataProducts) ->
             removeDataProductAssignments(assetsById.get(assetId), dataProducts, reindexQueue));
+  }
+
+  /**
+   * Before a hard-deleted domain loses its asset edges, detach each of its assets' data products
+   * that no longer match the asset's remaining own domains, as removing the asset from the domain
+   * on the Domain page does. An asset in a subdomain can hold a parent domain's data product, which
+   * the subdomain's cascade does not delete. Only while the domain rule is enabled.
+   */
+  void detachConflictsOfDeletedDomain(UUID domainId, Set<UUID> deletingDomainIds) {
+    if (RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)) {
+      List<EntityReference> assets =
+          daoCollection
+              .relationshipDAO()
+              .findTo(domainId, DOMAIN, Relationship.HAS.ordinal())
+              .stream()
+              .map(
+                  record -> new EntityReference().withId(record.getId()).withType(record.getType()))
+              .toList();
+      List<EntityReference> reindexQueue = new ArrayList<>();
+      for (List<EntityReference> chunk : Lists.partition(assets, RECONCILE_CHUNK_SIZE)) {
+        Map<UUID, Set<UUID>> remainingDomains = batchFetchDomainIds(refIds(chunk));
+        remainingDomains.values().forEach(domainIds -> domainIds.removeAll(deletingDomainIds));
+        reconcileConflicts(chunk, remainingDomains, reindexQueue);
+      }
+      deferReindex(reindexQueue);
+    }
   }
 
   /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */

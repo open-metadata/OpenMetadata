@@ -801,6 +801,115 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
   }
 
   @Test
+  void test_subdomainAssetJoinsParentDomainDataProduct(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_tree");
+    Domain retail = createSubDomain(ns, "retail", createSubDomain(ns, "emea", sales));
+    Domain salesOps =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(sales.getName() + "ops")
+                    .withDescription("Root domain sharing the parent's name prefix")
+                    .withDomainType(DomainType.AGGREGATE));
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_tree"))
+                .withDescription("Data product of the parent domain")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table retailTable = createTestTable(ns, "retail_table", retail);
+    Table salesOpsTable = createTestTable(ns, "sales_ops_table", salesOps);
+
+    BulkOperationResult added =
+        bulkAddAssetsWithResult(
+            product.getFullyQualifiedName(),
+            new BulkAssets().withAssets(List.of(retailTable.getEntityReference())));
+    assertEquals(ApiStatus.SUCCESS, added.getStatus());
+    Table stored =
+        SdkClients.adminClient().tables().get(retailTable.getId().toString(), "dataProducts");
+    assertTrue(hasDataProduct(stored.getDataProducts(), product.getId()));
+    stored.setDescription("edited while holding a parent-domain data product");
+    SdkClients.adminClient().tables().update(stored.getId().toString(), stored);
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            bulkAddAssetsWithResult(
+                product.getFullyQualifiedName(),
+                new BulkAssets().withAssets(List.of(salesOpsTable.getEntityReference()))),
+        "A domain whose name only shares the parent's prefix is not a subdomain");
+  }
+
+  @Test
+  void test_domainChangeRehomesSubdomainAssets(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_move");
+    Domain emea = createSubDomain(ns, "emea_move", sales);
+    Domain marketing = createTestDomain(ns, "marketing_move");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_move"))
+                .withDescription("Data product whose domain will move")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table emeaTable = createTestTable(ns, "emea_table", emea);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    moveDataProductDomain(product, marketing);
+
+    Table moved =
+        SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
+    assertEquals(
+        List.of(marketing.getId()),
+        listOrEmpty(moved.getDomains()).stream().map(EntityReference::getId).toList(),
+        "A subdomain asset must leave the old domain's subtree, not gain a second domain");
+    moved.setDescription("edited after its data product moved domain");
+    SdkClients.adminClient().tables().update(moved.getId().toString(), moved);
+  }
+
+  @Test
+  void test_hardDeletingSubdomainDetachesParentDomainDataProduct(TestNamespace ns)
+      throws Exception {
+    Domain sales = createTestDomain(ns, "sales_delete");
+    Domain emea = createSubDomain(ns, "emea_delete", sales);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_delete"))
+                .withDescription("Data product of the surviving parent domain")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table emeaTable = createTestTable(ns, "emea_delete_table", emea);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    SdkClients.adminClient()
+        .domains()
+        .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    Table orphan =
+        SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
+    assertFalse(
+        hasDataProduct(orphan.getDataProducts(), product.getId()),
+        "An asset left without a domain must not keep a data product it can no longer match");
+    orphan.setDescription("edited after its subdomain was deleted");
+    SdkClients.adminClient().tables().update(orphan.getId().toString(), orphan);
+  }
+
+  private Domain createSubDomain(TestNamespace ns, String suffix, Domain parent) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(suffix))
+                .withDescription("Test subdomain " + suffix)
+                .withDomainType(DomainType.AGGREGATE)
+                .withParent(parent.getFullyQualifiedName()));
+  }
+
+  @Test
   void test_domainChangeSkipsSoftDeletedAssetsAndDoesNotAbort(TestNamespace ns) throws Exception {
     Domain finance = createTestDomain(ns, "finance_soft");
     Domain hr = createTestDomain(ns, "hr_soft");
