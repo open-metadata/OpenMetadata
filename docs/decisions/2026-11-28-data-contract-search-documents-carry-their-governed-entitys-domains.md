@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-28 (initial)
 - **Deciders:** Vamsi Krishna
-- **Guard:** `DataContractIndexTest`, `DataContractSearchDomainAccessIT`
+- **Guard:** `DataContractIndexTest`, `DataContractSearchDomainAccessIT`, `SearchIndexRetryWorkerTest`
 - **Related:** #39191, #38982, #39118, ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads, ADR:2026-11-19-query-cost-documents-inherit-query-access-fields
 
 ## Context
@@ -20,6 +20,7 @@ Keep `data_contract_search_index` synchronized when domains change:
 
 1. Reindex affected data contracts (including soft-deleted contracts via `Include.ALL`) when a direct target entity or any domain-inheriting ancestor changes domains, whether via standard entity updates, CSV bulk imports (`updateManyEntitiesForImport`), bulk/domain asset edits, or `DataProduct` domain moves (`propagateInheritedDomainsToChildren`).
 2. Include `data_contract_search_index` (and its staged index during reindexing) in domain FQN prefix rewrites (`updateAssetDomainFqnByPrefix`), domain reference relabels (`referenceCopyTargets`), and domain hard-delete cleanup (`deleteOrUpdateChildren`).
+3. If a domain hard-delete strip fails, the search writer queues a row in `search_index_retry_queue` with an empty `entityId`, `entityType` set to `dataContract`, and the deleted domain UUID in `entityFqn`. `SearchIndexRetryWorker` recognizes those fields and retries removing the domain ID from the active and staged data contract indexes. A live data contract FQN contains `.dataContract_<name>`, so a bare UUID identifies the strip even after the worker updates the failure reason.
 
 All language variants of `data_contract_index_mapping.json` already map `domains`, and `dataContract` has `parentAliases: []`, so indexing `domains` does not require a mapping change and does not surface data contracts under global `"all"` domain-asset listings.
 
