@@ -10,14 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  entries,
-  isEmpty,
-  isEqual,
-  sortBy,
-  uniq,
-  values,
-} from 'lodash';
+import { entries, isEmpty, isEqual, sortBy, uniq, values } from 'lodash';
 import QueryString from 'qs';
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
