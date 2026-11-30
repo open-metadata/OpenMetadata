@@ -24,7 +24,7 @@
  */
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { suiteTimeout } from '../timeouts';
+import { scaled, suiteTimeout } from '../timeouts';
 import {
   applyAdvancedSearch,
   clearAdvancedSearch,
@@ -84,10 +84,12 @@ export const describeAdvancedSearchField = (field: SearchField) => {
   describe(`Advanced search on ${field.id}`, suiteTimeout(90_000), () => {
     let explore: Explore;
 
+    // A worker's first mount also loads Explore's lazy route chunks, which on a
+    // busy runner can take longer than the default 30 s hook timeout.
     beforeEach(async () => {
       explore = serveExplore({ values: [first, second] });
       await openExplore();
-    });
+    }, scaled(90_000));
 
     test('every condition sends its query and shows in the summary', async () => {
       const conditions = Object.keys(CLAUSES).filter(
