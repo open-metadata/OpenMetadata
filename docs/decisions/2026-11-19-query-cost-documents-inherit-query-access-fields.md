@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-11-19 (initial) · v2 2026-11-26 (a query change reaches its existing cost
   documents; `migrate` rebuilds the index)
 - **Deciders:** Mohit Yadav
-- **Guard:** `QueryCostRecordIndexTest`, `SearchAccessRulesIT`
+- **Guard:** `QueryCostRecordIndexTest`, `QueryCostSearchAccessIT`
 - **Related:** #38197, #38219, open-metadata/openmetadata-collate#8925
 
 ## Context
