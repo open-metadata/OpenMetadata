@@ -46,12 +46,16 @@ const HeaderPropertyField = ({ property }: { property: HeaderProperty }) => {
   };
 
   return (
-    <Box className="tw:min-w-0" data-testid={testId} direction="col" gap={1}>
-      <Box align="center" className="tw:min-h-5" gap={1}>
+    <Box
+      className="tw:max-w-60 tw:min-w-0"
+      data-testid={testId}
+      direction="col"
+      gap={1}>
+      <Box align="center" className="tw:h-5 tw:min-w-0" gap={1}>
         <Typography
           as="span"
-          className="tw:whitespace-nowrap"
           color="quaternary"
+          ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}
           size="text-xs"
           weight="medium">
           {label}
@@ -69,7 +73,7 @@ const HeaderPropertyField = ({ property }: { property: HeaderProperty }) => {
       </Box>
       <Box
         align="center"
-        className="tw:min-h-6 tw:max-w-60 tw:min-w-0 tw:text-sm tw:font-medium tw:text-primary">
+        className="tw:-mx-1 tw:min-h-7 tw:min-w-0 tw:overflow-x-clip tw:px-1 tw:text-sm tw:font-medium tw:text-primary">
         {renderValue()}
       </Box>
     </Box>

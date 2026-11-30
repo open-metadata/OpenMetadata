@@ -86,6 +86,50 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
     });
   });
 
+  describe('with a long owner name', () => {
+    const table = entityConfig('Table');
+    const longTeam = {
+      id: 'long-team-id',
+      type: 'team',
+      name: 'long-team',
+      fullyQualifiedName: 'long-team',
+      displayName: 'Data Consumer Team With A Really Long Name 0073c855',
+    };
+
+    beforeEach(async () => {
+      await mountEntityPage(
+        { ...table, make: () => ({ ...table.make(), owners: [longTeam] }) },
+        ADMIN
+      );
+    }, scaled(90_000));
+
+    test('keeps every value inside its cell and on one line with the others', async () => {
+      await expect
+        .element(cell('owners'))
+        .toHaveTextContent(longTeam.displayName);
+
+      const rows = ['domains', 'owners', 'tier'].map((id) => {
+        const [label, value] =
+          cell(id).element().firstElementChild?.children ?? [];
+
+        return {
+          cell: cell(id).element().getBoundingClientRect(),
+          label: label.getBoundingClientRect(),
+          value: value.getBoundingClientRect(),
+        };
+      });
+      const name = cell('owners').getByTestId('owner-link').element();
+
+      expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
+      expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+        rows[1].cell.right
+      );
+      expect(new Set(rows.map((row) => row.label.top)).size).toBe(1);
+      expect(new Set(rows.map((row) => row.value.top)).size).toBe(1);
+      expect(new Set(rows.map((row) => row.value.height)).size).toBe(1);
+    });
+  });
+
   describe('for a Data Consumer', () => {
     beforeEach(async () => {
       await mountEntityPage(entityConfig('Table'), DATA_CONSUMER);
