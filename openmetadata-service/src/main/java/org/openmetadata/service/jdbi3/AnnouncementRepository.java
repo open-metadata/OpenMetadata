@@ -236,8 +236,7 @@ public class AnnouncementRepository extends EntityRepository<Announcement> {
   }
 
   /**
-   * The asset's owners and domains are copied onto the announcement at creation and
-   * DomainSyncHandler keeps the domains in step, so a read never walks to the asset. It must not:
+   * A read keeps the owners and domains stored on the announcement and never walks to the asset:
    * the stored entityLink keeps the name a rename leaves behind, and another asset can take that
    * name (ADR:2026-11-03-reading-an-entity-announcement-needs-view-on-its-asset).
    */
