@@ -1496,32 +1496,52 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   }
 
   /**
-   * Before a hard-deleted domain loses its asset edges, detach each of its assets' data products
-   * that no longer match the asset's remaining own domains, as removing the asset from the domain
-   * on the Domain page does. An asset in a subdomain can hold a parent domain's data product, which
-   * the subdomain's cascade does not delete. Only while the domain rule is enabled.
+   * The direct assets of a domain about to be hard-deleted whose data products must be reconciled
+   * once its edges are gone ({@link #reconcileAssetsOfDeletedDomain}). Only a data product of an
+   * ancestor domain that survives the delete can hold the domain's assets and outlive the cascade,
+   * so this is empty unless the domain rule is on and such a data product exists — always empty
+   * for a root domain.
    */
-  void detachConflictsOfDeletedDomain(UUID domainId, Set<UUID> deletingDomainIds) {
-    if (RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)) {
-      List<EntityReference> assets =
-          daoCollection
-              .relationshipDAO()
-              .findTo(domainId, DOMAIN, Relationship.HAS.ordinal())
-              .stream()
-              .map(
-                  record -> new EntityReference().withId(record.getId()).withType(record.getType()))
-              .toList();
-      List<EntityReference> reindexQueue = new ArrayList<>();
-      Set<UUID> visited = new HashSet<>(assets.stream().map(EntityReference::getId).toList());
-      for (List<EntityReference> chunk : Lists.partition(assets, RECONCILE_CHUNK_SIZE)) {
-        Map<UUID, Set<UUID>> remainingDomains = batchFetchDomainIds(refIds(chunk));
-        remainingDomains.values().forEach(domainIds -> domainIds.removeAll(deletingDomainIds));
-        reconcileConflicts(chunk, remainingDomains, reindexQueue);
-        // Descendants inheriting the deleted domain hold no edge to it and inherit what remains.
-        reconcileInheritingDescendants(chunk, remainingDomains, visited, reindexQueue);
-      }
-      deferReindex(reindexQueue);
-    }
+  List<EntityReference> assetsToReconcileAfterDomainDelete(
+      String domainFqn, UUID domainId, Set<UUID> deletingDomainIds) {
+    boolean needed =
+        RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)
+            && survivingAncestorHoldsDataProduct(domainFqn, deletingDomainIds);
+    return needed
+        ? daoCollection
+            .relationshipDAO()
+            .findTo(domainId, DOMAIN, Relationship.HAS.ordinal())
+            .stream()
+            .map(record -> new EntityReference().withId(record.getId()).withType(record.getType()))
+            .toList()
+        : List.of();
+  }
+
+  private boolean survivingAncestorHoldsDataProduct(String domainFqn, Set<UUID> deletingDomainIds) {
+    List<String> survivingAncestorIds =
+        daoCollection
+            .domainDAO()
+            .findReferencesByFqns(FullyQualifiedName.getAncestors(domainFqn), ALL)
+            .stream()
+            .map(EntityReference::getId)
+            .filter(id -> !deletingDomainIds.contains(id))
+            .map(UUID::toString)
+            .toList();
+    return !survivingAncestorIds.isEmpty()
+        && !daoCollection
+            .relationshipDAO()
+            .findToBatch(
+                survivingAncestorIds, Relationship.CONTAINS.ordinal(), DOMAIN, DATA_PRODUCT)
+            .isEmpty();
+  }
+
+  /**
+   * After a hard-deleted domain's edges are gone, detach the data products its former assets (and
+   * their inheriting descendants) no longer match, judged by each asset's effective domains — its
+   * remaining own domains, or the ones it now inherits from its container.
+   */
+  void reconcileAssetsOfDeletedDomain(List<EntityReference> assets) {
+    detachConflictingDataProductsAfterDomainChange(assets);
   }
 
   /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */
@@ -1531,15 +1551,13 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       return List.of();
     }
     Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(refIds(dataProducts));
-    Map<UUID, String> domainFqns =
-        domainFqns(Stream.concat(dataProductDomains.values().stream(), Stream.of(domainIds)));
     return dataProducts.stream()
         .filter(
             dataProduct ->
                 conflicts(
                     dataProductDomains.getOrDefault(dataProduct.getId(), Set.of()),
                     domainIds,
-                    domainFqns))
+                    Map.of()))
         .toList();
   }
 
