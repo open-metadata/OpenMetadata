@@ -44,6 +44,11 @@ import { isTagsTaskType } from '../../../../utils/TaskActionUtils';
 import { parseTaskFieldPath } from '../../../../utils/TaskFieldPathUtils';
 import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
 import {
+  extractProposedChanges,
+  isRichTextProposedValue,
+  ProposedChange,
+} from '../../../../utils/ProposedChangesUtils';
+import {
   getMetadataCompletionInstruction,
   getMetadataCompletionPayload,
   getRequiredFieldLabel,
@@ -611,6 +616,31 @@ const describeDomainUpdate = (
   };
 };
 
+const toProposedActivityChange = ([field, { added, removed }]: [
+  string,
+  ProposedChange
+]): ActivityChange => ({
+  labelKey: 'label.field',
+  label: getFieldPathLabel(field),
+  before: removed,
+  after: added,
+  isText: [...removed, ...added].some((value) =>
+    isRichTextProposedValue(field, value)
+  ),
+});
+
+// An approval lists the edits it gates, one change per field, under its context.
+const describeApprovalRequest = (
+  task: Task,
+  t: Translate
+): Partial<TaskDetailDescriptor> => ({
+  rows: getCommonRows(task, t),
+  callout: descriptionCallout(task, t('label.context')),
+  proposedChanges: Object.entries(
+    extractProposedChanges(task.payload) ?? {}
+  ).map(toProposedActivityChange),
+});
+
 // The fields still missing and whether the stage's conditions hold, which the server rewrites as
 // they change; the fixed instruction sits where other types put their requester's context.
 const describeMetadataCompletion = (
@@ -685,6 +715,7 @@ const DESCRIBERS: Record<string, Describer> = {
   [TaskType.TierUpdate]: describeTierUpdate,
   [TaskType.DomainUpdate]: describeDomainUpdate,
   [TaskType.MetadataCompletion]: describeMetadataCompletion,
+  [TaskType.RequestApproval]: describeApprovalRequest,
 };
 
 /**
