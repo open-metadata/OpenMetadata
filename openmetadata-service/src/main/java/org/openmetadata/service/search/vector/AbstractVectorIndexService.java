@@ -12,6 +12,8 @@ import io.github.resilience4j.retry.RetryConfig;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -202,6 +204,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   // Set on a chunk index that holds no chunk of a deleted entity: one created empty, or one
   // removeChunksOfDeletedEntities has gone through. A staged generation is created without it.
   private static final String CHUNKS_OF_DELETED_ENTITIES_REMOVED = "chunksOfDeletedEntitiesRemoved";
+  // How long the check before a swap may read: the sweep after the swap reads the rest.
+  private static final Duration CHECK_BEFORE_SWAP_BUDGET = Duration.ofMinutes(2);
   private volatile boolean chunkIndexEnsured = false;
   private volatile boolean ontologyChunkIndexEnsured;
 
@@ -935,18 +939,18 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    * the swap by a server that does not know the generation yet, or whose delete into it fails: its
    * chunks would go live with the generation. So the generation is checked against the database
    * first, and the chunks of every entity that no longer exists or is soft deleted are removed. A
-   * check that cannot finish does not hold the swap back: the generation starts without the
-   * sweep's record, so the cleanups after the swap remove what the check did not reach.
+   * check that cannot finish, or runs out of its time, does not hold the swap back: the generation
+   * starts without the sweep's record, so the cleanups after the swap remove what the check did not
+   * reach.
    */
   private void removeChunksOfDeletedEntitiesFrom(String generation) {
     DeletedEntityChunkSweep sweep = new DeletedEntityChunkSweep(new SweepRequests());
+    Instant deadline = clock.instant().plus(CHECK_BEFORE_SWAP_BUDGET);
     try {
       executeGenericRequest("POST", "/" + generation + "/_refresh", null);
-      DeletedEntityChunksRemoved outcome = sweep.sweep(generation, cleanup.live());
-      LOG.info(
-          "Removed the chunks of {} deleted entities from staged chunk index {} before the swap",
-          outcome.parents(),
-          generation);
+      DeletedEntityChunksRemoved outcome =
+          sweep.sweep(generation, cleanup.live(), () -> !clock.instant().isBefore(deadline));
+      logCheckBeforeSwap(generation, sweep, outcome);
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not finish checking staged chunk index {} against the database after {} pages "
@@ -957,6 +961,25 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           sweep.removed(),
           e.getMessage());
       LOG.debug("The check of staged chunk index {} failed", generation, e);
+    }
+  }
+
+  private static void logCheckBeforeSwap(
+      String generation, DeletedEntityChunkSweep sweep, DeletedEntityChunksRemoved outcome) {
+    if (sweep.finished()) {
+      LOG.info(
+          "Removed the chunks of {} deleted entities from staged chunk index {} before the swap",
+          outcome.parents(),
+          generation);
+    } else {
+      LOG.warn(
+          "Stopped checking staged chunk index {} against the database after {} pages of parents, "
+              + "its {} budget, having removed the chunks of {} deleted entities; it goes live, "
+              + "and the sweep after the swap checks the rest",
+          generation,
+          sweep.pagesRead(),
+          CHECK_BEFORE_SWAP_BUDGET,
+          outcome.parents());
     }
   }
 

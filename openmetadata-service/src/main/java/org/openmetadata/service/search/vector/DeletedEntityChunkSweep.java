@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.search.vector.VectorIndexService.DeletedEntityChunksRemoved;
 import org.openmetadata.service.search.vector.VectorIndexService.LiveEntities;
@@ -16,9 +17,10 @@ import org.openmetadata.service.search.vector.VectorIndexService.LiveEntities;
 /**
  * Removes the chunk sets of entities that no longer exist or are soft deleted. Until the vector
  * handler cleaned up the descendants of a recursive delete, such a delete left their chunks behind,
- * still matched by every kNN. Parents are paged through a composite aggregation on their id and
- * entity type. The entities of a page are looked up a type at a time, and the chunk sets of those
- * not found live are deleted by their header bound, a batch at a time.
+ * still matched by every kNN. Parents are paged through a composite aggregation on their entity
+ * type and id, type first: ids are random, so a page ordered by id would hold every type, and each
+ * type of a page costs a database lookup. The entities of a page are looked up a type at a time,
+ * and the chunk sets of those not found live are deleted by their header bound, a batch at a time.
  */
 @Slf4j
 final class DeletedEntityChunkSweep {
@@ -40,6 +42,7 @@ final class DeletedEntityChunkSweep {
   private final Requests requests;
   private int pagesRead;
   private int removed;
+  private boolean finished;
 
   DeletedEntityChunkSweep(Requests requests) {
     this.requests = requests;
@@ -47,9 +50,14 @@ final class DeletedEntityChunkSweep {
 
   /** Deletes the chunks of every parent of {@code index} that {@code live} does not report. */
   DeletedEntityChunksRemoved sweep(String index, LiveEntities live) {
+    return sweep(index, live, () -> false);
+  }
+
+  /** The same, but stops before reading a page once {@code outOfTime}; see {@link #finished()}. */
+  DeletedEntityChunksRemoved sweep(String index, LiveEntities live, BooleanSupplier outOfTime) {
     JsonNode afterKey = null;
     boolean morePages = true;
-    while (morePages) {
+    while (morePages && !outOfTime.getAsBoolean()) {
       JsonNode parents =
           requests.search(index, parentsPage(afterKey)).path("aggregations").path(PARENTS);
       pagesRead++;
@@ -57,7 +65,13 @@ final class DeletedEntityChunkSweep {
       afterKey = parents.path("after_key");
       morePages = !parents.path("buckets").isEmpty() && afterKey.isObject();
     }
+    finished = !morePages;
     return new DeletedEntityChunksRemoved(index, removed);
+  }
+
+  /** Whether the last sweep read every page, rather than stopping out of time. */
+  boolean finished() {
+    return finished;
   }
 
   /** The pages of parents read so far, by a sweep that finished or one that failed. */
@@ -113,13 +127,13 @@ final class DeletedEntityChunkSweep {
   private static String parentsPage(JsonNode afterKey) {
     ObjectNode composite = MAPPER.createObjectNode().put("size", PARENTS_PER_PAGE);
     ArrayNode sources = composite.putArray("sources");
-    sources.addObject().putObject(PARENT_ID).putObject("terms").put("field", PARENT_ID);
     sources
         .addObject()
         .putObject(ENTITY_TYPE)
         .putObject("terms")
         .put("field", ENTITY_TYPE)
         .put("missing_bucket", true);
+    sources.addObject().putObject(PARENT_ID).putObject("terms").put("field", PARENT_ID);
     if (afterKey != null) {
       composite.set("after", afterKey);
     }

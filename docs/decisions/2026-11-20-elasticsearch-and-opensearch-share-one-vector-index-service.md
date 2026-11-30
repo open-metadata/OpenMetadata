@@ -17,8 +17,9 @@
   once the chunks earlier recursive deletes left behind); v8 2026-11-27 (a staged generation is
   checked against the database before it goes live and swept again once it is; a run no longer
   waits for the generation lookup, and neither a missed delete nor a check that cannot finish
-  keeps the live chunks; every server checks that the live index is swept; a reindex embeds no
-  soft-deleted entity)
+  keeps the live chunks, and the check reads for at most two minutes; the sweep pages parents by
+  entity type; every server checks that the live index is swept; a reindex embeds no soft-deleted
+  entity)
 - **Deciders:** Search and AI context maintainers
 - **Guard:** `VectorChunkIndexIT` (each scenario on a real cluster of each engine),
   `VectorChunkServerDeleteIT` (deletes through a running server, the sweep's database lookup),
@@ -127,9 +128,10 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   runs the sweep of deleted entities' chunks on it, as the startup sweep does on the live index:
   the parents of each page are looked up in their tables, and the chunks of those that no longer
   exist or are soft deleted are deleted by their header's bound. The check does not gate the
-  swap: one that cannot finish, because a page exhausts its retries or the database does not
-  answer, logs one warning with how many pages it read and how many entities' chunks it removed,
-  and the generation goes live anyway. Keeping the live chunks instead would throw away the
+  swap, and it reads for at most two minutes. One that runs out of that time, or cannot finish
+  because a page exhausts its retries or the database does not answer, logs one warning with how
+  many pages it read and how many entities' chunks it removed, and the generation goes live
+  anyway. Keeping the live chunks instead would throw away the
   whole rebuild, every provider call included, for a check the sweep after the swap repeats. A
   delete can still miss the generation between the check and the swap, so a generation is
   created without `_meta.chunksOfDeletedEntitiesRemoved`, and going live starts the leased runner
@@ -137,8 +139,8 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   Every server also checks once a minute, from its start, whether the live index records both
   cleanups, and runs the same pass under the same lease when it does not, so a sweep the server
   that swapped did not finish, because it stopped, is finished by another. The trade-off: until
-  the sweep records its pass, the chunks of an entity deleted during the run can still match,
-  for about a minute after the swap, longer if the database is down. From the swap on, every
+  the sweep records its pass, the chunks of an entity deleted during the run can still match:
+  for up to a minute after the swap plus the time the pass takes, longer if the database is down. From the swap on, every
   server deletes through the alias, so no later delete can miss it. A server finds
   the generation through a lookup it keeps for 15 seconds, and a lookup that fails keeps the last
   answer for 2 seconds, so an outage adds no lookup to every chunk write or delete. The run does
@@ -218,9 +220,10 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   the handler cleaned up descendants left those descendants' chunks behind: on OpenSearch since
   2.0, on Elasticsearch since its chunk index. After the heal, under the same lease and retries,
   the runner sweeps them (`removeChunksOfDeletedEntities`). It pages the parents of the live
-  data-asset chunk index through a composite aggregation on `parentId` and `entityType`, refusing a
-  partial answer as the heal does, looks the entities of each page up a type at a time in their
-  table, soft deleted ones excluded, and deletes the chunk sets of the rest as a batch delete does.
+  data-asset chunk index through a composite aggregation on `entityType`, then `parentId`, so a
+  page holds one type, or two where one ends: ids are random, and a page ordered by id would hold
+  every type. It refuses a partial answer as the heal does, looks the entities of each page up a
+  type at a time in their table, soft deleted ones excluded, and deletes the chunk sets of the rest as a batch delete does.
   The lookup reads a few columns of each row without building the entity, so a row the server
   cannot build an entity from still counts as live when it is not soft deleted, and cannot fail
   every pass. A parent with no entity type, of a type the server has no repository for, or whose
@@ -271,8 +274,7 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
 - **A rebuild costs an entity its chunks only until that entity is written again.** A
   generation promoted with misses lacks those entities' passages; the run's vector failures and
   each node's summary warning name how many. A rebuild is kept from going live only by an entity
-  index that kept its live index, a check against the database that could not finish, or an
-  empty generation while the live index holds chunks.
+  index that kept its live index, or an empty generation while the live index holds chunks.
 - **The heal reads the whole chunk index once.** The first start after the upgrade sends one
   aggregation request per 500 parents, in the background, and three requests for each parent it
   heals, on one server; the others try the lease again until the record is there. The deletes are
@@ -284,10 +286,10 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   lane task its update already has. Restoring a subtree embeds its entities again, one provider
   call per chunk.
 - **The sweep reads the whole chunk index once, and each full rebuild reads its generation
-  twice.** The first start after the upgrade sends one aggregation request per 500 parents and one
-  database query per entity type in each page, and three requests per 250 entities it removes. A
-  full rebuild does the same on its generation before the swap, on the coordinator, and once more
-  in the background after it.
+  twice.** The first start after the upgrade sends one aggregation request per 500 parents, about
+  one database query per page, and three requests per 250 entities it removes. A full rebuild does
+  the same on its generation before the swap, on the coordinator, for at most two minutes, and
+  once more in the background after it.
 - **Upgrade cost on Elasticsearch.** No chunk documents exist before this change. The first
   Search Indexing run after the upgrade creates the chunk index and embeds every chunk of each
   vector-indexable entity it covers, one provider call per chunk. That includes entities whose

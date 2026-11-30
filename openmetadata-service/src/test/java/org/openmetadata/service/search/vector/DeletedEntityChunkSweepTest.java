@@ -1,16 +1,20 @@
 package org.openmetadata.service.search.vector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.search.vector.VectorIndexService.DeletedEntityChunksRemoved;
 import org.openmetadata.service.search.vector.VectorIndexService.LiveEntities;
@@ -76,6 +80,127 @@ class DeletedEntityChunkSweepTest {
     assertThrows(
         IllegalStateException.class,
         () -> new DeletedEntityChunkSweep(pages).sweep(INDEX, (type, ids) -> Set.of()));
+  }
+
+  /**
+   * Parent ids are random, so pages ordered by id mix every type, and each type in a page costs
+   * one database lookup. Ordered by type first, a page holds one type, or two at a boundary.
+   */
+  @Test
+  void aPageHoldsTheParentsOfOneTypeSoTheSweepLooksUpATypeOncePerPage() {
+    List<String> types = List.of("table", "dashboard", "pipeline");
+    CompositeIndex index = new CompositeIndex();
+    IntStream.range(0, 1200)
+        .forEach(i -> index.parents.add(List.of(types.get(i % 3), "p" + (10000 + i))));
+    List<String> lookups = new ArrayList<>();
+    LiveEntities live =
+        (type, ids) -> {
+          lookups.add(type);
+          return Set.of();
+        };
+
+    DeletedEntityChunksRemoved removed = new DeletedEntityChunkSweep(index).sweep(INDEX, live);
+
+    assertEquals(1200, removed.parents(), "every parent was read and none is live");
+    assertEquals(4, index.pagesServed, "three full pages and the empty one");
+    assertTrue(
+        lookups.size() <= 3 + types.size() - 1,
+        "one lookup per page, plus one per type boundary, but was " + lookups);
+  }
+
+  /** A check that runs out of time stops before its next page and reports it did not finish. */
+  @Test
+  void aSweepOutOfTimeStopsBeforeTheNextPage() {
+    Pages pages = new Pages(List.of(page("a:table"), page("b:table"), page()));
+    DeletedEntityChunkSweep sweep = new DeletedEntityChunkSweep(pages);
+
+    DeletedEntityChunksRemoved removed =
+        sweep.sweep(INDEX, (type, ids) -> Set.of(), () -> sweep.pagesRead() >= 1);
+
+    assertEquals(List.of(List.of("a")), pages.deleted);
+    assertEquals(1, removed.parents());
+    assertFalse(sweep.finished());
+  }
+
+  @Test
+  void aSweepThatReadsEveryPageFinished() {
+    Pages pages = new Pages(List.of(page("a:table"), page()));
+    DeletedEntityChunkSweep sweep = new DeletedEntityChunkSweep(pages);
+
+    sweep.sweep(INDEX, (type, ids) -> Set.of(), () -> false);
+
+    assertTrue(sweep.finished());
+  }
+
+  /**
+   * A chunk index answering a composite aggregation as the engines do: buckets sorted by the
+   * request's sources in their order, a missing value first, a page after its {@code after} key.
+   */
+  private static final class CompositeIndex implements DeletedEntityChunkSweep.Requests {
+    private static final Comparator<String> VALUE =
+        Comparator.nullsFirst(Comparator.naturalOrder());
+    private final List<List<String>> parents = new ArrayList<>();
+    private int pagesServed;
+
+    @Override
+    public JsonNode search(String index, String body) {
+      JsonNode composite = Pages.readTree(body).path("aggs").path("parents").path("composite");
+      List<String> sources = new ArrayList<>();
+      composite.path("sources").forEach(source -> sources.add(source.fieldNames().next()));
+      Comparator<List<String>> order = byKey(sources.size());
+      List<String> after = keyOf(composite.path("after"), sources);
+      List<List<String>> page =
+          parents.stream()
+              .map(parent -> inSourceOrder(parent, sources))
+              .sorted(order)
+              .filter(key -> after == null || order.compare(key, after) > 0)
+              .limit(composite.path("size").asInt())
+              .toList();
+      pagesServed++;
+      ArrayNode buckets = MAPPER.createArrayNode();
+      page.forEach(key -> buckets.addObject().put("doc_count", 1).set("key", toJson(key, sources)));
+      ObjectNode aggregation = MAPPER.createObjectNode();
+      aggregation.set("buckets", buckets);
+      if (!page.isEmpty()) {
+        aggregation.set("after_key", toJson(page.getLast(), sources));
+      }
+      ObjectNode response = MAPPER.createObjectNode();
+      response.putObject("aggregations").set("parents", aggregation);
+      return response;
+    }
+
+    @Override
+    public Map<String, Exception> deleteChunkSets(String index, List<String> parentIds) {
+      return Map.of();
+    }
+
+    /** A parent is {@code [entityType, parentId]}; its key lists them in the sources' order. */
+    private static List<String> inSourceOrder(List<String> parent, List<String> sources) {
+      return sources.stream()
+          .map(source -> "entityType".equals(source) ? parent.get(0) : parent.get(1))
+          .toList();
+    }
+
+    private static List<String> keyOf(JsonNode after, List<String> sources) {
+      return after.isMissingNode()
+          ? null
+          : sources.stream().map(source -> after.path(source).asText()).toList();
+    }
+
+    private static ObjectNode toJson(List<String> key, List<String> sources) {
+      ObjectNode json = MAPPER.createObjectNode();
+      IntStream.range(0, sources.size()).forEach(i -> json.put(sources.get(i), key.get(i)));
+      return json;
+    }
+
+    private static Comparator<List<String>> byKey(int size) {
+      Comparator<List<String>> order = Comparator.comparing(key -> key.get(0), VALUE);
+      for (int i = 1; i < size; i++) {
+        int field = i;
+        order = order.thenComparing(key -> key.get(field), VALUE);
+      }
+      return order;
+    }
   }
 
   /** Each page is the buckets of one composite aggregation; the last one is empty. */
