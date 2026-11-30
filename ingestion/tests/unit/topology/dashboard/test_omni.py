@@ -1004,6 +1004,15 @@ def _parse(files):
     return {t.name: t for t in OmniApiClient._parse_model_yaml(OmniModel(id="m1", name="sales"), files)}
 
 
+def _prepare(source, files):
+    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
+
+    model = OmniModel(id="m1", name="sales")
+    source.client.get_models = lambda *_: [model]
+    source.client.get_model_topics = lambda *_: OmniApiClient._parse_model_yaml(model, files)
+    source.prepare()
+
+
 def test_parse_model_yaml_semantic_view_topic():
     """A semantic-view topic resolves to the semantic view, and each inline view is a
     data model backed by its own table."""
@@ -1071,17 +1080,12 @@ def test_parse_model_yaml_standalone_view_wins_over_inline_view():
 
 
 def test_tile_reference_to_a_replaced_inline_view_resolves_to_the_view_file(omni_source):
-    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
-
     files = {
         "semantic_views/sv_orders__fact_orders.view": "schema: BIZ_GENERAL\ntable_name: FACT_ORDERS\n",
         "semantic_views__sv_orders.topic": SEMANTIC_VIEW_TOPIC,
         "order_summary.topic": "base_view: semantic_views__sv_orders__fact_orders\n",
     }
-    model = OmniModel(id="m1", name="sales")
-    omni_source.client.get_models = lambda *_: [model]
-    omni_source.client.get_model_topics = lambda *_: OmniApiClient._parse_model_yaml(model, files)
-    omni_source.prepare()
+    _prepare(omni_source, files)
 
     tile = QueryPresentation(
         name="Orders",
@@ -1098,17 +1102,12 @@ def test_tile_reference_to_a_replaced_inline_view_resolves_to_the_view_file(omni
 
 def test_tile_reference_to_a_replaced_inline_view_resolves_to_a_topic_of_the_same_name(omni_source):
     """A curated topic that takes the view file's name also takes the inline name it answered to."""
-    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
-
     files = {
         "semantic_views/sv_orders__fact_orders.view": "schema: BIZ_GENERAL\ntable_name: FACT_ORDERS\n",
         "sv_orders__fact_orders.topic": "base_view: sv_orders__fact_orders\nlabel: Fact Orders\n",
         "semantic_views__sv_orders.topic": SEMANTIC_VIEW_TOPIC,
     }
-    model = OmniModel(id="m1", name="sales")
-    omni_source.client.get_models = lambda *_: [model]
-    omni_source.client.get_model_topics = lambda *_: OmniApiClient._parse_model_yaml(model, files)
-    omni_source.prepare()
+    _prepare(omni_source, files)
 
     tile = QueryPresentation(
         name="Orders",
@@ -1124,8 +1123,37 @@ def test_tile_reference_to_a_replaced_inline_view_resolves_to_a_topic_of_the_sam
     ]
 
 
-def test_parse_model_yaml_replaced_inline_view_name_does_not_pass_to_another_view():
-    """Two view files share a leaf name; the inline name of one never lands on the other."""
+INLINE_FACT_ORDERS = """
+semantic_view: MY_DB.SEMANTIC_VIEWS.{semantic_view}
+views:
+  {view}:
+    schema: BIZ_GENERAL
+    table_name: FACT_ORDERS
+"""
+
+
+@pytest.mark.parametrize("first", ["bare", "qualified"])
+def test_tile_references_to_every_name_of_a_replaced_inline_view_resolve_to_the_view_file(omni_source, first):
+    """Two topics spell the same view file differently; a tile using either spelling resolves to it."""
+    topics = {
+        "bare.topic": INLINE_FACT_ORDERS.format(semantic_view="SV_BARE", view="sv_orders__fact_orders"),
+        "qualified.topic": INLINE_FACT_ORDERS.format(
+            semantic_view="SV_QUALIFIED", view="semantic_views__sv_orders__fact_orders"
+        ),
+    }
+    files = {"semantic_views/sv_orders__fact_orders.view": "schema: BIZ_GENERAL\ntable_name: FACT_ORDERS\n"}
+    for name in sorted(topics, key=lambda name: name != f"{first}.topic"):
+        files[name] = topics[name]
+    _prepare(omni_source, files)
+
+    for reference in ("sv_orders__fact_orders", "semantic_views__sv_orders__fact_orders"):
+        tile = QueryPresentation(name="Orders", query=OmniQuery(table="bare", fields=[f"{reference}.amount"]))
+        assert [t.name for t in omni_source._tile_topics(tile)] == ["bare", "sv_orders__fact_orders"]
+
+
+@pytest.mark.parametrize("curated", [{}, {"orders.topic": "base_view: A__orders\nlabel: Orders\n"}])
+def test_replaced_inline_view_name_does_not_pass_to_another_view(omni_source, curated):
+    """Two view files share a leaf name; the inline name of one never resolves to the other."""
     files = {
         "A/orders.view": "schema: A\ntable_name: ORDERS\n",
         "B/orders.view": "schema: B\ntable_name: ORDERS\n",
@@ -1133,11 +1161,12 @@ def test_parse_model_yaml_replaced_inline_view_name_does_not_pass_to_another_vie
             "semantic_view: MY_DB.SEMANTIC_VIEWS.SV_ORDERS\n"
             "views:\n  B__orders:\n    schema: B\n    table_name: ORDERS\n"
         ),
+        **curated,
     }
-    parsed = _parse(files)
+    _prepare(omni_source, files)
 
-    assert set(parsed) == {"sv_orders", "orders"}
-    assert (parsed["orders"].base_schema, parsed["orders"].alias) == ("A", None)
+    assert {t.name: t.base_schema for t in omni_source.topics} == {"sv_orders": "SEMANTIC_VIEWS", "orders": "A"}
+    assert omni_source._resolve_topic("B__orders") is None
 
 
 @pytest.mark.parametrize("broken", ["dimensions: [id]", "dimensions: {id: 3}", "label: {text: Orders}"])

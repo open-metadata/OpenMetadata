@@ -9,7 +9,8 @@
   `test_parse_model_yaml_inline_view_shared_by_two_topics_is_one_data_model`,
   `test_tile_reference_to_a_replaced_inline_view_resolves_to_the_view_file`,
   `test_tile_reference_to_a_replaced_inline_view_resolves_to_a_topic_of_the_same_name`,
-  `test_parse_model_yaml_replaced_inline_view_name_does_not_pass_to_another_view`,
+  `test_tile_references_to_every_name_of_a_replaced_inline_view_resolve_to_the_view_file`,
+  `test_replaced_inline_view_name_does_not_pass_to_another_view`,
   `test_parse_model_yaml_malformed_inline_view_is_skipped_alone`, `test_semantic_view_topic_lineage`)
 - **Related:** issue #38320
 
@@ -25,10 +26,10 @@ override fields of views defined elsewhere and usually name no table.
 - Its columns are the fields of its inline views, named `<view>.<field>` as Omni references them.
 - An inline view with a table of its own is one data model, parsed like a `.view` file, whose upstream is its table.
 - An inline entry without a table is an override and is not a data model.
-- A `.view` file wins over an inline view whose name matches it in any reference form, and then also answers to the
-  inline name, so a tile that references either resolves to it. If a curated topic takes that view file's name, the
-  topic answers to the inline name instead; another view file never does. Of two inline views with the same name, the first in
-  file order wins.
+- A `.view` file wins over an inline view whose name matches it in any reference form, and then also answers to every
+  inline name it replaced, so a tile that references any of them resolves to it. If a curated topic that reads that
+  view file takes its name, the topic answers to the inline names instead; a topic that reads another view file never
+  does, and nor does another view file. Of two inline views with the same name, the first in file order wins.
 - An inline view that cannot be parsed is skipped with a warning; the rest of the model is still ingested.
 
 ## Consequences

@@ -280,17 +280,12 @@ class OmniApiClient:
                 continue
             standalone = view_lookup.get(canonical_ref(name))
             if standalone is not None:
-                standalone.setdefault("reference", name)
+                references = standalone.setdefault("references", [])
+                if name not in references:
+                    references.append(name)
             elif canonical_ref(name) not in leaf_seen:
                 new_views.append((name, inline))
         return new_views
-
-    @staticmethod
-    def _pass_reference(topics: list[OmniTopic], name: str, reference: str | None) -> None:
-        """Give the curated topic that took a skipped view's name the inline name that view answered to."""
-        for topic in topics:
-            if reference and topic.name == name and not topic.alias:
-                topic.alias = reference
 
     @classmethod
     def _parse_model_yaml(cls, model: OmniModel, files: dict) -> list[OmniTopic]:
@@ -349,6 +344,8 @@ class OmniApiClient:
         # name with its base view, and they would otherwise collide on the same data
         # model FQN. Topics take precedence (they carry the curated label/joins).
         seen_names: set = set()
+        # Each curated topic with the view it reads, by topic name.
+        curated: dict[str, tuple[OmniTopic, dict]] = {}
 
         # Curated topics: resolve their base view to a physical table.
         for topic_name, topic_def in topic_defs.items():
@@ -370,26 +367,28 @@ class OmniApiClient:
                     for field in inline["fields"]
                 ]
                 view = {"schema": schema, "table": table, "fields": fields}
-            topics.append(
-                OmniTopic(
-                    model_id=model.id,
-                    model_name=model.name,
-                    name=topic_name,
-                    label=topic_def.get("label"),
-                    description=topic_def.get("description"),
-                    base_view=base_view,
-                    base_database=database,
-                    base_schema=view.get("schema"),
-                    base_table=view.get("table"),
-                    fields=view.get("fields") or [],
-                )
+            topic = OmniTopic(
+                model_id=model.id,
+                model_name=model.name,
+                name=topic_name,
+                label=topic_def.get("label"),
+                description=topic_def.get("description"),
+                base_view=base_view,
+                base_database=database,
+                base_schema=view.get("schema"),
+                base_table=view.get("table"),
+                fields=view.get("fields") or [],
             )
+            topics.append(topic)
+            curated[topic_name] = (topic, view)
         # Views: one data model per physical table, with its columns. Skip any whose
         # name was already taken by a topic (or another view).
-        curated_topics = list(topics)
         for view_name, view in view_records:
             if view_name in seen_names:
-                cls._pass_reference(curated_topics, view_name, view.get("reference"))
+                topic, topic_view = curated.get(view_name, (None, None))
+                # A curated topic that reads this view answers to the inline names the view replaced.
+                if topic is not None and topic_view is view:
+                    topic.aliases.extend(view.get("references") or [])
                 logger.debug(
                     "Skipping view %r: name already used by a topic/view in model %s",
                     view_name,
@@ -403,7 +402,7 @@ class OmniApiClient:
                     model_name=model.name,
                     name=view_name,
                     label=view.get("label"),
-                    alias=view.get("reference"),
+                    aliases=view.get("references") or [],
                     base_view=view_name,
                     base_schema=view.get("schema"),
                     base_table=view.get("table"),

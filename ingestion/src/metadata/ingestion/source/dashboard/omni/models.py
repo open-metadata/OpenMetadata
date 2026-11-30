@@ -81,8 +81,8 @@ class OmniTopic(BaseModel):
     model_id: str
     model_name: str | None = None
     name: str
-    # A second name this data model answers to: the inline view its view file replaced.
-    alias: str | None = None
+    # Other names this data model answers to: the inline views its view file replaced.
+    aliases: list[str] = Field(default_factory=list)
     label: str | None = None
     description: str | None = None
     base_view: str | None = None
