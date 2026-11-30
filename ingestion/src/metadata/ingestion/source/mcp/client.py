@@ -27,9 +27,9 @@ from typing import Any
 
 import httpx2
 from anyio.from_thread import BlockingPortal, start_blocking_portal
-from pydantic import TypeAdapter
+from pydantic import BaseModel, ConfigDict
 
-from mcp import Client
+from mcp import Client, ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import (
@@ -48,7 +48,13 @@ logger = ingestion_logger()
 MAX_LIST_PAGES = 20
 
 _LIST_REQUESTS = {"tools": ListToolsRequest, "resources": ListResourcesRequest, "prompts": ListPromptsRequest}
-_RAW_RESULT = TypeAdapter(dict[str, Any])
+
+
+class _RawResult(BaseModel):
+    """A result as the server sent it: with no declared fields, every key is kept as an extra."""
+
+    model_config = ConfigDict(extra="allow")
+
 
 # Client info sent during initialization
 CLIENT_INFO = {
@@ -144,7 +150,7 @@ class McpClient:
             client = Client(
                 self._server(),
                 read_timeout_seconds=self.connection_timeout,
-                client_info=Implementation(**CLIENT_INFO),
+                client_info=Implementation(name=CLIENT_INFO["name"], version=CLIENT_INFO["version"]),
             )
             self._client = self._exit_stack.enter_context(self._portal.wrap_async_context_manager(client))
         except Exception as exc:
@@ -165,16 +171,19 @@ class McpClient:
 
     def _server(self) -> Any:
         """What the SDK client connects to: the HTTP transport for this server's URL."""
+        url = self.server_config.url
+        if not url:
+            raise McpProtocolError(f"URL required for {self.server_config.transport} transport")
         headers = {"Authorization": f"Bearer {self.server_config.api_key}"} if self.server_config.api_key else {}
         if self.server_config.transport.lower() == "sse":
             # The SDK waits sse_read_timeout (300s, reset by keepalives) for the endpoint event.
             return sse_client(
-                self.server_config.url,
+                url,
                 headers=headers,
                 timeout=self.connection_timeout,
                 sse_read_timeout=self.connection_timeout,
             )
-        return _streamable_http(self.server_config.url, headers, self.connection_timeout)
+        return _streamable_http(url, headers, self.connection_timeout)
 
     def list_tools(self) -> list[dict[str, Any]]:
         """List all tools available on the MCP server"""
@@ -214,7 +223,7 @@ class McpClient:
         try:
             for _ in range(MAX_LIST_PAGES):
                 request = _LIST_REQUESTS[kind](params=PaginatedRequestParams(cursor=cursor))
-                page = self._portal.call(self._client.session.send_request, request, _RAW_RESULT)
+                page = self._portal.call(_raw_request, self._client.session, request)
                 items.extend(page.get(kind) or [])
                 cursor = page.get("nextCursor")
                 if not cursor or cursor in seen:
@@ -252,10 +261,16 @@ async def _streamable_http(url: str, headers: dict[str, str], timeout: int) -> A
         yield streams
 
 
+async def _raw_request(session: ClientSession, request: Any) -> dict[str, Any]:
+    """One request through the SDK session, its result as the server's raw dict."""
+    result = await session.send_request(request, _RawResult)
+    return result.model_extra or {}
+
+
 def _reason(exc: BaseException) -> str:
     """The first concrete error: the SDK runs on anyio, which wraps failures in exception groups."""
-    while getattr(exc, "exceptions", None):
-        exc = exc.exceptions[0]
+    while inner := getattr(exc, "exceptions", None):
+        exc = inner[0]
     return str(exc) or type(exc).__name__
 
 
