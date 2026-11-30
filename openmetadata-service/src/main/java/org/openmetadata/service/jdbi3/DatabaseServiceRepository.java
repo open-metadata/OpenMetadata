@@ -356,7 +356,8 @@ public class DatabaseServiceRepository
         }
       }
 
-      // Headers: name, displayName, description, owners, tags, glossaryTerms, tiers, domain
+      // Headers: name, displayName, description, owners, tags, glossaryTerms, tiers,
+      // certification, retentionPeriod, sourceUrl, domains, extension
       List<TagLabel> tagLabels =
           getTagLabels(
               printer,
@@ -373,6 +374,7 @@ public class DatabaseServiceRepository
           .withOwners(getOwners(printer, csvRecord, 3))
           .withTags(tagLabels)
           .withCertification(certification)
+          .withRetentionPeriod(csvRecord.get(8))
           .withSourceUrl(csvRecord.get(9))
           .withDomains(getDomains(printer, csvRecord, 10, database.getDomains()))
           .withExtension(getExtension(printer, csvRecord, 11));
