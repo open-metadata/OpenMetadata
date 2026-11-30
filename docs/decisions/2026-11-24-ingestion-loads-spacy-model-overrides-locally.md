@@ -1,10 +1,10 @@
 # Ingestion loads spaCy model overrides locally
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-30 (isolate per-column parse memo by NLP engine)
 - **Deciders:** iamkiayun
 - **Guard:** `test_model_loading.py`, `test_tag_analyzer_any_language.py`, `test_model_registry.py`
-- **Related:** https://github.com/open-metadata/OpenMetadata/issues/32073, https://github.com/open-metadata/OpenMetadata/pull/38551, ADR:2026-11-03-classification-model-outages-fail-after-sampling
+- **Related:** https://github.com/open-metadata/OpenMetadata/issues/32073, https://github.com/open-metadata/OpenMetadata/pull/38551, ADR:2026-11-03-classification-model-outages-fail-after-sampling, ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
 
 ## Context
 
@@ -32,3 +32,11 @@ the runner raises a `ClassificationModelLoadError` in the `configured_model_load
 Operators install or mount custom models in the ingestion runner's environment before running
 classification. The load error directs them to repair the local model, and the workflow handles
 it according to ADR:2026-11-03-classification-model-outages-fail-after-sampling.
+
+## Amendment
+
+v2: The per-column `NlpArtifacts` memo in `TagAnalyzer` keys entries on
+`(nlp_engine, language, value)` rather than `(language, value)`. In an `any` workflow, both
+`OM_PII_SPACY_MODEL_ANY` and `OM_PII_SPACY_MODEL_EN` run with Presidio language code `"en"`, so
+including the engine instance prevents distinct overrides from reusing each other's cached parses
+while preserving reuse across tags that share the same loaded engine.

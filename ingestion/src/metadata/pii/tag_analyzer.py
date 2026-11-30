@@ -147,7 +147,7 @@ class TagAnalyzer:
         column: Column,
         nlp_engine: NlpEngine,
         language: ClassificationLanguage = ClassificationLanguage.en,
-        nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] | None = None,
+        nlp_artifacts_memo: dict[tuple[NlpEngine, str, str], NlpArtifacts] | None = None,
     ):
         self.tag = tag
         self._column = column
@@ -158,7 +158,7 @@ class TagAnalyzer:
         self._nlp_artifacts_memo = {} if nlp_artifacts_memo is None else nlp_artifacts_memo
 
     def _nlp_artifacts(self, value: str, language: str, nlp_engine: NlpEngine) -> NlpArtifacts:
-        key = (language, value)
+        key = (nlp_engine, language, value)
         artifacts = self._nlp_artifacts_memo.get(key)
         if artifacts is None:
             artifacts = nlp_engine.process_text(value, language)

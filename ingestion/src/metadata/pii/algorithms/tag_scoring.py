@@ -169,7 +169,7 @@ class ScoreTagsForColumnService:
         self._language = language
 
     def __call__(self, column: Column, data: Sequence[Any], tags_to_analyze: list[Tag]) -> list[ScoredTag]:
-        nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] = {}
+        nlp_artifacts_memo: dict[tuple[NlpEngine, str, str], NlpArtifacts] = {}
         tag_analyzers = (
             TagAnalyzer(
                 tag=tag,

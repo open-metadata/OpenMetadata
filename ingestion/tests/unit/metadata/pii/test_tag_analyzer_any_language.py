@@ -42,6 +42,7 @@ from metadata.generated.schema.type.classificationLanguages import (
 )
 from metadata.generated.schema.type.predefinedRecognizer import Name
 from metadata.pii.algorithms import presidio_utils
+from metadata.pii.algorithms.tag_scoring import ScoreTagsForColumnService
 from metadata.pii.tag_analyzer import TagAnalyzer
 
 
@@ -532,6 +533,54 @@ def test_any_language_recognition_uses_the_matching_local_model(
 
     assert (analyzer.analyze(str_values=samples).score > 0) is expected_match
     download.assert_not_called()
+
+
+@pytest.mark.parametrize("any_first", [False, True])
+def test_any_language_memo_isolates_distinct_any_and_en_models(
+    pii_classification, column, tmp_path, monkeypatch, any_first
+):
+    samples = ["Tarin Vosson", "Serel Merrow"]
+    any_model_path = tmp_path / "any_model"
+    any_model = spacy.blank("en")
+    ruler = any_model.add_pipe("entity_ruler")
+    ruler.add_patterns([{"label": "PERSON", "pattern": sample} for sample in samples])
+    any_model.to_disk(any_model_path)
+    en_model_path = tmp_path / "en_model"
+    spacy.blank("en").to_disk(en_model_path)
+    monkeypatch.setenv("OM_PII_SPACY_MODEL_ANY", str(any_model_path))
+    monkeypatch.setenv("OM_PII_SPACY_MODEL_EN", str(en_model_path))
+    presidio_utils.load_nlp_engine.cache_clear()
+
+    def _spacy_person_tag(tag_name: str, recognizer_language: ClassificationLanguage):
+        return TagFactory.create(
+            tag_name=tag_name,
+            tag_classification=pii_classification,
+            autoClassificationEnabled=True,
+            recognizers=[
+                RecognizerFactory.create(
+                    name="SpacyRecognizer",
+                    recognizerConfig=PredefinedRecognizerFactory.create(
+                        name=Name.SpacyRecognizer,
+                        supportedLanguage=recognizer_language,
+                    ),
+                    target=recognizer.Target.content,
+                )
+            ],
+        )
+
+    any_tag = _spacy_person_tag("AnyPerson", ClassificationLanguage.any)
+    en_tag = _spacy_person_tag("EnPerson", ClassificationLanguage.en)
+    tags = [any_tag, en_tag] if any_first else [en_tag, any_tag]
+
+    try:
+        scored = ScoreTagsForColumnService(
+            nlp_engine=presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any),
+            language=ClassificationLanguage.any,
+        )(column, samples, tags)
+    finally:
+        presidio_utils.load_nlp_engine.cache_clear()
+
+    assert {result.tag.name.root for result in scored} == {"AnyPerson"}
 
 
 def test_secondary_language_model_failure_propagates_after_healthy_language(
