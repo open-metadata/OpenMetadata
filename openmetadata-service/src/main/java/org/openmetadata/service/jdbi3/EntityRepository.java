@@ -6670,21 +6670,27 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 new TaggedEntity(updated, taggedFieldContainers(updated)), labelsByTargetHash)
             > 0;
     if (added) {
-      // The patch names columns by position, so it applies only to the version it was built from: a
-      // newer one is refused and the asset stays pending for the next attempt.
       PatchResponse<T> response =
-          patch(
-              null,
-              id,
-              user,
-              JsonUtils.getJsonPatch(original, updated),
-              null,
-              EntityETag.generateWeakETag(original),
-              null);
+          storeReviewedTermLink(original, JsonUtils.getJsonPatch(original, updated), user);
       // A background write has no response for the response filter to record a change event from.
       storeChangeEventForAsyncOperation(response.entity(), response.changeType(), false, user);
     }
     return added;
+  }
+
+  /**
+   * Stores the link as {@code user}, the person who made it, so the asset's version history and
+   * change event name them and its workflows run as for any of their edits. The link was
+   * authorized, and held for approval where a workflow gates the asset, when it was made, so it is
+   * neither authorized nor gated again here. The patch names columns by position, so it applies
+   * only to the version it was built from: a newer one is refused and the link stays pending for
+   * the next attempt.
+   */
+  private PatchResponse<T> storeReviewedTermLink(T original, JsonPatch patch, String user) {
+    T updated = preparePatched(original, patch, user, null);
+    return withInheritedTags(
+        patchAndStore(
+            original, updated, JsonUtils.extractPatchedFields(patch), null, null, true, false));
   }
 
   /**

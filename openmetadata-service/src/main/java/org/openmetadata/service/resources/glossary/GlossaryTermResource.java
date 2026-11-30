@@ -79,6 +79,7 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.PendingGlossaryTerm;
 import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.RelationshipTypeUsage;
 import org.openmetadata.schema.type.TermRelation;
@@ -1191,6 +1192,45 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     List<EntityReference> shown =
         page.getData().stream().filter(asset -> viewable.contains(asset.getId())).toList();
     return new ResultList<>(shown, null, page.getPaging().getAfter(), shown.size());
+  }
+
+  @GET
+  @Path("/pendingOn/{entityType}/{entityId}")
+  @Operation(
+      operationId = "listGlossaryTermsPendingOnAsset",
+      summary = "List the glossary terms held on an asset",
+      description =
+          "A glossary term linked to an asset while the term is not Approved is held: it is not"
+              + " among the asset's tags and not in search, and it is shown on the asset once the"
+              + " term is approved. This lists the terms held on the asset and on its own fields,"
+              + " each with its status and the target it is held on.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Glossary terms held on the asset",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = PendingGlossaryTerm.class))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Asset for instance {entityId} is not found")
+      })
+  public ResultList<PendingGlossaryTerm> listGlossaryTermsPendingOnAsset(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Type of the asset", schema = @Schema(type = "string"))
+          @PathParam("entityType")
+          String entityType,
+      @Parameter(description = "Id of the asset", schema = @Schema(type = "UUID"))
+          @PathParam("entityId")
+          UUID entityId) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        new ResourceContext<>(entityType, entityId, null));
+    List<PendingGlossaryTerm> terms =
+        GlossaryTermPendingLabels.pendingTermsOn(entityType, entityId);
+    return new ResultList<>(terms, null, null, terms.size());
   }
 
   @GET

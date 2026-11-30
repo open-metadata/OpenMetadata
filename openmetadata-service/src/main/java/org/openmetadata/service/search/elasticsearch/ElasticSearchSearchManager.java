@@ -1966,8 +1966,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
               Query.of(
                   q ->
                       q.matchPhrase(
-                          mp -> mp.field("glossary.displayName").query(request.getQuery()))))
-          .must(Query.of(q -> q.match(m -> m.field("entityStatus").query("Approved"))));
+                          mp -> mp.field("glossary.displayName").query(request.getQuery()))));
     } else if (indexName.equalsIgnoreCase(domainIndex) || indexName.equalsIgnoreCase(domainAlias)) {
       baseQueryBuilder
           .should(
@@ -2042,9 +2041,6 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
                                                   pb.should(parentTermQueries)
                                                       .minimumShouldMatch("1")));
                           b.should(hierarchyConstrained(parentTerms, request, subjectContext));
-                          if (indexName.equalsIgnoreCase(glossaryTermIndex)) {
-                            b.must(m -> m.match(ma -> ma.field("entityStatus").query("Approved")));
-                          }
                           b.minimumShouldMatch("1");
                           return b;
                         }));
@@ -2187,25 +2183,22 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
             .map(FieldValue::of)
             .toList();
     if (!missing.isEmpty()) {
-      for (EntityHierarchy parent : fetchApprovedTermsByFqn(request, missing, subjectContext)) {
+      for (EntityHierarchy parent : fetchTermsByFqn(request, missing, subjectContext)) {
         parent.setChildren(new ArrayList<>());
         termMap.putIfAbsent(parent.getFullyQualifiedName(), parent);
       }
     }
   }
 
-  private List<EntityHierarchy> fetchApprovedTermsByFqn(
+  private List<EntityHierarchy> fetchTermsByFqn(
       org.openmetadata.schema.search.SearchRequest request,
       List<FieldValue> fqns,
       SubjectContext subjectContext) {
     Query byFqn =
         Query.of(q -> q.terms(t -> t.field("fullyQualifiedName").terms(tv -> tv.value(fqns))));
-    Query approved = Query.of(q -> q.match(m -> m.field("entityStatus").query("Approved")));
     Query parents =
         hierarchyConstrained(
-            Query.of(q -> q.bool(b -> b.filter(List.of(byFqn, approved)))),
-            request,
-            subjectContext);
+            Query.of(q -> q.bool(b -> b.filter(List.of(byFqn)))), request, subjectContext);
     try {
       return client
           .search(s -> s.index(request.getIndex()).size(fqns.size()).query(parents), JsonData.class)

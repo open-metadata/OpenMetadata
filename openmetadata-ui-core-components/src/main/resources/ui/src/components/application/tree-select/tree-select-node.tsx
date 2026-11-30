@@ -216,6 +216,12 @@ export const TreeSelectTreeItemContent = <T,>({
             {node.label}
           </Typography>
 
+          {node.suffix && (
+            <span className="tw:flex tw:shrink-0" data-testid="tree-select-node-suffix">
+              {node.suffix}
+            </span>
+          )}
+
           {node.count !== undefined && node.count > 0 && (
             <Typography
               className={cx(

@@ -13,10 +13,13 @@
 package org.openmetadata.service.jdbi3;
 
 import static java.util.stream.Collectors.joining;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 import static org.openmetadata.service.util.AsyncService.DatabaseOperation.BULK_ASSET_OPERATION;
 
 import io.dropwizard.lifecycle.Managed;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -31,10 +34,14 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.PendingGlossaryTerm;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.ClassificationTagDAOs.TagUsageDAO;
 import org.openmetadata.service.jdbi3.ClassificationTagDAOs.TagUsageDAO.TargetHolder;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
@@ -57,6 +64,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public final class GlossaryTermPendingLabels implements Managed {
   static final int BATCH_SIZE = 500;
+  static final String HELD_MESSAGE =
+      "Held until the glossary term is approved; it is shown on the asset once approved";
   static final int MAX_ATTEMPTS = 3;
   static final long RETRY_DELAY_SECONDS = 60;
   static final int SWEEP_PAGE = 1_000;
@@ -194,12 +203,13 @@ public final class GlossaryTermPendingLabels implements Managed {
     dao()
         .listPendingLabels(GLOSSARY, termHash, targets)
         .forEach(row -> labelsByTarget.put(row.getKey(), termLabel(termFqn, row.getValue())));
+    Map<String, Map<String, TagLabel>> labelsByWriter = labelsByWriter(labelsByTarget);
     int shown = 0;
     boolean complete = true;
     for (TargetHolder holder :
         labelsByTarget.isEmpty() ? Set.<TargetHolder>of() : holders(targets)) {
       try {
-        shown += showOnHolder(termFqn, holder, labelsByTarget);
+        shown += showOnHolder(termFqn, holder, labelsByWriter);
       } catch (EntityNotFoundException gone) {
         // A deleted asset keeps its pending rows; the startup sweep shows them if it is restored.
         LOG.debug(
@@ -217,19 +227,52 @@ public final class GlossaryTermPendingLabels implements Managed {
     return new Outcome(shown, complete);
   }
 
-  // One edit for all the asset's targets; if the asset refuses it, one edit per target. Any other
-  // failure, from either, is the caller's to count.
+  /**
+   * The labels to show, grouped by who each is written as: the person who linked the term, so the
+   * asset's history and workflows see their edit, or governance-bot when the pending row names
+   * nobody or a user who no longer exists.
+   */
+  private static Map<String, Map<String, TagLabel>> labelsByWriter(
+      Map<String, TagLabel> labelsByTarget) {
+    Map<String, String> writerByAuthor = new HashMap<>();
+    Map<String, Map<String, TagLabel>> byWriter = new LinkedHashMap<>();
+    labelsByTarget.forEach(
+        (target, label) -> {
+          String writer =
+              writerByAuthor.computeIfAbsent(
+                  String.valueOf(label.getAppliedBy()), author -> writerOf(label.getAppliedBy()));
+          byWriter.computeIfAbsent(writer, key -> new HashMap<>()).put(target, label);
+        });
+    return byWriter;
+  }
+
+  private static String writerOf(String author) {
+    boolean exists =
+        author != null && Entity.findByNameOrNull(Entity.USER, author, Include.NON_DELETED) != null;
+    return exists ? author : GOVERNANCE_BOT;
+  }
+
+  // One edit per person who linked the term on the asset. Returns 1 when any edit showed it.
   private static int showOnHolder(
-      String termFqn, TargetHolder holder, Map<String, TagLabel> labelsByTarget) {
-    int shown;
+      String termFqn, TargetHolder holder, Map<String, Map<String, TagLabel>> labelsByWriter) {
+    boolean anyShown = false;
+    for (Map.Entry<String, Map<String, TagLabel>> group : labelsByWriter.entrySet()) {
+      anyShown |= showAs(termFqn, holder, group.getValue(), group.getKey());
+    }
+    return anyShown ? 1 : 0;
+  }
+
+  // One edit for all the writer's targets on the asset; if the asset refuses it, one edit per
+  // target. Any other failure, from either, is the caller's to count.
+  private static boolean showAs(
+      String termFqn, TargetHolder holder, Map<String, TagLabel> labelsByTarget, String writer) {
+    boolean shown;
     try {
       shown =
           Entity.getEntityRepository(holder.entityType())
-                  .showApprovedTerm(holder.id(), labelsByTarget, GOVERNANCE_BOT)
-              ? 1
-              : 0;
+              .showApprovedTerm(holder.id(), labelsByTarget, writer);
     } catch (IllegalArgumentException refused) {
-      shown = showTargetByTarget(termFqn, holder, labelsByTarget);
+      shown = showTargetByTarget(termFqn, holder, labelsByTarget, writer);
     }
     return shown;
   }
@@ -237,25 +280,25 @@ public final class GlossaryTermPendingLabels implements Managed {
   /**
    * After the asset refused the term on all its targets at once, as when it would be mutually
    * exclusive with a tag one of them shows, shows it on each target alone, so only the targets that
-   * refuse it stay pending. Returns 1 when any target took it.
+   * refuse it stay pending.
    */
-  private static int showTargetByTarget(
-      String termFqn, TargetHolder holder, Map<String, TagLabel> labelsByTarget) {
+  private static boolean showTargetByTarget(
+      String termFqn, TargetHolder holder, Map<String, TagLabel> labelsByTarget, String writer) {
     EntityRepository<?> repository = Entity.getEntityRepository(holder.entityType());
     boolean anyShown = false;
     for (String target : repository.ownTargetFqns(holder.id())) {
-      TagLabel label = labelsByTarget.get(FullyQualifiedName.buildHash(target));
+      String hash = FullyQualifiedName.buildHash(target);
+      TagLabel label = labelsByTarget.get(hash);
       if (label != null) {
         try {
-          String hash = FullyQualifiedName.buildHash(target);
-          anyShown |= repository.showApprovedTerm(holder.id(), Map.of(hash, label), GOVERNANCE_BOT);
+          anyShown |= repository.showApprovedTerm(holder.id(), Map.of(hash, label), writer);
         } catch (IllegalArgumentException refused) {
           LOG.warn(
               "Kept glossary term {} pending on {}: {}", termFqn, target, refused.getMessage());
         }
       }
     }
-    return anyShown ? 1 : 0;
+    return anyShown;
   }
 
   // The label keeps what it was applied with: its type, reason and metadata. An automated one, as
@@ -268,6 +311,95 @@ public final class GlossaryTermPendingLabels implements Managed {
             pending.getLabelType() == TagLabel.LabelType.AUTOMATED
                 ? TagLabel.State.SUGGESTED
                 : TagLabel.State.CONFIRMED);
+  }
+
+  /**
+   * Reports, in the term's {@code assets/add} result, the assets it is held on instead of shown: an
+   * asset that does not show a term that is not Approved keeps it as pending. Each such item gets
+   * {@link #HELD_MESSAGE}, and their count is the result's pending-term-approval count. Items held
+   * as change requests are the approval gate's, and stay out of it.
+   */
+  public static BulkOperationResult reportHeldAssets(
+      GlossaryTerm term, BulkOperationResult result) {
+    List<BulkResponse> held =
+        isShownOnApply(term) ? List.of() : responsesNotShowing(term, result.getSuccessRequest());
+    held.forEach(response -> response.setMessage(HELD_MESSAGE));
+    return result.withNumberOfRowsPendingTermApproval(held.size());
+  }
+
+  // A term without a status predates the approval lifecycle and counts as Approved.
+  private static boolean isShownOnApply(GlossaryTerm term) {
+    return term.getEntityStatus() == null || term.getEntityStatus() == EntityStatus.APPROVED;
+  }
+
+  private static List<BulkResponse> responsesNotShowing(
+      GlossaryTerm term, List<BulkResponse> passed) {
+    Map<String, BulkResponse> byTargetHash = new LinkedHashMap<>();
+    for (BulkResponse response : listOrEmpty(passed)) {
+      // BulkResponse.request is untyped in the schema; assets/add items are the asset references.
+      if (!ApprovalGate.isPending(response)
+          && response.getRequest() instanceof EntityReference asset
+          && asset.getFullyQualifiedName() != null) {
+        byTargetHash.put(FullyQualifiedName.buildHash(asset.getFullyQualifiedName()), response);
+      }
+    }
+    Set<String> shown = shownTargetHashes(term, List.copyOf(byTargetHash.keySet()));
+    return byTargetHash.entrySet().stream()
+        .filter(entry -> !shown.contains(entry.getKey()))
+        .map(Map.Entry::getValue)
+        .toList();
+  }
+
+  private static Set<String> shownTargetHashes(GlossaryTerm term, List<String> targetHashes) {
+    String termHash = FullyQualifiedName.buildHash(term.getFullyQualifiedName());
+    Set<String> shown = new HashSet<>();
+    for (int start = 0; start < targetHashes.size(); start += BATCH_SIZE) {
+      List<String> chunk =
+          targetHashes.subList(start, Math.min(start + BATCH_SIZE, targetHashes.size()));
+      shown.addAll(dao().listShownTargetHashes(GLOSSARY, termHash, chunk));
+    }
+    return shown;
+  }
+
+  /**
+   * The glossary terms held on an asset and on its own fields, each with its status and the target
+   * it is held on, so the asset page can list them as pending. They are never among its tags.
+   */
+  public static List<PendingGlossaryTerm> pendingTermsOn(String entityType, UUID entityId) {
+    Map<String, String> fqnByHash = new HashMap<>();
+    Entity.getEntityRepository(entityType)
+        .ownTargetFqns(entityId)
+        .forEach(fqn -> fqnByHash.put(FullyQualifiedName.buildHash(fqn), fqn));
+    List<Map.Entry<String, String>> held = pendingTermsOnTargets(List.copyOf(fqnByHash.keySet()));
+    Map<String, GlossaryTerm> termsByFqn = new HashMap<>();
+    if (!held.isEmpty()) {
+      TagLabelUtil.getGlossaryTerms(held.stream().map(Map.Entry::getValue).distinct().toList())
+          .forEach(term -> termsByFqn.put(term.getFullyQualifiedName(), term));
+    }
+    return held.stream()
+        .filter(row -> termsByFqn.containsKey(row.getValue()))
+        .map(row -> toPendingTerm(termsByFqn.get(row.getValue()), fqnByHash.get(row.getKey())))
+        .sorted(
+            Comparator.comparing(PendingGlossaryTerm::getTargetFQN)
+                .thenComparing(pending -> pending.getGlossaryTerm().getFullyQualifiedName()))
+        .toList();
+  }
+
+  private static List<Map.Entry<String, String>> pendingTermsOnTargets(List<String> targetHashes) {
+    List<Map.Entry<String, String>> held = new ArrayList<>();
+    for (int start = 0; start < targetHashes.size(); start += BATCH_SIZE) {
+      List<String> chunk =
+          targetHashes.subList(start, Math.min(start + BATCH_SIZE, targetHashes.size()));
+      held.addAll(dao().listPendingTermsOnTargets(GLOSSARY, chunk));
+    }
+    return held;
+  }
+
+  private static PendingGlossaryTerm toPendingTerm(GlossaryTerm term, String targetFqn) {
+    return new PendingGlossaryTerm()
+        .withGlossaryTerm(term.getEntityReference())
+        .withEntityStatus(term.getEntityStatus())
+        .withTargetFQN(targetFqn);
   }
 
   /**

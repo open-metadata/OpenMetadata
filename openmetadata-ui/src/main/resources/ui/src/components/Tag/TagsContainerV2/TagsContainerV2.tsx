@@ -36,7 +36,13 @@ import {
   getRequestTagsPath,
   getUpdateTagsPath,
 } from '../../../utils/TaskNavigationUtils';
+import { showInfoToast } from '../../../utils/ToastUtils';
 import ClassificationTagPicker from '../../common/ClassificationTagPicker/ClassificationTagPicker';
+import {
+  getGlossaryPickName,
+  getNewlyHeldGlossaryTerms,
+  GlossaryPickerValue,
+} from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
 import WidgetCard from '../../common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
@@ -151,7 +157,7 @@ const TagsContainerV2 = ({
   }, [handleExternalControl]);
 
   const handleGlossaryTermsChange = useCallback(
-    async (terms: TagLabel[]) => {
+    async (terms: TagLabel[], nodes: GlossaryPickerValue[] = []) => {
       const updatedTags = terms.map((term) => ({
         ...term,
         source: TagSource.Glossary,
@@ -167,6 +173,17 @@ const TagsContainerV2 = ({
         )
       ) {
         await onSelectionChange([...updatedTags, ...untouchedTags]);
+        const heldTerms = getNewlyHeldGlossaryTerms(
+          nodes,
+          selectedTagsInternal
+        );
+        if (heldTerms.length > 0) {
+          showInfoToast(
+            t('message.glossary-terms-held-until-approved', {
+              terms: heldTerms.map(getGlossaryPickName).join(', '),
+            })
+          );
+        }
       }
 
       handleExternalControl(false);
@@ -178,6 +195,7 @@ const TagsContainerV2 = ({
       defaultLabelType,
       defaultState,
       handleExternalControl,
+      t,
     ]
   );
 

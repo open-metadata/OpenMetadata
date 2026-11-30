@@ -13,6 +13,7 @@
 import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
+import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,10 +32,12 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../../generated/system/ui/page';
+import { EntityReference } from '../../../generated/type/entityReference';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useFqn } from '../../../hooks/useFqn';
+import { useGlossaryTermPendingAssets } from '../../../hooks/useGlossaryTermPendingAssets';
 import { FeedCounts } from '../../../interface/feed.interface';
-import { MOCK_GLOSSARY_NO_PERMISSIONS } from '../../../mocks/Glossary.mock';
+import { removeAssetsFromGlossaryTerm } from '../../../rest/glossaryAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import {
   checkIfExpandViewSupported,
@@ -42,6 +45,7 @@ import {
   getRenderedActiveTab,
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
+import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import {
   fetchEntityActivityCountInto,
@@ -56,6 +60,7 @@ import {
   getGlossaryTermsVersionsPath,
 } from '../../../utils/RouterUtils';
 import { getTermQuery } from '../../../utils/SearchPureUtils';
+import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
@@ -63,6 +68,7 @@ import { useGenericContext } from '../../Customization/GenericProvider/GenericCo
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
 import { AssetSelectionModal } from '../../DataAssets/AssetsSelectionModal/AssetSelectionModal';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
+import GlossaryTermPendingAssets from '../../governance/glossary/GlossaryTermPendingAssets/GlossaryTermPendingAssets';
 import { useGlossaryStore } from '../useGlossary.store';
 import { GlossaryTermsV1Props } from './GlossaryTermsV1.interface';
 import { AssetsTabRef } from './tabs/AssetsTabs.component';
@@ -102,14 +108,16 @@ const GlossaryTermsV1 = ({
   const { customizedPage, isLoading } = useCustomPages(PageType.GlossaryTerm);
   const { t } = useTranslation();
 
-  const assetPermissions = useMemo(() => {
-    const glossaryTermStatus =
-      glossaryTerm.entityStatus ?? EntityStatus.Approved;
+  const assetPermissions = permissions;
 
-    return glossaryTermStatus === EntityStatus.Approved
-      ? permissions
-      : MOCK_GLOSSARY_NO_PERMISSIONS;
-  }, [glossaryTerm, permissions]);
+  const {
+    pendingAssets,
+    hasMorePendingAssets,
+    refresh: refreshPendingAssets,
+  } = useGlossaryTermPendingAssets(
+    isVersionView ? undefined : glossaryTerm.id,
+    glossaryTerm.entityStatus === EntityStatus.Approved
+  );
 
   const activeTabHandler = (tab: string) => {
     navigate(
@@ -171,8 +179,64 @@ const GlossaryTermsV1 = ({
   const handleAssetSave = useCallback(() => {
     fetchGlossaryTermAssets();
     assetTabRef.current?.refreshAssets();
+    refreshPendingAssets();
     activeTab !== EntityTabs.ASSETS && activeTabHandler(EntityTabs.ASSETS);
-  }, [assetTabRef, activeTab]);
+  }, [assetTabRef, activeTab, refreshPendingAssets]);
+
+  const handlePendingAssetRemove = useCallback(
+    async (asset: EntityReference) => {
+      try {
+        await removeAssetsFromGlossaryTerm(glossaryTerm, [asset]);
+        showSuccessToast(
+          t('message.pending-asset-removed', {
+            entity: getEntityName(asset),
+          })
+        );
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      } finally {
+        refreshPendingAssets();
+      }
+    },
+    [glossaryTerm, refreshPendingAssets]
+  );
+
+  // Approval applies the held assets in the background; once the list empties they are tagged and
+  // searchable, so the visible assets are read again.
+  const previousPendingCount = useRef(pendingAssets.length);
+  useEffect(() => {
+    if (previousPendingCount.current > 0 && pendingAssets.length === 0) {
+      fetchGlossaryTermAssets();
+      assetTabRef.current?.refreshAssets();
+    }
+    previousPendingCount.current = pendingAssets.length;
+  }, [pendingAssets.length]);
+
+  // Same gate as removing a shown asset in the Assets tab.
+  const canRemovePendingAssets = useMemo(
+    () => getDerivedPermissionFlags(assetPermissions).canEditAll,
+    [assetPermissions]
+  );
+
+  const pendingAssetsPanel = useMemo(
+    () =>
+      pendingAssets.length > 0 ? (
+        <GlossaryTermPendingAssets
+          assets={pendingAssets}
+          canRemove={canRemovePendingAssets}
+          hasMore={hasMorePendingAssets}
+          termName={getEntityName(glossaryTerm)}
+          onRemove={handlePendingAssetRemove}
+        />
+      ) : null,
+    [
+      pendingAssets,
+      hasMorePendingAssets,
+      glossaryTerm,
+      canRemovePendingAssets,
+      handlePendingAssetRemove,
+    ]
+  );
 
   const onTermUpdate = async (data: GlossaryTerm | Glossary) => {
     await handleGlossaryTermUpdate(data as GlossaryTerm);
@@ -217,6 +281,7 @@ const GlossaryTermsV1 = ({
       refreshActiveGlossaryTerm,
       setAssetModalVisible,
       setPreviewAsset,
+      pendingAssetsPanel,
     });
 
     return getDetailsTabWithNewLabel(
@@ -239,6 +304,7 @@ const GlossaryTermsV1 = ({
     handleAssetSave,
     previewAsset,
     handleAssetClick,
+    pendingAssetsPanel,
   ]);
 
   useEffect(() => {
@@ -308,6 +374,7 @@ const GlossaryTermsV1 = ({
         gap={3}>
         <div>
           <GlossaryHeader
+            pendingAssetCount={pendingAssets.length}
             updateVote={updateVote}
             onAddGlossaryTerm={onAddGlossaryTerm}
             onAssetAdd={() => setAssetModalVisible(true)}

@@ -14,6 +14,8 @@ import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { VotingDataProps } from '../../../interface/entity/vote.interface';
 
 export interface GlossaryHeaderProps {
+  /** Assets the term is held on until it is approved; shown next to its status. */
+  pendingAssetCount?: number;
   supportAddOwner?: boolean;
   onDelete: (id: string) => Promise<void>;
   onAssetAdd?: () => void;

@@ -1840,7 +1840,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         AssetTagLabelService.addGlossaryTermToAssets(
             assetsRequest(term, request, requester), glossary.getTags());
     applyGlossaryTagsToTerm(term, glossary, request, result);
-    return result;
+    return GlossaryTermPendingLabels.reportHeldAssets(term, result);
   }
 
   // Not part of the Assets tab change itself: rewrites the term's own tags from its glossary's.

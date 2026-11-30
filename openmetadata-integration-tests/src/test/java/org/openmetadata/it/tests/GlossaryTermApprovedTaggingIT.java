@@ -15,6 +15,8 @@ package org.openmetadata.it.tests;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,6 +25,7 @@ import java.net.URLEncoder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -185,6 +188,58 @@ public class GlossaryTermApprovedTaggingIT {
             BulkOperationResult.class);
 
     assertHeld(term, 1, reread(client, table));
+  }
+
+  /** The term's assets/add tells its caller which assets it held instead of tagging. */
+  @Test
+  void bulkAddOfDraftTerm_reportsEachHeldAsset(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table first = client.tables().create(tableRequest(ns, schema(ns), "report_held_a"));
+    Table second = client.tables().create(tableRequest(ns, schema(ns), "report_held_b"));
+
+    BulkOperationResult result = addAssets(client, term, false, first, second);
+
+    assertEquals(2, result.getNumberOfRowsPassed());
+    assertEquals(2, result.getNumberOfRowsPendingTermApproval());
+    assertEquals(0, result.getNumberOfRowsPendingApproval());
+    result
+        .getSuccessRequest()
+        .forEach(item -> assertTrue(item.getMessage().contains("approved"), item.getMessage()));
+    assertHeld(term, 2, reread(client, first), reread(client, second));
+  }
+
+  /** A dry run reports the same held count as the write would, and stores nothing. */
+  @Test
+  void bulkAddDryRunOfDraftTerm_reportsHeldAssetsAndStoresNothing(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table table = client.tables().create(tableRequest(ns, schema(ns), "report_dry"));
+
+    BulkOperationResult result = addAssets(client, term, true, table);
+
+    assertEquals(1, result.getNumberOfRowsPendingTermApproval());
+    assertEquals(0, pendingTargets(term).size());
+  }
+
+  /**
+   * Nothing is reported held for an Approved term, nor for an asset that already shows a term that
+   * later left Approved: that asset is not changed.
+   */
+  @Test
+  void bulkAdd_reportsNoHeldAssetForAnApprovedTermOrAnAssetShowingIt(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = approvedTerm(client, ns);
+    Table shown = client.tables().create(tableRequest(ns, schema(ns), "report_shown"));
+    Table fresh = client.tables().create(tableRequest(ns, schema(ns), "report_fresh"));
+
+    assertEquals(0, addAssets(client, term, false, shown).getNumberOfRowsPendingTermApproval());
+    GlossaryTerm deprecated = deprecate(client, term);
+    BulkOperationResult result = addAssets(client, deprecated, false, shown, fresh);
+
+    assertEquals(1, result.getNumberOfRowsPendingTermApproval());
+    assertTrue(hasTerm(reread(client, shown).getTags(), deprecated));
+    assertEquals(List.of(fresh.getId().toString()), pendingAssetIds(client, deprecated));
   }
 
   @Test
@@ -608,9 +663,110 @@ public class GlossaryTermApprovedTaggingIT {
         .until(() -> updateEventsSince(client, approvedAt).contains(table.getId().toString()));
   }
 
+  /**
+   * Linking a term that is not Approved changes nothing on the asset: no version and no change
+   * event, so no workflow starts. Approval then writes the term as the person who linked it, so the
+   * version and the change event name them, and the asset's workflows run as for their own edit.
+   */
+  @Test
+  void approvalWritesTheHeldTermAsThePersonWhoLinkedIt(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table table = client.tables().create(tableRequest(ns, schema(ns), "linker_writes"));
+    long linkedAt = System.currentTimeMillis();
+
+    Table fetched = client.tables().get(table.getId().toString(), "tags,columns");
+    fetched.setTags(List.of(label(term)));
+    client.tables().update(table.getId().toString(), fetched);
+
+    Table held = reread(client, table);
+    assertHeld(term, 1, held);
+    assertEquals(table.getVersion(), held.getVersion(), "a held link records no version");
+    assertFalse(
+        tableUpdateEventsSince(client, linkedAt).stream()
+            .anyMatch(event -> table.getId().toString().equals(event.get("entityId").asText())),
+        "a held link records no change event");
+
+    long approvedAt = System.currentTimeMillis();
+    setStatus(client, term, EntityStatus.APPROVED);
+
+    Awaitility.await("held term shown once approved")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> hasTerm(reread(client, table).getTags(), term));
+    Table shown = reread(client, table);
+    assertEquals("admin", shown.getUpdatedBy(), "the version names the person who linked it");
+    assertNull(shown.getImpersonatedBy());
+    Awaitility.await("the change event names the person who linked it")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                tableUpdateEventsSince(client, approvedAt).stream()
+                    .anyMatch(
+                        event ->
+                            table.getId().toString().equals(event.get("entityId").asText())
+                                && "admin".equals(event.path("userName").asText())));
+  }
+
+  /** A term can be linked whatever its status, so the picker's search finds it in any status. */
+  @Test
+  void pickerSearchFindsATermThatIsNotApproved(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    String query =
+        "/v1/search/query?q=%s&index=glossary_term_search_index&from=0&size=25&deleted=false&getHierarchy=true"
+            .formatted(term.getName());
+
+    Awaitility.await("the picker's search finds the term that is not Approved")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                JsonUtils.pojoToJson(
+                        client.getHttpClient().execute(HttpMethod.GET, query, null, JsonNode.class))
+                    .contains(term.getFullyQualifiedName()));
+  }
+
+  /** The asset page reads the terms held on an asset and its columns, each with its status. */
+  @Test
+  void pendingOnListsTheTermsHeldOnAnAssetWithTheirStatus(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    CreateTable request = tableRequest(ns, schema(ns), "pending_on");
+    request.setTags(List.of(label(term)));
+    request.getColumns().get(0).setTags(List.of(label(term)));
+    Table table = client.tables().create(request);
+
+    JsonNode held =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/glossaryTerms/pendingOn/table/%s".formatted(table.getId()),
+                null,
+                JsonNode.class);
+
+    List<String> targets = new ArrayList<>();
+    held.get("data")
+        .forEach(
+            pending -> {
+              assertEquals(
+                  term.getFullyQualifiedName(),
+                  pending.path("glossaryTerm").path("fullyQualifiedName").asText());
+              // The seeded workflow may move the term from Draft to In Review meanwhile.
+              assertNotEquals(EntityStatus.APPROVED.value(), pending.path("entityStatus").asText());
+              targets.add(pending.path("targetFQN").asText());
+            });
+    assertEquals(
+        List.of(
+            table.getFullyQualifiedName(), table.getColumns().getFirst().getFullyQualifiedName()),
+        targets);
+  }
+
   // Other tests update tables concurrently and events come oldest first, so every page is read.
-  private static List<String> updateEventsSince(OpenMetadataClient client, long timestamp) {
-    List<String> entityIds = new ArrayList<>();
+  private static List<JsonNode> tableUpdateEventsSince(OpenMetadataClient client, long timestamp) {
+    List<JsonNode> found = new ArrayList<>();
     String after = null;
     do {
       String query = "/v1/events?entityUpdated=%s&timestamp=%d".formatted(Entity.TABLE, timestamp);
@@ -624,11 +780,17 @@ public class GlossaryTermApprovedTaggingIT {
                       : "%s&after=%s".formatted(query, URLEncoder.encode(after, UTF_8)),
                   null,
                   JsonNode.class);
-      events.get("data").forEach(event -> entityIds.add(event.get("entityId").asText()));
+      events.get("data").forEach(found::add);
       JsonNode next = events.path("paging").path("after");
       after = next.isMissingNode() || next.isNull() ? null : next.asText();
     } while (after != null);
-    return entityIds;
+    return found;
+  }
+
+  private static List<String> updateEventsSince(OpenMetadataClient client, long timestamp) {
+    return tableUpdateEventsSince(client, timestamp).stream()
+        .map(event -> event.get("entityId").asText())
+        .toList();
   }
 
   /**
@@ -937,6 +1099,21 @@ public class GlossaryTermApprovedTaggingIT {
           () -> "Held term %s shown in %s".formatted(term.getFullyQualifiedName(), read));
     }
     assertEquals(pendingTargets, pendingTargets(term).size());
+  }
+
+  private static BulkOperationResult addAssets(
+      OpenMetadataClient client, GlossaryTerm term, boolean dryRun, Table... tables) {
+    AddGlossaryToAssetsRequest request =
+        new AddGlossaryToAssetsRequest()
+            .withDryRun(dryRun)
+            .withAssets(Stream.of(tables).map(Table::getEntityReference).toList());
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/%s/assets/add".formatted(term.getId()),
+            request,
+            BulkOperationResult.class);
   }
 
   private static List<String> pendingAssetIds(OpenMetadataClient client, GlossaryTerm term) {

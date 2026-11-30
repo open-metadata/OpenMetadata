@@ -26,7 +26,12 @@ import { useEditableSection } from '../../../hooks/useEditableSection';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { updateEntityField } from '../../../utils/EntityUpdateUtils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
+import {
+  getGlossaryPickName,
+  getNewlyHeldGlossaryTerms,
+  GlossaryPickerValue,
+} from '../GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../GlossaryTermPicker/GlossaryTermPicker';
 import Loader from '../Loader/Loader';
 import { GlossaryTermsSectionProps } from './GlossaryTermsSection.interface';
@@ -62,13 +67,18 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
   );
 
   const handleGlossaryTermSelection = useCallback(
-    async (selectedTerms: TagLabel[]) => {
+    async (selectedTerms: TagLabel[], picked: GlossaryPickerValue[] = []) => {
       try {
         if (!entityId || !entityType) {
           return;
         }
 
         setIsLoading(true);
+        const heldTerms = getNewlyHeldGlossaryTerms(
+          picked,
+          glossaryTerms.map((term) => term.tagFQN)
+        );
+        const heldFqns = new Set(heldTerms.map((term) => term.tagFQN));
 
         const nonGlossaryTags = displayTags.filter(
           (tag) => tag.source !== TagSource.Glossary
@@ -98,13 +108,21 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
           currentValue: displayTags,
           newValue: updatedTags,
           entityLabel: t('label.glossary-term-plural'),
+          // The server holds a term that is not Approved yet instead of applying it.
           onSuccess: (newTags: TagLabel[]) => {
-            setDisplayTags(newTags);
+            setDisplayTags(newTags.filter((tag) => !heldFqns.has(tag.tagFQN)));
           },
           t,
         });
 
         if (result.success) {
+          if (heldTerms.length > 0) {
+            showInfoToast(
+              t('message.glossary-terms-held-until-approved', {
+                terms: heldTerms.map(getGlossaryPickName).join(', '),
+              })
+            );
+          }
           completeEditing();
         } else {
           setIsLoading(false);
@@ -118,6 +136,7 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
       entityId,
       entityType,
       displayTags,
+      glossaryTerms,
       onGlossaryTermsUpdate,
       t,
       setIsLoading,

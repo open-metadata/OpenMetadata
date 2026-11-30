@@ -123,6 +123,21 @@ export const getQueryFilterToExcludeTerm = (fqn: string) => ({
   },
 });
 
+/**
+ * What linking assets to a glossary term does: an Approved term is shown on them at once; a term
+ * in any other status is held on them, and shown once it is approved.
+ */
+export enum TermAssetAccess {
+  Shown = 'shown',
+  Held = 'held',
+}
+
+// A term without a status predates the approval lifecycle and counts as Approved.
+export const getTermAssetAccess = (status?: EntityStatus): TermAssetAccess =>
+  (status ?? EntityStatus.Approved) === EntityStatus.Approved
+    ? TermAssetAccess.Shown
+    : TermAssetAccess.Held;
+
 export const getQueryFilterToIncludeApprovedTerm = () => {
   return {
     query: {

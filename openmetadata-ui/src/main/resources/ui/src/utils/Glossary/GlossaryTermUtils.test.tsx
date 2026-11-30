@@ -101,6 +101,7 @@ const mockProps: GlossaryTermDetailPageTabProps = {
 
 type AssetsTabElementProps = {
   addDisabledMessage?: React.ReactNode;
+  emptyStateDescription?: React.ReactNode;
   onAddAsset?: () => void;
 };
 
@@ -162,50 +163,55 @@ describe('getGlossaryTermDetailPageTabs', () => {
       expect(tabs.find((t) => t.key === EntityTabs.ASSETS)).toBeDefined();
     });
 
-    it('passes a status message and disables Add on the ASSETS tab when the term is not Approved', () => {
-      const tabs = getGlossaryTermDetailPageTabs({
-        ...mockProps,
-        glossaryTerm: {
-          ...mockGlossaryTerm,
-          entityStatus: EntityStatus.InReview,
-        },
-      });
-      const assetsTabsProps = getAssetsTabProps(tabs);
-
-      expect(assetsTabsProps.addDisabledMessage).toBeTruthy();
-    });
-
-    it('does not pass a disabled message on the ASSETS tab when the term is Approved', () => {
-      const tabs = getGlossaryTermDetailPageTabs({
-        ...mockProps,
-        glossaryTerm: {
-          ...mockGlossaryTerm,
-          entityStatus: EntityStatus.Approved,
-        },
-      });
-      const assetsTabsProps = getAssetsTabProps(tabs);
-
-      expect(assetsTabsProps.addDisabledMessage).toBeUndefined();
-    });
-
-    it('uses a different, status-appropriate disabled message for terminal statuses vs pending ones', () => {
-      const getAssetsMessage = (entityStatus: EntityStatus) => {
-        const tabs = getGlossaryTermDetailPageTabs({
+    const getAssetsPropsFor = (entityStatus: EntityStatus) =>
+      getAssetsTabProps(
+        getGlossaryTermDetailPageTabs({
           ...mockProps,
           glossaryTerm: { ...mockGlossaryTerm, entityStatus },
-        });
+        })
+      );
 
-        return getAssetsTabProps(tabs).addDisabledMessage;
-      };
+    it.each([
+      EntityStatus.Draft,
+      EntityStatus.InReview,
+      EntityStatus.Deprecated,
+      EntityStatus.Rejected,
+    ])(
+      'lets a %s term link assets, with a hint that they show once it is approved',
+      (entityStatus) => {
+        const assetsTabsProps = getAssetsPropsFor(entityStatus);
 
-      // Pending (can still be approved) vs terminal (Deprecated will not) must
-      // not share the misleading "once it is approved" copy.
-      const pendingMessage = getAssetsMessage(EntityStatus.InReview);
-      const terminalMessage = getAssetsMessage(EntityStatus.Deprecated);
+        expect(assetsTabsProps.addDisabledMessage).toBeUndefined();
+        expect(assetsTabsProps.emptyStateDescription).toEqual(
+          'message.assets-add-held-term-status'
+        );
+      }
+    );
 
-      expect(pendingMessage).toBeTruthy();
-      expect(terminalMessage).toBeTruthy();
-      expect(terminalMessage).not.toEqual(pendingMessage);
+    it('neither disables Add nor shows the held hint when the term is Approved', () => {
+      const assetsTabsProps = getAssetsPropsFor(EntityStatus.Approved);
+
+      expect(assetsTabsProps.addDisabledMessage).toBeUndefined();
+      expect(assetsTabsProps.emptyStateDescription).toBeUndefined();
+    });
+
+    it('renders the pending assets panel above the assets list', () => {
+      const tabs = getGlossaryTermDetailPageTabs({
+        ...mockProps,
+        pendingAssetsPanel: <div data-testid="pending-panel" />,
+      });
+      const assetsTab = tabs.find((tab) => tab.key === EntityTabs.ASSETS);
+      const resizable = assetsTab?.children as React.ReactElement<{
+        firstPanel: { children: React.ReactElement<{ children: unknown }> };
+      }>;
+      const [first] = React.Children.toArray(
+        resizable.props.firstPanel.children.props.children as React.ReactNode
+      );
+
+      expect(
+        React.isValidElement<{ 'data-testid': string }>(first) &&
+          first.props['data-testid']
+      ).toBe('pending-panel');
     });
 
     it('includes ACTIVITY_FEED tab', () => {

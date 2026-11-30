@@ -34,8 +34,13 @@ export interface BulkOperationResult {
      * yet published.
      */
     numberOfRowsPendingApproval?: number;
-    numberOfRowsProcessed?:       number;
-    status?:                      Status;
+    /**
+     * Rows whose glossary term is not Approved yet: the term is kept as pending on the asset
+     * and shown once the term is approved. Counted in numberOfRowsPassed.
+     */
+    numberOfRowsPendingTermApproval?: number;
+    numberOfRowsProcessed?:           number;
+    status?:                          Status;
     /**
      * Request that can be processed successfully.
      */

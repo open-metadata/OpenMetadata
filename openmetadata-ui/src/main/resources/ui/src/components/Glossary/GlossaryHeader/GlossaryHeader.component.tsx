@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   Box,
   Button,
   FeaturedIcon,
@@ -520,6 +521,7 @@ const GlossaryHeader = ({
   onAddGlossaryTerm,
   onProposalDecided,
   updateVote,
+  pendingAssetCount = 0,
 }: GlossaryHeaderProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -710,18 +712,22 @@ const GlossaryHeader = ({
     setIsStyleEditing(false);
   };
 
-  const addButtonContent = [
-    {
-      label: t('label.glossary-term'),
-      key: '1',
-      onClick: handleAddGlossaryTermClick,
-    },
-    {
-      label: t('label.asset-plural'),
-      key: '2',
-      onClick: onAssetAdd,
-    },
-  ];
+  const addGlossaryTermItem = {
+    label: t('label.glossary-term'),
+    key: '1',
+    onClick: handleAddGlossaryTermClick,
+  };
+  const addAssetsItem = {
+    label: t('label.asset-plural'),
+    key: '2',
+    onClick: onAssetAdd,
+  };
+  // Child terms still need an Approved parent; assets can be linked to a term in any status, and
+  // are held until it is approved.
+  const addButtonContent =
+    glossaryTermStatus === EntityStatus.Approved
+      ? [addGlossaryTermItem, addAssetsItem]
+      : [addAssetsItem];
 
   const handleGlossaryExportClick = useCallback(async () => {
     if (selectedData) {
@@ -754,15 +760,30 @@ const GlossaryHeader = ({
     const entityStatus = selectedData.entityStatus ?? EntityStatus.Approved;
 
     return (
-      <EntityStatusBadge
-        entityId={selectedData.id}
-        entityType={isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM}
-        fqn={selectedData.fullyQualifiedName}
-        showDivider={false}
-        status={entityStatus}
-      />
+      <Box align="center" gap={2}>
+        <EntityStatusBadge
+          entityId={selectedData.id}
+          entityType={
+            isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM
+          }
+          fqn={selectedData.fullyQualifiedName}
+          showDivider={false}
+          status={entityStatus}
+        />
+        {!isGlossary && pendingAssetCount > 0 && (
+          <Badge
+            color="warning"
+            data-testid="glossary-term-pending-assets-badge"
+            size="sm"
+            type="pill-color">
+            {t('label.asset-waiting-for-approval-count', {
+              count: pendingAssetCount,
+            })}
+          </Badge>
+        )}
+      </Box>
     );
-  }, [selectedData, isGlossary]);
+  }, [selectedData, isGlossary, pendingAssetCount]);
 
   const createButtons = useMemo(() => {
     if (permissions.Create || createGlossaryTermPermission) {
@@ -776,23 +797,22 @@ const GlossaryHeader = ({
         </Button>
       ) : (
         <>
-          {glossaryTermStatus &&
-            glossaryTermStatus === EntityStatus.Approved && (
-              <ManageMenu
-                items={toManageMenuItems(addButtonContent)}
-                label={t('label.add')}
-                menuTestId="glossary-term-add-menu"
-                trigger={
-                  <Button
-                    color="primary"
-                    data-testid="glossary-term-add-button-menu"
-                    iconTrailing={ChevronDown}
-                    size="sm">
-                    {t('label.add')}
-                  </Button>
-                }
-              />
-            )}
+          {glossaryTermStatus && (
+            <ManageMenu
+              items={toManageMenuItems(addButtonContent)}
+              label={t('label.add')}
+              menuTestId="glossary-term-add-menu"
+              trigger={
+                <Button
+                  color="primary"
+                  data-testid="glossary-term-add-button-menu"
+                  iconTrailing={ChevronDown}
+                  size="sm">
+                  {t('label.add')}
+                </Button>
+              }
+            />
+          )}
         </>
       );
     }

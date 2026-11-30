@@ -10,13 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { TreeSelectNode } from '@openmetadata/ui-core-components';
+import { Badge, TreeSelectNode } from '@openmetadata/ui-core-components';
 import { GlossaryTerm as GlossaryTermIcon } from '@openmetadata/ui-core-components/icons';
+import { kebabCase } from 'lodash';
 import { TagSource } from '../../../generated/entity/data/container';
 import { Glossary } from '../../../generated/entity/data/glossary';
-import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
+import {
+  EntityStatus,
+  GlossaryTerm,
+} from '../../../generated/entity/data/glossaryTerm';
 import { TagLabel } from '../../../generated/type/tagLabel';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import i18n from '../../../utils/i18next/LocalUtil';
 import { ModifiedGlossaryTerm } from '../../Glossary/GlossaryTermTab/GlossaryTermTab.interface';
 
 // A `TagLabel` plus the entity it came from, for callers that need its id.
@@ -58,6 +63,57 @@ export const glossaryTermValue = (
     entity: term,
   } as GlossaryPickerValue);
 
+/**
+ * The status of a term that is not Approved, shown beside it in the picker: such a term is held on
+ * the asset and only shown there once it is approved. A term without a status counts as Approved.
+ */
+export const glossaryTermStatusSuffix = (status?: EntityStatus) =>
+  status && status !== EntityStatus.Approved ? (
+    <Badge
+      color={
+        status === EntityStatus.Draft || status === EntityStatus.InReview
+          ? 'warning'
+          : 'gray'
+      }
+      data-testid={`term-status-${kebabCase(status)}`}
+      size="sm"
+      title={i18n.t('message.glossary-term-linked-shown-once-approved')}
+      type="pill-color">
+      {i18n.t(`label.${kebabCase(status)}`, { defaultValue: status })}
+    </Badge>
+  ) : undefined;
+
+const isUnapprovedPick = (pick: GlossaryPickerValue): boolean => {
+  const status =
+    pick.entity && 'entityStatus' in pick.entity
+      ? pick.entity.entityStatus
+      : undefined;
+
+  return status !== undefined && status !== EntityStatus.Approved;
+};
+
+/**
+ * The terms a save newly applies that are not Approved: the server holds them on the asset instead
+ * of showing them, so they are left off the display and the user is told. A pick whose status is
+ * unknown is left out.
+ */
+export const getNewlyHeldGlossaryTerms = (
+  picked: GlossaryPickerValue[],
+  previousFqns: string[]
+): GlossaryPickerValue[] => {
+  const previous = new Set(previousFqns);
+
+  return picked.filter(
+    (pick) =>
+      !pick.isGlossaryRoot &&
+      !previous.has(pick.tagFQN) &&
+      isUnapprovedPick(pick)
+  );
+};
+
+export const getGlossaryPickName = (pick: GlossaryPickerValue): string =>
+  pick.displayName || pick.name || pick.tagFQN;
+
 // `childrenCount` is a nested count, so any non-zero value means a chevron.
 export const glossaryTermToTreeNode = (
   term: GlossaryTerm,
@@ -74,6 +130,7 @@ export const glossaryTermToTreeNode = (
     allowSelection: true,
     lazyLoad: true,
     icon: <GlossaryTermIcon size={16} />,
+    suffix: glossaryTermStatusSuffix(term.entityStatus),
     isParentMutuallyExclusive,
     // Declared, not inferred: a lazy branch has no children to infer from.
     hasExclusiveChildren: term.mutuallyExclusive === true && hasChildren,
@@ -129,6 +186,9 @@ export const convertToTreeNodes = (
     icon: <GlossaryTermIcon size={16} />,
     lazyLoad: option.lazyLoad !== false,
     isParentMutuallyExclusive: option.isParentMutuallyExclusive,
+    suffix: option.selectable
+      ? glossaryTermStatusSuffix(option.data?.entityStatus)
+      : undefined,
     data: option.data ? glossaryTermValue(option.data) : undefined,
   }));
 };

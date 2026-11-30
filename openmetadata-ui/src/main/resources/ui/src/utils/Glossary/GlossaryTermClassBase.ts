@@ -43,6 +43,7 @@ export interface GlossaryTermDetailPageTabProps {
   refreshActiveGlossaryTerm?: () => void;
   setAssetModalVisible: (visible: boolean) => void;
   setPreviewAsset: (asset?: EntityDetailsObjectInterface) => void;
+  pendingAssetsPanel?: React.ReactNode;
 }
 
 class GlossaryTermClassBase {

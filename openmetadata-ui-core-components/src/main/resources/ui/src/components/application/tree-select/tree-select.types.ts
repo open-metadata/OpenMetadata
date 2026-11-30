@@ -29,6 +29,8 @@ export interface TreeSelectNode<T = unknown> {
   isParentMutuallyExclusive?: boolean;
   /** Parent id, for selections seeded before that branch is in the tree. */
   parentId?: string;
+  /** Content shown after the label in the tree row, such as a status badge. */
+  suffix?: ReactNode;
   /** Child count displayed as a trailing badge on parent nodes. */
   count?: number;
   /** Set when the loaded children are a truncated page, not the whole branch. */

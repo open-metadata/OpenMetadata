@@ -1,0 +1,24 @@
+{
+  "$id": "https://open-metadata.org/schema/type/pendingGlossaryTerm.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PendingGlossaryTerm",
+  "description": "A glossary term linked to an asset or one of its fields while the term is not Approved. It is held, not applied: it is not among the asset's tags and not in search, and it is shown on the asset once the term is approved.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.PendingGlossaryTerm",
+  "properties": {
+    "glossaryTerm": {
+      "description": "The held glossary term.",
+      "$ref": "entityReference.json"
+    },
+    "entityStatus": {
+      "description": "The held term's current status.",
+      "$ref": "status.json"
+    },
+    "targetFQN": {
+      "description": "Fully qualified name of what the term is held on: the asset itself or one of its fields, such as a column.",
+      "type": "string"
+    }
+  },
+  "required": ["glossaryTerm", "targetFQN"],
+  "additionalProperties": false
+}

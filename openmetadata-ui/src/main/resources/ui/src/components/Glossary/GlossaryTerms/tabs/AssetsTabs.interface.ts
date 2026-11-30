@@ -32,6 +32,8 @@ export interface AssetsTabsProps {
   queryFilter?: string | Record<string, unknown>;
   noDataPlaceholder?: string | AssetNoDataPlaceholderProps;
   addDisabledMessage?: string;
+  /** Overrides the empty state's description when adding assets is allowed. */
+  emptyStateDescription?: string;
   preloadedData?: SearchedDataProps['data'];
   skipSearch?: boolean;
   /**

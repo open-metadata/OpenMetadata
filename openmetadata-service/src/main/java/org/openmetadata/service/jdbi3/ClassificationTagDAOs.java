@@ -735,7 +735,7 @@ public interface ClassificationTagDAOs {
      * by target hash, so showing the term keeps what was sent with it.
      */
     @SqlQuery(
-        "SELECT targetFQNHash, labelType, reason, metadata FROM tag_usage WHERE source = :source AND tagFQNHash = :tagFQNHash "
+        "SELECT targetFQNHash, labelType, reason, metadata, appliedBy FROM tag_usage WHERE source = :source AND tagFQNHash = :tagFQNHash "
             + "AND state = "
             + PENDING_STATE
             + " AND targetFQNHash IN (<targetFQNHashes>)")
@@ -754,6 +754,7 @@ public interface ClassificationTagDAOs {
             new TagLabel()
                 .withLabelType(TagLabel.LabelType.values()[rs.getInt("labelType")])
                 .withReason(rs.getString("reason"))
+                .withAppliedBy(rs.getString("appliedBy"))
                 .withMetadata(
                     metadata == null
                         ? null
@@ -761,6 +762,33 @@ public interface ClassificationTagDAOs {
         return Map.entry(rs.getString("targetFQNHash"), label);
       }
     }
+
+    /** The glossary terms held on the given targets, as target hash to term FQN pairs. */
+    @SqlQuery(
+        "SELECT targetFQNHash, tagFQN FROM tag_usage WHERE source = :source AND state = "
+            + PENDING_STATE
+            + " AND targetFQNHash IN (<targetFQNHashes>)")
+    @RegisterRowMapper(TargetTermMapper.class)
+    List<Map.Entry<String, String>> listPendingTermsOnTargets(
+        @Bind("source") int source, @BindList("targetFQNHashes") List<String> targetFQNHashes);
+
+    class TargetTermMapper implements RowMapper<Map.Entry<String, String>> {
+      @Override
+      public Map.Entry<String, String> map(ResultSet rs, StatementContext ctx) throws SQLException {
+        return Map.entry(rs.getString("targetFQNHash"), rs.getString("tagFQN"));
+      }
+    }
+
+    /** The given targets that show the term: hold it as a label that is not pending. */
+    @SqlQuery(
+        "SELECT targetFQNHash FROM tag_usage WHERE source = :source AND tagFQNHash = :tagFQNHash "
+            + "AND "
+            + NOT_PENDING
+            + " AND targetFQNHash IN (<targetFQNHashes>)")
+    List<String> listShownTargetHashes(
+        @Bind("source") int source,
+        @Bind("tagFQNHash") String tagFQNHash,
+        @BindList("targetFQNHashes") List<String> targetFQNHashes);
 
     /** Drops a term's pending labels on exactly the given targets. */
     default void deletePendingOnTargets(int source, String tagFQN, List<String> targetFQNs) {

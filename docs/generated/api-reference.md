@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2014 endpoints** across 75 resource packages · 2004 carry a summary.
+**2015 endpoints** across 75 resource packages · 2005 carry a summary.
 
 ## (root)
 
@@ -1101,6 +1101,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/glossaryTerms/name/{fqn}/importAsync` | Import glossary term from CSV asynchronously |
 | `GET` | `/v1/glossaryTerms/ontology/data` | Get a bounded page of ontology data clusters |
 | `GET` | `/v1/glossaryTerms/ontology/summary` | Get the bounded ontology health summary |
+| `GET` | `/v1/glossaryTerms/pendingOn/{entityType}/{entityId}` | List the glossary terms held on an asset |
 | `GET` | `/v1/glossaryTerms/relationTypes/usage` | Get usage counts for all relation types |
 | `PUT` | `/v1/glossaryTerms/restore` | Restore a soft deleted glossary term |
 | `GET` | `/v1/glossaryTerms/search` | Search glossary terms with pagination |

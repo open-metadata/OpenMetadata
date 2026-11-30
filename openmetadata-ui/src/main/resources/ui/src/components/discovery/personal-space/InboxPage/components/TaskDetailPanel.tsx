@@ -29,6 +29,7 @@ import PermissionPlaceholder from '../../../../../components/common/EmptyPlaceho
 import SomethingWentWrongPlaceholder from '../../../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../../../components/common/Loader/Loader';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
+import GlossaryTermApprovalPendingAssets from '../../../../../components/governance/glossary/GlossaryTermApprovalPendingAssets/GlossaryTermApprovalPendingAssets';
 import { INCIDENT_TASK_TYPES } from '../../../../../constants/Task.constant';
 import { usePermissionProvider } from '../../../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../../../context/PermissionProvider/PermissionProvider.interface';
@@ -925,6 +926,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           isLoading={isAboutLoading}
           task={task}
         />
+        <GlossaryTermApprovalPendingAssets task={task} />
         {LegacyPanel ? (
           <LegacyPanel id={task.id} task={task} />
         ) : (

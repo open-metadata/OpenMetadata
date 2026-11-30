@@ -325,6 +325,18 @@ export const removeAssetsFromGlossaryTerm = async (
   return response.data;
 };
 
+export const getGlossaryTermPendingAssets = async (
+  termId: string,
+  params?: { limit?: number; after?: string }
+) => {
+  const response = await APIClient.get<PagingResponse<EntityReference[]>>(
+    `/glossaryTerms/${termId}/pendingAssets`,
+    { params }
+  );
+
+  return response.data;
+};
+
 export const getGlossaryTermAssets = async (
   termId: string,
   limit = 100,

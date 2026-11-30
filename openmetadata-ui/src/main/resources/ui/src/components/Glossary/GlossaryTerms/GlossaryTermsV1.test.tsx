@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityTabs } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/entity/type';
@@ -20,6 +20,7 @@ import {
   MOCK_ASSETS_DATA,
   MOCK_PERMISSIONS,
 } from '../../../mocks/Glossary.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import {
   fetchEntityActivityCountInto,
   fetchEntityTaskCountsInto,
@@ -83,6 +84,13 @@ jest.mock('../../../rest/searchAPI', () => ({
       total: { value: MOCK_ASSETS_DATA.data?.hits?.total?.value || 0 },
     },
   }),
+}));
+
+jest.mock('../../../rest/glossaryAPI', () => ({
+  getGlossaryTermPendingAssets: jest
+    .fn()
+    .mockResolvedValue({ data: [], paging: { total: 0 } }),
+  removeAssetsFromGlossaryTerm: jest.fn(),
 }));
 
 jest.mock('./tabs/AssetsTabs.component', () =>
@@ -175,7 +183,7 @@ jest.mock('../../Customization/GenericProvider/GenericProvider', () => ({
 
 describe('Test Glossary-term component', () => {
   it('Should render overview tab when activeTab is undefined', async () => {
-    render(<GlossaryTerms {...mockProps} />);
+    renderWithQueryClient(<GlossaryTerms {...mockProps} />);
 
     expect(screen.getByTestId('glossary-term')).toBeInTheDocument();
 
@@ -200,7 +208,7 @@ describe('Test Glossary-term component', () => {
       version: 'glossaryVersion',
     });
 
-    render(<GlossaryTerms {...mockProps} />);
+    renderWithQueryClient(<GlossaryTerms {...mockProps} />);
 
     const tabs = await screen.findAllByRole('tab');
 
@@ -229,7 +237,7 @@ describe('Test Glossary-term component', () => {
       version: undefined,
     });
 
-    render(<GlossaryTerms {...mockProps} />);
+    renderWithQueryClient(<GlossaryTerms {...mockProps} />);
 
     await screen.findByTestId('glossary-term');
 
@@ -252,7 +260,9 @@ describe('Test Glossary-term component', () => {
       version: undefined,
     });
 
-    render(<GlossaryTerms {...mockProps} isVersionView={false} />);
+    renderWithQueryClient(
+      <GlossaryTerms {...mockProps} isVersionView={false} />
+    );
 
     await screen.findByTestId('glossary-term');
 
@@ -275,7 +285,7 @@ describe('Test Glossary-term component', () => {
       version: '0.1',
     });
 
-    render(<GlossaryTerms {...mockProps} isVersionView />);
+    renderWithQueryClient(<GlossaryTerms {...mockProps} isVersionView />);
 
     await screen.findByTestId('glossary-term');
 
@@ -293,7 +303,7 @@ describe('GlossaryTermsV1 ViewCustomFields permission', () => {
       glossaryTermClassBase,
       'getGlossaryTermDetailPageTabs'
     );
-    render(<GlossaryTerms {...mockProps} />);
+    renderWithQueryClient(<GlossaryTerms {...mockProps} />);
 
     return tabsSpy;
   };

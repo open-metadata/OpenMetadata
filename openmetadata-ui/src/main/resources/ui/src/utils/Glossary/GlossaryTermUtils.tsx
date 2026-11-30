@@ -23,6 +23,7 @@ import { COMMON_RESIZABLE_PANEL_CONFIG } from '../../constants/ResizablePanel.co
 import { EntityTabs, EntityType } from '../../enums/entity.enum';
 import { EntityStatus } from '../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../generated/system/ui/page';
+import { getTermAssetAccess, TermAssetAccess } from '../GlossaryPureUtils';
 import i18n from '../i18next/LocalUtil';
 import type { GlossaryTermDetailPageTabProps } from './GlossaryTermClassBase';
 
@@ -118,25 +119,19 @@ export const getGlossaryTermDetailPageTabs = (
     refreshActiveGlossaryTerm,
     setAssetModalVisible,
     setPreviewAsset,
+    pendingAssetsPanel,
   } = props;
 
-  // Pending terms can still reach Approved, while terminal states cannot. The disabled copy must
-  // distinguish a temporary workflow gate from a permanent restriction.
+  // Assets linked to a term that is not Approved are held, and shown once it is approved.
   const glossaryTermStatus = glossaryTerm.entityStatus ?? EntityStatus.Approved;
-  const isTermPendingApproval =
-    glossaryTermStatus === EntityStatus.Draft ||
-    glossaryTermStatus === EntityStatus.InReview;
-  const assetsAddDisabledKey = isTermPendingApproval
-    ? 'message.assets-add-disabled-term-status'
-    : 'message.assets-add-restricted-term-status';
-  const assetsAddDisabledMessage =
-    glossaryTermStatus === EntityStatus.Approved
-      ? undefined
-      : i18n.t(assetsAddDisabledKey, {
-          status: i18n.t(`label.${kebabCase(glossaryTermStatus)}`, {
-            defaultValue: glossaryTermStatus,
-          }),
-        });
+  const statusLabel = i18n.t(`label.${kebabCase(glossaryTermStatus)}`, {
+    defaultValue: glossaryTermStatus,
+  });
+  const termAssetAccess = getTermAssetAccess(glossaryTermStatus);
+  const assetsHeldDescription =
+    termAssetAccess === TermAssetAccess.Held
+      ? i18n.t('message.assets-add-held-term-status', { status: statusLabel })
+      : undefined;
 
   const buildOverviewTab = (): TabProps => ({
     label: (
@@ -185,17 +180,20 @@ export const getGlossaryTermDetailPageTabs = (
         firstPanel={{
           className: 'glossary-term-resizable-panel-container',
           children: (
-            <AssetsTabs
-              addDisabledMessage={assetsAddDisabledMessage}
-              assetCount={assetCount}
-              entityFqn={glossaryTerm.fullyQualifiedName ?? ''}
-              isSummaryPanelOpen={Boolean(previewAsset)}
-              permissions={assetPermissions}
-              ref={assetTabRef}
-              onAddAsset={() => setAssetModalVisible(true)}
-              onAssetClick={handleAssetClick}
-              onRemoveAsset={handleAssetSave}
-            />
+            <>
+              {pendingAssetsPanel}
+              <AssetsTabs
+                assetCount={assetCount}
+                emptyStateDescription={assetsHeldDescription}
+                entityFqn={glossaryTerm.fullyQualifiedName ?? ''}
+                isSummaryPanelOpen={Boolean(previewAsset)}
+                permissions={assetPermissions}
+                ref={assetTabRef}
+                onAddAsset={() => setAssetModalVisible(true)}
+                onAssetClick={handleAssetClick}
+                onRemoveAsset={handleAssetSave}
+              />
+            </>
           ),
           flex: 0.7,
           minWidth: 700,

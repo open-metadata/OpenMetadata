@@ -67,13 +67,14 @@ import { searchQuery, searchQueryPost } from '../../../rest/searchAPI';
 import { addAssetsToTags, getTagByFqn } from '../../../rest/tagAPI';
 import { getAssetsPageQuickFilters } from '../../../utils/AdvancedSearchPureUtils';
 import { getDomainDryRunImpacts } from '../../../utils/Domain/DomainDryRunUtils';
+import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import { getCombinedQueryFilterObject } from '../../../utils/ExplorePage/ExplorePageUtils';
 import {
   getAggregations,
   getQuickFilterQuery,
 } from '../../../utils/ExplorePureUtils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
 import {
   CSVExportJob,
   CSVExportWebsocketResponse,
@@ -516,6 +517,18 @@ export const useAssetSelectionState = ({
       }
 
       await processSaveResponse(res);
+      // A glossary term that is not Approved yet is held on the assets, not shown on them.
+      const heldCount =
+        (res as BulkOperationResult | undefined)
+          ?.numberOfRowsPendingTermApproval ?? 0;
+      if (type === AssetsOfEntity.GLOSSARY && heldCount > 0) {
+        showInfoToast(
+          t('message.assets-held-until-term-approved', {
+            count: heldCount,
+            term: getEntityName(activeEntity),
+          })
+        );
+      }
     } catch (err) {
       handleSaveError(err);
     } finally {
@@ -523,7 +536,14 @@ export const useAssetSelectionState = ({
       earlyActivitiesRef.current.clear();
       setIsSaveLoading(false);
     }
-  }, [activeEntity, selectedItems, type, processSaveResponse, handleSaveError]);
+  }, [
+    activeEntity,
+    selectedItems,
+    type,
+    processSaveResponse,
+    handleSaveError,
+    t,
+  ]);
 
   const onSaveAction = useCallback(() => {
     handleSave();

@@ -69,6 +69,10 @@
       "description": "Rows accepted as change requests awaiting approval; counted in numberOfRowsPassed but not yet published.",
       "$ref": "#/definitions/rowCount"
     },
+    "numberOfRowsPendingTermApproval" : {
+      "description": "Rows whose glossary term is not Approved yet: the term is kept as pending on the asset and shown once the term is approved. Counted in numberOfRowsPassed.",
+      "$ref": "#/definitions/rowCount"
+    },
     "successRequest": {
       "description": "Request that can be processed successfully.",
       "type": "array",

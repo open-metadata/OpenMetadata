@@ -134,6 +134,33 @@ describe('TreeSelect', () => {
     expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
   });
 
+  it('shows a node suffix after its label, and nothing for a node without one', async () => {
+    render(
+      <TreeSelect
+        isOpen
+        fetchData={vi.fn().mockResolvedValue({
+          nodes: [
+            {
+              id: 'held',
+              label: 'Churn Risk',
+              value: 'held',
+              isLeaf: true,
+              suffix: <span>In Review</span>,
+            },
+            { id: 'plain', label: 'Revenue', value: 'plain', isLeaf: true },
+          ],
+        })}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByText('Churn Risk')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tree-select-node-suffix')).toHaveLength(1);
+    expect(screen.getByTestId('tree-select-node-suffix')).toHaveTextContent(
+      'In Review'
+    );
+  });
+
   it('fetches the root when the picker first opens', async () => {
     const fetchData = fetchNodes();
     const { rerender } = renderCustomTrigger(fetchData, false);

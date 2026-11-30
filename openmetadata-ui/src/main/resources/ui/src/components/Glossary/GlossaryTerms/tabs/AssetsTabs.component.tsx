@@ -411,6 +411,7 @@ const AssetsTabs = forwardRef(
       type = AssetsOfEntity.GLOSSARY,
       noDataPlaceholder,
       addDisabledMessage,
+      emptyStateDescription,
       entityFqn,
       assetCount,
       preloadedData,
@@ -909,6 +910,13 @@ const AssetsTabs = forwardRef(
       fetchOutputPorts();
     }, [fetchOutputPorts]);
 
+    const emptyDescription =
+      addDisabledMessage ??
+      emptyStateDescription ??
+      t('message.link-assets-description', {
+        entity: getEntityTypeString(type),
+      });
+
     const assetErrorPlaceHolder = useMemo(() => {
       if (isObject(noDataPlaceholder) || searchValue) {
         const searchMessage =
@@ -947,12 +955,7 @@ const AssetsTabs = forwardRef(
                   ]
                 : undefined
             }
-            description={
-              addDisabledMessage ??
-              t('message.link-assets-description', {
-                entity: getEntityTypeString(type),
-              })
-            }
+            description={emptyDescription}
             icon={<AssetRegistry className="tw:text-utility-brand-600" />}
             title={t('label.no-assets-linked-yet')}
           />
@@ -962,6 +965,7 @@ const AssetsTabs = forwardRef(
       searchValue,
       noDataPlaceholder,
       addDisabledMessage,
+      emptyDescription,
       permissions,
       onAddAsset,
       isEntityDeleted,

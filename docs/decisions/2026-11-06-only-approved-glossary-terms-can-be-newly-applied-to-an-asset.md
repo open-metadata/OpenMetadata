@@ -3,10 +3,11 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-06 (initial) · v2 2026-11-17 (held edits are checked when staged;
   only newly applied terms are looked up) · v3 2026-11-19 (a term that is not Approved is kept as
-  pending instead of refused, and shown when it is approved)
+  pending instead of refused, and shown when it is approved) · v4 2026-11-30 (any status can be
+  linked from the UI too; held links are reported and readable; approval writes as the linker)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `GlossaryTermApprovedTaggingIT`, `ChangeRequestUnapprovedTermIT`,
-  `ApprovedGlossaryTermGuardTest`
+  `ApprovedGlossaryTermGuardTest`, `GlossaryTermPendingAssets.spec.ts`
 - **Related:** open-metadata/OpenMetadata#37164, open-metadata/OpenMetadata#37256
 
 ## Context
@@ -111,3 +112,31 @@ any other, and when it is published the term is held back as above. dbt no longe
 that is not Approved (#37256); the server holds it. CSV import, of entities and of columns, keeps
 its per-row refusal. Labels a
 term already had before this change are left as they are.
+
+## Amendment — the UI links any term, shows what is held, and approval writes as the linker
+
+v3 left the UI behind the API: the API held a term that is not Approved, but the UI still refused
+to link one, and nothing in the UI showed what was held. This amendment brings the UI to the API
+and supersedes the v1 Context and Consequences lines saying the UI disables "Add assets" and that a
+term's `assets/add` rejects a term that is not Approved.
+
+- **Linking.** A term in any status can be linked to any asset, from the API or the UI: the term's
+  "Add assets", and the asset's glossary picker, whose search now finds terms in every status, as
+  browsing it already did (the hierarchy search no longer filters on `entityStatus`). The picker
+  marks a term that is not Approved with its status. The link is held as v3 describes.
+- **A held link changes nothing on the asset.** It records no version and no change event, so no
+  workflow starts.
+- **What is held is visible where it is managed.** `assets/add` reports the assets it held in
+  `numberOfRowsPendingTermApproval`, and marks each one, so a client can tell held from applied. The
+  term page lists its held assets (`pendingAssets`) and can take one back (`assets/remove`).
+  `GET /v1/glossaryTerms/pendingOn/{entityType}/{entityId}` lists the terms held on an asset and on
+  its own fields, each with its status and target, for the asset page. The asset's own response,
+  its search document and Explore still never carry a held term.
+- **Approval writes as the person who linked the term.** Each asset's held links are written as one
+  edit per person who made them (`tag_usage.appliedBy`), so the version and change event name that
+  person, and the asset's workflows run as for their own edit; a bot that linked follows the bot
+  rules of its workflows' `triggeringBots`. The link was authorized, and held for approval where a
+  workflow gates the asset, when it was made, so the write is neither authorized nor gated again. A
+  link whose author no longer exists is written as `governance-bot`.
+- **Unchanged:** a term that leaves Approved after it was applied stays on its assets (v1).
+

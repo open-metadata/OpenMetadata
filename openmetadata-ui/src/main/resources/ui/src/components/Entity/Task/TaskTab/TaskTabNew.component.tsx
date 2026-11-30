@@ -169,6 +169,7 @@ import {
   isRejectTransition,
 } from '../../../discovery/personal-space/InboxPage/taskList.utils';
 import { rankByIncidentStage } from '../../../discovery/personal-space/InboxPage/taskResolve.utils';
+import GlossaryTermApprovalPendingAssets from '../../../governance/glossary/GlossaryTermApprovalPendingAssets/GlossaryTermApprovalPendingAssets';
 import ChangeRequestChangesById from '../../../PendingChanges/ChangeRequestChanges/ChangeRequestChangesById.component';
 import LifecycleApprovalCard from '../LifecycleApprovalCard/LifecycleApprovalCard';
 import { getLifecycleMove } from '../LifecycleApprovalCard/LifecycleApprovalCard.utils';
@@ -2239,6 +2240,7 @@ export const TaskTabNew = ({
       ) : (
         proposedChangesSection
       )}
+      <GlossaryTermApprovalPendingAssets task={task} />
       <TaskReviewVotes currentUserId={currentUser?.id} task={task} />
       <div>
         {renderFeedbackOrTaskPayload()}
