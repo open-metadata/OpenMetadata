@@ -99,8 +99,8 @@ class ChangeRequestDaoIT {
   }
 
   // Regression for the pending-changes indicator: the status-unfiltered LIMIT must not hide open
-  // requests behind a wall of closed rows, and the status-filtered query must surface all open
-  // ones.
+  // requests behind a wall of closed rows, and the status-filtered whole-set read must surface all
+  // open ones.
   @Test
   void openRequestsAreNotHiddenByClosedHistory() {
     UUID entityId = UUID.randomUUID();
@@ -129,26 +129,25 @@ class ChangeRequestDaoIT {
     assertEquals(50, legacyPage.size());
     assertTrue(legacyPage.stream().allMatch(r -> r.getStatus() == ChangeRequestStatus.APPLIED));
 
-    // The status-filtered query returns exactly the 4 open rows, newest first.
+    // The whole-open-set query the indicator now uses returns exactly the 4 open rows, regardless
+    // of the wall of closed history. It has no ORDER BY, so compare as a set.
     List<ChangeRequest> openPage =
         dao()
-            .listByEntityAndStatuses(
-                entityId,
-                List.of(ChangeRequestStatus.PENDING.value(), ChangeRequestStatus.APPROVED.value()),
-                50);
+            .listByEntitiesAndStatuses(
+                List.of(entityId.toString()),
+                List.of(ChangeRequestStatus.PENDING.value(), ChangeRequestStatus.APPROVED.value()));
     assertEquals(4, openPage.size());
-    assertEquals(pendingIds, openPage.stream().map(ChangeRequest::getId).toList());
+    assertEquals(
+        new java.util.HashSet<>(pendingIds),
+        new java.util.HashSet<>(openPage.stream().map(ChangeRequest::getId).toList()));
     assertTrue(openPage.stream().allMatch(r -> r.getStatus() == ChangeRequestStatus.PENDING));
-    // Ordering is newest-first by updatedAt.
-    for (int i = 1; i < openPage.size(); i++) {
-      assertTrue(openPage.get(i - 1).getUpdatedAt() > openPage.get(i).getUpdatedAt());
-    }
 
     // A Pending-only filter returns the same 4.
     assertEquals(
         4,
         dao()
-            .listByEntityAndStatuses(entityId, List.of(ChangeRequestStatus.PENDING.value()), 50)
+            .listByEntitiesAndStatuses(
+                List.of(entityId.toString()), List.of(ChangeRequestStatus.PENDING.value()))
             .size());
   }
 }

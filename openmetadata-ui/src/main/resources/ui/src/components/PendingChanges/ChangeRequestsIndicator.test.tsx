@@ -162,9 +162,7 @@ describe('ChangeRequestsIndicator', () => {
   });
 
   it('shows no button when no request is open', async () => {
-    (getChangeRequestsForEntity as jest.Mock).mockResolvedValue([
-      request({ status: ChangeRequestStatus.Applied }),
-    ]);
+    (getChangeRequestsForEntity as jest.Mock).mockResolvedValue([]);
 
     await renderIndicator();
 
@@ -173,23 +171,20 @@ describe('ChangeRequestsIndicator', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('requests only open statuses from the server', async () => {
+  it('requests only the open group from the server', async () => {
     (getChangeRequestsForEntity as jest.Mock).mockResolvedValue([request({})]);
 
     await renderIndicator();
 
-    expect(getChangeRequestsForEntity).toHaveBeenCalledWith('entity-1', 50, [
-      ChangeRequestStatus.Pending,
-      ChangeRequestStatus.Approved,
-    ]);
+    expect(getChangeRequestsForEntity).toHaveBeenCalledWith('entity-1', 'open');
   });
 
-  it('counts only open requests even when the server returns closed ones', async () => {
-    // After the fix the server filters by status, but the client-side filter stays as a safety
-    // net: a closed request in the response must not inflate the badge.
+  it('shows the badge count for each open request the server returns', async () => {
+    // The server owns the open set, so the indicator renders whatever it returns and the badge
+    // cannot disagree with the server about what "open" means.
     (getChangeRequestsForEntity as jest.Mock).mockResolvedValue([
-      request({ id: 'cr-open', status: ChangeRequestStatus.Pending }),
-      request({ id: 'cr-closed', status: ChangeRequestStatus.Applied }),
+      request({ id: 'cr-1' }),
+      request({ id: 'cr-2', requestedBy: 'bob' }),
     ]);
 
     await renderIndicator();
@@ -197,7 +192,7 @@ describe('ChangeRequestsIndicator', () => {
     expect(screen.getByTestId('pending-change-requests')).toHaveTextContent(
       'label.pending-changes'
     );
-    expect(screen.getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
   });
 
   it('opens the review of every pending change, grouped by field', async () => {

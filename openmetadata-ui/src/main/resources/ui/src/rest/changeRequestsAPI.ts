@@ -15,10 +15,7 @@ import { PagingResponse } from 'Models';
 import { WithdrawChangeRequest } from '../generated/api/governance/withdrawChangeRequest';
 import { ApprovalDecision } from '../generated/governance/changeRequest/approvalDecision';
 import { ChangeLifecycleEvent } from '../generated/governance/changeRequest/changeLifecycleEvent';
-import {
-  ChangeRequest,
-  ChangeRequestStatus,
-} from '../generated/governance/changeRequest/changeRequest';
+import { ChangeRequest } from '../generated/governance/changeRequest/changeRequest';
 import { ChangeRevision } from '../generated/governance/changeRequest/changeRevision';
 import APIClient from './axiosClient';
 
@@ -26,17 +23,18 @@ const BASE_URL = '/changeRequests';
 
 /**
  * Change requests on one asset that the caller may see: admins, owners and reviewers see every
- * request, anyone else only their own. Newest first. Pass {@code statuses} to filter server-side
- * (before the page limit) so closed requests cannot crowd open ones out of the page.
+ * request, anyone else only their own. Newest first. Pass {@code statusGroup='open'} to read only
+ * the open (Pending/Approved) requests the server owns, so closed history cannot crowd them out of
+ * the page; the open set is read whole and needs no paging.
  */
 export const getChangeRequestsForEntity = async (
   entityId: string,
-  limit = 50,
-  statuses?: ChangeRequestStatus[]
+  statusGroup?: 'open',
+  limit = 50
 ): Promise<ChangeRequest[]> => {
   const params: Record<string, string | number> = { entityId, limit };
-  if (statuses && statuses.length > 0) {
-    params.statuses = statuses.join(',');
+  if (statusGroup) {
+    params.statusGroup = statusGroup;
   }
   const response = await APIClient.get<PagingResponse<ChangeRequest[]>>(
     BASE_URL,

@@ -59,13 +59,19 @@ public final class ChangeRequestVisibility {
       SecurityContext securityContext,
       UUID entityId,
       String requestedBy,
-      List<String> statuses,
+      boolean openOnly,
       int limit) {
     String caller = securityContext.getUserPrincipal().getName();
     List<ChangeRequest> visible;
     if (entityId != null) {
-      visible = listForEntity(authorizer, securityContext, entityId, caller, statuses, limit);
+      visible = listForEntity(authorizer, securityContext, entityId, caller, openOnly, limit);
     } else if (requestedBy != null) {
+      if (openOnly) {
+        // The open group is the asset-page listing, which is per-entity and reads the whole open
+        // set; the requester listing is a different screen and is not filtered here, so a caller
+        // combining the two learns it was not ignored rather than getting a confusing partial page.
+        throw new BadRequestException("'statusGroup=open' cannot be combined with 'requestedBy'");
+      }
       visible = listForRequester(caller, requestedBy, limit);
     } else {
       throw new BadRequestException("Filter change requests by entityId or requestedBy");
@@ -239,44 +245,39 @@ public final class ChangeRequestVisibility {
       SecurityContext securityContext,
       UUID entityId,
       String caller,
-      List<String> statuses,
+      boolean openOnly,
       int limit) {
-    boolean statusFilter = statuses != null && !statuses.isEmpty();
     var dao = ChangeRequestService.dao().changeRequestDAO();
-    // Filter status inside SQL, before LIMIT, so closed requests (whose updatedAt is bumped on
-    // every decision and which are never deleted) cannot crowd open requests out of the page.
+    // The asset page asks one question: which change requests on this asset are still open and
+    // visible to me. The open set is bounded (an intercepted request is unique per asset and
+    // requester, and Approved only lasts until it is applied), so read it whole with the existing
+    // status-filtered query and apply the visibility check over the full set. Closed history
+    // cannot crowd the open set out of a page, and no over-fetch or limit is needed.
+    // The all-statuses listing keeps its legacy behavior (newest N rows), as the screens that need
+    // closed history read through it.
     List<ChangeRequest> all =
-        statusFilter
-            ? dao.listByEntityAndStatuses(entityId, statuses, limit)
+        openOnly
+            ? dao.listByEntitiesAndStatuses(
+                List.of(entityId.toString()), ChangeRequestService.openStatusValues())
             : dao.listByEntity(entityId, limit);
     List<ChangeRequest> visible = all;
     if (!all.isEmpty()) {
       ResourceContext<?> entity = authorizeEntityView(authorizer, securityContext, all.get(0));
       if (!seesAll(caller, entity)) {
-        // The SQL LIMIT runs before the visibility filter, so other users' requests can fill the
-        // page and crowd the caller's own out. With a status filter the matching set is small (an
-        // entity holds at most one open intercepted request per requester), so when the limited
-        // page is full, over-fetch every matching row, filter to what the caller may see, then
-        // re-apply the ordering and limit the SQL would have applied.
-        boolean overFetched = false;
-        if (statusFilter && all.size() == limit) {
-          all = dao.listByEntitiesAndStatuses(List.of(entityId.toString()), statuses);
-          overFetched = true;
-        }
         Set<UUID> reviewable = reviewableTasks(authorizer, securityContext, all);
         visible =
             all.stream()
                 .filter(
                     r -> caller.equals(r.getRequestedBy()) || reviewable.contains(r.getTaskId()))
                 .toList();
-        if (overFetched) {
-          visible =
-              visible.stream()
-                  .sorted(Comparator.comparingLong(ChangeRequest::getUpdatedAt).reversed())
-                  .limit(limit)
-                  .toList();
-        }
       }
+    }
+    if (openOnly) {
+      // listByEntitiesAndStatuses has no ORDER BY; the asset page is newest first.
+      visible =
+          visible.stream()
+              .sorted(Comparator.comparingLong(ChangeRequest::getUpdatedAt).reversed())
+              .toList();
     }
     return visible;
   }

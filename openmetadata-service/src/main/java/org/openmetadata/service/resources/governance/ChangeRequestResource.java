@@ -34,8 +34,6 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
-import java.util.Arrays;
-import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.api.governance.OverrideChangeRequest;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
@@ -83,16 +81,17 @@ public class ChangeRequestResource {
       @Parameter(description = "Requester user name") @QueryParam("requestedBy") String requestedBy,
       @Parameter(
               description =
-                  "Filter by status, comma-separated (e.g. Pending,Approved). "
-                      + "Allowed values: Pending, Approved, Applied, Rejected, Conflicted, Withdrawn,"
-                      + " Cancelled, Superseded")
-          @QueryParam("statuses")
-          String statuses,
+                  "Group change requests by status. 'open' returns only Pending and Approved"
+                      + " requests for the asset (the asset-page listing); the server owns the"
+                      + " group, so the client does not pin the open statuses. Only with entityId;"
+                      + " combined with requestedBy it is rejected with a 400.")
+          @QueryParam("statusGroup")
+          String statusGroup,
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit) {
-    List<String> statusValues = parseStatuses(statuses);
+    boolean openOnly = parseStatusGroup(statusGroup);
     return new ResultList<>(
         ChangeRequestVisibility.list(
-                authorizer, securityContext, entityId, requestedBy, statusValues, limit)
+                authorizer, securityContext, entityId, requestedBy, openOnly, limit)
             .stream()
             .map(McpServerMasker::maskChangeRequest)
             .toList());
@@ -244,33 +243,19 @@ public class ChangeRequestResource {
   }
 
   /**
-   * Parses the comma-separated {@code statuses} query param into the stored {@link
-   * ChangeRequestStatus} values. Null or blank yields an empty list (no filter, legacy behavior);
-   * an unknown token surfaces a 400 so callers see a clear error instead of an opaque empty
-   * result.
+   * Parses the {@code statusGroup} query param. Null or blank yields {@code false} (the legacy
+   * all-statuses listing). {@code open} yields {@code true} (only Pending and Approved requests,
+   * owned by the service so the client does not pin the set). An unknown token surfaces a 400 so a
+   * caller sees a clear error instead of an opaque empty result.
    */
-  static List<String> parseStatuses(String statuses) {
-    if (statuses == null || statuses.isBlank()) {
-      return List.of();
+  static boolean parseStatusGroup(String statusGroup) {
+    if (statusGroup == null || statusGroup.isBlank()) {
+      return false;
     }
-    return Arrays.stream(statuses.split(","))
-        .map(String::trim)
-        .filter(token -> !token.isEmpty())
-        .map(
-            token -> {
-              try {
-                return ChangeRequestStatus.fromValue(token).value();
-              } catch (IllegalArgumentException e) {
-                throw new BadRequestException(
-                    "Invalid 'statuses' value '"
-                        + token
-                        + "'. Allowed values: "
-                        + Arrays.stream(ChangeRequestStatus.values())
-                            .map(ChangeRequestStatus::value)
-                            .toList());
-              }
-            })
-        .distinct()
-        .toList();
+    if ("open".equalsIgnoreCase(statusGroup.trim())) {
+      return true;
+    }
+    throw new BadRequestException(
+        "Invalid 'statusGroup' value '" + statusGroup.trim() + "'. Allowed values: open");
   }
 }

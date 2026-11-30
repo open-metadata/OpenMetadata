@@ -13,83 +13,58 @@
 
 package org.openmetadata.service.resources.governance;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.BadRequestException;
-import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 
 /**
- * Unit tests for the {@code statuses} query param parsing in {@link ChangeRequestResource}. The
- * param is a comma-separated list of {@link ChangeRequestStatus} values; an unknown token must
- * surface a 400 instead of an opaque empty result.
+ * Unit tests for the {@code statusGroup} query param parsing in {@link ChangeRequestResource}. The
+ * param is a single group token the server owns; {@code open} selects the open (Pending/Approved)
+ * set, anything else surfaces a 400 so a caller sees a clear error instead of an opaque empty
+ * result.
  */
 class ChangeRequestResourceTest {
 
   @Test
   void nullParamYieldsNoFilter() {
-    assertTrue(ChangeRequestResource.parseStatuses(null).isEmpty());
+    assertFalse(ChangeRequestResource.parseStatusGroup(null));
   }
 
   @Test
   void blankParamYieldsNoFilter() {
-    assertTrue(ChangeRequestResource.parseStatuses("").isEmpty());
-    assertTrue(ChangeRequestResource.parseStatuses("   ").isEmpty());
+    assertFalse(ChangeRequestResource.parseStatusGroup(""));
+    assertFalse(ChangeRequestResource.parseStatusGroup("   "));
   }
 
   @Test
-  void singleStatusIsParsed() {
-    assertEquals(List.of("Pending"), ChangeRequestResource.parseStatuses("Pending"));
+  void openGroupIsParsed() {
+    assertTrue(ChangeRequestResource.parseStatusGroup("open"));
   }
 
   @Test
-  void multipleStatusesAreParsedInOrder() {
-    assertEquals(
-        List.of("Pending", "Approved"), ChangeRequestResource.parseStatuses("Pending,Approved"));
+  void openGroupIsCaseInsensitiveAndTrimmed() {
+    assertTrue(ChangeRequestResource.parseStatusGroup("  Open  "));
+    assertTrue(ChangeRequestResource.parseStatusGroup("OPEN"));
   }
 
   @Test
-  void surroundingSpacesAreTrimmed() {
-    assertEquals(
-        List.of("Pending", "Approved"),
-        ChangeRequestResource.parseStatuses("  Pending ,  Approved  "));
-  }
-
-  @Test
-  void emptyTokensAreDropped() {
-    assertEquals(List.of("Pending"), ChangeRequestResource.parseStatuses("Pending,,"));
-    assertEquals(
-        List.of("Pending", "Approved"), ChangeRequestResource.parseStatuses(",Pending,Approved,"));
-  }
-
-  @Test
-  void duplicateStatusesAreDeduplicated() {
-    assertEquals(List.of("Pending"), ChangeRequestResource.parseStatuses("Pending,Pending"));
-  }
-
-  @Test
-  void unknownStatusThrowsBadRequest() {
-    BadRequestException e =
-        assertThrows(BadRequestException.class, () -> ChangeRequestResource.parseStatuses("Nope"));
-    assertTrue(e.getMessage().contains("Nope"));
-    assertTrue(e.getMessage().contains("Pending"));
-  }
-
-  @Test
-  void unknownStatusAmongValidOnesThrowsBadRequest() {
+  void unknownGroupThrowsBadRequest() {
     BadRequestException e =
         assertThrows(
-            BadRequestException.class, () -> ChangeRequestResource.parseStatuses("Pending,Nope"));
+            BadRequestException.class, () -> ChangeRequestResource.parseStatusGroup("Nope"));
     assertTrue(e.getMessage().contains("Nope"));
+    assertTrue(e.getMessage().contains("open"));
   }
 
   @Test
-  void everyStatusValueIsAccepted() {
-    for (ChangeRequestStatus status : ChangeRequestStatus.values()) {
-      assertEquals(List.of(status.value()), ChangeRequestResource.parseStatuses(status.value()));
-    }
+  void closedGroupIsNotSupported() {
+    // Only the open group is exposed; a closed group is a 400 rather than a silent empty page.
+    BadRequestException e =
+        assertThrows(
+            BadRequestException.class, () -> ChangeRequestResource.parseStatusGroup("closed"));
+    assertTrue(e.getMessage().contains("closed"));
   }
 }

@@ -30,7 +30,6 @@ import static org.mockito.Mockito.when;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -53,8 +52,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
 /**
- * Unit tests for the change request list visibility rules, focused on the status-filtering and
- * over-fetch behavior that keeps open requests from being hidden by closed ones.
+ * Unit tests for the change request list visibility rules, focused on the open-group whole-set
+ * read that keeps open requests from being hidden by closed ones.
  */
 class ChangeRequestVisibilityTest {
   private static final String ADMIN = "admin";
@@ -62,7 +61,6 @@ class ChangeRequestVisibilityTest {
   private static final String BOB = "bob";
   private static final UUID ENTITY_ID = UUID.randomUUID();
   private static final int LIMIT = 50;
-  private static final List<String> OPEN_STATUSES = List.of("Pending", "Approved");
 
   private MockedStatic<Entity> entity;
   private MockedStatic<SubjectContext> subjectContextStatic;
@@ -153,100 +151,89 @@ class ChangeRequestVisibilityTest {
   }
 
   @Test
-  void statusFilterUsesTheStatusFilteredDaoQuery() {
+  void openGroupReadsTheWholeOpenSetWithTheStatusFilteredQuery() {
     asAdmin();
     List<ChangeRequest> pending = bobPending(2, 1000L);
-    when(requests.listByEntityAndStatuses(eq(ENTITY_ID), eq(OPEN_STATUSES), eq(LIMIT)))
+    when(requests.listByEntitiesAndStatuses(
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues())))
         .thenReturn(pending);
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, ENTITY_ID, null, OPEN_STATUSES, LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, true, LIMIT);
 
-    assertEquals(ids(pending), ids(result));
-    verify(requests).listByEntityAndStatuses(eq(ENTITY_ID), eq(OPEN_STATUSES), eq(LIMIT));
+    assertEquals(new java.util.HashSet<>(ids(pending)), new java.util.HashSet<>(ids(result)));
+    verify(requests)
+        .listByEntitiesAndStatuses(
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues()));
     verify(requests, never()).listByEntity(any(), anyInt());
-    verify(requests, never()).listByEntitiesAndStatuses(any(), any());
   }
 
   @Test
-  void statusFilterKeepsOpenRequestsThatClosedHistoryWouldHaveHidden() {
+  void openGroupKeepsOpenRequestsThatClosedHistoryWouldHaveHidden() {
     asAdmin();
     // 51 closed requests (bumped updatedAt) plus 4 pending older than all of them, as in the bug
     // report: without the status filter the newest 50 are all closed and the 4 pending are hidden.
-    // The status-filtered SQL query returns only the 4 open ones.
+    // The open group reads the whole open set, so all 4 open ones surface.
     List<ChangeRequest> pending =
         IntStream.range(0, 4)
             .mapToObj(i -> request(BOB, ChangeRequestStatus.PENDING, 100L + i))
             .toList();
-    when(requests.listByEntityAndStatuses(eq(ENTITY_ID), eq(OPEN_STATUSES), eq(LIMIT)))
+    when(requests.listByEntitiesAndStatuses(
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues())))
         .thenReturn(pending);
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, ENTITY_ID, null, OPEN_STATUSES, LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, true, LIMIT);
 
-    assertEquals(ids(pending), ids(result), "the 4 open requests must all surface");
-    verify(requests).listByEntityAndStatuses(eq(ENTITY_ID), eq(OPEN_STATUSES), eq(LIMIT));
+    assertEquals(
+        new java.util.HashSet<>(ids(pending)),
+        new java.util.HashSet<>(ids(result)),
+        "the 4 open requests must all surface");
+    verify(requests)
+        .listByEntitiesAndStatuses(
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues()));
     verify(requests, never()).listByEntity(any(), anyInt());
-    verify(requests, never()).listByEntitiesAndStatuses(any(), any());
   }
 
   @Test
-  void overFetchKeepsTheCallersOwnRequestWhenOthersFillThePage() {
+  void openGroupAppliesVisibilityOverTheWholeSet() {
     asAlice();
-    // 50 of bob's open requests fill the limited page; alice's own open request is older than all
-    // of them, so without over-fetch it falls outside the page and is hidden.
+    // Bob holds many open requests; alice's own open request is older than all of them. The open
+    // group reads every open row, so alice's own request survives the visibility filter even
+    // though it would have fallen outside a limited page cut before the filter.
     List<ChangeRequest> bobs = bobPending(LIMIT, 10_000L);
     ChangeRequest alices = request(ALICE, ChangeRequestStatus.PENDING, 1L);
-    when(requests.listByEntityAndStatuses(eq(ENTITY_ID), eq(List.of("Pending")), eq(LIMIT)))
-        .thenReturn(bobs);
-    List<ChangeRequest> all = new ArrayList<>(bobs);
+    List<ChangeRequest> all = new java.util.ArrayList<>(bobs);
     all.add(alices);
     when(requests.listByEntitiesAndStatuses(
-            eq(List.of(ENTITY_ID.toString())), eq(List.of("Pending"))))
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues())))
         .thenReturn(all);
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, ENTITY_ID, null, List.of("Pending"), LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, true, LIMIT);
 
     assertEquals(List.of(alices.getId()), ids(result), "alice's own request must not be lost");
-    verify(requests).listByEntityAndStatuses(eq(ENTITY_ID), eq(List.of("Pending")), eq(LIMIT));
-    verify(requests)
-        .listByEntitiesAndStatuses(eq(List.of(ENTITY_ID.toString())), eq(List.of("Pending")));
   }
 
   @Test
-  void overFetchSortsByUpdatedAtDescAndTrimsToLimit() {
-    asAlice();
-    // The caller's own open requests span more than a page; the newest LIMIT of them survive.
-    List<ChangeRequest> alices =
-        IntStream.range(0, LIMIT + 5)
-            .mapToObj(i -> request(ALICE, ChangeRequestStatus.PENDING, 1000L - i))
-            .toList();
-    when(requests.listByEntityAndStatuses(eq(ENTITY_ID), eq(List.of("Pending")), eq(LIMIT)))
-        .thenReturn(alices.subList(0, LIMIT));
+  void openGroupSortsByUpdatedAtDesc() {
+    asAdmin();
+    // listByEntitiesAndStatuses has no ORDER BY; the open group returns newest first.
+    ChangeRequest older = request(BOB, ChangeRequestStatus.PENDING, 100L);
+    ChangeRequest newer = request(BOB, ChangeRequestStatus.PENDING, 200L);
+    ChangeRequest newest = request(BOB, ChangeRequestStatus.PENDING, 300L);
     when(requests.listByEntitiesAndStatuses(
-            eq(List.of(ENTITY_ID.toString())), eq(List.of("Pending"))))
-        .thenReturn(alices);
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues())))
+        .thenReturn(List.of(older, newest, newer));
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, ENTITY_ID, null, List.of("Pending"), LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, true, LIMIT);
 
-    assertEquals(LIMIT, result.size());
-    // Newest first: the page is the LIMIT most recently updated of the caller's own requests.
-    List<ChangeRequest> expected =
-        alices.stream()
-            .sorted((a, b) -> Long.compare(b.getUpdatedAt(), a.getUpdatedAt()))
-            .limit(LIMIT)
-            .toList();
-    assertEquals(ids(expected), ids(result));
+    assertEquals(List.of(newest.getId(), newer.getId(), older.getId()), ids(result));
   }
 
   @Test
-  void noStatusFilterFallsBackToTheLegacyDaoQuery() {
+  void noStatusGroupFallsBackToTheLegacyDaoQuery() {
     asAdmin();
     List<ChangeRequest> all =
         List.of(
@@ -255,29 +242,38 @@ class ChangeRequestVisibilityTest {
     when(requests.listByEntity(eq(ENTITY_ID), eq(LIMIT))).thenReturn(all);
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, ENTITY_ID, null, List.of(), LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, false, LIMIT);
 
     assertEquals(ids(all), ids(result));
     verify(requests).listByEntity(eq(ENTITY_ID), eq(LIMIT));
-    verify(requests, never()).listByEntityAndStatuses(any(), any(), anyInt());
     verify(requests, never()).listByEntitiesAndStatuses(any(), any());
   }
 
   @Test
-  void requestedByUsesTheRequesterQuery() {
+  void openGroupRejectedWhenCombinedWithRequestedBy() {
+    asAlice();
+    List<ChangeRequest> mine = List.of(request(ALICE, ChangeRequestStatus.PENDING, 1L));
+    when(requests.listByRequester(eq(ALICE), eq(LIMIT))).thenReturn(mine);
+
+    assertThrows(
+        BadRequestException.class,
+        () -> ChangeRequestVisibility.list(authorizer, securityContext, null, ALICE, true, LIMIT));
+    verify(requests, never()).listByRequester(any(), anyInt());
+  }
+
+  @Test
+  void requestedByWithoutOpenGroupUsesTheRequesterQuery() {
     asAlice();
     List<ChangeRequest> mine = List.of(request(ALICE, ChangeRequestStatus.PENDING, 1L));
     when(requests.listByRequester(eq(ALICE), eq(LIMIT))).thenReturn(mine);
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, null, ALICE, OPEN_STATUSES, LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, null, ALICE, false, LIMIT);
 
     assertEquals(ids(mine), ids(result));
     verify(requests).listByRequester(eq(ALICE), eq(LIMIT));
     verify(requests, never()).listByEntity(any(), anyInt());
-    verify(requests, never()).listByEntityAndStatuses(any(), any(), anyInt());
+    verify(requests, never()).listByEntitiesAndStatuses(any(), any());
   }
 
   @Test
@@ -285,23 +281,20 @@ class ChangeRequestVisibilityTest {
     asAdmin();
     assertThrows(
         BadRequestException.class,
-        () ->
-            ChangeRequestVisibility.list(
-                authorizer, securityContext, null, null, OPEN_STATUSES, LIMIT));
+        () -> ChangeRequestVisibility.list(authorizer, securityContext, null, null, false, LIMIT));
   }
 
   @Test
   void emptyEntityReturnsNothing() {
     asAdmin();
-    when(requests.listByEntityAndStatuses(eq(ENTITY_ID), eq(OPEN_STATUSES), eq(LIMIT)))
+    when(requests.listByEntitiesAndStatuses(
+            eq(List.of(ENTITY_ID.toString())), eq(ChangeRequestService.openStatusValues())))
         .thenReturn(List.of());
 
     List<ChangeRequest> result =
-        ChangeRequestVisibility.list(
-            authorizer, securityContext, ENTITY_ID, null, OPEN_STATUSES, LIMIT);
+        ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, true, LIMIT);
 
     assertTrue(result.isEmpty());
-    verify(requests, never()).listByEntitiesAndStatuses(any(), any());
   }
 
   private static List<UUID> ids(List<ChangeRequest> list) {

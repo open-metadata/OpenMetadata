@@ -545,23 +545,20 @@ class ChangeRequestResourceIT {
   }
 
   @Test
-  void statusesFilterReturnsOnlyMatchingStatuses(TestNamespace ns) {
+  void statusGroupOpenReturnsOnlyOpenRequests(TestNamespace ns) {
     Glossary glossary = gated(ns);
     stageAsUser2(glossary);
     UUID entityId = glossary.getId();
 
-    // The staged edit is Pending; the status filter must return it.
-    assertEquals(1, visibleCount(SdkClients.adminClient(), entityId, "Pending"));
-    assertEquals(1, visibleCount(SdkClients.adminClient(), entityId, "Pending,Approved"));
-    // Applied matches nothing (the only request is still open).
-    assertEquals(0, visibleCount(SdkClients.adminClient(), entityId, "Applied"));
-    // No statuses returns the same pending request (legacy behavior).
+    // The staged edit is Pending; the open group returns it.
+    assertEquals(1, visibleCount(SdkClients.adminClient(), entityId, "open"));
+    // No status group returns the same pending request (legacy all-statuses listing).
     assertEquals(1, visibleCount(SdkClients.adminClient(), entityId));
   }
 
   @Test
-  void unknownStatusReturnsBadRequest() {
-    // A single unknown token -> 400.
+  void unknownStatusGroupReturnsBadRequest() {
+    // An unknown group -> 400 (no silent empty page).
     assertThrows(
         InvalidRequestException.class,
         () ->
@@ -569,24 +566,29 @@ class ChangeRequestResourceIT {
                 .getHttpClient()
                 .executeForString(
                     HttpMethod.GET,
-                    "/v1/changeRequests?entityId=%s&statuses=Nope".formatted(UUID.randomUUID()),
-                    null));
-    // An unknown token among valid ones -> 400 (no partial result).
-    assertThrows(
-        InvalidRequestException.class,
-        () ->
-            SdkClients.adminClient()
-                .getHttpClient()
-                .executeForString(
-                    HttpMethod.GET,
-                    "/v1/changeRequests?entityId=%s&statuses=Pending,Nope"
-                        .formatted(UUID.randomUUID()),
+                    "/v1/changeRequests?entityId=%s&statusGroup=Nope".formatted(UUID.randomUUID()),
                     null));
   }
 
-  // Regression for the reported bug: an asset with 50+ closed change requests and one open request
-  // must still surface the open one when the client filters by open statuses (as the asset-page
-  // indicator now does), even though the unfiltered page is full of closed rows.
+  @Test
+  void openGroupCombinedWithRequestedByIsRejected() {
+    // The open group is the per-asset listing; combining it with requestedBy is a 400 so a caller
+    // learns the filter was not silently ignored.
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET, "/v1/changeRequests?requestedBy=foo&statusGroup=open", null));
+  }
+
+  // Regression for the reported bug, and end-to-end coverage of the visibility check the reported
+  // bug hid open requests behind. An asset with 50+ closed change requests and one open request
+  // must still surface the open one when the client asks for the open group (as the asset-page
+  // indicator does), even though the unfiltered page is full of closed rows. Run as the non-admin
+  // author (user2) and a non-privileged viewer (user3) so the per-caller visibility filter, not
+  // only the admin path, is exercised.
   @Test
   void openRequestRemainsVisibleBesideFiftyClosed(TestNamespace ns) {
     Glossary glossary = gated(ns);
@@ -614,26 +616,38 @@ class ChangeRequestResourceIT {
       Entity.getCollectionDAO().changeRequestDAO().insert(closed);
     }
 
-    // The status-filtered list still returns the one open request.
+    // The open-group list still returns the one open request, beside the wall of closed rows.
     assertEquals(
         1,
-        visibleCount(SdkClients.adminClient(), entityId, "Pending,Approved"),
+        visibleCount(SdkClients.adminClient(), entityId, "open"),
         "the open request must surface beside 50 closed rows");
+    // The author (user2, also the owner here) sees their own open request over the open group.
+    assertEquals(
+        1,
+        visibleCount(SdkClients.user2Client(), entityId, "open"),
+        "the author sees their own open request");
+    // A non-privileged viewer (user3, no request of its own, not owner or reviewer) sees nothing
+    // over the open group: the visibility filter, applied over the whole open set, keeps other
+    // users' requests hidden.
+    assertEquals(
+        0,
+        visibleCount(SdkClients.user3Client(), entityId, "open"),
+        "a non-privileged viewer sees no open requests");
     // The legacy unfiltered page is full of closed rows, so the open request is hidden without the
-    // status filter — the pre-fix behavior the indicator suffered from.
+    // open group — the pre-fix behavior the indicator suffered from.
     assertEquals(
         50,
         visibleCount(SdkClients.adminClient(), entityId),
         "the unfiltered page is the 50 newest (all closed)");
   }
 
-  private static int visibleCount(OpenMetadataClient client, UUID entityId, String statuses) {
+  private static int visibleCount(OpenMetadataClient client, UUID entityId, String statusGroup) {
     String body =
         client
             .getHttpClient()
             .executeForString(
                 HttpMethod.GET,
-                "/v1/changeRequests?entityId=%s&statuses=%s".formatted(entityId, statuses),
+                "/v1/changeRequests?entityId=%s&statusGroup=%s".formatted(entityId, statusGroup),
                 null);
     JsonNode data = JsonUtils.readTree(body).path("data");
     return data.size();
