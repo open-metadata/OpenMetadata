@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.events.lifecycle.EntityLifecycleEventHandler;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -57,18 +59,22 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
  * dispatcher, the service tree is deleted through the API, and the sweep reads the database.
  *
  * <p>The server has no embedding provider here, so this test builds the vector service over the
- * server's cluster with one that returns a fixed vector, and registers its handler as the server
- * does. It changes that global state, so it runs alone.
+ * server's cluster with one that returns a fixed vector, and puts its handler in place of whatever
+ * vector handler the server has, as a server does. Other tests in the same JVM may have left one
+ * registered, or created the server's chunk index with another dimension, so the service keeps its
+ * chunks in an index of its own, and each test puts back the handler it found and deletes that
+ * index. It changes the server's dispatcher, so it runs alone.
  */
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class VectorChunkServerDeleteIT {
-  private static final String HANDLER = "VectorEmbeddingHandler";
+  private static final String CHUNK_INDEX_PREFIX = "vector_chunk_server_delete_it_";
   private static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(30);
   private static final String LONG_TEXT = "word ".repeat(940);
 
   private AbstractVectorIndexService service;
-  private boolean handlerRegistered;
+  private VectorEmbeddingHandler handler;
+  private Optional<EntityLifecycleEventHandler> handlerFound;
 
   /** Returns one vector for any text. */
   private static final class FixedProvider extends EmbeddingClient {
@@ -104,21 +110,29 @@ class VectorChunkServerDeleteIT {
   private record Tree(DatabaseService service, List<Table> tables) {}
 
   @BeforeEach
-  void registerTheVectorHandlerOnTheServer() {
+  void putThisTestsVectorHandlerOnTheServer() {
     EntityLifecycleEventDispatcher dispatcher = EntityLifecycleEventDispatcher.getInstance();
-    assertTrue(
-        dispatcher.getHandlers().stream().noneMatch(h -> HANDLER.equals(h.getHandlerName())),
-        "the server runs without semantic search, so no vector handler is registered");
     service = vectorServiceOverTheServersCluster(Entity.getSearchRepository());
-    dispatcher.registerHandler(new VectorEmbeddingHandler(service));
-    handlerRegistered = true;
+    handler = new VectorEmbeddingHandler(service);
+    handlerFound =
+        dispatcher.getHandlers().stream()
+            .filter(h -> handler.getHandlerName().equals(h.getHandlerName()))
+            .findFirst();
+    dispatcher.replaceHandler(handler);
   }
 
   @AfterEach
-  void unregisterTheVectorHandler() {
-    if (handlerRegistered) {
-      EntityLifecycleEventDispatcher.getInstance().unregisterHandler(HANDLER);
-      handlerRegistered = false;
+  void leaveTheServerAsItWasFound() {
+    EntityLifecycleEventDispatcher dispatcher = EntityLifecycleEventDispatcher.getInstance();
+    if (handlerFound != null) {
+      handlerFound.ifPresentOrElse(
+          dispatcher::replaceHandler, () -> dispatcher.unregisterHandler(handler.getHandlerName()));
+      handlerFound = null;
+    }
+    if (service != null) {
+      service.executeGenericRequest(
+          "DELETE", "/" + service.getChunkIndexName() + "?ignore_unavailable=true", null);
+      service = null;
     }
   }
 
@@ -164,7 +178,7 @@ class VectorChunkServerDeleteIT {
     Table softDeleted = tree.tables().get(1);
     Table live = table(ns, schemaFqn(hardDeleted), "refunds", "Refunds issued");
     List.of(hardDeleted, softDeleted, live).forEach(this::writeChunks);
-    unregisterTheVectorHandler();
+    EntityLifecycleEventDispatcher.getInstance().unregisterHandler(handler.getHandlerName());
 
     SdkClients.adminClient()
         .tables()
@@ -183,8 +197,10 @@ class VectorChunkServerDeleteIT {
     assertEquals(1, storedChunkIds(live).size());
   }
 
+  /** A vector service over the server's cluster whose chunk index and alias are its own. */
   private static AbstractVectorIndexService vectorServiceOverTheServersCluster(
       SearchRepository search) {
+    String chunkIndex = CHUNK_INDEX_PREFIX + UUID.randomUUID().toString().substring(0, 8);
     ChunkIndexCleanup cleanup =
         new ChunkIndexCleanup(
             new RepositoryLiveEntities(), FreeLease::new, pass -> {}, (period, check) -> {});
@@ -192,11 +208,31 @@ class VectorChunkServerDeleteIT {
         ? new OpenSearchVectorService(
             ((OpenSearchClient) search.getSearchClient()).getNewClient(),
             new FixedProvider(),
-            cleanup)
+            cleanup) {
+          @Override
+          public String getChunkIndexName() {
+            return chunkIndex;
+          }
+
+          @Override
+          public String getIndexAlias() {
+            return chunkIndex + "_alias";
+          }
+        }
         : new ElasticSearchVectorService(
             ((ElasticSearchClient) search.getSearchClient()).getNewClient(),
             new FixedProvider(),
-            cleanup);
+            cleanup) {
+          @Override
+          public String getChunkIndexName() {
+            return chunkIndex;
+          }
+
+          @Override
+          public String getIndexAlias() {
+            return chunkIndex + "_alias";
+          }
+        };
   }
 
   private static Tree serviceWithTables(TestNamespace ns) {
