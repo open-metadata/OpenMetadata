@@ -7,14 +7,13 @@
   (`test_derived_view_column_lineage_lands_on_the_fields_reading_each_column`,
   `test_derived_view_keeps_the_table_edge_when_no_field_column_resolves`,
   `test_chained_derived_view_maps_the_upstream_sql_columns_to_its_own_fields`)
-- **Related:** #38583, #38325, PR #38512, `REVIEW.md` "Lineage does not guess"
+- **Related:** #38583, #38325, `REVIEW.md` "Lineage does not guess"
 
 ## Context
 
 A Looker view's `DashboardDataModel` has one column per LookML field (dimension, dimension group, measure), named
-after the field. For a derived-table view, and for a view whose `sql_table_name` is another derived view's
-`SQL_TABLE_NAME`, column lineage comes from parsing the SQL, which names the columns the SQL outputs, not the
-fields. Matching the SQL output column to a data model column by name or label dropped the edge whenever a field
+after the field. For a derived-table view, column lineage comes from parsing the SQL, which names the columns the
+SQL outputs, not the fields. Matching the SQL output column to a data model column by name or label dropped the edge whenever a field
 renamed its column, and for every dimension group and measure. Where a field's name or label happened to equal a
 different output column, it linked the wrong column.
 
