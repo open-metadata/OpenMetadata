@@ -35,7 +35,6 @@ import { EntityHeaderPropertiesProps } from './EntityHeaderProperties.types';
 import HeaderPropertyField from './HeaderPropertyField';
 
 const EntityHeaderProperties = ({
-  entityType,
   properties,
   entityHeader,
   personaName,
@@ -133,7 +132,6 @@ const EntityHeaderProperties = ({
                 triggerRef={panelAnchorRef}>
                 <CustomizeEntityHeaderPanel
                   entityHeader={resolvedHeader}
-                  entityType={entityType}
                   personaName={personaName}
                   properties={properties}
                   onApply={handleApply}

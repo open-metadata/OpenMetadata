@@ -12,22 +12,9 @@
  */
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ReactNode } from 'react';
-import { EntityType } from '../../../enums/entity.enum';
 import { EntityHeader } from '../../../generated/system/ui/page';
 import EntityHeaderProperties from './EntityHeaderProperties';
 import { HeaderProperty } from './EntityHeaderProperties.types';
-
-jest.mock('react-router-dom', () => ({
-  Link: ({ to, ...props }: { to: string; children: ReactNode }) => (
-    <a href={to} {...props} />
-  ),
-}));
-
-jest.mock('../../../utils/EntityUtilClassBase', () => ({
-  __esModule: true,
-  default: { getFormattedEntityType: jest.fn().mockReturnValue('Table') },
-}));
 
 const property = (
   id: string,
@@ -48,7 +35,12 @@ const customProperty = property('extension.steward', {
   customPropertyType: 'User',
   isReadOnly: false,
 });
-const properties = [...standardProperties, customProperty];
+const notesProperty = property('extension.notes', {
+  customPropertyType: 'Markdown',
+  isUnsupported: true,
+  isReadOnly: false,
+});
+const properties = [...standardProperties, customProperty, notesProperty];
 
 const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
 
@@ -61,12 +53,7 @@ const shownIds = () =>
 
 describe('EntityHeaderProperties', () => {
   it('shows the first six standard properties and the rest behind Show more', async () => {
-    render(
-      <EntityHeaderProperties
-        entityType={EntityType.TABLE}
-        properties={properties}
-      />
-    );
+    render(<EntityHeaderProperties properties={properties} />);
 
     expect(shownIds()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
 
@@ -85,8 +72,9 @@ describe('EntityHeaderProperties', () => {
   it('draws the saved header in its order without the Show more toggle when it fits', () => {
     render(
       <EntityHeaderProperties
-        entityHeader={{ properties: ['extension.steward', 'p3', 'missing'] }}
-        entityType={EntityType.TABLE}
+        entityHeader={{
+          properties: ['extension.steward', 'p3', 'missing', 'extension.notes'],
+        }}
         properties={properties}
       />
     );
@@ -104,7 +92,6 @@ describe('EntityHeaderProperties', () => {
     render(
       <EntityHeaderProperties
         entityHeader={{ properties: ['p1', 'p2'] }}
-        entityType={EntityType.TABLE}
         properties={[property('p1', { isEmpty: true }), property('p2')]}
       />
     );
@@ -118,7 +105,6 @@ describe('EntityHeaderProperties', () => {
       render(
         <EntityHeaderProperties
           entityHeader={entityHeader}
-          entityType={EntityType.TABLE}
           properties={properties}
           onEntityHeaderChange={onEntityHeaderChange}
         />
@@ -206,12 +192,26 @@ describe('EntityHeaderProperties', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('links to the custom properties of the entity type', async () => {
-      const { panel } = await openPanel();
+    it('lists a property the header cannot show apart, with its switch disabled', async () => {
+      const { panel } = await openPanel({
+        properties: ['p1', 'extension.notes'],
+      });
 
       expect(
-        within(panel).getByTestId('create-custom-property-link')
-      ).toHaveAttribute('href', '/settings/customProperties/tables');
+        within(panel).queryByTestId('pinned-header-property-extension.notes')
+      ).not.toBeInTheDocument();
+      expect(
+        within(
+          within(panel).getByTestId('unsupported-header-properties')
+        ).getByText('extension.notes-label')
+      ).toBeVisible();
+      expect(
+        within(
+          within(panel).getByTestId(
+            'unsupported-header-property-extension.notes'
+          )
+        ).getByRole('switch')
+      ).toBeDisabled();
     });
 
     it('narrows both lists by filter and search, without the fit marker', async () => {

@@ -18,11 +18,13 @@ import {
   Input,
   Tabs,
   Toggle,
+  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
   DotsGrid,
-  Plus,
+  InfoCircle,
+  Lock01,
   Search,
   Sliders02,
 } from '@openmetadata/ui-core-components/icons';
@@ -38,15 +40,13 @@ import {
   useDragAndDrop,
 } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
-import { GlobalSettingsMenuCategory } from '../../../constants/GlobalSettings.constants';
 import {
   COLLAPSED_HEADER_PROPERTY_COUNT,
+  ENUM_CUSTOM_PROPERTY_TYPE,
+  HEADER_CUSTOM_PROPERTY_TYPES,
   HeaderPropertyFilter,
 } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityHeader } from '../../../generated/system/ui/page';
-import { getCustomPropertyEntityPathname } from '../../../utils/CustomProperty.utils';
-import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import {
   getDefaultEntityHeader,
   getPinnedHeaderProperties,
@@ -56,7 +56,7 @@ import {
   moveHeaderProperties,
   toggleHeaderProperty,
 } from '../../../utils/EntityHeaderProperties.utils';
-import { getSettingPath } from '../../../utils/RouterUtils';
+import { getPropertyTypeBadge } from '../../Settings/CustomProperty/CustomPropertyTable.utils';
 import {
   CustomizeEntityHeaderPanelProps,
   HeaderProperty,
@@ -159,6 +159,62 @@ const PropertyToggle = ({
   );
 };
 
+const UnsupportedPropertyRow = ({
+  property,
+  supportedTypes,
+}: {
+  property: HeaderProperty;
+  supportedTypes: string;
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <li
+      className={classNames(
+        ROW_CLASS_NAME,
+        'tw:border-dashed tw:bg-disabled_subtle tw:pr-2 tw:pl-3'
+      )}
+      data-testid={`unsupported-header-property-${property.id}`}>
+      <Lock01
+        aria-hidden
+        className="tw:shrink-0 tw:text-fg-disabled"
+        size={16}
+      />
+      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
+        <Typography
+          as="span"
+          className="tw:text-disabled"
+          ellipsis={{ tooltip: true }}
+          size="text-sm"
+          weight="medium">
+          {property.label}
+        </Typography>
+        <Badge color="gray" size="sm" type="color">
+          {property.customPropertyType}
+        </Badge>
+      </span>
+      <Tooltip
+        arrow
+        description={t('message.header-supported-property-types', {
+          types: supportedTypes,
+        })}
+        title={t('message.entity-cant-be-shown-in-header', {
+          entity: property.customPropertyType,
+        })}>
+        <Toggle
+          isDisabled
+          aria-label={t('label.show-entity-in-header', {
+            entity: property.label,
+          })}
+          data-testid={`header-property-toggle-${property.id}`}
+          isSelected={false}
+          size="sm"
+        />
+      </Tooltip>
+    </li>
+  );
+};
+
 const FitMarker = () => {
   const { t } = useTranslation();
 
@@ -189,29 +245,29 @@ const ShowEmptyOption = ({
 }) => {
   const { t } = useTranslation();
   const labelId = useId();
-  const hintId = useId();
 
   return (
-    <div className="tw:mt-3 tw:flex tw:items-center tw:gap-3">
-      <div className="tw:min-w-0 tw:flex-1">
+    <div className="tw:flex tw:items-center tw:gap-3">
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-1">
         <Typography
           as="span"
-          className="tw:block tw:text-primary"
+          className="tw:text-secondary"
           id={labelId}
           size="text-sm"
           weight="medium">
           {t('label.show-empty-property-plural')}
         </Typography>
-        <Typography
-          as="span"
-          className="tw:block tw:text-quaternary"
-          id={hintId}
-          size="text-xs">
-          {t('message.show-empty-header-properties-description')}
-        </Typography>
+        <Tooltip
+          arrow
+          title={t('message.show-empty-header-properties-description')}
+          triggerClassName="tw:flex tw:rounded-sm tw:text-fg-quaternary">
+          <InfoCircle
+            aria-label={t('message.show-empty-header-properties-description')}
+            size={16}
+          />
+        </Tooltip>
       </div>
       <Toggle
-        aria-describedby={hintId}
         aria-labelledby={labelId}
         data-testid="show-empty-header-properties"
         isSelected={isSelected}
@@ -222,64 +278,38 @@ const ShowEmptyOption = ({
   );
 };
 
-const CreateCustomPropertyLink = ({
-  entityType,
-  entityLabel,
-}: {
-  entityType: CustomizeEntityHeaderPanelProps['entityType'];
-  entityLabel: string;
-}) => {
-  const { t } = useTranslation();
-
-  return (
-    <Link
-      className="tw:mt-2.5 tw:flex tw:items-center tw:gap-2.5 tw:rounded-lg tw:border tw:border-dashed tw:border-primary tw:px-3 tw:py-2.5 tw:text-primary tw:no-underline tw:hover:bg-primary_hover"
-      data-testid="create-custom-property-link"
-      to={getSettingPath(
-        GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
-        getCustomPropertyEntityPathname(entityType)
-      )}>
-      <span className="tw:flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:bg-utility-purple-50 tw:text-utility-purple-700">
-        <Plus aria-hidden size={16} />
-      </span>
-      <span className="tw:min-w-0">
-        <Typography
-          as="span"
-          className="tw:block"
-          size="text-sm"
-          weight="semibold">
-          {t('label.create-entity', { entity: t('label.custom-property') })}
-        </Typography>
-        <Typography
-          as="span"
-          className="tw:block tw:text-quaternary"
-          size="text-xs">
-          {t('message.create-custom-property-description', {
-            entity: entityLabel,
-          })}
-        </Typography>
-      </span>
-    </Link>
-  );
-};
-
 const CustomizeEntityHeaderPanel = ({
-  entityType,
   personaName = '',
   properties,
   entityHeader,
   onApply,
   onClose,
 }: CustomizeEntityHeaderPanelProps) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [draft, setDraft] = useState<EntityHeader>(entityHeader);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState(HeaderPropertyFilter.All);
 
   const isFiltered = filter !== HeaderPropertyFilter.All || query.trim() !== '';
-  const entityLabel = entityUtilClassBase.getFormattedEntityType(entityType);
 
-  const { pinned, unpinned, rankById, fittingIds, lastFittingId } =
+  const supportedTypes = useMemo(
+    () =>
+      new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(
+        HEADER_CUSTOM_PROPERTY_TYPES.map((name) => {
+          const { label } = getPropertyTypeBadge(
+            { id: name, name, type: 'type' },
+            t
+          );
+
+          return name === ENUM_CUSTOM_PROPERTY_TYPE
+            ? t('label.entity-single-select', { entity: label })
+            : label;
+        })
+      ),
+    [i18n.language, t]
+  );
+
+  const { pinned, unpinned, unsupported, rankById, fittingIds, lastFittingId } =
     useMemo(() => {
       const pinnedProperties = getPinnedHeaderProperties(properties, draft);
       const pinnedIds = new Set(pinnedProperties.map(({ id }) => id));
@@ -290,11 +320,14 @@ const CustomizeEntityHeaderPanel = ({
       const matches = (property: HeaderProperty) =>
         matchesHeaderPropertyFilter(property, filter, query);
 
+      const others = properties.filter(
+        (property) => !pinnedIds.has(property.id) && matches(property)
+      );
+
       return {
         pinned: pinnedProperties.filter(matches),
-        unpinned: properties.filter(
-          (property) => !pinnedIds.has(property.id) && matches(property)
-        ),
+        unpinned: others.filter(({ isUnsupported }) => !isUnsupported),
+        unsupported: others.filter(({ isUnsupported }) => isUnsupported),
         rankById: new Map(pinnedProperties.map(({ id }, i) => [id, i + 1])),
         fittingIds: new Set(fitting),
         lastFittingId:
@@ -357,8 +390,7 @@ const CustomizeEntityHeaderPanel = ({
             className="tw:text-tertiary"
             ellipsis={{ tooltip: true }}
             size="text-sm">
-            {t('message.customize-entity-header-description', {
-              entity: entityLabel,
+            {t('message.entity-header-applies-after-save', {
               persona: personaName,
             })}
           </Typography>
@@ -366,39 +398,43 @@ const CustomizeEntityHeaderPanel = ({
         <CloseButton onPress={onClose} />
       </div>
 
-      <div className="tw:flex tw:shrink-0 tw:flex-col tw:gap-3 tw:border-b tw:border-secondary tw:px-6 tw:pt-6 tw:pb-5">
-        <Input
-          aria-label={searchLabel}
-          icon={Search}
-          inputDataTestId="header-property-search"
-          placeholder={searchLabel}
-          value={query}
-          onChange={setQuery}
-        />
+      <div className="tw:flex tw:shrink-0 tw:flex-col tw:gap-4 tw:border-b tw:border-secondary tw:px-6 tw:py-5">
+        <div className="tw:flex tw:items-center tw:gap-3">
+          <div className="tw:min-w-0 tw:flex-1">
+            <Input
+              aria-label={searchLabel}
+              icon={Search}
+              inputDataTestId="header-property-search"
+              placeholder={searchLabel}
+              value={query}
+              onChange={setQuery}
+            />
+          </div>
 
-        <Tabs
-          selectedKey={filter}
-          onSelectionChange={(key: Key) =>
-            setFilter(key as HeaderPropertyFilter)
-          }>
-          <Tabs.List
-            fullWidth
-            aria-label={t('label.filter-plural')}
-            size="sm"
-            type="button-border">
-            {filterCounts.map(({ value, count }) => (
-              <Tabs.Item
-                data-testid={`header-property-filter-${value}`}
-                id={value}
-                key={value}>
-                {t(FILTER_LABEL_KEYS[value])}
-                <span className="tw:text-xs tw:font-medium tw:text-quaternary tw:tabular-nums">
-                  {count}
-                </span>
-              </Tabs.Item>
-            ))}
-          </Tabs.List>
-        </Tabs>
+          <Tabs
+            className="tw:w-auto tw:shrink-0"
+            selectedKey={filter}
+            onSelectionChange={(key: Key) =>
+              setFilter(key as HeaderPropertyFilter)
+            }>
+            <Tabs.List
+              aria-label={t('label.filter-plural')}
+              size="sm"
+              type="button-border">
+              {filterCounts.map(({ value, count }) => (
+                <Tabs.Item
+                  data-testid={`header-property-filter-${value}`}
+                  id={value}
+                  key={value}>
+                  {t(FILTER_LABEL_KEYS[value])}
+                  <span className="tw:text-xs tw:font-medium tw:text-quaternary tw:tabular-nums">
+                    {count}
+                  </span>
+                </Tabs.Item>
+              ))}
+            </Tabs.List>
+          </Tabs>
+        </div>
 
         <ShowEmptyOption
           isSelected={draft.showEmptyProperties ?? true}
@@ -504,26 +540,31 @@ const CustomizeEntityHeaderPanel = ({
           </EmptyListNote>
         )}
 
-        <CreateCustomPropertyLink
-          entityLabel={entityLabel}
-          entityType={entityType}
-        />
+        {unsupported.length > 0 && (
+          <>
+            <ListHeading title={t('label.cant-be-shown-in-header')} />
+            <ul
+              className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0"
+              data-testid="unsupported-header-properties">
+              {unsupported.map((property) => (
+                <UnsupportedPropertyRow
+                  key={property.id}
+                  property={property}
+                  supportedTypes={supportedTypes}
+                />
+              ))}
+            </ul>
+          </>
+        )}
       </div>
 
       <div className="tw:flex tw:h-18 tw:shrink-0 tw:items-center tw:gap-3 tw:border-t tw:border-secondary tw:px-6">
-        <Typography
-          as="span"
-          className="tw:min-w-0 tw:flex-1 tw:text-quaternary"
-          size="text-sm">
-          {t('message.entity-header-applies-after-save', {
-            persona: personaName,
-          })}
-        </Typography>
         <Button
+          className="tw:mr-auto"
           color="tertiary"
           data-testid="reset-header-properties"
           onPress={() => setDraft(getDefaultEntityHeader(properties))}>
-          {t('label.reset')}
+          {t('label.reset-to-default')}
         </Button>
         <Button color="secondary" onPress={onClose}>
           {t('label.cancel')}

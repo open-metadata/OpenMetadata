@@ -10,16 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { isUndefined, uniq } from 'lodash';
+import { isPlainObject, isUndefined, uniq } from 'lodash';
 import {
   CustomHeaderPropertyId,
   HeaderProperty,
 } from '../components/DataAssets/EntityHeaderProperties/EntityHeaderProperties.types';
 import {
   CUSTOM_PROPERTY_HEADER_ID_PREFIX,
+  HEADER_CUSTOM_PROPERTY_TYPES,
   HeaderPropertyFilter,
 } from '../constants/EntityHeaderProperties.constants';
 import { EntityHeader } from '../generated/system/ui/page';
+import { Config, CustomProperty } from '../generated/type/customProperty';
 
 export type DropPosition = 'before' | 'after' | 'on';
 
@@ -41,7 +43,21 @@ export const getDefaultEntityHeader = (
   showEmptyProperties: true,
 });
 
-/** The properties pinned to the header, in display order. Ids the entity type lacks are skipped. */
+export const isMultiSelectCustomProperty = ({
+  customPropertyConfig,
+}: CustomProperty) =>
+  isPlainObject(customPropertyConfig?.config) &&
+  (customPropertyConfig?.config as Config).multiSelect === true;
+
+/** Whether a header cell can show the custom property: a single-line type. */
+export const isHeaderSupportedCustomProperty = (property: CustomProperty) =>
+  HEADER_CUSTOM_PROPERTY_TYPES.includes(property.propertyType.name ?? '') &&
+  !isMultiSelectCustomProperty(property);
+
+/**
+ * The properties pinned to the header, in display order. Ids the entity type
+ * lacks, and custom properties the header cannot draw, are skipped.
+ */
 export const getPinnedHeaderProperties = (
   properties: HeaderProperty[],
   entityHeader: EntityHeader
@@ -52,7 +68,10 @@ export const getPinnedHeaderProperties = (
 
   return uniq(entityHeader.properties)
     .map((id) => propertyById.get(id))
-    .filter((property): property is HeaderProperty => !isUndefined(property));
+    .filter(
+      (property): property is HeaderProperty =>
+        !isUndefined(property) && !property.isUnsupported
+    );
 };
 
 /**

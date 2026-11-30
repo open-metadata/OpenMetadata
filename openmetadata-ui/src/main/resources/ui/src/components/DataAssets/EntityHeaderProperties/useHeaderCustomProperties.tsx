@@ -18,7 +18,11 @@ import { CUSTOM_PROPERTY_HEADER_ID_PREFIX } from '../../../constants/EntityHeade
 import { EntityHeader } from '../../../generated/system/ui/page';
 import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
 import { getAPIfromSource } from '../../../utils/Assets/AssetsUtils';
-import { getCustomPropertyHeaderId } from '../../../utils/EntityHeaderProperties.utils';
+import {
+  getCustomPropertyHeaderId,
+  isHeaderSupportedCustomProperty,
+  isMultiSelectCustomProperty,
+} from '../../../utils/EntityHeaderProperties.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { isPropertyValueEmpty } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyCard.utils';
 import { getPropertyRenderer } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyRenderers';
@@ -94,11 +98,15 @@ export const useHeaderCustomProperties = ({
   return customProperties.map((property) => {
     const value = entity.extension?.[property.name];
     const { View } = getPropertyRenderer(property.propertyType.name);
+    const typeLabel = getPropertyTypeBadge(property.propertyType, t).label;
 
     return {
       id: getCustomPropertyHeaderId(property.name),
       label: getEntityName(property),
-      customPropertyType: getPropertyTypeBadge(property.propertyType, t).label,
+      customPropertyType: isMultiSelectCustomProperty(property)
+        ? t('label.entity-multi-select', { entity: typeLabel })
+        : typeLabel,
+      isUnsupported: !isHeaderSupportedCustomProperty(property),
       isReadOnly: false,
       isEmpty: isPropertyValueEmpty(property.propertyType.name, value),
       testId: `header-custom-property-${property.name}`,

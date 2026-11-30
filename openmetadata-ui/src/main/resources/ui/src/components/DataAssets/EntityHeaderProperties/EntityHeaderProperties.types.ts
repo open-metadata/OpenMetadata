@@ -15,7 +15,6 @@ import {
   CUSTOM_PROPERTY_HEADER_ID_PREFIX,
   HeaderPropertyId,
 } from '../../../constants/EntityHeaderProperties.constants';
-import { EntityType } from '../../../enums/entity.enum';
 import { EntityHeader } from '../../../generated/system/ui/page';
 
 /** A custom property's header id: `extension.<propertyName>`. */
@@ -28,8 +27,10 @@ export interface HeaderProperty {
   isEmpty: boolean;
   /** Set by the system, so an empty one has nothing for anyone to fill in. */
   isReadOnly: boolean;
-  /** The custom property's type name; unset for standard properties. */
+  /** The custom property's type, as the panel labels it; unset for standard properties. */
   customPropertyType?: string;
+  /** A custom property whose type the header cannot draw: listed in the panel, never pinned. */
+  isUnsupported?: boolean;
   /** The value, drawn under the label; an empty value is drawn by the field. */
   content: ReactNode;
   /** Wraps a trigger in the property's editor; unset when the viewer cannot edit it. */
@@ -39,7 +40,6 @@ export interface HeaderProperty {
 }
 
 export interface EntityHeaderPropertiesProps {
-  entityType: EntityType;
   properties: HeaderProperty[];
   entityHeader?: EntityHeader;
   /** The persona whose header is being customized. */
@@ -52,7 +52,6 @@ export interface EntityHeaderPropertiesProps {
 }
 
 export interface CustomizeEntityHeaderPanelProps {
-  entityType: EntityType;
   personaName?: string;
   properties: HeaderProperty[];
   entityHeader: EntityHeader;

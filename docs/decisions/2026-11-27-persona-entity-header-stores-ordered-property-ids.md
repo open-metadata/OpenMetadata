@@ -1,9 +1,10 @@
 # A persona's entity header is an ordered list of property ids on its page
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (only single-line custom property types can be pinned)
 - **Deciders:** OpenMetadata UI maintainers
-- **Guard:** `EntityHeaderProperties.utils.test.ts`, `CustomizeEntityHeader.spec.ts`
+- **Guard:** `EntityHeaderProperties.utils.test.ts`, `useHeaderCustomProperties.test.tsx`,
+  `EntityHeaderProperties.test.tsx`, `CustomizeEntityHeader.spec.ts`
 - **Related:** #19518
 
 ## Context
@@ -38,3 +39,17 @@ property missing from the panel is silently dropped from every header saved ther
 property needs a new `HeaderPropertyId`; it stays out of personas that saved a header before it
 existed until they pin it. Changing the collapse count moves properties in and out of view on every
 page, so revisit it only together with the design.
+
+## Amendment
+
+**v2, 2026-11-30.** After design review, only custom properties whose value fits on one line can
+go in the header: String, Integer, Number, Email, Date, Date & Time, Time, Timestamp, Duration,
+Time Interval, single-select Enum, Hyperlink and Entity Reference (`HEADER_CUSTOM_PROPERTY_TYPES`).
+Markdown, Table, SQL Query, Entity Reference List, a multi-select Enum, and any type added later
+cannot. The list is an allowlist, so a new type stays out of the header until it is added on
+purpose.
+
+The panel lists the others under "Can't be shown in header" with a disabled switch and a tooltip
+naming the supported types, so a persona admin sees why they cannot be pinned. The header never
+draws one, even if a saved header lists its id: that header was saved before the type was limited,
+or through the API, and the id stays stored but unused.

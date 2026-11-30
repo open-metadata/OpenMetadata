@@ -12,11 +12,13 @@
  */
 import { HeaderProperty } from '../components/DataAssets/EntityHeaderProperties/EntityHeaderProperties.types';
 import { HeaderPropertyFilter } from '../constants/EntityHeaderProperties.constants';
+import { CustomProperty } from '../generated/type/customProperty';
 import {
   getCustomPropertyHeaderId,
   getDefaultEntityHeader,
   getPinnedHeaderProperties,
   getShownHeaderProperties,
+  isHeaderSupportedCustomProperty,
   matchesHeaderPropertyFilter,
   moveHeaderProperties,
   toggleHeaderProperty,
@@ -68,6 +70,43 @@ describe('EntityHeaderProperties utils', () => {
 
     expect(ids(pinned)).toEqual(['extension.steward', 'owners']);
   });
+
+  it('never pins a custom property the header cannot draw, even when saved', () => {
+    const notes = property('extension.notes', {
+      customPropertyType: 'Markdown',
+      isUnsupported: true,
+    });
+
+    const pinned = getPinnedHeaderProperties([...properties, notes], {
+      properties: ['extension.notes', 'owners'],
+    });
+
+    expect(ids(pinned)).toEqual(['owners']);
+  });
+
+  it.each([
+    ['string', undefined, true],
+    ['dateTime-cp', undefined, true],
+    ['entityReference', undefined, true],
+    ['enum', { multiSelect: false, values: ['high'] }, true],
+    ['enum', { multiSelect: true, values: ['emea'] }, false],
+    ['markdown', undefined, false],
+    ['table-cp', undefined, false],
+    ['sqlQuery', undefined, false],
+    ['entityReferenceList', undefined, false],
+  ])(
+    'lets a %s custom property (config %j) go in the header: %s',
+    (typeName, config, expected) => {
+      const customProperty: CustomProperty = {
+        name: 'property',
+        description: '',
+        propertyType: { id: typeName, type: 'type', name: typeName },
+        customPropertyConfig: config && { config },
+      };
+
+      expect(isHeaderSupportedCustomProperty(customProperty)).toBe(expected);
+    }
+  );
 
   it('never shows an empty read-only property but keeps an empty editable one', () => {
     const shown = getShownHeaderProperties(properties, {

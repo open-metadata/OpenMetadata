@@ -1178,7 +1178,6 @@ export const DataAssetsHeader = ({
 
         <EntityHeaderProperties
           entityHeader={headerConfig}
-          entityType={entityType}
           personaName={personaName}
           properties={headerProperties}
           onEntityHeaderChange={onEntityHeaderChange}

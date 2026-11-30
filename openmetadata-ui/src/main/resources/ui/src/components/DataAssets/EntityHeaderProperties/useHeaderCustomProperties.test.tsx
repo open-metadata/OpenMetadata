@@ -119,6 +119,7 @@ describe('useHeaderCustomProperties', () => {
         id: 'extension.steward',
         label: 'Data Steward',
         customPropertyType: 'label.string',
+        isUnsupported: false,
         isReadOnly: false,
         isEmpty: false,
         testId: 'header-custom-property-steward',
@@ -128,6 +129,7 @@ describe('useHeaderCustomProperties', () => {
         id: 'extension.sla',
         label: 'sla',
         customPropertyType: 'label.integer',
+        isUnsupported: false,
         isReadOnly: false,
         isEmpty: true,
         testId: 'header-custom-property-sla',
@@ -135,6 +137,64 @@ describe('useHeaderCustomProperties', () => {
       },
     ]);
     expect(result.current[0].renderEditor).toBeDefined();
+  });
+
+  it('marks markdown and multi-select enum properties as ones the header cannot show', () => {
+    mockUseEntityTypeCustomProperties.mockReturnValue({
+      customProperties: [
+        {
+          name: 'notes',
+          propertyType: { id: 'm', type: 'type', name: 'markdown' },
+        },
+        {
+          name: 'regions',
+          propertyType: { id: 'e', type: 'type', name: 'enum' },
+          customPropertyConfig: {
+            config: { multiSelect: true, values: ['emea'] },
+          },
+        },
+        {
+          name: 'pii',
+          propertyType: { id: 'e', type: 'type', name: 'enum' },
+          customPropertyConfig: {
+            config: { multiSelect: false, values: ['high'] },
+          },
+        },
+      ],
+    });
+
+    const { result } = renderHook(() =>
+      useHeaderCustomProperties({
+        entityType: 'table',
+        entity,
+        listAll: true,
+        canEdit: true,
+      })
+    );
+
+    expect(
+      result.current.map(({ id, customPropertyType, isUnsupported }) => ({
+        id,
+        customPropertyType,
+        isUnsupported,
+      }))
+    ).toEqual([
+      {
+        id: 'extension.notes',
+        customPropertyType: 'label.markdown',
+        isUnsupported: true,
+      },
+      {
+        id: 'extension.regions',
+        customPropertyType: 'label.entity-multi-select',
+        isUnsupported: true,
+      },
+      {
+        id: 'extension.pii',
+        customPropertyType: 'label.enum',
+        isUnsupported: false,
+      },
+    ]);
   });
 
   it.each([
