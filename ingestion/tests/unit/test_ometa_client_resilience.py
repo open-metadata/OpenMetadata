@@ -149,6 +149,24 @@ def test_write_on_a_dropped_connection_is_resent(method):
     assert srv.attempts >= 2
 
 
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_write_whose_tls_handshake_timed_out_is_resent(method):
+    # urllib3 reports a TLS handshake timeout as a read timeout, though no request was sent.
+    with FlakyServer([], tail="hang") as srv, pytest.raises(RestTransportError):
+        client = REST(ClientConfig(base_url=f"https://127.0.0.1:{srv.port}", timeout=(1, 1)))
+        getattr(client, method)("/anything", data="{}")
+    assert srv.attempts == 2
+
+
+def test_tracked_rest_delete_honors_a_per_call_retry_budget():
+    with FlakyServer(["504", "ok"]) as srv:
+        client = TrackedREST(
+            ClientConfig(base_url=f"http://127.0.0.1:{srv.port}", timeout=_CLIENT_TIMEOUT, retry_wait=0)
+        )
+        client.delete("/anything", retries=0)
+    assert srv.attempts == 1
+
+
 def test_connection_failure_exhausts_to_transport_error():
     with FlakyServer([], tail="close") as srv, pytest.raises(RestTransportError):
         _rest(srv.port).get("/anything")

@@ -28,6 +28,7 @@ from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.type.bulkOperationResult import BulkOperationResult
 from metadata.ingestion.api.delete import SourceListing, delete_entity_by_name, delete_entity_from_source
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
@@ -454,6 +455,15 @@ def _answer_like_a_gateway_that_stopped_waiting(handler):
     handler.wfile.write(body)
 
 
+def _answer_like_a_gateway_whose_error_has_no_top_level_code(handler):
+    body = b'{"fault":{"faultstring":"Gateway Timeout","detail":{"errorcode":"GatewayTimeout"}}}'
+    handler.send_response(504)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
 def _metadata_over_http(base_url):
     """OMeta whose deleteStale call goes through the real REST client and its transport retries."""
     metadata = MagicMock()
@@ -495,6 +505,27 @@ class TestStaleDeleteIsSentOnce:
                 live_fqns={"svc.db.sch.t1"},
             )
 
+        assert paths == ["/v1/tables/deleteStale"]
+
+    def test_unreadable_gateway_error_fails_instead_of_deleting_client_side(self):
+        """Only a 404 means an older server; anything else must not start the legacy client-side pass."""
+        with _om_server(_answer_like_a_gateway_whose_error_has_no_top_level_code) as (base_url, paths):
+            metadata = _metadata_over_http(base_url)
+            metadata.list_all_entities.return_value = [_entity("svc.db.sch.t1"), _entity("svc.db.sch.t2")]
+            results = list(
+                delete_entity_from_source(
+                    metadata=metadata,
+                    entity_type=Table,
+                    entity_source_state={"svc.db.sch.t1"},
+                    params={"databaseSchema": "svc.db.sch"},
+                )
+            )
+
+        deletes = [result.right for result in results if isinstance(result.right, DeleteEntity)]
+        failures = [result.left for result in results if result.left is not None]
+        assert deletes == []
+        assert len(failures) == 1
+        assert failures[0].error.startswith("Error deleting stale Table in databaseSchema [svc.db.sch]: ")
         assert paths == ["/v1/tables/deleteStale"]
 
 
