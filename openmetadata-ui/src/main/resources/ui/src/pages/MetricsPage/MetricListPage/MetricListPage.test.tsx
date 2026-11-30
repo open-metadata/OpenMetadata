@@ -447,6 +447,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     }) => (isOpen ? <>{children}</> : null),
     Skeleton: () => <div data-testid="skeleton" />,
     Dot: () => <span data-testid="dot" />,
+    Divider: () => <div role="separator" />,
     Table,
     FeaturedIcon: ({
       children,

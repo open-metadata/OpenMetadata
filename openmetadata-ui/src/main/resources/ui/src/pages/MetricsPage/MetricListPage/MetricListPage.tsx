@@ -21,6 +21,7 @@ import {
   Card,
   Checkbox,
   Dialog,
+  Divider,
   Dot,
   Dropdown,
   FeaturedIcon,
@@ -1587,10 +1588,7 @@ const MetricListPage = () => {
               onPress={handleBulkEdit}>
               {t('label.bulk-edit-all')}
             </Button>
-            <span
-              aria-hidden="true"
-              className="tw:h-5 tw:w-px tw:bg-border-secondary"
-            />
+            <Divider className="tw:h-5" orientation="vertical" />
           </>
         )}
         {isTreeMode && hasGroups && (
@@ -1602,10 +1600,7 @@ const MetricListPage = () => {
               onPress={expandAction}>
               {expandLabel}
             </Button>
-            <span
-              aria-hidden="true"
-              className="tw:h-5 tw:w-px tw:bg-border-secondary"
-            />
+            <Divider className="tw:h-5" orientation="vertical" />
           </>
         )}
       </>
@@ -1645,10 +1640,7 @@ const MetricListPage = () => {
 
     return (
       <>
-        <span
-          aria-hidden="true"
-          className="tw:h-5 tw:w-px tw:bg-border-secondary"
-        />
+        <Divider className="tw:h-5" orientation="vertical" />
         {columnCustomize}
       </>
     );
