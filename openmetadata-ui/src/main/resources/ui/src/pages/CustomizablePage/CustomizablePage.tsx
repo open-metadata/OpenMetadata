@@ -238,7 +238,7 @@ const CustomizablePageContent = () => {
   const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(true);
   const [personaDetails, setPersonaDetails] = useState<Persona>();
-  const { document, setDocument, currentPage, setCurrentPageType } =
+  const { document, setDocument, currentPage, setCurrentPageType, reset } =
     useCustomizeStore();
 
   const backgroundColor = useMemo(
@@ -469,20 +469,33 @@ const CustomizablePageContent = () => {
     }
   };
 
-  const initializeCustomizeStore = async () => {
+  const initializeCustomizeStore = async (isActive: () => boolean) => {
     setIsLoading(true);
+    setPersonaDetails(undefined);
+    // The store is module-global: drop the previous persona's document so a
+    // failed fetch cannot leave the customizer saving against it.
+    reset();
     const pageLayoutFQN = `${EntityType.PERSONA}.${personaFQN}`;
     try {
       const personaDetails = await getPersonaByName(personaFQN);
+      if (!isActive()) {
+        return;
+      }
       setPersonaDetails(personaDetails);
 
       if (personaDetails) {
         try {
           const pageData = await getDocumentByFQN(pageLayoutFQN);
+          if (!isActive()) {
+            return;
+          }
 
           setDocument(pageData);
           setCurrentPageType(pageFqn as PageType);
         } catch (error) {
+          if (!isActive()) {
+            return;
+          }
           if (
             (error as AxiosError).response?.status === ClientErrors.NOT_FOUND
           ) {
@@ -502,15 +515,24 @@ const CustomizablePageContent = () => {
         }
       }
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (isActive()) {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isActive()) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    initializeCustomizeStore();
-  }, []);
+    let active = true;
+    void initializeCustomizeStore(() => active);
+
+    return () => {
+      active = false;
+    };
+  }, [personaFQN, pageFqn]);
 
   if (isLoading) {
     return <Loader />;
@@ -547,6 +569,14 @@ const CustomizablePageContent = () => {
           </div>
         </Grid.Item>
       </Grid>
+    );
+  }
+
+  if (!document) {
+    return (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <NoDataPlaceholder data-testid="no-data-placeholder" />
+      </div>
     );
   }
 
