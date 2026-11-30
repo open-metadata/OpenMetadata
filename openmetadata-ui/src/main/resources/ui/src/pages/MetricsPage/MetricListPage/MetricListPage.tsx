@@ -57,7 +57,7 @@ import {
 } from '@tanstack/react-query';
 import type { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { debounce, omit, uniq } from 'lodash';
+import { debounce, isEmpty, omit, uniq } from 'lodash';
 import type { ChangeEvent, Key, KeyboardEvent, SyntheticEvent } from 'react';
 import {
   ReactNode,
@@ -69,6 +69,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useFilterSelection } from '../../../components/common/atoms/filters/useFilterSelection';
+import { useQuickFiltersWithComponent } from '../../../components/common/atoms/filters/useQuickFiltersWithComponent';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import DomainTags from '../../../components/common/DomainTags/DomainTags';
 import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
@@ -82,10 +84,12 @@ import ProfilePicture from '../../../components/common/ProfilePicture/ProfilePic
 import RichTextEditorPreviewerNew from '../../../components/common/RichTextEditor/RichTextEditorPreviewNew';
 import type { ColumnsType } from '../../../components/common/Table/Table.interface';
 import TableV2 from '../../../components/common/Table/TableV2';
+import { ExploreQuickFilterField } from '../../../components/Explore/ExplorePage.interface';
 import { useMetricCreateDrawer } from '../../../components/Metric/AddMetric/useMetricCreateDrawer';
 import MetricListHealth from '../../../components/Metric/MetricListHealth/MetricListHealth';
 import MetricStatusPill from '../../../components/Metric/MetricStatusPill/MetricStatusPill';
 import { WILD_CARD_CHAR } from '../../../constants/char.constants';
+import { METRIC_LISTING_FILTERS } from '../../../constants/Metric.constants';
 import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { EntityType } from '../../../enums/entity.enum';
@@ -108,6 +112,7 @@ import {
 } from '../../../rest/metricsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
+import { domainBuildESQuery } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import {
   getEntityBulkEditPath,
@@ -250,6 +255,15 @@ const getIsPlaceholderState = ({
 
 const MAX_VISIBLE_BADGES = 2;
 
+const buildMetricQueryFilter = (
+  terms: Record<string, string[]>,
+  status?: EntityStatus
+) =>
+  domainBuildESQuery(
+    terms,
+    status ? JSON.stringify(getTermQuery({ entityStatus: status })) : undefined
+  );
+
 // The row is pressable (opens the metric), and react-aria starts that press on pointerdown, so a
 // link inside a cell must stop these events or the row navigates instead (TableV2 does the same
 // for its filter trigger).
@@ -288,6 +302,9 @@ const MetricListPage = () => {
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<EntityStatus>();
+  const [quickFilterFields, setQuickFilterFields] = useState<
+    ExploreQuickFilterField[]
+  >([]);
   const [selectedMetrics, setSelectedMetrics] = useState<MetricTreeNode[]>([]);
   const {
     preferences: { selectedEntityTableColumns },
@@ -328,7 +345,18 @@ const MetricListPage = () => {
     [permission]
   );
   const hasViewPermission = permissionFlags.hasViewAccess;
-  const isTreeMode = !statusFilter;
+  const quickFilterTerms = useMemo(
+    () =>
+      Object.fromEntries(
+        quickFilterFields
+          .filter(({ value }) => value?.length)
+          .map(({ key, value = [] }) => [key, value.map((v) => v.key)])
+      ),
+    [quickFilterFields]
+  );
+  const hasQuickFilters = !isEmpty(quickFilterTerms);
+  // The hierarchy endpoint cannot filter, so any filter switches to the flat search view.
+  const isTreeMode = ![statusFilter, hasQuickFilters].some(Boolean);
 
   const {
     data: searchResponse,
@@ -342,6 +370,7 @@ const MetricListPage = () => {
       {
         search: debouncedSearch,
         status: statusFilter,
+        filters: quickFilterTerms,
         page,
         size: metricPageSize,
       },
@@ -353,9 +382,7 @@ const MetricListPage = () => {
         pageSize: metricPageSize,
         searchIndex: SearchIndex.METRIC,
         trackTotalHits: true,
-        queryFilter: statusFilter
-          ? getTermQuery({ entityStatus: statusFilter })
-          : undefined,
+        queryFilter: buildMetricQueryFilter(quickFilterTerms, statusFilter),
       }),
     enabled: [hasViewPermission, !isTreeMode].every(Boolean),
     placeholderData: keepPreviousData,
@@ -552,6 +579,33 @@ const MetricListPage = () => {
     },
     [setPage]
   );
+
+  const handleQuickFilterChange = useCallback(
+    (filters: ExploreQuickFilterField[]) => {
+      setQuickFilterFields(filters);
+      setPage(1);
+    },
+    [setPage]
+  );
+
+  const { quickFilters } = useQuickFiltersWithComponent({
+    defaultFilters: METRIC_LISTING_FILTERS,
+    parsedFilters: quickFilterFields,
+    searchIndex: SearchIndex.METRIC,
+    onFilterChange: handleQuickFilterChange,
+  });
+
+  const { filterSelectionDisplay } = useFilterSelection({
+    urlState: {
+      searchQuery: debouncedSearch,
+      filters: quickFilterTerms,
+      currentPage: page,
+      pageSize: metricPageSize,
+    },
+    filterConfigs: METRIC_LISTING_FILTERS,
+    parsedFilters: quickFilterFields,
+    onFilterChange: handleQuickFilterChange,
+  });
 
   const handleViewModeChange = useCallback(
     (nextMode: MetricViewMode) => {
@@ -1286,7 +1340,7 @@ const MetricListPage = () => {
   );
 
   const renderEmpty = () => {
-    const isUnfiltered = !searchText && !statusFilter;
+    const isUnfiltered = !searchText && !statusFilter && !hasQuickFilters;
 
     return (
       // Anchors the absolutely positioned placeholder and gives it room to lay out.
@@ -1424,18 +1478,21 @@ const MetricListPage = () => {
   const renderSelectionOrSearch = () => {
     if (selectedMetricIds.length === 0) {
       return (
-        <Input
-          autoComplete="off"
-          className="tw:w-full tw:sm:max-w-84"
-          data-testid="metric-search"
-          icon={Search}
-          placeholder={t('label.search-entity', {
-            entity: t('label.metric-plural'),
-          })}
-          value={searchText}
-          wrapperClassName="tw:w-full tw:sm:max-w-84"
-          onChange={handleSearchTextChange}
-        />
+        <Box align="center" className="tw:w-full tw:flex-wrap" gap={3}>
+          <Input
+            autoComplete="off"
+            className="tw:w-full tw:sm:max-w-84"
+            data-testid="metric-search"
+            icon={Search}
+            placeholder={t('label.search-entity', {
+              entity: t('label.metric-plural'),
+            })}
+            value={searchText}
+            wrapperClassName="tw:w-full tw:sm:max-w-84"
+            onChange={handleSearchTextChange}
+          />
+          {quickFilters}
+        </Box>
       );
     }
 
@@ -1514,7 +1571,9 @@ const MetricListPage = () => {
             </Dropdown.Menu>
           </Dropdown.Popover>
         </Dropdown.Root>
-        {permissionFlags.canEditAll && (
+        {/* Bulk edit's "filtered" scope only re-applies search and status, so it would edit
+            metrics the quick filters hide. */}
+        {permissionFlags.canEditAll && !hasQuickFilters && (
           <Button
             className="tw:focus-visible:outline-none! tw:focus-visible:bg-brand-primary_alt"
             color="link-color"
@@ -1609,6 +1668,17 @@ const MetricListPage = () => {
     </Box>
   );
 
+  const renderToolbarWithFilters = (columnCustomize: ReactNode = null) => (
+    <>
+      {renderToolbar(columnCustomize)}
+      {selectedMetricIds.length === 0 && filterSelectionDisplay && (
+        <Box className="tw:border-b tw:border-secondary tw:px-4 tw:py-3">
+          {filterSelectionDisplay}
+        </Box>
+      )}
+    </>
+  );
+
   const isPlaceholderState = getIsPlaceholderState({
     hasError: Boolean(listingError),
     isMetricsPending,
@@ -1653,7 +1723,7 @@ const MetricListPage = () => {
         // The empty placeholder owns spacing in both list and card views.
         paddedEmptyState={!isEmptyList}
         pagination={false}
-        renderToolbar={renderToolbar}
+        renderToolbar={renderToolbarWithFilters}
         rowClassName={getMetricRowClassName}
         rowKey={({ row }) => row.id}
         rowSelection={{
@@ -1704,7 +1774,7 @@ const MetricListPage = () => {
           : 'tw:shrink-0'
       }
       size="sm">
-      {viewMode === 'card' && renderToolbar()}
+      {viewMode === 'card' && renderToolbarWithFilters()}
       <span aria-live="polite" className="tw:sr-only">
         {isMetricsBusy || isSearchTextPending
           ? t('label.loading')

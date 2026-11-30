@@ -473,6 +473,30 @@ jest.mock('@openmetadata/ui-core-components', () => {
   };
 });
 
+jest.mock('../../../components/Explore/ExploreQuickFilters', () => ({
+  __esModule: true,
+  default: ({
+    fields,
+    onFieldValueSelect,
+  }: {
+    fields: Array<{ key: string; label: string }>;
+    onFieldValueSelect: (field: unknown) => void;
+  }) =>
+    fields.map((field) => (
+      <button
+        data-testid={`quick-filter-${field.key}`}
+        key={field.key}
+        onClick={() =>
+          onFieldValueSelect({
+            ...field,
+            value: [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+          })
+        }>
+        {field.label}
+      </button>
+    )),
+}));
+
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
   useNavigate: () => mockNavigate,
@@ -1005,6 +1029,56 @@ describe('MetricListPage', () => {
       expect.objectContaining({
         queryFilter: getTermQuery({ entityStatus: EntityStatus.Rejected }),
       })
+    );
+  });
+
+  it('filters through the quick filters in the flat view and lists the applied filter', async () => {
+    mockSearchQuery.mockResolvedValue(
+      buildSearchResponse([
+        {
+          id: 'tier-1',
+          name: 'tier_metric',
+          fullyQualifiedName: 'tier_metric',
+        },
+      ])
+    );
+    renderPage();
+    await screen.findByText('net_sales');
+
+    expect(screen.getByTestId('bulk-edit-metric')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('quick-filter-tier.tagFQN'));
+
+    expect(await screen.findByText('tier_metric')).toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        queryFilter: {
+          query: {
+            bool: { must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] },
+          },
+        },
+      })
+    );
+    expect(screen.getByTestId('filter-chip-tier.tagFQN')).toBeInTheDocument();
+    expect(screen.queryByTestId('bulk-edit-metric')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId(`menu-item-${EntityStatus.Rejected}`));
+
+    await waitFor(() =>
+      expect(mockSearchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          queryFilter: {
+            query: {
+              bool: {
+                must: [
+                  { term: { entityStatus: EntityStatus.Rejected } },
+                  { term: { 'tier.tagFQN': 'Tier.Tier1' } },
+                ],
+              },
+            },
+          },
+        })
+      )
     );
   });
 
