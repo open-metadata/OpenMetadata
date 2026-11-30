@@ -35,9 +35,8 @@ const EntityHeaderProperties = ({
 
   const cells = visibleProperties.map((property) => (
     <Box
-      className="tw:min-w-0"
+      className="tw:min-w-0 tw:px-2.5 tw:py-1.5"
       data-testid={`header-property-${property.id}`}
-      direction="col"
       key={property.id}>
       <HeaderPropertyField property={property} />
     </Box>
