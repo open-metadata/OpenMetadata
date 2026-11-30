@@ -237,7 +237,8 @@ For a verified local recording, include its evidence and a reference on its own 
   openmetadata-nightly) PR too, link each PR from the other's description; each lists the tests run
   in its own repo.
 - **Record the self-review.** Check the template's self-review box, and under it write the SHA from
-  Step 1b and each 🔴 you answered instead of fixing, one line each with the reason.
+  Step 1b, the review's Placement, Trade-off and Recommendation lines, and each 🔴 you answered
+  instead of fixing, one line each with the reason.
 
 ### Step 7 — Create or update the PR
 
@@ -312,7 +313,7 @@ the gate explicitly allows a draft with its remaining work stated:
 - Schema change without `make generate` → models out of sync
 - Backend API change without integration test in `openmetadata-integration-tests/`
 - Integration tests "covered by CI": PR CI no longer runs them; the merge queue is their first run
-- New UI feature without Playwright spec
+- New UI page behaviour without a browser test, or a changed cross-feature journey without a Playwright spec
 - Bug fix without a regression test that fails before the fix
 - Large refactor with `N/A` in the design section — push back and ask for the design
 - Coverage % copied from unrelated evidence — reuse applicable evidence or run the affected check
