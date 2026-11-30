@@ -7,7 +7,8 @@
   `DataProductResourceIT` (`test_subdomainAssetJoinsParentDomainDataProduct`,
   `test_domainChangeRehomesSubdomainAssets`, `test_domainWideningKeepsCoveredSubdomainAssets`,
   `test_domainPageMoveWithinSubtreeKeepsDataProduct`,
-  `test_hardDeletingSubdomainDetachesParentDomainDataProduct`),
+  `test_hardDeletingSubdomainDetachesParentDomainDataProduct`,
+  `test_hardDeletingSubdomainKeepsDataProductTheContainerStillMatches`),
   `DomainFilterUtils.test.ts`, `dataProductAPI.test.ts`
 - **Related:** #37376
 
@@ -32,9 +33,10 @@ Paths that re-home or strip an asset's domain keep the rule true for subtree ass
   inherited one, in an old subdomain the new domains still cover; every other asset leaves the old
   domains and each old subdomain it holds (and only those, with their domain lineage) and joins the
   new domains, so an asset never ends up in two domains;
-- hard-deleting a domain detaches, from each of its assets and from their descendants that inherit
-  its domain, the data products the remaining own domains no longer match, as removing the asset
-  from the domain on the Domain page does.
+- hard-deleting a domain, once its edges are gone, detaches from each of its former assets and their
+  inheriting descendants the data products their effective domains (remaining own, or now
+  inherited) no longer match. It does so only when a surviving ancestor domain holds a data
+  product, the one case where a subtree asset can keep a data product past the cascade.
 
 ## Consequences
 A data product can be scoped to a parent domain and collect assets owned by teams' subdomains.

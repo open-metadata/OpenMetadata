@@ -993,6 +993,34 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     SdkClients.adminClient().tables().update(inheritor.getId().toString(), inheritor);
   }
 
+  @Test
+  void test_hardDeletingSubdomainKeepsDataProductTheContainerStillMatches(TestNamespace ns)
+      throws Exception {
+    Domain sales = createTestDomain(ns, "sales_fallback");
+    Domain emea = createSubDomain(ns, "emea_fallback", sales);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_fallback"))
+                .withDescription("Data product the asset still matches through its schema")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    var salesSchema = createSchemaWithDomain(ns, "sales_fallback_schema", sales);
+    Table emeaTable = createChildTable(ns, "emea_fallback_table", salesSchema, emea);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    SdkClients.adminClient()
+        .domains()
+        .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    Table inheritor =
+        SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
+    assertTrue(
+        hasDataProduct(inheritor.getDataProducts(), product.getId()),
+        "An asset that now inherits the data product's domain from its schema keeps it");
+  }
+
   private Domain createSubDomain(TestNamespace ns, String suffix, Domain parent) {
     return SdkClients.adminClient()
         .domains()

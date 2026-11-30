@@ -89,6 +89,10 @@ public class DomainRepository extends EntityRepository<Domain> {
 
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
   private final ThreadLocal<DomainHardDeleteContext> domainHardDeleteSubtree = new ThreadLocal<>();
+  // Domain id -> its direct assets, from entitySpecificCleanup to postDelete of the same delete.
+  // Holds at most the domains of one in-flight hard delete per thread; postDelete removes each.
+  private final ThreadLocal<Map<UUID, List<EntityReference>>> assetsToReconcileByDeletedDomain =
+      ThreadLocal.withInitial(HashMap::new);
 
   private record RetainedDataProductCascadePlan(
       Set<UUID> retainedDataProductIds, Map<UUID, List<UUID>> deletingParentsByDataProduct) {}
@@ -659,16 +663,28 @@ public class DomainRepository extends EntityRepository<Domain> {
   @Override
   protected void entitySpecificCleanup(String deletedBy, Domain domain) {
     super.entitySpecificCleanup(deletedBy, domain);
+    // Captured while the asset edges still exist; reconciled in postDelete once they are gone.
     // Outside a cascade (the root, after its subtree is gone) only this domain is still deleting.
     DomainHardDeleteContext context = domainHardDeleteSubtree.get();
-    dataProductRepository()
-        .detachConflictsOfDeletedDomain(
-            domain.getId(), context == null ? Set.of(domain.getId()) : context.deletingDomainIds);
+    List<EntityReference> assets =
+        dataProductRepository()
+            .assetsToReconcileAfterDomainDelete(
+                domain.getFullyQualifiedName(),
+                domain.getId(),
+                context == null ? Set.of(domain.getId()) : context.deletingDomainIds);
+    if (!assets.isEmpty()) {
+      assetsToReconcileByDeletedDomain.get().put(domain.getId(), assets);
+    }
   }
 
   @Override
   protected void postDelete(Domain entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
+    List<EntityReference> assetsToReconcile =
+        assetsToReconcileByDeletedDomain.get().remove(entity.getId());
+    if (assetsToReconcile != null) {
+      dataProductRepository().reconcileAssetsOfDeletedDomain(assetsToReconcile);
+    }
     // Domain delete is hard and recursive, so a condition naming this domain or a sub-domain can
     // no longer match; leaving the name would also let a domain created later with the same name
     // fall under the old rule. See ADR:2026-10-30-deleted-policy-condition-references-become-false.
