@@ -4634,17 +4634,29 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void preserveImportInputs(List<ImportMutation<T>> mutations) {
+    for (ImportMutation<T> mutation : mutations) {
+      preserveMutationInputs(mutation.original(), mutation.updated());
+    }
+  }
+
+  private void preserveMutationInputs(MutationRead<T> read, T updated) {
+    TokenBuffer originalState = JsonUtils.toTokenBuffer(read.entity());
+    TokenBuffer updatedState = JsonUtils.toTokenBuffer(updated);
     daoCollection.useHandle(
-        handle -> {
-          for (ImportMutation<T> mutation : mutations) {
-            TokenBuffer original = JsonUtils.toTokenBuffer(mutation.original().entity());
-            TokenBuffer updated = JsonUtils.toTokenBuffer(mutation.updated());
+        handle ->
             handle.afterRollback(
                 () -> {
-                  JsonUtils.overwriteFromTokenBuffer(mutation.original().entity(), original);
-                  JsonUtils.overwriteFromTokenBuffer(mutation.updated(), updated);
-                });
-          }
+                  JsonUtils.overwriteFromTokenBuffer(read.entity(), originalState);
+                  JsonUtils.overwriteFromTokenBuffer(updated, updatedState);
+                }));
+  }
+
+  private <R> R executeMutationWrite(MutationRead<T> read, T updated, Supplier<R> work) {
+    return executeEntityWrite(
+        List.of(read.entity()),
+        () -> {
+          preserveMutationInputs(read, updated);
+          return work.get();
         });
   }
 
@@ -5181,7 +5193,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     Supplier<PutResponse<T>> write =
         () -> applyPut(uriInfo, read, updated, requireCurrentVersion, patchedFields);
     return Boolean.TRUE.equals(original.getDeleted())
-        ? executeEntityWrite(List.of(original), write)
+        ? executeMutationWrite(read, updated, write)
         : write.get();
   }
 
@@ -5235,6 +5247,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public final PutResponse<T> updateForImport(
       UriInfo uriInfo, MutationRead<T> read, T updated, String updatedBy, String impersonatedBy) {
+    checkModificationsAllowed(List.of(updated));
     T original = read.entity();
     // Get all the fields in the original entity that can be updated during PUT operation
     try (var ignored = phase("putHydrateOriginalImport")) {
@@ -5254,7 +5267,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             Edit.importUpdate());
     return staged
         .map(change -> stagedPutResponse(uriInfo, original, change))
-        .orElseGet(() -> putForImportAndStore(uriInfo, read, updated));
+        .orElseGet(() -> importAndStore(uriInfo, read, updated));
+  }
+
+  private PutResponse<T> importAndStore(UriInfo uriInfo, MutationRead<T> read, T updated) {
+    Supplier<PutResponse<T>> write = () -> putForImportAndStore(uriInfo, read, updated);
+    return Boolean.TRUE.equals(read.entity().getDeleted())
+        ? executeMutationWrite(read, updated, write)
+        : write.get();
   }
 
   private PutResponse<T> putForImportAndStore(UriInfo uriInfo, MutationRead<T> read, T updated) {
@@ -15823,11 +15843,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (read.entity() == null) {
       throw new EntityNotFoundException("Entity not found: " + entity.getFullyQualifiedName());
     }
-    setFieldsInternal(read.entity(), putFields);
-    EntityUpdater updater = prepareBulkPutUpdater(read, entity, userName, overrideMetadata);
-    updater.update();
-    setInheritedFields(entity, getBulkUpdateInheritanceFields());
-    return updater;
+    return executeMutationWrite(
+        read,
+        entity,
+        () -> {
+          setFieldsInternal(read.entity(), putFields);
+          EntityUpdater updater = prepareBulkPutUpdater(read, entity, userName, overrideMetadata);
+          updater.update();
+          setInheritedFields(entity, getBulkUpdateInheritanceFields());
+          return updater;
+        });
   }
 
   private void updateAtomicBulkEntities(

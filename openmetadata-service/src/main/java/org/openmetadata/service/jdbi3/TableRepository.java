@@ -69,6 +69,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -181,6 +182,11 @@ public class TableRepository extends EntityRepository<Table> {
   private static final Set<String> CHANGE_SUMMARY_FIELDS =
       Set.of("description", "owners", "columns.description");
   private final TableMetadataLoader metadataLoader;
+
+  @Override
+  protected <R> R executeEntityWrite(List<Table> entities, Supplier<R> work) {
+    return executeInTransaction(work);
+  }
 
   @Override
   protected void flushInOneTransaction(Runnable work) {

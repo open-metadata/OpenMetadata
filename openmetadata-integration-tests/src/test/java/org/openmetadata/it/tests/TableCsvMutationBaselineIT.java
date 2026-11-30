@@ -13,6 +13,7 @@ import org.apache.commons.csv.CSVRecord;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.csv.EntityCsv;
@@ -21,22 +22,27 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.initialization.LockManagerInitializer;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.jdbi3.FailedRowsSamplePolicy;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.lock.HierarchicalLockManager;
+import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
 
-@Execution(ExecutionMode.CONCURRENT)
+@Isolated
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class TableCsvMutationBaselineIT {
   private static final String SENSITIVE_TAG = "PII.Sensitive";
@@ -49,6 +55,16 @@ public class TableCsvMutationBaselineIT {
       QueuedMutation mutation, TestNamespace namespace) throws IOException {
     final Table table = createTable(namespace);
     final QueuedStructuralImport csv = new QueuedStructuralImport(mutation);
+    try {
+      assertQueuedImport(table, csv);
+    } finally {
+      csv.releaseParentLock();
+    }
+  }
+
+  private static void assertQueuedImport(Table table, QueuedStructuralImport csv)
+      throws IOException {
+    final QueuedMutation mutation = csv.mutation;
     final CsvImportResult result =
         csv.importCsv("fullyQualifiedName\n" + table.getFullyQualifiedName() + "\n", false);
     assertNotNull(csv.loadedOriginal);
@@ -70,7 +86,13 @@ public class TableCsvMutationBaselineIT {
     assertEquals(ApiStatus.FAILURE, result.getStatus());
     assertEquals(0, result.getNumberOfRowsPassed());
     assertEquals(1, result.getNumberOfRowsFailed());
-    assertTrue(result.getImportResultsCsv().contains(STALE_POLICY_MESSAGE));
+    assertTrue(
+        result
+            .getImportResultsCsv()
+            .contains(
+                csv.mutation == QueuedMutation.PARENT_DELETION_LOCK
+                    ? "is being deleted"
+                    : STALE_POLICY_MESSAGE));
     assertEquals(csv.beforeFlush.getColumns(), persisted.getColumns());
     assertEquals(csv.beforeFlush.getVersion(), persisted.getVersion());
     assertEquals(csv.evidenceBeforeFlush, removalEvidence(persisted));
@@ -127,7 +149,8 @@ public class TableCsvMutationBaselineIT {
   private enum QueuedMutation {
     UNCHANGED_POLICY,
     CHANGE_POLICY,
-    ADD_SENSITIVE_COLUMN
+    ADD_SENSITIVE_COLUMN,
+    PARENT_DELETION_LOCK
   }
 
   private static final class QueuedStructuralImport extends EntityCsv<Table> {
@@ -136,6 +159,8 @@ public class TableCsvMutationBaselineIT {
     private Table beforeFlush;
     private String evidenceBeforeFlush;
     private int queuedFlushes;
+    private HierarchicalLockManager parentLockManager;
+    private EntityReference lockedParent;
 
     private QueuedStructuralImport(QueuedMutation mutation) {
       super(
@@ -181,9 +206,39 @@ public class TableCsvMutationBaselineIT {
           addSensitiveColumn();
         }
         observeCommittedPolicy();
+        if (mutation == QueuedMutation.PARENT_DELETION_LOCK) {
+          acquireParentLock();
+        }
       }
       // A changed policy makes the real batch fail; its per-row fallback must reject the same read.
       super.flushPendingEntityOperations();
+    }
+
+    private void acquireParentLock() {
+      // The production prefix-cache loader is a stub; enforce this admission boundary using its
+      // existing DAO-backed FQN check while retaining a real persisted parent deletion lock.
+      parentLockManager =
+          new HierarchicalLockManager(Entity.getCollectionDAO().deletionLockDAO()) {
+            @Override
+            public void checkModificationsAllowed(List<? extends EntityInterface<?>> entities) {
+              entities.forEach(
+                  entity -> checkModificationAllowedByFqn(entity.getFullyQualifiedName()));
+            }
+          };
+      lockedParent = loadedOriginal.getDatabaseSchema();
+      var parent = SdkClients.adminClient().databaseSchemas().get(lockedParent.getId());
+      parentLockManager.acquireDeletionLock(parent, "admin", true);
+      EntityRepository.setLockManager(parentLockManager);
+    }
+
+    private void releaseParentLock() {
+      if (parentLockManager != null) {
+        try {
+          parentLockManager.releaseDeletionLock(lockedParent.getId(), Entity.DATABASE_SCHEMA);
+        } finally {
+          LockManagerInitializer.forceReinitialize();
+        }
+      }
     }
 
     private void addSensitiveColumn() {

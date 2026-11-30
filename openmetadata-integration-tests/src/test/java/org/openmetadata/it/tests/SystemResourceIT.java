@@ -183,6 +183,7 @@ import org.openmetadata.service.governance.approval.ChangeApplyService;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.MutationPlanner;
 import org.openmetadata.service.governance.approval.StagedChange;
+import org.openmetadata.service.jdbi3.AssetEditService;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.EntityRepository.Operation;
 import org.openmetadata.service.jdbi3.MutationRead;
@@ -190,7 +191,11 @@ import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.oauth.OAuthRecords;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.TestLoginCallbackPage;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
 import org.openmetadata.service.security.mask.PIIMasker;
@@ -2146,6 +2151,151 @@ public class SystemResourceIT {
       assertEquals(
           List.of(new FailedRowsSamplePolicy.RemovalFact(List.of("concurrent_secret"), true)),
           record.batches().getFirst().facts());
+    } finally {
+      Entity.registerEntity(Table.class, Entity.TABLE, production);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void test_failedRowsBatchPatchRetainsReadPolicy(boolean changePolicy, TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = certificationPlainTable(ns);
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/columns/1/tags\",\"value\":[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\",\"labelType\":\"Manual\",\"state\":\"Confirmed\"}]}]"));
+    Table before = refreshCertificationTable(table);
+    String evidence = failedRowsRemovalEvidence(table);
+    PatchRequester requester =
+        new PatchRequester(
+            new CatalogSecurityContext(() -> "admin", "http", "BASIC", Set.of("admin")),
+            new DefaultAuthorizer(),
+            ChangeActor.recorded("admin", null));
+    var result =
+        AssetEditService.apply(
+            new AssetEditService.Request(List.of(before.getEntityReference()), false, requester),
+            (asset, selection) -> {
+              Table edited = (Table) asset;
+              if (changePolicy) {
+                Entity.getCollectionDAO()
+                    .tagUsageDAO()
+                    .deleteTagsByTarget(edited.getColumns().get(1).getFullyQualifiedName());
+              }
+              edited.setColumns(List.of(edited.getColumns().getFirst()));
+            });
+    Table persisted = refreshCertificationTable(table);
+    if (changePolicy) {
+      assertEquals(1, result.getNumberOfRowsFailed().intValue());
+      assertEquals(
+          "The table source columns or classification changed. Please refresh and retry.",
+          result.getFailedRequest().getFirst().getMessage());
+      assertEquals(2, persisted.getColumns().size());
+      assertEquals(before.getVersion(), persisted.getVersion());
+      assertEquals(evidence, failedRowsRemovalEvidence(table));
+    } else {
+      assertEquals(0, result.getNumberOfRowsFailed().intValue());
+      assertEquals(1, result.getNumberOfRowsPassed().intValue());
+      assertEquals(1, persisted.getColumns().size());
+      assertEquals(
+          List.of(new FailedRowsSamplePolicy.RemovalFact(List.of("name"), true)),
+          FailedRowsSamplePolicy.decodeRemovalRecord(failedRowsRemovalEvidence(table))
+              .batches()
+              .getFirst()
+              .facts());
+    }
+  }
+
+  private enum DeletedFailedRowsRoute {
+    PUT,
+    IMPORT,
+    BULK_PUT
+  }
+
+  @ParameterizedTest
+  @EnumSource(DeletedFailedRowsRoute.class)
+  void test_failedRowsDeletedStaleRemovalRollsBackRestore(
+      DeletedFailedRowsRoute route, TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = certificationPlainTable(ns);
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/columns/1/tags\",\"value\":[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\",\"labelType\":\"Manual\",\"state\":\"Confirmed\"}]}]"));
+    TestCase child =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("deleted_removal_child"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    Table updated = refreshCertificationTable(table);
+    updated.setColumns(List.of(updated.getColumns().getFirst()));
+    admin.tables().delete(table.getId().toString(), Map.of("recursive", "true"));
+    assertTrue(admin.testCases().get(child.getId().toString(), "*", "all").getDeleted());
+    TableRepository production = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
+    AtomicReference<Table> before = new AtomicReference<>();
+    String evidence = failedRowsRemovalEvidence(table);
+    try {
+      TableRepository repository =
+          new TableRepository() {
+            @Override
+            public MutationRead<Table> findForMutation(String fqn, Include include) {
+              MutationRead<Table> read = super.findForMutation(fqn, include);
+              if (table.getFullyQualifiedName().equals(fqn) && before.get() == null) {
+                Entity.getCollectionDAO()
+                    .tagUsageDAO()
+                    .deleteTagsByTarget(read.entity().getColumns().get(1).getFullyQualifiedName());
+                EntityRepository.invalidateCacheForEntity(Entity.TABLE, table.getId(), fqn);
+                before.set(admin.tables().get(table.getId().toString(), "columns,tags", "all"));
+                assertTrue(before.get().getDeleted());
+                assertEquals(read.entity().getVersion(), before.get().getVersion());
+              }
+              return read;
+            }
+          };
+      repository.prepareInternal(updated, true);
+      if (route == DeletedFailedRowsRoute.BULK_PUT) {
+        var result =
+            BulkApi.upsert(
+                "tables",
+                List.of(
+                    new CreateTable()
+                        .withName(updated.getName())
+                        .withDatabaseSchema(updated.getDatabaseSchema().getFullyQualifiedName())
+                        .withColumns(updated.getColumns())));
+        assertEquals(1, result.getNumberOfRowsFailed().intValue());
+        assertEquals(0, result.getNumberOfRowsPassed().intValue());
+        assertEquals(
+            "The table source columns or classification changed. Please refresh and retry.",
+            result.getFailedRequest().getFirst().getMessage());
+      } else {
+        PreconditionFailedException error =
+            assertThrows(
+                PreconditionFailedException.class,
+                () -> {
+                  if (route == DeletedFailedRowsRoute.PUT) {
+                    repository.createOrUpdate(null, updated, "admin");
+                  } else {
+                    repository.createOrUpdateForImport(null, updated, "admin");
+                  }
+                });
+        assertEquals(412, error.getResponse().getStatus());
+      }
+      assertNotNull(before.get(), "The private baseline must precede the committed policy change");
+      EntityRepository.invalidateCacheForEntity(
+          Entity.TABLE, table.getId(), table.getFullyQualifiedName());
+      Table persisted = admin.tables().get(table.getId().toString(), "columns,tags", "all");
+      assertTrue(persisted.getDeleted());
+      assertEquals(before.get().getColumns(), persisted.getColumns());
+      assertEquals(before.get().getTags(), persisted.getTags());
+      assertEquals(before.get().getVersion(), persisted.getVersion());
+      assertEquals(evidence, failedRowsRemovalEvidence(table));
+      assertTrue(admin.testCases().get(child.getId().toString(), "*", "all").getDeleted());
     } finally {
       Entity.registerEntity(Table.class, Entity.TABLE, production);
     }
