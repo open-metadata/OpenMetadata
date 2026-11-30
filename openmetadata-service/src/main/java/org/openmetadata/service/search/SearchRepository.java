@@ -1002,6 +1002,7 @@ public class SearchRepository {
 
       vectorServiceInitialized = true;
       this.vectorServiceInitError = null;
+      vectorIndexService.startChunkIndexCleanup();
 
       LOG.info(
           "Vector search service initialized with provider={}, dimension={}",

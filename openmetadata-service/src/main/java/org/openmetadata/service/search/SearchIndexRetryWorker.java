@@ -40,6 +40,8 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -197,22 +199,21 @@ public class SearchIndexRetryWorker implements Managed {
   }
 
   private void processEntityRetryRecord(SearchIndexRetryRecord record) throws Exception {
+    final String entityId = normalize(record.getEntityId());
     final EntityReference root = resolveEntityReference(record);
     if (root != null) {
       final EntityInterface<?> rootEntity = reindexEntityCascade(root);
       propagateAfterRetry(rootEntity, record.getFailureReason());
+      removeChunksUnlessEmbedded(entityId, root.getType(), rootEntity);
+      completeClaim(record);
+    } else if (!entityId.isEmpty()) {
+      removeStaleEntityById(entityId, record.getEntityType());
       completeClaim(record);
     } else {
-      final String entityId = normalize(record.getEntityId());
-      if (!entityId.isEmpty()) {
-        removeStaleEntityById(entityId, record.getEntityType());
-        completeClaim(record);
-      } else {
-        recordRetryFailure(
-            record,
-            "Unable to resolve entity for retry from entityId/entityFqn",
-            nextRetryStatus(record.getRetryCount()));
-      }
+      recordRetryFailure(
+          record,
+          "Unable to resolve entity for retry from entityId/entityFqn",
+          nextRetryStatus(record.getRetryCount()));
     }
   }
 
@@ -737,6 +738,31 @@ public class SearchIndexRetryWorker implements Managed {
           }
         }
       }
+    }
+    removeChunksOf(entityId, normalizedEntityType);
+  }
+
+  /**
+   * Chunk documents belong only to a live entity that is still embedded. A retry removes those of
+   * an entity that is soft-deleted, no longer embeddable, or replaced under its name by another
+   * one, so a live chunk delete the cluster refused is replayed here.
+   */
+  void removeChunksUnlessEmbedded(String entityId, String entityType, EntityInterface<?> resolved) {
+    boolean embedded =
+        resolved != null
+            && entityId.equals(resolved.getId().toString())
+            && !Boolean.TRUE.equals(resolved.getDeleted())
+            && Entity.isVectorEmbeddable(resolved);
+    if (!entityId.isEmpty() && !embedded) {
+      removeChunksOf(entityId, entityType);
+    }
+  }
+
+  private void removeChunksOf(String entityId, String entityType) {
+    VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    boolean embeddedType = entityType.isEmpty() || EmbeddedEntityTypes.isEmbedded(entityType);
+    if (vectorService != null && embeddedType) {
+      vectorService.deleteEntityChunks(entityId);
     }
   }
 
