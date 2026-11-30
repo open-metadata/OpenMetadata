@@ -160,6 +160,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
@@ -673,33 +674,28 @@ public class SearchRepository {
     if (context != null) {
       for (String entityType : context.getEntities()) {
         try {
-          String originalIndex = context.getOriginalIndex(entityType).orElse(null);
-          String canonicalIndex = context.getCanonicalIndex(entityType).orElse(null);
-          String activeIndex = context.getOriginalIndex(entityType).orElse(null);
-          String stagedIndex = context.getStagedIndex(entityType).orElse(null);
-          String canonicalAlias = context.getCanonicalAlias(entityType).orElse(null);
-          Set<String> existingAliases = context.getExistingAliases(entityType);
-          Set<String> parentAliases =
-              new HashSet<>(listOrEmpty(context.getParentAliases(entityType)));
-
-          EntityReindexContext entityReindexContext =
-              EntityReindexContext.builder()
-                  .entityType(entityType)
-                  .originalIndex(originalIndex)
-                  .canonicalIndex(canonicalIndex)
-                  .activeIndex(activeIndex)
-                  .stagedIndex(stagedIndex)
-                  .stagedChunkIndex(context.getStagedChunkIndex().orElse(null))
-                  .canonicalAliases(canonicalAlias)
-                  .existingAliases(existingAliases)
-                  .parentAliases(parentAliases)
-                  .build();
-          recreateIndexHandler.finalizeReindex(entityReindexContext, true);
+          recreateIndexHandler.finalizeReindex(entityReindexContext(context, entityType), true);
         } catch (Exception ex) {
           LOG.error("Failed to recreate index for entity {}", entityType, ex);
         }
       }
     }
+  }
+
+  /** What promoting the index a recreate staged for {@code entityType} needs to know. */
+  public static EntityReindexContext entityReindexContext(
+      ReindexContext context, String entityType) {
+    return EntityReindexContext.builder()
+        .entityType(entityType)
+        .originalIndex(context.getOriginalIndex(entityType).orElse(null))
+        .canonicalIndex(context.getCanonicalIndex(entityType).orElse(null))
+        .activeIndex(context.getOriginalIndex(entityType).orElse(null))
+        .stagedIndex(context.getStagedIndex(entityType).orElse(null))
+        .stagedChunkIndex(context.getStagedChunkIndex().orElse(null))
+        .canonicalAliases(context.getCanonicalAlias(entityType).orElse(null))
+        .existingAliases(context.getExistingAliases(entityType))
+        .parentAliases(new HashSet<>(listOrEmpty(context.getParentAliases(entityType))))
+        .build();
   }
 
   public void updateIndexes() {
@@ -1714,21 +1710,20 @@ public class SearchRepository {
    */
   private void restampQueryCostRecords(EntityInterface<?> query) {
     IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
-    if (costIndex == null) {
-      return;
-    }
-    try {
-      Query loaded =
-          Entity.getEntity(
-              Entity.QUERY, query.getId(), QueryCostRecordIndex.ACCESS_FIELDS, Include.ALL);
-      searchClient.updateChildren(
-          List.of(getWriteIndexName(costIndex)),
-          new ImmutablePair<>("query.id", loaded.getId().toString()),
-          new ImmutablePair<>(
-              RESTAMP_COST_RECORDS_SCRIPT, QueryCostRecordIndex.accessFields(loaded)));
-    } catch (Exception e) {
-      LOG.error(
-          "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
+    if (costIndex != null) {
+      try {
+        Query loaded =
+            Entity.getEntity(
+                Entity.QUERY, query.getId(), QueryCostRecordIndex.ACCESS_FIELDS, Include.ALL);
+        searchClient.updateChildren(
+            List.of(getWriteIndexName(costIndex)),
+            new ImmutablePair<>("query.id", loaded.getId().toString()),
+            new ImmutablePair<>(
+                RESTAMP_COST_RECORDS_SCRIPT, QueryCostRecordIndex.accessFields(loaded)));
+      } catch (IOException | EntityNotFoundException e) {
+        LOG.error(
+            "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
+      }
     }
   }
 
