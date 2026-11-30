@@ -16,6 +16,7 @@ import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { PAGE_HEADERS } from '../../../constants/PageHeaders.constant';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { Operation } from '../../../generated/entity/policies/policy';
+import { useLocationSearch } from '../../../hooks/LocationSearch/useLocationSearch';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import DocumentTitle from '../../common/DocumentTitle/DocumentTitle';
@@ -24,9 +25,9 @@ import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.com
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import { OBSERVABILITY_PAGE_LAYOUT_CLASS } from '../observability.constants';
 import { getObservabilityRootBreadcrumb } from '../observabilityBreadcrumb.utils';
+import { parseIncidentGroupFilters } from './IncidentGroups/IncidentGroups.utils';
 import IncidentGroupsView from './IncidentGroups/IncidentGroupsView';
 import IncidentManagerPageWidgets from './IncidentManagerPageWidgets';
-
 // Widget wrapper: strip the widgets' own border/padding and give the chart cards
 // a light bg in light and a dark surface in dark.
 const INCIDENT_WIDGETS_WRAPPER_CLASS = [
@@ -37,7 +38,6 @@ const INCIDENT_WIDGETS_WRAPPER_CLASS = [
   'tw:[&_.custom-chart-background]:bg-gray-blue-25',
   'tw:[&_.custom-chart-background]:dark:bg-surface',
 ].join(' ');
-
 /**
  * App-mode Incident Manager page: the incident widgets above the grouped
  * incidents. A group's own incidents open from its row, in the drawer or the
@@ -46,7 +46,8 @@ const INCIDENT_WIDGETS_WRAPPER_CLASS = [
 const IncidentManagerPage = () => {
   const { t } = useTranslation();
   const { permissions } = usePermissionProvider();
-
+  const searchParams = useLocationSearch();
+  const { startTs, endTs } = parseIncidentGroupFilters(searchParams);
   const testCasePermissionFlags = getDerivedPermissionFlags(
     permissions.testCase ?? DEFAULT_ENTITY_PERMISSION
   );
@@ -84,7 +85,7 @@ const IncidentManagerPage = () => {
       />
       <PageLayout.Content>
         <div className={INCIDENT_WIDGETS_WRAPPER_CLASS}>
-          <IncidentManagerPageWidgets />
+          <IncidentManagerPageWidgets endTs={endTs} startTs={startTs} />
         </div>
         {hasViewPermission ? (
           <IncidentGroupsView canEditIncidents={canEditIncidents} />
