@@ -846,7 +846,11 @@ class OpenMetadata(
                 )
                 return None
             raise
-        return BulkOperationResult.model_validate(resp) if resp else None
+        if not resp:
+            # Only a 404 means an older server; falling back here would delete client-side while
+            # the server may still be deleting the same rows.
+            raise RuntimeError(f"No result from {url}; the server may still be deleting")
+        return BulkOperationResult.model_validate(resp)
 
     def delete_async(
         self,
