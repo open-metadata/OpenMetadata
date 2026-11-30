@@ -28,11 +28,11 @@ import type {
 } from '../components/common/CustomPropertyTable/CustomPropertyTable.interface';
 import { EntityChangeOperations } from '../enums/VersionPage.enum';
 import type { EntityDiffProps } from '../interface/EntityVersion.interface';
+import { getReadableText } from './BlockEditorPureUtils';
 import {
   getChangedEntityNewValue,
   getChangedEntityOldValue,
 } from './EntityDiffPureUtils';
-import { getReadableText } from './BlockEditorPureUtils';
 import { t } from './i18next/LocalUtil';
 import { getJSONFromString } from './StringUtils';
 

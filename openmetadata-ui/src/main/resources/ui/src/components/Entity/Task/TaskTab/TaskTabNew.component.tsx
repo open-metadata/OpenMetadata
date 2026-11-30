@@ -97,13 +97,13 @@ import {
   TaskResolutionType,
 } from '../../../../rest/tasksAPI';
 import {
-  formatDate,
-  formatIsoDuration,
-} from '../../../../utils/date-time/DateTimeUtils';
-import {
   getReadableText,
   isHTMLString,
 } from '../../../../utils/BlockEditorPureUtils';
+import {
+  formatDate,
+  formatIsoDuration,
+} from '../../../../utils/date-time/DateTimeUtils';
 import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';

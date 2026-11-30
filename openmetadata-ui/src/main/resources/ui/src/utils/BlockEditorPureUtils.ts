@@ -528,7 +528,8 @@ export const getTextFromHtmlString = (description?: string): string => {
   return description.replace(/<[^>]{1,1000}>/g, '').trim();
 };
 
-const READABLE_BLOCK_END = /<\/(p|li|h[1-6]|div|pre|blockquote|tr)>|<br\s*\/?>/gi;
+const READABLE_BLOCK_END =
+  /<\/(p|li|h[1-6]|div|pre|blockquote|tr)>|<br\s*\/?>/gi;
 
 /**
  * The text a reader sees, one line per block, whether the value is stored as
