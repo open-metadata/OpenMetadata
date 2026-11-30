@@ -14,7 +14,6 @@ import {
   entries,
   isEmpty,
   isEqual,
-  isUndefined,
   sortBy,
   uniq,
   values,
@@ -167,13 +166,6 @@ export const useTestCaseFilters = ({
     [navigate, params]
   );
 
-  const handleFilterChange = (value?: TestCaseSearchParams) => {
-    if (!isUndefined(value)) {
-      const [data] = Object.entries(value);
-      handleSearchParam(data[0] as keyof TestCaseSearchParams, data[1]);
-    }
-  };
-
   const handleMenuClick = ({ key }: { key: string }) => {
     setSelectedFilter((prevSelected) => {
       if (prevSelected.includes(key)) {
@@ -269,7 +261,6 @@ export const useTestCaseFilters = ({
     setSelectedFilter,
     handleMenuClick,
     handleSearchParam,
-    handleFilterChange,
     filterMenu,
     filters,
     hasActiveFilters,
