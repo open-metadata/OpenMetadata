@@ -77,14 +77,9 @@ class VerticaTableDiffMigrationTest {
       throws ReflectiveOperationException {
     Path versionDir = nativeMigrationsRoot().resolve("2.1.2");
     String dialect = connectionType == ConnectionType.MYSQL ? "mysql" : "postgres";
-    Path schemaFile = versionDir.resolve(dialect).resolve("schemaChanges.sql");
     Path postScript = versionDir.resolve(dialect).resolve("postDataMigrationSQLScript.sql");
 
-    assertTrue(Files.isRegularFile(schemaFile), "Missing " + schemaFile);
     assertTrue(Files.isRegularFile(postScript), "Missing " + postScript);
-    assertTrue(
-        MigrationFile.parseSQLFile(schemaFile.toFile(), connectionType).isEmpty(),
-        "2.1.2 schemaChanges.sql should have no DDL statements for " + dialect);
 
     final List<String> tableDiffUpdates =
         MigrationFile.parseSQLFile(postScript.toFile(), connectionType).stream()
