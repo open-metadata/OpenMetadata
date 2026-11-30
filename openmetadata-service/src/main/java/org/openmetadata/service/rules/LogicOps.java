@@ -12,11 +12,13 @@ import io.github.jamsesso.jsonlogic.evaluator.JsonLogicEvaluator;
 import io.github.jamsesso.jsonlogic.evaluator.JsonLogicExpression;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -233,7 +235,8 @@ public class LogicOps {
                   dpDomains.stream().map(EntityReference::getId).collect(Collectors.toSet());
 
               boolean hasMatchingDomain =
-                  DomainRepository.isWithinAnyDomain(entityDomainIds, dpDomainIds);
+                  DomainRepository.isWithinAnyDomain(
+                      entityDomainIds, dpDomainIds, knownFqns(domains, dpDomains));
 
               if (!hasMatchingDomain) {
                 return false; // Domain mismatch found
@@ -288,6 +291,15 @@ public class LogicOps {
    */
   public static List<String> getCustomOpsKeys() {
     return Arrays.stream(CustomLogicOps.values()).map(op -> op.key).toList();
+  }
+
+  private static Map<UUID, String> knownFqns(
+      List<EntityReference> domains, List<EntityReference> dataProductDomains) {
+    Map<UUID, String> fqnById = new HashMap<>();
+    Stream.concat(domains.stream(), dataProductDomains.stream())
+        .filter(domain -> domain.getFullyQualifiedName() != null)
+        .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
+    return fqnById;
   }
 
   private static List<EntityReference> getDataProductDomains(EntityReference dataProduct) {
