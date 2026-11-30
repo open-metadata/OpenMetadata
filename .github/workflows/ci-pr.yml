@@ -152,10 +152,15 @@ jobs:
     steps:
       - run: test "${{ needs.ui-tests-status.result }}" = success
 
-  validate-json-yaml:
+  # JSON/YAML syntax, the CI rules and the quickstart compose file, each a step
+  # that runs only when the planner selects it, and each failing on its own. No
+  # status gate needs it: it is not a component's check, and the ruleset does not
+  # require it.
+  validate-config:
     needs: plan
-    if: ${{ needs.plan.outputs.json-yaml == 'true' || needs.plan.outputs.ci-rules == 'true' }}
+    if: ${{ needs.plan.outputs.json-yaml == 'true' || needs.plan.outputs.ci-rules == 'true' || needs.plan.outputs.quickstart-compose == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -163,30 +168,16 @@ jobs:
           ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup-python
+        if: ${{ needs.plan.outputs.json-yaml == 'true' || needs.plan.outputs.ci-rules == 'true' }}
         with:
           python-version: '3.12'
       - uses: ./.github/actions/validate-json-yaml
         if: ${{ needs.plan.outputs.json-yaml == 'true' }}
       - uses: ./.github/actions/validate-ci-rules
-        if: ${{ needs.plan.outputs.ci-rules == 'true' }}
-
-  validate-docker-compose:
-    needs: plan
-    if: ${{ needs.plan.outputs.quickstart-compose == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      OPENMETADATA_DB_IMAGE: docker.getcollate.io/openmetadata/db:latest
-      OPENMETADATA_SERVER_IMAGE: docker.getcollate.io/openmetadata/server:latest
-      OPENMETADATA_INGESTION_IMAGE: docker.getcollate.io/openmetadata/ingestion:latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-        with:
-          persist-credentials: false
+        if: ${{ !cancelled() && needs.plan.outputs.ci-rules == 'true' }}
+      # Last: it frees disk space by deleting runner tools and Docker images.
       - name: Validate OpenMetadata Docker Compose
+        if: ${{ !cancelled() && needs.plan.outputs.quickstart-compose == 'true' }}
         uses: ./.github/actions/validate-omd-docker-compose
         with:
           compose_file: ./docker/docker-compose-quickstart/docker-compose.yml

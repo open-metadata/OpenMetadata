@@ -52,3 +52,9 @@ backend, and only the gate action otherwise.
 `backend-checks-status`, `py-tests-status`, `ui-checkstyle`, `ui-coverage` and `ui-tests-status`.
 The PR backend job and the merge-queue backend jobs no longer share a job definition. They share
 the composite actions instead, and the guard checks that both run the same ones.
+
+`validate-config` runs the JSON/YAML check, the CI rule checks and the quickstart compose check as
+steps of one job in both entrypoints. It stays outside every status gate. It is not a Python, UI or
+backend check, the ruleset does not require it, and feeding it into `backend-checks-status` would
+make a JSON-only change fail the backend status. Making it required would be a new decision with
+its own status name.

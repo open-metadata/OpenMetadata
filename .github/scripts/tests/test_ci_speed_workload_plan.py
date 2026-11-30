@@ -389,18 +389,35 @@ def test_missing_path_detection_result_fails_planning(tmp_path):
 
 # Both entrypoints share this job; test_ci_speed_status_gates.py keeps them identical.
 def test_validation_actions_run_only_for_their_selected_workload():
-    job = yaml.safe_load((WORKFLOWS / "ci-pr.yml").read_text())["jobs"]["validate-json-yaml"]
+    jobs = yaml.safe_load((WORKFLOWS / "ci-pr.yml").read_text())["jobs"]
+    assert "validate-json-yaml" not in jobs
+    assert "validate-docker-compose" not in jobs
+    job = jobs["validate-config"]
+    workloads = {
+        "validate-json-yaml": "json-yaml",
+        "validate-ci-rules": "ci-rules",
+        "validate-omd-docker-compose": "quickstart-compose",
+    }
     assert job["if"] == (
-        "${{ needs.plan.outputs.json-yaml == 'true' || "
-        "needs.plan.outputs.ci-rules == 'true' }}"
+        "${{ "
+        + " || ".join(f"needs.plan.outputs.{w} == 'true'" for w in workloads.values())
+        + " }}"
     )
-    actions = {step.get("uses"): step for step in job["steps"]}
-    for workload, action in (
-        ("ci-rules", "validate-ci-rules"),
-        ("json-yaml", "validate-json-yaml"),
-    ):
-        step = actions[f"./.github/actions/{action}"]
-        assert step["if"] == "${{ needs.plan.outputs." + workload + " == 'true' }}"
+    actions = {step.get("uses", "").rpartition("/")[2]: step for step in job["steps"]}
+    for action, workload in workloads.items():
+        condition = f"needs.plan.outputs.{workload} == 'true'"
+        if action == "validate-json-yaml":
+            assert actions[action]["if"] == "${{ " + condition + " }}"
+        else:
+            # Each check fails on its own and does not hide the ones after it.
+            assert actions[action]["if"] == "${{ !cancelled() && " + condition + " }}"
+    # The compose check deletes runner tools and images, so it runs last.
+    assert job["steps"][-1]["uses"].endswith("/validate-omd-docker-compose")
+    # Not a component's check and not required, so no status gate waits for it.
+    for workflow in ("ci-pr.yml", "ci-merge-queue.yml"):
+        for gate in ("py-tests-status", "ui-tests-status", "backend-checks-status"):
+            needs = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][gate]["needs"]
+            assert "validate-config" not in needs
 
 
 def test_one_nightly_schedule_runs_java_without_waiting_for_python():
