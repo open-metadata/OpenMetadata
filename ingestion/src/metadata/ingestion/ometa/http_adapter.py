@@ -14,17 +14,23 @@ one urllib3 Retry for transient transport failures.
 """
 
 import socket
+from types import TracebackType
 from typing import Any
 
 import requests
 from requests.adapters import DEFAULT_POOLBLOCK, HTTPAdapter
+from typing_extensions import Self
 from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import ConnectionPool
+from urllib3.exceptions import ReadTimeoutError
 from urllib3.poolmanager import PoolManager
+from urllib3.response import BaseHTTPResponse
 from urllib3.util.retry import Retry
 
 _KEEPALIVE_IDLE_SECONDS = 60
 _KEEPALIVE_INTERVAL_SECONDS = 30
 _KEEPALIVE_PROBE_COUNT = 5
+_METHODS_RESENT_AFTER_A_READ_TIMEOUT = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
 
 def _socket_optname(name: str) -> int:
@@ -54,9 +60,32 @@ def build_keepalive_socket_options() -> list[tuple[int, int, int | bytes]]:
     return options
 
 
+class TransportRetry(Retry):
+    """
+    urllib3 Retry that never resends a write whose response timed out: the server may still be
+    running it, so a resent PUT or DELETE would run alongside the first. Reads are resent, and a
+    dropped connection is retried for every method urllib3 allows.
+    ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
+    """
+
+    def increment(
+        self,
+        method: str | None = None,
+        url: str | None = None,
+        response: BaseHTTPResponse | None = None,
+        error: Exception | None = None,
+        _pool: ConnectionPool | None = None,
+        _stacktrace: TracebackType | None = None,
+    ) -> Self:
+        """Raise a write's read timeout instead of spending a retry on it."""
+        if isinstance(error, ReadTimeoutError) and (method or "").upper() not in _METHODS_RESENT_AFTER_A_READ_TIMEOUT:
+            raise error.with_traceback(_stacktrace)
+        return super().increment(method, url, response, error, _pool, _stacktrace)
+
+
 def build_transport_retry() -> Retry:
     """urllib3 Retry for transient transport failures, idempotent methods only."""
-    return Retry(
+    return TransportRetry(
         total=3,
         connect=2,
         read=1,

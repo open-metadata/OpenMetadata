@@ -134,6 +134,21 @@ def test_connection_abort_is_retried_and_recovers():
     assert srv.attempts >= 2
 
 
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_write_is_not_resent_after_its_read_timed_out(method):
+    with FlakyServer(["hang", "ok"]) as srv, pytest.raises(RestTransportError):
+        getattr(_rest(srv.port), method)("/anything", data="{}")
+    assert srv.attempts == 1
+
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_write_on_a_dropped_connection_is_resent(method):
+    with FlakyServer(["close", "ok"]) as srv:
+        out = getattr(_rest(srv.port), method)("/anything", data="{}")
+    assert out == {"ok": True}
+    assert srv.attempts >= 2
+
+
 def test_connection_failure_exhausts_to_transport_error():
     with FlakyServer([], tail="close") as srv, pytest.raises(RestTransportError):
         _rest(srv.port).get("/anything")
