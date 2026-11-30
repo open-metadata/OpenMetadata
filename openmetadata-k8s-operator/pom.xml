@@ -18,8 +18,9 @@
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         
-        <!-- Java Operator SDK version -->
-        <java-operator-sdk.version>4.9.2</java-operator-sdk.version>
+        <!-- Java Operator SDK version. Each JOSDK release is built on one fabric8 major
+             (5.7 on fabric8 8), so move it together with fabric8.version in the root pom. -->
+        <java-operator-sdk.version>5.7.0</java-operator-sdk.version>
         <!-- Kubernetes client version (should match openmetadata-service) -->
         <kubernetes-client.version>21.0.1</kubernetes-client.version>
     </properties>
@@ -32,7 +33,8 @@
             <version>${java-operator-sdk.version}</version>
         </dependency>
         
-        <!-- HTTP client for Kubernetes client - compatible with operator SDK 4.9.2 -->
+        <!-- HTTP client for the fabric8 Kubernetes client. JOSDK leaves the choice to the
+             application; okhttp keeps the operator on the okhttp line the root okhttp-bom pins. -->
         <dependency>
             <groupId>io.fabric8</groupId>
             <artifactId>kubernetes-httpclient-okhttp</artifactId>
@@ -140,21 +142,6 @@
             <artifactId>kubernetes-server-mock</artifactId>
             <version>${fabric8.version}</version>
             <scope>test</scope>
-        </dependency>
-
-        <!-- kubernetes-server-mock brings an older mockwebserver. Declared here without a version,
-             the root okhttp-bom holds it on the same okhttp line as okhttp-jvm: a pinned 4.x
-             mockwebserver needs okhttp3.internal.Util, which okhttp 5 no longer ships. -->
-        <dependency>
-            <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>mockwebserver</artifactId>
-            <scope>test</scope>
-            <exclusions>
-                <exclusion>
-                    <groupId>junit</groupId>
-                    <artifactId>junit</artifactId>
-                </exclusion>
-            </exclusions>
         </dependency>
     </dependencies>
     

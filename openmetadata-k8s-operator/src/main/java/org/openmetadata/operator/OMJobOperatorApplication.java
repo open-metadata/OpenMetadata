@@ -93,6 +93,11 @@ public class OMJobOperatorApplication {
               overrider ->
                   overrider
                       .checkingCRDAndValidateLocalModel(false) // CRD is installed via Helm
+                      // The status JSON carries fields the Helm chart's CRD does not declare.
+                      // Server-side apply rejects them, so every status write would fail; a
+                      // plain patch lets the API server drop them, as the PUT before JOSDK 5 did.
+                      // ADR:2026-11-30-the-omjob-operator-writes-status-without-server-side-apply
+                      .withUseSSAToPatchPrimaryResource(false)
                       .withConcurrentReconciliationThreads(
                           5) // Allow multiple concurrent reconciliations
               );
