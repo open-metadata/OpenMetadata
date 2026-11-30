@@ -133,6 +133,7 @@ import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.util.AsyncService;
@@ -278,7 +279,12 @@ public class TableRepository extends EntityRepository<Table> {
 
   @Override
   public PutResponse<Table> retryImportMutation(ImportMutation<Table> mutation, String updatedBy) {
-    return updateForImport(null, mutation.original(), mutation.updated(), updatedBy, updatedBy);
+    return updateForImport(
+        null,
+        mutation.original(),
+        mutation.updated(),
+        updatedBy,
+        ImpersonationContext.getImpersonatedBy());
   }
 
   @Override

@@ -464,6 +464,7 @@ public final class ChangeApplyService {
     MutationPlanner.ConflictSplit split = publication.split();
     final List<MutationOp> fieldOps = fieldOps(repository, split.applicable());
     final List<MutationOp> relationOps = relationOps(repository, split.applicable());
+    boolean wroteFieldVersion = false;
     if (!fieldOps.isEmpty()) {
       JsonPatch patch =
           JsonUtils.getJsonPatch(
@@ -471,11 +472,13 @@ public final class ChangeApplyService {
       final ApprovedApplication approval =
           new ApprovedApplication(
               request.getId(), revision.getId(), request.getEntityId(), request.getRequestedBy());
-      repository.applyApprovedChange(approval, patch, replay);
+      wroteFieldVersion =
+          repository.applyApprovedChange(approval, patch, replay).entity().getVersion()
+              > currentTree.path("version").asDouble();
     }
     if (!relationOps.isEmpty()) {
       repository.applyStagedRelations(
-          request.getEntityId(), relationOps, request.getRequestedBy(), !fieldOps.isEmpty());
+          request.getEntityId(), relationOps, request.getRequestedBy(), wroteFieldVersion);
     }
     final EntityInterface published =
         readCurrent(repository, request.getEntityId(), split.applicable());
