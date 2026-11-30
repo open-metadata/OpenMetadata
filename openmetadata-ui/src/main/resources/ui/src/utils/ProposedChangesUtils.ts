@@ -38,9 +38,7 @@ const normalizeProposedChange = (value: unknown): ProposedChange | null => {
   const added = toStringArray(value.added);
   const removed = toStringArray(value.removed);
 
-  return added.length === 0 && removed.length === 0
-    ? null
-    : { added, removed };
+  return added.length === 0 && removed.length === 0 ? null : { added, removed };
 };
 
 /** The approval payload's `proposedChanges`, or null when it holds none. */

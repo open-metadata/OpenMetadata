@@ -102,16 +102,16 @@ import {
   formatIsoDuration,
 } from '../../../../utils/date-time/DateTimeUtils';
 import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { getNameFromFQN } from '../../../../utils/FqnUtils';
+import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
+import { checkPermission } from '../../../../utils/PermissionsUtils';
 import {
   extractProposedChanges,
   getProposedFieldLeaf,
   isPlainRecord,
   isRichTextProposedValue,
 } from '../../../../utils/ProposedChangesUtils';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { getNameFromFQN } from '../../../../utils/FqnUtils';
-import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
-import { checkPermission } from '../../../../utils/PermissionsUtils';
 import {
   getClassificationTagPath,
   getDomainDetailsPath,

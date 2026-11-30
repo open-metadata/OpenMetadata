@@ -40,14 +40,14 @@ import { TierUpdatePayload } from '../../../../generated/type/tierUpdatePayload'
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getFeedChangeFieldLabel } from '../../../../utils/FeedUtilsPure';
 import Fqn from '../../../../utils/Fqn';
-import { isTagsTaskType } from '../../../../utils/TaskActionUtils';
-import { parseTaskFieldPath } from '../../../../utils/TaskFieldPathUtils';
-import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
 import {
   extractProposedChanges,
   isRichTextProposedValue,
   ProposedChange,
 } from '../../../../utils/ProposedChangesUtils';
+import { isTagsTaskType } from '../../../../utils/TaskActionUtils';
+import { parseTaskFieldPath } from '../../../../utils/TaskFieldPathUtils';
+import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
 import {
   getMetadataCompletionInstruction,
   getMetadataCompletionPayload,

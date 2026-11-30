@@ -40,7 +40,11 @@ describe('isRichTextProposedValue', () => {
   it.each([
     ['description', 'Plain **markdown**', true],
     ['columns.customer_id.description', 'Customer id', true],
-    ['extension.reviewNotes', '<p>Reviewed by <strong>finance</strong></p>', true],
+    [
+      'extension.reviewNotes',
+      '<p>Reviewed by <strong>finance</strong></p>',
+      true,
+    ],
     ['displayName', '# of Orders', false],
     ['owners', 'Data Team', false],
   ])('reads %s = %p as rich text: %p', (field, value, expected) => {
