@@ -943,14 +943,8 @@ public class AnnouncementResourceIT extends BaseEntityIT<Announcement, CreateAnn
   void testDomainOwnerCanAnnounceOnTheirDomain(TestNamespace ns) {
     User owner = UserTestFactory.createUser(ns, "ann_domain_owner");
     Domain domain =
-        SdkClients.adminClient()
-            .domains()
-            .create(
-                new CreateDomain()
-                    .withName(ns.prefix("ann_domain"))
-                    .withDomainType(DomainType.AGGREGATE)
-                    .withDescription("Domain whose owner announces on it")
-                    .withOwners(List.of(owner.getEntityReference())));
+        createDomain(
+            domainRequest(ns, "ann_domain").withOwners(List.of(owner.getEntityReference())));
     String entityLink = "<#E::domain::" + domain.getFullyQualifiedName() + ">";
 
     Announcement posted =
@@ -961,6 +955,36 @@ public class AnnouncementResourceIT extends BaseEntityIT<Announcement, CreateAnn
                     .withEntityLink(entityLink));
 
     assertEquals(entityLink, posted.getEntityLink());
+  }
+
+  /**
+   * The asset is the container a create is checked against, so a user confined to a domain posts
+   * only on that domain's assets. With no container, a POST on another domain's asset passed.
+   */
+  @Test
+  void testDomainConfinedUserAnnouncesOnlyOnTheirDomainsAssets(TestNamespace ns) {
+    Domain ownDomain = createDomain(domainRequest(ns, "ann_own_domain"));
+    Domain otherDomain = createDomain(domainRequest(ns, "ann_other_domain"));
+    DatabaseSchema schema = createShortSchema(ns);
+    String ownLink = tableLink(createTableInDomain(ns, schema, "own_domain_table", ownDomain));
+    String otherLink =
+        tableLink(createTableInDomain(ns, schema, "other_domain_table", otherDomain));
+    OpenMetadataClient confined = domainConfinedClient(ns, ownDomain);
+    long now = System.currentTimeMillis();
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            confined
+                .announcements()
+                .create(windowed(ns.prefix("other-domain-post"), now).withEntityLink(otherLink)));
+    Announcement posted =
+        confined
+            .announcements()
+            .create(windowed(ns.prefix("own-domain-post"), now).withEntityLink(ownLink));
+
+    assertEquals(ownLink, posted.getEntityLink());
+    assertTrue(announcementIdsOn(otherLink).isEmpty());
   }
 
   /**
@@ -1169,16 +1193,64 @@ public class AnnouncementResourceIT extends BaseEntityIT<Announcement, CreateAnn
   }
 
   private static Table createTableOwnedBy(TestNamespace ns, User owner) {
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-    return SdkClients.adminClient()
-        .tables()
+    return createTable(
+        tableRequest(ns, createShortSchema(ns), "owned_table")
+            .withOwners(List.of(owner.getEntityReference())));
+  }
+
+  private static Table createTableInDomain(
+      TestNamespace ns, DatabaseSchema schema, String baseName, Domain domain) {
+    return createTable(
+        tableRequest(ns, schema, baseName).withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  /**
+   * Short names: the full table name goes into the entityLink, which the announcement table stores
+   * in a bounded column.
+   */
+  private static DatabaseSchema createShortSchema(TestNamespace ns) {
+    DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("svc"), ns);
+    return DatabaseSchemaTestFactory.createSimpleWithName(ns.shortPrefix("sch"), ns, service);
+  }
+
+  private static CreateTable tableRequest(
+      TestNamespace ns, DatabaseSchema schema, String baseName) {
+    return new CreateTable()
+        .withName(ns.shortPrefix(baseName))
+        .withDatabaseSchema(schema.getFullyQualifiedName())
+        .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
+  }
+
+  private static Table createTable(CreateTable request) {
+    return SdkClients.adminClient().tables().create(request);
+  }
+
+  private static CreateDomain domainRequest(TestNamespace ns, String baseName) {
+    return new CreateDomain()
+        .withName(ns.prefix(baseName))
+        .withDomainType(DomainType.AGGREGATE)
+        .withDescription("Domain for announcement authorization tests");
+  }
+
+  private static Domain createDomain(CreateDomain request) {
+    return SdkClients.adminClient().domains().create(request);
+  }
+
+  /** A user whose only role, the seeded DomainOnlyAccessRole, confines them to {@code domain}. */
+  private static OpenMetadataClient domainConfinedClient(TestNamespace ns, Domain domain) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String name = "ann_confined_" + ns.uniqueShortId();
+    String email = name + "@test.openmetadata.org";
+    admin
+        .users()
         .create(
-            new CreateTable()
-                .withName(ns.prefix("owned_table"))
-                .withDatabaseSchema(schema.getFullyQualifiedName())
-                .withColumns(
-                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))
-                .withOwners(List.of(owner.getEntityReference())));
+            new CreateUser()
+                .withName(name)
+                .withEmail(email)
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withRoles(List.of(admin.roles().getByName("DomainOnlyAccessRole").getId())));
+    return SdkClients.createClient(email, email, new String[] {});
   }
 
   /** A non-admin whose custom role grants announcement writes on every asset, owned or not. */
