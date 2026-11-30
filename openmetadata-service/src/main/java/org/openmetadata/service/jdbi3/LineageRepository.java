@@ -91,20 +91,25 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.CSVExportException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
-import org.openmetadata.service.lineage.LineageSceneCache;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.ChildFieldResolver;
+import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.LineageDomainCoordinator;
+import org.openmetadata.service.util.LineageDomainRollups.DomainPair;
+import org.openmetadata.service.util.LineageUtil;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -225,22 +230,32 @@ public class LineageRepository {
 
   @Transaction
   public void addLineage(AddLineage addLineage, String updatedBy) {
-    // Validate from entity
-    LineageDetails lineageDetails =
-        addLineage.getEdge().getLineageDetails() != null
-            ? addLineage.getEdge().getLineageDetails()
-            : new LineageDetails();
+    EntitiesEdge requested = addLineage.getEdge();
+    LineageWriteTransaction.run(
+        () -> {
+          addLineageLocked(requested, updatedBy);
+          return null;
+        });
+  }
+
+  /**
+   * Takes the edge's locks before it reads anything, and works on a copy of the requested details,
+   * so a deadlock replay starts from the request again.
+   */
+  private void addLineageLocked(EntitiesEdge requested, String updatedBy) {
+    lockEdgeWrite(requested.getFromEntity(), requested.getToEntity());
+    LineageDetails lineageDetails = requestedDetails(requested.getLineageDetails());
     EntityReference from =
         Entity.getEntityReferenceById(
-            addLineage.getEdge().getFromEntity().getType(),
-            addLineage.getEdge().getFromEntity().getId(),
+            requested.getFromEntity().getType(),
+            requested.getFromEntity().getId(),
             Include.NON_DELETED);
 
     // Validate to entity
     EntityReference to =
         Entity.getEntityReferenceById(
-            addLineage.getEdge().getToEntity().getType(),
-            addLineage.getEdge().getToEntity().getId(),
+            requested.getToEntity().getType(),
+            requested.getToEntity().getId(),
             Include.NON_DELETED);
 
     CollectionDAO.EntityRelationshipObject existingRecord =
@@ -277,10 +292,7 @@ public class LineageRepository {
     // Direct invalidation of cached lineage rooted at either endpoint of the new edge.
     // Other roots that transitively contain these endpoints fall through to the TTL backstop —
     // see CachedLineage class doc for the design rationale.
-    var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
-    if (cachedLineage != null) {
-      cachedLineage.invalidateEdge(from.getId(), to.getId());
-    }
+    invalidateCachedEdgeAfterCommit(from, to);
 
     Optional<EventType> eventType = decideEventType(priorDetails, lineageDetails);
     if (eventType.isPresent()) {
@@ -301,6 +313,19 @@ public class LineageRepository {
 
     // build Extended Lineage
     buildExtendedLineage(from, to, lineageDetails, priorDetails, relationAlreadyExists);
+  }
+
+  private static LineageDetails requestedDetails(final LineageDetails requested) {
+    return requested == null ? new LineageDetails() : copyKeepingNulls(requested);
+  }
+
+  // A JSON round trip fills a field left null with its default: null column lineage, which keeps
+  // the stored one, would come back empty and clear it.
+  private static LineageDetails copyKeepingNulls(final LineageDetails requested) {
+    final LineageDetails copy = JsonUtils.deepCopy(requested, LineageDetails.class);
+    return copy.withSource(requested.getSource())
+        .withColumnsLineage(
+            requested.getColumnsLineage() == null ? null : copy.getColumnsLineage());
   }
 
   @Transaction
@@ -341,9 +366,8 @@ public class LineageRepository {
             && Entity.entityHasField(to.getType(), FIELD_DATA_PRODUCTS);
 
     String fields = getExtendedLineageFields(addService, addDomain, addDataProduct);
-    EntityInterface<?> fromEntity =
-        Entity.getEntity(from.getType(), from.getId(), fields, Include.ALL);
-    EntityInterface<?> toEntity = Entity.getEntity(to.getType(), to.getId(), fields, Include.ALL);
+    EntityInterface<?> fromEntity = readFresh(from, fields);
+    EntityInterface<?> toEntity = readFresh(to, fields);
 
     addServiceLineage(fromEntity, toEntity, lineageDetails, priorDetails, childRelationExists);
     addDomainLineage(fromEntity, toEntity, lineageDetails, childRelationExists);
@@ -507,6 +531,7 @@ public class LineageRepository {
 
     List<EntityReference> fromDomains = listOrEmpty(fromEntity.getDomains());
     List<EntityReference> toDomains = listOrEmpty(toEntity.getDomains());
+    lockDomainPairsRead(fromEntity, fromDomains, toDomains);
 
     for (EntityReference fromDomain : fromDomains) {
       for (EntityReference toDomain : toDomains) {
@@ -644,6 +669,16 @@ public class LineageRepository {
 
   private void addLineageToSearch(
       EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
+    if (isDomainPair(fromEntity, toEntity)) {
+      LineageUtil.syncLineageEdgeToSearch(fromEntity, toEntity);
+    } else {
+      LineageUtil.runAfterCommit(
+          () -> writeLineageToSearch(fromEntity, toEntity, lineageDetails), toEntity);
+    }
+  }
+
+  private void writeLineageToSearch(
+      EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
     IndexMapping destinationIndexMapping =
         Entity.getSearchRepository().getIndexMapping(toEntity.getType());
     String destinationIndexName =
@@ -657,13 +692,70 @@ public class LineageRepository {
   }
 
   private void invalidateLineageCacheForEdge(EntityReference from, EntityReference to) {
-    LineageSceneCache.getInstance().invalidateAll();
-    if (from != null) {
-      searchClient.invalidateLineageCache(from.getFullyQualifiedName());
+    LineageUtil.invalidateLineageCaches(from, to);
+  }
+
+  /**
+   * Locks for a write to {@code from -> to}. A rollup written directly (an edge between two domains)
+   * also takes its pair's stripe, the lock the rollup writers of that pair hold.
+   */
+  private static void lockEdgeWrite(EntityReference from, EntityReference to) {
+    LineageDomainCoordinator.lockEdgeWrite(from.getId(), to.getId());
+    if (isDomainPair(from, to)) {
+      LineageDomainCoordinator.lockDomainPairs(List.of(new DomainPair(from.getId(), to.getId())));
     }
-    if (to != null) {
-      searchClient.invalidateLineageCache(to.getFullyQualifiedName());
+  }
+
+  /** Locks the pairs an edge between these ends counts into, before their rollups are read. */
+  private static void lockDomainPairsRead(
+      EntityInterface<?> fromEntity,
+      List<EntityReference> fromDomains,
+      List<EntityReference> toDomains) {
+    LineageDomainCoordinator.lockDomainPairs(domainPairs(fromDomains, toDomains));
+    LineageDomainCoordinator.reach(
+        LineageDomainCoordinator.Stage.LINEAGE_DOMAINS_READ, fromEntity.getId());
+  }
+
+  private static boolean isDomainPair(EntityReference from, EntityReference to) {
+    return Entity.DOMAIN.equals(from.getType()) && Entity.DOMAIN.equals(to.getType());
+  }
+
+  /** The distinct pairs of different domains an edge between these ends counts into. */
+  private static List<DomainPair> domainPairs(
+      List<EntityReference> fromDomains, List<EntityReference> toDomains) {
+    List<DomainPair> pairs = new ArrayList<>();
+    for (EntityReference fromDomain : fromDomains) {
+      for (EntityReference toDomain : toDomains) {
+        if (fromDomain != null
+            && toDomain != null
+            && !fromDomain.getId().equals(toDomain.getId())) {
+          pairs.add(new DomainPair(fromDomain.getId(), toDomain.getId()));
+        }
+      }
     }
+    return pairs;
+  }
+
+  /**
+   * An end's domains are read from the database: under the lock, a domain write that just committed
+   * may not have evicted the cached copy yet, and what is read in this transaction must not be cached.
+   */
+  private static EntityInterface<?> readFresh(EntityReference ref, String fields) {
+    try (FreshReadScope.Handle freshRead = FreshReadScope.enter();
+        EntityCacheBypass.Handle cacheBypass = EntityCacheBypass.skip()) {
+      return Entity.getEntity(ref.getType(), ref.getId(), fields, Include.ALL);
+    }
+  }
+
+  private static void invalidateCachedEdgeAfterCommit(EntityReference from, EntityReference to) {
+    LineageUtil.runAfterCommit(
+        () -> {
+          var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
+          if (cachedLineage != null) {
+            cachedLineage.invalidateEdge(from.getId(), to.getId());
+          }
+        },
+        to);
   }
 
   public static RelationshipRef buildEntityRefLineage(EntityReference entityRef) {
@@ -1316,47 +1408,21 @@ public class LineageRepository {
       String fromEntity, String fromFQN, String toEntity, String toFQN, String deletedBy) {
     EntityReference from = Entity.getEntityReferenceByName(fromEntity, fromFQN, Include.ALL);
     EntityReference to = Entity.getEntityReferenceByName(toEntity, toFQN, Include.ALL);
-    CollectionDAO.EntityRelationshipObject relationshipObject =
-        dao.relationshipDAO().getRecord(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal());
-    // Finally, delete lineage relationship
-    if (!nullOrEmpty(relationshipObject)) {
-      // Finally, delete lineage relationship
-      boolean result =
-          deleteLineageRelationshipWithRetry(from.getId(), from.getType(), to.getId(), to.getType())
-              > 0;
-      LineageDetails lineageDetails =
-          JsonUtils.readValue(relationshipObject.getJson(), LineageDetails.class);
-      deleteLineageFromSearch(from, to, lineageDetails);
-
-      // Remove lineage from RDF
-      if (RdfUpdater.isEnabled()) {
-        EntityRelationship lineageRelationship =
-            new EntityRelationship()
-                .withFromEntity(from.getType())
-                .withFromId(from.getId())
-                .withToEntity(to.getType())
-                .withToId(to.getId())
-                .withRelationshipType(Relationship.UPSTREAM);
-        RdfUpdater.removeRelationship(lineageRelationship);
-      }
-
-      if (result) {
-        cleanUpExtendedLineage(from, to, lineageDetails);
-        // Direct invalidation of cached lineage rooted at either endpoint of the removed edge.
-        var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
-        if (cachedLineage != null) {
-          cachedLineage.invalidateEdge(from.getId(), to.getId());
-        }
-        emitLineageChangeEvent(
-            EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
-      }
-      return result;
-    }
-    return false;
+    return deleteEdge(from, to, deletedBy);
   }
 
   @Transaction
   public void deleteLineageBySource(UUID toId, String toEntity, String source, String deletedBy) {
+    LineageWriteTransaction.run(
+        () -> {
+          deleteLineageBySourceLocked(toId, toEntity, source, deletedBy);
+          return null;
+        });
+  }
+
+  private void deleteLineageBySourceLocked(
+      UUID toId, String toEntity, String source, String deletedBy) {
+    LineageDomainCoordinator.lockLineageWrites();
     List<CollectionDAO.EntityRelationshipObject> relations;
     if (source.equals(LineageDetails.Source.PIPELINE_LINEAGE.value())
         || source.equals(LineageDetails.Source.OPEN_LINEAGE.value())) {
@@ -1392,15 +1458,22 @@ public class LineageRepository {
     // Validate to entity
     EntityReference to =
         Entity.getEntityReferenceById(toEntity, UUID.fromString(toId), Include.ALL);
+    return deleteEdge(from, to, deletedBy);
+  }
 
+  private boolean deleteEdge(EntityReference from, EntityReference to, String deletedBy) {
+    return LineageWriteTransaction.run(() -> deleteEdgeLocked(from, to, deletedBy));
+  }
+
+  private boolean deleteEdgeLocked(EntityReference from, EntityReference to, String deletedBy) {
+    lockEdgeWrite(from, to);
     CollectionDAO.EntityRelationshipObject relationshipObject =
         dao.relationshipDAO().getRecord(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal());
 
     if (!nullOrEmpty(relationshipObject)) {
       // Finally, delete lineage relationship
       boolean result =
-          deleteLineageRelationshipWithRetry(from.getId(), from.getType(), to.getId(), to.getType())
-              > 0;
+          deleteLineageRelationship(from.getId(), from.getType(), to.getId(), to.getType()) > 0;
       LineageDetails lineageDetails =
           JsonUtils.readValue(relationshipObject.getJson(), LineageDetails.class);
       deleteLineageFromSearch(from, to, lineageDetails);
@@ -1420,10 +1493,7 @@ public class LineageRepository {
       if (result) {
         cleanUpExtendedLineage(from, to, lineageDetails);
         // Direct invalidation of cached lineage rooted at either endpoint of the removed edge.
-        var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
-        if (cachedLineage != null) {
-          cachedLineage.invalidateEdge(from.getId(), to.getId());
-        }
+        invalidateCachedEdgeAfterCommit(from, to);
         emitLineageChangeEvent(
             EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
       }
@@ -1440,9 +1510,8 @@ public class LineageRepository {
         hasField(from, FIELD_DATA_PRODUCTS) && hasField(to, FIELD_DATA_PRODUCTS);
 
     String fields = getExtendedLineageFields(addService, addDomain, addDataProduct);
-    EntityInterface<?> fromEntity =
-        Entity.getEntity(from.getType(), from.getId(), fields, Include.ALL);
-    EntityInterface<?> toEntity = Entity.getEntity(to.getType(), to.getId(), fields, Include.ALL);
+    EntityInterface<?> fromEntity = readFresh(from, fields);
+    EntityInterface<?> toEntity = readFresh(to, fields);
 
     cleanUpServiceLineage(fromEntity, toEntity, lineageDetails);
     cleanupListLineage(fromEntity, toEntity, FIELD_DOMAINS, EntityInterface<?>::getDomains);
@@ -1508,6 +1577,9 @@ public class LineageRepository {
 
     List<EntityReference> fromRefs = listOrEmpty(getter.apply(fromEntity));
     List<EntityReference> toRefs = listOrEmpty(getter.apply(toEntity));
+    if (FIELD_DOMAINS.equals(field)) {
+      lockDomainPairsRead(fromEntity, fromRefs, toRefs);
+    }
 
     for (EntityReference fromRef : fromRefs) {
       for (EntityReference toRef : toRefs) {
@@ -1526,12 +1598,16 @@ public class LineageRepository {
     boolean hasField =
         hasField(fromEntity.getEntityReference(), field)
             && hasField(toEntity.getEntityReference(), field);
-    if (!hasField) return;
-
-    for (EntityReference fromRef : getter.apply(fromEntity)) {
-      for (EntityReference toRef : getter.apply(toEntity)) {
-        processExtendedLineageCleanup(fromRef, toRef);
-      }
+    if (hasField) {
+      // The deleted edge counted once in each pair of its ends' products; drawn edges stay.
+      // ADR:2026-11-26-data-product-lineage-rollups-move-by-exact-deltas-and-drawn-edges-stay
+      List<EntityReference> fromRefs = listOrEmpty(getter.apply(fromEntity));
+      List<EntityReference> toRefs = listOrEmpty(getter.apply(toEntity));
+      fromRefs.forEach(
+          from ->
+              toRefs.forEach(
+                  to -> LineageUtil.adjustDataProductLineage(from.getId(), to.getId(), -1)));
+      fromRefs.forEach(from -> toRefs.forEach(to -> invalidateLineageCacheForEdge(from, to)));
     }
   }
 
@@ -1547,8 +1623,7 @@ public class LineageRepository {
     LineageDetails lineageDetails = JsonUtils.readValue(relation.getJson(), LineageDetails.class);
     final int assetEdges = nullOrDefault(lineageDetails.getAssetEdges(), 0);
     if (assetEdges - 1 < 1) {
-      deleteLineageRelationshipWithRetry(
-          fromRef.getId(), fromRef.getType(), toRef.getId(), toRef.getType());
+      deleteLineageRelationship(fromRef.getId(), fromRef.getType(), toRef.getId(), toRef.getType());
       deleteLineageFromSearch(fromRef, toRef, lineageDetails);
     } else {
       lineageDetails.withAssetEdges(assetEdges - 1);
@@ -1576,12 +1651,12 @@ public class LineageRepository {
     }
   }
 
-  private int deleteLineageRelationshipWithRetry(
+  // The enclosing lineage write retries a deadlock as a whole; retrying one statement of a
+  // transaction the database already rolled back would commit a fragment of it.
+  private int deleteLineageRelationship(
       UUID fromId, String fromEntity, UUID toId, String toEntity) {
-    return DeadlockRetry.execute(
-        () ->
-            dao.relationshipDAO()
-                .delete(fromId, fromEntity, toId, toEntity, Relationship.UPSTREAM.ordinal()));
+    return dao.relationshipDAO()
+        .delete(fromId, fromEntity, toId, toEntity, Relationship.UPSTREAM.ordinal());
   }
 
   private void processDeletedRelations(
@@ -1591,7 +1666,29 @@ public class LineageRepository {
       EntityReference from = resolveRefForCacheInvalidation(obj.getFromEntity(), obj.getFromId());
       EntityReference to = resolveRefForCacheInvalidation(obj.getToEntity(), obj.getToId());
       deleteLineageFromSearch(from, to, lineageDetails);
+      releaseDataProductLineage(from, to);
       emitLineageChangeEvent(EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
+    }
+  }
+
+  // A delete by source runs before an override run adds the edges back, which adds one again.
+  private void releaseDataProductLineage(EntityReference from, EntityReference to) {
+    boolean holdsDataProducts =
+        from.getType() != null
+            && to.getType() != null
+            && hasField(from, FIELD_DATA_PRODUCTS)
+            && hasField(to, FIELD_DATA_PRODUCTS);
+    EntityInterface<?> fromEntity =
+        holdsDataProducts
+            ? Entity.getEntityOrNull(from.getType(), from.getId(), FIELD_DATA_PRODUCTS, Include.ALL)
+            : null;
+    EntityInterface<?> toEntity =
+        fromEntity != null
+            ? Entity.getEntityOrNull(to.getType(), to.getId(), FIELD_DATA_PRODUCTS, Include.ALL)
+            : null;
+    if (toEntity != null) {
+      cleanUpLineageForDataProducts(
+          fromEntity, toEntity, FIELD_DATA_PRODUCTS, EntityInterface<?>::getDataProducts);
     }
   }
 
@@ -1613,18 +1710,27 @@ public class LineageRepository {
 
   private void deleteLineageFromSearch(
       EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
+    if (isDomainPair(fromEntity, toEntity)) {
+      LineageUtil.syncLineageEdgeToSearch(fromEntity, toEntity);
+    } else {
+      LineageUtil.runAfterCommit(() -> removeLineageFromSearch(fromEntity, toEntity), toEntity);
+    }
+  }
+
+  private void removeLineageFromSearch(EntityReference fromEntity, EntityReference toEntity) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
       searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
-          new ImmutablePair<>("upstreamLineage.docUniqueId", uniqueValue),
+          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+          "upstreamLineage.docUniqueId",
+          List.of(uniqueValue),
           new ImmutablePair<>(
               REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(
-          fromEntity.getId() != null ? fromEntity.getId().toString() : null,
-          fromEntity.getFullyQualifiedName(),
+          toEntity.getId() != null ? toEntity.getId().toString() : null,
+          toEntity.getFullyQualifiedName(),
           SearchIndexRetryQueue.failureReason("deleteLineageFromSearch", e));
       LOG.error("Failed to delete lineage from search for {}: {}", uniqueValue, e.getMessage());
     }
@@ -1799,6 +1905,29 @@ public class LineageRepository {
       JsonPatch patch,
       String updatedBy,
       Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    return LineageWriteTransaction.run(
+        () ->
+            patchLineageEdgeLocked(
+                fromEntity,
+                fromId,
+                toEntity,
+                toId,
+                patch,
+                updatedBy,
+                authorizeNewlyLinkedPipeline));
+  }
+
+  private Response patchLineageEdgeLocked(
+      String fromEntity,
+      UUID fromId,
+      String toEntity,
+      UUID toId,
+      JsonPatch patch,
+      String updatedBy,
+      Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    lockEdgeWrite(
+        new EntityReference().withId(fromId).withType(fromEntity),
+        new EntityReference().withId(toId).withType(toEntity));
     EntityReference from = Entity.getEntityReferenceById(fromEntity, fromId, Include.NON_DELETED);
     EntityReference to = Entity.getEntityReferenceById(toEntity, toId, Include.NON_DELETED);
     String json = dao.relationshipDAO().getRelation(fromId, toId, Relationship.UPSTREAM.ordinal());
@@ -2111,11 +2240,51 @@ public class LineageRepository {
   /**
    * A service, domain or data product edge refcounts the child edges rolled up into it. A caller
    * writing that edge directly cannot know the count, so the stored one survives the write.
+   *
+   * <p>Likewise, a write that carries no column-level lineage (e.g. an OpenLineage event without a
+   * {@code columnLineage} facet) does not know the stored column mappings, so the stored {@code
+   * columnsLineage} survives the write. {@code addLineage} rewrites the edge {@code json} in full,
+   * so dropping the stored column lineage on a no-facet write would silently wipe column-level
+   * lineage that typically originated from dbt ingestion or an earlier facet-carrying event. This
+   * mirrors the protection the reference Python consumer applies via {@code check_patch=True}
+   * union-merge in {@code lineage_mixin.py}.
+   *
+   * <p>The restore is keyed on a {@code null} incoming {@code columnsLineage} only — never on an
+   * empty list. The OpenLineage mapper sends {@code null} when the facet is absent
+   * ({@link org.openmetadata.service.openlineage.OpenLineageMapper}), whereas the UI sends an
+   * explicit empty list to clear all column mappings on the edge. Restoring on empty would make
+   * that clear-all request silently re-instate the removed mappings. The restored list and its
+   * {@link ColumnLineage} entries are deep-copied so the subsequent {@code validateLineageDetails}
+   * call cannot mutate the prior edge's objects and thereby mask a real change from
+   * {@code payloadChanged}.
    */
   static void preserveAssetEdges(LineageDetails incoming, LineageDetails prior) {
     if (prior != null) {
       incoming.setAssetEdges(prior.getAssetEdges());
+      if (incoming.getColumnsLineage() == null && prior.getColumnsLineage() != null) {
+        incoming.setColumnsLineage(copyColumnsLineage(prior.getColumnsLineage()));
+      }
     }
+  }
+
+  /**
+   * Deep-copies a {@link ColumnLineage} list so mutations performed by {@code
+   * validateLineageDetails} on the incoming copy never reach the prior edge objects, which would
+   * otherwise make {@code payloadChanged} compare two already-mutated references and miss a real
+   * change. Carries over {@link ColumnLineage#getFunction()} so a transformation description
+   * attached to a facet-carrying write survives a subsequent no-facet event.
+   */
+  private static List<ColumnLineage> copyColumnsLineage(List<ColumnLineage> source) {
+    List<ColumnLineage> copy = new ArrayList<>(source.size());
+    for (ColumnLineage entry : source) {
+      copy.add(
+          new ColumnLineage()
+              .withFromColumns(
+                  entry.getFromColumns() == null ? null : new ArrayList<>(entry.getFromColumns()))
+              .withToColumn(entry.getToColumn())
+              .withFunction(entry.getFunction()));
+    }
+    return copy;
   }
 
   private static long resolveCreatedAt(LineageDetails incoming, LineageDetails prior, long now) {
@@ -2204,6 +2373,7 @@ public class LineageRepository {
             .withEntityFullyQualifiedName(edgeFqn)
             .withEntity(edge)
             .withUserName(userName)
+            .withImpersonatedBy(ImpersonationContext.getImpersonatedBy())
             .withTimestamp(System.currentTimeMillis());
     Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
   }

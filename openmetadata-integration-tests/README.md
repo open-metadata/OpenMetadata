@@ -19,10 +19,10 @@ mvn test -pl :openmetadata-integration-tests -Dtest="TableResourceIT"
 
 | Profile | Database | Search Engine |
 |---------|----------|---------------|
-| `mysql-elasticsearch` (default) | MySQL 8.3.0 | Elasticsearch 8.11.4 |
+| `mysql-elasticsearch` (default) | MySQL 8.4.13 | Elasticsearch 8.11.4 |
 | `postgres-opensearch` | PostgreSQL 15 | OpenSearch 2.19.0 |
 | `postgres-elasticsearch` | PostgreSQL 15 | Elasticsearch 8.11.4 |
-| `mysql-opensearch` | MySQL 8.3.0 | OpenSearch 2.19.0 |
+| `mysql-opensearch` | MySQL 8.4.13 | OpenSearch 2.19.0 |
 
 ## RDF Tests
 
@@ -201,7 +201,9 @@ All containers are started **once** per test run and shared across all tests.
 
 ## Running in CI
 
-These tests run in the merge queue (and on pushes to `main`), not on PRs:
+These tests run in the merge queue (and on pushes to `main`), not on PRs, as
+lanes in the unified Backend CI workflow
+(`.github/workflows/openmetadata-service-unit-tests.yml`):
 
-- `integration-tests-mysql-elasticsearch.yml` - MySQL + Elasticsearch
-- `integration-tests-postgres-opensearch.yml` - PostgreSQL + OpenSearch
+- `integration-tests-mysql-elasticsearch` - MySQL + Elasticsearch
+- `integration-tests-postgres-opensearch` - PostgreSQL + OpenSearch

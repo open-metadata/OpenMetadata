@@ -1720,6 +1720,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
     if (k8sConfig.getFsGroup() != null) {
       context.setFsGroup(k8sConfig.getFsGroup());
     }
+    context.setSeccompProfile(k8sConfig.getSeccomp());
     return context;
   }
 
@@ -1728,6 +1729,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
         .runAsNonRoot(k8sConfig.isRunAsNonRoot())
         .runAsUser(k8sConfig.getRunAsUser())
         .allowPrivilegeEscalation(false)
+        .seccompProfile(k8sConfig.getSeccomp())
         .readOnlyRootFilesystem(false) // Ingestion may need to write temp files
         .capabilities(new V1Capabilities().drop(List.of("ALL")));
   }
@@ -1838,6 +1840,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                             new V1PodSpec()
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
+                                .securityContext(buildPodSecurityContext())
                                 .imagePullSecrets(
                                     k8sConfig.getImagePullSecrets().isEmpty()
                                         ? null
@@ -1850,6 +1853,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                             .imagePullPolicy(k8sConfig.getImagePullPolicy())
                                             .command(List.of(PYTHON_MAIN_PY, RUN_AUTOMATION_PY))
                                             .env(envVars)
+                                            .securityContext(buildContainerSecurityContext())
                                             .resources(
                                                 new V1ResourceRequirements()
                                                     .requests(k8sConfig.getResourceRequests())
@@ -1881,6 +1885,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                             new V1PodSpec()
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
+                                .securityContext(buildPodSecurityContext())
                                 .imagePullSecrets(
                                     k8sConfig.getImagePullSecrets().isEmpty()
                                         ? null
@@ -1897,6 +1902,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                                     APPLICATIONS_RUNNER,
                                                     APPLICATIONS_RUNNER_MODULE))
                                             .env(envVars)
+                                            .securityContext(buildContainerSecurityContext())
                                             .resources(
                                                 new V1ResourceRequirements()
                                                     .requests(k8sConfig.getResourceRequests())

@@ -1062,7 +1062,10 @@ public class OSLineageGraphBuilder
         request.getStartTime(),
         request.getEndTime(),
         request.getEntityType() == null ? "" : request.getEntityType(),
-        request.getIncludeDeleted());
+        0,
+        0,
+        request.getIncludeDeleted(),
+        request.getIncludeSourceFields() != null ? request.getIncludeSourceFields() : Set.of());
   }
 
   private Map<Integer, Integer> getDepthWiseEntityCounts(
