@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance")
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -110,3 +110,29 @@ word, a second German word or was still English.
   "Open Data Product Standard (ODPS)".
 - "connector" is "Konnektor", not "Verbinder" or "Connector". Compounds follow the v4 rule:
   "Erfassungskonnektoren", "Dienstkonnektoren".
+
+## Amendment — 2026-11-28: lineage is "Lineage", tag is "Tag"
+
+Last two terms from the glossary in #38630, tracked in #39210. Both keep the English word,
+because German has no precise everyday word for them (see the guiding principle in #38630).
+
+- "lineage" is "Lineage", feminine ("die Lineage"), not "Abstammung", "Herkunft" or
+  "Datenherkunft". Compounds are hyphenated: "Lineage-Konfiguration", "Lineage-Knoten",
+  "Entitäts-Lineage". A lineage edge is a "Lineage-Verbindung". Upstream and downstream lineage are
+  "vorgelagerte" and "nachgelagerte Lineage".
+- "upstream"/"downstream" is "vorgelagert"/"nachgelagert" ("Vorgelagerte Tiefe", "Nachgelagertes
+  Asset hinzufügen"), not "stromaufwärts"/"stromabwärts" or "Upstream". Not in #38630, added here.
+- "tag" is "Tag", neuter ("das Tag", plural "Tags"), not "Etikett" or "Schlagwort". The verb
+  "tag" (assign tags) is "mit Tags versehen". Not affected: "tag" in the sense of an @mention.
+- Not affected: "Herkunft" for "provenance".
+
+## Amendment — 2026-11-30: governance is "Governance"
+
+Follow-up to #38630, tracked in #39281. "Governance" was not in the glossary, but the navigation
+rendered it as "Regierungsführung" (political governance of a state) and "Verwalten".
+
+- "governance" is "Governance", feminine ("die Governance"), not "Regierungsführung" or
+  "Datenmanagement". "data governance" is "Data Governance". Compounds are hyphenated:
+  "Governance-Richtlinie", "Governance-Einstellungen", "Data-Governance-Workflows".
+- The navigation label "Govern" (`label.govern`) is also "Governance", not "Verwalten". "Verwalten"
+  stays reserved for "manage".
