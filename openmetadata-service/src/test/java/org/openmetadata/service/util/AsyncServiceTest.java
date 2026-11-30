@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -299,7 +300,8 @@ class AsyncServiceTest {
           "active",
           () -> {
             firstStarted.countDown();
-            awaitLatch(releaseFirst);
+            // Keep the permit until queued workers have processed their shutdown interrupts.
+            Uninterruptibles.awaitUninterruptibly(releaseFirst);
           });
       assertTrue(firstStarted.await(5, TimeUnit.SECONDS));
       service.executeDatabaseTask(DatabaseOperation.SEARCH_OPERATION, "execute", () -> {});
@@ -312,6 +314,9 @@ class AsyncServiceTest {
 
       service.getDatabaseExecutorService().shutdownNow();
 
+      awaitDatabaseCounts(service, DatabaseOperation.SEARCH_OPERATION, 1, 0);
+      releaseFirst.countDown();
+      assertTrue(service.getDatabaseExecutorService().awaitTermination(5, TimeUnit.SECONDS));
       awaitDatabaseCounts(service, DatabaseOperation.SEARCH_OPERATION, 0, 0);
       assertTrue(queuedFuture.isCancelled());
       assertTrue(queuedCancellable.isCancelled());
