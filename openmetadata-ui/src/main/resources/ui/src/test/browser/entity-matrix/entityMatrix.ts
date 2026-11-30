@@ -947,16 +947,26 @@ export const mountEntityPage = async (
 const fqns = (refs: EntityReference[] = []) =>
   refs.map((ref) => ref.fullyQualifiedName);
 
+const shownTreeNodes = () =>
+  page
+    .getByCSS('[data-testid^="tree-node-"]')
+    .elements()
+    .map((node) => node.getAttribute('data-testid'));
+
 /** Picks (or, if picked, un-picks) `domain` in the single-select domain picker. */
 const toggleDomain = async (domain: (typeof DOMAINS)[number]) => {
+  const target = `tree-node-${domain.fullyQualifiedName}`;
   await userEvent.click(page.getByTestId('add-domain'));
   await userEvent.fill(
     page.getByTestId('domain-selectable-tree-search'),
     domain.name
   );
-  await userEvent.click(
-    page.getByTestId(`tree-node-${domain.fullyQualifiedName}`)
-  );
+  // The search runs 300 ms after typing and then replaces the tree with its
+  // hits. The target is in the unfiltered tree too, so a click before the hits
+  // land can hit a node that is about to be replaced, and is lost. Wait until
+  // the tree shows only the hit.
+  await expect.poll(shownTreeNodes).toEqual([target]);
+  await userEvent.click(page.getByTestId(target));
 
   await expect
     .element(page.getByTestId('domain-selectable-tree-search'))
