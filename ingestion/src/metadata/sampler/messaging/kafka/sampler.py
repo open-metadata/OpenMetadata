@@ -117,13 +117,14 @@ class KafkaSampler(MessagingSampler):
         settings = self._settings()
         config = {
             "bootstrap.servers": settings.bootstrapServers,
-            "group.id": self._consumer_group_id(),
             "auto.offset.reset": "earliest",
-            "enable.auto.commit": False,
             "session.timeout.ms": 10000,
         }
 
         config.update(_resolve_secret_values(client_config(settings.consumerConfig)))
+        # Keep sampling out of application consumer groups and leave their offsets alone.
+        config["group.id"] = self._consumer_group_id()
+        config["enable.auto.commit"] = False
 
         # saslMechanism carries a schema default (PLAIN), so SASL is "configured" only when
         # actual credentials are supplied.

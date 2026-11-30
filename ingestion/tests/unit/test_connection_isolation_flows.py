@@ -143,6 +143,7 @@ def test_discovery_uses_prepared_settings_and_disposes_attempts(monkeypatch, clo
 
 
 def test_sampler_uses_inline_tls_for_both_driver_paths(monkeypatch):
+    import hashlib
     from pathlib import Path
     from unittest.mock import MagicMock
 
@@ -158,7 +159,12 @@ def test_sampler_uses_inline_tls_for_both_driver_paths(monkeypatch):
             "saslUsername": "user",
             "saslPassword": "password",
             "schemaRegistryURL": "https://registry:8081",
-            "consumerConfig": {"group.id": "custom", "auto.offset.reset": "latest", "enable.auto.commit": False},
+            "consumerConfig": {
+                "group.id": "custom",
+                "auto.offset.reset": "latest",
+                "enable.auto.commit": True,
+                "session.timeout.ms": 20000,
+            },
             "consumerConfigSSL": {"caCertificate": "ca", "sslCertificate": "cert", "sslKey": "key"},
             "schemaRegistrySSL": {"caCertificate": "registry-ca"},
         }
@@ -176,16 +182,21 @@ def test_sampler_uses_inline_tls_for_both_driver_paths(monkeypatch):
     sampler.get_client()
     assert sampler._fetch_messages(1) == [{"x": 1}]
     actual = consumer_configs[0]
-    assert actual["group.id"] == "custom"
+    expected_group = "openmetadata-auto-classification-" + hashlib.sha256(b"svc.topic").hexdigest()[:16]
+    assert actual["group.id"] == expected_group
     assert actual["auto.offset.reset"] == "latest"
     assert actual["enable.auto.commit"] is False
+    assert actual["session.timeout.ms"] == 20000
+    configured_options = configured.consumerConfig.model_dump(by_alias=True)
+    assert configured_options["group.id"] == "custom"
+    assert configured_options["enable.auto.commit"] is True
     assert actual["sasl.username"] == "user"
     assert actual["sasl.password"] == "password"
     paths = [actual[key] for key in ("ssl.ca.location", "ssl.certificate.location", "ssl.key.location")]
     paths.append(registry_configs[0]["ssl.ca.location"])
     assert all(Path(path).is_file() for path in paths)
     consumer.close.assert_called_once()
-    assert configured.consumerConfig.model_dump(by_alias=True).get("ssl.ca.location") is None
+    assert configured_options.get("ssl.ca.location") is None
     sampler.close()
     sampler.close()
     assert all(not Path(path).exists() for path in paths)
