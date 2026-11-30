@@ -1,0 +1,413 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+/**
+ * The editor half of `Create Data Contract and validate for <Entity>` in
+ * playwright/e2e/Pages/DataContracts.spec.ts: on an asset's Contract tab, a
+ * contract is created (details, owner, terms, schema, two semantics, one of
+ * them deleted), run, viewed as YAML, exported, edited, deleted and imported
+ * again from an ODCS and an OpenMetadata YAML. Real page, real editor; only the
+ * network is mocked. Each step asserts what the page sends and what it shows
+ * after the round trip. Whether the semantics pass is the server's concern:
+ * DataContractSemanticsRuleIT#ownersIsAndDescriptionIsSetFollowTheAsset.
+ *
+ * One `DataContractLifecycle.<Entity>.browser.test.tsx` per entity type calls
+ * `describeContractLifecycle`, so Vitest runs the types in parallel.
+ */
+import { Operation } from 'fast-json-patch';
+import { describe, expect, test } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import {
+  DataContract,
+  EntityStatus,
+} from '../../../generated/entity/data/dataContract';
+import { ContractExecutionStatus } from '../../../generated/entity/datacontract/dataContractResult';
+import {
+  entityConfig,
+  EntityLabel,
+  EntityLike,
+  mountEntityPage,
+  PageConfig,
+  TEAMS,
+  USERS,
+} from '../entity-matrix/entityMatrix';
+import {
+  contractResult,
+  ContractServer,
+  CONTRACT_ID,
+  serveDataContracts,
+  serveSuggestions,
+} from '../fixtures/dataContracts';
+import { ADMIN } from '../fixtures/personas';
+import { suiteTimeout } from '../timeouts';
+import {
+  editorTab,
+  fillContractName,
+  fillSemanticRule,
+  importYaml,
+  nameSemantic,
+  openContractTab,
+  pickAction,
+  pickOwner,
+  recordDownloads,
+  rule,
+  saveButton,
+  saveSemantic,
+  semanticCard,
+  setPageSelected,
+  startNewContract,
+  typeInEditor,
+} from './dataContract';
+
+const OWNER = USERS[0];
+const OWNER_REF = {
+  id: OWNER.id,
+  type: 'user',
+  name: OWNER.name,
+  displayName: OWNER.displayName,
+  fullyQualifiedName: OWNER.fullyQualifiedName,
+};
+
+/** The two rules of the spec's first semantic, as the builder sends them. */
+const OWNER_IS = `{"and":[{"some":[{"var":"owners"},{"==":[{"var":"fullyQualifiedName"},"${OWNER.fullyQualifiedName}"]}]}]}`;
+const DESCRIPTION_IS_SET = '{"!=":[{"var":"description"},null]}';
+
+/** A saved contract, as the server returns it, for the steps that start from one. */
+const savedContract = (
+  entity: { id: string; type: string; fullyQualifiedName?: string },
+  withSchema: boolean
+): DataContract => ({
+  id: CONTRACT_ID,
+  name: 'orders_contract',
+  displayName: 'orders_contract',
+  fullyQualifiedName: `${entity.fullyQualifiedName}.dataContract_orders_contract`,
+  description: 'new data contract description',
+  entity,
+  entityStatus: EntityStatus.Draft,
+  owners: [OWNER_REF],
+  termsOfUse: { content: 'Terms the consumers accept' },
+  semantics: [
+    {
+      name: 'Owned and described',
+      description: 'The asset has its owner and a description',
+      enabled: true,
+      rule: `{"and":[{"some":[{"var":"owners"},{"==":[{"var":"fullyQualifiedName"},"${OWNER.fullyQualifiedName}"]}]},{"!=":[{"var":"description"},null]}]}`,
+    },
+  ],
+  ...(withSchema && { schema: [] }),
+  version: 0.1,
+  deleted: false,
+});
+
+const ODCS_WITH_SLA_YAML = `apiVersion: v3.1.0
+kind: DataContract
+id: sla-contract
+name: ODCS Contract with SLA
+version: "1.0.0"
+status: active
+slaProperties:
+  - property: freshness
+    value: "24"
+    unit: hour
+  - property: latency
+    value: "30"
+    unit: minute
+  - property: retention
+    value: "365"
+    unit: day
+`;
+
+const OM_YAML = `name: test contract
+displayName: test contract
+entityStatus: Approved
+semantics: []
+sla:
+  refreshFrequency:
+    interval: 1
+    unit: hour
+  maxLatency:
+    value: 1
+    unit: hour
+  timezone: GMT+00:00 (Europe/London)
+  retention:
+    period: 5
+    unit: day
+owners: []
+reviewers: []
+`;
+
+/**
+ * The contract's Schema tab lists an endpoint's response fields; the shared
+ * fixture only carries request fields, so the endpoint answers with the same
+ * fields as its response, named the way APIEndpointRepository.setFieldFQN
+ * names them (`<endpoint>.responseSchema.<field>`).
+ */
+const withResponseSchema = (config: PageConfig): PageConfig => ({
+  ...config,
+  make: () => {
+    const endpoint = config.make() as EntityLike & {
+      fullyQualifiedName: string;
+    };
+    const schemaFields = (endpoint.requestSchema?.schemaFields ?? []).map(
+      (field) => ({
+        ...field,
+        fullyQualifiedName: `${endpoint.fullyQualifiedName}.responseSchema.${field.name}`,
+      })
+    );
+
+    return { ...endpoint, responseSchema: { schemaFields } } as EntityLike;
+  },
+});
+
+export const describeContractLifecycle = (label: EntityLabel) => {
+  const config =
+    label === 'ApiEndpoint'
+      ? withResponseSchema(entityConfig(label))
+      : entityConfig(label);
+
+  describe(`Data contract on ${label}`, suiteTimeout(120_000), () => {
+    let server: ContractServer;
+    let entity: { id: string; type: string; fullyQualifiedName?: string };
+
+    const mount = async (seed?: (e: typeof entity) => DataContract) => {
+      const made = config.make();
+      entity = {
+        id: made.id,
+        // The route's entity type (`/table/...`, `/mlmodel/...`).
+        type: config.url.split('/')[1],
+        fullyQualifiedName: (made as { fullyQualifiedName?: string })
+          .fullyQualifiedName,
+      };
+      server = serveDataContracts(entity, seed?.(entity));
+      serveSuggestions({ user: USERS, team: TEAMS });
+      const mounted = await mountEntityPage(config, ADMIN);
+      await openContractTab();
+
+      return mounted;
+    };
+
+    test('create a contract with details, terms, schema and semantics', async () => {
+      await mount();
+      await startNewContract();
+      await fillContractName('orders_contract');
+      await typeInEditor('new data contract description');
+      await pickOwner(OWNER.displayName);
+
+      await userEvent.click(editorTab('Terms of Service'));
+      await typeInEditor('Terms the consumers accept');
+
+      const hasSchema = editorTab('Schema').query() !== null;
+      if (hasSchema) {
+        await userEvent.click(editorTab('Schema'));
+        await setPageSelected(true);
+      }
+
+      await userEvent.click(editorTab('Semantics'));
+
+      await expect
+        .element(page.getByTestId('add-semantic-button'))
+        .toBeDisabled();
+
+      await nameSemantic(0, 'Owned and described', 'Owner and description');
+      await fillSemanticRule(0, {
+        field: 'Owners',
+        operator: 'Is',
+        pick: OWNER.displayName,
+      });
+      await userEvent.click(page.getByRole('button', { name: 'Add New Rule' }));
+      await fillSemanticRule(1, { field: 'Description', operator: 'Is Set' });
+      await saveSemantic(0, 'Owned and described');
+
+      await userEvent.click(semanticCard(0).getByCSS('.expand-collapse-icon'));
+
+      await expect
+        .element(page.getByCSS('.semantic-rule-editor-view-only'))
+        .toBeVisible();
+
+      await userEvent.click(page.getByTestId('add-semantic-button'));
+      await nameSemantic(1, 'Has a display name', 'Display name is set');
+      await fillSemanticRule(0, {
+        field: 'Display Name',
+        operator: 'Is Set',
+      });
+      await saveSemantic(1, 'Has a display name');
+      await userEvent.click(page.getByTestId('delete-semantic-1'));
+
+      await expect.element(semanticCard(1)).not.toBeInTheDocument();
+
+      await userEvent.click(saveButton());
+
+      await expect.poll(() => server.creates.length).toBe(1);
+      const [created] = server.creates;
+      expect(created).toMatchObject({
+        name: 'orders_contract',
+        displayName: 'orders_contract',
+        description: '<p>new data contract description</p>',
+        entity: { id: entity.id, type: entity.type },
+        entityStatus: EntityStatus.Draft,
+        owners: [expect.objectContaining({ id: OWNER.id, type: 'user' })],
+        termsOfUse: '<p>Terms the consumers accept</p>',
+      });
+      expect(created.semantics).toHaveLength(1);
+      expect(JSON.parse(created.semantics?.[0].rule ?? '')).toEqual({
+        and: [JSON.parse(OWNER_IS).and[0], JSON.parse(DESCRIPTION_IS_SET)],
+      });
+
+      await expect
+        .element(page.getByTestId('contract-title'))
+        .toHaveTextContent('orders_contract');
+      await expect.element(page.getByText('Terms of Service')).toBeVisible();
+      await expect
+        .element(page.getByTestId('contract-sla-card'))
+        .not.toBeInTheDocument();
+    });
+
+    test('a run shows the semantics status on the tab and in the header', async () => {
+      const { reload } = await mount((e) => savedContract(e, false));
+      server.setLatestResult(
+        contractResult(
+          `${entity.fullyQualifiedName}.dataContract_orders_contract`,
+          ContractExecutionStatus.Failed,
+          { passed: 0, failed: 1 }
+        )
+      );
+      await pickAction('contract-run-now-button');
+
+      await expect.poll(() => server.validations).toEqual([CONTRACT_ID]);
+
+      // The header reads the contract once, so reload as the spec does.
+      await reload();
+      await openContractTab();
+
+      await expect
+        .element(page.getByTestId('contract-status-card-item-semantics-status'))
+        .toHaveTextContent('Failed');
+      await expect
+        .element(page.getByTestId('data-contract-latest-result-btn'))
+        .toHaveTextContent('Contract Failed');
+    });
+
+    test('YAML view and the native and ODCS exports', async () => {
+      await mount((e) => savedContract(e, false));
+      await userEvent.click(page.getByTestId('contract-view-switch-tab-yaml'));
+      const code = page.getByTestId('code-mirror-container');
+
+      await expect.element(code).toBeVisible();
+      await expect.element(code.getByTestId('query-copy-button')).toBeVisible();
+
+      const downloads = recordDownloads();
+      await pickAction('export-contract-button');
+
+      await expect
+        .poll(() => downloads.files)
+        .toEqual(['orders_contract.yaml']);
+
+      await pickAction('export-odcs-contract-button');
+      await userEvent.click(
+        page.getByTestId('odcs-export-modal').getByTestId('confirm-odcs-export')
+      );
+
+      await expect
+        .poll(() => server.exports.map((e) => e.path))
+        .toEqual([`/api/v1/dataContracts/${CONTRACT_ID}/odcs/yaml`]);
+      await expect.poll(() => downloads.files).toHaveLength(2);
+      downloads.stop();
+    });
+
+    test('edit the details, schema and semantics', async () => {
+      await mount((e) => savedContract(e, false));
+      await pickAction('contract-edit-button');
+
+      await expect.element(saveButton()).toBeDisabled();
+
+      await fillContractName('Orders contract v2');
+      await typeInEditor('Modified Data Contract Description');
+      await pickOwner(USERS[1].displayName);
+
+      await userEvent.click(editorTab('Semantics'));
+      await userEvent.click(
+        rule(1).getByTestId('delete-condition-button').last()
+      );
+
+      await expect
+        .element(
+          page.getByTestId('query-builder-form-field').getByText('Description')
+        )
+        .not.toBeInTheDocument();
+
+      await userEvent.click(saveButton());
+
+      await expect.poll(() => server.patches.length).toBe(1);
+      const ops = server.patches[0] as (Operation & { value?: unknown })[];
+      expect(ops).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/displayName',
+            value: 'Orders contract v2',
+          }),
+        ])
+      );
+      expect(JSON.parse(server.current()?.semantics?.[0].rule ?? '')).toEqual(
+        JSON.parse(OWNER_IS)
+      );
+
+      await expect
+        .element(page.getByTestId('contract-title'))
+        .toHaveTextContent('Orders contract v2');
+      await expect
+        .element(page.getByText('Modified Data Contract Description'))
+        .toBeVisible();
+    });
+
+    test('delete, then import from ODCS and OpenMetadata YAML', async () => {
+      await mount((e) => savedContract(e, false));
+      await pickAction('delete-contract-button');
+      await userEvent.click(page.getByTestId('confirm-button'));
+
+      await expect.poll(() => server.deletes).toEqual([CONTRACT_ID]);
+      await expect
+        .element(page.getByTestId('no-data-placeholder'))
+        .toBeVisible();
+
+      await importYaml('import-odcs-contract-button', ODCS_WITH_SLA_YAML);
+
+      await expect.poll(() => server.imports.length).toBe(1);
+      expect(server.imports[0].path).toBe('/api/v1/dataContracts/odcs/yaml');
+      expect(server.imports[0].params.get('entityId')).toBe(entity.id);
+      await expect
+        .element(page.getByTestId('contract-title'))
+        .toHaveTextContent('ODCS Contract with SLA');
+      await expect.element(page.getByTestId('contract-sla-card')).toBeVisible();
+
+      await pickAction('delete-contract-button');
+      await userEvent.click(page.getByTestId('confirm-button'));
+
+      await expect
+        .element(page.getByTestId('no-data-placeholder'))
+        .toBeVisible();
+
+      await importYaml('import-openmetadata-contract-button', OM_YAML);
+
+      await expect.poll(() => server.creates.length).toBe(1);
+      expect(server.creates[0]).toMatchObject({
+        name: 'test contract',
+        entity: { id: entity.id },
+        sla: { refreshFrequency: { interval: 1, unit: 'hour' } },
+      });
+      await expect
+        .element(page.getByTestId('contract-title'))
+        .toHaveTextContent('test contract');
+      await expect.element(page.getByTestId('contract-sla-card')).toBeVisible();
+    });
+  });
+};
