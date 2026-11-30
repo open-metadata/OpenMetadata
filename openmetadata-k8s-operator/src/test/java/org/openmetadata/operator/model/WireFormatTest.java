@@ -16,6 +16,7 @@ package org.openmetadata.operator.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.Toleration;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
@@ -26,6 +27,9 @@ import io.kubernetes.client.openapi.models.V1LocalObjectReference;
 import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1ResourceRequirements;
 import io.kubernetes.client.openapi.models.V1Toleration;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -43,33 +47,24 @@ import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor;
 
 /**
  * The server writes OMJobs and CronOMJobs with the official Kubernetes client, and the operator
- * reads them and writes their status with fabric8. These tests pin that JSON contract, so a
- * fabric8 or Jackson upgrade, or a new status field, cannot change it without failing here.
+ * reads them and writes their status with fabric8. These tests pin that JSON contract against the
+ * CRDs, so a fabric8 or Jackson upgrade, or a field added to one side only, fails here.
  */
 class WireFormatTest {
 
   private static final KubernetesSerialization FABRIC8 = new KubernetesSerialization();
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
-  /**
-   * The status properties the OMJob and CronOMJob CRDs declare in the Helm chart
-   * (openmetadata-helm-charts, charts/openmetadata/templates/omjob-crd.yaml and
-   * cronomjob-crd.yaml). The operator writes status with server-side apply, which rejects any
-   * other field, so a new status field is added to the chart's CRD before the operator uses it.
-   */
-  private static final Set<String> OMJOB_CRD_STATUS_FIELDS =
-      new TreeSet<>(
-          Set.of(
-              "phase",
-              "mainPodName",
-              "exitHandlerPodName",
-              "startTime",
-              "completionTime",
-              "message",
-              "mainPodExitCode"));
+  private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
 
-  private static final Set<String> CRONOMJOB_CRD_STATUS_FIELDS =
-      new TreeSet<>(Set.of("lastScheduleTime", "lastOMJobName", "message"));
+  /**
+   * The CRDs in src/main/resources/crds are the ones the Helm chart installs. The operator writes
+   * status with server-side apply, which rejects a field the CRD does not declare, and the API
+   * server drops a spec field it does not declare before the operator reads it.
+   */
+  private static final Map<String, Object> OMJOB_CRD = crdSchema("/crds/omjob-crd.yaml");
+
+  private static final Map<String, Object> CRONOMJOB_CRD = crdSchema("/crds/cronomjob-crd.yaml");
 
   @Test
   void operatorReadsTheOMJobTheServerWrites() {
@@ -128,9 +123,19 @@ class WireFormatTest {
   }
 
   @Test
-  void statusSerializesOnlyTheFieldsTheChartCrdDeclares() {
-    assertEquals(OMJOB_CRD_STATUS_FIELDS, serializedProperties(OMJobStatus.class));
-    assertEquals(CRONOMJOB_CRD_STATUS_FIELDS, serializedProperties(CronOMJobStatus.class));
+  void modelsSerializeExactlyTheFieldsTheCrdsDeclare() {
+    assertEquals(crdFields(OMJOB_CRD, "status"), serializedProperties(OMJobStatus.class));
+    assertEquals(crdFields(OMJOB_CRD, "spec"), serializedProperties(OMJobSpec.class));
+    assertEquals(
+        crdFields(OMJOB_CRD, "spec", "mainPodSpec"),
+        serializedProperties(OMJobSpec.OMJobPodSpec.class));
+    assertEquals(
+        crdFields(OMJOB_CRD, "spec", "exitHandlerSpec"),
+        serializedProperties(OMJobSpec.OMJobPodSpec.class));
+    assertEquals(crdFields(CRONOMJOB_CRD, "status"), serializedProperties(CronOMJobStatus.class));
+    assertEquals(crdFields(CRONOMJOB_CRD, "spec"), serializedProperties(CronOMJobSpec.class));
+    assertEquals(
+        crdFields(CRONOMJOB_CRD, "spec", "omJobSpec"), serializedProperties(OMJobSpec.class));
   }
 
   @Test
@@ -183,6 +188,30 @@ class WireFormatTest {
     assertEquals(
         Instant.parse("2026-01-02T02:00:00Z"),
         FABRIC8.unmarshal(json, CronOMJobResource.class).getStatus().getLastScheduleTime());
+  }
+
+  /** The openAPIV3Schema of the CRD's only version. */
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> crdSchema(String resource) {
+    try (InputStream crd = WireFormatTest.class.getResourceAsStream(resource)) {
+      Map<String, Object> spec = (Map<String, Object>) YAML.readValue(crd, Map.class).get("spec");
+      List<Map<String, Object>> versions = (List<Map<String, Object>>) spec.get("versions");
+      assertEquals(1, versions.size(), resource + " should serve one version");
+      return (Map<String, Object>)
+          ((Map<String, Object>) versions.get(0).get("schema")).get("openAPIV3Schema");
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** The property names the schema declares at the given path of nested properties. */
+  @SuppressWarnings("unchecked")
+  private static Set<String> crdFields(Map<String, Object> schema, String... path) {
+    Map<String, Object> node = schema;
+    for (String field : path) {
+      node = (Map<String, Object>) ((Map<String, Object>) node.get("properties")).get(field);
+    }
+    return new TreeSet<>(((Map<String, Object>) node.get("properties")).keySet());
   }
 
   private static Set<String> serializedProperties(Class<?> type) {
