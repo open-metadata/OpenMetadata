@@ -18,6 +18,7 @@ import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { getContractByEntityId } from '../../../rest/contractAPI';
+import domainClassBase from '../../../utils/Domain/DomainClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DataProductsDetailsPage from './DataProductsDetailsPage.component';
@@ -370,6 +371,29 @@ describe('DataProductsDetailsPage — permissions', () => {
       );
     });
   });
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    'with EditAll=%s, shows Edit cover on the banner: %s',
+    async (editAll, visible) => {
+      jest
+        .spyOn(domainClassBase, 'getCoverImageField')
+        .mockReturnValue({ name: 'coverImage' } as ReturnType<
+          typeof domainClassBase.getCoverImageField
+        >);
+      setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: editAll });
+
+      render(<DataProductsDetailsPage {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('cover-image-container')).toBeInTheDocument();
+      });
+
+      expect(Boolean(screen.queryByTestId('edit-cover-button'))).toBe(visible);
+    }
+  );
 
   it('shows the permission-fetch error toast when the hook reports an error', async () => {
     setMockPermissions(ENTITY_PERMISSIONS, {

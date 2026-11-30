@@ -105,6 +105,7 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import { CoverImage } from '../../common/CoverImage/CoverImage.component';
+import { useEditCoverImage } from '../../common/CoverImage/useEditCoverImage';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
@@ -686,6 +687,13 @@ const DataProductsDetailsPage = ({
     };
   }, [isVersionsView, canEditDisplayName, canEditAll, canDelete]);
 
+  const { coverAction, coverModal } = useEditCoverImage({
+    entity: dataProduct,
+    entityType: EntityType.DATA_PRODUCT,
+    canEdit: editAllPermission,
+    onUpdate,
+  });
+
   const { currentUser } = useApplicationStore();
 
   const voteStatus = useMemo(
@@ -797,6 +805,7 @@ const DataProductsDetailsPage = ({
 
   const onStyleSave = async (data: Style) => {
     const style: Style = {
+      ...dataProduct.style,
       // if color/iconURL is empty or undefined send undefined
       color: data.color ?? undefined,
       iconURL: data.iconURL ?? undefined,
@@ -1002,6 +1011,7 @@ const DataProductsDetailsPage = ({
         className="data-product-details tw:flex tw:flex-col tw:gap-1.5"
         data-testid="data-product-details">
         <CoverImage
+          action={coverAction}
           imageUrl={coverImageProps.imageUrl}
           position={coverImageProps.position}
         />
@@ -1164,6 +1174,8 @@ const DataProductsDetailsPage = ({
         onCancel={() => setIsStyleEditing(false)}
         onSubmit={onStyleSave}
       />
+
+      {coverModal}
 
       <AnnouncementDrawer
         createPermission={editAllPermission}

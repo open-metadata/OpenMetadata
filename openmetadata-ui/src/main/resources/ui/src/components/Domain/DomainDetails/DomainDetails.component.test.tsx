@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { render, screen, waitFor } from '@testing-library/react';
+import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
@@ -108,7 +109,10 @@ jest.mock('../../../hooks/useCustomPages', () => ({
 
 jest.mock('../../../utils/Domain/DomainClassBase', () => ({
   __esModule: true,
-  default: { getDomainDetailPageTabs: jest.fn().mockReturnValue([]) },
+  default: {
+    getDomainDetailPageTabs: jest.fn().mockReturnValue([]),
+    getCoverImageField: jest.fn().mockReturnValue(null),
+  },
 }));
 
 jest.mock('../../../rest/announcementsAPI', () => ({
@@ -149,7 +153,9 @@ jest.mock('../../common/HeaderBreadcrumb/HeaderBreadcrumb.component', () => {
 });
 
 jest.mock('../../common/CoverImage/CoverImage.component', () => ({
-  CoverImage: jest.fn().mockReturnValue(<div>CoverImage</div>),
+  CoverImage: jest.fn(({ action }: { action?: ReactNode }) => (
+    <div>CoverImage{action}</div>
+  )),
 }));
 
 jest.mock('../../DataAssets/AssetsSelectionModal/AssetSelectionDrawer', () => ({
@@ -304,6 +310,45 @@ describe('DomainDetails permissions', () => {
       });
 
       expect(screen.queryByTestId('manage-button')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      [true, { name: 'coverImage' }, true],
+      [false, { name: 'coverImage' }, false],
+      [true, null, false],
+    ])(
+      'with EditAll=%s and cover field %o, shows Edit cover: %s',
+      async (editAll, field, visible) => {
+        jest
+          .requireMock('../../../utils/Domain/DomainClassBase')
+          .default.getCoverImageField.mockReturnValue(field);
+        setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: editAll });
+
+        renderComponent();
+
+        await waitFor(() => {
+          expect(screen.getByText('EntityHeader')).toBeInTheDocument();
+        });
+
+        expect(Boolean(screen.queryByTestId('edit-cover-button'))).toBe(
+          visible
+        );
+      }
+    );
+
+    it('hides Edit cover in the versions view', async () => {
+      jest
+        .requireMock('../../../utils/Domain/DomainClassBase')
+        .default.getCoverImageField.mockReturnValue({ name: 'coverImage' });
+      setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: true });
+
+      renderComponent({ isVersionsView: true });
+
+      await waitFor(() => {
+        expect(screen.getByText('EntityHeader')).toBeInTheDocument();
+      });
+
+      expect(screen.queryByTestId('edit-cover-button')).not.toBeInTheDocument();
     });
 
     it('wires editAllPermission (from canEditAll) into AnnouncementDrawer.createPermission', async () => {
