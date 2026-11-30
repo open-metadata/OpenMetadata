@@ -31,8 +31,8 @@ import {
   TagLabel,
 } from '../../../generated/entity/data/table';
 import {
-  Topic,
   Field as TopicField,
+  Topic,
 } from '../../../generated/entity/data/topic';
 import { AssetCertification } from '../../../generated/type/assetCertification';
 import { AnnouncementServer } from '../fixtures/announcements';
@@ -79,7 +79,7 @@ import {
   serveTiers,
 } from '../fixtures/tags';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
 declare module 'vitest/browser' {
@@ -903,7 +903,8 @@ export interface EntityPage {
  */
 export const mountEntityPage = async (
   config: PageConfig,
-  persona: Persona
+  persona: Persona,
+  options?: RenderAppOptions
 ): Promise<EntityPage> => {
   serveSeededEntityRules();
   serveTiers();
@@ -923,7 +924,7 @@ export const mountEntityPage = async (
   servePersona(persona, () => server.current());
   const child = config.serveExtras(server);
   const open = async () => {
-    const screen = await renderApp(config.url, persona.user);
+    const screen = await renderApp(config.url, persona.user, options);
 
     // A worker's first mount also loads the page's lazy route chunks.
     await expect.element(header(), { timeout: scaled(60_000) }).toBeVisible();
