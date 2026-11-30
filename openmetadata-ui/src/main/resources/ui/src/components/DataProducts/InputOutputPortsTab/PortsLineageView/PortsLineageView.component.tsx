@@ -114,6 +114,7 @@ const PortsLineageView = ({
           port,
           isInputPort: true,
           handleId,
+          onPortClick,
         },
         draggable: false,
       });
@@ -153,6 +154,7 @@ const PortsLineageView = ({
           port,
           isInputPort: false,
           handleId,
+          onPortClick,
         },
         draggable: false,
       });
@@ -175,7 +177,14 @@ const PortsLineageView = ({
 
     setNodes(newNodes);
     setEdges(newEdges);
-  }, [dataProduct, inputPortsData, outputPortsData, setNodes, setEdges]);
+  }, [
+    dataProduct,
+    inputPortsData,
+    outputPortsData,
+    onPortClick,
+    setNodes,
+    setEdges,
+  ]);
 
   useEffect(() => {
     if (hasAnyPorts) {

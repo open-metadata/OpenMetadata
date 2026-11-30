@@ -11,7 +11,8 @@
  *  limitations under the License.
  */
 
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MouseEvent } from 'react';
 import { Edge, Node, NodeMouseHandler, ReactFlowProvider } from 'reactflow';
 import { DataProduct } from '../../../../generated/entity/domains/dataProduct';
@@ -350,6 +351,28 @@ describe('PortsLineageView node click', () => {
 
     expect(onPortClick).toHaveBeenCalledTimes(1);
     expect(onPortClick).toHaveBeenCalledWith(outputPort);
+  });
+
+  it('opens a port from the keyboard through the port name button', async () => {
+    await waitForCapturedGraph();
+
+    const inputNode = mockCapturedNodes.find(
+      (n) => n.id === `input-${inputPort.fullyQualifiedName}`
+    ) as Node;
+    render(
+      <ReactFlowProvider>
+        <PortNode
+          {...({ data: inputNode.data, id: inputNode.id } as PortNodeProps)}
+        />
+      </ReactFlowProvider>
+    );
+
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    screen.getByRole('button', { name: inputPort.name }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(onPortClick).toHaveBeenCalledTimes(1);
+    expect(onPortClick).toHaveBeenCalledWith(inputPort);
   });
 
   it('ignores clicks on the center data product node', async () => {
