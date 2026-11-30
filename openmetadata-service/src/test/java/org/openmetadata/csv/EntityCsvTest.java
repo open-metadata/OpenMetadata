@@ -120,6 +120,9 @@ public class EntityCsvTest {
     // Entity.isSearchIndexable report every table as non-indexable for the rest of the JVM.
     Mockito.doReturn(true).when(tableRepository).isSearchIndexable(ArgumentMatchers.any());
     Mockito.doReturn(true).when(tableRepository).isVectorEmbeddable(ArgumentMatchers.any());
+    // A missing create candidate still needs a non-null carrier from this plain mock.
+    Mockito.when(tableRepository.findMutationMatchForImport(ArgumentMatchers.any()))
+        .thenReturn(MutationRead.ordinary(null));
     Entity.registerEntity(Table.class, Entity.TABLE, tableRepository);
   }
 
