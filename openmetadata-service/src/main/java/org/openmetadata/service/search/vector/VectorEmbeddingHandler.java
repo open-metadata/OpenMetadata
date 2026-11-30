@@ -101,23 +101,27 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
                 .submitInEntityOrder(embedded, DELETE_CHUNKS_OPERATION, this::deleteChunksOf);
   }
 
+  /** A failed batch logs one line, however many entities it held; each is queued for the retry. */
   private void deleteChunksOf(List<EntityReference> entities) {
     Map<String, Exception> failed =
         vectorService.deleteEntitiesChunks(
             entities.stream().map(entity -> entity.getId().toString()).toList());
-    for (EntityReference entity : entities) {
-      Exception failure = failed.get(entity.getId().toString());
-      if (failure != null) {
-        queueChunkDelete(entity, failure);
-      }
+    List<EntityReference> queued =
+        entities.stream().filter(entity -> failed.containsKey(entity.getId().toString())).toList();
+    queued.forEach(entity -> queueChunkDelete(entity, failed.get(entity.getId().toString())));
+    if (!queued.isEmpty()) {
+      EntityReference first = queued.getFirst();
+      LOG.warn(
+          "Could not delete the chunks of {} of {} entities; queued them for the search retry "
+              + "worker. First failure, for {}: {}",
+          queued.size(),
+          entities.size(),
+          first.getId(),
+          failed.get(first.getId().toString()).getMessage());
     }
   }
 
   private static void queueChunkDelete(EntityReference entity, Exception failure) {
-    LOG.warn(
-        "Could not delete the chunks of {}; queued for the search retry worker: {}",
-        entity.getId(),
-        failure.getMessage());
     SearchIndexRetryQueue.enqueue(
         entity.getId().toString(),
         entity.getFullyQualifiedName(),

@@ -782,7 +782,9 @@ class ElasticSearchBulkSinkBehaviorTest {
       entityMock
           .when(() -> Entity.buildSearchIndex(ENTITY_TYPE, entity))
           .thenReturn(new StubSearchIndex(Map.of("name", "orders")));
-      entityMock.when(() -> Entity.getEntity(reference, "*", Include.ALL)).thenReturn(entity);
+      entityMock
+          .when(() -> Entity.getEntity(reference, "*", Include.NON_DELETED))
+          .thenReturn(entity);
       invokePrivate(
           sink,
           "addEntity",

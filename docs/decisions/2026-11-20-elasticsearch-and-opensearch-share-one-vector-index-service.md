@@ -16,9 +16,11 @@
   descendant a recursive soft delete marks deleted loses them through that update; a sweep removes
   once the chunks earlier recursive deletes left behind); v8 2026-11-27 (a staged generation is
   checked against the database before it goes live and swept again once it is; a run no longer
-  waits for the generation lookup, and a missed delete no longer keeps the live chunks)
+  waits for the generation lookup, and a missed delete no longer keeps the live chunks; a reindex
+  embeds no soft-deleted entity)
 - **Deciders:** Search and AI context maintainers
 - **Guard:** `VectorChunkIndexIT` (each scenario on a real cluster of each engine),
+  `VectorChunkServerDeleteIT` (deletes through a running server, the sweep's database lookup),
   `ChunkSetBoundTest` (trims and deletes after a write that stopped part way, the requests a
   delete sends, a header that cannot be read, the request retry, racing writers, the heal and its
   retries), `ChunkSetHealLeaseTest` (the heal's lease), `ChunkSetsDeleteTest` (the deletes of many
@@ -73,6 +75,10 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   (`data_asset_embeddings_chunks_g<millis>`) that replaces the previous one in a single alias swap.
 - **The reindex embedding step is shared** (`EmbeddingEnricher`) and behaves as it did on
   OpenSearch.
+- **A soft-deleted entity has no chunks and no embedding.** A soft delete removes its chunks, and a
+  reindex, which reads soft-deleted entities to index their documents, neither embeds them nor
+  writes their chunks, so a rebuild makes no provider call for them. A restore embeds the entity
+  again.
 - **A stored vector is read by naming its field.** On Elasticsearch 9.3.0 a new index has
   `index.mapping.exclude_source_vectors=true`, so `_source` carries a `dense_vector` only when the
   request lists that field. Every read that reuses a stored vector goes through one multi-get that
@@ -102,13 +108,13 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   the chunks when both were missed, and skipping the retry while the provider's circuit is open.
   Another partition of the same type never retries it, because the entity's document may not be
   written yet. A write that ran without a partition, such as a live bulk update, is retried the
-  same way once its sink has flushed, when the sink closes. The retry reads the entity as the
-  reindex read it, soft-deleted entities included. The entity then counts as one vector success,
-  or one vector failure if its chunks are still missing; a miss whose partition stopped before its
-  end is not retried and the summary says how many. Each sink logs one summary warning, and the
-  detail per entity at debug. An entity left without chunks gets them on its next edit or
-  reindex, through the fingerprint-guarded backfill. A missed mirror is not retried; it heals the
-  same way.
+  same way once its sink has flushed, when the sink closes. The retry reads only live entities:
+  one deleted or soft deleted since its miss needs no embedding and counts as one vector success.
+  Otherwise the entity counts as one vector success, or one vector failure if its chunks are still
+  missing; a miss whose partition stopped before its end is not retried and the summary says how
+  many. Each sink logs one summary warning, and the detail per entity at debug. An entity left
+  without chunks gets them on its next edit or reindex, through the fingerprint-guarded backfill.
+  A missed mirror is not retried; it heals the same way.
 - **A generation is checked against the database before it goes live, and swept again once it
   is.** The run writes the generation from the entities it reads, but an entity it read can be
   deleted before the swap: by a server that has not found the generation yet and deletes from the

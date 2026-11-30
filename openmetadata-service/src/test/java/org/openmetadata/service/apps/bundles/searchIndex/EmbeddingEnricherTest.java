@@ -403,20 +403,52 @@ class EmbeddingEnricherTest {
   }
 
   /**
-   * The reindex reads soft-deleted entities too and embeds them, so its retry reads them the same
-   * way. Reading only live entities took a soft-deleted entity for a hard-deleted one: its miss was
-   * counted as written and its chunks were never retried.
+   * The reindex reads soft-deleted entities too, but a soft-deleted entity has no chunks: the
+   * promotion check would delete them from the generation anyway. So none is embedded, its stored
+   * embedding is not even looked up, and the provider is not called for it.
    */
   @Test
-  void aMissOfASoftDeletedEntityIsRetriedAsTheReindexReadIt() {
-    when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false, true);
+  void aSoftDeletedEntityIsIndexedWithoutAnEmbeddingOrChunksAndCostsNoProviderCall() {
     table.withDeleted(true);
+
+    Map<String, JsonNode> reusable =
+        enricher.reusableEmbeddings(List.of(table), INDEX, recreateOf(Entity.TABLE));
+    String enriched = enricher.enrich(table, ENTITY_JSON, reusable, tracker, recreateRun());
+    enricher.retryMissedChunks(tracker);
+
+    assertSame(ENTITY_JSON, enriched);
+    assertEquals(0, embeddings.calls.get(), "no provider call for a soft-deleted entity");
+    verify(vectorService, never()).getExistingEmbeddingsBatch(any(), any());
+    verify(vectorService, never()).backfillEntityChunks(any(), any());
+    verify(vectorService, never()).writeEntityChunks(any(), any(), any());
+    assertVectorStats(0, 0);
+    verifyNoInteractions(tracker);
+  }
+
+  @Test
+  void aSoftDeletedEntityWithAStoredEmbeddingGetsNoChunkBackfill() {
+    table.withDeleted(true);
+
+    String enriched =
+        enricher.enrich(
+            table,
+            ENTITY_JSON,
+            Map.of(tableId, storedEmbedding("[0.5,0.6,0.7]")),
+            tracker,
+            recreateRun());
+
+    assertSame(ENTITY_JSON, enriched);
+    verify(vectorService, never()).backfillEntityChunks(any(), any());
+    assertVectorStats(0, 0);
+  }
+
+  /** An entity soft-deleted between its miss and the retry needs no chunks either. */
+  @Test
+  void aMissOfAnEntitySoftDeletedBeforeTheRetryIsNotEmbeddedAgain() {
+    when(vectorService.backfillEntityChunks(table, STAGED_CHUNKS)).thenReturn(false);
     entities
         .when(() -> Entity.getEntity(any(EntityReference.class), eq("*"), eq(Include.NON_DELETED)))
         .thenThrow(EntityNotFoundException.byId(tableId));
-    entities
-        .when(() -> Entity.getEntity(any(EntityReference.class), eq("*"), eq(Include.ALL)))
-        .thenReturn(table);
 
     enricher.enrich(
         table,
@@ -426,13 +458,13 @@ class EmbeddingEnricherTest {
         recreateRun());
     enricher.retryMissedChunks(tracker);
 
-    verify(vectorService, times(2)).backfillEntityChunks(table, STAGED_CHUNKS);
+    verify(vectorService, times(1)).backfillEntityChunks(any(), any());
     assertVectorStats(1, 0);
   }
 
   private void theRetryReadsTheTable() {
     entities
-        .when(() -> Entity.getEntity(any(EntityReference.class), eq("*"), eq(Include.ALL)))
+        .when(() -> Entity.getEntity(any(EntityReference.class), eq("*"), eq(Include.NON_DELETED)))
         .thenReturn(table);
   }
 

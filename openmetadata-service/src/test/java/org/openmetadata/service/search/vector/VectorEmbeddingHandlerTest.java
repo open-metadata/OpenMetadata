@@ -1,5 +1,6 @@
 package org.openmetadata.service.search.vector;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,9 +11,14 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +36,7 @@ import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.slf4j.LoggerFactory;
 
 class VectorEmbeddingHandlerTest {
   private VectorIndexService vectorIndexService;
@@ -255,6 +262,42 @@ class VectorEmbeddingHandlerTest {
                   eq(orders.getId().toString()), anyString(), anyString(), anyString()),
           never());
     }
+  }
+
+  /** A cascade during a search outage logs one line per batch, not one per entity. */
+  @Test
+  void aBatchWithRefusedChunkDeletesLogsOneWarningAndQueuesEachEntity() {
+    EntityInterface<?> orders = createMockEntity("table");
+    EntityInterface<?> ledger = createMockEntity("table");
+    EntityInterface<?> invoices = createMockEntity("table");
+    String ledgerId = ledger.getId().toString();
+    String invoicesId = invoices.getId().toString();
+    IllegalStateException refused = new IllegalStateException("429 after retries");
+    when(vectorIndexService.deleteEntitiesChunks(any()))
+        .thenReturn(Map.of(ledgerId, refused, invoicesId, refused));
+    Logger logger = (Logger) LoggerFactory.getLogger(VectorEmbeddingHandler.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
+
+    try (MockedStatic<EntityLifecycleEventDispatcher> dispatchers = runOrderedWorkInline();
+        MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      handler.prepareHardDelete(List.of(orders, ledger, invoices)).run();
+
+      queue.verify(
+          () -> SearchIndexRetryQueue.enqueue(anyString(), anyString(), anyString(), any()),
+          times(2));
+    } finally {
+      logger.detachAppender(logs);
+    }
+
+    List<ILoggingEvent> warnings =
+        logs.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
+    assertEquals(1, warnings.size());
+    String warning = warnings.getFirst().getFormattedMessage();
+    assertTrue(warning.contains("2 of 3 entities"), warning);
+    assertTrue(warning.contains(ledgerId), warning);
+    assertTrue(warning.contains("429 after retries"), warning);
   }
 
   /** A hard delete reaches the handler through its prepare hook; the delete event adds nothing. */

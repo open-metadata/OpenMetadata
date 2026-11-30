@@ -111,12 +111,12 @@ final class MissedChunks {
     return embeddingClient != null && embeddingClient.isAvailable();
   }
 
-  // Read as the reindex read it, soft-deleted entities included. An entity hard-deleted since its
-  // miss needs no embedding, so it is not a failure.
+  // Only a live entity gets an embedding. One soft or hard deleted since its miss needs none, so it
+  // is not a failure.
   private static boolean retryOnce(Miss miss, VectorIndexService vectorService) {
     boolean written;
     try {
-      EntityInterface<?> entity = Entity.getEntity(miss.entity(), ALL_FIELDS, Include.ALL);
+      EntityInterface<?> entity = Entity.getEntity(miss.entity(), ALL_FIELDS, Include.NON_DELETED);
       written =
           miss.missing() == Missing.EMBEDDING
               ? embedAfresh(entity, miss.targets(), vectorService)

@@ -719,7 +719,9 @@ class OpenSearchBulkSinkBehaviorTest {
       entityMock
           .when(() -> Entity.buildSearchIndex(Entity.TABLE, entity))
           .thenReturn(new StubSearchIndex(Map.of("name", "orders")));
-      entityMock.when(() -> Entity.getEntity(reference, "*", Include.ALL)).thenReturn(entity);
+      entityMock
+          .when(() -> Entity.getEntity(reference, "*", Include.NON_DELETED))
+          .thenReturn(entity);
       invokePrivate(
           sink,
           "addEntity",
