@@ -22,6 +22,7 @@ import jakarta.json.JsonArray;
 import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonObjectBuilder;
+import jakarta.json.JsonPatch;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonValue;
 import jakarta.ws.rs.core.Response;
@@ -81,6 +82,7 @@ import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.vector.TestSuiteBodyTextContributor;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
@@ -88,6 +90,7 @@ import org.openmetadata.service.util.DeleteEntityResponse;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.WebsocketNotificationHandler;
 
@@ -799,6 +802,14 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     /* Nothing to do */
   }
 
+  @Override
+  protected void validatePatch(TestSuite original, TestSuite updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    updated
+        .withBasic(original.getBasic())
+        .withBasicEntityReference(original.getBasicEntityReference());
+  }
+
   private List<EntityReference> getTestCases(TestSuite entity) {
     return findTo(entity.getId(), TEST_SUITE, Relationship.CONTAINS, TEST_CASE);
   }
@@ -852,14 +863,16 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     setFieldsInternal(updated, putFields);
 
     if (supportsSoftDelete && !hardDelete) {
-      updated.setUpdatedBy(updatedBy);
+      EntityUtil.recordWriter(updated, updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
       updated.setDeleted(true);
       EntityUpdater updater = getUpdater(original, updated, Operation.SOFT_DELETE, null);
       updater.update();
       changeType = ENTITY_SOFT_DELETED;
     } else {
+      Runnable postDeleteCleanup = prepareHardDeleteCleanup(List.of(updated));
       cleanup(updatedBy, updated);
+      PostCommitActionQueue.runOrDefer(postDeleteCleanup);
       changeType = ENTITY_DELETED;
     }
     LOG.info("{} deleted {}", hardDelete ? "Hard" : "Soft", updated.getFullyQualifiedName());
@@ -911,20 +924,21 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
         .executeDatabaseTask(
             DatabaseOperation.ENTITY_DELETE_RESTORE,
             jobId,
-            () -> {
-              try {
-                RestUtil.DeleteResponse<TestSuite> deleteResponse =
-                    deleteLogicalTestSuite(
-                        securityContext.getUserPrincipal().getName(), testSuite, hardDelete);
-                deleteFromSearch(deleteResponse.entity(), hardDelete);
+            ImpersonationContext.propagate(
+                () -> {
+                  try {
+                    RestUtil.DeleteResponse<TestSuite> deleteResponse =
+                        deleteLogicalTestSuite(
+                            securityContext.getUserPrincipal().getName(), testSuite, hardDelete);
+                    deleteFromSearch(deleteResponse.entity(), hardDelete);
 
-                WebsocketNotificationHandler.sendDeleteOperationCompleteNotification(
-                    jobId, securityContext, deleteResponse.entity());
-              } catch (Exception e) {
-                WebsocketNotificationHandler.sendDeleteOperationFailedNotification(
-                    jobId, securityContext, testSuite, e.getMessage());
-              }
-            });
+                    WebsocketNotificationHandler.sendDeleteOperationCompleteNotification(
+                        jobId, securityContext, deleteResponse.entity());
+                  } catch (Exception e) {
+                    WebsocketNotificationHandler.sendDeleteOperationFailedNotification(
+                        jobId, securityContext, testSuite, e.getMessage());
+                  }
+                }));
     return Response.accepted()
         .entity(
             new DeleteEntityResponse(
@@ -1023,7 +1037,7 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
   private Double persistSuiteUpdate(TestSuite suite, String updatedBy) {
     Double previousVersion = suite.getVersion();
     suite.setVersion(EntityUtil.nextVersion(previousVersion));
-    suite.setUpdatedBy(updatedBy);
+    EntityUtil.recordWriter(suite, updatedBy);
     suite.setUpdatedAt(System.currentTimeMillis());
     storeEntity(suite, true);
     searchRepository.updateEntityIndex(suite);
@@ -1155,6 +1169,9 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      updated
+          .withBasic(original.getBasic())
+          .withBasicEntityReference(original.getBasicEntityReference());
       compareAndUpdate(
           UPDATE_FIELDS,
           () -> {

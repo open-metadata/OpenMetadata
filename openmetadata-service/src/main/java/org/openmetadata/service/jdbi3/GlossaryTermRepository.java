@@ -959,7 +959,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       keepAutomationToBots(entity);
     }
 
-    IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM);
+    // A PUT update is found by its fully qualified name, which is otherwise built after prepare.
+    setFullyQualifiedName(entity);
+    IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM, update);
   }
 
   /**
@@ -1323,6 +1325,20 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         listOrEmpty(original.getRelatedTerms()).stream()
             .filter(relation -> matchesRelation(relation, toTermId, relationType))
             .toList();
+    // A change-set DELETE_RELATIONSHIP names a single typed edge; a silent no-op when nothing
+    // matches would let a reviewer approve a deletion that never happened. Surface the missing
+    // relation instead, matching the wording updateTermRelation already uses. Callers that rely
+    // on the direct REST route's "remove all types if not specified" contract still succeed when a
+    // matching relation exists; only the previously-silent no-match case now fails.
+    if (matches.isEmpty()) {
+      throw new EntityNotFoundException(
+          relationType == null
+              ? String.format(
+                  "No relation found between glossary terms '%s' and '%s'", id, toTermId)
+              : String.format(
+                  "No relation found between glossary terms '%s' and '%s' of type '%s'",
+                  id, toTermId, relationType));
+    }
     matches.forEach(TermRelationMutator::requireMutable);
     List<TermRelation> updatedRelations = new ArrayList<>(listOrEmpty(original.getRelatedTerms()));
     updatedRelations.removeAll(matches);
@@ -3373,7 +3389,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             Include.ALL);
     GlossaryTerm updated = JsonUtils.deepCopy(original, GlossaryTerm.class);
     placeUnder(updated, moveRequest.getParent());
-    updated.setUpdatedBy(user);
+    EntityUtil.recordWriter(updated, user);
     updated.setUpdatedAt(System.currentTimeMillis());
     GlossaryTermUpdater updater = new GlossaryTermUpdater(original, updated, Operation.PUT);
     updater.moveAndStore();
@@ -3388,6 +3404,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                 .withEntityId(updated.getId())
                 .withEntityFullyQualifiedName(updated.getFullyQualifiedName())
                 .withUserName(updated.getUpdatedBy())
+                .withImpersonatedBy(updated.getImpersonatedBy())
                 .withPreviousVersion(original.getVersion())
                 .withCurrentVersion(updated.getVersion())
                 .withTimestamp(System.currentTimeMillis())
