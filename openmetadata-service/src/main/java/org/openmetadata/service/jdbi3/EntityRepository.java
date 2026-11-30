@@ -3613,6 +3613,21 @@ public abstract class EntityRepository<T extends EntityInterface> {
     }
   }
 
+  /**
+   * Call after a direct {@code tag_usage} write commits. Bulk tag and glossary operations bypass
+   * {@code EntityUpdater}, so they must evict the asset before reindexing; column writes pass the
+   * parent table reference.
+   */
+  protected static void invalidateCacheAfterTagMutation(EntityReference entityReference) {
+    if (entityReference != null) {
+      String type = entityReference.getType();
+      UUID id = entityReference.getId();
+      String fqn = entityReference.getFullyQualifiedName();
+      RequestEntityCache.invalidate(type, id, fqn);
+      invalidateCacheForEntity(type, id, fqn);
+    }
+  }
+
   private static void recordCacheInvalidation(
       Map<CacheInvalidationKey, CacheInvalidationKey> deferred,
       String entityType,
@@ -3646,6 +3661,10 @@ public abstract class EntityRepository<T extends EntityInterface> {
     var cachedLineage = CacheBundle.getCachedLineage();
     if (cachedLineage != null) {
       cachedLineage.invalidate(id);
+    }
+    var cachedTagUsageDao = CacheBundle.getCachedTagUsageDao();
+    if (cachedTagUsageDao != null) {
+      cachedTagUsageDao.invalidateTags(entityType, id);
     }
     var pubsub = CacheBundle.getCacheInvalidationPubSub();
     if (pubsub != null) {

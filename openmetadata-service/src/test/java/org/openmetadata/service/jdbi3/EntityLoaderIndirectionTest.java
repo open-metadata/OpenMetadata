@@ -14,6 +14,7 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,6 +51,7 @@ import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CacheKeys;
 import org.openmetadata.service.cache.CachedEntityDao;
+import org.openmetadata.service.cache.CachedReadBundle;
 import org.openmetadata.service.cache.CachedRelationshipDao;
 import org.openmetadata.service.cache.CachedTagUsageDao;
 import org.openmetadata.service.cache.EntityCacheBypass;
@@ -374,6 +376,31 @@ class EntityLoaderIndirectionTest {
 
     assertTrue(redis.hget(keys.entity(Entity.PIPELINE, id), "base").isEmpty());
     assertTrue(redis.get(keys.entityIdByName(Entity.PIPELINE, fqn)).isEmpty());
+  }
+
+  @Test
+  void invalidateCacheAfterTagMutationEvictsEntityReadBundleAndTagUsage() {
+    final CacheConfig config = new CacheConfig();
+    final CachedReadBundle cachedReadBundle = new CachedReadBundle(redis, keys, config);
+    final CachedTagUsageDao cachedTagUsageDao =
+        new CachedTagUsageDao(mock(CollectionDAO.class), redis, keys, config);
+    cacheBundle.when(CacheBundle::getCachedReadBundle).thenReturn(cachedReadBundle);
+    cacheBundle.when(CacheBundle::getCachedTagUsageDao).thenReturn(cachedTagUsageDao);
+
+    final UUID id = UUID.randomUUID();
+    final String fqn = "svc.tagged_pipeline";
+    cachedEntityDao.putBase(Entity.PIPELINE, id, pipelineJson(id, "tagged_pipeline", fqn));
+    cachedEntityDao.putByName(Entity.PIPELINE, fqn, id);
+    cachedReadBundle.put(Entity.PIPELINE, id, new CachedReadBundle.Dto());
+    cachedTagUsageDao.putTags(Entity.PIPELINE, id, "[]");
+
+    EntityRepository.invalidateCacheAfterTagMutation(
+        new EntityReference().withType(Entity.PIPELINE).withId(id).withFullyQualifiedName(fqn));
+
+    assertTrue(redis.hget(keys.entity(Entity.PIPELINE, id), "base").isEmpty());
+    assertTrue(redis.get(keys.entityIdByName(Entity.PIPELINE, fqn)).isEmpty());
+    assertNull(cachedReadBundle.get(Entity.PIPELINE, id));
+    assertTrue(redis.get(keys.tags(Entity.PIPELINE, id)).isEmpty());
   }
 
   private static String pipelineJson(final UUID id, final String name, final String fqn) {
