@@ -707,13 +707,8 @@ export const runTableParitySuite = (
       expect(onChange.mock.calls[0][0]).toEqual(['charlie', 'alpha', 'bravo']);
     });
 
-    // AntD's `useSelection` builds the header select-all set as
-    // `recordKeys = flattedData.map(getRowKey).filter(key =>
-    // !checkboxPropsMap.get(key).disabled)`, and react-stately's own read-side
-    // materialisation of `'all'` rejects `disabledKeys` through `canSelectItem`.
-    // A select-all here that fell back to "every rendered row" would report the
-    // getCheckboxProps-disabled row as selected — the contract both reference
-    // implementations refuse to honour.
+    // AntD's select-all only adds or removes enabled rows; a disabled row keeps
+    // whatever state it had.
     it('excludes getCheckboxProps-disabled rows from the select-all report', () => {
       const onChange = jest.fn();
       renderTable({
@@ -728,7 +723,6 @@ export const runTableParitySuite = (
       fireEvent.click(selectAll as HTMLElement);
 
       expect(onChange).toHaveBeenCalledTimes(1);
-      // alpha is disabled — it must not be in the reported keys or records.
       expect(onChange.mock.calls[0][0]).toEqual(['charlie', 'bravo']);
       expect(onChange.mock.calls[0][1]).toEqual([
         PARITY_ROWS[0],
@@ -766,9 +760,6 @@ export const runTableParitySuite = (
       expect(onChange.mock.calls[0][0]).toEqual(['charlie', 'alpha', 'bravo']);
     });
 
-    // AntD only adds or removes enabled rows, so a row that is both disabled
-    // and already selected (a locked selection) keeps its state through
-    // select-all and through toggling another row.
     it('keeps an already-selected disabled row through select-all', () => {
       const onChange = jest.fn();
       renderTable({

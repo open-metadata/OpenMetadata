@@ -1705,12 +1705,8 @@ const TableV2 = <T extends object>(
    * parent record, and two rows sharing a `rowKey` stay distinct — resolving by
    * key handed the call site both when only one was selected.
    *
-   * A select-all arrives as the literal `'all'`, which covers every row —
-   * including `getCheckboxProps`-disabled ones. AntD's `useSelection` only adds
-   * or removes enabled rows and leaves a disabled row's state as it was, so a
-   * disabled row is reported only if the caller already had it selected
-   * (a locked selection). React Aria's `toggleSelection` copies the raw
-   * selection, so such a row also arrives in the `Set` branch and must survive.
+   * Like AntD, a disabled row is reported only if the caller already had it
+   * selected: `'all'` would otherwise include every disabled row.
    */
   const handleSelectionChange = useCallback(
     (keys: AriaSelection) => {

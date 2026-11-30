@@ -301,23 +301,8 @@ describe('TableV2 tree regressions', () => {
   });
 });
 
-/**
- * Regression for the select-all + getCheckboxProps interaction (introduced in
- * commit 2e08857). When the user clicks select-all, React Aria delivers the
- * literal `'all'` sentinel; TableV2 must materialise it against the same
- * `disabledRowKeys` set it wired into `disabledKeys`, mirroring both AntD's
- * `useSelection` (which filters disabled rows out of `recordKeys`) and
- * react-stately's own `SelectionManager.selectedKeys` (which gates every key
- * through `canSelectItem`). Otherwise `getCheckboxProps`-disabled rows are
- * reported to `rowSelection.onChange` as selected — and once a controlled
- * `selectedRowKeys` echoes them back, react-aria renders them as checked and
- * stuck (with `disabledBehavior="selection"` they cannot be unchecked).
- *
- * The shared parity suite covers the real-header path; this block covers the
- * edge cases it does not — an expanded tree, a Set containing a disabled id,
- * and the `preserveSelectedRowKeys` re-merge — through the same
- * `onSelectionChange` mock plumbing the rest of this file relies on.
- */
+// Issue #39153. The parity suite covers the real header; these cover the
+// expanded tree, the Set branch and the preserveSelectedRowKeys merge.
 describe('TableV2 select-all excludes getCheckboxProps-disabled rows', () => {
   it('excludes disabled rows even with a tree expanded', () => {
     const onChange = jest.fn();
@@ -351,10 +336,6 @@ describe('TableV2 select-all excludes getCheckboxProps-disabled rows', () => {
   });
 
   it('filters a Set selection that contains a disabled id', () => {
-    // react-stately never surfaces a disabled id in the Set branch under real
-    // interaction, but the wrapper resolves the Set through the same path, so
-    // an echo through `preserveSelectedRowKeys` (or any future caller driving
-    // onSelectionChange directly) must still drop disabled rows here.
     const onChange = jest.fn();
     render(
       <TableV2
@@ -377,8 +358,6 @@ describe('TableV2 select-all excludes getCheckboxProps-disabled rows', () => {
   });
 
   it('keeps an already-selected disabled row through select-all with preserveSelectedRowKeys', () => {
-    // AntD leaves a disabled row's state untouched on select-all, so a locked
-    // selection on the current page stays reported exactly once.
     const onChange = jest.fn();
     render(
       <TableV2
