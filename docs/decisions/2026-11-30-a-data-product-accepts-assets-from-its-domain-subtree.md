@@ -6,6 +6,7 @@
 - **Guard:** `RuleEngineTest#assetInASubdomainOfTheDataProductDomainSatisfiesTheDomainRule`,
   `DataProductResourceIT` (`test_subdomainAssetJoinsParentDomainDataProduct`,
   `test_domainChangeRehomesSubdomainAssets`, `test_domainWideningKeepsCoveredSubdomainAssets`,
+  `test_domainPageMoveWithinSubtreeKeepsDataProduct`,
   `test_hardDeletingSubdomainDetachesParentDomainDataProduct`),
   `DomainFilterUtils.test.ts`, `dataProductAPI.test.ts`
 - **Related:** #37376
@@ -27,10 +28,10 @@ detach-on-domain-change mirror (`DataProductRepository#conflicts`), the Add Asse
 (`fetchDataProductsElasticSearch`, which widens the asset's domains to their ancestors).
 
 Paths that re-home or strip an asset's domain keep the rule true for subtree assets:
-- moving a data product to another domain leaves an asset alone when it sits in a subdomain the new
-  domains still cover; every other asset leaves the old domains and each old subdomain it holds
-  (and only those, with their domain lineage) and joins the new domains, so an asset never ends up
-  in two domains;
+- moving a data product to another domain leaves an asset alone when it sits, by its own domain or an
+  inherited one, in an old subdomain the new domains still cover; every other asset leaves the old
+  domains and each old subdomain it holds (and only those, with their domain lineage) and joins the
+  new domains, so an asset never ends up in two domains;
 - hard-deleting a domain detaches, from each of its assets and from their descendants that inherit
   its domain, the data products the remaining own domains no longer match, as removing the asset
   from the domain on the Domain page does.
@@ -38,5 +39,5 @@ Paths that re-home or strip an asset's domain keep the rule true for subtree ass
 ## Consequences
 A data product can be scoped to a parent domain and collect assets owned by teams' subdomains.
 Code that compares asset and data-product domains must go through `isWithinAnyDomain`, never an id
-equality or `Collections.disjoint`. Making the rule exact-match again requires reverting all five
-paths together and a migration for assignments made under this rule.
+equality or `Collections.disjoint`. Making the rule exact-match again requires reverting every path
+above together and a migration for assignments made under this rule.
