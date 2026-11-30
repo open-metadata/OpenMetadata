@@ -104,6 +104,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryTermApprovedTaggingIT {
+  private static final String DATA_STEWARD = "data-steward";
+
 
   @Test
   void createTableWithDeprecatedTerm_holdsIt(TestNamespace ns) {
@@ -675,9 +677,11 @@ public class GlossaryTermApprovedTaggingIT {
     Table table = client.tables().create(tableRequest(ns, schema(ns), "linker_writes"));
     long linkedAt = System.currentTimeMillis();
 
-    Table fetched = client.tables().get(table.getId().toString(), "tags,columns");
+    // A data steward links the term and the admin approves it, so the writer is the linker.
+    OpenMetadataClient steward = SdkClients.dataStewardClient();
+    Table fetched = steward.tables().get(table.getId().toString(), "tags,columns");
     fetched.setTags(List.of(label(term)));
-    client.tables().update(table.getId().toString(), fetched);
+    steward.tables().update(table.getId().toString(), fetched);
 
     Table held = reread(client, table);
     assertHeld(term, 1, held);
@@ -695,7 +699,7 @@ public class GlossaryTermApprovedTaggingIT {
         .pollInterval(Duration.ofSeconds(1))
         .until(() -> hasTerm(reread(client, table).getTags(), term));
     Table shown = reread(client, table);
-    assertEquals("admin", shown.getUpdatedBy(), "the version names the person who linked it");
+    assertEquals(DATA_STEWARD, shown.getUpdatedBy(), "the version names the person who linked it");
     assertNull(shown.getImpersonatedBy());
     Awaitility.await("the change event names the person who linked it")
         .atMost(Duration.ofSeconds(30))
@@ -706,7 +710,7 @@ public class GlossaryTermApprovedTaggingIT {
                     .anyMatch(
                         event ->
                             table.getId().toString().equals(event.get("entityId").asText())
-                                && "admin".equals(event.path("userName").asText())));
+                                && DATA_STEWARD.equals(event.path("userName").asText())));
   }
 
   /** A term can be linked whatever its status, so the picker's search finds it in any status. */

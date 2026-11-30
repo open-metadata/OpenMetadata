@@ -22,6 +22,7 @@ import {
 import { TagLabel } from '../../../generated/type/tagLabel';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import i18n from '../../../utils/i18next/LocalUtil';
+import { showInfoToast } from '../../../utils/ToastUtils';
 import { ModifiedGlossaryTerm } from '../../Glossary/GlossaryTermTab/GlossaryTermTab.interface';
 
 // A `TagLabel` plus the entity it came from, for callers that need its id.
@@ -113,6 +114,19 @@ export const getNewlyHeldGlossaryTerms = (
 
 export const getGlossaryPickName = (pick: GlossaryPickerValue): string =>
   pick.displayName || pick.name || pick.tagFQN;
+
+/** Tells the user the saved terms that are held until approved instead of shown. */
+export const showHeldGlossaryTermsToast = (
+  heldTerms: GlossaryPickerValue[]
+) => {
+  if (heldTerms.length > 0) {
+    showInfoToast(
+      i18n.t('message.glossary-terms-held-until-approved', {
+        terms: heldTerms.map(getGlossaryPickName).join(', '),
+      })
+    );
+  }
+};
 
 // `childrenCount` is a nested count, so any non-zero value means a chevron.
 export const glossaryTermToTreeNode = (

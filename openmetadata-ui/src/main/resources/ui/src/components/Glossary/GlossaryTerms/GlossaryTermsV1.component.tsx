@@ -374,6 +374,7 @@ const GlossaryTermsV1 = ({
         gap={3}>
         <div>
           <GlossaryHeader
+            hasMorePendingAssets={hasMorePendingAssets}
             pendingAssetCount={pendingAssets.length}
             updateVote={updateVote}
             onAddGlossaryTerm={onAddGlossaryTerm}

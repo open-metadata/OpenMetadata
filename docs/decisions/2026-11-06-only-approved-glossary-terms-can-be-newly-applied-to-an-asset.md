@@ -138,5 +138,9 @@ term's `assets/add` rejects a term that is not Approved.
   rules of its workflows' `triggeringBots`. The link was authorized, and held for approval where a
   workflow gates the asset, when it was made, so the write is neither authorized nor gated again. A
   link whose author no longer exists is written as `governance-bot`.
+- **Limits, accepted:** a link made by a bot acting for a user is written on approval as the user;
+  the bot is not stored with the pending row. A link to a term that is already Rejected waits like
+  any other and is shown only if the term is approved again; rejection drops only the links held
+  when it happens.
 - **Unchanged:** a term that leaves Approved after it was applied stays on its assets (v1).
 

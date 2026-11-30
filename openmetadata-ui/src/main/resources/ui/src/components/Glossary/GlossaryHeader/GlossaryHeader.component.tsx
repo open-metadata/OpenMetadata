@@ -522,6 +522,7 @@ const GlossaryHeader = ({
   onProposalDecided,
   updateVote,
   pendingAssetCount = 0,
+  hasMorePendingAssets = false,
 }: GlossaryHeaderProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -778,12 +779,15 @@ const GlossaryHeader = ({
             type="pill-color">
             {t('label.asset-waiting-for-approval-count', {
               count: pendingAssetCount,
+              countLabel: hasMorePendingAssets
+                ? `${pendingAssetCount}+`
+                : `${pendingAssetCount}`,
             })}
           </Badge>
         )}
       </Box>
     );
-  }, [selectedData, isGlossary, pendingAssetCount]);
+  }, [selectedData, isGlossary, pendingAssetCount, hasMorePendingAssets]);
 
   const createButtons = useMemo(() => {
     if (permissions.Create || createGlossaryTermPermission) {

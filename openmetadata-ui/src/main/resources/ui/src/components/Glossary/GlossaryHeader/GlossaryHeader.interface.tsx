@@ -16,6 +16,8 @@ import { VotingDataProps } from '../../../interface/entity/vote.interface';
 export interface GlossaryHeaderProps {
   /** Assets the term is held on until it is approved; shown next to its status. */
   pendingAssetCount?: number;
+  /** Whether more assets are held than {@link pendingAssetCount}, the first page. */
+  hasMorePendingAssets?: boolean;
   supportAddOwner?: boolean;
   onDelete: (id: string) => Promise<void>;
   onAssetAdd?: () => void;

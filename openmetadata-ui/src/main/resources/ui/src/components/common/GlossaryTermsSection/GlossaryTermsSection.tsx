@@ -26,11 +26,11 @@ import { useEditableSection } from '../../../hooks/useEditableSection';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { updateEntityField } from '../../../utils/EntityUpdateUtils';
-import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import {
-  getGlossaryPickName,
   getNewlyHeldGlossaryTerms,
   GlossaryPickerValue,
+  showHeldGlossaryTermsToast,
 } from '../GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../GlossaryTermPicker/GlossaryTermPicker';
 import Loader from '../Loader/Loader';
@@ -90,8 +90,11 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
           try {
             const resultTags = await onGlossaryTermsUpdate(updatedTags);
             if (resultTags) {
-              setDisplayTags(resultTags);
+              setDisplayTags(
+                resultTags.filter((tag) => !heldFqns.has(tag.tagFQN))
+              );
             }
+            showHeldGlossaryTermsToast(heldTerms);
             completeEditing();
           } catch {
             cancelEditing();
@@ -116,13 +119,7 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
         });
 
         if (result.success) {
-          if (heldTerms.length > 0) {
-            showInfoToast(
-              t('message.glossary-terms-held-until-approved', {
-                terms: heldTerms.map(getGlossaryPickName).join(', '),
-              })
-            );
-          }
+          showHeldGlossaryTermsToast(heldTerms);
           completeEditing();
         } else {
           setIsLoading(false);

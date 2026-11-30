@@ -26,6 +26,7 @@ import {
 } from '../../../generated/type/tagLabel';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { updateEntityField } from '../../../utils/EntityUpdateUtils';
+import { showInfoToast } from '../../../utils/ToastUtils';
 import GlossaryTermsSection from './GlossaryTermsSection';
 
 // Mock react-router-dom
@@ -87,7 +88,7 @@ jest.mock('../GlossaryTermPicker/GlossaryTermPicker', () => ({
       }: {
         isOpen?: boolean;
         value?: TagLabel[];
-        onChange?: (terms: TagLabel[]) => void;
+        onChange?: (terms: TagLabel[], picked?: unknown[]) => void;
         onOpenChange?: (open: boolean) => void;
         renderTrigger?: (props: {
           isOpen: boolean;
@@ -154,6 +155,32 @@ jest.mock('../GlossaryTermPicker/GlossaryTermPicker', () => ({
                 }>
                 SubmitObjects
               </button>
+              <button
+                data-testid="tsf-submit-held"
+                onClick={() =>
+                  onChange?.(
+                    [
+                      {
+                        tagFQN: 'g.inReview',
+                        name: 'inReview',
+                        source: TagSource.Glossary,
+                        labelType: LabelType.Manual,
+                        state: State.Confirmed,
+                      },
+                    ],
+                    [
+                      {
+                        tagFQN: 'g.inReview',
+                        name: 'inReview',
+                        displayName: 'In Review Term',
+                        source: TagSource.Glossary,
+                        entity: { entityStatus: 'In Review' },
+                      },
+                    ]
+                  )
+                }>
+                SubmitHeld
+              </button>
             </div>
           )}
         </>
@@ -176,6 +203,7 @@ jest.mock('../../../utils/EntityNameUtils', () => ({
 
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showInfoToast: jest.fn(),
 }));
 
 // Mock Loader
@@ -402,6 +430,44 @@ describe('GlossaryTermsSection', () => {
         expect(arg.find((t: TagLabel) => t.tagFQN === 'g.term.2')).toBeTruthy();
       });
     });
+
+    it.each([
+      ['through onGlossaryTermsUpdate', true],
+      ['through the entity PATCH', false],
+    ])(
+      'reports a term that is not Approved as held and does not show it, %s',
+      async (_path, usesCallback) => {
+        const onUpdate = jest
+          .fn()
+          .mockImplementation(async (tags: TagLabel[]) => tags);
+
+        render(
+          <GlossaryTermsSection
+            hasPermission
+            showEditButton
+            entityId="123"
+            entityType={EntityType.TABLE}
+            tags={[...nonGlossaryTags] as TagLabel[]}
+            onGlossaryTermsUpdate={usesCallback ? onUpdate : undefined}
+          />
+        );
+
+        clickHeaderEdit();
+
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('tsf-submit-held'));
+          await Promise.resolve();
+        });
+
+        await waitFor(() =>
+          expect(showInfoToast).toHaveBeenCalledWith(
+            'message.glossary-terms-held-until-approved'
+          )
+        );
+
+        expect(screen.queryByTestId('tag-g.inReview')).not.toBeInTheDocument();
+      }
+    );
 
     it('shows error toast on selection submit error', async () => {
       (updateEntityField as jest.Mock).mockImplementationOnce(() =>
