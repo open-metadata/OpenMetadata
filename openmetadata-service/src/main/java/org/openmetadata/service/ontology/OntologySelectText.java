@@ -62,6 +62,13 @@ final class OntologySelectText {
     return new OntologySelectText(sql, dialect, lineBreak + NESTED_INDENT);
   }
 
+  /** A derived table after {@code FROM} that holds {@code inner}, indented, under {@code alias}. */
+  void fromStatement(final TypedStatement inner, final String alias) {
+    sql.sql(lineBreak + "FROM (" + lineBreak + NESTED_INDENT);
+    sql.nested(inner, lineBreak + NESTED_INDENT);
+    closeDerived(alias);
+  }
+
   /** Closes the derived table that {@link #fromDistinct} opened and names it. */
   void closeDerived(final String alias) {
     sql.sql(lineBreak + ") " + alias);

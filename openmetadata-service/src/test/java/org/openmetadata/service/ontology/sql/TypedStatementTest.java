@@ -44,7 +44,7 @@ class TypedStatementTest {
         assertThrows(IllegalArgumentException.class, () -> sql.sql("SELECT 1 " + character));
 
     assertEquals(
-        "Statement text takes letters, digits, spaces, line breaks and _ , . ( ) * = < >."
+        "Statement text takes letters, digits, spaces, line breaks and _ , . ( ) * = < > ~."
             + " Pass a name to name() and a value to value()",
         refusal.getMessage());
   }
@@ -52,7 +52,7 @@ class TypedStatementTest {
   @Test
   void statementTextTakesKeywordsOperatorsAliasesAndNumbersAsTheyAreWritten() {
     final String text =
-        "SELECT TOP 50 t0.*, COUNT(*)\nFROM x t0 WHERE a <= 1 AND b <> 2 AND c >= 3 AND d_1 = 4";
+        "SELECT TOP 50 t0.*, COUNT(*)\nFROM x t0 WHERE a <= 1 AND b <> 2 AND c >= 3 AND d_1 = 4 AND e ~ f";
 
     assertEquals(text, SqlEngineFamily.TRINO.inline(TypedStatement.builder().sql(text).build()));
     assertEquals(
@@ -71,6 +71,29 @@ class TypedStatementTest {
         "SQL generation does not support a name that holds a control character",
         refusal.getMessage());
     assertEquals(400, refusal.getResponse().getStatus());
+  }
+
+  @Test
+  void aNestedStatementIndentsItsLinesAndKeepsItsNamesAndValues() {
+    final Column note = new Column().withName("note").withDataType(ColumnDataType.VARCHAR);
+    final TypedStatement inner =
+        TypedStatement.builder()
+            .sql("SELECT t0.id\nFROM x t0\nWHERE ")
+            .column("t0", List.of("note"))
+            .sql(" = ")
+            .value(TypedValues.value(note, "a b"))
+            .build();
+
+    assertEquals(
+        "SELECT COUNT(*)\nFROM (\n  SELECT t0.id\n  FROM x t0\n  WHERE t0.note = 'a b'\n) c",
+        SqlEngineFamily.TRINO
+            .finish(
+                TypedStatement.builder()
+                    .sql("SELECT COUNT(*)\nFROM (\n  ")
+                    .nested(inner, "\n  ")
+                    .sql("\n) c")
+                    .build())
+            .sql());
   }
 
   @Test

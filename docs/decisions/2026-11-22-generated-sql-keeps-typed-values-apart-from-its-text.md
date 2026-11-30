@@ -1,7 +1,7 @@
 # Generated SQL keeps typed values apart from its text
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (finished text comes in a form to read and a form to run)
+- **Revisions:** v1 2026-11-22 (initial) · v2 2026-11-22 (finished text comes in a form to read and a form to run) · v3 2026-11-24 (statement text takes the tilde) · v4 2026-11-24 (how a pattern is written into the statement)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologySqlValueCasesTest`, `SqlEngineFamilyTest`, `TypedValuesTest`, `TypedStatementTest`, `OntologyConceptSqlGeneratorTest`, `OntologySqlLiteralIT`, `OntologyRowFilterValueIT`, `OntologyConceptQueryIT`
 - **Related:** ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension (two of its rules
@@ -150,3 +150,29 @@ that passed `sql` to a reader of `:name` parameters must pass `escapedSql` inste
 sends a statement straight to a driver sends `sql`, which answers the last consequence above. The
 statements that return both forms are in
 ADR:2026-11-22-record-statements-start-from-the-identity-table.
+
+v3 (2026-11-24): statement text also takes `~`, the operator that matches a regular expression.
+Where this record lists the characters of statement text, add `~`. A tilde opens no string, quoted
+name, parameter, or comment, so the rule that text can put no value into a statement still holds.
+The pattern that the operator matches is a typed value like any other. The one statement that uses
+the operator is in ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered.
+
+v4 (2026-11-24): how a pattern is written into the statement. The pattern of a shape check is a
+typed text value, and the family `postgres` writes it with the rule for its strings, which does
+not change with the pattern:
+
+- Text with no backslash is written as `'…'`, with each quote doubled. `^O'Brien$` is
+  `'^O''Brien$'`.
+- Text with a backslash is written as `E'…'`, with each backslash doubled and each quote doubled.
+  The server reads the string literal first and gets the original pattern back, so the regular
+  expression engine sees the pattern as the shape states it, whether `standard_conforming_strings`
+  is on or off. `^a\tb$` is `E'^a\\tb$'`, and the `.` that the check rewrites as `[^\n\r]` is
+  `E'^a[^\\n\\r]b$'`. `^x'\); DROP TABLE t; --$` is `E'^x''\\); DROP TABLE t; --$'`, so the
+  quote, the semicolon and the dashes stay inside the string.
+- The `E` prefix is the only difference between the two forms. Code does not choose the form by
+  the pattern's meaning, only by whether the text holds a backslash.
+- `escapedSql` also writes each colon of the pattern as `\:`, as it does for any value. A reader of
+  `:name` parameters removes that backslash before the server sees the statement, so the pattern
+  that runs holds the colon.
+
+The pattern is never part of statement text. `~` is, and the pattern follows it as the one value.

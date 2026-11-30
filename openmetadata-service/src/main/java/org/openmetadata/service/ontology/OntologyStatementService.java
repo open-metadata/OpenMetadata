@@ -32,6 +32,7 @@ import org.openmetadata.schema.api.data.OntologyAggregateStatementRequest;
 import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
 import org.openmetadata.schema.api.data.OntologyFindStatementRequest;
 import org.openmetadata.schema.api.data.OntologyOpenStatementRequest;
+import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyStatementBindingRevision;
 import org.openmetadata.schema.api.data.OntologyStatementDirection;
 import org.openmetadata.schema.api.data.OntologyStatementEngineFamily;
@@ -63,6 +64,8 @@ import org.openmetadata.service.ontology.OntologyRecordMapping.MappedTable;
 import org.openmetadata.service.ontology.OntologyRelationPath.End;
 import org.openmetadata.service.ontology.OntologyRelationPath.Ends;
 import org.openmetadata.service.ontology.OntologyRelationPath.Held;
+import org.openmetadata.service.ontology.OntologyShapeCheckReader.Asked;
+import org.openmetadata.service.ontology.OntologyShapeCheckReader.Read;
 import org.openmetadata.service.ontology.OntologyVersion.Wanted;
 import org.openmetadata.service.ontology.sql.FinishedStatement;
 import org.openmetadata.service.security.Authorizer;
@@ -78,6 +81,9 @@ import org.openmetadata.service.util.FreshReadScope;
  * relation, the binding rows between two revision reads, the tables twice (which exist, then the
  * ones the reader may view), the bound properties, and the release members when it reads a
  * release.
+ *
+ * <p>It also says how the shapes that target a class are checked on the tables the class binds
+ * (ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered), from the same class and version.
  */
 public final class OntologyStatementService {
   private static final String CLASS = "Class";
@@ -98,6 +104,7 @@ public final class OntologyStatementService {
   private final CollectionDAO dao;
   private final OntologyBindingAccess catalog;
   private final OntologyMappingReader mapping;
+  private final OntologyShapeCheckReader shapes;
   private final DraftGate draftGate;
 
   public OntologyStatementService(
@@ -110,6 +117,7 @@ public final class OntologyStatementService {
     this.dao = dao;
     this.catalog = new OntologyBindingAccess(authorizer, repositories);
     this.mapping = new OntologyMappingReader(store, catalog);
+    this.shapes = new OntologyShapeCheckReader(store, catalog);
     this.draftGate = draftGate;
   }
 
@@ -244,6 +252,26 @@ public final class OntologyStatementService {
     try (final var ignored = FreshReadScope.enter()) {
       final Subject subject = subject(access, classId, asked.getVersion());
       return overRelation ? top(access, subject, asked) : count(access, subject);
+    }
+  }
+
+  /**
+   * How each part of each constraint of the shapes that target the class is checked on the tables
+   * the class binds. The answer creates no test and runs no statement.
+   */
+  public OntologyShapeChecks shapeChecks(
+      final Access access, final UUID classId, final OntologyStatementVersion version) {
+    try (final var ignored = FreshReadScope.enter()) {
+      final Subject subject = subject(access, classId, version);
+      final Read read =
+          shapes.read(
+              access,
+              new Asked(subject.id(), subject.iri(), subject.ontologyId(), subject.version()));
+      return new OntologyShapeChecks()
+          .withConceptId(subject.id())
+          .withClassIri(subject.iri())
+          .withVersion(subject.version().read())
+          .withShapes(OntologyShapeCheckAnswer.shapes(read.facts(), read.shapes(), read.hidden()));
     }
   }
 

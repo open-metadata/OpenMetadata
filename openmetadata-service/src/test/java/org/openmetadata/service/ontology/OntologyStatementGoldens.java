@@ -33,7 +33,7 @@ final class OntologyStatementGoldens {
   static final String DIRECTORY = OntologyMappingShapes.GOLDEN_STATEMENTS;
 
   /** The service type whose statements stand for its engine family. */
-  private static final Map<SqlEngineFamily, String> SERVICE_TYPES = serviceTypes();
+  static final Map<SqlEngineFamily, String> SERVICE_TYPES = serviceTypes();
 
   private OntologyStatementGoldens() {}
 

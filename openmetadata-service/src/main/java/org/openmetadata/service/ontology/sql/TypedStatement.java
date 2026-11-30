@@ -54,8 +54,9 @@ public final class TypedStatement {
      * What statement text may hold. It has no quote, backslash, colon, semicolon, minus or slash,
      * so text can open no string, quoted name, bind parameter or comment and can end no statement.
      * A string or a quoted name reaches a statement only through {@link #value} and {@link #name}.
+     * The tilde is the match operator of a regular expression.
      */
-    private static final Pattern WRITTEN_TEXT = Pattern.compile("[A-Za-z0-9_ ,.()*=<>\n]*");
+    private static final Pattern WRITTEN_TEXT = Pattern.compile("[A-Za-z0-9_ ,.()*=<>~\n]*");
 
     private final List<Part> parts = new ArrayList<>();
 
@@ -65,7 +66,7 @@ public final class TypedStatement {
     public Builder sql(final String text) {
       if (!WRITTEN_TEXT.matcher(text).matches()) {
         throw new IllegalArgumentException(
-            "Statement text takes letters, digits, spaces, line breaks and _ , . ( ) * = < >."
+            "Statement text takes letters, digits, spaces, line breaks and _ , . ( ) * = < > ~."
                 + " Pass a name to name() and a value to value()");
       }
       parts.add(new Part.Sql(text));
@@ -113,6 +114,21 @@ public final class TypedStatement {
         throw new IllegalArgumentException("LIKE searches character data only");
       }
       parts.add(new Part.Contains(text));
+      return this;
+    }
+
+    /**
+     * Every part of {@code inner}, as a statement inside this one. Each line of the inner
+     * statement starts where {@code lineBreak} ends, so a nested statement reads as nested.
+     */
+    public Builder nested(final TypedStatement inner, final String lineBreak) {
+      for (final Part part : inner.parts) {
+        if (part instanceof Part.Sql written) {
+          sql(written.text().replace("\n", lineBreak));
+        } else {
+          parts.add(part);
+        }
+      }
       return this;
     }
 

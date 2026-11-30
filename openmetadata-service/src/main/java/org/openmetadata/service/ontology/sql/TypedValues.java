@@ -26,6 +26,7 @@ import java.time.temporal.ChronoField;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -84,7 +85,7 @@ public final class TypedValues {
       "a UUID is written as 32 hexadecimal digits in groups of 8, 4, 4, 4 and 12";
 
   /** How the values of a data type are written. A data type with no kind takes no value. */
-  private enum Kind {
+  public enum Kind {
     WHOLE,
     DECIMAL,
     TEXT,
@@ -224,30 +225,27 @@ public final class TypedValues {
    * orders by a key whose values it could never write.
    */
   public static boolean takeValues(final List<Column> columns) {
-    return columns.stream().allMatch(column -> kind(column) != null);
+    return columns.stream().allMatch(column -> kind(column).isPresent());
+  }
+
+  /** How the values of the column's data type are written, or empty when it takes no value. */
+  public static Optional<Kind> kind(final Column column) {
+    return Optional.ofNullable(
+        switch (column.getDataType()) {
+          case TINYINT, BYTEINT, SMALLINT, INT, BIGINT, LARGEINT -> Kind.WHOLE;
+          case DECIMAL, NUMERIC, NUMBER, FLOAT, DOUBLE -> Kind.DECIMAL;
+          case VARCHAR, CHAR, STRING, TEXT, MEDIUMTEXT, ENUM -> Kind.TEXT;
+          case BOOLEAN, BIT -> Kind.BOOL;
+          case DATE -> Kind.DATE;
+          case TIME -> Kind.TIME;
+          case TIMESTAMP, TIMESTAMPZ, DATETIME -> Kind.TIMESTAMP;
+          case UUID -> Kind.UUID;
+          default -> null;
+        });
   }
 
   private static Kind kindOf(final Column column) {
-    final Kind kind = kind(column);
-    if (kind == null) {
-      throw unsupported(column);
-    }
-    return kind;
-  }
-
-  /** The kind of the data type of {@code column}, or null for a type that takes no value. */
-  private static Kind kind(final Column column) {
-    return switch (column.getDataType()) {
-      case TINYINT, BYTEINT, SMALLINT, INT, BIGINT, LARGEINT -> Kind.WHOLE;
-      case DECIMAL, NUMERIC, NUMBER, FLOAT, DOUBLE -> Kind.DECIMAL;
-      case VARCHAR, CHAR, STRING, TEXT, MEDIUMTEXT, ENUM -> Kind.TEXT;
-      case BOOLEAN, BIT -> Kind.BOOL;
-      case DATE -> Kind.DATE;
-      case TIME -> Kind.TIME;
-      case TIMESTAMP, TIMESTAMPZ, DATETIME -> Kind.TIMESTAMP;
-      case UUID -> Kind.UUID;
-      default -> null;
-    };
+    return kind(column).orElseThrow(() -> unsupported(column));
   }
 
   /**

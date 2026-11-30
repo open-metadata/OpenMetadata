@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -129,12 +130,16 @@ public enum SqlEngineFamily {
   }
 
   public static SqlEngineFamily ofServiceType(final String serviceType) {
-    final SqlEngineFamily family = serviceType == null ? null : BY_SERVICE_TYPE.get(serviceType);
-    if (family == null) {
-      throw new BadRequestException(
-          String.format("SQL generation does not support %s", serviceType));
-    }
-    return family;
+    return forServiceType(serviceType)
+        .orElseThrow(
+            () ->
+                new BadRequestException(
+                    String.format("SQL generation does not support %s", serviceType)));
+  }
+
+  /** The family that writes for the service type, or empty when no statement is written for it. */
+  public static Optional<SqlEngineFamily> forServiceType(final String serviceType) {
+    return Optional.ofNullable(serviceType).map(BY_SERVICE_TYPE::get);
   }
 
   public OntologyConceptQueryDialect dialect() {

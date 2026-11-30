@@ -164,6 +164,17 @@ public interface OntologyReferenceDAO {
       @Define("locking") String locking);
 
   @SqlQuery(
+      "SELECT s.json FROM ontology_shape_entity s JOIN ontology_reference r "
+          + "ON r.sourceId = s.id AND r.ontologyId = s.ontologyId "
+          + "WHERE s.ontologyId = :ontologyId AND s.deleted = FALSE "
+          + "AND r.sourceType = 'ontologyShape' AND r.role = 'CLASS_EXPRESSION' "
+          + "AND r.iriHash = :iriHash ORDER BY s.name, s.id LIMIT :limit")
+  List<String> shapesNamingClass(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @Bind("iriHash") String iriHash,
+      @Bind("limit") int limit);
+
+  @SqlQuery(
       "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r "
           + "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "
           + "WHERE a.ontologyId = :ontologyId AND a.deleted = FALSE AND a.axiomType = 'SUBCLASS_OF' "
