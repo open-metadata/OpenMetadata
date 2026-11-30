@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreatePipeline;
+import org.openmetadata.schema.api.data.CreateQuery;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -45,11 +47,13 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.classification.Classification;
+import org.openmetadata.schema.entity.data.CreateQueryCostRecord;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
+import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -69,7 +73,11 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.IndexMappingVersionTracker;
+import org.openmetadata.service.search.QueryCostIndexRebuild;
+import org.openmetadata.service.search.SearchRepository;
 
 /**
  * With access control on, search returns a document only where its caller may read what it
@@ -85,6 +93,7 @@ import org.openmetadata.service.Entity;
 public class SearchAccessRulesIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String RUN_INDEX = "pipelineStatus";
+  private static final String COST_INDEX = "queryCostRecord";
   private static final String COLUMN_INDEX = "tableColumn";
   private static final String USER_INDEX = "user_search_index";
   private static final RequestOptions JSON_PATCH =
@@ -166,6 +175,151 @@ public class SearchAccessRulesIT {
       Set<String> all = Set.of(id(tagged), id(taskTagged), id(plain));
       awaitRuns("every run is indexed", admin, all, all);
       awaitRuns("runs of denied pipelines are hidden", restricted, all, Set.of(id(plain)));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void aCostRecordFollowsItsQueryOutOfTheCallersDomain(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain own = createDomain(admin, p + "_cost_own", cleanup);
+      Domain other = createDomain(admin, p + "_cost_other", cleanup);
+      Query query = createQuery(admin, ns, p + "_moves", own);
+      reportCost(admin, query);
+      OpenMetadataClient restricted = domainOnlyUser(admin, p + "_cost", own, cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the cost record of a query in the caller's domain", restricted, ids, ids);
+
+      patchQuery(
+          admin,
+          query,
+          "[{\"op\":\"replace\",\"path\":\"/domains\",\"value\":[{\"id\":\""
+              + other.getId()
+              + "\",\"type\":\"domain\"}]}]");
+      awaitCostRecords(
+          "the cost record follows its query out of the caller's domain",
+          restricted,
+          ids,
+          Set.of());
+      awaitCostRecords("the admin still finds it", admin, ids, ids);
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void aTagDenyAddedToAQueryReachesItsCostRecords(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "costs");
+      Query query = createQuery(admin, ns, p + "_tagged_later", null);
+      reportCost(admin, query);
+      OpenMetadataClient restricted =
+          deniedUser(admin, p, Entity.QUERY, "matchAnyTag('" + secret + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the cost record of an untagged query", restricted, ids, ids);
+
+      patchQuery(
+          admin,
+          query,
+          "[{\"op\":\"add\",\"path\":\"/tags\",\"value\":["
+              + MAPPER.writeValueAsString(tag(secret))
+              + "]}]");
+      awaitCostRecords(
+          "the cost record of a query that gained a denied tag is hidden",
+          restricted,
+          ids,
+          Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void anOwnerDenyFollowsAQueryOwnerChangeToItsCostRecords(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Query query = createQuery(admin, ns, p + "_owned_later", null);
+      reportCost(admin, query);
+      OpenMetadataClient restricted = deniedUser(admin, p, Entity.QUERY, "isOwner()", cleanup);
+      User caller = admin.users().getByName(p + "_denied_" + Entity.QUERY);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the cost record of a query the caller does not own", restricted, ids, ids);
+
+      patchQuery(
+          admin,
+          query,
+          "[{\"op\":\"add\",\"path\":\"/owners\",\"value\":[{\"id\":\""
+              + caller.getId()
+              + "\",\"type\":\"user\"}]}]");
+      awaitCostRecords(
+          "the cost record of a query the caller now owns is hidden", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /**
+   * An index built before cost records copied their query's access fields: its documents have none,
+   * and one of them made {@code owners} a plain object, which no in-place mapping update turns into
+   * the nested field the owner filter reads. The upgrade's rebuild must leave the same access
+   * results as a fresh install.
+   */
+  @Test
+  void theUpgradeRebuildsACostIndexBuiltBeforeTheAccessFields(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    SearchRepository search = Entity.getSearchRepository();
+    try {
+      String p = ns.shortPrefix();
+      Domain own = createDomain(admin, p + "_upgrade_own", cleanup);
+      Domain other = createDomain(admin, p + "_upgrade_other", cleanup);
+      Query ownQuery = createQuery(admin, ns, p + "_upgrade_own", own);
+      Query otherQuery = createQuery(admin, ns, p + "_upgrade_other", other);
+      String ownRecord = reportCost(admin, ownQuery);
+      String otherRecord = reportCost(admin, otherQuery);
+      OpenMetadataClient restricted = domainOnlyUser(admin, p + "_upgrade", own, cleanup);
+      enableAccessControl(admin, cleanup);
+      Set<String> both = Set.of(id(ownQuery), id(otherQuery));
+      awaitCostRecords("both cost records are indexed", admin, both, both);
+
+      cleanup.push(() -> QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO()));
+      replaceWithAnIndexBuiltBeforeTheAccessFields(
+          search, Map.of(ownRecord, ownQuery, otherRecord, otherQuery));
+
+      QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO());
+
+      awaitCostRecords("the rebuilt index holds every cost record", admin, both, both);
+      awaitCostRecords(
+          "the cost record of another domain's query is hidden after the upgrade",
+          restricted,
+          both,
+          Set.of(id(ownQuery)));
+      assertTrue(
+          IndexMappingVersionTracker.create(Entity.getCollectionDAO())
+              .isCurrent(Entity.QUERY_COST_RECORD),
+          "the rebuild is recorded, so the next migrate leaves the index alone");
     } finally {
       drain(cleanup);
     }
@@ -377,6 +531,108 @@ public class SearchAccessRulesIT {
     return ids;
   }
 
+  private static void awaitCostRecords(
+      String description, OpenMetadataClient client, Set<String> queryIds, Set<String> expected) {
+    Awaitility.await(description)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertEquals(expected, costRecordQueryIds(client, queryIds)));
+  }
+
+  private static Set<String> costRecordQueryIds(OpenMetadataClient client, Set<String> queryIds)
+      throws Exception {
+    String filter =
+        MAPPER.writeValueAsString(
+            Map.of("query", Map.of("terms", Map.of("query.id", List.copyOf(queryIds)))));
+    String response =
+        client.search().query("*").index(COST_INDEX).queryFilter(filter).size(100).execute();
+    Set<String> ids = new HashSet<>();
+    MAPPER
+        .readTree(response)
+        .path("hits")
+        .path("hits")
+        .forEach(hit -> ids.add(hit.path("_source").path("query").path("id").asText()));
+    return ids;
+  }
+
+  /** The SQL is unique to the test: a query's checksum must be. */
+  private static Query createQuery(
+      OpenMetadataClient admin, TestNamespace ns, String name, Domain domain) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    CreateQuery create =
+        new CreateQuery()
+            .withQuery("SELECT amount FROM " + name)
+            .withService(schema.getService().getFullyQualifiedName())
+            .withQueryDate(System.currentTimeMillis());
+    if (domain != null) {
+      create.withDomains(List.of(domain.getFullyQualifiedName()));
+    }
+    return admin.queries().create(create);
+  }
+
+  /** Records what the query cost and returns the cost record's id. */
+  private static String reportCost(OpenMetadataClient admin, Query query) throws Exception {
+    CreateQueryCostRecord cost =
+        new CreateQueryCostRecord()
+            .withTimestamp(System.currentTimeMillis())
+            .withQueryReference(query.getEntityReference())
+            .withCost(12.5)
+            .withCount(3.0)
+            .withTotalDuration(40.0);
+    String created =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST, "/v1/queryCostRecord", MAPPER.writeValueAsString(cost));
+    return MAPPER.readTree(created).path("id").asText();
+  }
+
+  private static void patchQuery(OpenMetadataClient admin, Query query, String patch) {
+    admin
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, "/v1/queries/" + query.getId(), patch, JSON_PATCH);
+  }
+
+  /**
+   * Replaces the cost index with one shaped as before cost records copied their query's access
+   * fields, and records it as built from another mapping, as an upgraded cluster's index is.
+   */
+  private static void replaceWithAnIndexBuiltBeforeTheAccessFields(
+      SearchRepository search, Map<String, Query> queriesByCostRecord) throws Exception {
+    IndexMapping costs = search.getIndexMapping(Entity.QUERY_COST_RECORD);
+    String indexName = costs.getIndexName(search.getClusterAlias());
+    search.deleteIndex(costs);
+    search
+        .getSearchClient()
+        .createIndex(
+            indexName,
+            "{\"mappings\":{\"properties\":{\"query\":{\"properties\":{\"id\":{\"type\":"
+                + "\"keyword\"}}},\"timestamp\":{\"type\":\"date\"}}}}");
+    boolean withOwnerObject = true;
+    for (Map.Entry<String, Query> record : queriesByCostRecord.entrySet()) {
+      Map<String, Object> document = new HashMap<>();
+      document.put("query", Map.of("id", id(record.getValue())));
+      document.put("timestamp", System.currentTimeMillis());
+      document.put("cost", 12.5);
+      if (withOwnerObject) {
+        document.put("owners", Map.of("id", UUID.randomUUID().toString(), "type", "user"));
+        withOwnerObject = false;
+      }
+      search
+          .getSearchClient()
+          .createEntity(indexName, record.getKey(), MAPPER.writeValueAsString(document));
+    }
+    Entity.getCollectionDAO()
+        .indexMappingVersionDAO()
+        .upsertIndexMappingVersion(
+            Entity.QUERY_COST_RECORD,
+            "mapping-before-access-fields",
+            "{}",
+            "2.0.9",
+            System.currentTimeMillis(),
+            "SearchAccessRulesIT");
+  }
+
   private static void awaitColumns(
       String description,
       OpenMetadataClient client,
@@ -576,6 +832,10 @@ public class SearchAccessRulesIT {
 
   private static String id(Pipeline pipeline) {
     return pipeline.getId().toString();
+  }
+
+  private static String id(Query query) {
+    return query.getId().toString();
   }
 
   private static Domain createDomain(

@@ -2,18 +2,23 @@ package org.openmetadata.service.search.indexes;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import java.util.HashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.QueryCostRecord;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ParseTags;
 
 @Slf4j
 public class QueryCostRecordIndex implements SearchIndex {
+  /** The query fields a cost record copies to decide who can find it in search. */
+  public static final String ACCESS_FIELDS = "owners,tags,domains";
+
   final QueryCostRecord queryCostRecord;
 
   public QueryCostRecordIndex(QueryCostRecord queryCostRecord) {
@@ -53,6 +58,18 @@ public class QueryCostRecordIndex implements SearchIndex {
     doc.put("tags", tags.getTags());
     doc.put("tier", tags.getTierTag());
     doc.put("domains", query.getDomains());
+  }
+
+  /**
+   * The fields {@link #putAccessFields} copies, as plain JSON values for the script that refreshes
+   * them on the cost records already indexed. The query must be loaded with {@link
+   * #ACCESS_FIELDS}.
+   */
+  @SuppressWarnings("unchecked")
+  public static Map<String, Object> accessFields(Query query) {
+    Map<String, Object> fields = new HashMap<>();
+    putAccessFields(fields, query);
+    return JsonUtils.convertValue(fields, Map.class);
   }
 
   @Override
