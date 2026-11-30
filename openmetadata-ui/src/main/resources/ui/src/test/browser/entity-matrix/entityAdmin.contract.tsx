@@ -92,10 +92,10 @@ const DELETE_TARGETS: Record<EntityLabel, () => DeleteTarget> = {
   Worksheet: () => landingOn('DriveService'),
 };
 
-/** Whether the project is past the header's first five properties, so behind Show more. */
+/** Whether the project is past the header's first six properties, so behind Show more. */
 const PROJECT_BEHIND_SHOW_MORE: Partial<Record<EntityLabel, boolean>> = {
   Dashboard: false,
-  DashboardDataModel: true,
+  DashboardDataModel: false,
 };
 
 /** A deleted asset keeps its page but closes every edit (spec: deletedEntityCommonChecks). */

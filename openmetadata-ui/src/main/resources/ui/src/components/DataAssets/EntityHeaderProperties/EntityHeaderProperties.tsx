@@ -35,7 +35,7 @@ const EntityHeaderProperties = ({
 
   const cells = visibleProperties.map((property) => (
     <Box
-      className="tw:min-w-0 tw:px-2.5 tw:py-1.5"
+      className="tw:min-w-0 tw:py-1.5"
       data-testid={`header-property-${property.id}`}
       key={property.id}>
       <HeaderPropertyField property={property} />
@@ -45,7 +45,7 @@ const EntityHeaderProperties = ({
   return (
     <Box align="start" data-testid="data-asset-header-metadata" gap={3}>
       {isExpanded ? (
-        <div className="tw:grid tw:min-w-0 tw:flex-1 tw:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] tw:gap-2">
+        <div className="tw:grid tw:min-w-0 tw:flex-1 tw:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] tw:gap-x-6 tw:gap-y-2">
           {cells}
         </div>
       ) : (

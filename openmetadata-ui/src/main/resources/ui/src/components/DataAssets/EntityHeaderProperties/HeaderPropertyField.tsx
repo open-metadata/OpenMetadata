@@ -35,7 +35,7 @@ const HeaderPropertyField = ({ property }: { property: HeaderProperty }) => {
       ? renderEditor(
           <Button
             aria-label={t('label.add-entity', { entity: label })}
-            color="secondary"
+            color="link-color"
             data-testid={editorTestId}
             iconLeading={Plus}
             size="xs">

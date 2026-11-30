@@ -1,11 +1,11 @@
-# The entity header shows five properties and the rest behind Show more
+# The entity header shows six properties and the rest behind Show more
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (six properties, cell width and spacing, link Add)
 - **Deciders:** OpenMetadata UI maintainers
 - **Guard:** `EntityHeaderProperties.test.tsx`, `HeaderPropertyField.test.tsx`,
   `EntityHeaderProperties.browser.test.tsx`
-- **Related:** #19518
+- **Related:** #19518, #39285
 
 ## Context
 The entity header drew every property it had in one wrapping row: Domains, Owners, Tier,
@@ -14,7 +14,7 @@ project, algorithm, …). A long row pushed the facts users look for out of view
 drew its own label and empty state, so the same header mixed label sizes and empty values.
 
 ## Decision
-- The header shows its first `COLLAPSED_HEADER_PROPERTY_COUNT` (5) properties and puts the rest
+- The header shows its first `COLLAPSED_HEADER_PROPERTY_COUNT` (6) properties and puts the rest
   behind Show more. The count is fixed, not measured from the available width.
 - The order is the standard properties (Domains, Owners, Tier, Certification, Retention Period),
   then the entity type's own properties, then the time the asset last changed at its source.
@@ -28,6 +28,18 @@ drew its own label and empty state, so the same header mixed label sizes and emp
   `edit-owner`, `add-domain`, …) in both the empty and the set state.
 
 ## Consequences
-A property past the fifth needs Show more before it is visible, so a spec or helper asserting on
+A property past the sixth needs Show more before it is visible, so a spec or helper asserting on
 it expands the header first (`expandHeaderProperties`). Changing the count or the order moves
 properties in and out of view on every entity page, so revisit it only with the design.
+
+## Amendment
+
+**v2, 2026-11-30.** After design review:
+- The count is six, not five. The filename keeps "five" because a record is never renamed.
+- Cells sit 24px apart with no padding of their own, so the labels line up with the entity icon
+  above. The row still wraps in a narrow window rather than squeezing cells.
+- A cell is at most 240px wide, and its value is clipped at the cell edge, so a long value never
+  runs into the next cell. A long label ends in an ellipsis with a tooltip. Every label row is
+  20px and every value row 28px, so all cells line up.
+- Add is the core `Button` in its `link-color` style with a plus icon. The design system has no
+  smaller boxed button than the 28px `xs`, and design chose a link over adding a new size.

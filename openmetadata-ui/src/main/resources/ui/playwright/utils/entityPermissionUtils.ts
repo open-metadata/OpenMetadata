@@ -446,7 +446,10 @@ export const testTableSpecificOperations = async (
     "You don't have necessary permissions. Please check with the admin to get the View Data Observability permission."
   );
 
-  await checkHeaderUsage(testUserPage, effect);
+  // Without Usage the table header fits in six properties, so nothing is collapsed.
+  await checkHeaderUsage(testUserPage, effect, {
+    isHeaderCollapsed: effect === 'allow',
+  });
 };
 
 export const testTopicSpecificOperations = async (
@@ -585,7 +588,10 @@ export const testDashboardSpecificOperations = async (
   await redirectToHomePage(testUserPage);
   await entity.visitEntityPage(testUserPage);
 
-  await checkHeaderUsage(testUserPage, effect);
+  // Without Usage the dashboard header fits in six properties, so nothing is collapsed.
+  await checkHeaderUsage(testUserPage, effect, {
+    isHeaderCollapsed: effect === 'allow',
+  });
 
   if (effect === 'allow') {
     await testVotePreservesUsage(testUserPage);
@@ -600,10 +606,8 @@ export const testMlModelSpecificOperations = async (
   await redirectToHomePage(testUserPage);
   await entity.visitEntityPage(testUserPage);
 
-  // Without Usage the ML model header fits in five properties, so nothing is collapsed.
-  await checkHeaderUsage(testUserPage, effect, {
-    isHeaderCollapsed: effect === 'allow',
-  });
+  // The ML model header fits in six properties with or without Usage.
+  await checkHeaderUsage(testUserPage, effect, { isHeaderCollapsed: false });
 
   if (effect === 'allow') {
     await testVotePreservesUsage(testUserPage);

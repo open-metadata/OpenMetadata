@@ -12,7 +12,7 @@
  */
 
 /**
- * The entity header shows its first five properties and the rest behind Show
+ * The entity header shows its first six properties and the rest behind Show
  * more; an empty property the user can edit offers Add, which opens its
  * editor, and one the user cannot edit shows a dash. Real Table page, only the
  * network is mocked.
@@ -24,6 +24,12 @@ import { ADMIN, DATA_CONSUMER } from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
 import { entityConfig, EntityPage, mountEntityPage } from './entityMatrix';
 
+const USAGE: Table['usageSummary'] = {
+  date: new Date('2026-11-30'),
+  dailyStats: { count: 4 },
+  weeklyStats: { count: 20, percentileRank: 75 },
+};
+
 const metadata = () => page.getByTestId('data-asset-header-metadata');
 const cell = (id: string) => metadata().getByTestId(`header-property-${id}`);
 
@@ -32,24 +38,35 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
     let entity: EntityPage;
 
     beforeEach(async () => {
-      entity = await mountEntityPage(entityConfig('Table'), ADMIN);
+      const table = entityConfig('Table');
+      entity = await mountEntityPage(
+        {
+          ...table,
+          make: () => {
+            const withUsage = { ...table.make(), usageSummary: USAGE };
+
+            return withUsage;
+          },
+        },
+        ADMIN
+      );
     }, scaled(90_000));
 
-    test('shows five properties and the rest behind Show more', async () => {
+    test('shows six properties and the rest behind Show more', async () => {
       const toggle = metadata().getByTestId('header-properties-toggle');
 
-      await expect.element(cell('domains')).toBeVisible();
+      await expect.element(cell('type')).toHaveTextContent('Regular');
       await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
-      await expect.element(cell('type')).not.toBeInTheDocument();
+      await expect.element(cell('usage')).not.toBeInTheDocument();
 
       await userEvent.click(toggle);
 
       await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect.element(cell('type')).toHaveTextContent('Regular');
+      await expect.element(cell('usage')).toHaveTextContent('75th pctile');
 
       await userEvent.click(toggle);
 
-      await expect.element(cell('type')).not.toBeInTheDocument();
+      await expect.element(cell('usage')).not.toBeInTheDocument();
     });
 
     test('sets an empty property from Add and edits it from its pencil', async () => {

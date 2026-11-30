@@ -29,7 +29,7 @@ const property = (
 });
 
 const properties = Object.values(HeaderPropertyId)
-  .slice(0, 7)
+  .slice(0, 8)
   .map((id) => property(id));
 
 const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
@@ -42,7 +42,7 @@ const shownIds = () =>
     );
 
 describe('EntityHeaderProperties', () => {
-  it('shows the first five properties and the rest behind Show more', async () => {
+  it('shows the first six properties and the rest behind Show more', async () => {
     render(<EntityHeaderProperties properties={properties} />);
 
     expect(shownIds()).toEqual([
@@ -51,6 +51,7 @@ describe('EntityHeaderProperties', () => {
       'tier',
       'certification',
       'retentionPeriod',
+      'type',
     ]);
 
     const toggle = screen.getByTestId('header-properties-toggle');
@@ -68,6 +69,7 @@ describe('EntityHeaderProperties', () => {
       'retentionPeriod',
       'type',
       'usage',
+      'columns',
     ]);
     expect(toggle).toHaveTextContent('label.show-less');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');

@@ -12,7 +12,7 @@
  */
 
 // ADR:2026-11-27-entity-header-shows-five-properties-behind-show-more
-export const COLLAPSED_HEADER_PROPERTY_COUNT = 5;
+export const COLLAPSED_HEADER_PROPERTY_COUNT = 6;
 
 /** Ids of the properties an entity header can show. */
 export enum HeaderPropertyId {
