@@ -54,7 +54,10 @@ must use the same service identity.
   Random and replicated tables have no distribution-key constraint. Store supported heap/AO
   compression metadata in the standard `compressionEnabled`, `compressionCodec`, and
   `compressionStrategy` fields. Flush pending table creation before applying compression PATCHes,
-  because `CreateTableRequest` does not expose those fields.
+  because `CreateTableRequest` does not expose those fields. Run this step in
+  `databaseSchema.post_process` on the main thread after all schema workers finish, and limit it
+  to the schemas scanned in the current database so the barrier completes before reading tables
+  to patch, including when `threads > 1`.
 
 ## Consequences
 

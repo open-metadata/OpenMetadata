@@ -37,3 +37,16 @@ CREATE TABLE physical_metadata.uncompressed (id int, payload text)
     USING ao_column WITH (compresstype=none) DISTRIBUTED RANDOMLY;
 GRANT USAGE ON SCHEMA physical_metadata TO om_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA physical_metadata TO om_reader;
+
+CREATE SCHEMA "physical.metadata";
+CREATE TABLE "physical.metadata".compressed_row (id int, payload text)
+    USING ao_row WITH (compresstype=zstd, compresslevel=3) DISTRIBUTED BY (id);
+GRANT USAGE ON SCHEMA "physical.metadata" TO om_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA "physical.metadata" TO om_reader;
+
+\connect om_cloudberry_second
+CREATE SCHEMA physical_metadata;
+CREATE TABLE physical_metadata.compressed_row (id int, payload text)
+    USING ao_row WITH (compresstype=zstd, compresslevel=3) DISTRIBUTED BY (id);
+GRANT USAGE ON SCHEMA physical_metadata TO om_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA physical_metadata TO om_reader;

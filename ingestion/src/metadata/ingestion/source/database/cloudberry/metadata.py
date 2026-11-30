@@ -116,8 +116,8 @@ GET_VIEW_DEFINITION = text("""
 PARTITION_STRATEGIES = {"l": "list", "h": "hash", "r": "range"}
 COMPRESSION_FIELDS = {"compressionEnabled": True, "compressionCodec": True, "compressionStrategy": True}
 CLOUDBERRY_TOPOLOGY = DatabaseServiceTopology()
-CLOUDBERRY_TOPOLOGY.table.post_process = [
-    *(CLOUDBERRY_TOPOLOGY.table.post_process or []),
+CLOUDBERRY_TOPOLOGY.databaseSchema.post_process = [
+    *(CLOUDBERRY_TOPOLOGY.databaseSchema.post_process or []),
     "yield_table_compression",
 ]
 
@@ -183,10 +183,16 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
         return super().update_table_constraints(table_name, schema_name, db_name, constraints, foreign_columns, columns)
 
     def yield_table_compression(self) -> Iterable[Either[Barrier]]:
-        # Compression fields are absent from CreateTableRequest; flush the schema before patching them.
+        # This hook runs on the main thread after schema workers; flush before reading tables to patch.
         yield Either(left=None, right=Barrier(reason="cloudberry_compression_flush"))
         context = vars(self.context.get())
-        schema_name = context["database_schema"]
+        for schema_fqn in self.schema_entity_source_state:
+            service, database, schema = map(fqn.unquote_name, fqn.split(schema_fqn))
+            if (service, database) == (context["database_service"], context["database"]):
+                self._patch_schema_compression(schema)
+
+    def _patch_schema_compression(self, schema_name: str) -> None:
+        context = vars(self.context.get())
         for name, codec, level in self.connection.execute(GET_COMPRESSION, {"schema": schema_name}):
             table_fqn = fqn.build(
                 self.metadata,
