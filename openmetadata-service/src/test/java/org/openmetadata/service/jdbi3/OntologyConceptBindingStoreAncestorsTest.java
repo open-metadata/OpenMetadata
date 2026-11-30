@@ -61,6 +61,7 @@ class OntologyConceptBindingStoreAncestorsTest {
     private final List<Stored> stored = new ArrayList<>();
     private final AtomicInteger statements = new AtomicInteger();
     private final AtomicInteger mostHashes = new AtomicInteger();
+    private final AtomicInteger lastHashes = new AtomicInteger();
     private final OntologyConceptBindingStore store;
 
     private record Stored(String name, String subjectHash, String json) {}
@@ -75,6 +76,7 @@ class OntologyConceptBindingStoreAncestorsTest {
                 statements.incrementAndGet();
                 final List<String> asked = call.getArgument(1);
                 mostHashes.accumulateAndGet(asked.size(), Math::max);
+                lastHashes.set(asked.size());
                 final Set<String> hashes = new HashSet<>(asked);
                 final int limit = call.getArgument(2);
                 return stored.stream()
@@ -154,6 +156,10 @@ class OntologyConceptBindingStoreAncestorsTest {
 
     int mostHashesInAStatement() {
       return mostHashes.get();
+    }
+
+    int hashesInTheLastStatement() {
+      return lastHashes.get();
     }
   }
 
@@ -326,19 +332,28 @@ class OntologyConceptBindingStoreAncestorsTest {
   }
 
   /**
-   * The first chunk of starts holds 9,999 axioms and the last start, alone in the second chunk, 1:
-   * 10,000 axioms in two statements, which the bound allows. With 2 on the last start the two
-   * chunks together hold 10,001, though neither is over the limit of its own statement.
+   * Every parent is a start, so the first level finds no new class and no level follows. The first
+   * chunk of starts holds 9,999 axioms and the last start, alone in the second chunk, 1 or 2:
+   * 10,000 axioms in two statements, which the bound allows, or 10,001, which it does not, though
+   * neither chunk is over the limit of its own statement.
    */
   @Test
   void theChunksOfTheFirstLevelAreBoundTogether() {
-    final BadRequestException refused =
-        assertThrows(BadRequestException.class, () -> chunkedStarts(2).above(chunkedStartNames()));
+    final Axioms refusing = chunkedStarts(2);
     final Axioms control = chunkedStarts(1);
 
+    final BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> refusing.above(chunkedStartNames()));
+    final Map<String, Set<String>> parents = control.above(chunkedStartNames());
+
     assertEquals(REFUSED, refused.getMessage());
-    assertEquals(1, control.above(chunkedStartNames()).get(iri("Last").toString()).size());
-    assertEquals(3, control.statements());
+    assertEquals(2, refusing.statements());
+    assertEquals(1, refusing.hashesInTheLastStatement());
+    assertEquals(2, control.statements());
+    assertEquals(10_000, parents.size());
+    assertEquals(Set.of(iri("X1").toString()), parents.get(iri("X0").toString()));
+    assertEquals(Set.of(iri("X9999").toString()), parents.get(iri("X9998").toString()));
+    assertEquals(Set.of(iri("X0").toString()), parents.get(iri("Last").toString()));
   }
 
   private static final int CHUNK = 30_000;
@@ -346,20 +361,20 @@ class OntologyConceptBindingStoreAncestorsTest {
   private static String[] chunkedStartNames() {
     final String[] starts = new String[CHUNK + 1];
     for (int i = 0; i < CHUNK; i++) {
-      starts[i] = "Sharing" + i;
+      starts[i] = "X" + i;
     }
     starts[CHUNK] = "Last";
     return starts;
   }
 
-  /** 9,999 starts of the first chunk have an axiom each, and Last, in the second, {@code last}. */
+  /** X(i) is under X(i+1) for the 9,999 axioms of the first chunk, and Last, alone in the second, under {@code last} of them. */
   private static Axioms chunkedStarts(final int last) {
     final Axioms axioms = new Axioms();
     for (int i = 0; i < 9_999; i++) {
-      axioms.subclass("Axiom" + i, "Sharing" + i, "Named");
+      axioms.subclass("Axiom" + i, "X" + i, "X" + (i + 1));
     }
     for (int i = 0; i < last; i++) {
-      axioms.subclass("Last" + i, "Last", "Named" + i);
+      axioms.subclass("Last" + i, "Last", "X" + i);
     }
     return axioms;
   }
