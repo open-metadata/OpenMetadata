@@ -6,6 +6,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import { useOfficialTagTab } from '@/composables/useOfficialTagTab';
 import { Button, Descriptions, Empty, Form, Input, message } from 'ant-design-vue';
 import SmRichTextEditor from '@/components/shared/SmRichTextEditor.vue';
 import EntityDescriptionCell from '@/components/shared/EntityDescriptionCell.vue';
@@ -15,6 +16,10 @@ import { usePermissionStore } from '@/stores/permissions';
 import FormModal from '@/components/shared/FormModal.vue';
 import { searchAssets } from '@/api/search';
 import { deleteTag, getTag, patchTag, updateTag } from '@/api/tags';
+import { setFieldPatch } from '@/admin/jsonPatch';
+import GovernanceManageMenu, { type GovernanceManageMenuItem } from '@/components/governance/GovernanceManageMenu.vue';
+import EntityStyleModal from '@/components/governance/EntityStyleModal.vue';
+import RenameDisplayNameModal from '@/components/governance/RenameDisplayNameModal.vue';
 import { domainsPatch, ownersPatch } from '@/governance/assetPatch';
 import { loadGovernanceCatalog, type GovernanceCatalog } from '@/governance/catalogOptions';
 import WidgetDomainCell from '@/components/shared/widgets/WidgetDomainCell.vue';
@@ -22,8 +27,6 @@ import WidgetOwnersCell from '@/components/shared/widgets/WidgetOwnersCell.vue';
 import WidgetReviewerCell from '@/components/shared/widgets/WidgetReviewerCell.vue';
 import { listEntityActivity } from '@/api/activity';
 import { listConversations } from '@/api/conversations';
-import { latestGovernanceVersionPath } from '@/api/governanceVersions';
-import { getTagVersionPath } from '@/catalog/versionPaths';
 import { lineageLocation, openSearchHit } from '@/catalog/entityRoutes';
 import {
   CERTIFICATION_CLASSIFICATION_NAME,
@@ -37,7 +40,7 @@ import { resolveWidgetLayout, isLargeWidget } from '@/composables/customizeWidge
 import { findCustomizedTabEntry, useCustomPages } from '@/composables/useCustomPages';
 import { isUnconditionalMountTab, isWidgetLayoutTab } from '@/views/admin/persona/editors/customizePageData';
 import type { WidgetConfig } from '@/views/admin/persona/editors/customizeTypes';
-import AssetActivityPanel from '@/features/crud/AssetActivityPanel.vue';
+import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import AssetsTabs from '@/features/governance/AssetsTabs.vue';
 import AssetSelectionModal from '@/features/governance/AssetSelectionModal.vue';
 import ExplorePreview from '@/features/explore/ExplorePreview.vue';
@@ -65,7 +68,7 @@ const tag = ref<ClassificationTag | null>(null);
 const isEditable = computed(
   () => !!tag.value && tag.value.disabled !== true && tag.value.deleted !== true,
 );
-const activeTab = ref('overview');
+const { activeTab } = useOfficialTagTab();
 const activity = ref<ActivityEvent[]>([]);
 const conversations = ref<Conversation[]>([]);
 const collaborationError = ref('');
@@ -98,6 +101,19 @@ const canEditTag = computed(() => tagPermissions.canEditAll.value);
 // `deleted` — only Edit is revoked on deleted tags (isEditable, :292).
 const canDeleteTag = computed(
   () => permissionStore.isAdminUser || tagPermissions.canDelete.value,
+);
+const isRenameOpen = ref(false);
+const isStyleOpen = ref(false);
+// Official tagCanEditAll is not disabled-folded; showDisableOption and
+// TagPage delete use it with only `!deleted` (and provider !== System).
+const tagCanEditAll = computed(
+  () => permissionStore.isAdminUser || tagPermissions.permissions.value.EditAll === true,
+);
+const showDisableOption = computed(
+  () => Boolean(tag.value) && tag.value?.deleted !== true && tagCanEditAll.value,
+);
+const canDeleteTagInMenu = computed(
+  () => Boolean(tag.value) && tag.value?.provider !== 'system' && tagCanEditAll.value,
 );
 
 /**
@@ -375,25 +391,6 @@ async function load(): Promise<void> {
   }
 }
 
-async function onOpenVersions(): Promise<void> {
-  // M-Next A4: official TAG_VERSION is the generic entity-version route;
-  // same pattern as ClassificationDetailView.onOpenVersions.
-  const targetId = tag.value?.id ?? props.id;
-  if (!targetId) {
-    return;
-  }
-  try {
-    const path = await latestGovernanceVersionPath('tag', targetId, (version) => getTagVersionPath(targetId, version));
-    if (!path) {
-      message.info(t('asset.versionsEmpty'));
-      return;
-    }
-    await router.push(path);
-  } catch {
-    message.error(t('asset.versionsFailed'));
-  }
-}
-
 async function onDeleteTag(): Promise<void> {
   if (!tag.value) {
     return;
@@ -521,6 +518,94 @@ onMounted(() => {
     })
     .catch(() => undefined);
 });
+
+async function onRenameTag(payload: { name: string; displayName: string }): Promise<void> {
+  if (!tag.value) {
+    return;
+  }
+  const previous = tag.value.displayName;
+  tag.value = { ...tag.value, displayName: payload.displayName };
+  try {
+    await patchTag(tag.value.id, setFieldPatch('/displayName', previous, payload.displayName));
+  } catch (error) {
+    tag.value = { ...tag.value, displayName: previous };
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
+async function onSaveTagStyle(style: import('@/types/governance').EntityStyle): Promise<void> {
+  if (!tag.value) {
+    return;
+  }
+  const previous = tag.value.style;
+  tag.value = { ...tag.value, style };
+  try {
+    await patchTag(tag.value.id, setFieldPatch('/style', previous, style));
+  } catch (error) {
+    tag.value = { ...tag.value, style: previous };
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
+async function onToggleTagDisabledFromMenu(): Promise<void> {
+  if (!tag.value || !showDisableOption.value) {
+    return;
+  }
+  const previous = tag.value.disabled === true;
+  try {
+    const next = await patchTag(tag.value.id, setFieldPatch('/disabled', previous, !previous));
+    tag.value = next;
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
+const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
+  if (!tag.value) {
+    return [];
+  }
+  const items: GovernanceManageMenuItem[] = [];
+  if (editTagsPermission.value) {
+    items.push(
+      {
+        key: 'rename-button',
+        id: 'rename-button',
+        name: t('label.rename'),
+        description: t('message.rename-entity', { entity: t('label.tag-lowercase') }),
+        onClick: () => { isRenameOpen.value = true; },
+      },
+      {
+        key: 'edit-style-button',
+        id: 'edit-style-button',
+        name: t('label.style'),
+        description: t('message.edit-entity-style-description', { entity: t('label.tag-lowercase') }),
+        onClick: () => { isStyleOpen.value = true; },
+      },
+    );
+  }
+  if (showDisableOption.value) {
+    const disabled = tag.value.disabled === true;
+    items.push({
+      key: 'disable-button',
+      id: 'enable-disable-tag',
+      name: disabled ? t('label.enable') : t('label.disable'),
+      description: disabled ? t('message.enable-tag-description') : t('message.disable-tag-description'),
+      onClick: () => { void onToggleTagDisabledFromMenu(); },
+    });
+  }
+  if (canDeleteTagInMenu.value) {
+    items.push({
+      key: 'delete-button',
+      id: 'delete-button',
+      name: t('label.delete'),
+      description: t('message.delete-entity-type-action-description', { entityType: t('label.tag-lowercase') }),
+      danger: true,
+      onClick: () => { void onDeleteTag(); },
+    });
+  }
+  return items;
+});
+
 </script>
 
 <template>
@@ -547,8 +632,6 @@ onMounted(() => {
       >
         {{ t('tags.back') }}
       </Button>
-      <Button key="delete-tag" danger data-testid="delete-tag" :disabled="!tag || !canDeleteTag" @click="onDeleteTag">{{ t('crud.delete') }}</Button>
-      <Button key="tag-versions" data-testid="tag-versions" :disabled="!tag" @click="onOpenVersions">{{ t('governance.versions.openVersions') }}</Button>
       <!-- Pin TagPage renderAddAssetsButton: the add-assets entry lives
            on the page header, gated by haveAssetEditPermission, hidden
            for Certification tags and disabled tags. Pin renders it in
@@ -563,9 +646,11 @@ onMounted(() => {
       >
         {{ t('label.add-entity', { entity: t('label.asset-plural') }) }}
       </Button>
-      <Button key="edit-tag" type="primary" data-testid="edit-tag" :disabled="!tag || !canEditTag" @click="openEdit">
-        {{ t('tags.edit') }}
-      </Button>
+      <GovernanceManageMenu
+        key="tag-manage"
+        :items="manageMenuItems"
+        :entity-label="t('label.tag')"
+      />
     </template>
     <template #overview>
       <GenericTab v-if="widgetLayoutFor('overview') !== null" :layout="widgetLayoutFor('overview') ?? []" page-type="Tag">
@@ -653,7 +738,8 @@ onMounted(() => {
       <Empty v-else data-testid="asset-tab-residual" :description="t('asset.tabResidual.tagAssets')" />
     </template>
     <template #activity_feed>
-      <AssetActivityPanel
+      <ActivityFeedTab
+        :active="activeTab === 'activity_feed' || activeTab === 'activity'"
         :activity="activity"
         :conversations="conversations"
         :collaboration-error="collaborationError"
@@ -738,6 +824,19 @@ onMounted(() => {
       </Form.Item>
     </Form>
   </FormModal>
+  <RenameDisplayNameModal
+    v-if="tag && isRenameOpen"
+    v-model:open="isRenameOpen"
+    :name="tag.name"
+    :display-name="tag.displayName"
+    @save="onRenameTag"
+  />
+  <EntityStyleModal
+    v-if="isStyleOpen"
+    v-model:open="isStyleOpen"
+    :style="tag?.style"
+    @save="onSaveTagStyle"
+  />
 </template>
 
 <style scoped>

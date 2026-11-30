@@ -48,6 +48,20 @@ function isDisabled(wrapper: Awaited<ReturnType<typeof mountTag>>, testid: strin
   return (wrapper.find(`[data-testid="${testid}"]`).element as HTMLButtonElement).disabled;
 }
 
+async function openManageMenu(wrapper: Awaited<ReturnType<typeof mountTag>>) {
+  const button = wrapper.find('[data-testid="manage-button"]');
+  if (button.exists()) {
+    await button.trigger('click');
+    await flushPromises();
+  }
+  return button;
+}
+
+function hasTestId(wrapper: Awaited<ReturnType<typeof mountTag>>, testid: string): boolean {
+  return wrapper.find(`[data-testid="${testid}"]`).exists();
+}
+
+
 describe('TagDetailView edit gating (upstream revokeEditPermissions)', () => {
   beforeEach(() => {
     vi.stubGlobal(
@@ -88,17 +102,24 @@ describe('TagDetailView edit gating (upstream revokeEditPermissions)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('enables edit and delete on an enabled tag', async () => {
+  it('enables rename, style, enable/disable and delete on an enabled tag', async () => {
     const wrapper = await mountTag('t1');
-    expect(isDisabled(wrapper, 'edit-tag')).toBe(false);
-    expect(isDisabled(wrapper, 'delete-tag')).toBe(false);
+    await openManageMenu(wrapper);
+    expect(hasTestId(wrapper, 'rename-button')).toBe(true);
+    expect(hasTestId(wrapper, 'edit-style-button')).toBe(true);
+    expect(hasTestId(wrapper, 'enable-disable-tag')).toBe(true);
+    expect(hasTestId(wrapper, 'delete-button')).toBe(true);
+    expect(hasTestId(wrapper, 'edit-tag')).toBe(false);
+    expect(hasTestId(wrapper, 'delete-tag')).toBe(false);
   });
 
-  it('disables edit but not delete on a disabled tag', async () => {
+  it('hides rename/style on a disabled tag but keeps enable/disable and delete', async () => {
     const wrapper = await mountTag('disabled-tag');
-    expect(isDisabled(wrapper, 'edit-tag')).toBe(true);
-    // Delete is not an Edit* operation: upstream revoke leaves it untouched.
-    expect(isDisabled(wrapper, 'delete-tag')).toBe(false);
+    await openManageMenu(wrapper);
+    expect(hasTestId(wrapper, 'rename-button')).toBe(false);
+    expect(hasTestId(wrapper, 'edit-style-button')).toBe(false);
+    expect(hasTestId(wrapper, 'enable-disable-tag')).toBe(true);
+    expect(hasTestId(wrapper, 'delete-button')).toBe(true);
   });
 
   it('disables edit but not delete on a deleted tag', async () => {
@@ -108,8 +129,11 @@ describe('TagDetailView edit gating (upstream revokeEditPermissions)', () => {
     // needs no change: pin gates it on disabled only
     // (renderAddAssetsButton, TagPage.tsx:857-858).
     const wrapper = await mountTag('deleted-tag');
-    expect(isDisabled(wrapper, 'edit-tag')).toBe(true);
-    expect(isDisabled(wrapper, 'delete-tag')).toBe(false);
+    await openManageMenu(wrapper);
+    expect(hasTestId(wrapper, 'rename-button')).toBe(false);
+    expect(hasTestId(wrapper, 'edit-style-button')).toBe(false);
+    expect(hasTestId(wrapper, 'enable-disable-tag')).toBe(false);
+    expect(hasTestId(wrapper, 'delete-button')).toBe(true);
   });
 });
 
@@ -118,7 +142,7 @@ describe('TagDetailView header gates without a grant (D-4 fail-closed)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('disables edit and delete when the permission fetch grants nothing', async () => {
+  it('hides rename, style, enable/disable and delete when the permission fetch grants nothing', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -139,8 +163,12 @@ describe('TagDetailView header gates without a grant (D-4 fail-closed)', () => {
       }),
     );
     const wrapper = await mountTag('t1');
-    expect(isDisabled(wrapper, 'edit-tag')).toBe(true);
-    expect(isDisabled(wrapper, 'delete-tag')).toBe(true);
+    await openManageMenu(wrapper);
+    expect(hasTestId(wrapper, 'rename-button')).toBe(false);
+    expect(hasTestId(wrapper, 'edit-style-button')).toBe(false);
+    expect(hasTestId(wrapper, 'enable-disable-tag')).toBe(false);
+    expect(hasTestId(wrapper, 'delete-button')).toBe(false);
+    expect(hasTestId(wrapper, 'manage-button')).toBe(false);
   });
 });
 
@@ -223,12 +251,12 @@ describe('TagDetailView owners gate (M-1 pin TagPage:305 OR)', () => {
   });
 });
 
-describe('TagDetailView versions entry (M-Next A4)', () => {
+describe('TagDetailView versions entry', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('opens the newest tag version snapshot from the versions button', async () => {
+  it('does not invent a tag versions control official TagPage does not have', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -264,10 +292,8 @@ describe('TagDetailView versions entry (M-Next A4)', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.find('[data-testid="tag-versions"]').exists()).toBe(true);
-    await wrapper.find('[data-testid="tag-versions"]').trigger('click');
-    await flushPromises();
-    expect(router.currentRoute.value.fullPath).toBe('/governance/tags/t1/versions/0.2');
+    expect(wrapper.find('[data-testid="tag-versions"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="version-button"]').exists()).toBe(false);
   });
 });
 

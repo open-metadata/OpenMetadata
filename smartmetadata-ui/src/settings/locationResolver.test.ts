@@ -63,7 +63,7 @@ describe('resolveSettingsLocation', () => {
       name: 'settings-preferences-search',
     });
     expect(resolveSettingsLocation('governance/workflow-definitions')).toEqual({
-      name: 'workflows',
+      name: 'settings-governance-workflow-definitions',
     });
   });
 

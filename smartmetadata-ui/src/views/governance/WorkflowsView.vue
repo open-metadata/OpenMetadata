@@ -85,7 +85,7 @@ watch(
  */
 function goDetail(workflow: WorkflowDefinition): void {
   const fqn = workflow.fullyQualifiedName || workflow.name;
-  void router.push({ name: 'workflow-detail', params: { fqn } });
+  void router.push({ name: 'workflow-detail', params: { fqn, tab: 'workflow' } });
 }
 
 function validateName(value: string): string {
@@ -185,7 +185,7 @@ async function onCreate(): Promise<void> {
     const fqn = created.fullyQualifiedName || created.name;
     void router.push({
       name: 'workflow-detail',
-      params: { fqn },
+      params: { fqn, tab: 'workflow' },
       query: { mode: 'edit' },
     });
   } catch (error) {

@@ -13,6 +13,7 @@ import {
   addActivityReaction,
   listActivityEvents,
   listActivityReplies,
+  getUserActivity,
   listEntityActivity,
   removeActivityReaction,
   replyToActivity,
@@ -141,4 +142,23 @@ describe('activity API', () => {
     expect(removed.reactions).toEqual([]);
     expect(lastFetch().init?.method).toBe('DELETE');
   });
+
+  it('lists user activity from official GET /v1/activity/user/{userId}', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ data: [], paging: { total: 0 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    await getUserActivity('u1', { days: 30, limit: 50 });
+    const url = new URL(lastFetch().url, 'http://local');
+    expect(url.pathname).toBe('/api/v1/activity/user/u1');
+    expect(url.searchParams.get('days')).toBe('30');
+    expect(url.searchParams.get('limit')).toBe('50');
+  });
+
+
 });

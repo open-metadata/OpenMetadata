@@ -25,3 +25,10 @@ export function getEntityFeedLink(type?: string, fqn?: string, field?: string): 
     field ? `${ENTITY_LINK_SEPARATOR}${field}` : ''
   }>`;
 }
+
+/**
+ * Official EntityPureUtils.getEntityUserLink: `<#E::user::userName>`.
+ */
+export const getEntityUserLink = (userName: string): string => {
+  return `<#E${ENTITY_LINK_SEPARATOR}user${ENTITY_LINK_SEPARATOR}${userName}>`;
+};

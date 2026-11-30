@@ -96,8 +96,8 @@ describe('settings-space highlight rule (DESIGN §6.6)', () => {
       'settings-notification-alert',
       'announcements',
       'announcement-duplicate',
-      'workflows',
-      'workflow-detail',
+      'settings-governance-workflow-definitions',
+      'settings-governance-workflow-definition',
       'insights-online-users',
     ];
     for (const name of names) {
@@ -186,7 +186,6 @@ describe('nav IA', () => {
       'governance-metrics',
       'column-bulk-ops',
       'workflows',
-      'sparql-playground',
     ]);
     expect(sectionItems('context-center')).toEqual([
       'context-center-overview',
@@ -219,6 +218,7 @@ describe('nav IA', () => {
     expect(selectedNavKey('asset')).toBe('search');
     expect(selectedNavKey('lineage')).toBe('lineage-home');
     expect(selectedNavKey('governance-term')).toBe('governance-glossaries');
+    expect(selectedNavKey('ontology-studio')).toBe('ontology-explorer');
     expect(selectedNavKey('quality-test-case')).toBe('quality-test-cases');
     expect(selectedNavKey('quality-test-suite')).toBe('quality-test-cases');
     expect(selectedNavKey('search')).toBe('search');

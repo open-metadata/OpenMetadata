@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { persistSession } from '@/auth/token';
-import { createGlossary, exportGlossaryInCSVFormat, listGlossaries, updateGlossary } from './glossaries';
+import { createGlossary, exportGlossaryInCSVFormat, getGlossaryByFqn, listGlossaries, updateGlossary } from './glossaries';
 
 function lastFetch(): { url: string; init?: RequestInit } {
   const mock = vi.mocked(fetch);
@@ -81,6 +81,22 @@ describe('glossaries API', () => {
     await updateGlossary({ name: 'Finance', description: 'Updated' });
     expect(lastFetch().init?.method).toBe('PUT');
     expect(lastFetch().url).toContain('/api/v1/glossaries');
+  });
+
+  it('loads a glossary through official GET /v1/glossaries/name/{fqn}', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ id: 'g1', name: 'Business', description: 'Terms' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const glossary = await getGlossaryByFqn('Business Glossary');
+    expect(glossary.id).toBe('g1');
+    expect(lastFetch().url).toContain('/api/v1/glossaries/name/Business%20Glossary');
+    expect(lastFetch().url).toContain('fields=');
   });
 
   it('exports a glossary through GET /v1/glossaries/name/{fqn}/exportAsync and dispatches the CSV jobs refresh event (B2-G6)', async () => {

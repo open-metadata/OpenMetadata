@@ -45,7 +45,7 @@ import type { OperationPermissions } from '@/api/permissions';
 import { getDerivedPermissionFlags } from '@/api/permissions';
 import { confirmDelete } from '@/features/crud/confirmDelete';
 import AddAssetsModal from '@/features/crud/AddAssetsModal.vue';
-import AssetActivityPanel from '@/features/crud/AssetActivityPanel.vue';
+import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import AssetCustomPropertiesPanel from '@/features/crud/AssetCustomPropertiesPanel.vue';
 import BulkAssetResultPanel from '@/features/crud/BulkAssetResultPanel.vue';
 import CustomPropertiesEditModal from '@/features/crud/CustomPropertiesEditModal.vue';
@@ -915,8 +915,9 @@ onMounted(() => {
           </div>
         </template>
       </GenericTab>
-      <AssetActivityPanel
+      <ActivityFeedTab
         v-else
+        :active="activeTab === 'activity_feed' || activeTab === 'activity'"
         :activity="activity"
         :conversations="conversations"
         :collaboration-error="collaborationError"

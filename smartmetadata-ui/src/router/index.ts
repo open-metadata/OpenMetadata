@@ -81,18 +81,16 @@ const TimeFormatSettingsView = () => import('@/views/admin/TimeFormatSettingsVie
 const TeamDetailView = () => import('@/views/admin/TeamDetailView.vue');
 const UserDetailView = () => import('@/views/admin/UserDetailView.vue');
 const UsersListView = () => import('@/views/admin/UsersListView.vue');
-const ClassificationDetailView = () => import('@/views/governance/ClassificationDetailView.vue');
-const ClassificationsListView = () => import('@/views/governance/ClassificationsListView.vue');
+const GovernanceOfficialRedirectView = () => import('@/views/governance/GovernanceOfficialRedirectView.vue');
+const TagsPageView = () => import('@/views/governance/TagsPageView.vue');
+const ClassificationVersionPage = () => import('@/views/governance/ClassificationVersionPage.vue');
 const DataProductDetailView = () => import('@/views/governance/DataProductDetailView.vue');
 const DataProductsListView = () => import('@/views/governance/DataProductsListView.vue');
 const DomainDetailView = () => import('@/views/governance/DomainDetailView.vue');
 const DomainsListView = () => import('@/views/governance/DomainsListView.vue');
-const GlossariesListView = () => import('@/views/governance/GlossariesListView.vue');
+const GlossaryPageView = () => import('@/views/governance/GlossaryPageView.vue');
 const MetricsListView = () => import('@/views/governance/MetricsListView.vue');
 const MetricDetailView = () => import('@/views/governance/MetricDetailView.vue');
-const GlossaryDetailView = () => import('@/views/governance/GlossaryDetailView.vue');
-const GlossaryTermDetailView = () => import('@/views/governance/GlossaryTermDetailView.vue');
-const TagDetailView = () => import('@/views/governance/TagDetailView.vue');
 const AlertDetailView = () => import('@/views/observability/AlertDetailView.vue');
 const AlertsListView = () => import('@/views/observability/AlertsListView.vue');
 const AlertFormView = () => import('@/views/observability/AlertFormView.vue');
@@ -121,6 +119,7 @@ const DataAccessRequestsView = () => import('@/views/collaboration/DataAccessReq
 const DataAccessRequestCreateView = () => import('@/views/collaboration/DataAccessRequestCreateView.vue');
 const InboxView = () => import('@/views/inbox/InboxView.vue');
 const TasksListView = () => import('@/views/collaboration/TasksListView.vue');
+const TagUpdateTaskPage = () => import('@/views/collaboration/TagUpdateTaskPage.vue');
 const ContextCenterOverviewView = () => import('@/views/contextCenter/ContextCenterOverviewView.vue');
 const ContextCenterArticlesView = () => import('@/views/contextCenter/ContextCenterArticlesView.vue');
 const KnowledgePageVersionView = () =>
@@ -140,9 +139,10 @@ const MarketplaceAppDetailView = () => import('@/views/marketplace/MarketplaceAp
 const GlossaryTermRelationSettingsView = () =>
   import('@/views/admin/GlossaryTermRelationSettingsView.vue');
 const OntologyExplorerView = () => import('@/views/governance/OntologyExplorerView.vue');
-const OntologyStudioView = () => import('@/views/governance/OntologyStudioView.vue');
+const OntologyStudioRedirectView = () => import('@/views/governance/OntologyStudioRedirectView.vue');
 const GovernanceVersionView = () => import('@/views/governance/GovernanceVersionView.vue');
 const GlossaryVersion = () => import('@/views/glossary/GlossaryVersion.vue');
+const OfficialFqnEntityView = () => import('@/views/governance/OfficialFqnEntityView.vue');
 const WorkflowsView = () => import('@/views/governance/WorkflowsView.vue');
 const WorkflowDetailView = () => import('@/views/governance/WorkflowDetailView.vue');
 const AppInstallView = () => import('@/views/marketplace/AppInstallView.vue');
@@ -539,44 +539,58 @@ export const router = createRouter({
           component: AnnouncementFormView,
           meta: { guard: 'admin-only' },
         },
-        // G-07 (visual comparison): official GLOSSARY '/glossary'
-        // (GlossaryRouter at '/glossary/*').
-        { path: 'governance/glossaries', name: 'governance-glossaries', component: GlossariesListView, alias: 'glossary' },
+        // Official GlossaryPage at '/glossary' (GlossaryRouter). The
+        // leftover product table path redirects here.
+        { path: 'glossary', name: 'governance-glossaries', component: GlossaryPageView },
+        { path: 'governance/glossaries', redirect: { name: 'governance-glossaries' } },
+        // Official ADD_GLOSSARY '/glossary/add' is retired; the add
+        // flow is a drawer on the glossary page (GlossaryRouter.tsx).
+        { path: 'glossary/add', redirect: { name: 'governance-glossaries' } },
+        // Official has no residual live id shape. Leftover :id paths
+        // resolve the FQN and replace onto /glossary/:fqn so old links
+        // still reach the official left-panel page (not a second IA).
         {
           path: 'governance/glossaries/:id',
           name: 'governance-glossary',
-          component: GlossaryDetailView,
-          props: true,
+          component: GovernanceOfficialRedirectView,
+          props: (route) => ({ kind: 'glossary', id: route.params.id as string }),
+          meta: { leftoverOfficialRedirect: 'glossary' },
         },
         {
           path: 'governance/terms/:id',
           name: 'governance-term',
-          component: GlossaryTermDetailView,
-          props: true,
+          component: GovernanceOfficialRedirectView,
+          props: (route) => ({ kind: 'term', id: route.params.id as string }),
+          meta: { leftoverOfficialRedirect: 'term' },
         },
-        // G-08 (visual comparison): official TAGS '/tags'.
-        {
-          path: 'governance/classifications',
-          name: 'governance-classifications',
-          component: ClassificationsListView,
-          alias: 'tags',
-        },
+        // Official TagsPage at '/tags' (ClassificationRouter). The
+        // leftover product table path redirects here.
+        { path: 'tags', name: 'governance-classifications', component: TagsPageView },
+        { path: 'governance/classifications', redirect: { name: 'governance-classifications' } },
         {
           path: 'governance/classifications/:id',
           name: 'governance-classification',
-          component: ClassificationDetailView,
-          props: true,
+          component: GovernanceOfficialRedirectView,
+          props: (route) => ({ kind: 'classification', id: route.params.id as string }),
+          meta: { leftoverOfficialRedirect: 'classification' },
         },
-        { path: 'governance/tags/:id', name: 'governance-tag', component: TagDetailView, props: true },
+        {
+          path: 'governance/tags/:id',
+          name: 'governance-tag',
+          component: GovernanceOfficialRedirectView,
+          props: (route) => ({ kind: 'tag', id: route.params.id as string }),
+          meta: { leftoverOfficialRedirect: 'tag' },
+        },
         {
           path: 'governance/tags/:id/versions/:version',
           name: 'governance-tag-version',
-          component: GovernanceVersionView,
+          component: GovernanceOfficialRedirectView,
           props: (route) => ({
             kind: 'tag',
             id: route.params.id as string,
             version: route.params.version as string,
           }),
+          meta: { leftoverOfficialRedirect: 'tag' },
         },
         // G-05 (visual comparison): official DOMAIN '/domain'
         // (singular; DomainRouter at '/domain/*'). The plural
@@ -656,12 +670,80 @@ export const router = createRouter({
         {
           path: 'governance/classifications/:id/versions/:version',
           name: 'governance-classification-version',
-          component: GovernanceVersionView,
+          component: GovernanceOfficialRedirectView,
           props: (route) => ({
             kind: 'classification',
             id: route.params.id as string,
             version: route.params.version as string,
           }),
+          meta: { leftoverOfficialRedirect: 'classification' },
+        },
+        // Official glossary / classification / tag FQN pages
+        // (GlossaryRouter, ClassificationRouter, TagPage). Official
+        // classification versions are registered with those FQN pages
+        // at `/tags/:fqn/versions/:version`. Leftover classification
+        // and tag version paths above resolve onto official routes.
+        {
+          path: 'glossary/:fqn',
+          name: 'glossary-official',
+          component: GlossaryPageView,
+          props: true,
+          meta: { officialFqnKind: 'glossary-or-term' },
+        },
+        {
+          path: 'glossary/:fqn/action/:action',
+          name: 'glossary-official-action',
+          component: GlossaryPageView,
+          props: true,
+          meta: { officialFqnKind: 'glossary-or-term' },
+        },
+        {
+          path: 'glossary/:fqn/:tab',
+          name: 'glossary-official-tab',
+          component: GlossaryPageView,
+          props: true,
+          meta: { officialFqnKind: 'glossary-or-term' },
+        },
+        {
+          path: 'glossary/:fqn/:tab/:subTab',
+          name: 'glossary-official-subtab',
+          component: GlossaryPageView,
+          props: true,
+          meta: { officialFqnKind: 'glossary-or-term' },
+        },
+        {
+          path: 'tags/:fqn/versions/:version',
+          name: 'classification-official-version',
+          component: ClassificationVersionPage,
+          props: true,
+        },
+        {
+          path: 'tags/:fqn',
+          name: 'classification-official',
+          component: TagsPageView,
+          props: true,
+          meta: { officialFqnKind: 'classification' },
+        },
+        {
+          path: 'tag/:fqn',
+          name: 'tag-official',
+          component: OfficialFqnEntityView,
+          props: true,
+          meta: { officialFqnKind: 'tag' },
+        },
+        {
+          path: 'tag/:fqn/:tab',
+          name: 'tag-official-tab',
+          component: OfficialFqnEntityView,
+          props: true,
+          meta: { officialFqnKind: 'tag' },
+        },
+        {
+          path: 'tag/:fqn/:tab/:subTab',
+          name: 'tag-official-subtab',
+          component: OfficialFqnEntityView,
+          props: true,
+          meta: { officialFqnKind: 'tag' },
         },
         // G-06 (visual comparison): official DATA_PRODUCT
         // '/dataProduct' (camelCase; DataProductListPage). The
@@ -678,12 +760,34 @@ export const router = createRouter({
           component: DataProductDetailView,
           props: true,
         },
-        { path: 'governance/metrics', name: 'governance-metrics', component: MetricsListView, alias: 'metrics' },
+        // Official MetricListPage at '/metrics' (AuthenticatedAppRouter).
+        // Leftover product table path redirects here.
+        { path: 'metrics', name: 'governance-metrics', component: MetricsListView },
+        { path: 'governance/metrics', redirect: { name: 'governance-metrics' } },
+        // Official MetricDetailsPage is EntityRouter '/metric/:fqn'
+        // (and tab/subtab). Versions use the generic entity version
+        // routes at '/metric/:fqn/versions/:version'.
         {
-          path: 'governance/metrics/:fqn',
+          path: 'metric/:fqn',
           name: 'governance-metric',
           component: MetricDetailView,
           props: true,
+        },
+        {
+          path: 'metric/:fqn/:tab',
+          name: 'metric-official-tab',
+          component: MetricDetailView,
+          props: true,
+        },
+        {
+          path: 'metric/:fqn/:tab/:subTab',
+          name: 'metric-official-subtab',
+          component: MetricDetailView,
+          props: true,
+        },
+        {
+          path: 'governance/metrics/:fqn',
+          redirect: (to) => ({ name: 'governance-metric', params: { fqn: to.params.fqn } }),
         },
         // P2 B1: the five context-center shells are real pages now; the
         // the former residual entries are real pages now.
@@ -779,31 +883,62 @@ export const router = createRouter({
           name: 'marketplace-overview',
           component: MarketplaceOverviewView,
         },
+        // Official ONTOLOGY_EXPLORER is /governance/ontology
+        // (constants.ts). Official OntologyExplorerPage is a single
+        // Studio shell (view/edit/query/ai/review are internal modes).
+        // The leftover /govern/ontology path redirects here.
+        // Leftover /govern/ontology/studio is not an official route;
+        // it replace-navigates onto the official shell and requests
+        // edit via history state (no invented ?mode= query).
         {
-          path: 'govern/ontology',
+          path: 'governance/ontology',
           name: 'ontology-explorer',
           component: OntologyExplorerView,
-          alias: 'governance/ontology',
         },
         {
           path: 'govern/ontology/studio',
           name: 'ontology-studio',
-          component: OntologyStudioView,
-          meta: { titleKey: 'ontology.edit.studioTitle' },
+          component: OntologyStudioRedirectView,
         },
         {
-          path: 'settings/governance/workflow-definitions',
+          path: 'govern/ontology',
+          redirect: { name: 'ontology-explorer' },
+        },
+        {
+          path: 'workflows',
           name: 'workflows',
           component: WorkflowsView,
           meta: { guard: 'admin-only' },
         },
-        // D-5: the detail route drops the :tab segment; the view
-        // keeps activeTab as a local ref, so tab clicks never
-        // navigate. (S-ROUTES §9's "view still reads :tab" note is
-        // stale: the view reads only route.params.fqn.)
+        // Official WORKFLOWS_WITH_FQN_TAB, default tab 'workflow'
+        // (WorkflowRouterUtils.getWorkflowDefinitionDetailPath).
+        {
+          path: 'workflows/:fqn',
+          redirect: (to) => ({
+            name: 'workflow-detail',
+            params: { fqn: to.params.fqn, tab: 'workflow' },
+            query: to.query,
+            hash: to.hash,
+          }),
+        },
+        {
+          path: 'workflows/:fqn/:tab',
+          name: 'workflow-detail',
+          component: WorkflowDetailView,
+          props: true,
+          meta: { guard: 'admin-only' },
+        },
+        // Official Settings > Governance > Workflows alternate entry
+        // (SettingsRouter still serves the same pages).
+        {
+          path: 'settings/governance/workflow-definitions',
+          name: 'settings-governance-workflow-definitions',
+          component: WorkflowsView,
+          meta: { guard: 'admin-only' },
+        },
         {
           path: 'settings/governance/workflow-definitions/:fqn',
-          name: 'workflow-detail',
+          name: 'settings-governance-workflow-definition',
           component: WorkflowDetailView,
           props: true,
           meta: { guard: 'admin-only' },
@@ -878,15 +1013,16 @@ export const router = createRouter({
           component: DocsView,
           meta: { titleKey: 'docs.title' },
         },
-        // Fixes batch 1: column-bulk-ops is no longer a residual shell —
-        // official COLUMN_BULK_OPERATIONS (/column-bulk-operations,
-        // constants.ts:180) has a real page, so this route serves the
-        // real grid view at the product's existing path.
+        // Official COLUMN_BULK_OPERATIONS is /column-bulk-operations
+        // (constants.ts). Leftover /govern/column-bulk-ops redirects.
         {
-          path: 'govern/column-bulk-ops',
+          path: 'column-bulk-operations',
           name: 'column-bulk-ops',
           component: ColumnBulkOperationsView,
-          alias: 'column-bulk-operations',
+        },
+        {
+          path: 'govern/column-bulk-ops',
+          redirect: { name: 'column-bulk-ops' },
         },
         // Batch B slice 1: official ENTITY_IMPORT
         // (/bulk/import/:entityType/:fqn, constants.ts:340).
@@ -1207,6 +1343,28 @@ export const router = createRouter({
         { path: 'tour', name: 'tour', component: TourStartView, meta: { titleKey: 'tour.title' } },
         { path: 'tasks', name: 'tasks', component: TasksListView },
         { path: 'tasks/:id', name: 'task', component: TaskDetailView, props: true },
+        // Official REQUEST_TAGS / UPDATE_TAGS (RequestTagPage / UpdateTagPage):
+        // real TagUpdate task-create forms, not placeholder pages.
+        {
+          path: 'request-tags/:entityType/:fqn',
+          name: 'request-tags',
+          component: TagUpdateTaskPage,
+          props: (route) => ({
+            mode: 'request' as const,
+            entityType: route.params.entityType as string,
+            fqn: route.params.fqn as string,
+          }),
+        },
+        {
+          path: 'update-tags/:entityType/:fqn',
+          name: 'update-tags',
+          component: TagUpdateTaskPage,
+          props: (route) => ({
+            mode: 'update' as const,
+            entityType: route.params.entityType as string,
+            fqn: route.params.fqn as string,
+          }),
+        },
         { path: 'data-access-requests', name: 'data-access-requests', component: DataAccessRequestsView, meta: { titleKey: 'collaboration.dataAccess.title' } },
         { path: 'data-access-requests/new', name: 'data-access-request-new', component: DataAccessRequestCreateView, meta: { titleKey: 'collaboration.dataAccess.createTitle' } },
         { path: 'settings/notifications/announcements', name: 'announcements', component: AnnouncementsListView, meta: { guard: 'admin-only' } },

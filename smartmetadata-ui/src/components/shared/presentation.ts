@@ -72,6 +72,12 @@ export const DRAWER_WIDTHS = {
    * by CustomMetricFormDrawer when Show Hint is off.
    */
   formWithoutHint: '60vw',
+  /**
+   * Official useGlossaryCreateDrawer GLOSSARY_FORM_DRAWER_WIDTH.
+   */
+  glossaryCreate: '40vw',
+  /** Official ClassificationFormDrawer width="40%". */
+  classificationCreate: '40%',
 } as const;
 
 export type DrawerWidthKey = keyof typeof DRAWER_WIDTHS;

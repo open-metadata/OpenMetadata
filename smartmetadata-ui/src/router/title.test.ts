@@ -17,6 +17,7 @@ const translations: Record<string, string> = {
   'nav.domains': 'Domains',
   'nav.overview': 'Overview',
   'nav.settings': 'Settings',
+  'nav.workflows': 'Workflows',
   'auth.forgotTitle': 'Forgot password',
   'auth.logoutTitle': 'Logging out',
 };
@@ -60,8 +61,11 @@ describe('document title', () => {
 
   it('resolves the remaining §6.6/§6.7 row 8 settings-space routes to the Settings title', () => {
     // Legacy names under /settings/ (SETTINGS_SPACE_NAMES).
-    expect(documentTitleFor(route('workflows'), t)).toBe('Settings - iSmart');
-    expect(documentTitleFor(route('workflow-detail'), t)).toBe('Settings - iSmart');
+    expect(documentTitleFor(route('workflows'), t)).toBe('Workflows - iSmart');
+    expect(documentTitleFor(route('workflow-detail'), t)).toBe('Workflows - iSmart');
+    expect(documentTitleFor(route('settings-governance-workflow-definitions'), t)).toBe(
+      'Settings - iSmart',
+    );
     expect(documentTitleFor(route('settings-notification-alerts'), t)).toBe('Settings - iSmart');
     expect(documentTitleFor(route('settings-notification-alert'), t)).toBe('Settings - iSmart');
     expect(documentTitleFor(route('announcements'), t)).toBe('Settings - iSmart');

@@ -5,7 +5,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Card, Empty, Form, Input, Select, Space, Spin, Switch, Tag, Typography, message } from 'ant-design-vue';
+import { Button, Card, Dropdown, Empty, Form, Input, Select, Space, Spin, Switch, Tag, Tooltip, Typography, message } from 'ant-design-vue';
 import FormModal from '@/components/shared/FormModal.vue';
 import PageHeader from '@/components/shared/PageHeader.vue';
 import SmTable from '@/components/shared/SmTable.vue';
@@ -75,12 +75,36 @@ const { t } = useI18n();
  *   (the product has no drawer component); semantics are pin's.
  * - Tag/glossary editing stays comma-separated FQN text inputs
  *   (pin uses pickers); no picker component is in this lane's scope.
- * - STRUCT nested children are not expanded: the product grid API
- *   mapping carries no `children` field (pin expands them).
+ * Official STRUCT / MAP / UNION children are expanded from the official
+ * `children` field. Official filter widgets use Explore search
+ * dropdowns; this page keeps plain inputs (no invented search API) and
+ * official filter values / add-filter chrome. Database and schema
+ * filters stay available via add-filter: official API supports them,
+ * official widgets do not show them.
  */
 const PAGE_SIZE_OPTIONS = [15, 25, 50];
-const ENTITY_TYPE_OPTIONS = ['table', 'dashboardDataModel'];
-const METADATA_STATUS_OPTIONS = ['MISSING', 'INCOMPLETE', 'COMPLETE'];
+/** Official ColumnGrid.constants entity-type options. */
+const ENTITY_TYPE_OPTIONS = [
+  { value: 'table', label: 'Table' },
+  { value: 'dashboardDataModel', label: 'Dashboard Data Model' },
+  { value: 'topic', label: 'Topic' },
+  { value: 'container', label: 'Container' },
+  { value: 'searchIndex', label: 'Search Index' },
+];
+const METADATA_STATUS_OPTIONS = ['MISSING', 'INCOMPLETE', 'INCONSISTENT', 'COMPLETE'] as const;
+const DEFAULT_VISIBLE_FILTER_KEYS = ['serviceName', 'entityTypes', 'metadataStatus'] as const;
+const ADDITIONAL_FILTER_KEYS = [
+  'serviceTypes',
+  'domainId',
+  'tags',
+  'glossaryTerms',
+  'databaseName',
+  'schemaName',
+] as const;
+type AdditionalFilterKey = (typeof ADDITIONAL_FILTER_KEYS)[number];
+/** Official TableRow indent: 24px base + 24px per nesting level. */
+const CHILD_ROW_INDENT_PX = 24;
+const BASE_CELL_PADDING_PX = 24;
 /** Pin MAX_EARLY_SOCKET_MESSAGES (ColumnGrid.constants.ts). */
 const MAX_EARLY_SOCKET_MESSAGES = 100;
 
@@ -103,21 +127,25 @@ const filters = ref({
   metadataStatus: '' as string | undefined,
   tags: '',
   glossaryTerms: '',
+  serviceTypes: '',
+  domainId: '',
 });
+const addedFilterKeys = ref(new Set<AdditionalFilterKey>());
 
 // Per-occurrence staged edits, keyed by row id (pin's edited* fields on
 // ColumnGridRowData). Group rows never carry edits; they select their
 // occurrence rows instead.
 const editedById = ref<Record<string, ColumnGridEditedValues>>({});
 const expandedIds = ref(new Set<string>());
+const expandedStructIds = ref(new Set<string>());
 const selectedIds = ref(new Set<string>());
 const viewSelectedOnly = ref(false);
 
 const rows = computed<ColumnGridRow[]>(() =>
-  buildColumnGridRows(items.value).map((row) =>
-    row.kind === 'occurrence'
-      ? { ...row, edited: editedById.value[row.id] }
-      : row,
+  buildColumnGridRows(items.value, expandedStructIds.value).map((row) =>
+    row.kind === 'group'
+      ? row
+      : { ...row, edited: editedById.value[row.id] },
   ),
 );
 const rowById = computed(() => new Map(rows.value.map((row) => [row.id, row])));
@@ -125,10 +153,15 @@ const rowById = computed(() => new Map(rows.value.map((row) => [row.id, row])));
 const visibleRows = computed<ColumnGridRow[]>(() => {
   if (viewSelectedOnly.value) {
     return rows.value.filter(
-      (row) => row.kind === 'occurrence' && selectedIds.value.has(row.id),
+      (row) =>
+        (row.kind === 'occurrence' || row.kind === 'struct-child') &&
+        selectedIds.value.has(row.id),
     );
   }
   return rows.value.filter((row) => {
+    if (row.kind === 'struct-child') {
+      return true;
+    }
     if (row.kind === 'group' || !row.parentId) {
       return true;
     }
@@ -139,13 +172,22 @@ const visibleRows = computed<ColumnGridRow[]>(() => {
 const selectedOccurrences = computed<ColumnGridRow[]>(() =>
   expandSelectionToOccurrences(rows.value, selectedIds.value),
 );
-const selectedOccurrenceCount = computed(() => selectedOccurrences.value.length);
-const hasSelection = computed(() => selectedOccurrenceCount.value > 0);
+const selectedStructChildren = computed<ColumnGridRow[]>(() =>
+  rows.value.filter(
+    (row) => row.kind === 'struct-child' && selectedIds.value.has(row.id),
+  ),
+);
+const selectedEditRows = computed<ColumnGridRow[]>(() => [
+  ...selectedOccurrences.value,
+  ...selectedStructChildren.value,
+]);
+const selectedOccurrenceCount = computed(() => selectedEditRows.value.length);
+const hasSelection = computed(() => selectedEditRows.value.length > 0);
 const editedCount = computed(
   () => selectedOccurrences.value.filter((row) => hasEditedValues(row)).length,
 );
 const singleSelectedOccurrence = computed<ColumnGridRow | null>(() =>
-  selectedOccurrences.value.length === 1 ? selectedOccurrences.value[0] : null,
+  selectedOccurrences.value.length === 1 ? selectedEditRows.value[0] : null,
 );
 
 // Bulk progress (pin `bulkUpdateProgress` + `isUpdating`): set to
@@ -201,6 +243,8 @@ async function load(): Promise<void> {
       metadataStatus: filters.value.metadataStatus || undefined,
       tags: splitList(filters.value.tags),
       glossaryTerms: splitList(filters.value.glossaryTerms),
+      serviceTypes: splitList(filters.value.serviceTypes),
+      domainId: filters.value.domainId || undefined,
       size: pageSize.value,
       cursor: cursor.value.after,
     });
@@ -224,6 +268,7 @@ function resetGridState(): void {
   selectedIds.value = new Set();
   editedById.value = {};
   expandedIds.value = new Set();
+  expandedStructIds.value = new Set();
   viewSelectedOnly.value = false;
 }
 
@@ -243,7 +288,10 @@ function onReset(): void {
     metadataStatus: '',
     tags: '',
     glossaryTerms: '',
+    serviceTypes: '',
+    domainId: '',
   };
+  addedFilterKeys.value = new Set();
   cursor.value = resetCursor();
   resetGridState();
   void load();
@@ -324,6 +372,104 @@ function toggleExpand(row: ColumnGridRow): void {
   expandedIds.value = next;
 }
 
+function toggleStructExpand(row: ColumnGridRow): void {
+  const next = new Set(expandedStructIds.value);
+  if (next.has(row.id)) {
+    next.delete(row.id);
+  } else {
+    next.add(row.id);
+  }
+  expandedStructIds.value = next;
+}
+
+function hasStructChildren(row: ColumnGridRow): boolean {
+  return (row.structChildren?.length ?? 0) > 0;
+}
+
+function structNameLabel(row: ColumnGridRow): string {
+  const nestedCount = row.structChildren?.length ?? 0;
+  return nestedCount > 0 ? `${row.columnName} (${nestedCount})` : row.columnName;
+}
+
+function childRowIndent(row: ColumnGridRow): string {
+  const isChild = Boolean(row.parentId || row.isStructChild || row.kind === 'struct-child');
+  if (!isChild) {
+    return '0';
+  }
+  const level = row.nestingLevel ?? (row.parentId ? 1 : 0);
+  return `${BASE_CELL_PADDING_PX + level * CHILD_ROW_INDENT_PX}px`;
+}
+
+function metadataStatusLabel(status: string): string {
+  switch (status) {
+    case 'MISSING':
+      return t('label.missing');
+    case 'INCOMPLETE':
+      return t('label.incomplete');
+    case 'INCONSISTENT':
+      return t('label.inconsistent');
+    case 'COMPLETE':
+      return t('label.complete');
+    default:
+      return status;
+  }
+}
+
+function metadataStatusDescription(status: string): string {
+  switch (status) {
+    case 'MISSING':
+      return t('message.metadata-status-missing-description');
+    case 'INCOMPLETE':
+      return t('message.metadata-status-incomplete-description');
+    case 'INCONSISTENT':
+      return t('message.metadata-status-inconsistent-description');
+    case 'COMPLETE':
+      return t('message.metadata-status-complete-description');
+    default:
+      return '';
+  }
+}
+
+function additionalFilterLabel(key: AdditionalFilterKey): string {
+  switch (key) {
+    case 'serviceTypes':
+      return t('label.service-type');
+    case 'domainId':
+      return t('label.domain-plural');
+    case 'tags':
+      return t('label.tag-plural');
+    case 'glossaryTerms':
+      return t('label.glossary-term-plural');
+    case 'databaseName':
+      return t('columnBulkOperations.databaseName');
+    case 'schemaName':
+      return t('columnBulkOperations.schemaName');
+    default:
+      return key;
+  }
+}
+
+function isAdditionalFilterVisible(key: AdditionalFilterKey): boolean {
+  if (addedFilterKeys.value.has(key)) {
+    return true;
+  }
+  const value = filters.value[key];
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  return Boolean(value);
+}
+
+const remainingAdditionalFilters = computed(() =>
+  ADDITIONAL_FILTER_KEYS.filter((key) => !isAdditionalFilterVisible(key)),
+);
+
+function addFilter(key: AdditionalFilterKey): void {
+  const next = new Set(addedFilterKeys.value);
+  next.add(key);
+  addedFilterKeys.value = next;
+}
+
 function onCancelSelection(): void {
   selectedIds.value = new Set();
   viewSelectedOnly.value = false;
@@ -352,7 +498,7 @@ function prefillEditForm(): void {
   if (!first) {
     return;
   }
-  const single = selectedOccurrences.value.length === 1;
+  const single = selectedEditRows.value.length === 1;
   editForm.value = {
     displayName: first.edited?.displayName ?? first.displayName ?? '',
     description: single ? first.edited?.description ?? first.description ?? '' : '',
@@ -394,7 +540,7 @@ function inputValue(event: Event): string {
 function onDisplayNameInput(event: Event): void {
   const value = inputValue(event);
   editForm.value.displayName = value;
-  for (const row of selectedOccurrences.value) {
+  for (const row of selectedEditRows.value) {
     stageEdit(row.id, { displayName: value });
   }
 }
@@ -402,13 +548,13 @@ function onDisplayNameInput(event: Event): void {
 function onDescriptionInput(event: Event): void {
   const value = inputValue(event);
   editForm.value.description = value;
-  for (const row of selectedOccurrences.value) {
+  for (const row of selectedEditRows.value) {
     stageEdit(row.id, { description: value });
   }
 }
 
 function stageTags(kind: 'tags' | 'glossaryTerms', fqns: string[]): void {
-  for (const row of selectedOccurrences.value) {
+  for (const row of selectedEditRows.value) {
     const current = row.edited?.tags ?? row.tags;
     const next: ColumnGridTag[] =
       kind === 'tags'
@@ -612,6 +758,8 @@ function currentCsvFilters() {
     databaseName: filters.value.databaseName || undefined,
     schemaName: filters.value.schemaName || undefined,
     entityTypes: filters.value.entityTypes.length ? filters.value.entityTypes : undefined,
+    serviceTypes: splitList(filters.value.serviceTypes),
+    domainId: filters.value.domainId || undefined,
   };
 }
 
@@ -694,9 +842,18 @@ onMounted(() => {
       :sub-header="t('columnBulkOperations.subtitle')"
     />
     <Space style="margin-bottom: 16px">
-      <Tag color="warning" :title="t('columnBulkOperations.deprecatedNote')">
-        {{ t('columnBulkOperations.deprecated') }}
-      </Tag>
+      <Tooltip>
+        <template #title>
+          <div data-testid="deprecated-popover">
+            <div>{{ t('columnBulkOperations.aboutThisFeature') }}</div>
+            <div>{{ t('columnBulkOperations.deprecated') }}</div>
+            <div>{{ t('columnBulkOperations.deprecatedNote') }}</div>
+          </div>
+        </template>
+        <Tag color="warning" data-testid="column-deprecated-badge">
+          {{ t('columnBulkOperations.deprecated') }}
+        </Tag>
+      </Tooltip>
       <Typography.Text type="secondary">
         {{
           t('columnBulkOperations.summary', {
@@ -722,44 +879,92 @@ onMounted(() => {
             @press-enter="onSearch"
           />
         </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.serviceName')">
-          <Input v-model:value="filters.serviceName" style="width: 160px" />
+        <Form.Item :label="t('label.service')">
+          <Input
+            v-model:value="filters.serviceName"
+            data-testid="column-filter-service"
+            style="width: 160px"
+          />
         </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.databaseName')">
-          <Input v-model:value="filters.databaseName" style="width: 160px" />
-        </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.schemaName')">
-          <Input v-model:value="filters.schemaName" style="width: 160px" />
-        </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.entityTypes')">
+        <Form.Item :label="t('label.asset-type')">
           <Select
             v-model:value="filters.entityTypes"
             mode="multiple"
-            style="width: 200px"
-            :options="ENTITY_TYPE_OPTIONS.map((value) => ({ value, label: value }))"
+            data-testid="column-filter-entity-types"
+            style="width: 220px"
+            :options="ENTITY_TYPE_OPTIONS"
           />
         </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.metadataStatus')">
+        <Form.Item :label="t('label.metadata-status')">
           <Select
             v-model:value="filters.metadataStatus"
             allow-clear
-            style="width: 160px"
-            :options="METADATA_STATUS_OPTIONS.map((value) => ({ value, label: value }))"
+            data-testid="column-filter-metadata-status"
+            style="width: 180px"
+            :options="METADATA_STATUS_OPTIONS.map((value) => ({
+              value,
+              label: metadataStatusLabel(value),
+              title: metadataStatusDescription(value),
+            }))"
           />
         </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.tags')">
+        <Form.Item v-if="isAdditionalFilterVisible('serviceTypes')" :label="t('label.service-type')">
+          <Input
+            v-model:value="filters.serviceTypes"
+            data-testid="column-filter-service-types"
+            style="width: 180px"
+            :placeholder="t('columnBulkOperations.commaSeparated')"
+          />
+        </Form.Item>
+        <Form.Item v-if="isAdditionalFilterVisible('domainId')" :label="t('label.domain-plural')">
+          <Input
+            v-model:value="filters.domainId"
+            data-testid="column-filter-domain"
+            style="width: 180px"
+          />
+        </Form.Item>
+        <Form.Item v-if="isAdditionalFilterVisible('tags')" :label="t('label.tag-plural')">
           <Input
             v-model:value="filters.tags"
+            data-testid="column-filter-tags"
             style="width: 200px"
             :placeholder="t('columnBulkOperations.commaSeparated')"
           />
         </Form.Item>
-        <Form.Item :label="t('columnBulkOperations.glossaryTerms')">
+        <Form.Item v-if="isAdditionalFilterVisible('glossaryTerms')" :label="t('label.glossary-term-plural')">
           <Input
             v-model:value="filters.glossaryTerms"
+            data-testid="column-filter-glossary"
             style="width: 200px"
             :placeholder="t('columnBulkOperations.commaSeparated')"
           />
+        </Form.Item>
+        <Form.Item v-if="isAdditionalFilterVisible('databaseName')" :label="t('columnBulkOperations.databaseName')">
+          <Input v-model:value="filters.databaseName" data-testid="column-filter-database" style="width: 160px" />
+        </Form.Item>
+        <Form.Item v-if="isAdditionalFilterVisible('schemaName')" :label="t('columnBulkOperations.schemaName')">
+          <Input v-model:value="filters.schemaName" data-testid="column-filter-schema" style="width: 160px" />
+        </Form.Item>
+        <Form.Item v-if="remainingAdditionalFilters.length">
+          <Dropdown :trigger="['click']">
+            <Button data-testid="column-add-filter-button">
+              {{ t('label.add-entity', { entity: t('label.filter') }) }}
+            </Button>
+            <template #overlay>
+              <div data-testid="column-add-filter-menu">
+                <Button
+                  v-for="key in remainingAdditionalFilters"
+                  :key="key"
+                  type="text"
+                  block
+                  :data-testid="`column-add-filter-${key}`"
+                  @click="addFilter(key)"
+                >
+                  {{ additionalFilterLabel(key) }}
+                </Button>
+              </div>
+            </template>
+          </Dropdown>
         </Form.Item>
         <Form.Item>
           <Space>
@@ -815,29 +1020,43 @@ onMounted(() => {
       :pagination="false"
       :empty-text="t('columnBulkOperations.empty')"
       :row-selection="rowSelection"
+      :custom-row="(record: ColumnGridRow) => ({
+        'data-row-id': record.id,
+        'data-testid': `column-row-${record.columnName}`,
+        'data-row-type': record.parentId || record.isStructChild || record.kind === 'struct-child' ? 'child' : 'parent',
+      })"
       test-id="column-grid-table"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'columnName'">
           <span
-            v-if="(record as ColumnGridRow).kind === 'occurrence' && (record as ColumnGridRow).parentId"
-            style="padding-left: 24px"
+            :data-testid="`column-name-cell`"
+            :style="{ paddingLeft: childRowIndent(record as ColumnGridRow) }"
           >
-            <Button type="link" @click="openEditForRow(record as ColumnGridRow)">
-              {{ (record as ColumnGridRow).columnName }}
-            </Button>
-          </span>
-          <span v-else-if="(record as ColumnGridRow).kind === 'group'">
-            <Button type="link" @click="toggleExpand(record as ColumnGridRow)">
+            <Button
+              v-if="(record as ColumnGridRow).kind === 'group'"
+              type="link"
+              data-testid="column-group-expand-button"
+              @click="toggleExpand(record as ColumnGridRow)"
+            >
               {{ expandedIds.has((record as ColumnGridRow).id) ? '⌄' : '›' }}
             </Button>
+            <Button
+              v-else-if="hasStructChildren(record as ColumnGridRow)"
+              type="link"
+              data-testid="column-struct-expand-button"
+              @click="toggleStructExpand(record as ColumnGridRow)"
+            >
+              {{ expandedStructIds.has((record as ColumnGridRow).id) ? '⌄' : '›' }}
+            </Button>
             <Button type="link" @click="openEditForRow(record as ColumnGridRow)">
-              {{ (record as ColumnGridRow).columnName }} ({{ (record as ColumnGridRow).occurrenceCount }})
+              {{
+                (record as ColumnGridRow).kind === 'group'
+                  ? `${(record as ColumnGridRow).columnName} (${(record as ColumnGridRow).occurrenceCount})`
+                  : structNameLabel(record as ColumnGridRow)
+              }}
             </Button>
           </span>
-          <Button v-else type="link" @click="openEditForRow(record as ColumnGridRow)">
-            {{ (record as ColumnGridRow).columnName }}
-          </Button>
         </template>
         <template v-else-if="column.key === 'asset'">
           <router-link

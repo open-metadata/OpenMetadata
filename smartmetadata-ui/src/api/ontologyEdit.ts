@@ -36,6 +36,7 @@ import type {
   OntologySuggestionList,
 } from '@/types/ontologyEdit';
 import { apiRequest } from './client';
+import { mapOntologyRelease, mapOntologyReleaseValidation } from './ontologyRelease';
 
 /**
  * Ontology studio edit surfaces (openmetadata-ui rest/ontologyAPI.ts):
@@ -162,6 +163,42 @@ function mapChangeOperation(raw: Record<string, unknown>): OntologyChangeOperati
   };
 }
 
+
+function mapApplicationResult(raw: unknown): OntologyChangeSet['applicationResult'] {
+  const rec = asRecord(raw);
+  if (!rec || !Array.isArray(rec.results)) {
+    return undefined;
+  }
+  return {
+    results: rec.results.flatMap((item) => {
+      const row = asRecord(item);
+      if (!row) {
+        return [];
+      }
+      const message = asString(row.message) || undefined;
+      const status = asString(row.status) || undefined;
+      return message || status ? [{ message, status }] : [];
+    }),
+  };
+}
+
+
+function mapSourcePack(value: unknown): OntologyChangeSet['sourcePack'] {
+  if (typeof value === 'string') {
+    return value;
+  }
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const moduleIds = rec.moduleIds;
+  return {
+    packId: asString(rec.packId),
+    version: asString(rec.version),
+    moduleIds: Array.isArray(moduleIds) ? moduleIds.map((id) => String(id)) : undefined,
+  };
+}
+
 function mapChangeSet(raw: Record<string, unknown>): OntologyChangeSet | null {
   const id = asString(raw.id);
   const name = asString(raw.name);
@@ -191,8 +228,10 @@ function mapChangeSet(raw: Record<string, unknown>): OntologyChangeSet | null {
           fullyQualifiedName: ontologyRefs[0].fullyQualifiedName,
         }
       : undefined,
+    glossaries: mapEntityRefs(raw.glossaries),
+    applicationResult: mapApplicationResult(raw.applicationResult),
     baseWorkingRevision: asNumber(raw.baseWorkingRevision),
-    sourcePack: asString(raw.sourcePack) || undefined,
+    sourcePack: mapSourcePack(raw.sourcePack) || undefined,
     owners: mapEntityRefs(raw.owners),
     version: asNumber(raw.version),
     updatedAt: asNumber(raw.updatedAt),
@@ -200,21 +239,31 @@ function mapChangeSet(raw: Record<string, unknown>): OntologyChangeSet | null {
   };
 }
 
-/** Official listOntologyChangeSets: GET /v1/ontologyChangeSets?state=&limit=&after=. */
+/** Official listOntologyChangeSets: GET /v1/ontologyChangeSets?state=&limit=&after=&fields=&memorySourced=. */
 export function listOntologyChangeSets(query: {
-  state?: string;
+  state?: string | string[];
   limit?: number;
   after?: string;
+  fields?: string;
+  memorySourced?: boolean;
 }): Promise<Paged<OntologyChangeSet>> {
+  const state = Array.isArray(query.state) ? query.state.join(',') : query.state;
   return apiRequest<unknown>(CHANGE_SETS_PATH, {
-    query: { state: query.state, limit: query.limit, after: query.after },
+    query: {
+      state,
+      limit: query.limit,
+      after: query.after,
+      fields: query.fields,
+      memorySourced: query.memorySourced,
+    },
   }).then((payload) => parsePaged(payload, mapChangeSet));
 }
 
-/** Official getOntologyChangeSet: GET /v1/ontologyChangeSets/{id}. */
-export async function getOntologyChangeSet(id: string): Promise<OntologyChangeSet> {
+/** Official getOntologyChangeSet: GET /v1/ontologyChangeSets/{id}?fields=. */
+export async function getOntologyChangeSet(id: string, fields?: string): Promise<OntologyChangeSet> {
   const raw = await apiRequest<Record<string, unknown>>(
     `${CHANGE_SETS_PATH}/${encodeURIComponent(id)}`,
+    { query: fields ? { fields } : undefined },
   );
   const mapped = mapChangeSet(asRecord(raw) ?? {});
   if (!mapped) {
@@ -591,6 +640,28 @@ export async function generateOntologyDomainDraft(request: {
   };
 }
 
+/**
+ * Official generateOntologySparql: POST /v1/ontology/ai/sparql.
+ * Requires glossaries + question. The generated query is shown before
+ * it can be opened in the official query console.
+ */
+export async function generateOntologySparql(request: {
+  glossaries: string[];
+  question: string;
+}): Promise<{ query: string; explanation?: string; modelId?: string; generatedAt?: number }> {
+  const raw = await apiRequest<Record<string, unknown>>(`${AI_PATH}/sparql`, {
+    method: 'POST',
+    json: request,
+  });
+  const root = asRecord(raw) ?? {};
+  return {
+    query: asString(root.query) ?? '',
+    explanation: asString(root.explanation) || undefined,
+    modelId: asString(root.modelId) || undefined,
+    generatedAt: asNumber(root.generatedAt),
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Reasoning explanations                                              */
 /* ------------------------------------------------------------------ */
@@ -711,19 +782,20 @@ export async function captureOntologyRelease(
     versionBump?: string;
     releaseNotes?: string;
   },
-): Promise<Record<string, unknown>> {
+): Promise<import('@/types/ontology').OntologyRelease | Record<string, unknown>> {
   const raw = await apiRequest<Record<string, unknown>>(
     `${ONTOLOGIES_PATH}/${encodeURIComponent(ontologyId)}/releases`,
     { method: 'POST', json: request },
   );
-  return asRecord(raw) ?? {};
+  const mapped = mapOntologyRelease(asRecord(raw) ?? {});
+  return mapped ?? (asRecord(raw) ?? {});
 }
 
 /**
  * Official activateOntologyRelease: PUT /v1/ontologies/{id}/activation.
  * ActivateOntologyRelease requires releaseId + expectedActivationRevision.
- * Activation is EDIT_ALL-gated server-side; the UI gates the button the
- * same way (see OntologyStudioView).
+ * Activation is EDIT_ALL-gated server-side; the official publication
+ * flow gates the button the same way (see useOntologyPublication).
  */
 export async function activateOntologyRelease(
   ontologyId: string,
@@ -763,52 +835,85 @@ export function listOntologyReleaseReviews(view: 'assigned' | 'created' | 'pendi
   });
 }
 
+function mapEntityRef(raw: unknown) {
+  return mapEntityRefs(raw ? [raw] : [])[0];
+}
+
+function mapReviewVote(raw: unknown) {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return undefined;
+  }
+  const assignee = mapEntityRef(rec.assignee);
+  const voter = mapEntityRef(rec.voter);
+  const decision = asString(rec.decision);
+  const timestamp = asNumber(rec.timestamp);
+  if (!assignee || !voter || !decision || timestamp === undefined) {
+    return undefined;
+  }
+  return {
+    assignee,
+    voter,
+    decision: decision as 'Approved' | 'Rejected',
+    comment: asString(rec.comment) || undefined,
+    stage: asString(rec.stage) || undefined,
+    timestamp,
+  };
+}
+
 function mapReleaseReview(raw: Record<string, unknown>): OntologyReleaseReview | null {
-  const release = asRecord(raw.release);
-  const ontology = asRecord(raw.ontology);
-  const task = asRecord(raw.task);
+  const ontology = mapEntityRef(raw.ontology);
+  const release = mapEntityRef(raw.release);
+  const task = mapEntityRef(raw.task);
+  const approvalRule = asString(raw.approvalRule);
+  const status = asString(raw.status);
+  if (!ontology || !release || !task || !approvalRule || !status) {
+    return null;
+  }
   const assignees = Array.isArray(raw.assignees)
     ? raw.assignees.flatMap((item) => {
         const rec = asRecord(item);
         if (!rec) {
           return [];
         }
+        const assignee = mapEntityRef(rec.assignee);
+        const assigneeStatus = asString(rec.status);
+        if (!assignee || !assigneeStatus) {
+          return [];
+        }
         return [
           {
-            user: asString(rec.user) || undefined,
-            team: asString(rec.team) || undefined,
-            vote: asString(rec.vote) || undefined,
-            votedAt: asNumber(rec.votedAt),
-            reason: asString(rec.reason) || undefined,
+            assignee,
+            status: assigneeStatus as 'Approved' | 'Pending' | 'Rejected',
+            vote: mapReviewVote(rec.vote),
           },
         ];
       })
     : [];
   const latestDecision = asRecord(raw.latestDecision);
+  const decisionUser = latestDecision ? mapEntityRef(latestDecision.user) : undefined;
+  const decisionValue = latestDecision ? asString(latestDecision.decision) : undefined;
+  const decisionTimestamp = latestDecision ? asNumber(latestDecision.timestamp) : undefined;
   return {
-    release: release
-      ? { id: asString(release.id) || undefined, name: asString(release.name) || undefined }
-      : undefined,
-    ontology: ontology
-      ? { id: asString(ontology.id) || undefined, name: asString(ontology.name) || undefined }
-      : undefined,
-    task: task
-      ? { id: asString(task.id) || undefined, name: asString(task.name) || undefined }
-      : undefined,
-    taskId: asString(raw.taskId) || undefined,
-    requester: asString(raw.requester) || undefined,
-    approvalRule: asRecord(raw.approvalRule) ?? undefined,
-    status: asString(raw.status) || undefined,
+    approvalRule: approvalRule as 'AllReviewers' | 'AnyReviewer',
     assignees,
-    latestDecision: latestDecision
-      ? {
-          vote: asString(latestDecision.vote) || undefined,
-          reason: asString(latestDecision.reason) || undefined,
-          by: asString(latestDecision.by) || undefined,
-        }
-      : undefined,
-    callerCanVote: asBoolean(raw.callerCanVote) ?? undefined,
-    callerCompletesRule: asBoolean(raw.callerCompletesRule) ?? undefined,
+    callerCanVote: asBoolean(raw.callerCanVote) ?? false,
+    callerCompletesRule: asBoolean(raw.callerCompletesRule) ?? false,
+    ontology,
+    release,
+    requester: mapEntityRef(raw.requester),
+    status: status as OntologyReleaseReview['status'],
+    task,
+    taskId: asString(raw.taskId) || undefined,
+    latestDecision:
+      latestDecision && decisionUser && decisionValue && decisionTimestamp !== undefined
+        ? {
+            decision: decisionValue as 'Approved' | 'Rejected',
+            reason: asString(latestDecision.reason) || undefined,
+            timestamp: decisionTimestamp,
+            user: decisionUser,
+          }
+        : undefined,
   };
 }
 
@@ -829,21 +934,7 @@ export async function getOntologyReleaseValidation(releaseId: string): Promise<O
   const raw = await apiRequest<Record<string, unknown>>(
     `${RELEASES_PATH}/${encodeURIComponent(releaseId)}/validation`,
   );
-  const root = asRecord(raw) ?? {};
-  const issues = (value: unknown): { message?: string; path?: string }[] =>
-    Array.isArray(value)
-      ? value.flatMap((item) => {
-          const rec = asRecord(item);
-          return rec
-            ? [{ message: asString(rec.message) || undefined, path: asString(rec.path) || undefined }]
-            : [];
-        })
-      : [];
-  return {
-    valid: asBoolean(root.valid) ?? undefined,
-    errors: issues(root.errors),
-    warnings: issues(root.warnings),
-  };
+  return mapOntologyReleaseValidation(asRecord(raw) ?? {});
 }
 
 /* ------------------------------------------------------------------ */

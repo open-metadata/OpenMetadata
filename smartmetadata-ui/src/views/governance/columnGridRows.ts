@@ -10,6 +10,7 @@
 import { assetLocation } from '@/catalog/entityRoutes';
 import { getEntityDetailsPath } from '@/utils/fqnPaths';
 import type {
+  ColumnGridChild,
   ColumnGridGroup,
   ColumnGridItem,
   ColumnGridOccurrence,
@@ -29,7 +30,7 @@ import type {
  * `editedDescription` / `editedTags` on pin's `ColumnGridRowData`);
  * the view keeps them in a map keyed by row id and merges them here.
  */
-export type ColumnGridRowKind = 'group' | 'occurrence';
+export type ColumnGridRowKind = 'group' | 'occurrence' | 'struct-child';
 
 export interface ColumnGridEditedValues {
   displayName?: string;
@@ -58,6 +59,12 @@ export interface ColumnGridRow {
   occurrence?: ColumnGridOccurrence;
   item?: ColumnGridItem;
   childrenIds: string[];
+  /** Official `columnChild` payload on this row, if any. */
+  structChildren?: ColumnGridChild[];
+  isStructChild?: boolean;
+  structParentId?: string;
+  /** Official nesting: 1 for the first STRUCT level, then +1 per nest. */
+  nestingLevel?: number;
   edited?: ColumnGridEditedValues;
 }
 
@@ -117,6 +124,56 @@ function aggregateTags(item: ColumnGridItem): ColumnGridTag[] {
   return [...seen.values()];
 }
 
+/**
+ * Official `createStructChildRows`: one row per nested child, with more
+ * children included only while the parent struct row is expanded.
+ * Row ids are `${parentRowId}-struct-${child.name}`. Official update
+ * building does not attach occurrence / occurrenceRef on these rows, so
+ * child edits do not produce bulk-update payloads (do not invent a
+ * fullyQualifiedName write path official does not wire).
+ */
+export function createStructChildRows(
+  children: ColumnGridChild[],
+  parentRowId: string,
+  nestingLevel: number,
+  expandedStructIds: ReadonlySet<string>,
+): ColumnGridRow[] {
+  const rows: ColumnGridRow[] = [];
+  for (const child of children) {
+    const childId = `${parentRowId}-struct-${child.name}`;
+    const isStructExpanded = expandedStructIds.has(childId);
+    const childRow: ColumnGridRow = {
+      id: childId,
+      kind: 'struct-child',
+      columnName: child.name,
+      displayName: child.displayName,
+      description: child.description,
+      dataType: child.dataType,
+      tags: child.tags,
+      occurrenceCount: 1,
+      path: '',
+      additionalPathsCount: 0,
+      childrenIds: [],
+      structChildren: child.children,
+      isStructChild: true,
+      structParentId: parentRowId,
+      nestingLevel,
+    };
+    rows.push(childRow);
+    if (isStructExpanded && child.children.length > 0) {
+      rows.push(
+        ...createStructChildRows(
+          child.children,
+          childId,
+          nestingLevel + 1,
+          expandedStructIds,
+        ),
+      );
+    }
+  }
+  return rows;
+}
+
 function occurrenceRow(
   item: ColumnGridItem,
   group: ColumnGridGroup,
@@ -142,13 +199,28 @@ function occurrenceRow(
   };
 }
 
-export function buildColumnGridRows(items: ColumnGridItem[]): ColumnGridRow[] {
+function appendStructChildren(
+  rows: ColumnGridRow[],
+  children: ColumnGridChild[] | undefined,
+  parentRowId: string,
+  expandedStructIds: ReadonlySet<string>,
+): void {
+  if (children && children.length > 0 && expandedStructIds.has(parentRowId)) {
+    rows.push(...createStructChildRows(children, parentRowId, 1, expandedStructIds));
+  }
+}
+
+export function buildColumnGridRows(
+  items: ColumnGridItem[],
+  expandedStructIds: ReadonlySet<string> = new Set(),
+): ColumnGridRow[] {
   const rows: ColumnGridRow[] = [];
   for (const item of items) {
     const allOccurrences = item.groups.flatMap((group) => group.occurrences);
     const totalOccurrences = allOccurrences.length;
     const paths = uniquePaths(allOccurrences);
     const cover = coverage(item);
+    const hasVariations = item.hasVariations && item.groups.length > 1;
 
     if (totalOccurrences <= 1) {
       const group = item.groups[0];
@@ -156,20 +228,34 @@ export function buildColumnGridRows(items: ColumnGridItem[]): ColumnGridRow[] {
       if (!group || !occurrence) {
         continue;
       }
-      rows.push({
+      const row: ColumnGridRow = {
         ...occurrenceRow(item, group, occurrence, undefined),
         // Pin's single-occurrence row id is the bare column name.
         id: item.columnName,
         occurrenceCount: 1,
         metadataStatus: item.metadataStatus ?? group.metadataStatus,
-      });
+        structChildren: group.children,
+      };
+      rows.push(row);
+      appendStructChildren(rows, group.children, item.columnName, expandedStructIds);
       continue;
     }
 
+    const firstGroup = item.groups[0];
     const parent: ColumnGridRow = {
       id: item.columnName,
       kind: 'group',
       columnName: item.columnName,
+      // Official multi-occurrence (no variations) parent carries group[0]
+      // metadata; official variation parent does not.
+      ...(hasVariations
+        ? {}
+        : {
+            displayName: firstGroup?.displayName,
+            description: firstGroup?.description,
+            dataType: firstGroup?.dataType,
+            structChildren: firstGroup?.children,
+          }),
       tags: aggregateTags(item),
       occurrenceCount: totalOccurrences,
       metadataStatus: item.metadataStatus,
@@ -184,11 +270,34 @@ export function buildColumnGridRows(items: ColumnGridItem[]): ColumnGridRow[] {
     for (const group of item.groups) {
       for (const occurrence of group.occurrences) {
         const child = occurrenceRow(item, group, occurrence, item.columnName);
+        child.structChildren = group.children;
         parent.childrenIds.push(child.id);
         children.push(child);
       }
     }
-    rows.push(parent, ...children);
+    rows.push(parent);
+    // Official multi-occurrence STRUCT children hang off the parent,
+    // before occurrence rows. Official variation STRUCT children hang
+    // off each occurrence row.
+    if (!hasVariations) {
+      appendStructChildren(
+        rows,
+        firstGroup?.children,
+        item.columnName,
+        expandedStructIds,
+      );
+    }
+    for (const child of children) {
+      rows.push(child);
+      if (hasVariations) {
+        appendStructChildren(
+          rows,
+          child.structChildren,
+          child.id,
+          expandedStructIds,
+        );
+      }
+    }
   }
   return rows;
 }
@@ -218,11 +327,14 @@ export function expandSelectionToOccurrences(
     if (!row) {
       continue;
     }
+    if (row.kind === 'struct-child') {
+      continue;
+    }
     const targets =
       row.kind === 'group'
         ? row.childrenIds.flatMap((childId) => {
             const child = byId.get(childId);
-            return child ? [child] : [];
+            return child && child.kind === 'occurrence' ? [child] : [];
           })
         : [row];
     for (const target of targets) {

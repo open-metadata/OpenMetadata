@@ -62,6 +62,8 @@ export interface ApiRequestOptions {
   headers?: Record<string, string>;
   /** AbortSignal for cancellable requests (data-mode generations). */
   signal?: AbortSignal;
+  /** Optional hook to read official response headers (e.g. om-shacl-conforms). */
+  onHeaders?: (headers: Headers) => void;
   /** Internal single-retry guard for the silent-refresh path; callers never set it. */
   retried?: boolean;
 }
@@ -163,6 +165,10 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     body: options.json !== undefined ? JSON.stringify(options.json) : options.text,
     signal: options.signal,
   });
+
+  if (options.onHeaders) {
+    options.onHeaders(response.headers);
+  }
 
   // A blob body must be read as a Blob, not as text: response.text()
   // consumes the body, and a second read throws. Error bodies are

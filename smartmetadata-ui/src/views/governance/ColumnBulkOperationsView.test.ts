@@ -11,6 +11,18 @@ import { flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// socket.io-client's engine.io-client transitive dep is missing in this
+// checkout's node_modules; official-has assertions below do not depend
+// on a live socket client.
+vi.mock('socket.io-client', () => ({
+  io: vi.fn(() => ({
+    on: vi.fn(),
+    off: vi.fn(),
+    emit: vi.fn(),
+    disconnect: vi.fn(),
+  })),
+}));
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createTestI18n } from '@/test/i18n';
 import ColumnBulkOperationsView from './ColumnBulkOperationsView.vue';
@@ -70,7 +82,7 @@ function mountPage() {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/govern/column-bulk-ops', name: 'column-bulk-ops', component: ColumnBulkOperationsView },
+      { path: '/column-bulk-operations', name: 'column-bulk-ops', component: ColumnBulkOperationsView },
       { path: '/:entityType/:fqn', name: 'asset', component: { template: '<div />' } },
     ],
   });
@@ -79,7 +91,7 @@ function mountPage() {
 
 async function mountView() {
   const { pinia, router } = mountPage();
-  await router.push('/govern/column-bulk-ops');
+  await router.push('/column-bulk-operations');
   await router.isReady();
   const wrapper = mount(ColumnBulkOperationsView, {
     global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -353,5 +365,87 @@ describe('ColumnBulkOperationsView', () => {
     expect(
       vi.mocked(fetch).mock.calls.some((call) => String(call[0]).includes('dryRun=false')),
     ).toBe(true);
+  });
+
+
+  it('expands official STRUCT children and opens the edit form on a child row', { timeout: 15000 }, async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          columns: [
+            {
+              columnName: 'address',
+              hasVariations: false,
+              groups: [
+                {
+                  groupId: 'g1',
+                  displayName: 'Address',
+                  dataType: 'STRUCT',
+                  occurrenceCount: 1,
+                  occurrences: [
+                    {
+                      columnFQN: 'svc.db.schema.users.address',
+                      entityFQN: 'svc.db.schema.users',
+                      entityType: 'table',
+                      serviceName: 'svc',
+                    },
+                  ],
+                  tags: [],
+                  children: [
+                    {
+                      name: 'city',
+                      fullyQualifiedName: 'svc.db.schema.users.address.city',
+                      displayName: 'City',
+                      dataType: 'VARCHAR',
+                      tags: [],
+                      children: [],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          totalOccurrences: 1,
+          totalUniqueColumns: 1,
+        }),
+      ),
+    );
+    const wrapper = await mountView();
+    expect(wrapper.text()).toContain('address');
+    expect(wrapper.text()).not.toContain('city');
+    const expand = wrapper.find('[data-testid="column-struct-expand-button"]');
+    expect(expand.exists()).toBe(true);
+    await expand.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('city');
+    expect(wrapper.find('[data-row-id="address-struct-city"]').exists()).toBe(true);
+    const cityName = wrapper.findAll('button').find((button) => button.text() === 'city');
+    expect(cityName).toBeDefined();
+    await cityName!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="column-edit-display-name"]').exists()).toBe(true);
+  });
+
+  it('offers official INCONSISTENT metadata status, extra entity types, and add-filter chrome', { timeout: 15000 }, async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(GRID_PAYLOAD)));
+    const wrapper = await mountView();
+    expect(wrapper.find('[data-testid="column-filter-metadata-status"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="column-filter-entity-types"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="column-filter-service-types"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="column-add-filter-serviceTypes"]').exists()).toBe(false);
+    const add = wrapper.find('[data-testid="column-add-filter-button"]');
+    expect(add.exists()).toBe(true);
+    await add.trigger('click');
+    await flushPromises();
+    const serviceTypeItem =
+      wrapper.find('[data-testid="column-add-filter-serviceTypes"]');
+    const serviceTypeEl =
+      (serviceTypeItem.exists() ? serviceTypeItem.element : null) ??
+      document.body.querySelector('[data-testid="column-add-filter-serviceTypes"]');
+    expect(serviceTypeEl).not.toBeNull();
+    serviceTypeEl!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="column-filter-service-types"]').exists()).toBe(true);
   });
 });

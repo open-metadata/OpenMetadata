@@ -38,6 +38,17 @@ export interface ColumnGridTag {
   source: string;
 }
 
+/** Official `columnChild`: nested STRUCT / MAP / UNION fields, recursively. */
+export interface ColumnGridChild {
+  name: string;
+  fullyQualifiedName?: string;
+  displayName?: string;
+  description?: string;
+  dataType?: string;
+  tags: ColumnGridTag[];
+  children: ColumnGridChild[];
+}
+
 export interface ColumnGridGroup {
   groupId: string;
   displayName?: string;
@@ -47,6 +58,7 @@ export interface ColumnGridGroup {
   occurrenceCount: number;
   occurrences: ColumnGridOccurrence[];
   tags: ColumnGridTag[];
+  children?: ColumnGridChild[];
 }
 
 export interface ColumnGridItem {
@@ -73,6 +85,7 @@ export interface ColumnGridQuery {
   domainId?: string;
   tags?: string[];
   glossaryTerms?: string[];
+  serviceTypes?: string[];
   size?: number;
   cursor?: string;
 }
@@ -112,6 +125,29 @@ function asGridTags(value: unknown): ColumnGridTag[] {
   });
 }
 
+function mapChild(raw: Record<string, unknown>): ColumnGridChild | null {
+  const name = asString(raw.name);
+  if (!name) {
+    return null;
+  }
+  const children = Array.isArray(raw.children)
+    ? raw.children.flatMap((item) => {
+        const rec = asRecord(item);
+        const child = rec ? mapChild(rec) : null;
+        return child ? [child] : [];
+      })
+    : [];
+  return {
+    name,
+    fullyQualifiedName: asString(raw.fullyQualifiedName) || undefined,
+    displayName: asString(raw.displayName) || undefined,
+    description: asString(raw.description) || undefined,
+    dataType: asString(raw.dataType) || undefined,
+    tags: asGridTags(raw.tags),
+    children,
+  };
+}
+
 function mapOccurrence(raw: Record<string, unknown>): ColumnGridOccurrence {
   return {
     columnFQN: asString(raw.columnFQN),
@@ -141,6 +177,13 @@ function mapGroup(raw: Record<string, unknown>): ColumnGridGroup {
       typeof raw.occurrenceCount === 'number' ? raw.occurrenceCount : occurrences.length,
     occurrences,
     tags: asGridTags(raw.tags),
+    children: Array.isArray(raw.children)
+      ? raw.children.flatMap((item) => {
+          const rec = asRecord(item);
+          const child = rec ? mapChild(rec) : null;
+          return child ? [child] : [];
+        })
+      : [],
   };
 }
 
@@ -206,6 +249,7 @@ export async function getColumnGrid(query: ColumnGridQuery = {}): Promise<Column
   set('domainId', query.domainId);
   appendAll('tags', query.tags);
   appendAll('glossaryTerms', query.glossaryTerms);
+  appendAll('serviceTypes', query.serviceTypes);
   set('size', query.size);
   set('cursor', query.cursor);
   const suffix = params.toString();
@@ -285,6 +329,7 @@ export interface ColumnCsvFilters {
   databaseName?: string;
   schemaName?: string;
   entityTypes?: string[];
+  serviceTypes?: string[];
   domainId?: string;
 }
 
@@ -303,6 +348,11 @@ function columnCsvQuery(filters: ColumnCsvFilters, extra?: Record<string, string
   for (const entityType of filters.entityTypes ?? []) {
     if (entityType) {
       params.append('entityTypes', entityType);
+    }
+  }
+  for (const serviceType of filters.serviceTypes ?? []) {
+    if (serviceType) {
+      params.append('serviceTypes', serviceType);
     }
   }
   for (const [key, value] of Object.entries(extra ?? {})) {

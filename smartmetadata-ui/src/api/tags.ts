@@ -10,12 +10,27 @@
 import { asBoolean, asNumber, asRecord, asString, mapEntityRefs, parsePaged } from '@/api/json';
 import type { Paged } from '@/types/admin';
 import type { EntityRef } from '@/types/api';
-import type { ClassificationTag, CreateTagRequest, EntityStyle } from '@/types/governance';
+import type { ClassificationTag, CreateTagRequest, EntityStyle, ProviderType } from '@/types/governance';
 import type { JsonPatchOp } from '@/admin/jsonPatch';
 import { getEncodedFqn } from '@/utils/fqnPaths';
 import { apiRequest } from './client';
 
-export const TAG_FIELDS = 'owners,reviewers,domains,children,usageCount';
+export const TAG_FIELDS = 'owners,reviewers,domains,children,usageCount,style,provider';
+
+function mapProvider(value: unknown): ProviderType | undefined {
+  const provider = asString(value);
+  return provider === 'system' || provider === 'user' ? provider : undefined;
+}
+
+function mapStyle(value: unknown): EntityStyle | undefined {
+  const style = asRecord(value);
+  if (!style) {
+    return undefined;
+  }
+  const color = asString(style.color) || undefined;
+  const iconURL = asString(style.iconURL) || undefined;
+  return color || iconURL ? { color, iconURL } : undefined;
+}
 
 export interface ListTagsQuery {
   parent?: string;
@@ -48,6 +63,8 @@ function mapTag(raw: Record<string, unknown>): ClassificationTag | null {
     owners: mapEntityRefs(raw.owners),
     reviewers: mapEntityRefs(raw.reviewers),
     domains: mapEntityRefs(raw.domains),
+    provider: mapProvider(raw.provider),
+    style: mapStyle(raw.style),
   };
 }
 

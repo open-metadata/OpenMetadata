@@ -162,6 +162,33 @@ function nestedFqn(value: unknown): string | undefined {
   return asString(rec?.fullyQualifiedName) || undefined;
 }
 
+const PROFILE_IMAGE_KEYS = [
+  'image',
+  'image24',
+  'image32',
+  'image48',
+  'image72',
+  'image192',
+  'image512',
+] as const;
+
+/** Official type/profile.json images from search-hit `_source.profile`. */
+function mapProfile(value: unknown): SearchHit['profile'] | undefined {
+  const rec = asRecord(value);
+  const imagesRec = asRecord(rec?.images);
+  if (!imagesRec) {
+    return undefined;
+  }
+  const images: NonNullable<NonNullable<SearchHit['profile']>['images']> = {};
+  for (const key of PROFILE_IMAGE_KEYS) {
+    const found = asString(imagesRec[key]);
+    if (found) {
+      images[key] = found;
+    }
+  }
+  return Object.keys(images).length ? { images } : undefined;
+}
+
 export function hitLocation(hit: SearchHit): string {
   return [hit.serviceName, hit.databaseName, hit.schemaName].filter(Boolean).join(' / ');
 }
@@ -265,6 +292,7 @@ export function mapSearchResponse(payload: unknown): SearchPage {
       matchedQueries: Array.isArray(hit.matched_queries)
         ? hit.matched_queries.filter((entry): entry is string => typeof entry === 'string')
         : undefined,
+      profile: mapProfile(source.profile),
     };
     return [mapped];
   });

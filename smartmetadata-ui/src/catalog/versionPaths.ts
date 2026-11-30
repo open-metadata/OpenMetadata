@@ -17,17 +17,12 @@
  * GLOSSARY_TERMS_VERSION[_TAB], TAG_VERSION, TEST_CASE_VERSION
  * [_WITH_TAB], all containing :version).
  *
- * One product-side deviation, recorded not hidden: official builders
- * take the domain / classification / test-case FQN and the glossary /
- * term id, while the product version routes (and the version APIs
- * behind them) are :id routes, so the version-path builders take the
- * same :id the version page already carries. The :version segment and
- * the snapshot semantics are the official ones; the identifier is the
- * product version route's own. The one exception is the back link:
- * getGovernanceDetailPath's domain branch takes the FQN (B-9 (a1);
- * the caller, GovernanceVersionView, resolves it once via getDomain),
- * because the domain detail route is :fqn-addressed; the other kinds
- * still take the detail :id.
+ * Official getClassificationVersionsPath uses TAG_VERSION
+ * `/tags/:fqn/versions/:version` and takes the classification FQN.
+ * Official glossary / term version routes still take :id.
+ * Official TagPage has no versions navigation or version route;
+ * leftover `/governance/tags/:id/versions/:version` resolves onto
+ * official `/tag/:fqn` and must not invent `/tag/:fqn/versions/:version`.
  *
  * Route names:
  *  glossary-version, glossary-term-version, glossary-term-version-tab
@@ -35,11 +30,14 @@
  *  /glossary-term/:id/versions/:version[/:tab]); invented
  *  /governance/glossaries|terms/.../versions/... paths redirect to
  *  those official names (legacy names governance-glossary-version,
- *  governance-term-version, governance-term-version-tab). Other kinds
- *  stay on GovernanceVersionView:
- *  governance-domain-version, governance-classification-version,
- *  governance-tag-version, quality-test-case-version,
- *  quality-test-case-version-tab.
+ *  governance-term-version, governance-term-version-tab).
+ *  classification-official-version is official TAG_VERSION
+ *  `/tags/:fqn/versions/:version`. Leftover
+ *  governance-classification-version resolves onto that official
+ *  FQN route. Leftover governance-tag-version resolves onto
+ *  official /tag/:fqn. Other leftover kinds stay on
+ *  GovernanceVersionView: governance-domain-version,
+ *  quality-test-case-version, quality-test-case-version-tab.
  */
 export type GovernanceVersionKind = 'domain' | 'glossary' | 'term' | 'classification' | 'tag' | 'testCase';
 
@@ -58,13 +56,14 @@ export function getGlossaryTermVersionPath(id: string, version: string, tab?: st
   return tab ? `${base}/${encodeURIComponent(tab)}` : base;
 }
 
-export function getClassificationVersionPath(id: string, version: string): string {
-  return `/governance/classifications/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`;
+export function getClassificationVersionPath(fqn: string, version: string): string {
+  // Official TAG_VERSION / getClassificationVersionsPath.
+  return `/tags/${encodeURIComponent(fqn)}/versions/${encodeURIComponent(version)}`;
 }
 
-// M-Next A4: official TAG_VERSION (/tags/:fqn/versions/:version,
-// constants.ts:201) is the generic entity-version route, not a tag-specific
-// page — the product wires it the same way as the classification one.
+// Official TagPage has no version route. This leftover builder is kept
+// only so older callers can still name the path that now resolves onto
+// official `/tag/:fqn`. Do not add `/tag/:fqn/versions/:version`.
 export function getTagVersionPath(id: string, version: string): string {
   return `/governance/tags/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`;
 }

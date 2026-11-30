@@ -20,15 +20,19 @@ import WidgetTagsCell from '@/components/shared/widgets/WidgetTagsCell.vue';
 import WidgetTierCell from '@/components/shared/widgets/WidgetTierCell.vue';
 import { useEntityPermissions } from '@/composables/useEntityPermissions';
 import { usePermissionStore } from '@/stores/permissions';
-import AssetActivityPanel from '@/features/crud/AssetActivityPanel.vue';
+import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import FormModal from '@/components/shared/FormModal.vue';
 import { createGlossary, deleteGlossary, exportGlossaryInCSVFormat, getGlossary, listGlossaries, patchGlossary, updateGlossary } from '@/api/glossaries';
+import { setFieldPatch } from '@/admin/jsonPatch';
+import GovernanceManageMenu, { type GovernanceManageMenuItem } from '@/components/governance/GovernanceManageMenu.vue';
+import ImportOntologyModal from '@/components/governance/ImportOntologyModal.vue';
+import RenameDisplayNameModal from '@/components/governance/RenameDisplayNameModal.vue';
 import { markCsvJobOwned } from '@/api/csvJobs';
 import { latestGovernanceVersionPath } from '@/api/governanceVersions';
 import { getGlossaryVersionPath } from '@/catalog/versionPaths';
 import { listEntityActivity } from '@/api/activity';
 import { listConversations } from '@/api/conversations';
-import { listTasks } from '@/api/tasks';
+import { getTaskCounts, listTasks } from '@/api/tasks';
 import { toEntityLink } from '@/quality/entityLink';
 import type { ActivityEvent, CollaborationTask, Conversation } from '@/types/collaboration';
 import { confirmDelete } from '@/features/crud/confirmDelete';
@@ -37,6 +41,8 @@ import { fetchGlossaryGraphData } from '@/features/ontology/glossaryGraph';
 import type { OntologyGraphData } from '@/features/ontology/ontologyGraph';
 import OntologyGraphCanvas from '@/features/ontology/OntologyGraphCanvas.vue';
 import { governanceTabsFor } from '@/catalog/governanceTabs';
+import { GLOSSARY_TAB_ALIASES, GlossaryTabs } from '@/composables/glossaryTabs';
+import { useOfficialGlossaryTab } from '@/composables/useOfficialGlossaryTab';
 import { DetailWidgetKeys } from '@/catalog/detailWidgetDispatch';
 import GenericTab from '@/components/customize/GenericTab.vue';
 import { resolveWidgetLayout, isLargeWidget } from '@/composables/customizeWidgetLayout';
@@ -57,7 +63,7 @@ import { loadGovernanceCatalog, type GovernanceCatalog } from '@/governance/cata
 import type { EntityRef, TagRef } from '@/types/api';
 import type { Glossary, GlossaryTerm } from '@/types/governance';
 
-const props = defineProps<{ id?: string }>();
+const props = defineProps<{ id?: string; embedded?: boolean }>();
 const { t } = useI18n();
 const router = useRouter();
 
@@ -70,7 +76,17 @@ const residualNotes = ref<string[]>([]);
 const glossaries = ref<Glossary[]>([]);
 const glossary = ref<Glossary | null>(null);
 const terms = ref<GlossaryTerm[]>([]);
-const activeTab = ref('terms');
+const { activeTab } = useOfficialGlossaryTab(GlossaryTabs.TERMS, GLOSSARY_TAB_ALIASES);
+
+function isActivityTab(key: string): boolean {
+  return key === GlossaryTabs.ACTIVITY_FEED || key === 'activity';
+}
+function isRelationsTab(key: string): boolean {
+  return key === GlossaryTabs.RELATIONS_GRAPH || key === 'relations';
+}
+function isReviewTab(key: string): boolean {
+  return key === GlossaryTabs.REVIEW;
+}
 
 /**
  * D-4: the composable fetches the glossary's permissions by FQN and
@@ -135,7 +151,12 @@ const canEditCertification = computed(
 const canExportGlossary = computed(
   () => permissionStore.isAdminUser || glossaryPermissions.canEditAll.value,
 );
+const canRenameGlossary = computed(
+  () => permissionStore.isAdminUser || glossaryPermissions.canEditDisplayName.value,
+);
 const isExporting = ref(false);
+const isRenameOpen = ref(false);
+const isOntologyImportOpen = ref(false);
 
 /**
  * B2-G6 official handleGlossaryExportClick (pin GlossaryHeader): async
@@ -159,6 +180,84 @@ async function onExportGlossary(): Promise<void> {
     isExporting.value = false;
   }
 }
+
+function onImportGlossary(): void {
+  if (!glossary.value) {
+    return;
+  }
+  const fqn = glossary.value.fullyQualifiedName || glossary.value.name;
+  void router.push({ name: 'bulk-import', params: { entityType: 'glossary', fqn } });
+}
+
+async function onRenameGlossary(payload: { name: string; displayName: string }): Promise<void> {
+  if (!glossary.value) {
+    return;
+  }
+  const previous = glossary.value.displayName;
+  glossary.value = { ...glossary.value, displayName: payload.displayName };
+  try {
+    await patchGlossary(
+      glossary.value.id,
+      setFieldPatch('/displayName', previous, payload.displayName),
+    );
+  } catch (error) {
+    glossary.value = { ...glossary.value, displayName: previous };
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
+const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
+  if (!glossary.value) {
+    return [];
+  }
+  const items: GovernanceManageMenuItem[] = [];
+  if (canExportGlossary.value) {
+    items.push(
+      {
+        key: 'export-button',
+        id: 'export-button',
+        name: t('label.export'),
+        description: t('message.export-entity-help', { entity: t('label.glossary-term-lowercase-plural') }),
+        onClick: () => { void onExportGlossary(); },
+      },
+      {
+        key: 'import-button',
+        id: 'import-button',
+        name: t('label.import'),
+        description: t('message.import-entity-help', { entity: t('label.glossary-term-lowercase') }),
+        onClick: onImportGlossary,
+      },
+      {
+        key: 'import-ontology-button',
+        id: 'import-ontology-button',
+        name: t('label.import-ontology'),
+        description: t('message.import-ontology-help'),
+        onClick: () => { isOntologyImportOpen.value = true; },
+      },
+    );
+  }
+  if (canRenameGlossary.value) {
+    items.push({
+      key: 'rename-button',
+      id: 'rename-button',
+      name: t('label.rename'),
+      description: t('message.rename-entity', { entity: t('label.glossary') }),
+      onClick: () => { isRenameOpen.value = true; },
+    });
+  }
+  if (canDeleteGlossary.value) {
+    items.push({
+      key: 'delete-button',
+      id: 'delete-button',
+      name: t('label.delete'),
+      description: t('message.delete-entity-type-action-description', { entityType: t('label.glossary') }),
+      danger: true,
+      onClick: () => { void onDeleteGlossary(); },
+    });
+  }
+  return items;
+});
+
 watch(
   () => glossaryPermissions.error.value,
   (error) => {
@@ -177,10 +276,38 @@ watch(
 // glossary, never eagerly on the terms tab.
 const activityEvents = ref<ActivityEvent[]>([]);
 const activityConversations = ref<Conversation[]>([]);
-const activityTasks = ref<CollaborationTask[]>([]);
 const activityError = ref('');
 const activityLoadedFor = ref('');
 const activityLoading = ref(false);
+const reviewTasks = ref<CollaborationTask[]>([]);
+const reviewCount = ref(0);
+const reviewError = ref('');
+const reviewLoadedFor = ref('');
+const reviewLoading = ref(false);
+
+async function loadReview(): Promise<void> {
+  const current = glossary.value;
+  const fqn = current?.fullyQualifiedName || current?.name;
+  if (!fqn || reviewLoadedFor.value === current?.id || reviewLoading.value) {
+    return;
+  }
+  reviewLoading.value = true;
+  reviewError.value = '';
+  try {
+    const aboutEntity = toEntityLink('glossary', fqn);
+    const [taskPage, counts] = await Promise.all([
+      listTasks({ aboutEntity, limit: 20 }).catch(() => ({ data: [] as CollaborationTask[] })),
+      getTaskCounts({ aboutEntity }).catch(() => ({ open: 0 })),
+    ]);
+    reviewTasks.value = taskPage.data;
+    reviewCount.value = counts.open ?? taskPage.data.length;
+    reviewLoadedFor.value = current?.id ?? '';
+  } catch (error) {
+    reviewError.value = error instanceof Error ? error.message : t('crud.loadFailed');
+  } finally {
+    reviewLoading.value = false;
+  }
+}
 
 async function loadActivity(): Promise<void> {
   const current = glossary.value;
@@ -191,18 +318,14 @@ async function loadActivity(): Promise<void> {
   activityLoading.value = true;
   activityError.value = '';
   try {
-    const [activityPage, conversationPage, taskPage] = await Promise.all([
+    const [activityPage, conversationPage] = await Promise.all([
       listEntityActivity('glossary', fqn).catch(() => ({ data: [] as ActivityEvent[] })),
       listConversations({ entityLink: toEntityLink('glossary', fqn), limit: 20 }).catch(
         () => ({ data: [] as Conversation[] }),
       ),
-      listTasks({ aboutEntity: toEntityLink('glossary', fqn), limit: 20 }).catch(
-        () => ({ data: [] as CollaborationTask[] }),
-      ),
     ]);
     activityEvents.value = activityPage.data;
     activityConversations.value = conversationPage.data;
-    activityTasks.value = taskPage.data;
     activityLoadedFor.value = current?.id ?? '';
   } catch (error) {
     activityError.value = error instanceof Error ? error.message : t('crud.loadFailed');
@@ -212,10 +335,13 @@ async function loadActivity(): Promise<void> {
 }
 
 watch(activeTab, (tab) => {
-  if (tab === 'activity') {
+  if (isActivityTab(tab)) {
     void loadActivity();
   }
-  if (tab === 'relations') {
+  if (isReviewTab(tab)) {
+    void loadReview();
+  }
+  if (isRelationsTab(tab)) {
     void loadRelations();
   }
 });
@@ -291,7 +417,7 @@ const activeId = computed(() => props.id || glossary.value?.id || '');
  *  tasks) once loaded — never a hard-coded 0. The relations pane stays
  *  an honest residual (see the A3 note below). */
 const activityCount = computed(
-  () => activityEvents.value.length + activityConversations.value.length + activityTasks.value.length,
+  () => activityEvents.value.length + activityConversations.value.length,
 );
 // C-4 consume side: the selected persona's Glossary page replaces
 // these tabs (official `getDetailsTabWithNewLabel` — see
@@ -308,9 +434,11 @@ const glossaryTabs = computed(() =>
       label:
         tab.key === 'terms'
           ? termCountLabel.value
-          : tab.key === 'activity'
+          : isActivityTab(tab.key)
             ? t(tab.labelKey, { count: activityCount.value })
-            : t(tab.labelKey),
+            : isReviewTab(tab.key)
+              ? t(tab.labelKey, { count: reviewCount.value })
+              : t(tab.labelKey),
     })),
     customizedPage.value?.tabs,
   ),
@@ -427,7 +555,6 @@ async function loadDetail(id: string): Promise<void> {
   residualNotes.value = [];
   activityEvents.value = [];
   activityConversations.value = [];
-  activityTasks.value = [];
   activityError.value = '';
   activityLoadedFor.value = '';
   relationsGraph.value = null;
@@ -445,10 +572,13 @@ async function loadDetail(id: string): Promise<void> {
         detailError.value = error instanceof Error ? error.message : t('crud.loadFailed');
       }
     }
-    if (activeTab.value === 'activity') {
+    if (isActivityTab(activeTab.value) || isReviewTab(activeTab.value)) {
       await loadActivity();
     }
-    if (activeTab.value === 'relations') {
+    if (isReviewTab(activeTab.value)) {
+      await loadReview();
+    }
+    if (isRelationsTab(activeTab.value)) {
       await loadRelations();
     }
   } catch (error) {
@@ -768,8 +898,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="glossary" data-testid="glossary-workspace">
-    <aside class="glossary__pane glossary__pane--list" data-testid="glossary-list-pane">
+  <div class="glossary" :class="{ 'glossary--embedded': embedded }" data-testid="glossary-workspace">
+    <aside v-if="!embedded" class="glossary__pane glossary__pane--list" data-testid="glossary-list-pane">
       <div class="glossary__list-head">
         <Typography.Text strong>{{ t('nav.glossary') }}</Typography.Text>
         <Button
@@ -853,9 +983,10 @@ onMounted(() => {
                 {{ t('governance.glossaries.addTerm') }}
               </Button>
               <Button data-testid="glossary-versions" @click="onOpenVersions">{{ t('governance.versions.openVersions') }}</Button>
-              <Button data-testid="export-glossary" :disabled="!glossary || !canExportGlossary || isExporting" @click="onExportGlossary">{{ t('label.export') }}</Button>
-              <Button data-testid="edit-glossary" :disabled="!glossary || !canEditGlossary" @click="openEdit">{{ t('crud.edit') }}</Button>
-              <Button danger data-testid="delete-glossary" :disabled="!glossary || !canDeleteGlossary" @click="onDeleteGlossary">{{ t('crud.delete') }}</Button>
+              <GovernanceManageMenu
+                :items="manageMenuItems"
+                :entity-label="t('label.glossary')"
+              />
             </Space>
           </div>
 
@@ -966,7 +1097,7 @@ onMounted(() => {
                 </template>
               </GenericTab>
               <template v-else>
-              <template v-if="tab.key === 'relations'">
+              <template v-if="isRelationsTab(tab.key)">
                 <Spin :spinning="relationsLoading" data-testid="glossary-relations-loading">
                   <Alert v-if="relationsError" type="error" show-icon :message="relationsError" />
                   <OntologyGraphCanvas
@@ -981,29 +1112,19 @@ onMounted(() => {
                   />
                 </Spin>
               </template>
-              <template v-else-if="tab.key === 'activity'">
-                <Spin :spinning="activityLoading" data-testid="glossary-activity-loading">
-                  <Alert v-if="activityError" type="error" show-icon :message="activityError" />
-                  <AssetActivityPanel
-                    :activity="activityEvents"
-                    :conversations="activityConversations"
-                    :collaboration-error="''"
-                    entity-type="glossary"
-                    :fqn="glossary.fullyQualifiedName || glossary.name"
-                  />
-                  <Typography.Title :level="5" style="margin-top: 24px">
-                    {{ t('governance.glossaries.tasksTitle') }}
-                  </Typography.Title>
+              <template v-else-if="isReviewTab(tab.key)">
+                <Spin :spinning="reviewLoading" data-testid="glossary-review-loading">
+                  <Alert v-if="reviewError" type="error" show-icon :message="reviewError" />
                   <Table
                     row-key="id"
-                    data-testid="glossary-tasks-table"
+                    data-testid="glossary-review-tasks"
                     :columns="[
                       { title: t('crud.name'), dataIndex: 'displayName', key: 'name' },
                       { title: t('governance.glossaries.taskType'), dataIndex: 'type', key: 'type' },
                       { title: t('governance.glossaries.taskStatus'), dataIndex: 'status', key: 'status' },
                     ]"
                     :data-source="
-                      activityTasks.map((task) => ({
+                      reviewTasks.map((task) => ({
                         ...task,
                         displayName: task.displayName || task.name || task.id,
                       }))
@@ -1012,9 +1133,22 @@ onMounted(() => {
                     size="small"
                   />
                   <Empty
-                    v-if="!activityLoading && !activityTasks.length"
+                    v-if="!reviewLoading && !reviewTasks.length"
                     :description="t('governance.glossaries.tasksEmpty')"
-                    data-testid="glossary-tasks-empty"
+                    data-testid="glossary-review-empty"
+                  />
+                </Spin>
+              </template>
+              <template v-else-if="isActivityTab(tab.key)">
+                <Spin :spinning="activityLoading" data-testid="glossary-activity-loading">
+                  <Alert v-if="activityError" type="error" show-icon :message="activityError" />
+                  <ActivityFeedTab
+                    :active="isActivityTab(activeTab)"
+                    :activity="activityEvents"
+                    :conversations="activityConversations"
+                    :collaboration-error="''"
+                    entity-type="glossary"
+                    :fqn="glossary.fullyQualifiedName || glossary.name"
                   />
                 </Spin>
               </template>
@@ -1230,6 +1364,19 @@ onMounted(() => {
       </Form.Item>
     </Form>
   </FormModal>
+  <RenameDisplayNameModal
+    v-if="glossary && isRenameOpen"
+    v-model:open="isRenameOpen"
+    :name="glossary.name"
+    :display-name="glossary.displayName"
+    @save="onRenameGlossary"
+  />
+  <ImportOntologyModal
+    v-if="isOntologyImportOpen"
+    v-model:open="isOntologyImportOpen"
+    :glossary-name="glossary?.fullyQualifiedName || glossary?.name || ''"
+    @success="() => { if (id) void loadDetail(id); }"
+  />
 </template>
 
 <style scoped>
@@ -1239,6 +1386,9 @@ onMounted(() => {
   gap: 12px;
   align-items: stretch;
   min-height: calc(100vh - 120px);
+}
+.glossary--embedded {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
 }
 .glossary__pane {
   border: 1px solid var(--sm-border-secondary);

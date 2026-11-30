@@ -168,4 +168,30 @@ describe('conversations API', () => {
     expect(unreacted.reactions).toEqual([]);
     expect(lastFetch().init?.method).toBe('DELETE');
   });
+
+  it('passes official userId, filterType and includeFields on GET /v1/conversations', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ data: [], paging: { total: 0 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    await listConversations({
+      userId: 'u1',
+      filterType: 'OWNER_OR_FOLLOWS',
+      includeFields: true,
+      limit: 20,
+    });
+    const url = lastFetch().url;
+    expect(url).toContain('/api/v1/conversations');
+    expect(url).toContain('userId=u1');
+    expect(url).toContain('filterType=OWNER_OR_FOLLOWS');
+    expect(url).toContain('includeFields=true');
+    expect(url).not.toContain('entityLink=');
+  });
+
+
 });

@@ -73,6 +73,17 @@ const props = defineProps<{
    * relations callers are unaffected.
    */
   settings?: OntologyGraphSettings;
+  /**
+   * Official OntologyGraphG6 click handlers. Unset keeps the existing
+   * explorer/browser read-only selection path. Official query-result
+   * mounts pass no-ops (`onNodeClick={NO_OP}` / `onNodeDoubleClick={NO_OP}`
+   * / `onPaneClick={NO_OP}`); edge clicks have no official query-result
+   * selection path either, so that mount also passes a no-op.
+   */
+  onNodeClick?: (nodeId: string) => void;
+  onNodeDoubleClick?: (nodeId: string) => void;
+  onPaneClick?: () => void;
+  onEdgeClick?: (edgeId: string) => void;
 }>();
 
 const emit = defineEmits<{
@@ -262,6 +273,10 @@ function clearReadOnlySelection(): void {
 }
 
 function onNodeClick(nodeId: string): void {
+  if (props.onNodeClick) {
+    props.onNodeClick(nodeId);
+    return;
+  }
   if (props.canEdit) {
     if (edit.armedFromId() === null && edit.pendingRelation() === null) {
       edit.startArm(nodeId);
@@ -279,12 +294,20 @@ function onNodeClick(nodeId: string): void {
 }
 
 function onNodeDblClick(nodeId: string): void {
+  if (props.onNodeDoubleClick) {
+    props.onNodeDoubleClick(nodeId);
+    return;
+  }
   if (!props.canEdit) {
     emit('node-dblclick', nodeId);
   }
 }
 
 function onEdgeClick(edgeId: string): void {
+  if (props.onEdgeClick) {
+    props.onEdgeClick(edgeId);
+    return;
+  }
   if (props.canEdit) {
     return;
   }
@@ -300,6 +323,10 @@ function onEdgeClick(edgeId: string): void {
 }
 
 function onCanvasClick(): void {
+  if (props.onPaneClick) {
+    props.onPaneClick();
+    return;
+  }
   if (props.canEdit) {
     edit.cancel();
     syncEditState();

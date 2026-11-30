@@ -40,6 +40,8 @@ export const SOCKET_CHANNELS = {
   CACHE_WARMUP_JOB: 'cacheWarmupJobStatus',
   /** Pin SOCKET_EVENTS.BULK_ASSETS_CHANNEL (constants.ts:367): column bulk-update progress. */
   BULK_ASSETS: 'bulkAssetsChannel',
+  /** Pin SOCKET_EVENTS.MOVE_GLOSSARY_TERM_CHANNEL: glossary term moveAsync job result. */
+  MOVE_GLOSSARY_TERM: 'moveGlossaryTermChannel',
 } as const;
 
 export type SocketChannel = (typeof SOCKET_CHANNELS)[keyof typeof SOCKET_CHANNELS];

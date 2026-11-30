@@ -137,6 +137,16 @@ describe('GlossaryTermDetailView tabs + widget grid (B-7)', () => {
         if (url.includes('/v1/docStore/name/')) {
           return doc ? jsonResponse(doc) : new Response('not found', { status: 404 });
         }
+        if (url.includes('/v1/permissions/glossaryTerm')) {
+          return jsonResponse({
+            resource: 'glossaryTerm',
+            permissions: [
+              { operation: 'EditAll', access: 'allow' },
+              { operation: 'EditDisplayName', access: 'allow' },
+              { operation: 'Delete', access: 'allow' },
+            ],
+          });
+        }
         return new Response('not found', { status: 404 });
       }),
     );
@@ -202,8 +212,16 @@ describe('GlossaryTermDetailView tabs + widget grid (B-7)', () => {
     expect(wrapper.find('[data-testid="term-children-table"]').text()).toContain('ARR');
     expect(wrapper.find('[data-testid="term-assets-tab"]').text()).toContain('orders');
     expect(wrapper.find('[data-testid="term-versions"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="edit-term"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="delete-term"]').exists()).toBe(true);
+    const manage = wrapper.find('[data-testid="manage-button"]');
+    expect(manage.exists()).toBe(true);
+    await manage.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="rename-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="edit-style-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="change-parent-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="delete-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="edit-term"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="delete-term"]').exists()).toBe(false);
     // Batch 6: overview is an unconditional-mount tab — with no
     // customized page the grid mounts with the default layout and the
     // legacy Descriptions pane is gone (no .ant-descriptions-row

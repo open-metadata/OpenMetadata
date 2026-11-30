@@ -65,9 +65,18 @@ async function mountDetail(path: string, definitionStatus = 200) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/govern/workflows', name: 'workflows', component: { template: '<div>list</div>' } },
+      { path: '/workflows', name: 'workflows', component: { template: '<div>list</div>' } },
       {
-        path: '/govern/workflows/:fqn',
+        path: '/workflows/:fqn',
+        redirect: (to) => ({
+          name: 'workflow-detail',
+          params: { fqn: to.params.fqn, tab: 'workflow' },
+          query: to.query,
+          hash: to.hash,
+        }),
+      },
+      {
+        path: '/workflows/:fqn/:tab',
         name: 'workflow-detail',
         component: WorkflowDetailView,
       },
@@ -99,7 +108,7 @@ describe('WorkflowDetailView', () => {
   });
 
   it('renders the builder header, tabs and canvas nodes', { timeout: 15000 }, async () => {
-    const { wrapper } = await mountDetail('/govern/workflows/approve-glossary-term');
+    const { wrapper } = await mountDetail('/workflows/approve-glossary-term/workflow');
     expect(wrapper.find('[data-testid="workflow-detail"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="workflow-title"]').text()).toBe(
       'Approve Glossary Term',
@@ -117,7 +126,7 @@ describe('WorkflowDetailView', () => {
 
   it('shows the edit controls in edit mode', { timeout: 15000 }, async () => {
     const { wrapper } = await mountDetail(
-      '/govern/workflows/approve-glossary-term?mode=edit',
+      '/workflows/approve-glossary-term/workflow?mode=edit',
     );
     expect(wrapper.find('[data-testid="edit-workflow-button"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="cancel-workflow-button"]').exists()).toBe(true);
@@ -127,7 +136,7 @@ describe('WorkflowDetailView', () => {
 
   it('loads execution history on the history tab without changing the URL', { timeout: 15000 }, async () => {
     const { wrapper, router } = await mountDetail(
-      '/govern/workflows/approve-glossary-term',
+      '/workflows/approve-glossary-term/workflow',
     );
     const before = router.currentRoute.value.fullPath;
     await wrapper.find('[data-testid="workflow-execution-history"]').trigger('click');
@@ -137,6 +146,7 @@ describe('WorkflowDetailView', () => {
     );
     expect(wrapper.find('[data-testid="related-entity-link"]').text()).toBe('orders');
     expect(router.currentRoute.value.fullPath).toBe(before);
+    expect(router.currentRoute.value.params.tab).toBe('workflow');
     await wrapper.find('[data-testid="workflow-builder-tab"]').trigger('click');
     await flushPromises();
     expect(wrapper.findAll('.vue-flow__node')).toHaveLength(4);
@@ -144,7 +154,9 @@ describe('WorkflowDetailView', () => {
   });
 
   it('opens the start-node configuration when a canvas node is clicked', { timeout: 15000 }, async () => {
-    const { wrapper } = await mountDetail('/govern/workflows/approve-glossary-term?mode=edit');
+    const { wrapper } = await mountDetail(
+      '/workflows/approve-glossary-term/workflow?mode=edit',
+    );
     const nodes = wrapper.findAll('.vue-flow__node');
     expect(nodes.length).toBe(4);
     await nodes[0].trigger('click');
@@ -156,16 +168,49 @@ describe('WorkflowDetailView', () => {
     ).toBe('Start Node Configuration');
   });
 
-  it('renders at the tab-less canonical route: no tab param, builder tab by default', { timeout: 15000 }, async () => {
-    const { wrapper, router } = await mountDetail('/govern/workflows/approve-glossary-term');
-    expect(router.currentRoute.value.params.tab).toBeUndefined();
+  it('renders on the official /workflows/:fqn/:tab path with default tab workflow', { timeout: 15000 }, async () => {
+    const { wrapper, router } = await mountDetail(
+      '/workflows/approve-glossary-term/workflow',
+    );
+    expect(router.currentRoute.value.params.tab).toBe('workflow');
     expect(router.currentRoute.value.params.fqn).toBe('approve-glossary-term');
     expect(wrapper.findAll('.vue-flow__node')).toHaveLength(4);
     expect(wrapper.find('[data-testid="workflow-builder-tab"]').exists()).toBe(true);
+    const tabs = wrapper.findComponent(Tabs);
+    expect(tabs.props('activeKey')).toBe('workflow-builder');
+  });
+
+  it('redirects the tab-less /workflows/:fqn path onto official tab workflow', { timeout: 15000 }, async () => {
+    const { wrapper, router } = await mountDetail('/workflows/approve-glossary-term');
+    expect(router.currentRoute.value.name).toBe('workflow-detail');
+    expect(router.currentRoute.value.params).toMatchObject({
+      fqn: 'approve-glossary-term',
+      tab: 'workflow',
+    });
+    expect(wrapper.find('[data-testid="workflow-builder-tab"]').exists()).toBe(true);
+  });
+
+  it('ignores an unused official URL tab such as configuration and still shows the builder', { timeout: 15000 }, async () => {
+    // Official WorkflowDetailsTabs.CONFIGURATION exists, but no official
+    // page reads params.tab or renders a configuration tab
+    // (WorkflowBuilder.tsx uses useFqn() only).
+    const { wrapper, router } = await mountDetail(
+      '/workflows/approve-glossary-term/configuration',
+    );
+    expect(router.currentRoute.value.params.tab).toBe('configuration');
+    const tabs = wrapper.findComponent(Tabs);
+    expect(tabs.props('activeKey')).toBe('workflow-builder');
+    expect(wrapper.findAll('.vue-flow__node')).toHaveLength(4);
+    await wrapper.find('[data-testid="workflow-execution-history"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.params.tab).toBe('configuration');
+    expect(wrapper.find('[data-testid="workflow-status-badge-run-1"]').text()).toBe(
+      'Success',
+    );
   });
 
   it('renders no back link: the shell breadcrumb replaces it', { timeout: 15000 }, async () => {
-    const { wrapper } = await mountDetail('/govern/workflows/approve-glossary-term');
+    const { wrapper } = await mountDetail('/workflows/approve-glossary-term/workflow');
     expect(wrapper.find('[data-testid="workflow-detail-back"]').exists()).toBe(false);
   });
 
@@ -182,14 +227,14 @@ describe('WorkflowDetailView', () => {
     expect(source).not.toContain("'configuration'");
     expect(source).toContain("key=\"workflow-builder\"");
     expect(source).toContain("key=\"execution-history\"");
-    const { wrapper } = await mountDetail('/govern/workflows/approve-glossary-term');
+    const { wrapper } = await mountDetail('/workflows/approve-glossary-term/workflow');
     const tabs = wrapper.findComponent(Tabs);
     expect(tabs.props('activeKey')).toBe('workflow-builder');
   });
 
   it('renders the forbidden card when the definition load is forbidden', { timeout: 15000 }, async () => {
     const { wrapper } = await mountDetail(
-      '/govern/workflows/approve-glossary-term',
+      '/workflows/approve-glossary-term/workflow',
       403,
     );
     expect(wrapper.find('[data-testid="workflow-detail-forbidden"]').exists()).toBe(true);
@@ -197,7 +242,7 @@ describe('WorkflowDetailView', () => {
 
   it('renders an error card with a retry when the definition load fails', { timeout: 15000 }, async () => {
     const { wrapper } = await mountDetail(
-      '/govern/workflows/approve-glossary-term',
+      '/workflows/approve-glossary-term/workflow',
       500,
     );
     expect(wrapper.find('[data-testid="workflow-detail-error"]').exists()).toBe(true);
@@ -205,16 +250,16 @@ describe('WorkflowDetailView', () => {
   });
 
   it('renders the single-item Classic breadcrumb above the header', { timeout: 15000 }, async () => {
-    const { wrapper } = await mountDetail('/govern/workflows/approve-glossary-term');
+    const { wrapper } = await mountDetail('/workflows/approve-glossary-term/workflow');
     // Pin Classic (WorkflowBuilder :552-562): one crumb, the list label
-    // linked to the list path — no Settings/category prefix.
+    // linked to the official list path — no Settings/category prefix.
     const crumb = wrapper.find('[data-testid="sm-breadcrumb"]');
     expect(crumb.exists()).toBe(true);
     expect(crumb.findAll('li')).toHaveLength(1);
     const links = crumb.findAll('a');
     expect(links).toHaveLength(1);
     expect(links[0].text()).toBe('Workflows');
-    expect(links[0].attributes('href')).toBe('/govern/workflows');
+    expect(links[0].attributes('href')).toBe('/workflows');
     // Above the header: the breadcrumb precedes the workflow title in
     // document order (pin renderPage renders TitleBreadcrumb first).
     const title = wrapper.find('[data-testid="workflow-title"]');
@@ -227,7 +272,7 @@ describe('WorkflowDetailView', () => {
 
   it('renders the same single-item breadcrumb above the load-error card', { timeout: 15000 }, async () => {
     const { wrapper } = await mountDetail(
-      '/govern/workflows/approve-glossary-term',
+      '/workflows/approve-glossary-term/workflow',
       500,
     );
     expect(wrapper.find('[data-testid="workflow-detail-error"]').exists()).toBe(true);
@@ -236,6 +281,6 @@ describe('WorkflowDetailView', () => {
     const links = crumb.findAll('a');
     expect(links).toHaveLength(1);
     expect(links[0].text()).toBe('Workflows');
-    expect(links[0].attributes('href')).toBe('/govern/workflows');
+    expect(links[0].attributes('href')).toBe('/workflows');
   });
 });

@@ -27,10 +27,11 @@ describe('versionPaths', () => {
     expect(getGlossaryTermVersionPath('t1', '0.3', 'overview')).toBe(
       '/glossary-term/t1/versions/0.3/overview',
     );
-    expect(getClassificationVersionPath('c1', '0.1')).toBe(
-      '/governance/classifications/c1/versions/0.1',
+    expect(getClassificationVersionPath('PII', '0.1')).toBe('/tags/PII/versions/0.1');
+    expect(getGovernanceVersionPath('classification', 'PII', '0.1')).toBe(
+      '/tags/PII/versions/0.1',
     );
-    // M-Next A4: official TAG_VERSION is the generic entity-version route.
+    // Leftover tag version path only: official TagPage has no versions route.
     expect(getTagVersionPath('t1', '0.1')).toBe('/governance/tags/t1/versions/0.1');
     expect(getGovernanceVersionPath('tag', 't1', '0.1')).toBe('/governance/tags/t1/versions/0.1');
     expect(getGovernanceDetailPath('tag', 't1')).toBe('/governance/tags/t1');

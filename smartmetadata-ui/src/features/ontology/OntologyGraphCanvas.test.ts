@@ -162,6 +162,42 @@ describe('OntologyGraphCanvas', () => {
     expect(wrapper.emitted('select-node')).toEqual([['a']]);
   });
 
+  it('official no-op click handlers skip the read-only selection path', async () => {
+    const onNodeClick = vi.fn();
+    const onNodeDoubleClick = vi.fn();
+    const onPaneClick = vi.fn();
+    const onEdgeClick = vi.fn();
+    const { wrapper, instance } = await mountCanvas({
+      canEdit: false,
+      graph: graphWithEdge,
+      onNodeClick,
+      onNodeDoubleClick,
+      onPaneClick,
+      onEdgeClick,
+    });
+
+    instance.handlers['node:click']?.({ target: { id: 'a' } });
+    await wrapper.vm.$nextTick();
+    expect(onNodeClick).toHaveBeenCalledWith('a');
+    expect(wrapper.emitted('select-node')).toBeUndefined();
+    expect(wrapper.find('[data-testid="ontology-graph-selected"]').exists()).toBe(false);
+
+    instance.handlers['node:dblclick']?.({ target: { id: 'a' } });
+    await wrapper.vm.$nextTick();
+    expect(onNodeDoubleClick).toHaveBeenCalledWith('a');
+    expect(wrapper.emitted('node-dblclick')).toBeUndefined();
+
+    instance.handlers['edge:click']?.({ target: { id: 'a->b:subClassOf' } });
+    await wrapper.vm.$nextTick();
+    expect(onEdgeClick).toHaveBeenCalledWith('a->b:subClassOf');
+    expect(wrapper.emitted('select-edge')).toBeUndefined();
+
+    instance.handlers['canvas:click']?.({});
+    await wrapper.vm.$nextTick();
+    expect(onPaneClick).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('canvas-click')).toBeUndefined();
+  });
+
   it('read-only clicks select, double-click opens detail, edge click selects the edge, canvas click clears', async () => {
     const { wrapper, instance } = await mountCanvas({ canEdit: false, graph: graphWithEdge });
     instance.handlers['node:click']?.({ target: { id: 'a' } });

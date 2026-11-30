@@ -18,6 +18,8 @@ import {
   getTaskCounts,
   listDataAccessRequests,
   listMyAssignedTasks,
+  listMyCreatedTasks,
+  listMyVisibleTasks,
   listTasks,
   patchTask,
   resolveTask,
@@ -505,4 +507,41 @@ describe('tasks API', () => {
     expect(task.resolution?.resolvedAt).toBe(1701686128000);
     expect(task.resolution?.comment).toBe('looks right');
   });
+
+  it('lists tasks with official assignee / createdBy / mentionedUser query params', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ data: [], paging: { total: 0 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    await listTasks({ assignee: 'bob', statusGroup: 'open', limit: 50 });
+    expect(lastFetch().url).toContain('/api/v1/tasks');
+    expect(lastFetch().url).toContain('assignee=bob');
+    await listTasks({ createdBy: 'alice', statusGroup: 'open' });
+    expect(lastFetch().url).toContain('createdBy=alice');
+    await listTasks({ mentionedUser: 'alice' });
+    expect(lastFetch().url).toContain('mentionedUser=alice');
+  });
+
+  it('lists my visible and created tasks from official /v1/tasks/visible and /v1/tasks/created', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ data: [], paging: { total: 0 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    await listMyVisibleTasks({ statusGroup: 'open', fields: 'assignees,createdBy,about,comments,payload', limit: 50 });
+    expect(new URL(lastFetch().url, 'http://local').pathname).toBe('/api/v1/tasks/visible');
+    await listMyCreatedTasks({ statusGroup: 'open', limit: 50 });
+    expect(new URL(lastFetch().url, 'http://local').pathname).toBe('/api/v1/tasks/created');
+  });
+
+
 });

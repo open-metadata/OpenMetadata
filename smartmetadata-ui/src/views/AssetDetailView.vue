@@ -77,7 +77,7 @@ import {
   usageToPoints,
 } from '@/features/charts/series';
 import { seriesWindow, type ChartSeries } from '@/features/charts/types';
-import AssetActivityPanel from '@/features/crud/AssetActivityPanel.vue';
+import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import AssetCustomPropertiesPanel from '@/features/crud/AssetCustomPropertiesPanel.vue';
 import AssetOverviewFields from '@/features/crud/AssetOverviewFields.vue';
 import AssetRelatedPanel from '@/features/crud/AssetRelatedPanel.vue';
@@ -2313,7 +2313,8 @@ onMounted(() => {
             </template>
           </GenericTab>
           <template v-else>
-            <AssetActivityPanel
+            <ActivityFeedTab
+              :active="activeTab === 'activity_feed' || activeTab === 'activity'"
               :activity="activity"
               :conversations="conversations"
               :collaboration-error="collaborationError"
@@ -2379,7 +2380,8 @@ onMounted(() => {
             </template>
           </GenericTab>
           <template v-else>
-            <AssetActivityPanel
+            <ActivityFeedTab
+              :active="activeTab === 'activity_feed' || activeTab === 'activity'"
               :activity="activity"
               :conversations="conversations"
               :collaboration-error="collaborationError"

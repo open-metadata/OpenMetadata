@@ -12,9 +12,12 @@ import { persistSession } from '@/auth/token';
 import {
   createOntology,
   getOntology,
+  patchOntology,
+  getOntologyByName,
   getOntologyConcept,
   getOntologyConceptBindings,
   getOntologyPackSample,
+  previewNativeOntologyPack,
   listOntologies,
   listOntologyAxioms,
   listOntologyConcepts,
@@ -63,7 +66,7 @@ describe('ontology API', () => {
               fullyQualifiedName: 'sales-ontology',
               iri: 'https://example.com/sales',
               namespace: 'https://example.com/sales#',
-              publicationStatus: 'Published',
+              publicationStatus: { unpublishedChanges: 0, latest: { stage: 'Published', semanticVersion: '1.0.0' } },
               owners: [{ name: 'alice' }],
             },
           ],
@@ -74,7 +77,7 @@ describe('ontology API', () => {
     const page = await listOntologies({ limit: 100 });
     expect(lastFetch().url).toContain('/api/v1/ontologies');
     expect(page.data[0]?.displayName).toBe('Sales Ontology');
-    expect(page.data[0]?.publicationStatus).toBe('Published');
+    expect(page.data[0]?.publicationStatus?.latest?.stage).toBe('Published');
     expect(page.data[0]?.owners[0]?.name).toBe('alice');
   });
 
@@ -89,6 +92,20 @@ describe('ontology API', () => {
     expect(lastFetch().url).toContain('/api/v1/ontologies/o1');
     expect(lastFetch().url).toContain('fields=owners');
     expect(ontology.reviewers[0]?.name).toBe('bob');
+  });
+
+  
+  it('gets one ontology by name from GET /v1/ontologies/name/{encodedName}', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({ id: 'o2', name: 'library name', iri: 'urn:example' }),
+      ),
+    );
+    const ontology = await getOntologyByName('library name');
+    expect(ontology.id).toBe('o2');
+    expect(lastFetch().url).toContain('/api/v1/ontologies/name/library%20name');
+    expect(lastFetch().url).toContain('fields=owners');
   });
 
   it('creates an ontology with the official required name + iri + namespace', async () => {
@@ -110,6 +127,27 @@ describe('ontology API', () => {
       namespace: 'https://example.com/sales#',
     });
     expect(created.id).toBe('o1');
+  });
+
+  it('patches an ontology with JSON Patch at PATCH /v1/ontologies/{id}', async () => {
+    const patch = [
+      { op: 'test' as const, path: '/version', value: 0.1 },
+      { op: 'add' as const, path: '/reviewers', value: [] },
+      { op: 'add' as const, path: '/approvalRule', value: 'AnyReviewer' },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe('PATCH');
+        expect(JSON.parse(String(init?.body))).toEqual(patch);
+        const headers = init?.headers as Record<string, string> | undefined;
+        expect(headers?.['Content-Type']).toBe('application/json-patch+json');
+        return jsonResponse({ id: 'o1', name: 'sales-ontology', version: 0.2 });
+      }),
+    );
+    const updated = await patchOntology('ont/id', patch);
+    expect(updated.id).toBe('o1');
+    expect(lastFetch().url).toContain('/api/v1/ontologies/ont%2Fid');
   });
 
   it('lists concepts filtered by ontology fqn with the studio fields', async () => {
@@ -281,9 +319,10 @@ describe('ontology API', () => {
         }),
       ),
     );
-    const packs = await listOntologyPacks();
+    const catalogue = await listOntologyPacks();
     expect(lastFetch().url).toContain('/api/v1/ontologyPacks');
-    expect(packs[0]?.modules[0]?.conceptCount).toBe(10);
+    expect(catalogue.packs[0]?.modules[0]?.conceptCount).toBe(10);
+    expect(catalogue.installations).toEqual([]);
   });
 
   it('samples a pack from GET /v1/ontologyPacks/{packId}/sample', async () => {
@@ -297,6 +336,28 @@ describe('ontology API', () => {
     expect(lastFetch().url).toContain('/api/v1/ontologyPacks/fibo/sample');
     expect(lastFetch().url).toContain('moduleIds=core');
     expect(sample.concepts[0]?.name).toBe('Party');
+    expect(sample.concepts[0]?.label).toBe('Party');
+    expect(sample.relations).toEqual([]);
+  });
+
+  it('previews a native pack from POST /v1/ontologies/{id}/library/{packId}/preview', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          name: 'fibo-install',
+          displayName: 'FIBO install',
+          description: 'plan',
+          ontology: 'o1',
+          operations: [{ op: 'addConcept', name: 'Party' }],
+        }),
+      ),
+    );
+    const plan = await previewNativeOntologyPack('o1', 'fibo', { moduleIds: ['core'] });
+    expect(lastFetch().url).toContain('/api/v1/ontologies/o1/library/fibo/preview');
+    expect(plan.name).toBe('fibo-install');
+    expect(plan.ontology).toBe('o1');
+    expect(plan.operations).toHaveLength(1);
   });
 
   it('gets concept bindings from GET /v1/ontologyConcepts/{id}/bindings', async () => {

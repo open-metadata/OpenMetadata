@@ -356,4 +356,60 @@ describe('OSS workflow restrictions', () => {
       },
     );
   });
+
+  describe('workflow header discard modal', () => {
+    it(
+      'cancel opens the discard modal; close-without-saving returns to view mode',
+      { timeout: 15000 },
+      async () => {
+        const { wrapper, router } = await mountHeader('edit');
+        await wrapper.find('[data-testid="cancel-workflow-button"]').trigger('click');
+        await nextTick();
+        expect(bodyEl('close-without-saving-button')).not.toBeNull();
+        expect(bodyEl('save-workflow-cancel-modal-button')).not.toBeNull();
+        bodyEl('close-without-saving-button')!.click();
+        await nextTick();
+        await router.isReady();
+        expect(bodyEl('edit-workflow-button') ?? wrapper.find('[data-testid="edit-workflow-button"]').element).toBeTruthy();
+        expect(wrapper.find('[data-testid="save-workflow-button"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="edit-workflow-button"]').exists()).toBe(true);
+      },
+    );
+  });
+
+  describe('task node config save', () => {
+    it(
+      'saving the node config hands the edited threshold to onSave and closes',
+      { timeout: 15000 },
+      async () => {
+        const mounted = await mountTaskSidebar('edit');
+        // Spy before clickNode so NodeFormSidebar binds the wrapped
+        // handleNodeConfigSave on first task-form render (a late spy
+        // cannot wrap a function reference already passed as onSave).
+        const saveSpy = vi.spyOn(mounted.builder, 'handleNodeConfigSave');
+        const closeSpy = vi.spyOn(mounted.builder.actions, 'handleConfigSidebarClose');
+        await clickNode(mounted, 'userApprovalTask_1');
+        const control = bodyEl('form-control-approval-threshold');
+        expect(control).not.toBeNull();
+        const input = control!.querySelector('input') as HTMLInputElement | null;
+        expect(input).not.toBeNull();
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value',
+        )!.set!;
+        setter.call(input, '2');
+        input!.dispatchEvent(new window.Event('input', { bubbles: true }));
+        input!.dispatchEvent(new window.Event('change', { bubbles: true }));
+        await nextTick();
+        expect(isButtonDisabled('save-node-configuration-button')).toBe(false);
+        bodyEl('save-node-configuration-button')!.click();
+        await nextTick();
+        expect(saveSpy).toHaveBeenCalled();
+        const saved = saveSpy.mock.calls[0][1] as { config?: { approvalThreshold?: number }; approvalThreshold?: number };
+        const threshold = saved.config?.approvalThreshold ?? saved.approvalThreshold;
+        expect(threshold).toBe(2);
+        expect(closeSpy).toHaveBeenCalled();
+      },
+    );
+  });
 });

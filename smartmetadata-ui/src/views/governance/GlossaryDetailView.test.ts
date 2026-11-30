@@ -279,8 +279,11 @@ describe('GlossaryDetailView', () => {
     expect(wrapper.find('[data-testid="asset-activity-table"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Glossary created');
     expect(wrapper.text()).toContain('Hello glossary');
-    expect(wrapper.find('[data-testid="glossary-tasks-table"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain('Review glossary');
+    expect(wrapper.find('[data-testid="activity-feed-tab"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="activity-feed-left-panel-all"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="activity-feed-left-panel-tasks"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-tasks-table"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="task-feed-card"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="glossary-activity-residual"]').exists()).toBe(false);
   });
 
@@ -544,6 +547,7 @@ describe('GlossaryDetailView persona tab customization (C-4)', () => {
     await wrapper.vm.$nextTick();
     expect(tabLabels(wrapper)).toEqual([
       'Terms (0)',
+      'Review',
       'Relations Graph',
       'Activity Feeds & Tasks (0)',
     ]);
@@ -582,7 +586,8 @@ describe('GlossaryDetailView persona tab customization (C-4)', () => {
     const tabs = wrapper.find('[data-testid="glossary-tabs"]');
     expect(tabs.findAll('.ant-tabs-tab-active')).toHaveLength(1);
     expect(wrapper.findAll('.ant-tabs-tabpane-active')).toHaveLength(1);
-    expect(wrapper.find('[data-testid="glossary-tasks-empty"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="activity-feed-tab"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-tasks-empty"]').exists()).toBe(false);
     const activityCalls = vi
       .mocked(fetch)
       .mock.calls.filter((call) => String(call[0]).includes('/api/v1/activity/'));
@@ -989,9 +994,12 @@ describe('GlossaryDetailView CSV export (B2-G6)', () => {
 
   it('enables export with EditAll and starts the async export, claiming the job for the CSV tray', async () => {
     const wrapper = await mountWithOps([{ operation: 'EditAll', access: 'allow' }]);
-    const button = wrapper.find('[data-testid="export-glossary"]');
+    const manage = wrapper.find('[data-testid="manage-button"]');
+    expect(manage.exists()).toBe(true);
+    await manage.trigger('click');
+    await flushPromises();
+    const button = wrapper.find('[data-testid="export-button"]');
     expect(button.exists()).toBe(true);
-    expect((button.element as HTMLButtonElement).disabled).toBe(false);
     await button.trigger('click');
     await flushPromises();
     const urls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]));
@@ -1000,11 +1008,14 @@ describe('GlossaryDetailView CSV export (B2-G6)', () => {
     wrapper.unmount();
   });
 
-  it('disables export without EditAll (pin importExportPermissions gate)', async () => {
+  it('hides export without EditAll (pin importExportPermissions gate)', async () => {
     const wrapper = await mountWithOps([{ operation: 'ViewBasic', access: 'allow' }]);
-    const button = wrapper.find('[data-testid="export-glossary"]');
-    expect(button.exists()).toBe(true);
-    expect((button.element as HTMLButtonElement).disabled).toBe(true);
+    const manage = wrapper.find('[data-testid="manage-button"]');
+    if (manage.exists()) {
+      await manage.trigger('click');
+      await flushPromises();
+    }
+    expect(wrapper.find('[data-testid="export-button"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });

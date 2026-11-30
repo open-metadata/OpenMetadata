@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { persistSession } from '@/auth/token';
-import { createClassification, listClassifications, updateClassification } from './classifications';
+import { createClassification, getClassificationByName, listClassifications, updateClassification } from './classifications';
 
 function lastFetch(): { url: string; init?: RequestInit } {
   const mock = vi.mocked(fetch);
@@ -47,6 +47,21 @@ describe('classifications API', () => {
     const page = await listClassifications({ limit: 50 });
     expect(page.data[0]?.name).toBe('PII');
     expect(lastFetch().url).toContain('/api/v1/classifications');
+  });
+
+  it('loads a classification through official GET /v1/classifications/name/{fqn}', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ id: 'c1', name: 'PII', description: 'Personal data' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const classification = await getClassificationByName('PII');
+    expect(classification.id).toBe('c1');
+    expect(lastFetch().url).toContain('/api/v1/classifications/name/PII');
   });
 
   it('creates a classification with schema-required name and description', async () => {

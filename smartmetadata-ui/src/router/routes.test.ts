@@ -167,8 +167,9 @@ describe('settings route-pattern manifest (§4.5)', () => {
     ['/settings/preferences/glossary', 'settings-preferences-glossary'],
     ['/settings/preferences/timeFormat', 'settings-preferences-time-format'],
     ['/settings/customProperties/table', 'admin-settings-custom-property-type'],
-    ['/settings/governance/workflow-definitions', 'workflows'],
-    ['/settings/governance/workflow-definitions/w1', 'workflow-detail'],
+    ['/workflows', 'workflows'],
+    ['/settings/governance/workflow-definitions', 'settings-governance-workflow-definitions'],
+    ['/settings/governance/workflow-definitions/w1', 'settings-governance-workflow-definition'],
     ['/settings/governance/intake-forms', 'admin-settings-governance-intake-forms'],
     ['/settings/governance/task-forms', 'admin-settings-governance-task-forms'],
     [
@@ -256,12 +257,73 @@ describe('settings route-pattern manifest (§4.5)', () => {
     });
   });
 
-  it('drops the :tab segment from the workflow detail pattern (D-5)', () => {
+  it('registers official /workflows and /workflows/:fqn/:tab (WorkflowRouterUtils)', () => {
     const record = router.getRoutes().find((route) => route.name === 'workflow-detail');
-    expect(record?.path).toBe('/settings/governance/workflow-definitions/:fqn');
+    expect(record?.path).toBe('/workflows/:fqn/:tab');
+    expect(router.resolve('/workflows').name).toBe('workflows');
+    expect(router.resolve('/workflows/w1/workflow').name).toBe('workflow-detail');
+    expect(router.resolve('/workflows/w1/workflow').params).toMatchObject({
+      fqn: 'w1',
+      tab: 'workflow',
+    });
+    // Official WorkflowDetailsTabs.CONFIGURATION is a valid :tab value
+    // but is unused by WorkflowBuilder (useFqn only). Keep the same
+    // official route; do not invent a configuration page.
+    expect(router.resolve('/workflows/w1/configuration').name).toBe('workflow-detail');
+    expect(router.resolve('/workflows/w1/configuration').params).toMatchObject({
+      fqn: 'w1',
+      tab: 'configuration',
+    });
+    // /workflows/:fqn is a nameless redirect onto the official tab path;
+    // resolve() does not follow it (see redirectCases below).
+    expect(
+      router.getRoutes().some((route) => route.path === '/workflows/:fqn' && route.redirect),
+    ).toBe(true);
+    expect(router.resolve('/settings/governance/workflow-definitions').name).toBe(
+      'settings-governance-workflow-definitions',
+    );
+    expect(router.resolve('/settings/governance/workflow-definitions/w1').name).toBe(
+      'settings-governance-workflow-definition',
+    );
     expect(router.resolve('/settings/governance/workflow-definitions/w1/workflow').name).toBe(
       'not-found',
     );
+  });
+
+  it('registers official glossary, tag, classification, and metric FQN URLs', () => {
+    expect(router.resolve('/glossary').name).toBe('governance-glossaries');
+    expect(router.resolve('/glossary/Business').name).toBe('glossary-official');
+    expect(router.resolve('/glossary/Business.Customer').name).toBe('glossary-official');
+    expect(router.resolve('/glossary/Business/glossary_terms').name).toBe('glossary-official-tab');
+    expect(router.resolve('/glossary/Business/action/import').name).toBe('glossary-official-action');
+    expect(router.resolve('/tags').name).toBe('governance-classifications');
+    expect(router.resolve('/tags/PII').name).toBe('classification-official');
+    expect(router.resolve('/tags/PII/versions/0.1').name).toBe('classification-official-version');
+    expect(router.resolve('/tag/PII.Sensitive').name).toBe('tag-official');
+    expect(router.resolve('/tag/PII.Sensitive/overview').name).toBe('tag-official-tab');
+    expect(router.resolve('/metrics').name).toBe('governance-metrics');
+    expect(router.resolve('/metric/revenue').name).toBe('governance-metric');
+    expect(router.resolve('/metric/revenue/overview').name).toBe('metric-official-tab');
+    expect(router.resolve('/metric/revenue').params).toMatchObject({ fqn: 'revenue' });
+  });
+
+  it('keeps leftover governance :id paths as FQN resolvers, not a second live IA', () => {
+    // Official go-forward is /glossary/:fqn, /tags/:fqn, and /tag/:fqn.
+    // The leftover names stay so old router.push({ name, params: { id } })
+    // still resolve; the record is the redirect view, not the detail page.
+    const leftover = [
+      ['/governance/glossaries/g1', 'governance-glossary', 'glossary'],
+      ['/governance/classifications/c1', 'governance-classification', 'classification'],
+      ['/governance/terms/t1', 'governance-term', 'term'],
+      ['/governance/tags/tag1', 'governance-tag', 'tag'],
+      ['/governance/classifications/c1/versions/0.1', 'governance-classification-version', 'classification'],
+      ['/governance/tags/tag1/versions/0.1', 'governance-tag-version', 'tag'],
+    ] as const;
+    for (const [path, name, kind] of leftover) {
+      const resolved = router.resolve(path);
+      expect(resolved.name).toBe(name);
+      expect(resolved.meta.leftoverOfficialRedirect).toBe(kind);
+    }
   });
 
   it('resolves staged-retained records at their original URLs', () => {
@@ -301,8 +363,17 @@ describe('settings route-pattern manifest (§4.5)', () => {
     expect(router.resolve('/customize-page/fqn/LandingPage').name).toBe('customize-page');
     expect(router.resolve('/settings/services/database').name).toBe('settings-services');
     expect(router.resolve('/settings/services/database').params.tab).toBe('database');
-    expect(router.resolve('/govern/column-bulk-ops').name).toBe('column-bulk-ops');
     expect(router.resolve('/column-bulk-operations').name).toBe('column-bulk-ops');
+    expect(router.resolve('/request-tags/table/svc.db.schema.orders').name).toBe('request-tags');
+    expect(router.resolve('/request-tags/table/svc.db.schema.orders').params).toMatchObject({
+      entityType: 'table',
+      fqn: 'svc.db.schema.orders',
+    });
+    expect(router.resolve('/update-tags/table/svc.db.schema.orders').name).toBe('update-tags');
+    expect(router.resolve('/governance/ontology').name).toBe('ontology-explorer');
+    // Leftover /govern/ontology/studio stays a named resolver onto the
+    // official shell; Vue Router resolve() does not run the replace.
+    expect(router.resolve('/govern/ontology/studio').name).toBe('ontology-studio');
   });
 
   it('deletes the old settings records, the aliases and the forbidden route', () => {
@@ -342,8 +413,6 @@ describe('settings route-pattern manifest (§4.5)', () => {
       '/announcements/duplicate/a1',
       '/govern/workflows',
       '/govern/workflows/w1/workflow',
-      '/workflows',
-      '/workflows/w1/workflow',
       '/ingestion/pipelines',
       '/insights/online-users',
       '/forbidden',
@@ -472,6 +541,8 @@ describe('guard declaration table (§10.2)', () => {
       'admin-settings-custom-property-type',
       'workflows',
       'workflow-detail',
+      'settings-governance-workflow-definitions',
+      'settings-governance-workflow-definition',
       'admin-settings-governance-intake-forms',
       'admin-settings-governance-task-forms',
       'admin-settings-governance-glossary-term-relations',
@@ -584,6 +655,13 @@ describe('settings sections faces', () => {
     ['/governance/glossaries/g1/versions/1.0', 'glossary-version', { id: 'g1', version: '1.0' }],
     ['/governance/terms/t1/versions/0.3', 'glossary-term-version', { id: 't1', version: '0.3' }],
     ['/governance/terms/t1/versions/0.3/overview', 'glossary-term-version-tab', { id: 't1', version: '0.3', tab: 'overview' }],
+    ['/glossary/add', 'governance-glossaries', {}],
+    ['/governance/classifications', 'governance-classifications', {}],
+    ['/governance/metrics', 'governance-metrics', {}],
+    ['/governance/metrics/revenue', 'governance-metric', { fqn: 'revenue' }],
+    ['/workflows/w1', 'workflow-detail', { fqn: 'w1', tab: 'workflow' }],
+    ['/govern/column-bulk-ops', 'column-bulk-ops', {}],
+    ['/govern/ontology', 'ontology-explorer', {}],
   ];
   it.each(redirectCases)('redirects %s to %s', (path, name, params) => {
     const resolved = resolveRedirect(path);
@@ -592,14 +670,11 @@ describe('settings sections faces', () => {
   });
 
   it('sends the deleted redirect shapes to the catch-all', () => {
-    // The govern/workflows/:fqn/:tab and workflows/:fqn/:tab redirect
-    // records were deleted deliberately in the merge, and the bare
-    // /announcements shapes never gained redirect records (their
-    // canonical records live under /settings/notifications/...): all
-    // four paths must 404 via the catch-all, not redirect.
+    // Official go-forward /workflows/:fqn/:tab is restored. The
+    // product-invented /govern/workflows shape and bare /announcements
+    // URLs still 404 (announcements live under /settings/notifications/).
     for (const path of [
       '/govern/workflows/w1/whatever',
-      '/workflows/w1/whatever',
       '/announcements',
       '/announcements/duplicate/42',
     ]) {
@@ -641,9 +716,8 @@ describe('settings sections faces', () => {
     // 08 admin-app :fqn.
     ['/settings/apps/a1', 'admin-app', { fqn: 'a1' }],
     // 06 workflow detail without :tab (shell B-5); legacy shapes redirect.
-    ['/settings/governance/workflow-definitions/w1', 'workflow-detail', { fqn: 'w1' }],
-    // Same canonical record, distinct fqn so the case title stays unique.
-    ['/settings/governance/workflow-definitions/w2', 'workflow-detail', { fqn: 'w2' }],
+    ['/workflows/w1/workflow', 'workflow-detail', { fqn: 'w1', tab: 'workflow' }],
+    ['/settings/governance/workflow-definitions/w2', 'settings-governance-workflow-definition', { fqn: 'w2' }],
     // 07 notifications table (pin constants.ts:318-334).
     // Settings notification list/detail are a separate official face from
     // observability alerts.

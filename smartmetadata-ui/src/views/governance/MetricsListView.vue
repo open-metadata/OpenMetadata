@@ -55,6 +55,11 @@ import {
 } from '@/features/metrics/metricBulkDelete';
 import { useMetricCreateDrawer } from '@/features/metrics/useMetricCreateDrawer';
 import { useBulkEditScopeStore } from '@/stores/bulkEditScope';
+import { useAuthStore } from '@/stores/auth';
+import {
+  getVisibleMetricTableColumns,
+  setSelectedEntityTableColumns,
+} from '@/stores/currentUserPreferences';
 import { usePermissionStore } from '@/stores/permissions';
 import type { EntityRef, SearchHit, TagRef } from '@/types/api';
 import { entityLabel } from '@/features/crud/paging';
@@ -78,10 +83,9 @@ import { entityLabel } from '@/features/crud/paging';
  * A permission fetch failure renders the no-permission state (fail-closed).
  */
 const METRIC_VIEW_STORAGE_KEY = 'metricsList.viewMode.v1';
-const METRIC_PAGE_SIZE_STORAGE_KEY = 'metricsList.pageSize.v1';
 const METRIC_COLUMN_PREFERENCE_KEY = 'metricList';
-const TABLE_PAGE_SIZE_OPTIONS = [15, 25, 50] as const;
-const CARD_PAGE_SIZE_OPTIONS = [12, 24, 48] as const;
+/** Official MetricListPage METRIC_PAGE_SIZE. Not user-selectable. */
+const METRIC_PAGE_SIZE = 20;
 const METRIC_CHILDREN_PAGE_SIZE = 50;
 const MAX_INDENT_DEPTH = 3;
 const SEARCH_DEBOUNCE_MS = 500;
@@ -114,6 +118,17 @@ const DEFAULT_VISIBLE_COLUMNS: MetricColumnId[] = [
   'health',
   'owners',
 ];
+
+const METRIC_COLUMN_LABEL_KEYS: Record<MetricColumnId, string> = {
+  description: 'label.description',
+  glossary: 'label.glossary-term-plural',
+  entityStatus: 'label.status',
+  health: 'label.health',
+  owners: 'label.owner-plural',
+  tags: 'label.tag-plural',
+  domains: 'label.domain-plural',
+  updatedAt: 'label.last-updated',
+};
 
 const STATUS_I18N_KEY: Record<string, string> = {
   Approved: 'approved',
@@ -206,45 +221,20 @@ function getInitialViewMode(): MetricViewMode {
   return window.matchMedia?.('(max-width: 767px)').matches ? 'card' : 'table';
 }
 
-function readPageSizes(): { table: number; card: number } {
-  const fallback = { table: TABLE_PAGE_SIZE_OPTIONS[0], card: CARD_PAGE_SIZE_OPTIONS[0] };
-  try {
-    const parsed = JSON.parse(
-      window.localStorage.getItem(METRIC_PAGE_SIZE_STORAGE_KEY) ?? '',
-    ) as { table?: unknown; card?: unknown };
-    return {
-      table: (TABLE_PAGE_SIZE_OPTIONS as readonly number[]).includes(Number(parsed.table))
-        ? Number(parsed.table)
-        : fallback.table,
-      card: (CARD_PAGE_SIZE_OPTIONS as readonly number[]).includes(Number(parsed.card))
-        ? Number(parsed.card)
-        : fallback.card,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-function readVisibleColumns(): MetricColumnId[] {
-  try {
-    const parsed = JSON.parse(
-      window.localStorage.getItem(METRIC_COLUMN_PREFERENCE_KEY) ?? '',
-    ) as unknown;
-    if (Array.isArray(parsed)) {
-      const kept = parsed.filter((item): item is MetricColumnId =>
-        (ALL_COLUMN_IDS as string[]).includes(String(item)),
-      );
-      return kept.length > 0 ? kept : [...DEFAULT_VISIBLE_COLUMNS];
-    }
-  } catch {
-    // Corrupt preferences fall back to the official default columns.
-  }
-  return [...DEFAULT_VISIBLE_COLUMNS];
+function readVisibleColumns(userName?: string): MetricColumnId[] {
+  // Official MetricListPage: preferences.selectedEntityTableColumns['metricList']
+  // from useCurrentUserStore (local persist user-preferences-store).
+  return getVisibleMetricTableColumns(
+    userName,
+    ALL_COLUMN_IDS,
+    DEFAULT_VISIBLE_COLUMNS,
+  );
 }
 
 const { t } = useI18n();
 const router = useRouter();
 const route = useRoute();
+const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const scopeStore = useBulkEditScopeStore();
 
@@ -268,14 +258,10 @@ const debouncedSearch = ref('');
 const statusFilter = ref('');
 const isTreeMode = computed(() => statusFilter.value === '');
 const viewMode = ref<MetricViewMode>(getInitialViewMode());
-const pageSizes = ref(readPageSizes());
-const pageSize = computed(() =>
-  viewMode.value === 'card' ? pageSizes.value.card : pageSizes.value.table,
-);
-const visibleColumns = ref<MetricColumnId[]>(readVisibleColumns());
+const visibleColumns = ref<MetricColumnId[]>(readVisibleColumns(authStore.user?.name));
 const page = ref(1);
 const total = ref(0);
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / METRIC_PAGE_SIZE)));
 const loading = ref(false);
 const errorMessage = ref('');
 
@@ -311,13 +297,13 @@ const statusOptions = computed(() => [
 
 const columns = computed(() => {
   const defs: Array<{ title: string; dataIndex: string; key: string }> = [
-    { title: t('crud.name'), dataIndex: 'name', key: 'name' },
+    { title: t('label.metric'), dataIndex: 'name', key: 'name' },
   ];
   for (const id of ALL_COLUMN_IDS) {
     if (!visibleColumns.value.includes(id)) {
       continue;
     }
-    defs.push({ title: t(`metrics.column${id[0]?.toUpperCase()}${id.slice(1)}`), dataIndex: id, key: id });
+    defs.push({ title: t(METRIC_COLUMN_LABEL_KEYS[id]), dataIndex: id, key: id });
   }
   return defs;
 });
@@ -527,7 +513,7 @@ async function loadGroupMembers(groupId: string, offset = 0): Promise<void> {
   loadingGroups.value = new Set([...loadingGroups.value, groupId]);
   try {
     const page = await getMetricGroupMetrics(groupId, {
-      limit: pageSize.value,
+      limit: METRIC_PAGE_SIZE,
       offset,
       rootOnly: true,
     });
@@ -603,8 +589,8 @@ async function expandAncestorIds(): Promise<void> {
 
 async function loadTree(): Promise<void> {
   const hierarchy = await getMetricHierarchy({
-    limit: pageSize.value,
-    offset: (page.value - 1) * pageSize.value,
+    limit: METRIC_PAGE_SIZE,
+    offset: (page.value - 1) * METRIC_PAGE_SIZE,
     q: debouncedSearch.value || undefined,
   });
   topItems.value = hierarchy.data;
@@ -631,8 +617,8 @@ async function loadTree(): Promise<void> {
 async function loadFlat(): Promise<void> {
   const result = await searchAssets(
     composeSearchQuery(debouncedSearch.value, { entityType: ['metric'] }),
-    (page.value - 1) * pageSize.value,
-    pageSize.value,
+    (page.value - 1) * METRIC_PAGE_SIZE,
+    METRIC_PAGE_SIZE,
     statusFilter.value
       ? { query_filter: buildMetricStatusQueryFilter(statusFilter.value) }
       : {},
@@ -765,30 +751,12 @@ function setViewMode(mode: MetricViewMode): void {
   }
 }
 
-function setPageSize(size: number): void {
-  const options = viewMode.value === 'card' ? CARD_PAGE_SIZE_OPTIONS : TABLE_PAGE_SIZE_OPTIONS;
-  if (!(options as readonly number[]).includes(size)) {
-    return;
-  }
-  pageSizes.value = { ...pageSizes.value, [viewMode.value]: size };
-  page.value = 1;
-  try {
-    window.localStorage.setItem(METRIC_PAGE_SIZE_STORAGE_KEY, JSON.stringify(pageSizes.value));
-  } catch {
-    // A denied storage write leaves the in-memory size in place.
-  }
-}
-
 function toggleColumn(id: MetricColumnId): void {
   const next = visibleColumns.value.includes(id)
     ? visibleColumns.value.filter((column) => column !== id)
     : [...ALL_COLUMN_IDS.filter((column) => visibleColumns.value.includes(column) || column === id)];
   visibleColumns.value = next;
-  try {
-    window.localStorage.setItem(METRIC_COLUMN_PREFERENCE_KEY, JSON.stringify(next));
-  } catch {
-    // A denied storage write leaves the in-memory columns in place.
-  }
+  setSelectedEntityTableColumns(authStore.user?.name, METRIC_COLUMN_PREFERENCE_KEY, next);
 }
 
 function onBulkEdit(): void {
@@ -969,7 +937,7 @@ watch(searchText, (value) => {
 });
 
 watch(
-  () => [debouncedSearch.value, statusFilter.value, page.value, pageSize.value],
+  () => [debouncedSearch.value, statusFilter.value, page.value],
   () => {
     if (permState.value === 'ready') {
       void load();
@@ -1087,7 +1055,7 @@ onUnmounted(() => {
                 @click="toggleColumn(id)"
               >
                 <Checkbox :checked="visibleColumns.includes(id)">
-                  {{ t(`metrics.column${id[0]?.toUpperCase()}${id.slice(1)}`) }}
+                  {{ t(METRIC_COLUMN_LABEL_KEYS[id]) }}
                 </Checkbox>
               </Menu.Item>
             </Menu>
@@ -1401,33 +1369,22 @@ onUnmounted(() => {
         </template>
       </div>
 
-      <div class="metrics-list__footer">
-        <Typography.Text type="secondary" data-testid="metrics-count">
-          {{ t('crud.shownOf', { shown: rows.length, total }) }}
-        </Typography.Text>
-        <Space>
-          <Button data-testid="metrics-prev" :disabled="page <= 1" @click="onPrev">
-            {{ t('crud.previous') }}
-          </Button>
-          <Typography.Text data-testid="metrics-page">
-            {{ t('metrics.pageOf', { page, pages: totalPages }) }}
-          </Typography.Text>
-          <Button data-testid="metrics-next" :disabled="page >= totalPages" @click="onNext">
-            {{ t('crud.next') }}
-          </Button>
-          <Select
-            :value="pageSize"
-            :options="
-              (viewMode === 'card' ? CARD_PAGE_SIZE_OPTIONS : TABLE_PAGE_SIZE_OPTIONS).map(
-                (size) => ({ value: size, label: String(size) }),
-              )
-            "
-            data-testid="metrics-page-size"
-            style="width: 90px"
-            @change="(size) => setPageSize(Number(size))"
-          />
-        </Space>
-      </div>
+      <nav
+        v-if="total > METRIC_PAGE_SIZE"
+        class="metrics-list__footer"
+        role="navigation"
+        :aria-label="t('label.page')"
+      >
+        <Button data-testid="metric-page-previous" :disabled="page <= 1 || loading" @click="onPrev">
+          {{ t('label.previous') }}
+        </Button>
+        <span data-testid="metric-page-indicator">
+          {{ t('label.page') }} {{ page }} {{ t('label.of-lowercase') }} {{ totalPages }}
+        </span>
+        <Button data-testid="metric-page-next" :disabled="page >= totalPages || loading" @click="onNext">
+          {{ t('label.next') }}
+        </Button>
+      </nav>
 
       <Modal
         :open="deleteDialogOpen"

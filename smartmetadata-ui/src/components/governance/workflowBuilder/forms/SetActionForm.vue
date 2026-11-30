@@ -4,7 +4,7 @@
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Input, Select } from 'ant-design-vue';
+import { Input, Select, message } from 'ant-design-vue';
 import { useI18n } from 'vue-i18n';
 import { listTags } from '@/api/tags';
 import type { WorkflowFlowNode } from '@/types/governance';
@@ -95,27 +95,48 @@ function seedPickerOptions(): void {
 }
 
 watch(
+  [() => formData.value.fieldName, entityTypesKey],
+  ([fieldName], _prev, onCleanup) => {
+    if (fieldName !== FIELD_OPTIONS.STATUS) {
+      return;
+    }
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    isLoadingOptions.value = true;
+    fieldOptions.value = { ...fieldOptions.value, status: [] };
+    void fetchLifecycleStatuses(
+      entityTypesKey.value.split(',').filter(Boolean),
+      'intersection',
+    )
+      .then((status) => {
+        if (active) {
+          fieldOptions.value = { ...fieldOptions.value, status };
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          // Official showErrorToast(error); product uses ant-design-vue
+          // message.error for the same discovery-failure toast.
+          message.error(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          isLoadingOptions.value = false;
+        }
+      });
+  },
+  { immediate: true },
+);
+
+watch(
   () => formData.value.fieldName,
   (fieldName) => {
     seedPickerOptions();
-    if (fieldName === FIELD_OPTIONS.STATUS) {
-      isLoadingOptions.value = true;
-      fieldOptions.value = { ...fieldOptions.value, status: [] };
-      void fetchLifecycleStatuses(
-        entityTypesKey.value.split(',').filter(Boolean),
-        'intersection',
-      )
-        .then((status) => {
-          fieldOptions.value = { ...fieldOptions.value, status };
-        })
-        .catch(() => {
-          // A failed lookup leaves the status list empty; save stays
-          // invalid until it loads, as in official.
-        })
-        .finally(() => {
-          isLoadingOptions.value = false;
-        });
-    }
     if (fieldName === FIELD_OPTIONS.TIER) {
       void (async () => {
         try {

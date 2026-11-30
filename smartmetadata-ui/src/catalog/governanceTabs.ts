@@ -39,47 +39,35 @@ export type GovernanceEntity =
 export const GOVERNANCE_ENTITY_TABS: Record<GovernanceEntity, GovernanceTab[]> = {
   glossary: [
     { key: 'terms', labelKey: 'governance.glossaries.termsTab', supported: true },
+    { key: 'review', labelKey: 'governance.glossaries.reviewTab', supported: true },
     {
-      key: 'relations',
+      key: 'relations_graph',
       labelKey: 'governance.glossaries.relationsTab',
-      // M-Next A3: wired — read-only G6 canvas over the glossary's own
-      // terms (parentOf + typed relatedTerms edges, via listGlossaryTerms
-      // + /v1/glossaryTerms/byIds); see features/ontology/glossaryGraph.ts.
       supported: true,
     },
     {
-      key: 'activity',
+      key: 'activity_feed',
       labelKey: 'governance.glossaries.activityTab',
       supported: true,
     },
   ],
   glossaryTerm: [
-    { key: 'details', labelKey: 'terms.detailsTab', supported: true },
-    { key: 'assets', labelKey: 'terms.relatedEntities', supported: true },
-    {
-      key: 'approval',
-      labelKey: 'terms.approvalTab',
-      supported: false,
-      residualReason: 'No term approval endpoint exists in the product API layer.',
-    },
+    { key: 'overview', labelKey: 'asset.tabs.overview', supported: true },
+    { key: 'glossary_terms', labelKey: 'asset.tabs.glossaryTerms', supported: true },
+    { key: 'assets', labelKey: 'asset.tabs.assets', supported: true },
+    { key: 'activity_feed', labelKey: 'asset.tabs.activityFeed', supported: true },
+    { key: 'relations_graph', labelKey: 'asset.tabs.relationsGraph', supported: true },
+    { key: 'custom_properties', labelKey: 'asset.tabs.customProperties', supported: true },
+    { key: 'data_observability', labelKey: 'asset.tabs.dataObservability', supported: true },
   ],
-  classification: [
-    { key: 'tags', labelKey: 'governance.classifications.tagsTab', supported: true },
-    {
-      key: 'disable',
-      labelKey: 'governance.classifications.disableTab',
-      supported: false,
-      residualReason: 'No disable or delete endpoint exists for classifications.',
-    },
-  ],
+  // Official ClassificationDetails has no tab IA. Disable is a
+  // field/action on the classification and its tags, not a tab.
+  classification: [],
   tag: [
-    { key: 'details', labelKey: 'terms.detailsTab', supported: true },
-    {
-      key: 'disable',
-      labelKey: 'governance.classifications.disableTab',
-      supported: false,
-      residualReason: 'No disable or delete endpoint exists for tags.',
-    },
+    { key: 'overview', labelKey: 'asset.tabs.overview', supported: true },
+    { key: 'assets', labelKey: 'asset.tabs.assets', supported: true },
+    { key: 'activity_feed', labelKey: 'asset.tabs.activityFeed', supported: true },
+    { key: 'data_observability', labelKey: 'asset.tabs.dataObservability', supported: true },
   ],
   domain: [
     { key: 'assets', labelKey: 'governance.domains.assetsTab', supported: true },
@@ -100,13 +88,11 @@ export const GOVERNANCE_ENTITY_TABS: Record<GovernanceEntity, GovernanceTab[]> =
     },
   ],
   metric: [
-    { key: 'details', labelKey: 'metrics.detailsTab', supported: true },
-    {
-      key: 'versions',
-      labelKey: 'metrics.versionsTab',
-      supported: false,
-      residualReason: 'Version list exists via the Stage 2 skeleton; single-version detail and diff are not built.',
-    },
+    { key: 'overview', labelKey: 'asset.tabs.overview', supported: true },
+    { key: 'lineage', labelKey: 'asset.tabs.lineage', supported: true },
+    { key: 'assets', labelKey: 'asset.tabs.assets', supported: true },
+    { key: 'activity_feed', labelKey: 'asset.tabs.activityFeed', supported: true },
+    { key: 'custom_properties', labelKey: 'asset.tabs.customProperties', supported: true },
   ],
   policy: [
     { key: 'rules', labelKey: 'admin.policies.rulesTab', supported: true },

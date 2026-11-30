@@ -52,7 +52,7 @@ export const SETTINGS_LOCATION_TABLE: Readonly<Record<SettingsPath, RouteLocatio
   persona: { name: 'admin-settings-persona' },
   sso: { name: 'admin-settings-sso' },
   governance: { name: 'settings-category', params: { category: 'governance' } },
-  'governance/workflow-definitions': { name: 'workflows' },
+  'governance/workflow-definitions': { name: 'settings-governance-workflow-definitions' },
   'preferences/dataAssetRules': { name: 'settings-preferences-entity-rules' },
   'notifications/alerts': { name: 'settings-notification-alerts' },
 };

@@ -46,6 +46,10 @@ describe('shared presentation tables (R1)', () => {
       // FORM_DRAWER_WIDTH_WITHOUT_HINT, used by CustomMetricFormDrawer.
       formWithHint: '80vw',
       formWithoutHint: '60vw',
+      // Official useGlossaryCreateDrawer GLOSSARY_FORM_DRAWER_WIDTH.
+      glossaryCreate: '40vw',
+      // Official ClassificationFormDrawer width="40%".
+      classificationCreate: '40%',
     });
   });
 

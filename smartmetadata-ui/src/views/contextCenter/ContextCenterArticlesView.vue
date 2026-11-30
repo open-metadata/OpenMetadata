@@ -15,7 +15,7 @@ import { Button, Empty, Menu, Select, Space, Tabs, Tag, Typography, message } fr
 import type { SelectValue } from 'ant-design-vue/es/select';
 import EntityListShell from '@/features/crud/EntityListShell.vue';
 import EntityDetailShell from '@/features/crud/EntityDetailShell.vue';
-import AssetActivityPanel from '@/features/crud/AssetActivityPanel.vue';
+import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import { confirmDelete } from '@/features/crud/confirmDelete';
 import type { EntityListColumn } from '@/features/crud/types';
 import {
@@ -660,7 +660,8 @@ onMounted(() => {
               </Typography.Paragraph>
             </Tabs.TabPane>
             <Tabs.TabPane key="activity_feed" :tab="t('contextCenter.detailTabs.activityFeed')">
-              <AssetActivityPanel
+              <ActivityFeedTab
+                :active="detailTab === 'activity_feed'"
                 :activity="detailActivity"
                 :conversations="detailConversations"
                 :collaboration-error="detailCollabError"

@@ -68,11 +68,27 @@ export function mapTaskFormSchema(raw: Record<string, unknown>): TaskFormSchema 
 
 /** Official taskFormSchemasAPI: GET /v1/taskFormSchemas. */
 export function listTaskFormSchemas(
-  query: { limit?: number } = {},
+  query: { limit?: number; taskType?: string; taskCategory?: string } = {},
 ): Promise<Paged<TaskFormSchema>> {
   return apiRequest<unknown>('/v1/taskFormSchemas', {
-    query: { limit: query.limit ?? 100 },
+    query: {
+      limit: query.limit ?? 100,
+      ...(query.taskType ? { taskType: query.taskType } : {}),
+      ...(query.taskCategory ? { taskCategory: query.taskCategory } : {}),
+    },
   }).then((payload) => parsePaged(payload, mapTaskFormSchema));
+}
+
+/**
+ * Official getResolvedTaskFormSchema lookup: GET /v1/taskFormSchemas
+ * with taskType + taskCategory and limit 1.
+ */
+export async function resolveTaskFormSchema(
+  taskType: string,
+  taskCategory: string,
+): Promise<TaskFormSchema | undefined> {
+  const page = await listTaskFormSchemas({ taskType, taskCategory, limit: 1 });
+  return page.data[0];
 }
 
 /** Official taskFormSchemasAPI: POST /v1/taskFormSchemas. */

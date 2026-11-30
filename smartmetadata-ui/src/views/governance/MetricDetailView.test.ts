@@ -45,6 +45,7 @@ async function mountView(extraPermissions: Array<{ operation: string; access: st
           owners: [],
           tags: [],
           domains: [],
+          version: 0.1,
         });
       }
       if (url.includes('/api/v1/metrics/async/')) {
@@ -102,7 +103,7 @@ async function mountView(extraPermissions: Array<{ operation: string; access: st
     routes: [
       { path: '/governance/metrics', name: 'governance-metrics', component: { template: '<div>list</div>' } },
       { path: '/governance/metrics/:fqn', name: 'governance-metric', component: MetricDetailView, props: true },
-      { path: '/assets/:entityType/:fqn/versions', name: 'asset-version', component: { template: '<div>versions</div>' } },
+      { path: '/:entityType/:fqn/versions/:version', name: 'asset-version-detail', component: { template: '<div>versions</div>' } },
     ],
   });
   await router.push('/governance/metrics/kpi.mau');
@@ -133,12 +134,16 @@ describe('MetricDetailView', () => {
     expect(wrapper.text()).toContain('Monthly');
   });
 
-  it('navigates to the Stage 2 version skeleton', async () => {
+  it('navigates to the official metric version page', async () => {
     const { wrapper, router } = await mountView();
     await wrapper.get('[data-testid="metric-versions"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.name).toBe('asset-version');
-    expect(router.currentRoute.value.params).toMatchObject({ entityType: 'metric', fqn: 'kpi.mau' });
+    expect(router.currentRoute.value.name).toBe('asset-version-detail');
+    expect(router.currentRoute.value.params).toMatchObject({
+      entityType: 'metric',
+      fqn: 'kpi.mau',
+      version: '0.1',
+    });
   });
 
   it('deletes recursively and warns that variants go with the metric (A-D5)', async () => {
@@ -348,7 +353,7 @@ describe('MetricDetailView tab surface + widget grid (B-11)', () => {
       routes: [
         { path: '/governance/metrics', name: 'governance-metrics', component: { template: '<div>list</div>' } },
         { path: '/governance/metrics/:fqn', name: 'governance-metric', component: MetricDetailView, props: true },
-        { path: '/assets/:entityType/:fqn/versions', name: 'asset-version', component: { template: '<div>versions</div>' } },
+        { path: '/:entityType/:fqn/versions/:version', name: 'asset-version-detail', component: { template: '<div>versions</div>' } },
       ],
     });
     await router.push('/governance/metrics/kpi.mau');
@@ -656,7 +661,7 @@ describe('MetricDetailView description gate + PATCH save (D-3/D-4)', () => {
       routes: [
         { path: '/governance/metrics', name: 'governance-metrics', component: { template: '<div>list</div>' } },
         { path: '/governance/metrics/:fqn', name: 'governance-metric', component: MetricDetailView, props: true },
-        { path: '/assets/:entityType/:fqn/versions', name: 'asset-version', component: { template: '<div>versions</div>' } },
+        { path: '/:entityType/:fqn/versions/:version', name: 'asset-version-detail', component: { template: '<div>versions</div>' } },
       ],
     });
     await router.push('/governance/metrics/kpi.mau');
@@ -807,7 +812,7 @@ describe('MetricDetailView assets tab (B2-G1)', () => {
       routes: [
         { path: '/governance/metrics', name: 'governance-metrics', component: { template: '<div>list</div>' } },
         { path: '/governance/metrics/:fqn', name: 'governance-metric', component: MetricDetailView, props: true },
-        { path: '/assets/:entityType/:fqn/versions', name: 'asset-version', component: { template: '<div>versions</div>' } },
+        { path: '/:entityType/:fqn/versions/:version', name: 'asset-version-detail', component: { template: '<div>versions</div>' } },
       ],
     });
     await router.push('/governance/metrics/kpi.mau');

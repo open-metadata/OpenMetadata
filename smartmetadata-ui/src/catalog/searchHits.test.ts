@@ -438,4 +438,53 @@ describe('mapSearchResponse', () => {
     expect(mapped.appliedQuickFilters).toBeUndefined();
     expect('appliedQuickFilters' in mapped).toBe(false);
   });
+
+  it('maps official user/team _source.profile.images and drops unknown image keys', () => {
+    const mapped = mapSearchResponse({
+      hits: {
+        total: 2,
+        hits: [
+          {
+            _id: 'u1',
+            _index: 'user_search_index',
+            _source: {
+              id: 'u1',
+              name: 'alice',
+              displayName: 'Alice',
+              fullyQualifiedName: 'alice',
+              entityType: 'user',
+              profile: {
+                images: {
+                  image: 'https://cdn.example/alice.png',
+                  image24: 'https://cdn.example/alice-24.png',
+                  invented: 'https://cdn.example/nope.png',
+                },
+                subscription: { slack: { endpoint: 'https://hooks.example' } },
+              },
+            },
+          },
+          {
+            _id: 't1',
+            _index: 'team_search_index',
+            _source: {
+              id: 't1',
+              name: 'platform',
+              fullyQualifiedName: 'platform',
+              entityType: 'team',
+            },
+          },
+        ],
+      },
+    });
+
+    expect(mapped.hits[0].profile).toEqual({
+      images: {
+        image: 'https://cdn.example/alice.png',
+        image24: 'https://cdn.example/alice-24.png',
+      },
+    });
+    expect(mapped.hits[0].profile?.images).not.toHaveProperty('invented');
+    expect(mapped.hits[1].profile).toBeUndefined();
+  });
+
 });

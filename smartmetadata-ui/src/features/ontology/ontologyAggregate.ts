@@ -185,7 +185,7 @@ export function buildAggregateGraph(models: readonly OntologyStudioModel[]): Ont
 
 /** Scope-menu lists (official useOntologyStudioScopes: SCOPE_PAGE_SIZE). */
 export async function listAllOntologies(): Promise<Ontology[]> {
-  return loadPagedAll((after) => listOntologies({ after, limit: SCOPE_PAGE_SIZE }), MAX_SCOPE_PAGES);
+  return loadPagedAll((after) => listOntologies({ after, limit: SCOPE_PAGE_SIZE, fields: 'publicationStatus' }), MAX_SCOPE_PAGES);
 }
 
 export async function listAllGlossaries(): Promise<Glossary[]> {

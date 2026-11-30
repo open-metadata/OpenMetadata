@@ -15,6 +15,7 @@ import {
   buildOccurrencePath,
   columnEntityLocation,
   columnLinkTabForEntityType,
+  createStructChildRows,
   entityLinkLabel,
   expandSelectionToOccurrences,
 } from './columnGridRows';
@@ -92,6 +93,88 @@ const SINGLE_ITEM: ColumnGridItem = {
         },
       ],
       tags: [{ tagFQN: 'PII.Id', source: 'Tag' }],
+    },
+  ],
+};
+
+
+const STRUCT_CHILDREN = [
+  {
+    name: 'city',
+    fullyQualifiedName: 'svc.db.schema.users.address.city',
+    displayName: 'City',
+    description: 'City name',
+    dataType: 'VARCHAR',
+    tags: [{ tagFQN: 'PII.City', source: 'Tag' }],
+    children: [
+      {
+        name: 'code',
+        fullyQualifiedName: 'svc.db.schema.users.address.city.code',
+        dataType: 'VARCHAR',
+        tags: [],
+        children: [],
+      },
+    ],
+  },
+  {
+    name: 'zip',
+    fullyQualifiedName: 'svc.db.schema.users.address.zip',
+    dataType: 'INT',
+    tags: [],
+    children: [],
+  },
+];
+
+const STRUCT_SINGLE: ColumnGridItem = {
+  columnName: 'address',
+  hasVariations: false,
+  groups: [
+    {
+      groupId: 'g1',
+      displayName: 'Address',
+      dataType: 'STRUCT',
+      occurrenceCount: 1,
+      occurrences: [
+        {
+          columnFQN: 'svc.db.schema.users.address',
+          serviceName: 'svc',
+          databaseName: 'db',
+          schemaName: 'schema',
+          entityFQN: 'svc.db.schema.users',
+          entityType: 'table',
+        },
+      ],
+      tags: [],
+      children: STRUCT_CHILDREN,
+    },
+  ],
+};
+
+const STRUCT_MULTI: ColumnGridItem = {
+  columnName: 'address',
+  hasVariations: false,
+  groups: [
+    {
+      groupId: 'g1',
+      displayName: 'Address',
+      dataType: 'STRUCT',
+      occurrenceCount: 2,
+      occurrences: [
+        {
+          columnFQN: 'svc.db.schema.users.address',
+          serviceName: 'svc',
+          entityFQN: 'svc.db.schema.users',
+          entityType: 'table',
+        },
+        {
+          columnFQN: 'svc.db.schema.orders.address',
+          serviceName: 'svc',
+          entityFQN: 'svc.db.schema.orders',
+          entityType: 'table',
+        },
+      ],
+      tags: [],
+      children: STRUCT_CHILDREN,
     },
   ],
 };
@@ -213,5 +296,87 @@ describe('column links', () => {
   it('falls back to the FQN last segment for the entity label', () => {
     expect(entityLinkLabel(MULTI_ITEM.groups[0].occurrences[1])).toBe('customers');
     expect(entityLinkLabel(MULTI_ITEM.groups[0].occurrences[0])).toBe('users');
+  });
+});
+
+describe('STRUCT nested children', () => {
+  it('does not expand STRUCT children until the parent row is expanded', () => {
+    const rows = buildColumnGridRows([STRUCT_SINGLE]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe('address');
+    expect(rows[0].structChildren).toHaveLength(2);
+    expect(rows.some((row) => row.kind === 'struct-child')).toBe(false);
+  });
+
+  it('expands official first-level STRUCT children under the single-occurrence row', () => {
+    const rows = buildColumnGridRows([STRUCT_SINGLE], new Set(['address']));
+    expect(rows.map((row) => row.id)).toEqual([
+      'address',
+      'address-struct-city',
+      'address-struct-zip',
+    ]);
+    expect(rows[1].kind).toBe('struct-child');
+    expect(rows[1].columnName).toBe('city');
+    expect(rows[1].displayName).toBe('City');
+    expect(rows[1].dataType).toBe('VARCHAR');
+    expect(rows[1].structParentId).toBe('address');
+    expect(rows[1].nestingLevel).toBe(1);
+    expect(rows[1].structChildren).toHaveLength(1);
+    expect(rows[2].columnName).toBe('zip');
+  });
+
+  it('expands nested STRUCT children only when the child row itself is expanded', () => {
+    const rows = buildColumnGridRows(
+      [STRUCT_SINGLE],
+      new Set(['address', 'address-struct-city']),
+    );
+    expect(rows.map((row) => row.id)).toEqual([
+      'address',
+      'address-struct-city',
+      'address-struct-city-struct-code',
+      'address-struct-zip',
+    ]);
+    expect(rows[2].nestingLevel).toBe(2);
+    expect(rows[2].structParentId).toBe('address-struct-city');
+    expect(rows[2].columnName).toBe('code');
+  });
+
+  it('hangs official multi-occurrence STRUCT children off the parent, before occurrence rows', () => {
+    const rows = buildColumnGridRows([STRUCT_MULTI], new Set(['address']));
+    expect(rows.map((row) => [row.kind, row.id])).toEqual([
+      ['group', 'address'],
+      ['struct-child', 'address-struct-city'],
+      ['struct-child', 'address-struct-zip'],
+      ['occurrence', 'address-svc.db.schema.users.address'],
+      ['occurrence', 'address-svc.db.schema.orders.address'],
+    ]);
+    expect(rows[0].displayName).toBe('Address');
+    expect(rows[0].dataType).toBe('STRUCT');
+  });
+
+  it('does not invent a bulk-update path for official STRUCT child rows', () => {
+    const rows = buildColumnGridRows([STRUCT_SINGLE], new Set(['address']));
+    const child = rows[1];
+    child.edited = { displayName: 'Town' };
+    expect(child.occurrence).toBeUndefined();
+    expect(
+      buildColumnUpdates(rows, new Set([child.id])),
+    ).toEqual([]);
+    expect(
+      expandSelectionToOccurrences(rows, new Set([child.id])),
+    ).toEqual([]);
+  });
+
+  it('builds official STRUCT child ids from the parent row id and child name', () => {
+    const rows = createStructChildRows(
+      STRUCT_CHILDREN,
+      'address',
+      1,
+      new Set(),
+    );
+    expect(rows.map((row) => row.id)).toEqual([
+      'address-struct-city',
+      'address-struct-zip',
+    ]);
   });
 });

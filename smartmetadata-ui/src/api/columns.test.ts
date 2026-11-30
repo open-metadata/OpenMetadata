@@ -72,6 +72,16 @@ const GRID_PAYLOAD = {
             { tagFQN: 'PII.Email', source: 'Tag', labelType: 'Manual', state: 'Confirmed' },
             { tagFQN: 'Glossary.Email', source: 'Glossary', labelType: 'Manual', state: 'Confirmed' },
           ],
+          children: [
+            {
+              name: 'localPart',
+              fullyQualifiedName: 'svc.db.schema.users.email.localPart',
+              displayName: 'Local part',
+              dataType: 'VARCHAR',
+              tags: [],
+              children: [],
+            },
+          ],
         },
       ],
     },
@@ -114,6 +124,29 @@ describe('columns API', () => {
     ]);
     expect(page.cursor).toBe('next-cursor');
     expect(page.totalOccurrences).toBe(2);
+    expect(page.columns[0].groups[0].children).toEqual([
+      {
+        name: 'localPart',
+        fullyQualifiedName: 'svc.db.schema.users.email.localPart',
+        displayName: 'Local part',
+        dataType: 'VARCHAR',
+        tags: [],
+        children: [],
+      },
+    ]);
+  });
+
+  it('sends official serviceTypes list params and maps nested STRUCT children', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(GRID_PAYLOAD)));
+    const page = await getColumnGrid({
+      serviceTypes: ['DatabaseService', 'DashboardService'],
+      metadataStatus: 'INCONSISTENT',
+    });
+    const url = lastFetch().url;
+    expect(url).toContain('serviceTypes=DatabaseService');
+    expect(url).toContain('serviceTypes=DashboardService');
+    expect(url).toContain('metadataStatus=INCONSISTENT');
+    expect(page.columns[0].groups[0].children?.[0].name).toBe('localPart');
   });
 
   it('posts explicit column updates to the preview endpoint', async () => {

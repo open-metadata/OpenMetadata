@@ -23,14 +23,17 @@ const route = useRoute();
 const router = useRouter();
 
 /**
- * Official WorkflowBuilder page (pin a3012259ca). The builder tabs
- * are internal state — 'workflow-builder' / 'execution-history',
- * defaulting to the first tab — and switching only sets the value:
- * no URL or query param is read (WorkflowBuilder.tsx:252-254,
- * 720-721). The route's legacy `:tab` param is ignored entirely and
- * disappears when shell D-5 removes it from the route. The header
- * is the page variant — the product has no embedded host. No-fqn
- * redirects to the list: creating a workflow is gated off in OSS.
+ * Official WorkflowBuilder page (pin a3012259ca). Official
+ * WORKFLOWS_WITH_FQN_TAB is `/workflows/:fqn/:tab` (default
+ * `workflow` from WorkflowDetailsTabs / WorkflowRouterUtils).
+ * The builder never reads that URL tab — official
+ * WorkflowBuilder.tsx uses useFqn() only and keeps
+ * 'workflow-builder' / 'execution-history' as internal state
+ * (WorkflowBuilder.tsx:252-254, 720-721). WorkflowDetailsTabs
+ * CONFIGURATION exists as an enum but no official page
+ * navigates to it or renders a configuration tab; do not
+ * invent one. The header is the page variant — the product has
+ * no embedded host. No-fqn redirects to the list.
  */
 const DETAIL_TABS: readonly WorkflowBuilderTab[] = ['workflow-builder', 'execution-history'];
 

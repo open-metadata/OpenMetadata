@@ -80,12 +80,11 @@ export const NAV_ENTRIES: NavEntry[] = [
     testId: 'governance-nav',
     items: [
       { key: 'governance-glossaries', titleKey: 'nav.glossary' },
-      { key: 'ontology-explorer', titleKey: 'nav.ontologyExplorer' },
+      { key: 'ontology-explorer', titleKey: 'nav.ontologyStudio' },
       { key: 'governance-classifications', titleKey: 'nav.classification' },
       { key: 'governance-metrics', titleKey: 'nav.metrics' },
       { key: 'column-bulk-ops', titleKey: 'nav.columnBulkOps' },
       { key: 'workflows', titleKey: 'nav.workflows' },
-      { key: 'sparql-playground', titleKey: 'nav.sparqlPlayground' },
     ],
   },
   {
@@ -151,8 +150,23 @@ const DETAIL_TO_LIST: Record<string, string> = {
   'admin-settings-custom-property-type': 'admin-settings',
   'governance-glossary': 'governance-glossaries',
   'governance-term': 'governance-glossaries',
+  'glossary-official': 'governance-glossaries',
+  'glossary-official-action': 'governance-glossaries',
+  'glossary-official-tab': 'governance-glossaries',
+  'glossary-official-subtab': 'governance-glossaries',
   'governance-classification': 'governance-classifications',
   'governance-tag': 'governance-classifications',
+  'classification-official': 'governance-classifications',
+  'tag-official': 'governance-classifications',
+  'tag-official-tab': 'governance-classifications',
+  'tag-official-subtab': 'governance-classifications',
+  'governance-metric': 'governance-metrics',
+  'metric-official-tab': 'governance-metrics',
+  'metric-official-subtab': 'governance-metrics',
+  'workflow-detail': 'workflows',
+  // Official Ontology Studio is a single /governance/ontology page;
+  // the leftover product edit route should keep that sidebar item.
+  'ontology-studio': 'ontology-explorer',
   'governance-domain': 'governance-domains',
   'governance-data-product': 'governance-data-products',
   'quality-test-definition': 'quality-test-definitions',
@@ -235,8 +249,8 @@ const SETTINGS_SPACE_NAMES = new Set([
   'settings-notification-alert',
   'announcements',
   'announcement-duplicate',
-  'workflows',
-  'workflow-detail',
+  'settings-governance-workflow-definitions',
+  'settings-governance-workflow-definition',
   'insights-online-users',
 ]);
 

@@ -10,7 +10,13 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { ApiError } from '@/api/client';
 import { createTestI18n } from '@/test/i18n';
 import MetricCreateDrawer from '@/components/governance/MetricCreateDrawer.vue';
+import { useAuthStore } from '@/stores/auth';
 import { useBulkEditScopeStore } from '@/stores/bulkEditScope';
+import {
+  METRIC_TABLE_PREFERENCE_KEY,
+  USER_PREFERENCES_STORE_KEY,
+  setSelectedEntityTableColumns,
+} from '@/stores/currentUserPreferences';
 import MetricsListView from './MetricsListView.vue';
 
 const getMetricHierarchy = vi.fn();
@@ -143,9 +149,12 @@ function hierarchyPage(data: unknown[], total: number) {
   return { data, total, after: undefined, before: undefined };
 }
 
-async function mountView(query: Record<string, string> = {}, attach = false) {
+async function mountView(query: Record<string, string> = {}, attach = false, userName?: string) {
   const pinia = createPinia();
   setActivePinia(pinia);
+  if (userName) {
+    useAuthStore().user = { name: userName };
+  }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -440,6 +449,15 @@ describe('MetricsListView', () => {
     expect(wrapper.find('[data-testid="metrics-customize-columns"]').exists()).toBe(true);
   });
 
+  it('respects official user-preferences-store metricList columns', async () => {
+    setSelectedEntityTableColumns('alice', METRIC_TABLE_PREFERENCE_KEY, ['owners']);
+    const raw = JSON.parse(localStorage.getItem(USER_PREFERENCES_STORE_KEY) ?? '');
+    expect(raw.state.preferences.alice.selectedEntityTableColumns.metricList).toEqual(['owners']);
+    const { wrapper } = await mountView({}, false, 'alice');
+    expect(wrapper.text()).not.toContain('Description');
+    expect(wrapper.find('[data-testid="metrics-customize-columns"]').exists()).toBe(true);
+  });
+
   it('shows the create button with Create and opens the create drawer', async () => {
     const { wrapper } = await mountView();
     expect(wrapper.find('[data-testid="create-metric"]').exists()).toBe(true);
@@ -553,5 +571,28 @@ describe('MetricsListView', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="metrics-bulk-bar"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="metrics-bulk-delete-button"]').exists()).toBe(false);
+  });
+
+  it('uses the official fixed page size of 20 and hides pagination on a short page', async () => {
+    const { wrapper } = await mountView();
+    expect(getMetricHierarchy).toHaveBeenCalledWith(expect.objectContaining({ limit: 20, offset: 0 }));
+    expect(wrapper.find('[data-testid="metric-page-next"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="metrics-page-size"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('shows official previous/next pagination when there is more than one page', async () => {
+    getMetricHierarchy.mockResolvedValue(
+      hierarchyPage([groupItem, { kind: 'metric', metric: parentMetric }], 41),
+    );
+    const { wrapper } = await mountView();
+    expect(wrapper.get('[data-testid="metric-page-indicator"]').text()).toMatch(/1/);
+    expect(wrapper.get('[data-testid="metric-page-previous"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="metric-page-next"]').trigger('click');
+    await flushPromises();
+    expect(getMetricHierarchy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 20, offset: 20 }),
+    );
+    wrapper.unmount();
   });
 });

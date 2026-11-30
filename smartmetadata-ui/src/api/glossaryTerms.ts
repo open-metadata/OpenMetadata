@@ -10,7 +10,7 @@
 import { asBoolean, asNumber, asRecord, asString, mapEntityRefs, parsePaged } from '@/api/json';
 import type { Paged } from '@/types/admin';
 import type { EntityRef } from '@/types/api';
-import type { CreateGlossaryTermRequest, GlossaryTerm, TermReference } from '@/types/governance';
+import type { CreateGlossaryTermRequest, EntityStyle, GlossaryTerm, TermReference } from '@/types/governance';
 import type {
   OntologyDataGraph,
   OntologyDataGraphEdge,
@@ -21,7 +21,17 @@ import { notifyCsvJobsRefresh } from './csvJobs';
 import { mapTags } from './entities';
 
 export const GLOSSARY_TERM_FIELDS =
-  'children,relatedTerms,reviewers,owners,tags,usageCount,domains,childrenCount,entityStatus,extension';
+  'children,relatedTerms,reviewers,owners,tags,usageCount,domains,childrenCount,entityStatus,extension,style';
+
+function mapStyle(value: unknown): EntityStyle | undefined {
+  const style = asRecord(value);
+  if (!style) {
+    return undefined;
+  }
+  const color = asString(style.color) || undefined;
+  const iconURL = asString(style.iconURL) || undefined;
+  return color || iconURL ? { color, iconURL } : undefined;
+}
 
 export interface ListGlossaryTermsQuery {
   glossary?: string;
@@ -162,6 +172,7 @@ function mapTerm(raw: Record<string, unknown>): GlossaryTerm | null {
     usageCount: asNumber(raw.usageCount),
     extension: asRecord(raw.extension) ?? undefined,
     status: asString(raw.entityStatus) || asString(raw.status) || undefined,
+    style: mapStyle(raw.style),
   };
 }
 
@@ -673,4 +684,49 @@ export function deleteGlossaryTerm(id: string, options: DeleteEntityOptions = {}
     method: 'DELETE',
     query: { hardDelete: options.hardDelete, recursive: options.recursive },
   });
+}
+
+/**
+ * Official MoveGlossaryTermRequest parent (glossaryAPI.ts moveGlossaryTerm):
+ * an entity reference for the new glossary or glossary-term parent.
+ */
+export interface MoveGlossaryTermParent {
+  id: string;
+  type: 'glossary' | 'glossaryTerm';
+  fullyQualifiedName?: string;
+  name?: string;
+}
+
+/** Official MoveGlossaryTermWebsocketResponse. */
+export interface MoveGlossaryTermResponse {
+  jobId?: string;
+  status?: 'COMPLETED' | 'FAILED';
+  data?: string;
+  error?: string;
+  message?: string;
+  fullyQualifiedName?: string;
+}
+
+/**
+ * Official moveGlossaryTerm (rest/glossaryAPI.ts):
+ * PUT /v1/glossaryTerms/{id}/moveAsync with { parent }.
+ */
+export async function moveGlossaryTerm(
+  id: string,
+  parent: MoveGlossaryTermParent,
+): Promise<MoveGlossaryTermResponse> {
+  const payload = await apiRequest<unknown>(`/v1/glossaryTerms/${encodeURIComponent(id)}/moveAsync`, {
+    method: 'PUT',
+    json: { parent },
+  });
+  const raw = asRecord(payload) ?? {};
+  const status = asString(raw.status);
+  return {
+    jobId: asString(raw.jobId) || undefined,
+    status: status === 'COMPLETED' || status === 'FAILED' ? status : undefined,
+    data: asString(raw.data) || undefined,
+    error: asString(raw.error) || undefined,
+    message: asString(raw.message) || undefined,
+    fullyQualifiedName: asString(raw.fullyQualifiedName) || undefined,
+  };
 }

@@ -31,9 +31,9 @@ function mountPage() {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/govern/workflows', name: 'workflows', component: WorkflowsView },
+      { path: '/workflows', name: 'workflows', component: WorkflowsView },
       {
-        path: '/govern/workflows/:fqn',
+        path: '/workflows/:fqn/:tab',
         name: 'workflow-detail',
         component: { template: '<div>detail stub</div>' },
       },
@@ -44,7 +44,7 @@ function mountPage() {
 
 async function mountList() {
   const { pinia, router } = mountPage();
-  await router.push('/govern/workflows');
+  await router.push('/workflows');
   await router.isReady();
   const wrapper = mount(WorkflowsView, {
     global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -308,8 +308,8 @@ describe('WorkflowsView', () => {
     await flushPromises();
     expect(router.currentRoute.value.name).toBe('workflow-detail');
     expect(router.currentRoute.value.params.fqn).toBe('nightly-dq');
-    expect(router.currentRoute.value.path).toBe('/govern/workflows/nightly-dq');
-    expect(router.currentRoute.value.params.tab).toBeUndefined();
+    expect(router.currentRoute.value.path).toBe('/workflows/nightly-dq/workflow');
+    expect(router.currentRoute.value.params.tab).toBe('workflow');
   });
 
   it('rejects an invalid workflow name and creates a valid one', { timeout: 15000 }, async () => {
@@ -388,8 +388,8 @@ describe('WorkflowsView', () => {
     expect(successSpy).not.toHaveBeenCalled();
     expect(router.currentRoute.value.name).toBe('workflow-detail');
     expect(router.currentRoute.value.params.fqn).toBe('weekly-sync');
-    expect(router.currentRoute.value.path).toBe('/govern/workflows/weekly-sync');
-    expect(router.currentRoute.value.params.tab).toBeUndefined();
+    expect(router.currentRoute.value.path).toBe('/workflows/weekly-sync/workflow');
+    expect(router.currentRoute.value.params.tab).toBe('workflow');
     expect(router.currentRoute.value.query.mode).toBe('edit');
   });
 
@@ -406,7 +406,7 @@ describe('WorkflowsView', () => {
       ),
     );
     const { pinia, router } = mountPage();
-    await router.push('/govern/workflows');
+    await router.push('/workflows');
     await router.isReady();
     const wrapper = mount(WorkflowsView, {
       global: { plugins: [pinia, router, Antd, createTestI18n()] },

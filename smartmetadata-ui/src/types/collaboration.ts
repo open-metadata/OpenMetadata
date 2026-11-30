@@ -210,6 +210,8 @@ export interface TaskAvailableTransition {
 
 export interface CollaborationTask {
   id: string;
+  /** Official Task.taskId (generated/entity/tasks/task.ts). */
+  taskId?: string;
   name?: string;
   displayName?: string;
   description?: string;
@@ -220,6 +222,8 @@ export interface CollaborationTask {
   about?: EntityRef;
   assignees: EntityRef[];
   createdBy?: EntityRef;
+  /** Official Task.createdAt, milliseconds since epoch. */
+  createdAt?: number;
   comments: TaskComment[];
   payload?: DataAccessRequestPayload;
   suggestionPayload?: TaskSuggestionPayload;
@@ -269,7 +273,7 @@ export interface CreateTaskRequest {
   about?: string;
   assignees?: string[];
   priority?: string;
-  payload?: DataAccessRequestPayload;
+  payload?: Record<string, unknown>;
 }
 
 /**

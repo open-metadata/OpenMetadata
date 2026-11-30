@@ -115,6 +115,25 @@ export function isOntologyReviewTask(task: CollaborationTask): boolean {
 }
 
 /**
+ * Official TaskUtils.getTaskResolveBody: a native review votes on
+ * server-captured content and cannot edit that content, so the
+ * resolve body keeps only transitionId, resolutionType, and comment.
+ */
+export function getTaskResolveBody(
+  task: CollaborationTask,
+  body: ResolveTaskRequest,
+): ResolveTaskRequest {
+  if (!isOntologyReviewTask(task)) {
+    return body;
+  }
+  return {
+    transitionId: body.transitionId,
+    resolutionType: body.resolutionType,
+    comment: body.comment,
+  };
+}
+
+/**
  * Official MetadataCompletionTask.utils isRevisionRequest: a Metadata
  * Completion task whose payload carries a revision — completed by
  * editing the asset, not resolved here.

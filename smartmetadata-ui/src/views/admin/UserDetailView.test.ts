@@ -79,6 +79,18 @@ describe('UserDetailView (pin UserPage)', () => {
         if (url.includes('/api/v1/permissions/debug/')) {
           return jsonResponse({ permissions: [] });
         }
+        if (url.includes('/api/v1/conversations')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        if (url.includes('/api/v1/tasks/count')) {
+          return jsonResponse({ open: 0, completed: 0, total: 0 });
+        }
+        if (url.includes('/api/v1/tasks')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        if (url.includes('/api/v1/activity/user/')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
         return new Response('not found', { status: 404 });
       }),
     );
@@ -152,7 +164,8 @@ describe('UserDetailView (pin UserPage)', () => {
 
   it('falls back to the first tab for an invalid tab segment, leaving the URL unchanged', async () => {
     const { wrapper, router } = await mountUser('/users/alice/bogus-tab');
-    expect(wrapper.find('[data-testid="activity-tab-held"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="activity-feed-tab"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="global-setting-left-panel"]').exists()).toBe(false);
     expect(router.currentRoute.value.params.tab).toBe('bogus-tab');
   });
 
@@ -191,4 +204,21 @@ describe('UserDetailView (pin UserPage)', () => {
       otherAdmin.wrapper.find('[data-testid="user-detail-tabs"] .ant-tabs-nav').text(),
     ).not.toContain('Platform settings');
   });
+
+  it('mounts official TWO_PANEL ActivityFeedTab on Activity and Tasks tabs', async () => {
+    const activity = await mountUser('/users/alice/activity_feed');
+    expect(activity.wrapper.find('[data-testid="activity-feed-tab"]').exists()).toBe(true);
+    expect(activity.wrapper.find('[data-testid="activity-tab-held"]').exists()).toBe(false);
+    expect(activity.wrapper.find('[data-testid="global-setting-left-panel"]').exists()).toBe(false);
+    activity.wrapper.unmount();
+
+    const tasks = await mountUser('/users/alice/task');
+    expect(tasks.wrapper.find('[data-testid="activity-feed-tab"]').exists()).toBe(true);
+    expect(tasks.wrapper.find('[data-testid="task-tab-held"]').exists()).toBe(false);
+    expect(tasks.wrapper.find('[data-testid="my-tasks-toggle"]').exists()).toBe(true);
+    expect(tasks.wrapper.find('[data-testid="mentions-toggle"]').exists()).toBe(true);
+    tasks.wrapper.unmount();
+  });
+
+
 });

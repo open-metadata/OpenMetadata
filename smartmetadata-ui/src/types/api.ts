@@ -155,6 +155,22 @@ export interface TableJoins {
   startDate?: number;
 }
 
+/** Official type/profile.json imageList, carried on user/team search `_source.profile`. */
+export interface ProfileImages {
+  image?: string;
+  image24?: string;
+  image32?: string;
+  image48?: string;
+  image72?: string;
+  image192?: string;
+  image512?: string;
+}
+
+/** Official type/profile.json fields official pickers read from search `_source`. */
+export interface SearchHitProfile {
+  images?: ProfileImages;
+}
+
 export interface SearchHit {
   id?: string;
   name: string;
@@ -231,6 +247,11 @@ export interface SearchHit {
   score?: number;
   explanation?: SearchExplanation;
   matchedQueries?: string[];
+  /**
+   * Official user/team search `_source.profile`. Official reviewer pickers
+   * read `profile.images.image`. Absent when the source carries no official images.
+   */
+  profile?: SearchHitProfile;
 }
 
 /**

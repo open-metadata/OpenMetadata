@@ -255,14 +255,15 @@ export async function fetchRdfConfig(): Promise<RdfStatus> {
  * CONSTRUCT/DESCRIBE), so the body is read as text and only the JSON
  * shape is parsed for the tabular view.
  */
-export async function runSparqlQuery(
+async function executeSparqlQuery(
+  path: string,
   params: SparqlPlaygroundParams,
 ): Promise<SparqlPlaygroundResult> {
   const format = params.format ?? 'json';
   const inference = params.inference ?? 'none';
   const acceptMime = SPARQL_RESULT_MIME[format];
   const start = performance.now();
-  const body = await apiRequest<string>('/v1/rdf/sparql', {
+  const body = await apiRequest<string>(path, {
     json: { query: params.query, format, inference },
     headers: { Accept: acceptMime },
     response: 'text',
@@ -277,6 +278,32 @@ export async function runSparqlQuery(
     }
   }
   return { format, body, parsed, contentType: acceptMime, durationMs };
+}
+
+/** Official rdfAPI runSparqlQuery: POST /v1/rdf/sparql. */
+export async function runSparqlQuery(
+  params: SparqlPlaygroundParams,
+): Promise<SparqlPlaygroundResult> {
+  return executeSparqlQuery('/v1/rdf/sparql', params);
+}
+
+/** Official rdfAPI runGlossarySparqlQuery: POST /v1/glossaries/:id/sparql. */
+export async function runGlossarySparqlQuery(
+  glossaryId: string,
+  params: SparqlPlaygroundParams,
+): Promise<SparqlPlaygroundResult> {
+  return executeSparqlQuery(`/v1/glossaries/${glossaryId}/sparql`, params);
+}
+
+/** Official rdfAPI runOntologySparqlQuery: POST /v1/ontologies/:id/sparql. */
+export async function runOntologySparqlQuery(
+  ontologyId: string,
+  params: SparqlPlaygroundParams,
+): Promise<SparqlPlaygroundResult> {
+  return executeSparqlQuery(
+    `/v1/ontologies/${encodeURIComponent(ontologyId)}/sparql`,
+    params,
+  );
 }
 
 /** Maps RDF status reasoning levels to the inference options a query can request. */
@@ -313,7 +340,7 @@ export function resolveSparqlInference(
   return available.includes(requested) ? requested : 'none';
 }
 
-function getTermLexicalValue(term?: RDFTerm): string {
+export function getTermLexicalValue(term?: RDFTerm): string {
   return typeof term?.value === 'string' ? term.value : '';
 }
 

@@ -22,6 +22,7 @@ import {
   getOntologyReleaseReview,
   getOntologyState,
   installOntologyPack,
+  getOntologyChangeSet,
   listOntologyChangeSets,
   listOntologyReleaseReviews,
   previewGlossaryTermDeleteImpact,
@@ -29,6 +30,7 @@ import {
   renewOntologyEditLock,
   replaceOntologyChangeOperations,
   submitOntologyBulkOperation,
+  generateOntologySparql,
   suggestOntologyMappings,
   suggestOntologyRelationships,
   undoOntologyChangeSet,
@@ -115,6 +117,21 @@ describe('ontologyEdit API', () => {
     const page = await listOntologyChangeSets({ state: 'DRAFT' });
     expect(page.data).toHaveLength(1);
     expect(lastFetch().url).toContain('/api/v1/ontologyChangeSets?state=DRAFT');
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ data: [draft], paging: { total: 1 } })));
+    await listOntologyChangeSets({
+      fields: 'operations',
+      limit: 50,
+      memorySourced: true,
+      state: ['DRAFT', 'SUBMITTED', 'APPLY_FAILED'],
+    });
+    expect(lastFetch().url).toContain('fields=operations');
+    expect(lastFetch().url).toContain('memorySourced=true');
+    expect(lastFetch().url).toContain('state=DRAFT%2CSUBMITTED%2CAPPLY_FAILED');
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ id: 'draft-id', name: 'draft-id', operations: [] })));
+    await getOntologyChangeSet('draft-id', 'operations');
+    expect(lastFetch().url).toContain('/api/v1/ontologyChangeSets/draft-id?fields=operations');
   });
 
   it('submits bulk operations and reads jobs and artifacts', async () => {
@@ -163,6 +180,14 @@ describe('ontologyEdit API', () => {
     expect(lastFetch().url).toContain('/api/v1/ontology/ai/mappings/suggestions');
     vi.stubGlobal(
       'fetch',
+      vi.fn(async () => jsonResponse({ query: 'SELECT ?concept WHERE { ?concept a <http://www.w3.org/2004/02/skos/core#Concept> }', explanation: 'Lists concepts.', modelId: 'm1', generatedAt: 1 })),
+    );
+    const generated = await generateOntologySparql({ glossaries: ['Sales.Glossary'], question: 'Show every concept' });
+    expect(generated.query).toContain('SELECT ?concept');
+    expect(lastFetch().url).toContain('/api/v1/ontology/ai/sparql');
+    expect(lastFetch().init?.method).toBe('POST');
+    vi.stubGlobal(
+      'fetch',
       vi.fn(async () => jsonResponse({ glossary: 'g1', statement: 'A implies B', asserted: ['A'], inferred: ['B'], explanations: [{ statement: 'B', derivation: ['A', 'rule1'] }] })),
     );
     const explanation = await explainOntologyInference({ glossaryId: 'g1', statement: 'A implies B' });
@@ -188,17 +213,17 @@ describe('ontologyEdit API', () => {
     expect(bodyOf(lastFetch().init).expectedWorkingRevision).toBe(12);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResponse({ data: [{ release: { id: 'rel-1', name: 'v1.2.0' }, ontology: { id: 'o1' }, taskId: 't1', status: 'OPEN', assignees: [], callerCanVote: true, callerCompletesRule: false }] })),
+      vi.fn(async () => jsonResponse({ data: [{ release: { id: 'rel-1', type: 'ontologyRelease', name: 'v1.2.0' }, ontology: { id: 'o1', type: 'ontology' }, task: { id: 'task-1', type: 'task' }, taskId: 'TASK-00001', status: 'Approved', approvalRule: 'AnyReviewer', assignees: [], callerCanVote: true, callerCompletesRule: false }] })),
     );
     const reviews = await listOntologyReleaseReviews('assigned');
     expect(reviews).toHaveLength(1);
     expect(lastFetch().url).toContain('/api/v1/ontologies/reviews?view=assigned');
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResponse({ release: { id: 'rel-1' }, status: 'OPEN', assignees: [{ user: 'amy', vote: 'APPROVE' }], callerCanVote: true, callerCompletesRule: false })),
+      vi.fn(async () => jsonResponse({ release: { id: 'rel-1', type: 'ontologyRelease', name: 'v1.2.0' }, ontology: { id: 'o1', type: 'ontology', name: 'Sales' }, task: { id: 'task-1', type: 'task' }, taskId: 'TASK-00001', status: 'In Review', approvalRule: 'AnyReviewer', assignees: [{ assignee: { id: 'amy', type: 'user', name: 'amy' }, status: 'Approved', vote: { assignee: { id: 'amy', type: 'user', name: 'amy' }, voter: { id: 'amy', type: 'user', name: 'amy' }, decision: 'Approved', timestamp: 1 } }], callerCanVote: true, callerCompletesRule: false })),
     );
     const review = await getOntologyReleaseReview('rel-1');
-    expect(review.assignees[0]?.vote).toBe('APPROVE');
+    expect(review.assignees[0]?.vote?.decision).toBe('Approved');
     expect(lastFetch().url).toContain('/api/v1/ontologyReleases/rel-1/review');
   });
 
@@ -238,4 +263,5 @@ describe('ontologyEdit API', () => {
     expect(impact.mappingCount).toBe(1);
     expect(lastFetch().url).toContain('/api/v1/ontology/impacts/glossaryTerms/t1/delete');
   });
+
 });

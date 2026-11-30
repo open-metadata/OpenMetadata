@@ -35,6 +35,8 @@ import type { SearchHit } from '@/types/api';
 import { splitTransElement } from '@/utils/emptyPlaceholder';
 import { getUserPath } from '@/utils/fqnPaths';
 import { assetLocation, isDetailWired, lineageLocation, parentTableLocation } from '@/catalog/entityRoutes';
+import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
+import { ActivityFeedLayoutType, ActivityFeedTabs } from '@/features/activity/activityFeedTabs';
 import MembersAccessTokenCard from './MembersAccessTokenCard.vue';
 import MembersAssetList from './MembersAssetList.vue';
 import PlatformSettingsPanel from './PlatformSettingsPanel.vue';
@@ -73,11 +75,9 @@ import { useMembersPermissions } from './useMembersPermissions';
  * hardcoded "You have reached the limit" tooltip) when the user
  * limit's disabledFields include personalAccessToken.
  *
- * Activity/Tasks tabs are HELD: no embeddable feed-tab equivalent
- * exists (ActivityFeedView is a full page, ActivityFeedWidget is a
- * digest, listActivityEvents has no user filter), and §7 forbids a
- * second feed. The tabs keep full URL semantics; the panels render
- * empty held containers with no fake content.
+ * Activity/Tasks tabs mount official TWO_PANEL ActivityFeedTab:
+ * listConversations (userId / filterType / includeFields) and official
+ * listTasks user-scope params / listMy* on the viewer's own profile.
  *
  * Entity permissions are fetched ONLY for the custom-properties tab
  * gates (pin useEntityPermissions(USER, username, {deleted})); the
@@ -416,15 +416,29 @@ const noUsernameParts = computed(() => splitTransElement(noUsernameMessage.value
               </Tooltip>
               <span v-else>{{ t(USER_TAB_LABEL_KEYS[tab] ?? tab) }}</span>
             </template>
-            <!-- Activity / Tasks: HELD (see the header comment). The
-                 containers stay empty; no fake feed content. -->
-            <div
-              v-if="tab === USER_TAB_ACTIVITY && effectiveTab === USER_TAB_ACTIVITY"
-              data-testid="activity-tab-held"
+            <ActivityFeedTab
+              v-if="user && tab === USER_TAB_ACTIVITY && effectiveTab === USER_TAB_ACTIVITY"
+              :activity="[]"
+              :conversations="[]"
+              collaboration-error=""
+              entity-type="user"
+              :fqn="user.fullyQualifiedName || user.name || username"
+              :user-id="user.id"
+              :layout-type="ActivityFeedLayoutType.TWO_PANEL"
+              :sub-tab="ActivityFeedTabs.ALL"
+              :active="true"
             />
-            <div
-              v-if="tab === USER_TAB_TASK && effectiveTab === USER_TAB_TASK"
-              data-testid="task-tab-held"
+            <ActivityFeedTab
+              v-if="user && tab === USER_TAB_TASK && effectiveTab === USER_TAB_TASK"
+              :activity="[]"
+              :conversations="[]"
+              collaboration-error=""
+              entity-type="user"
+              :fqn="user.fullyQualifiedName || user.name || username"
+              :user-id="user.id"
+              :layout-type="ActivityFeedLayoutType.TWO_PANEL"
+              :sub-tab="ActivityFeedTabs.TASKS"
+              :active="true"
             />
             <div
               v-if="

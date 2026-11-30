@@ -25,7 +25,7 @@ async function mountBlock(options: {
     history: createMemoryHistory(),
     routes: [
       { path: '/workflows/:fqn/:tab', component: { template: '<div>builder</div>' } },
-      { path: '/govern/workflows', component: { template: '<div>list</div>' } },
+      { path: '/workflows', name: 'workflows', component: { template: '<div>list</div>' } },
     ],
   });
   await router.push('/workflows/approve-glossary-term/workflow?mode=edit');
@@ -85,7 +85,7 @@ describe('useWorkflowNavigationBlock', () => {
   it('blocks an internal link click and discards to it', async () => {
     const { wrapper, router, block } = await mountBlock();
     const anchor = document.createElement('a');
-    anchor.href = '/govern/workflows';
+    anchor.href = '/workflows';
     anchor.textContent = 'list';
     document.body.appendChild(anchor);
     anchor.dispatchEvent(
@@ -95,7 +95,7 @@ describe('useWorkflowNavigationBlock', () => {
     expect(block.showModal.value).toBe(true);
     block.onDiscard();
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe('/govern/workflows');
+    expect(router.currentRoute.value.path).toBe('/workflows');
     wrapper.unmount();
   });
 
@@ -118,7 +118,7 @@ describe('useWorkflowNavigationBlock', () => {
       saveResult: true,
     });
     const anchor = document.createElement('a');
-    anchor.href = '/govern/workflows';
+    anchor.href = '/workflows';
     document.body.appendChild(anchor);
     anchor.dispatchEvent(
       new window.MouseEvent('click', { bubbles: true, cancelable: true }),
@@ -128,14 +128,14 @@ describe('useWorkflowNavigationBlock', () => {
     // router.push resolves on the next tick.
     await flushPromises();
     expect(onSaveWorkflow).toHaveBeenCalledTimes(1);
-    expect(router.currentRoute.value.path).toBe('/govern/workflows');
+    expect(router.currentRoute.value.path).toBe('/workflows');
     wrapper.unmount();
   });
 
   it('stays when the save fails', async () => {
     const { wrapper, router, block } = await mountBlock({ saveResult: false });
     const anchor = document.createElement('a');
-    anchor.href = '/govern/workflows';
+    anchor.href = '/workflows';
     document.body.appendChild(anchor);
     anchor.dispatchEvent(
       new window.MouseEvent('click', { bubbles: true, cancelable: true }),
@@ -159,7 +159,7 @@ describe('useWorkflowNavigationBlock', () => {
     const goSpy = vi.spyOn(window.history, 'go');
     // A synthetic popstate does not move the URL (a real back step does),
     // so move it first — the handler compares nextPath to the current path.
-    window.history.pushState({ position: 0 }, '', '/govern/workflows');
+    window.history.pushState({ position: 0 }, '', '/workflows');
     window.dispatchEvent(
       new window.PopStateEvent('popstate', { state: { position: 0 } }),
     );

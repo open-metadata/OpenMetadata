@@ -195,6 +195,24 @@ export async function removeActivityReaction(id: string, reactionType: string): 
  * ActivityFeed widget reads this, never the generic /v1/activity list
  * (REVIEW-W2-G11-BC condition 12, closing R-W15-4).
  */
+/**
+ * Official activityAPI.getUserActivity (rest/activityAPI.ts):
+ * GET /v1/activity/user/{userId}. Official ActivityFeedTab ALL tab on a
+ * user page calls this with { days: 30, limit: 50 }.
+ */
+export function getUserActivity(
+  userId: string,
+  query: { days?: number; limit?: number; domain?: string } = {},
+): Promise<Paged<ActivityEvent>> {
+  return apiRequest<unknown>(`/v1/activity/user/${encodeURIComponent(userId)}`, {
+    query: {
+      days: query.days ?? 30,
+      limit: query.limit ?? 50,
+      domain: query.domain,
+    },
+  }).then((payload) => parsePaged(payload, mapActivityEvent));
+}
+
 export function getMyActivityFeed(query: { days?: number; limit?: number } = {}): Promise<Paged<ActivityEvent>> {
   return apiRequest<unknown>('/v1/activity/my-feed', {
     query: {

@@ -21,6 +21,12 @@ import { apiRequest } from './client';
 
 export interface ListConversationsQuery {
   entityLink?: string;
+  /** Official ConversationResource: with entityLink, also field conversations. */
+  includeFields?: boolean;
+  /** Official ConversationResource / official getFeedData profile user id. */
+  userId?: string;
+  /** Official ConversationFilterType (OWNER, FOLLOWS, MENTIONS, OWNER_OR_FOLLOWS). */
+  filterType?: string;
   limit?: number;
   after?: string;
   resolved?: boolean;
@@ -78,6 +84,9 @@ export function listConversations(query: ListConversationsQuery = {}): Promise<P
   return apiRequest<unknown>('/v1/conversations', {
     query: {
       entityLink: query.entityLink,
+      includeFields: query.includeFields,
+      userId: query.userId,
+      filterType: query.filterType,
       limit: query.limit ?? 20,
       after: query.after,
       resolved: query.resolved,

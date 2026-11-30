@@ -10,7 +10,9 @@
 import { asBoolean, asNumber, asRecord, asString, mapEntityRefs, parsePaged } from '@/api/json';
 import type { Paged } from '@/types/admin';
 import type { CreateGlossaryRequest, Glossary } from '@/types/governance';
+import { getEncodedFqn } from '@/utils/fqnPaths';
 import { apiRequest } from './client';
+import type { OntologyImportFormat, OntologyImportResult } from '@/utils/ontologyImport';
 import { notifyCsvJobsRefresh } from './csvJobs';
 import { mapTags } from './entities';
 
@@ -57,6 +59,19 @@ export async function getGlossary(id: string): Promise<Glossary> {
   const raw = await apiRequest<Record<string, unknown>>(`/v1/glossaries/${encodeURIComponent(id)}`, {
     query: { fields: GLOSSARY_FIELDS },
   });
+  const mapped = mapGlossary(raw);
+  if (!mapped) {
+    throw new Error('Glossary response was missing id and name');
+  }
+  return mapped;
+}
+
+/** Official getGlossariesByName (rest/glossaryAPI.ts): GET /glossaries/name/{fqn}. */
+export async function getGlossaryByFqn(fqn: string): Promise<Glossary> {
+  const raw = await apiRequest<Record<string, unknown>>(
+    `/v1/glossaries/name/${getEncodedFqn(fqn)}`,
+    { query: { fields: GLOSSARY_FIELDS } },
+  );
   const mapped = mapGlossary(raw);
   if (!mapped) {
     throw new Error('Glossary response was missing id and name');
@@ -139,4 +154,50 @@ export function deleteGlossary(id: string, options: DeleteEntityOptions = {}): P
     method: 'DELETE',
     query: { hardDelete: options.hardDelete, recursive: options.recursive },
   });
+}
+
+export interface ImportGlossaryOntologyRequest {
+  name: string;
+  data: string;
+  dryRun?: boolean;
+  format?: OntologyImportFormat;
+}
+
+function mapOntologyImportResult(payload: unknown): OntologyImportResult {
+  const raw = asRecord(payload) ?? {};
+  const messages = raw.messages;
+  return {
+    dryRun: asBoolean(raw.dryRun),
+    glossariesCreated: asNumber(raw.glossariesCreated) ?? 0,
+    termsCreated: asNumber(raw.termsCreated) ?? 0,
+    termsUpdated: asNumber(raw.termsUpdated) ?? 0,
+    relationsAdded: asNumber(raw.relationsAdded) ?? 0,
+    conceptMappingsAdded: asNumber(raw.conceptMappingsAdded) ?? 0,
+    customPropertiesCreated: asNumber(raw.customPropertiesCreated) ?? 0,
+    relationTypesRegistered: asNumber(raw.relationTypesRegistered) ?? 0,
+    messages: Array.isArray(messages) ? messages.map((item) => asString(item)).filter(Boolean) : [],
+  };
+}
+
+/**
+ * Official importGlossaryOntology (rest/importExportAPI.ts):
+ * PUT /v1/glossaries/name/{name}/importRdf?dryRun=&format= with a
+ * text/plain RDF body. JSON-LD is not a supported format.
+ */
+export async function importGlossaryOntology(
+  request: ImportGlossaryOntologyRequest,
+): Promise<OntologyImportResult> {
+  const payload = await apiRequest<unknown>(
+    `/v1/glossaries/name/${getEncodedFqn(request.name)}/importRdf`,
+    {
+      method: 'PUT',
+      text: request.data,
+      contentType: 'text/plain',
+      query: {
+        dryRun: request.dryRun ?? true,
+        format: request.format ?? 'turtle',
+      },
+    },
+  );
+  return mapOntologyImportResult(payload);
 }

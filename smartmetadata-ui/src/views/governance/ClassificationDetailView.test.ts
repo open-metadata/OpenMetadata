@@ -47,6 +47,20 @@ function isDisabled(wrapper: Awaited<ReturnType<typeof mountClassification>>, te
   return (wrapper.find(`[data-testid="${testid}"]`).element as HTMLButtonElement).disabled;
 }
 
+async function openManageMenu(wrapper: Awaited<ReturnType<typeof mountClassification>>) {
+  const button = wrapper.find('[data-testid="manage-button"]');
+  if (button.exists()) {
+    await button.trigger('click');
+    await flushPromises();
+  }
+  return button;
+}
+
+function hasTestId(wrapper: Awaited<ReturnType<typeof mountClassification>>, testid: string): boolean {
+  return wrapper.find(`[data-testid="${testid}"]`).exists();
+}
+
+
 describe('ClassificationDetailView permission gates (pin TagsPage / ClassificationDetails)', () => {
   beforeEach(() => {
     vi.stubGlobal(
@@ -99,27 +113,31 @@ describe('ClassificationDetailView permission gates (pin TagsPage / Classificati
 
   it('enables edit, delete and create-tag on an enabled classification', async () => {
     const wrapper = await mountClassification('c1');
-    expect(isDisabled(wrapper, 'edit-classification')).toBe(false);
-    expect(isDisabled(wrapper, 'delete-classification')).toBe(false);
+    await openManageMenu(wrapper);
+    expect(hasTestId(wrapper, 'edit-classification')).toBe(true);
+    expect(hasTestId(wrapper, 'delete-button')).toBe(true);
     expect(isDisabled(wrapper, 'create-tag')).toBe(false);
-    expect(isDisabled(wrapper, 'classification-disabled')).toBe(false);
+    expect(hasTestId(wrapper, 'classification-disabled')).toBe(false);
+    expect(hasTestId(wrapper, 'enable-disable')).toBe(false);
   });
 
-  it('disables edit, delete and create-tag on a disabled classification, but keeps the disable switch usable', async () => {
-    // Pin ClassificationDetails: showEditOption requires !disabled
-    // (:360-365); the ManageButton delete requires !disabled (:641);
-    // the add-tag button isDisabled={isClassificationDisabled} (:612).
-    // The switch itself stays usable — it is the edit-path toggle that
-    // re-enables the classification (:437-447).
+  it('hides edit and delete on a disabled user classification and removes the invented body switch', async () => {
+    // Official ClassificationDetails: showEditOption requires !disabled;
+    // ManageButton delete requires !disabled; add-tag is disabled when
+    // the classification is disabled. Enable/disable lives in the manage
+    // menu only for system non-Tier classifications, so a user
+    // classification has no re-enable item and no body switch.
     const wrapper = await mountClassification('disabled-classification');
-    expect(isDisabled(wrapper, 'edit-classification')).toBe(true);
-    expect(isDisabled(wrapper, 'delete-classification')).toBe(true);
+    await openManageMenu(wrapper);
+    expect(hasTestId(wrapper, 'edit-classification')).toBe(false);
+    expect(hasTestId(wrapper, 'delete-button')).toBe(false);
     expect(isDisabled(wrapper, 'create-tag')).toBe(true);
-    expect(isDisabled(wrapper, 'classification-disabled')).toBe(false);
+    expect(hasTestId(wrapper, 'classification-disabled')).toBe(false);
+    expect(hasTestId(wrapper, 'enable-disable')).toBe(false);
   });
 
   describe('without a classification grant', () => {
-    it('disables every write action including the switch', async () => {
+    it('hides write actions in the manage menu when the permission fetch grants nothing', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (input: RequestInfo | URL) => {
@@ -137,10 +155,12 @@ describe('ClassificationDetailView permission gates (pin TagsPage / Classificati
         }),
       );
       const wrapper = await mountClassification('c1');
-      expect(isDisabled(wrapper, 'edit-classification')).toBe(true);
-      expect(isDisabled(wrapper, 'delete-classification')).toBe(true);
+      await openManageMenu(wrapper);
+      expect(hasTestId(wrapper, 'edit-classification')).toBe(false);
+      expect(hasTestId(wrapper, 'delete-button')).toBe(false);
       expect(isDisabled(wrapper, 'create-tag')).toBe(true);
-      expect(isDisabled(wrapper, 'classification-disabled')).toBe(true);
+      expect(hasTestId(wrapper, 'classification-disabled')).toBe(false);
+      expect(hasTestId(wrapper, 'enable-disable')).toBe(false);
     });
   });
 });

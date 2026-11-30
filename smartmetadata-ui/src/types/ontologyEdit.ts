@@ -77,8 +77,10 @@ export interface OntologyChangeSet {
   operations: OntologyChangeOperation[];
   undoCursor?: number;
   ontology?: { id?: string; name?: string; fullyQualifiedName?: string };
+  glossaries?: { id?: string; name?: string; displayName?: string; fullyQualifiedName?: string; type?: string }[];
+  applicationResult?: { results?: { message?: string; status?: string }[] };
   baseWorkingRevision?: number;
-  sourcePack?: string;
+  sourcePack?: string | { packId?: string; version?: string; moduleIds?: string[] };
   owners?: { id?: string; name?: string; type?: string }[];
   version?: number;
   updatedAt?: number;
@@ -94,6 +96,10 @@ export interface CreateOntologyChangeSetRequest {
   baseWorkingRevision?: number;
   operations?: OntologyChangeOperation[];
   owners?: { id: string; type: string }[];
+  /** Official CreateOntologyChangeSet.state; proposal Drafts use DRAFT. */
+  state?: OntologyChangeSetState;
+  /** Official CreateOntologyChangeSet.undoCursor; proposal Drafts use 1. */
+  undoCursor?: number;
 }
 
 export interface OntologyBulkTemplate {
@@ -217,33 +223,13 @@ export interface OntologyState {
   activationRevision?: number;
 }
 
-export interface OntologyReleaseReviewAssignee {
-  user?: string;
-  team?: string;
-  vote?: string;
-  votedAt?: number;
-  reason?: string;
-}
-
-export interface OntologyReleaseReview {
-  release?: { id?: string; name?: string };
-  ontology?: { id?: string; name?: string };
-  task?: { id?: string; name?: string };
-  taskId?: string;
-  requester?: string;
-  approvalRule?: Record<string, unknown>;
-  status?: string;
-  assignees: OntologyReleaseReviewAssignee[];
-  latestDecision?: { vote?: string; reason?: string; by?: string };
-  callerCanVote?: boolean;
-  callerCompletesRule?: boolean;
-}
-
-export interface OntologyReleaseValidation {
-  valid?: boolean;
-  errors?: { message?: string; path?: string }[];
-  warnings?: { message?: string; path?: string }[];
-}
+export type {
+  OntologyReleaseReview,
+  OntologyReleaseReviewAssignee,
+  OntologyReleaseReviewDecision,
+  OntologyReleaseReviewVote,
+  OntologyReleaseValidation,
+} from './ontologyPublication';
 
 export interface CreateOntologyConceptRequest {
   name: string;
@@ -256,6 +242,12 @@ export interface CreateOntologyConceptRequest {
   abstract?: boolean;
   deprecated?: boolean;
   owners?: { id: string; type: string }[];
+  conceptMappings?: Array<{
+    conceptIri: string;
+    mappingType: string;
+    schemeIri?: string;
+    source?: string;
+  }>;
 }
 
 export interface CreateOntologyPropertyRequest {
