@@ -884,10 +884,9 @@ public class IntakeFormResourceIT {
   }
 
   @Test
-  void dataProduct_update_enforcesSameIntakeFormContract(TestNamespace ns) throws Exception {
+  void dataProduct_update_notBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
     Domain domain = createDomain(ns);
-
-    // First: no IntakeForm → create a minimal DP (no dataProductType)
     DataProduct dp =
         SdkClients.adminClient()
             .dataProducts()
@@ -901,22 +900,64 @@ public class IntakeFormResourceIT {
                 "Data Product Type",
                 FieldKind.NATIVE));
     try {
-      // Update the DP without setting dataProductType → should fail (update still goes through
-      // prepare() which invokes IntakeFormValidator).
       dp.setDescription("Updated description without type");
+      DataProduct updated =
+          SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp);
+      assertEquals("Updated description without type", updated.getDescription());
+
+      updated.setDataProductType(DataProductType.DATASET);
+      updated = SdkClients.adminClient().dataProducts().update(dp.getId().toString(), updated);
+      assertEquals(DataProductType.DATASET, updated.getDataProductType());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** Issue #35382: the UI saves one custom property per PATCH. */
+  @Test
+  void dataProduct_PATCH_fillsRequiredCustomPropertiesOneAtATime(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    DataProduct dp =
+        SdkClients.adminClient()
+            .dataProducts()
+            .create(minimalDataProductRequest(ns, domain, "dp-patch-one-by-one"));
+
+    IntakeForm form =
+        createIntakeForm(
+            customPropertyForm(
+                ns.prefix("intake-patch-one-by-one"),
+                TargetEntityType.DATA_PRODUCT,
+                customPropertyFormField(RISK_PROPERTY, true),
+                customPropertyFormField(DP_COST_INTEGER_PROPERTY, true)));
+    try {
+      String path = "/v1/dataProducts/" + dp.getId();
+      patchEntity(
+          path,
+          "[{\"op\":\"add\",\"path\":\"/extension\",\"value\":{\""
+              + RISK_PROPERTY
+              + "\":\"low\"}}]");
+      patchEntity(
+          path,
+          "[{\"op\":\"add\",\"path\":\"/extension/"
+              + DP_COST_INTEGER_PROPERTY
+              + "\",\"value\":42}]");
+
+      DataProduct reloaded =
+          SdkClients.adminClient().dataProducts().get(dp.getId().toString(), "extension");
+      Map<?, ?> extension = (Map<?, ?>) reloaded.getExtension();
+      assertEquals("low", extension.get(RISK_PROPERTY));
+      assertEquals(42, ((Number) extension.get(DP_COST_INTEGER_PROPERTY)).intValue());
+
       Exception ex =
           assertThrows(
               Exception.class,
-              () -> SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp));
+              () ->
+                  patchEntity(
+                      path, "[{\"op\":\"remove\",\"path\":\"/extension/" + RISK_PROPERTY + "\"}]"));
       assertTrue(
-          ex.getMessage().contains("Data Product Type"),
-          "Expected IntakeForm error but got: " + ex.getMessage());
-
-      // Now set the required field and retry
-      dp.setDataProductType(DataProductType.DATASET);
-      DataProduct updated =
-          SdkClients.adminClient().dataProducts().update(dp.getId().toString(), dp);
-      assertEquals(DataProductType.DATASET, updated.getDataProductType());
+          ex.getMessage().contains(RISK_PROPERTY),
+          "Expected IntakeForm error naming " + RISK_PROPERTY + ", got: " + ex.getMessage());
     } finally {
       deleteIntakeForm(form.getId());
     }

@@ -959,7 +959,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       keepAutomationToBots(entity);
     }
 
-    IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM);
+    IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM, update);
   }
 
   /**

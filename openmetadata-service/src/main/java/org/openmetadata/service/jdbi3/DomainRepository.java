@@ -233,7 +233,7 @@ public class DomainRepository extends EntityRepository<Domain> {
   @Override
   public void prepare(Domain entity, boolean update) {
     // Parent, Experts, Owner are already validated
-    IntakeFormValidator.validate(entity, Entity.DOMAIN);
+    IntakeFormValidator.validate(entity, Entity.DOMAIN, update);
   }
 
   @Override

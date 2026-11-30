@@ -14,14 +14,18 @@
 package org.openmetadata.service.util;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.Entity.FIELD_EXTENSION;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.governance.IntakeForm;
 import org.openmetadata.schema.entity.governance.IntakeFormField;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.jdbi3.IntakeFormRepository;
@@ -50,39 +54,76 @@ public final class IntakeFormValidator {
 
   private IntakeFormValidator() {}
 
+  /** Validate a newly created entity against the org-configured intake form, if any. */
+  public static void validate(EntityInterface<?> entity, String entityType) {
+    validate(entity, entityType, false);
+  }
+
   /**
    * Validate the entity against org-configured intake-form required fields, if any. A workflow
    * moving the entity between stages is not an edit the form gates, so its writes are not checked:
    * an asset created before a field became required can still be approved or rejected.
    *
+   * <p>On update only the required fields the edit clears are rejected. A field that was already
+   * unset on the stored entity — because it became required after the entity was created — does
+   * not block the edit: the UI saves one field per PATCH, so demanding every missing field at once
+   * would leave such an entity impossible to complete.
+   *
    * @throws IllegalArgumentException if any intake-form required field is unset.
    */
-  public static void validate(EntityInterface<?> entity, String entityType) {
+  public static void validate(EntityInterface<?> entity, String entityType, boolean update) {
     IntakeForm form =
         EntityStatusWorkflows.isWorkflowChange(entity) ? null : loadIntakeForm(entityType);
-    if (form == null) return;
-
-    List<String> intakeMissing = checkIntakeFormRequiredFields(entity, form);
-    if (!intakeMissing.isEmpty()) {
+    List<IntakeFormField> missing =
+        form == null ? List.of() : checkIntakeFormRequiredFields(entity, form);
+    if (update && !missing.isEmpty()) {
+      missing = clearedByUpdate(entity, entityType, missing);
+    }
+    if (!missing.isEmpty()) {
       throw new IllegalArgumentException(
           "Missing required field(s) per intake form '"
               + form.getName()
               + "': "
-              + String.join(", ", intakeMissing));
+              + String.join(", ", missing.stream().map(IntakeFormValidator::describe).toList()));
     }
   }
 
-  private static List<String> checkIntakeFormRequiredFields(
+  private static List<IntakeFormField> checkIntakeFormRequiredFields(
       EntityInterface<?> entity, IntakeForm form) {
-    List<String> missing = new ArrayList<>();
+    List<IntakeFormField> missing = new ArrayList<>();
     for (IntakeFormField field : IntakeFormUtil.getEffectiveFormFields(form)) {
       if (!Boolean.TRUE.equals(field.getRequired())) continue;
       if (field.getFieldPath() == null || field.getFieldPath().isBlank()) continue;
       if (!isFieldSet(entity, field)) {
-        missing.add(describe(field));
+        missing.add(field);
       }
     }
     return missing;
+  }
+
+  /** The missing fields the stored entity still has set, i.e. the ones this update clears. */
+  private static List<IntakeFormField> clearedByUpdate(
+      EntityInterface<?> entity, String entityType, List<IntakeFormField> missing) {
+    EntityInterface<?> original =
+        entity.getId() == null
+            ? null
+            : Entity.getEntityOrNull(
+                entityType, entity.getId(), fieldsToRead(entityType, missing), Include.ALL);
+    return original == null
+        ? missing
+        : missing.stream().filter(field -> isFieldSet(original, field)).toList();
+  }
+
+  private static String fieldsToRead(String entityType, List<IntakeFormField> fields) {
+    Set<String> allowed = Entity.getEntityRepository(entityType).getAllowedFieldsCopy();
+    Set<String> toRead = new LinkedHashSet<>();
+    for (IntakeFormField field : fields) {
+      String name = isCustomProperty(field) ? FIELD_EXTENSION : field.getFieldPath();
+      if (allowed.contains(name)) {
+        toRead.add(name);
+      }
+    }
+    return String.join(",", toRead);
   }
 
   /**
@@ -101,13 +142,15 @@ public final class IntakeFormValidator {
   }
 
   private static boolean isFieldSet(EntityInterface<?> entity, IntakeFormField field) {
-    boolean isCustomProperty =
-        IntakeFormField.FieldKind.CUSTOM_PROPERTY.equals(field.getFieldKind())
-            || field.getFieldPath().startsWith(EXTENSION_PREFIX);
-    if (isCustomProperty) {
+    if (isCustomProperty(field)) {
       return isExtensionFieldSet(entity, field.getFieldPath());
     }
     return isNativeFieldSet(entity, field.getFieldPath());
+  }
+
+  private static boolean isCustomProperty(IntakeFormField field) {
+    return IntakeFormField.FieldKind.CUSTOM_PROPERTY.equals(field.getFieldKind())
+        || field.getFieldPath().startsWith(EXTENSION_PREFIX);
   }
 
   private static boolean isNativeFieldSet(EntityInterface<?> entity, String fieldName) {

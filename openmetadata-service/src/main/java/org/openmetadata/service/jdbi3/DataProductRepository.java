@@ -193,7 +193,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   @Override
   public void prepare(DataProduct entity, boolean update) {
     // Parent, Experts, Owner, Assets are already validated
-    IntakeFormValidator.validate(entity, Entity.DATA_PRODUCT);
+    IntakeFormValidator.validate(entity, Entity.DATA_PRODUCT, update);
   }
 
   @Override
