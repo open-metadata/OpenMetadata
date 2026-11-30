@@ -1174,6 +1174,40 @@ describe('TaskTabNew Component', () => {
     ).toHaveTextContent('# of Orders');
   });
 
+  it('shows a rich-text custom property as readable text, not raw editor HTML', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                'extension.notes': {
+                  removed: ['<p>Reviewed by <strong>finance</strong></p>'],
+                  added: ['<p>Reviewed by the team&#39;s lead</p>'],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByText('Reviewed by finance')).toHaveClass(
+      'task-proposed-changes-chip--removed'
+    );
+    expect(screen.getByText("Reviewed by the team's lead")).toHaveClass(
+      'task-proposed-changes-chip--added'
+    );
+  });
+
   it('reads a nested column description as rich text', async () => {
     const {
       isDescriptionTaskType,

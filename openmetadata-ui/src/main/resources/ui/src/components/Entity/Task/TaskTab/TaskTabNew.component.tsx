@@ -100,7 +100,10 @@ import {
   formatDate,
   formatIsoDuration,
 } from '../../../../utils/date-time/DateTimeUtils';
-import { getReadableText } from '../../../../utils/BlockEditorPureUtils';
+import {
+  getReadableText,
+  isHTMLString,
+} from '../../../../utils/BlockEditorPureUtils';
 import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
@@ -213,10 +216,13 @@ const fieldLeaf = (field: string) => field.split('.').pop() ?? field;
 // Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
 const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
 
-// Only descriptions are rich text (Markdown from imports, HTML from the editor). Plain values
-// such as "# of Orders" must not go through the Markdown parser.
+// Descriptions are rich text (Markdown from imports, HTML from the editor), and so is any editor
+// HTML such as a markdown custom property (`extension.<name>`). Plain values such as
+// "# of Orders" must not go through the Markdown parser.
 const toProposedChangeText = (field: string, value: string) =>
-  fieldLeaf(field) === 'description' ? getReadableText(value) : value;
+  fieldLeaf(field) === 'description' || isHTMLString(value)
+    ? getReadableText(value)
+    : value;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
