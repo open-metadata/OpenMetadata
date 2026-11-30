@@ -193,7 +193,9 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   @Override
   public void prepare(DataProduct entity, boolean update) {
     // Parent, Experts, Owner, Assets are already validated
-    IntakeFormValidator.validate(entity, Entity.DATA_PRODUCT);
+    // A PUT update is found by its fully qualified name, which is otherwise built after prepare.
+    setFullyQualifiedName(entity);
+    IntakeFormValidator.validate(entity, Entity.DATA_PRODUCT, update);
   }
 
   @Override
