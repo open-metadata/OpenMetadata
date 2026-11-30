@@ -1220,7 +1220,7 @@ class PowerbiSource(DashboardServiceSource):
                 kw_match = re.search(r'^"([^"]+)"\s+meta', dexpression.expression)
                 if kw_match:
                     return kw_match.group(1)
-        logger.debug(f"No text value found for parameter [{name}] in dataset [{datamodel_entity.name.root}]")
+        logger.debug("No text value found for parameter [%s] in dataset [%s]", name, datamodel_entity.name.root)
         return None
 
     def _parse_redshift_source(self, source_expression: str) -> list[dict] | None:
