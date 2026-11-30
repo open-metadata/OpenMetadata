@@ -1206,24 +1206,21 @@ class PowerbiSource(DashboardServiceSource):
             elif match.group(1):  # noqa: RET505
                 return match.group(1)
             elif match.group(2):
-                dataset = self.state.find_dataset(datamodel_entity.name.root)
-                if dataset and dataset.expressions:
-                    # find keyword from dataset expressions
-                    for dexpression in dataset.expressions:
-                        if not dexpression.expression:
-                            logger.debug(
-                                f"No expression value found inside dataset"
-                                f"({dataset.name}) expressions' name={dexpression.name}"
-                            )
-                            continue
-                        if dexpression.name == match.group(2):
-                            pattern = r'^"([^"]+)"\s+meta'
-                            kw_match = re.search(pattern, dexpression.expression)
-                            if kw_match:
-                                return kw_match.group(1)
+                return self._get_dataset_parameter(match.group(2), datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake regex expression: {exc}")
             logger.debug(traceback.format_exc())
+        return None
+
+    def _get_dataset_parameter(self, name: str, datamodel_entity: DashboardDataModel) -> str | None:
+        """Value of a Power Query text parameter (`"VALUE" meta [IsParameterQuery=true, ...]`) of the dataset"""
+        dataset = self.state.find_dataset(datamodel_entity.name.root)
+        for dexpression in (dataset.expressions or []) if dataset else []:
+            if dexpression.name == name and dexpression.expression:
+                kw_match = re.search(r'^"([^"]+)"\s+meta', dexpression.expression)
+                if kw_match:
+                    return kw_match.group(1)
+        logger.debug(f"No text value found for parameter [{name}] in dataset [{datamodel_entity.name.root}]")
         return None
 
     def _parse_redshift_source(self, source_expression: str) -> list[dict] | None:
@@ -1436,7 +1433,9 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
-    def _parse_snowflake_query_source(self, source_expression: str) -> list[dict] | None:
+    def _parse_snowflake_query_source(
+        self, source_expression: str, datamodel_entity: DashboardDataModel
+    ) -> list[dict] | None:
         """
         Parse snowflake query source
         source expressions like `Value.NativeQuery(Snowflake.Databases())`
@@ -1459,9 +1458,13 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
-            # Handle PowerBI parameter concatenation (e.g., "& Database &")
-            # For now, replace parameter references with wildcards for parsing
-            sql_query_cleaned = re.sub(r'"?\s*&\s*\w+\s*&\s*"?\.?', "%.", sql_query)
+            # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
+            # an unresolved parameter becomes a wildcard, which the lineage lookup cannot match.
+            def _substitute_parameter(param: re.Match) -> str:
+                value = self._get_dataset_parameter(param.group(1), datamodel_entity)
+                return f"{value}{param.group(2)}" if value else "%."
+
+            sql_query_cleaned = re.sub(r'"?\s*&\s*(\w+)\s*&\s*"?(\.?)', _substitute_parameter, sql_query)
 
             logger.debug(f"Extracted SQL query: {sql_query}")
             logger.debug(f"Cleaned SQL query: {sql_query_cleaned}")
@@ -1624,7 +1627,7 @@ class PowerbiSource(DashboardServiceSource):
                 return None
             if SNOWFLAKE_QUERY_EXPRESSION_KW in source_expression:
                 # snowflake query source identified
-                return self._parse_snowflake_query_source(source_expression)
+                return self._parse_snowflake_query_source(source_expression, datamodel_entity)
             return self._parse_catalog_table_definition(source_expression, datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake table source: {exc}")
