@@ -1146,7 +1146,7 @@
       ]
     },
     {
-      "_comment": "The server's announcement repository and resource decide who may write announcements, so every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
+      "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
