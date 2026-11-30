@@ -12,6 +12,24 @@ runs:
       run: |
         mvn -B -T 1C install -pl openmetadata-k8s-operator -am -Dmaven.test.skip=true
 
+    # The boot jar, which the image runs, carries compile and runtime dependencies only. A class
+    # the operator reaches through a provided dependency builds and passes the unit tests, then
+    # fails in a cluster with NoClassDefFoundError
+    # (ADR:2026-11-30-the-k8s-operator-boot-jar-ships-only-what-the-operator-declares).
+    # jdeps exits 0 either way, so a non-empty report is the failure.
+    - name: Check the boot jar carries every class the operator uses
+      shell: bash
+      working-directory: openmetadata-k8s-operator/target
+      run: |
+        boot_jar="$(ls openmetadata-k8s-operator-*-boot.jar)"
+        operator_jar="${boot_jar%-boot.jar}.jar"
+        missing="$(jdeps --missing-deps --multi-release 21 -cp "$boot_jar" "$operator_jar")"
+        if [[ -n "$missing" ]]; then
+          echo "$missing"
+          echo "::error::The operator boot jar lacks classes the operator uses."
+          exit 1
+        fi
+
     - name: Run k8s-operator unit tests
       id: k8s-tests
       continue-on-error: true

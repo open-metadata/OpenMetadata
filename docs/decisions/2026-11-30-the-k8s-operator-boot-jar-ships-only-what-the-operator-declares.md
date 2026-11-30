@@ -3,7 +3,9 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-30 (initial)
 - **Deciders:** Adrià Manero
-- **Guard:** reviewer; the operator build fails to compile a class it uses without declaring
+- **Guard:** the "Check the boot jar carries every class the operator uses" step of
+  `.github/actions/java-k8s-operator-tests` (`jdeps --missing-deps`); reviewer for resources such
+  as `logback.xml` and `META-INF/services` files
 - **Related:** #38753
 
 ## Context
