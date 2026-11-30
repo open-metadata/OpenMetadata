@@ -130,6 +130,7 @@ import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
+import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.type.Style;
@@ -173,6 +174,7 @@ import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
+import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.nlq.NLQService;
@@ -1719,6 +1721,47 @@ public class SearchRepository {
     }
   }
 
+  private static final Set<String> QUERY_ACCESS_FIELD_NAMES =
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS, Entity.FIELD_TAGS);
+
+  private boolean changesQueryAccessFields(ChangeDescription changeDescription) {
+    return changeDescription == null
+        || changedFieldNames(changeDescription)
+            .anyMatch(name -> QUERY_ACCESS_FIELD_NAMES.stream().anyMatch(name::startsWith));
+  }
+
+  // Each field is assigned on its own: a field the query no longer has is absent from the
+  // parameters and must be cleared, not left as it was.
+  private static final String RESTAMP_COST_RECORDS_SCRIPT =
+      "ctx._source.owners = params.owners; ctx._source.tags = params.tags;"
+          + " ctx._source.tier = params.tier; ctx._source.domains = params.domains;";
+
+  /**
+   * Copies a query's access fields onto its cost records, which hold the query's SQL and which
+   * search access control decides on as it does on the query
+   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields). Asynchronous, as a query
+   * has a cost record for each period it was measured in.
+   */
+  private void restampQueryCostRecords(EntityInterface<?> query) {
+    IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
+    if (costIndex == null) {
+      return;
+    }
+    try {
+      Query loaded =
+          Entity.getEntity(
+              Entity.QUERY, query.getId(), QueryCostRecordIndex.ACCESS_FIELDS, Include.ALL);
+      searchClient.updateChildren(
+          List.of(getWriteIndexName(costIndex)),
+          new ImmutablePair<>("query.id", loaded.getId().toString()),
+          new ImmutablePair<>(
+              RESTAMP_COST_RECORDS_SCRIPT, QueryCostRecordIndex.accessFields(loaded)));
+    } catch (Exception e) {
+      LOG.error(
+          "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
+    }
+  }
+
   private void syncTableColumns(Table table, ChangeDescription changeDescription) {
     if (hasColumnsChanged(changeDescription)
         || changesTagsWithOtherFields(changeDescription)
@@ -2246,6 +2289,9 @@ public class SearchRepository {
       }
       if (Entity.PIPELINE.equals(entityType) && changesRunAccessFields(changeDescription)) {
         restampPipelineRuns((Pipeline) entity);
+      }
+      if (Entity.QUERY.equals(entityType) && changesQueryAccessFields(changeDescription)) {
+        restampQueryCostRecords(entity);
       }
 
       long updateTime = System.currentTimeMillis() - startTime;
