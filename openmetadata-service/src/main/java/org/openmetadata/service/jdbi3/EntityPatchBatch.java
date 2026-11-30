@@ -44,7 +44,7 @@ import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 /**
  * Applies an edit to many entities of one type, each as its own PATCH: authorized for that entity
- * with the operations its patch implies, saved by {@code EntityRepository.patch(original, patch,
+ * with the operations its patch implies, saved by {@code EntityRepository.patchMutation(read, patch,
  * actor)} in its own transaction, and recorded with the change event that PATCH records. Only the
  * loads and the event inserts are grouped.
  *
@@ -177,7 +177,7 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
   // A held PATCH saves nothing and records no event: its change request does.
   private Optional<String> save(MutationRead<T> read, JsonPatch patch) {
     T original = read.entity();
-    PatchResponse<T> response = repository.patch(read, patch, requester.actor());
+    PatchResponse<T> response = repository.patchMutation(read, patch, requester.actor());
     Optional.ofNullable(response.pendingChangeRequestId())
         .ifPresent(id -> held.put(original.getId(), ApprovalGate.pendingMessage(id)));
     Optional<String> event = Optional.empty();

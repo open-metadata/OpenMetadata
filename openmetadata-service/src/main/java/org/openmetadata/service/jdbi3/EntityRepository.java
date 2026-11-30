@@ -1934,7 +1934,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return updater;
   }
 
-  protected EntityUpdater getUpdater(
+  protected EntityUpdater getMutationUpdater(
       MutationRead<T> read, T updated, Operation operation, ChangeSource changeSource) {
     return getUpdater(read.entity(), updated, operation, changeSource);
   }
@@ -1945,7 +1945,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       Operation operation,
       ChangeSource source,
       boolean optimistic) {
-    EntityUpdater updater = getUpdater(read, updated, operation, source);
+    EntityUpdater updater = getMutationUpdater(read, updated, operation, source);
     updater.setUseOptimisticLocking(optimistic);
     return updater;
   }
@@ -4579,7 +4579,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       response = new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
     } else {
       try (var ignored = phase("upsertUpdate")) {
-        response = update(uriInfo, read, updated, updatedBy, impersonatedBy, patchedFields);
+        response = updateMutation(uriInfo, read, updated, updatedBy, impersonatedBy, patchedFields);
       }
     }
     return response;
@@ -4608,7 +4608,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       response = new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
     } else {
       try (var ignored = phase("upsertUpdateImport")) {
-        response = updateForImport(uriInfo, read, updated, updatedBy, impersonatedBy);
+        response = updateMutationForImport(uriInfo, read, updated, updatedBy, impersonatedBy);
       }
     }
     return response;
@@ -4707,7 +4707,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (requiresCanonicalImport(mutation.original().entity(), mutation.updated())) {
         results.set(
             i,
-            updateForImport(
+            updateMutationForImport(
                     null, mutation.original(), mutation.updated(), updatedBy, impersonatedBy)
                 .getEntity());
       } else {
@@ -5243,7 +5243,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         patchedFields);
   }
 
-  public final PutResponse<T> update(
+  public final PutResponse<T> updateMutation(
       UriInfo uriInfo,
       MutationRead<T> read,
       T updated,
@@ -5375,10 +5375,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public final PutResponse<T> updateForImport(
       UriInfo uriInfo, T original, T updated, String updatedBy, String impersonatedBy) {
-    return updateForImport(uriInfo, mutationOriginal(original), updated, updatedBy, impersonatedBy);
+    return updateMutationForImport(
+        uriInfo, mutationOriginal(original), updated, updatedBy, impersonatedBy);
   }
 
-  public final PutResponse<T> updateForImport(
+  public final PutResponse<T> updateMutationForImport(
       UriInfo uriInfo, MutationRead<T> read, T updated, String updatedBy, String impersonatedBy) {
     checkModificationsAllowed(List.of(updated));
     T original = read.entity();
@@ -5420,7 +5421,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     // Update the attributes and relationships of an entity
-    EntityUpdater entityUpdater = getUpdater(read, updated, Operation.PUT, null);
+    EntityUpdater entityUpdater = getMutationUpdater(read, updated, Operation.PUT, null);
     try (var ignored = phase("putEntityUpdateImport")) {
       entityUpdater.updateForImport();
     }
@@ -5658,10 +5659,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * approval gating included.
    */
   final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
-    return patch(mutationOriginal(original), patch, actor);
+    return patchMutation(mutationOriginal(original), patch, actor);
   }
 
-  final PatchResponse<T> patch(MutationRead<T> read, JsonPatch patch, ChangeActor actor) {
+  final PatchResponse<T> patchMutation(MutationRead<T> read, JsonPatch patch, ChangeActor actor) {
     return patchCommonWithOptimisticLocking(
         read, patch, JsonUtils.extractPatchedFields(patch), actor, null, null, false, null);
   }
@@ -5911,7 +5912,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         entityUpdater.setApprovedChange(approvedChange);
         entityUpdater.updateWithOptimisticLocking();
       } else {
-        entityUpdater = getUpdater(read, updated, Operation.PATCH, changeSource);
+        entityUpdater = getMutationUpdater(read, updated, Operation.PATCH, changeSource);
         entityUpdater.setPatchedFields(patchedFieldNames);
         entityUpdater.setApprovedChange(approvedChange);
         entityUpdater.update();
@@ -16077,7 +16078,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (Boolean.TRUE.equals(original.getDeleted())) {
       restoreEntity(userName, original.getId());
     }
-    EntityUpdater updater = getUpdater(read, entity, Operation.PUT, null);
+    EntityUpdater updater = getMutationUpdater(read, entity, Operation.PUT, null);
     updater.setOverrideMetadata(overrideMetadata);
     return updater;
   }

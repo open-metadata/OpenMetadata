@@ -1989,7 +1989,7 @@ public class SystemResourceIT {
         PreconditionFailedException error =
             assertThrows(
                 PreconditionFailedException.class,
-                () -> repository.update(null, read, updated, "admin", null, null));
+                () -> repository.updateMutation(null, read, updated, "admin", null, null));
         assertEquals(412, error.getResponse().getStatus());
         Table persisted = refreshCertificationTable(table);
         assertEquals(before.getColumns(), persisted.getColumns());
@@ -1997,7 +1997,7 @@ public class SystemResourceIT {
         assertEquals(before.getVersion(), persisted.getVersion());
         assertEquals(evidence, failedRowsRemovalEvidence(table));
       } else {
-        repository.update(null, read, updated, "admin", null, null);
+        repository.updateMutation(null, read, updated, "admin", null, null);
         assertEquals(1, refreshCertificationTable(table).getColumns().size());
         assertEquals(
             1L,
@@ -2031,7 +2031,7 @@ public class SystemResourceIT {
     try {
       new TableRepository() {
         @Override
-        protected EntityUpdater getUpdater(
+        protected EntityUpdater getMutationUpdater(
             MutationRead<Table> read, Table updated, Operation operation, ChangeSource source) {
           boolean targeted =
               Thread.currentThread().threadId() == owner

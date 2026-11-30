@@ -279,7 +279,7 @@ public class TableRepository extends EntityRepository<Table> {
 
   @Override
   public PutResponse<Table> retryImportMutation(ImportMutation<Table> mutation, String updatedBy) {
-    return updateForImport(
+    return updateMutationForImport(
         null,
         mutation.original(),
         mutation.updated(),
@@ -293,7 +293,7 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   @Override
-  protected EntityUpdater getUpdater(
+  protected EntityUpdater getMutationUpdater(
       MutationRead<Table> read, Table updated, Operation operation, ChangeSource source) {
     return new TableUpdater(read, updated, operation, source);
   }
