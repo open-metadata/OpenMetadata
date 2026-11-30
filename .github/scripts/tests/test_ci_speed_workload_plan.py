@@ -2,8 +2,10 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
+from fnmatch import fnmatch
 from glob import iglob
 from pathlib import Path
 
@@ -256,6 +258,9 @@ def path_filters():
             {"json-yaml", "ci-rules"},
             {"json-yaml", "ci-rules"},
         ),
+        (".yarn/plugins/engines-node.cjs", {"ci-rules"}, {"ci-rules"}),
+        (".yarnrc.yml", {"json-yaml", "ci-rules"}, {"json-yaml", "ci-rules"}),
+        ("scripts/tests/test_yarn_engines_plugin.py", {"ci-rules"}, {"ci-rules"}),
         (
             "docker/development/Dockerfile.dockerignore",
             {"docker-smoke"},
@@ -351,6 +356,17 @@ def test_changed_paths_select_expected_workloads(
         selected_workloads(queue, "merge-queue", "merge_group", {}, matches)
         == queue_jobs
     )
+
+
+def test_ci_rule_checks_run_only_files_whose_changes_select_them(path_filters):
+    # A file the CI rule checks run, but that no ci-rules path selects, can break
+    # without the checks ever running on the PR that broke it.
+    script = (ROOT / ".github/scripts/validate_ci_rules.sh").read_text()
+    files = re.findall(r"[\w./-]+\.py", script)
+    assert "scripts/tests/test_yarn_engines_plugin.py" in files
+    for path in files:
+        assert list(ROOT.glob(path)), f"{path} does not exist"
+        assert any(fnmatch(path, pattern) for pattern in path_filters["ci-rules"]), path
 
 
 def test_missing_path_detection_result_fails_planning(tmp_path):

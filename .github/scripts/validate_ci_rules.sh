@@ -7,4 +7,5 @@ python -m pytest -q \
   .github/scripts/tests/test_ci_speed_*.py \
   .github/scripts/tests/test_summarize_surefire.py \
   .github/scripts/tests/test_prune_ghcr_package.py \
-  .github/scripts/tests/test_validate_json_yaml.py
+  .github/scripts/tests/test_validate_json_yaml.py \
+  scripts/tests/test_yarn_engines_plugin.py

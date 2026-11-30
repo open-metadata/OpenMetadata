@@ -234,6 +234,11 @@ ci-rules:
   - "scripts/python_tools.py"
   - "scripts/validate_json_yaml.*"
   - "openmetadata-integration-tests/pom.xml"
+  # The Yarn release and its engines-node plugin (ADR:2026-10-22-ui-nvmrc-is-the-one-node-pin).
+  - ".yarn/plugins/**"
+  - ".yarn/releases/**"
+  - ".yarnrc.yml"
+  - "scripts/tests/test_yarn_engines_plugin.py"
 
 quickstart-compose:
   - 'docker/docker-compose-quickstart/docker-compose.yml'
