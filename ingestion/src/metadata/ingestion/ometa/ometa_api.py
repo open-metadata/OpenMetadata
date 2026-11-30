@@ -833,7 +833,9 @@ class OpenMetadata(
             request["allowEmptySeenFqns"] = True
         url = f"{self.get_suffix(entity)}/deleteStale"
         try:
-            resp = self.client.delete(url, json=request)
+            # Sent once: the server keeps deleting after a gateway answers 504, and the next run
+            # resumes whatever a failed call left. ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
+            resp = self.client.delete(url, json=request, retries=0)
         except APIError as err:
             # A server without the endpoint routes DELETE /<collection>/deleteStale to
             # `deleteById`, whose UUID path param rejects "deleteStale" with a 404.

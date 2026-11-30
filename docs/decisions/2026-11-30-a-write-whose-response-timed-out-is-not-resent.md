@@ -1,0 +1,34 @@
+# A write whose response timed out is not resent, and deleteStale is sent once
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-11-30 (initial)
+- **Deciders:** harshsoni2024
+- **Guard:** `ingestion/tests/unit/test_ometa_client_resilience.py` (`test_write_is_not_resent_after_its_read_timed_out`, `test_write_on_a_dropped_connection_is_resent`), `ingestion/tests/unit/topology/test_delete_stale.py` (`TestStaleDeleteIsSentOnce`)
+- **Related:** ADR:2026-11-20-terminal-ingestion-status-reads-and-writes-retry-transient-failures
+
+## Context
+
+The REST client's urllib3 transport retry resent a request once after a read timeout. It did this for
+every method in urllib3's default allowed set, PUT and DELETE included. A read timeout does not mean
+the server dropped the request. `DELETE /<entities>/deleteStale` deletes within the request, keeps
+going after the client stops waiting, and commits each row on its own. For a scope whose stale
+backlog ran past the 300-second read timeout, the client sent the call again at once. The server ran
+a second pass over the same rows alongside the first, and the client gave up after twice the
+timeout. Behind a gateway with a shorter timeout, the client's 503/504 retries resend the call up to
+three more times.
+
+## Decision
+
+- After a read timeout, the transport resends only GET, HEAD, OPTIONS and TRACE (`TransportRetry`).
+  A dropped connection is still retried for every method urllib3 allows.
+- `deleteStale` is sent once, with the per-call `retries=0`, so it gets no 503/504 retries.
+- A caller whose write is safe to repeat retries it itself, as terminal pipeline status writes do.
+
+## Consequences
+
+A long write that times out fails once instead of running twice. Whatever a failed `deleteStale`
+left, the next run deletes, since it lists only live entities. There are two costs. A PUT sent over
+a silently severed connection, which the server never received, now fails after the read timeout
+instead of being resent; TCP keepalive makes that rare. And a `deleteStale` that meets a 503 during
+a rolling restart is not retried in the same run. Bounding the work of each `deleteStale` call so a
+large backlog finishes within the timeout is separate work.
