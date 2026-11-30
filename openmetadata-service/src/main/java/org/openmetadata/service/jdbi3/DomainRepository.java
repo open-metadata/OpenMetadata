@@ -89,8 +89,8 @@ public class DomainRepository extends EntityRepository<Domain> {
 
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
   private final ThreadLocal<DomainHardDeleteContext> domainHardDeleteSubtree = new ThreadLocal<>();
-  // Domain id -> its direct assets, from entitySpecificCleanup to postDelete of the same delete.
-  // Holds at most the domains of one in-flight hard delete per thread; postDelete removes each.
+  // Domain id -> its direct assets, from entitySpecificCleanup to the close of the same delete's
+  // lifecycle, which always removes the entry; holds only the domains of one in-flight delete.
   private final ThreadLocal<Map<UUID, List<EntityReference>>> assetsToReconcileByDeletedDomain =
       ThreadLocal.withInitial(HashMap::new);
 
@@ -663,7 +663,7 @@ public class DomainRepository extends EntityRepository<Domain> {
   @Override
   protected void entitySpecificCleanup(String deletedBy, Domain domain) {
     super.entitySpecificCleanup(deletedBy, domain);
-    // Captured while the asset edges still exist; reconciled in postDelete once they are gone.
+    // Captured while the asset edges still exist; reconciled when the delete lifecycle closes.
     // Outside a cascade (the root, after its subtree is gone) only this domain is still deleting.
     DomainHardDeleteContext context = domainHardDeleteSubtree.get();
     List<EntityReference> assets =
@@ -680,11 +680,6 @@ public class DomainRepository extends EntityRepository<Domain> {
   @Override
   protected void postDelete(Domain entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    List<EntityReference> assetsToReconcile =
-        assetsToReconcileByDeletedDomain.get().remove(entity.getId());
-    if (assetsToReconcile != null) {
-      dataProductRepository().reconcileAssetsOfDeletedDomain(assetsToReconcile);
-    }
     // Domain delete is hard and recursive, so a condition naming this domain or a sub-domain can
     // no longer match; leaving the name would also let a domain created later with the same name
     // fall under the old rule. See ADR:2026-10-30-deleted-policy-condition-references-become-false.
@@ -721,6 +716,22 @@ public class DomainRepository extends EntityRepository<Domain> {
   // rows after deleteChildren), so a concurrent read can't re-cache a deleted domain.
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
+    DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy);
+    // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
+    // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
+    // and the captured entry never outlives this delete.
+    return () -> {
+      try (usersLifecycle) {
+        List<EntityReference> assets =
+            assetsToReconcileByDeletedDomain.get().remove(domain.getId());
+        if (assets != null) {
+          dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
+        }
+      }
+    };
+  }
+
+  private DeleteLifecycle evictingUsersLifecycle(Domain domain, String deletedBy) {
     // A sub-domain deleted through its parent's cascade is covered by the parent's lifecycle
     List<String> usersToEvict =
         domainHardDeleteSubtree.get() == null ? usersDefaultingToSubtree(domain) : List.of();
