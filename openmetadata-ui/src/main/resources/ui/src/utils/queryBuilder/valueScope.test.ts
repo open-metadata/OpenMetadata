@@ -206,6 +206,42 @@ describe('isRuleScopedToDeleted', () => {
       treeWith('OR', rule('d', 'deleted', 'equal', [true])),
       false,
     ],
+    [
+      '"Deleted is true" inside an AND-ed peer group',
+      treeWith('AND', {
+        id: 'peer',
+        type: 'group',
+        properties: { conjunction: 'AND' },
+        children1: [
+          rule('d', 'deleted', 'equal', [true]),
+          rule('s', EntityFields.SERVICE),
+        ],
+      }),
+      true,
+    ],
+    [
+      '"Deleted is true" inside an OR-ed peer group',
+      treeWith('AND', {
+        id: 'peer',
+        type: 'group',
+        properties: { conjunction: 'OR' },
+        children1: [
+          rule('d', 'deleted', 'equal', [true]),
+          rule('s', EntityFields.SERVICE),
+        ],
+      }),
+      false,
+    ],
+    [
+      '"Deleted is true" inside a negated peer group',
+      treeWith('AND', {
+        id: 'peer',
+        type: 'group',
+        properties: { conjunction: 'AND', not: true },
+        children1: [rule('d', 'deleted', 'equal', [true])],
+      }),
+      false,
+    ],
   ])('is %s → %s', (_, root, expected) => {
     expect(isRuleScopedToDeleted(root, 'database')).toBe(expected);
   });

@@ -33,8 +33,9 @@ service, database and schema. Tags, glossary terms, tier, certification and `nam
 label from another index's `_source` or filter by another index's fields, so they keep their own
 lookup. A scoped lookup that fails falls back to the unscoped options.
 
-The option lookup applies its own `deleted` flag on top of the filter, so a sibling "Deleted is
-true" is passed as that flag rather than only as a clause; otherwise the two would AND to nothing.
+The option lookup applies its own `deleted` flag on top of the filter, so a "Deleted is true" among
+the constraints (directly or inside an AND-ed sibling group) is passed as that flag rather than
+only as a clause; otherwise the two would AND to nothing.
 Scope changes are debounced (500 ms) per rule, so typing in one rule re-queries the others once.
 
 Each scoped fetcher gets its own debounce slot (`createDebouncedOptionsFetch`), so two rules on one

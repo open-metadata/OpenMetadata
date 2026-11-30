@@ -145,6 +145,28 @@ export const getRuleValueScopeFilter = ({
 const DELETED_FIELD = 'deleted';
 const NOT_EQUAL = 'not_equal';
 
+// The Deleted rule among the constraints, looking inside AND-ed groups too: a sibling group is formatted into the
+// filter whole, so a Deleted rule within it binds the scope as much as a direct sibling does.
+const findDeletedRule = (
+  nodes: QueryBuilderScopeNode[]
+): QueryBuilderScopeNode | undefined => {
+  for (const node of nodes) {
+    if (node.type === 'rule' && node.properties?.field === DELETED_FIELD) {
+      return node;
+    }
+    const isAnd = (node.properties?.conjunction ?? AND) === AND;
+    const inner =
+      node.type === GROUP_TYPE && isAnd && !node.properties?.not
+        ? findDeletedRule(childrenOf(node))
+        : undefined;
+    if (inner) {
+      return inner;
+    }
+  }
+
+  return undefined;
+};
+
 /**
  * Whether the rule's options must come from deleted assets: the option lookup applies its own `deleted` flag on top of
  * the filter, so a sibling "Deleted is true" carried only in the filter would leave every option list empty.
@@ -153,9 +175,7 @@ export const isRuleScopedToDeleted = (
   root: QueryBuilderScopeNode | undefined,
   ruleId: string
 ): boolean => {
-  const deletedRule = getRuleConstraints(root, ruleId).find(
-    (node) => node.type === 'rule' && node.properties?.field === DELETED_FIELD
-  );
+  const deletedRule = findDeletedRule(getRuleConstraints(root, ruleId));
   const value = deletedRule?.properties?.value?.[0] === true;
 
   return deletedRule?.properties?.operator === NOT_EQUAL ? !value : value;
