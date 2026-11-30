@@ -9,7 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.openmetadata.service.search.vector.AbstractVectorIndexService.StoredChunks;
+import org.openmetadata.service.search.vector.ChunkSetStore.StoredChunks;
 
 /**
  * Deletes every chunk of many parents in a few requests per batch: one realtime multi-get of their
@@ -81,8 +81,7 @@ final class ChunkSetsDelete {
     StringBuilder bulk = new StringBuilder();
     stored.forEach(
         (parentId, chunks) ->
-            AbstractVectorIndexService.appendChunkDeletes(
-                bulk, index, parentId, 1, chunks.count()));
+            ChunkSetStore.appendChunkDeletes(bulk, index, parentId, 1, chunks.count()));
     Set<String> unfinished = new HashSet<>();
     for (JsonNode item : send(index, bulk)) {
       if (item.has("error")) {
@@ -103,8 +102,7 @@ final class ChunkSetsDelete {
     stored.forEach(
         (parentId, chunks) -> {
           if (chunks.header() != null && !unfinished.contains(parentId)) {
-            AbstractVectorIndexService.appendChunkDelete(
-                bulk, index, parentId + "_0", chunks.headerVersion());
+            ChunkSetStore.appendChunkDelete(bulk, index, parentId + "_0", chunks.headerVersion());
           }
         });
     List<String> changed = new ArrayList<>();

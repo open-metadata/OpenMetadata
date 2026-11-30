@@ -411,30 +411,28 @@ class OpenSearchVectorServiceTest {
   }
 
   private static AbstractVectorIndexService.ChunkRefresh refresh(
-      org.openmetadata.schema.EntityInterface<?> entity,
-      AbstractVectorIndexService.ChunkHeader header) {
+      org.openmetadata.schema.EntityInterface<?> entity, ChunkSetStore.ChunkHeader header) {
     return AbstractVectorIndexService.chunkRefresh(
         entity, VectorDocBuilder.computeFingerprintForEntity(entity), header);
   }
 
   /** A header stamped with the kind {@link #refreshableMemory} has. */
-  private static AbstractVectorIndexService.ChunkHeader header(
+  private static ChunkSetStore.ChunkHeader header(
       String fingerprint, int docVersion, String status, String anchorId) {
     return header(fingerprint, docVersion, status, anchorId, MEMORY_KIND);
   }
 
-  private static AbstractVectorIndexService.ChunkHeader header(
+  private static ChunkSetStore.ChunkHeader header(
       String fingerprint,
       int docVersion,
       String status,
       String anchorId,
-      AbstractVectorIndexService.MemoryKind kind) {
-    return new AbstractVectorIndexService.ChunkHeader(
-        fingerprint, 1, docVersion, status, anchorId, kind);
+      ChunkSetStore.MemoryKind kind) {
+    return new ChunkSetStore.ChunkHeader(fingerprint, 1, docVersion, status, anchorId, kind);
   }
 
-  private static final AbstractVectorIndexService.MemoryKind MEMORY_KIND =
-      AbstractVectorIndexService.MemoryKind.of(refreshableMemory());
+  private static final ChunkSetStore.MemoryKind MEMORY_KIND =
+      ChunkSetStore.MemoryKind.of(refreshableMemory());
 
   private static String jsonString(String value) {
     return value == null ? "null" : "\"" + value + "\"";
