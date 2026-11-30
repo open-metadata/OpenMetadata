@@ -190,8 +190,6 @@ status:
   completionTime: "2025-01-09T15:45:00Z"
   message: "Exit handler running"
   mainPodExitCode: 0
-  lastTransitionTime: "2025-01-09T15:32:00Z"
-  observedGeneration: 1
 ```
 
 ## Monitoring and Observability
