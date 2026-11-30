@@ -14,15 +14,21 @@ Validate that stale-entity detection is delegated to the server and only falls b
 legacy client-side paginate-and-diff against older servers.
 """
 
+import contextlib
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock
 
 import pytest
 from pydantic import BaseModel
+from requests.exceptions import HTTPError
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.type.bulkOperationResult import BulkOperationResult
-from metadata.ingestion.api.delete import SourceListing, delete_entity_from_source
+from metadata.ingestion.api.delete import SourceListing, delete_entity_by_name, delete_entity_from_source
 from metadata.ingestion.models.barrier import Barrier
-from metadata.ingestion.ometa.client import APIError
+from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
 
@@ -405,3 +411,97 @@ class TestConfirmedEmptyListing:
         )
 
         assert "allowEmptySeenFqns" not in metadata.client.delete.call_args.kwargs["json"]
+
+
+_READ_TIMEOUT_SECONDS = 1
+
+
+@contextlib.contextmanager
+def _om_server(respond):
+    """A localhost stand-in for the server that records each DELETE path and answers it with ``respond``."""
+    paths = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_DELETE(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            paths.append(self.path)
+            respond(self)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    worker.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", paths
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
+def _keep_deleting_past_the_read_timeout(_handler):
+    time.sleep(_READ_TIMEOUT_SECONDS + 0.5)
+
+
+def _answer_like_a_gateway_that_stopped_waiting(handler):
+    body = b"<html><body><h1>504 Gateway Time-out</h1></body></html>"
+    handler.send_response(504)
+    handler.send_header("Content-Type", "text/html")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _metadata_over_http(base_url):
+    """OMeta whose deleteStale call goes through the real REST client and its transport retries."""
+    metadata = MagicMock()
+    metadata.get_suffix.return_value = "/tables"
+    metadata.client = REST(ClientConfig(base_url=base_url, timeout=(2, _READ_TIMEOUT_SECONDS), retry_wait=0))
+    metadata.delete_stale_entities = lambda **kwargs: OpenMetadata.delete_stale_entities(metadata, **kwargs)
+    return metadata
+
+
+class TestStaleDeleteIsSentOnce:
+    """
+    The server keeps deleting after the client stops waiting, so a deleteStale sent again runs a
+    second pass over the same rows alongside the first.
+    """
+
+    def test_timed_out_stale_delete_is_sent_once_and_names_its_scope(self):
+        with _om_server(_keep_deleting_past_the_read_timeout) as (base_url, paths):
+            results = list(
+                delete_entity_from_source(
+                    metadata=_metadata_over_http(base_url),
+                    entity_type=Table,
+                    entity_source_state={"svc.db.sch.t1"},
+                    params={"databaseSchema": "svc.db.sch"},
+                )
+            )
+
+        failure = next(result.left for result in results if result.left is not None)
+        assert paths == ["/v1/tables/deleteStale"]
+        assert failure.error.startswith(
+            "Error deleting stale Table in databaseSchema [svc.db.sch]: Transport failure on DELETE"
+        )
+
+    def test_stale_delete_is_sent_once_when_a_gateway_times_out(self):
+        with _om_server(_answer_like_a_gateway_that_stopped_waiting) as (base_url, paths), pytest.raises(HTTPError):
+            OpenMetadata.delete_stale_entities(
+                _metadata_over_http(base_url),
+                entity=Table,
+                scope_params={"databaseSchema": "svc.db.sch"},
+                live_fqns={"svc.db.sch.t1"},
+            )
+
+        assert paths == ["/v1/tables/deleteStale"]
+
+
+def test_failed_delete_by_name_names_the_entity_type():
+    metadata = MagicMock()
+    metadata.get_by_name.side_effect = RuntimeError("lookup failed")
+
+    results = list(delete_entity_by_name(metadata, entity_type=Table, entity_names=["svc.db.sch.t1"]))
+
+    assert results[0].left.error == "Error deleting Table: lookup failed"
