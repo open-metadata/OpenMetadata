@@ -32,8 +32,8 @@ import observabilityRouterClassBase from '../../../utils/ObservabilityRouterClas
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import {
-  ALERT_TABLE_COLUMN_IDS,
   AlertTableColumn,
+  ALERT_TABLE_COLUMN_IDS,
 } from '../ObservabilityAlertsPage.constants';
 import {
   AlertPermission,
