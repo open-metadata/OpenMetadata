@@ -891,6 +891,14 @@ class TableConstraintSuggestionTest {
   }
 
   @Test
+  void anApprovalWhosePayloadCarriesAnotherConstraint_namesThatConstraint() {
+    assertEquals(
+        Optional.of("Added table constraint: PRIMARY_KEY on [order_id]"),
+        TaskWorkflowHandler.resolutionComment(
+            taskWithValue(FILED), true, Map.of("suggestedValue", OTHER), null));
+  }
+
+  @Test
   void anApprovalWithoutANewValue_namesTheFiledConstraint() {
     Task task = taskWithValue(FILED);
 

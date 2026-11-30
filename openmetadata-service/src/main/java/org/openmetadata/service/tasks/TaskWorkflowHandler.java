@@ -642,7 +642,10 @@ public class TaskWorkflowHandler {
             : "null",
         task.getAbout() != null);
 
-    addResolutionComment(task, taskRepository, approved, newValue, resolvedPayload, user);
+    // The text is decided on the entity as it is before the change, and posted only once the change
+    // has been applied, so a resolution whose change fails leaves no comment on the open task.
+    Optional<String> commentMessage =
+        resolutionCommentOrEmpty(task, approved, resolvedPayload, newValue);
 
     // A memory conflict review decides on rejection too, and a refused decision must fail the
     // resolution. Other types mutate the target entity only on positive resolutions.
@@ -660,6 +663,8 @@ public class TaskWorkflowHandler {
           approved,
           task.getAbout() != null);
     }
+
+    postResolutionComment(task, taskRepository, commentMessage, user);
 
     EntityReference resolvedByRef =
         Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
@@ -729,20 +734,26 @@ public class TaskWorkflowHandler {
     }
   }
 
+  private Optional<String> resolutionCommentOrEmpty(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
+    try {
+      return resolutionComment(task, approved, resolvedPayload, newValue);
+    } catch (Exception e) {
+      LOG.warn(
+          "[TaskWorkflowHandler] Failed to build resolution comment for task '{}': {}",
+          task.getId(),
+          e.getMessage());
+      return Optional.empty();
+    }
+  }
+
   /**
    * Add a comment to the task recording what was applied by whom. This creates an audit trail for
-   * task resolution.
+   * task resolution. A comment that cannot be written never fails a resolution that was applied.
    */
-  private void addResolutionComment(
-      Task task,
-      TaskRepository taskRepository,
-      boolean approved,
-      String newValue,
-      Object resolvedPayload,
-      String user) {
+  private void postResolutionComment(
+      Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {
     try {
-      Optional<String> commentMessage =
-          resolutionComment(task, approved, resolvedPayload, newValue);
       if (commentMessage.isPresent()) {
         EntityReference authorRef =
             Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);

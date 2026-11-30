@@ -54,8 +54,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * (ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint). A resolution cannot change a
  * task's suggestion type to or from {@code TableConstraint}.
  *
- * <p>Its payload holds only the keys that {@link SuggestionPayload} declares, so no other key can
- * decide what approving the task needs or does.
+ * <p>Apart from a key that a configured workflow writes, which makes approving the task refused, its
+ * payload holds only the keys that {@link SuggestionPayload} declares, so no other key can decide
+ * what approving the task needs or does.
  */
 public final class TableConstraintSuggestion {
   public static final String TYPE = "TableConstraint";
