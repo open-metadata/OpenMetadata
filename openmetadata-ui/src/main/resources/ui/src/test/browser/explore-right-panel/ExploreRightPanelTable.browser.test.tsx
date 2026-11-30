@@ -69,8 +69,14 @@ const lineageDoc = (n: number, name: string): LineageNodeDoc => ({
   entityType: 'table',
 });
 
-const testCase = (name: string, status: TestCaseStatus): TestCase => ({
-  id: `9d4e5f60-0000-4000-8000-0000000004${name.length}${status.length}`,
+// Each test case needs its own id, as on a real server: the list keys its
+// cards by id, so two cards sharing one could hide a stale-card bug.
+const testCase = (
+  n: number,
+  name: string,
+  status: TestCaseStatus
+): TestCase => ({
+  id: `9d4e5f60-0000-4000-8000-${String(400 + n).padStart(12, '0')}`,
   name,
   fullyQualifiedName: `${FQN}.${name}`,
   entityLink: `<#E::table::${FQN}>`,
@@ -195,9 +201,9 @@ describe('Table in the Explore right panel', suiteTimeout(150_000), () => {
   });
 
   test('data quality stat cards count each status and filter the cards to it', async () => {
-    const success = testCase('pw_dq_success', TestCaseStatus.Success);
-    const failed = testCase('pw_dq_failed', TestCaseStatus.Failed);
-    const aborted = testCase('pw_dq_aborted', TestCaseStatus.Aborted);
+    const success = testCase(1, 'pw_dq_success', TestCaseStatus.Success);
+    const failed = testCase(2, 'pw_dq_failed', TestCaseStatus.Failed);
+    const aborted = testCase(3, 'pw_dq_aborted', TestCaseStatus.Aborted);
     serveTestCases([success, failed, aborted]);
     await openPanel(TABLE);
     await openTab(DATA_QUALITY);
@@ -231,8 +237,8 @@ describe('Table in the Explore right panel', suiteTimeout(150_000), () => {
   });
 
   test('data quality search sends q and keeps the match, clearing restores both, no match shows the empty state', async () => {
-    const target = testCase('pw_dq_search_target', TestCaseStatus.Success);
-    const noise = testCase('pw_dq_search_noise', TestCaseStatus.Success);
+    const target = testCase(4, 'pw_dq_search_target', TestCaseStatus.Success);
+    const noise = testCase(5, 'pw_dq_search_noise', TestCaseStatus.Success);
     const queries = serveTestCases([target, noise]);
     await openPanel(TABLE);
     await openTab(DATA_QUALITY);
@@ -263,7 +269,7 @@ describe('Table in the Explore right panel', suiteTimeout(150_000), () => {
   });
 
   test('incidents tab lists the failed test case incident as new, with no assignee', async () => {
-    const failed = testCase('pw_incident', TestCaseStatus.Failed);
+    const failed = testCase(6, 'pw_incident', TestCaseStatus.Failed);
     serveTestCases([failed]);
     await openPanel(TABLE);
     const incident: TestCaseResolutionStatus = {
