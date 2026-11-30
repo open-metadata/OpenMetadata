@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   Box,
   Button,
   Card,
@@ -29,7 +30,7 @@ import {
   UploadCloud02,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { FC, ReactNode, useState } from 'react';
+import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../enums/entity.enum';
 import { CoverImage as CoverImageType } from '../../../generated/entity/domains/domain';
@@ -50,12 +51,6 @@ export interface EditCoverImageModalProps {
   onCancel: () => void;
   onSave: (coverImage?: CoverImageType) => Promise<void>;
 }
-
-const CoverBadge = ({ children }: { children: ReactNode }) => (
-  <span className="tw:absolute tw:top-2.5 tw:left-2.5 tw:rounded-full tw:bg-black/60 tw:px-2.5 tw:py-0.5 tw:text-xs tw:font-medium tw:text-white">
-    {children}
-  </span>
-);
 
 const toInitialValue = (coverImage?: CoverImageType): CoverImageUploadValue =>
   coverImage?.url
@@ -123,7 +118,15 @@ const EditCoverImageModal: FC<EditCoverImageModalProps> = ({
             imageUrl={'url' in selected ? selected.url : src}
             position={selected.position}
           />
-          {file && <CoverBadge>{t('label.new')}</CoverBadge>}
+          {file && (
+            <Badge
+              className="tw:absolute tw:top-2.5 tw:left-2.5"
+              color="gray"
+              size="sm"
+              type="pill-color">
+              {t('label.new')}
+            </Badge>
+          )}
         </div>
         {file && (
           <Typography color="secondary" size="text-xs">
@@ -201,7 +204,13 @@ const EditCoverImageModal: FC<EditCoverImageModalProps> = ({
                   </Typography>
                   <div className="tw:relative">
                     <CoverImage />
-                    <CoverBadge>{t('label.default-gradient')}</CoverBadge>
+                    <Badge
+                      className="tw:absolute tw:top-2.5 tw:left-2.5"
+                      color="gray"
+                      size="sm"
+                      type="pill-color">
+                      {t('label.default-gradient')}
+                    </Badge>
                   </div>
                   <Typography size="text-sm" weight="medium">
                     {t('label.upload-a-new-cover')}
