@@ -129,12 +129,21 @@ public class DomainRepository extends EntityRepository<Domain> {
   /**
    * Whether any of {@code domainIds} is one of {@code scopeDomainIds} or a subdomain (any depth) of
    * one. A data product owns the assets of its domain's whole subtree, matching what the domain's
-   * Assets tab lists. The FQN lookup runs only when no id matches exactly.
+   * Assets tab lists (ADR:2026-11-30-a-data-product-accepts-assets-from-its-domain-subtree).
    */
   public static boolean isWithinAnyDomain(Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
+    return isWithinAnyDomain(domainIds, scopeDomainIds, Map.of());
+  }
+
+  /**
+   * As {@link #isWithinAnyDomain(Set, Set)}, reusing the FQNs a caller already holds in {@code
+   * knownFqns}; only the ids missing from it are looked up, and only when no id matches exactly.
+   */
+  public static boolean isWithinAnyDomain(
+      Set<UUID> domainIds, Set<UUID> scopeDomainIds, Map<UUID, String> knownFqns) {
     boolean within = !Collections.disjoint(domainIds, scopeDomainIds);
     if (!within && !domainIds.isEmpty() && !scopeDomainIds.isEmpty()) {
-      Map<UUID, String> fqnById = domainFqnsById(domainIds, scopeDomainIds);
+      Map<UUID, String> fqnById = withMissingFqns(knownFqns, domainIds, scopeDomainIds);
       within =
           domainIds.stream()
               .map(fqnById::get)
@@ -148,13 +157,19 @@ public class DomainRepository extends EntityRepository<Domain> {
         && scopeFqns.anyMatch(scope -> scope != null && FullyQualifiedName.isParent(fqn, scope));
   }
 
-  private static Map<UUID, String> domainFqnsById(Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
-    Set<UUID> allIds = new HashSet<>(domainIds);
-    allIds.addAll(scopeDomainIds);
-    return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(allIds), ALL).stream()
-        .collect(
-            Collectors.toMap(
-                EntityReference::getId, EntityReference::getFullyQualifiedName, (a, b) -> a));
+  private static Map<UUID, String> withMissingFqns(
+      Map<UUID, String> knownFqns, Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
+    Map<UUID, String> fqnById = new HashMap<>(knownFqns);
+    List<UUID> missingIds =
+        Stream.concat(domainIds.stream(), scopeDomainIds.stream())
+            .filter(id -> fqnById.get(id) == null)
+            .distinct()
+            .toList();
+    if (!missingIds.isEmpty()) {
+      Entity.getEntityReferencesByIds(DOMAIN, missingIds, ALL)
+          .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
+    }
+    return fqnById;
   }
 
   @Override

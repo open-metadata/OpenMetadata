@@ -96,6 +96,15 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   private static final String UPDATE_FIELDS =
       "experts,domains"; // Domain can now be updated with asset migration
 
+  /** The assets a domain move re-homes, and the old subdomains each of them directly holds. */
+  private record DomainMovePlan(
+      List<CollectionDAO.EntityRelationshipRecord> moving,
+      Map<UUID, List<EntityReference>> heldSubdomainsByAsset) {
+    List<EntityReference> heldSubdomains() {
+      return heldSubdomainsByAsset.values().stream().flatMap(List::stream).distinct().toList();
+    }
+  }
+
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
   public DataProductRepository() {
@@ -1068,17 +1077,20 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
             "Migrating {} assets/ports to new domain(s) for data product {}",
             allRecords.size(),
             updated.getFullyQualifiedName());
-        List<EntityReference> migratedFrom = oldDomainsHoldingAssets(origDomains, allRecords);
-        batchMigrateAssetDomains(allRecords, migratedFrom, updatedDomains);
+        DomainMovePlan plan = planDomainMove(allRecords, origDomains, updatedDomains);
+        batchMigrateAssetDomains(plan, origDomains, updatedDomains);
 
         if (searchRepository != null) {
           List<String> oldDomainFqns =
-              migratedFrom.stream().map(EntityReference::getFullyQualifiedName).toList();
+              Stream.concat(origDomains.stream(), plan.heldSubdomains().stream())
+                  .map(EntityReference::getFullyQualifiedName)
+                  .distinct()
+                  .toList();
           List<UUID> assetIds =
-              allRecords.stream().map(CollectionDAO.EntityRelationshipRecord::getId).toList();
+              plan.moving().stream().map(CollectionDAO.EntityRelationshipRecord::getId).toList();
           searchRepository.updateAssetDomainsByIds(assetIds, oldDomainFqns, updatedDomains);
           List<EntityReference> assetRefs =
-              allRecords.stream()
+              plan.moving().stream()
                   .map(
                       record ->
                           new EntityReference().withId(record.getId()).withType(record.getType()))
@@ -1116,19 +1128,60 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     }
 
     /**
-     * The old domains plus each subdomain of theirs that directly holds one of the assets. A data
-     * product's assets may sit anywhere in its domain's subtree, so re-homing them must take them
-     * out of the whole subtree, not just the old domain itself.
+     * Split the assets into those the move re-homes and those it leaves alone. A data product's
+     * assets may sit anywhere in its old domains' subtrees: an asset in a subdomain the new domains
+     * still cover keeps its domain; every other asset leaves the old domains and each old
+     * subdomain it holds, and joins the new domains.
      */
-    private List<EntityReference> oldDomainsHoldingAssets(
-        List<EntityReference> oldDomains, List<CollectionDAO.EntityRelationshipRecord> assets) {
-      Set<UUID> subtreeIds =
+    private DomainMovePlan planDomainMove(
+        List<CollectionDAO.EntityRelationshipRecord> assets,
+        List<EntityReference> oldDomains,
+        List<EntityReference> newDomains) {
+      Set<UUID> newDomainIds = domainIds(newDomains);
+      Map<UUID, Set<UUID>> heldByAsset =
+          heldSubdomains(assets, oldSubdomainIds(oldDomains, domainIds(oldDomains)));
+      Map<UUID, EntityReference> domainsById = domainsById(heldByAsset, newDomainIds);
+      Map<UUID, String> fqnById = new HashMap<>();
+      domainsById.forEach((id, domain) -> fqnById.put(id, domain.getFullyQualifiedName()));
+      Set<UUID> coveredAssetIds =
+          heldByAsset.entrySet().stream()
+              .filter(
+                  held ->
+                      DomainRepository.isWithinAnyDomain(held.getValue(), newDomainIds, fqnById))
+              .map(Map.Entry::getKey)
+              .collect(Collectors.toSet());
+      heldByAsset.keySet().removeAll(coveredAssetIds);
+      return new DomainMovePlan(
+          assets.stream().filter(asset -> !coveredAssetIds.contains(asset.getId())).toList(),
+          heldByAsset.entrySet().stream()
+              .collect(
+                  Collectors.toMap(
+                      Map.Entry::getKey,
+                      held -> held.getValue().stream().map(domainsById::get).toList())));
+    }
+
+    private static Map<UUID, EntityReference> domainsById(
+        Map<UUID, Set<UUID>> heldByAsset, Set<UUID> newDomainIds) {
+      Set<UUID> lookupIds = new HashSet<>(newDomainIds);
+      heldByAsset.values().forEach(lookupIds::addAll);
+      return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(lookupIds), ALL).stream()
+          .collect(Collectors.toMap(EntityReference::getId, Function.identity(), (a, b) -> a));
+    }
+
+    private Set<UUID> oldSubdomainIds(List<EntityReference> oldDomains, Set<UUID> oldDomainIds) {
+      Set<UUID> subdomainIds =
           oldDomains.stream()
               .flatMap(domain -> Arrays.stream(EntityUtil.domainAndSubDomainIds(domain).split(",")))
               .map(UUID::fromString)
               .collect(Collectors.toSet());
-      Set<UUID> heldDomainIds =
-          oldDomains.stream().map(EntityReference::getId).collect(Collectors.toSet());
+      subdomainIds.removeAll(oldDomainIds);
+      return subdomainIds;
+    }
+
+    /** Asset id -> the old subdomains it directly holds, for assets holding any. */
+    private Map<UUID, Set<UUID>> heldSubdomains(
+        List<CollectionDAO.EntityRelationshipRecord> assets, Set<UUID> oldSubdomainIds) {
+      Map<UUID, Set<UUID>> heldByAsset = new HashMap<>();
       daoCollection
           .relationshipDAO()
           .findFromBatch(
@@ -1137,19 +1190,24 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
               DOMAIN,
               ALL)
           .stream()
-          .map(row -> UUID.fromString(row.getFromId()))
-          .filter(subtreeIds::contains)
-          .forEach(heldDomainIds::add);
-      return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(heldDomainIds), ALL);
+          .filter(row -> oldSubdomainIds.contains(UUID.fromString(row.getFromId())))
+          .forEach(
+              row ->
+                  heldByAsset
+                      .computeIfAbsent(UUID.fromString(row.getToId()), id -> new HashSet<>())
+                      .add(UUID.fromString(row.getFromId())));
+      return heldByAsset;
+    }
+
+    private static Set<UUID> domainIds(List<EntityReference> domains) {
+      return domains.stream().map(EntityReference::getId).collect(Collectors.toSet());
     }
 
     private void batchMigrateAssetDomains(
-        List<CollectionDAO.EntityRelationshipRecord> assetRecords,
-        List<EntityReference> oldDomains,
-        List<EntityReference> newDomains) {
+        DomainMovePlan plan, List<EntityReference> oldDomains, List<EntityReference> newDomains) {
 
       Map<String, List<UUID>> assetsByType = new HashMap<>();
-      for (CollectionDAO.EntityRelationshipRecord record : assetRecords) {
+      for (CollectionDAO.EntityRelationshipRecord record : plan.moving()) {
         assetsByType.computeIfAbsent(record.getType(), k -> new ArrayList<>()).add(record.getId());
       }
 
@@ -1168,6 +1226,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
                   oldDomain.getId(), assetIds, DOMAIN, assetType, Relationship.HAS.ordinal());
         }
       }
+
+      removeHeldSubdomains(plan);
 
       for (EntityReference newDomain : newDomains) {
         for (Map.Entry<String, List<UUID>> entry : assetsByType.entrySet()) {
@@ -1189,8 +1249,20 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       // field and would otherwise serve stale data. invalidateCacheForReferencedEntity pulls the
       // asset FQN from the relationship record's JSON so the by-name cache variant is evicted
       // too; otherwise GET-by-name would keep serving stale domain references until TTL.
-      for (CollectionDAO.EntityRelationshipRecord record : assetRecords) {
-        invalidateCacheForReferencedEntity(record);
+      for (CollectionDAO.EntityRelationshipRecord record : plan.moving()) {
+        EntityRepository.invalidateCacheForReferencedEntity(record);
+      }
+    }
+
+    /** Only the subdomains each re-homed asset actually holds, so no other asset's lineage moves. */
+    private void removeHeldSubdomains(DomainMovePlan plan) {
+      for (CollectionDAO.EntityRelationshipRecord asset : plan.moving()) {
+        for (EntityReference subdomain :
+            plan.heldSubdomainsByAsset().getOrDefault(asset.getId(), List.of())) {
+          removeDomainLineage(asset.getId(), asset.getType(), subdomain);
+          deleteRelationship(
+              subdomain.getId(), DOMAIN, asset.getId(), asset.getType(), Relationship.HAS);
+        }
       }
     }
 
@@ -1364,6 +1436,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     List<String> dataProductIds =
         dpRows.stream().map(CollectionDAO.EntityRelationshipObject::getFromId).distinct().toList();
     Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(dataProductIds);
+    // One query: the FQNs of every domain compared below, for the subdomain check.
+    Map<UUID, String> domainFqns = domainFqns(dataProductDomains, effectiveDomainsByAsset);
 
     Map<UUID, EntityReference> assetsById =
         assets.stream().collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
@@ -1372,7 +1446,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       UUID assetId = UUID.fromString(row.getToId());
       UUID dataProductId = UUID.fromString(row.getFromId());
       Set<UUID> effective = effectiveDomainsByAsset.getOrDefault(assetId, Set.of());
-      if (conflicts(dataProductDomains.getOrDefault(dataProductId, Set.of()), effective)) {
+      if (conflicts(
+          dataProductDomains.getOrDefault(dataProductId, Set.of()), effective, domainFqns)) {
         conflictsByAsset
             .computeIfAbsent(assetId, k -> new ArrayList<>())
             .add(new EntityReference().withId(dataProductId).withType(DATA_PRODUCT));
@@ -1407,10 +1482,13 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
                   record -> new EntityReference().withId(record.getId()).withType(record.getType()))
               .toList();
       List<EntityReference> reindexQueue = new ArrayList<>();
+      Set<UUID> visited = new HashSet<>(assets.stream().map(EntityReference::getId).toList());
       for (List<EntityReference> chunk : Lists.partition(assets, RECONCILE_CHUNK_SIZE)) {
         Map<UUID, Set<UUID>> remainingDomains = batchFetchDomainIds(refIds(chunk));
         remainingDomains.values().forEach(domainIds -> domainIds.removeAll(deletingDomainIds));
         reconcileConflicts(chunk, remainingDomains, reindexQueue);
+        // Descendants inheriting the deleted domain hold no edge to it and inherit what remains.
+        reconcileInheritingDescendants(chunk, remainingDomains, visited, reindexQueue);
       }
       deferReindex(reindexQueue);
     }
@@ -1427,7 +1505,9 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
         .filter(
             dataProduct ->
                 conflicts(
-                    dataProductDomains.getOrDefault(dataProduct.getId(), Set.of()), domainIds))
+                    dataProductDomains.getOrDefault(dataProduct.getId(), Set.of()),
+                    domainIds,
+                    Map.of()))
         .toList();
   }
 
@@ -1437,10 +1517,26 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
    * product with no domains never conflicts; otherwise a data product conflicts when none of the
    * asset's effective domains is one of its domains or a subdomain of one.
    */
-  private boolean conflicts(Set<UUID> dataProductDomainIds, Set<UUID> effectiveDomainIds) {
+  private static boolean conflicts(
+      Set<UUID> dataProductDomainIds, Set<UUID> effectiveDomainIds, Map<UUID, String> domainFqns) {
     return effectiveDomainIds.isEmpty()
         || (!dataProductDomainIds.isEmpty()
-            && !DomainRepository.isWithinAnyDomain(effectiveDomainIds, dataProductDomainIds));
+            && !DomainRepository.isWithinAnyDomain(
+                effectiveDomainIds, dataProductDomainIds, domainFqns));
+  }
+
+  private static Map<UUID, String> domainFqns(
+      Map<UUID, Set<UUID>> dataProductDomains, Map<UUID, Set<UUID>> effectiveDomainsByAsset) {
+    List<UUID> domainIds =
+        Stream.concat(
+                dataProductDomains.values().stream(), effectiveDomainsByAsset.values().stream())
+            .flatMap(Set::stream)
+            .distinct()
+            .toList();
+    Map<UUID, String> fqnById = new HashMap<>();
+    Entity.getEntityReferencesByIds(DOMAIN, domainIds, ALL)
+        .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
+    return fqnById;
   }
 
   private Map<UUID, Set<UUID>> batchFetchDomainIds(List<String> assetIds) {
