@@ -195,14 +195,28 @@ class PandasRuleLibrarySample:
     def __init__(self) -> None:
         self._frames: list[DataFrame] = []
         self._remaining = FAILED_ROW_SAMPLE_SIZE
+        self._capture_failed = False
 
     def add(self, frame: "DataFrame") -> None:
-        if self._remaining and not frame.empty:
+        if not self._remaining:
+            return
+        try:
+            if frame.empty:
+                return
             sample = frame.head(self._remaining).copy()
+            for column in sample.select_dtypes(include="category").columns:
+                sample[column] = sample[column].cat.remove_unused_categories()
             self._frames.append(sample)
             self._remaining -= len(sample)
+        except Exception:
+            self._frames.clear()
+            self._remaining = 0
+            # Exception tracebacks can retain entire source chunks; keep only the failure state.
+            self._capture_failed = True
 
     def to_table_data(self) -> TableData | None:
+        if self._capture_failed:
+            raise RuntimeError("Failed to capture failed rows sample")
         if not self._frames:
             return None
         columns = self._frames[0].columns.tolist()

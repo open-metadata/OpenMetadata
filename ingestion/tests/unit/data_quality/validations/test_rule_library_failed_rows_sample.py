@@ -12,8 +12,10 @@
 Failed rows sample of rule-library `sqlExpression` tests: the rows the rule already returned are kept
 """
 
+import gc
 import json
 import logging
+import weakref
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -122,6 +124,23 @@ def query_runner(rows: list[dict], model=Order) -> QueryRunner:
     session.add_all(model(**row) for row in rows)
     session.commit()
     return QueryRunner(session=session, dataset=model, raw_dataset=model)
+
+
+def categorical_chunks(category_refs, chunk_count):
+    for index in range(chunk_count):
+        labels = [f"chunk-{index}-label-{label}" for label in range(1000)]
+        frame = pd.DataFrame(
+            {
+                "id": [index * 4 + offset for offset in range(4)],
+                "amount": [-1, 1, 2, 3],
+                "status": pd.Categorical(
+                    [None if index % 7 == 0 else labels[0], *labels[1:4]], categories=labels, ordered=True
+                ),
+                "rank": pd.Categorical([20, 10, 30, 0], categories=[30, 20, 10, 0], ordered=True),
+            }
+        )
+        category_refs.extend(weakref.ref(frame[column].cat.categories) for column in ("status", "rank"))
+        yield frame if index == 0 else frame[["rank", "status", "amount", "id"]]
 
 
 def pandas_runner(chunks: list[pd.DataFrame]) -> PandasRunner:
@@ -763,6 +782,88 @@ def test_source_matching_respects_execution_dialect(dialect, reference, sql, saf
 
 
 class TestPandasRuleLibraryFailedRowsSample:
+    @pytest.mark.parametrize(VARIANT_PARAMS, PANDAS_VARIANTS)
+    def test_categorical_samples_release_unused_chunk_metadata(
+        self, validator_class, entity_link, expression, entity_type
+    ):
+        category_refs = []
+        chunk_count = FAILED_ROW_SAMPLE_SIZE + 5
+
+        def chunks():
+            return categorical_chunks(category_refs, chunk_count)
+
+        validator = validator_class(
+            PandasRunner(dataset=chunks, raw_dataset=chunks),
+            build_test_case(entity_link, expression, entity_type),
+            EXECUTION_DATE,
+        )
+        result = validator.run_validation()
+        gc.collect()
+
+        assert result.testCaseStatus == TestCaseStatus.Failed
+        assert result.failedRows == chunk_count
+        assert result.passedRows == chunk_count * 3
+        assert len(category_refs) == chunk_count * 2
+        assert all(reference() is None for reference in category_refs)
+        assert validator._sample is not None
+        assert sum(len(frame) for frame in validator._sample._frames) == FAILED_ROW_SAMPLE_SIZE
+        for frame in validator._sample._frames:
+            assert str(frame["id"].dtype) == "int64"
+            for column in ("status", "rank"):
+                assert isinstance(frame[column].dtype, pd.CategoricalDtype)
+                assert frame[column].cat.ordered
+                assert len(frame[column].cat.categories) <= len(frame)
+
+        response = TestCaseResultResponse(testCaseResult=result, testCase=validator.test_case)
+        validator.result_with_failed_samples(response)
+        assert response.failedRowsSample is not None
+        assert [column.root for column in response.failedRowsSample.columns] == ["id", "amount", "status", "rank"]
+        assert response.failedRowsSample.rows == [
+            [index * 4, -1, None if index % 7 == 0 else f"chunk-{index}-label-0", 20]
+            for index in range(FAILED_ROW_SAMPLE_SIZE)
+        ]
+        assert not response.clearFailedRowsSample
+
+    @pytest.mark.parametrize(VARIANT_PARAMS, PANDAS_VARIANTS)
+    def test_categorical_compaction_failure_preserves_verdict_and_sample_intent(
+        self, validator_class, entity_link, expression, entity_type
+    ):
+        category_refs = []
+        chunk_count = FAILED_ROW_SAMPLE_SIZE + 5
+        compact = pd.Categorical.remove_unused_categories
+        attempts = 0
+
+        def fail_third_compaction(categorical):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 3:
+                raise ValueError("category compaction unavailable")
+            return compact(categorical)
+
+        def chunks():
+            return categorical_chunks(category_refs, chunk_count)
+
+        validator = validator_class(
+            PandasRunner(dataset=chunks, raw_dataset=chunks),
+            build_test_case(entity_link, expression, entity_type),
+            EXECUTION_DATE,
+        )
+        with patch.object(pd.Categorical, "remove_unused_categories", fail_third_compaction):
+            result = validator.run_validation()
+        gc.collect()
+
+        assert result.testCaseStatus == TestCaseStatus.Failed
+        assert result.failedRows == chunk_count
+        assert result.passedRows == chunk_count * 3
+        assert attempts == 3
+        assert all(reference() is None for reference in category_refs)
+        assert validator._sample is not None
+        assert validator._sample._frames == []
+        response = TestCaseResultResponse(testCaseResult=result, testCase=validator.test_case)
+        validator.result_with_failed_samples(response)
+        assert response.failedRowsSample is None
+        assert not response.clearFailedRowsSample
+
     @pytest.mark.parametrize(VARIANT_PARAMS, PANDAS_VARIANTS)
     @pytest.mark.parametrize("mode", ["counts-off", "samples-off", "conversion-error"])
     def test_conversion_cannot_change_verdict(self, validator_class, entity_link, expression, entity_type, mode):
