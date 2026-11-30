@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TagRepository;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.util.RequestEntityCache;
 
 /** Uses owned synthetic rows; neither the global tag registry nor the shipped PII tag is replaced. */
 @ExtendWith(TestNamespaceExtension.class)
@@ -364,25 +366,48 @@ class TagPersonalDateUpgradeIT {
 
   private static void assertCachedReads(Tag tag, ObjectNode expected) {
     TagRepository repository = (TagRepository) Entity.getEntityRepository(Entity.TAG);
-    Tag byId =
-        repository.get(
-            null, tag.getId(), repository.getFields("recognizers"), Include.NON_DELETED, true);
-    Tag byName =
-        repository.getByName(
-            null,
-            tag.getFullyQualifiedName(),
-            repository.getFields("recognizers"),
-            Include.NON_DELETED,
-            true);
-    assertCachedPolicy(expected, byId);
-    assertCachedPolicy(expected, byName);
-    assertCachedJson(
+    assertCachedRead(
         expected,
-        EntityRepository.CACHE_WITH_ID.getIfPresent(new ImmutablePair<>(Entity.TAG, tag.getId())));
-    assertCachedJson(
+        () ->
+            repository.get(
+                null, tag.getId(), repository.getFields("recognizers"), Include.NON_DELETED, true),
+        () ->
+            EntityRepository.CACHE_WITH_ID.getIfPresent(
+                new ImmutablePair<>(Entity.TAG, tag.getId())));
+    assertCachedRead(
         expected,
-        EntityRepository.CACHE_WITH_NAME.getIfPresent(
-            new ImmutablePair<>(Entity.TAG, tag.getFullyQualifiedName())));
+        () ->
+            repository.getByName(
+                null,
+                tag.getFullyQualifiedName(),
+                repository.getFields("recognizers"),
+                Include.NON_DELETED,
+                true),
+        () ->
+            EntityRepository.CACHE_WITH_NAME.getIfPresent(
+                new ImmutablePair<>(Entity.TAG, tag.getFullyQualifiedName())));
+  }
+
+  private static void assertCachedRead(
+      ObjectNode expected, Supplier<Tag> read, Supplier<String> cacheValue) {
+    Awaitility.await()
+        .pollInSameThread()
+        .atMost(Duration.ofSeconds(5))
+        .until(
+            () -> {
+              RequestEntityCache.clear();
+              try {
+                assertCachedPolicy(expected, read.get());
+                String cachedJson = cacheValue.get();
+                if (cachedJson != null) {
+                  assertCachedJson(expected, cachedJson);
+                }
+                // Retry only a racing eviction; stale policy must fail immediately.
+                return cachedJson != null;
+              } finally {
+                RequestEntityCache.clear();
+              }
+            });
   }
 
   private static void assertCachedJson(ObjectNode expected, String cachedJson) {
@@ -391,11 +416,14 @@ class TagPersonalDateUpgradeIT {
   }
 
   private static void assertCachedPolicy(ObjectNode expected, Tag actual) {
+    JsonNode expectedJson =
+        JsonUtils.readTree(
+            JsonUtils.pojoToJson(JsonUtils.readValue(expected.toString(), Tag.class)));
     JsonNode actualJson = JsonUtils.readTree(JsonUtils.pojoToJson(actual));
     for (String field :
         List.of(
             "recognizers", "disabled", "autoClassificationEnabled", "autoClassificationPriority")) {
-      assertEquals(expected.path(field), actualJson.path(field), "Cached tag field " + field);
+      assertEquals(expectedJson.path(field), actualJson.path(field), "Cached tag field " + field);
     }
   }
 
