@@ -446,19 +446,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@azure/msal-browser@npm:^3.25.0":
-  version: 3.30.0
-  resolution: "@azure/msal-browser@npm:3.30.0"
+"@azure/msal-browser@npm:^5.30.0":
+  version: 5.30.0
+  resolution: "@azure/msal-browser@npm:5.30.0"
   dependencies:
-    "@azure/msal-common": "npm:14.16.1"
-  checksum: 10c0/43e975b9a82f8dcf4ac45da8a99fe795b8113c639426798fa3cd974e66f75fe53a9638e3b35b8449532f9c16c09b234787242a94782bf86d19b2be074c8be879
+    "@azure/msal-common": "npm:16.17.0"
+  checksum: 10c0/e79a5d2336744dedcaa3e8b11d127371ef0b5f47f50dc4927aa3707c4c58347b966472131b1ea5a88f556cdf04fcf2ed442dec5fe7283e999e4221439c1d942f
   languageName: node
   linkType: hard
 
-"@azure/msal-common@npm:14.16.1":
-  version: 14.16.1
-  resolution: "@azure/msal-common@npm:14.16.1"
-  checksum: 10c0/10f7369cac5735204e190f8d92b8e5f2db66f20a99da55f2febd3b2ece56419c5dde0877dd9af492d8c35efa1b2952808cc18f34b47a8e9da9ef0497cdf3c7be
+"@azure/msal-common@npm:16.17.0":
+  version: 16.17.0
+  resolution: "@azure/msal-common@npm:16.17.0"
+  checksum: 10c0/eaf74778f71b016e3387b15701069de2844d21e302e8fecc9f0b2a8994b4b0bdd6bfc080636d8518ed246bce494487fe59165298abaf811330f16f5ca7ad05d1
   languageName: node
   linkType: hard
 
@@ -14747,7 +14747,7 @@ __metadata:
     "@antv/g6-extension-react": "npm:^0.2.6"
     "@apidevtools/json-schema-ref-parser": "npm:15.3.6"
     "@auth0/auth0-react": "npm:^2.30.0"
-    "@azure/msal-browser": "npm:^3.25.0"
+    "@azure/msal-browser": "npm:^5.30.0"
     "@azure/msal-react": "npm:^2.1.1"
     "@babel/core": "npm:^7.29.7"
     "@babel/plugin-transform-runtime": "npm:^7.14.5"
