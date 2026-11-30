@@ -28,7 +28,7 @@ from metadata.ingestion.connections.source_api_client import TrackedREST
 from metadata.ingestion.ometa.client import REST, ClientConfig, RestTransportError
 from metadata.ingestion.ometa.http_adapter import KeepAliveRetryAdapter
 
-_HANG_SECONDS = 1.3  # > client read timeout below
+_HANG_SECONDS = 3  # well past the client's 1 s timeouts below, so the client always gives up first
 _CLIENT_TIMEOUT = (2, 1)  # (connect, read) — read=1s keeps the hang test fast
 
 
