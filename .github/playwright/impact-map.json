@@ -1612,6 +1612,17 @@
       ]
     },
     {
+      "_comment": "An approval task's proposed changes, read by the Inbox task panel and the classic task tab.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/utils/ProposedChangesUtils*"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/AIMode/InboxTasks.spec.ts",
+        "playwright/e2e/Features/Glossary/GlossaryWorkflow.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "openmetadata-ui/src/main/resources/ui/playwright/e2e/VisualRegression/__snapshots__/**"
       ],
