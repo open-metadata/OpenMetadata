@@ -212,6 +212,7 @@ const EditCoverImageModal: FC<EditCoverImageModalProps> = ({
                 {...field.props}
                 data-testid="edit-cover-upload"
                 labels={field.props?.coverImageLabels}
+                placeholder={field.placeholder}
                 renderPreview={renderPreview}
                 repositionable={false}
                 value={value}
