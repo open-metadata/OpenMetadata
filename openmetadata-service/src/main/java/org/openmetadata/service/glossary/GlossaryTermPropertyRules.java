@@ -9,10 +9,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
@@ -35,22 +38,29 @@ public final class GlossaryTermPropertyRules {
   private static final int MAX_DISPLAY_NAME_LENGTH = 256;
   private static final Pattern NAME_PATTERN =
       Pattern.compile("^[A-Za-z0-9][A-Za-z0-9 _\\-.,;%#@!'(){}\\[\\]|=+?`]*$");
+  private static final int MAX_ENTITY_TYPES = 20;
   private static final Set<GlossaryTermPropertyDatatype> MULTI_VALUED_DATATYPES =
-      Set.of(GlossaryTermPropertyDatatype.STRING, GlossaryTermPropertyDatatype.ENUM);
+      Set.of(
+          GlossaryTermPropertyDatatype.STRING,
+          GlossaryTermPropertyDatatype.ENUM,
+          GlossaryTermPropertyDatatype.ENTITY_REFERENCE);
 
   private GlossaryTermPropertyRules() {}
 
   /** Rule 1: each definition follows the definition table and names are unique ignoring case. */
-  public static void validateDefinitions(final List<GlossaryTermProperty> definitions) {
+  public static void validateDefinitions(
+      final List<GlossaryTermProperty> definitions,
+      final boolean declaredByGlossary,
+      final Predicate<String> isReferenceableType) {
     final List<GlossaryTermProperty> checked = listOrEmpty(definitions);
     if (checked.size() > MAX_DEFINITIONS) {
       throw badRequest(
-          "A term declares at most %d properties, got %d"
+          "A glossary or term declares at most %d properties, got %d"
               .formatted(MAX_DEFINITIONS, checked.size()));
     }
     final Set<String> names = new HashSet<>();
     for (final GlossaryTermProperty definition : checked) {
-      validateDefinition(definition);
+      validateDefinition(definition, declaredByGlossary, isReferenceableType);
       if (!names.add(definition.getName().toLowerCase(Locale.ROOT))) {
         throw badRequest(
             "Property name '%s' is declared twice; names are unique ignoring case"
@@ -69,35 +79,42 @@ public final class GlossaryTermPropertyRules {
                 .length;
     if (bytes > MAX_STORED_BYTES) {
       throw badRequest(
-          "A term's property definitions and values take at most %d bytes, got %d"
+          "Property definitions and values take at most %d bytes, got %d"
               .formatted(MAX_STORED_BYTES, bytes));
     }
   }
 
-  /** Rule 2 against ancestors: no own name equals a name an ancestor makes inheritable. */
+  /**
+   * Rule 2 against the scope above a term: no own name equals a name its glossary declares or an
+   * ancestor makes inheritable.
+   */
   public static Optional<String> ancestorClash(
-      final GlossaryTerm term, final List<GlossaryTerm> ancestorsNearestFirst) {
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
     final Set<String> own = lowerCaseNames(term.getPropertyDefinitions());
-    return listOrEmpty(ancestorsNearestFirst).stream()
-        .flatMap(
-            ancestor ->
-                listOrEmpty(ancestor.getPropertyDefinitions()).stream()
-                    .filter(GlossaryTermPropertyResolver::isInheritable)
-                    .filter(def -> own.contains(def.getName().toLowerCase(Locale.ROOT)))
-                    .map(
-                        def ->
-                            "Term '%s' declares '%s', which ancestor '%s' already makes inheritable as '%s'"
-                                .formatted(
-                                    term.getFullyQualifiedName(),
-                                    matchingOwnName(term, def),
-                                    ancestor.getFullyQualifiedName(),
-                                    def.getName())))
-        .findFirst();
+    final Optional<String> inAncestor =
+        listOrEmpty(ancestorsNearestFirst).stream()
+            .flatMap(
+                ancestor ->
+                    listOrEmpty(ancestor.getPropertyDefinitions()).stream()
+                        .filter(GlossaryTermPropertyResolver::isInheritable)
+                        .filter(def -> own.contains(def.getName().toLowerCase(Locale.ROOT)))
+                        .map(def -> clashMessage(term, def, ancestor.getFullyQualifiedName())))
+            .findFirst();
+    return inAncestor.isPresent() || glossary == null
+        ? inAncestor
+        : listOrEmpty(glossary.getPropertyDefinitions()).stream()
+            .filter(def -> own.contains(def.getName().toLowerCase(Locale.ROOT)))
+            .map(def -> clashMessage(term, def, glossary.getFullyQualifiedName()))
+            .findFirst();
   }
 
   public static void validateNoAncestorClash(
-      final GlossaryTerm term, final List<GlossaryTerm> ancestorsNearestFirst) {
-    ancestorClash(term, ancestorsNearestFirst)
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
+    ancestorClash(term, ancestorsNearestFirst, glossary)
         .ifPresent(
             reason -> {
               throw TermPropertyViolations.conflict(reason);
@@ -108,9 +125,11 @@ public final class GlossaryTermPropertyRules {
   public static Optional<String> keyProblem(
       final GlossaryTerm term,
       final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary,
       final Collection<String> keys) {
     final Map<String, GlossaryTermProperty> effective =
-        GlossaryTermPropertyResolver.declaredProperties(term, ancestorsNearestFirst).stream()
+        GlossaryTermPropertyResolver.declaredProperties(term, ancestorsNearestFirst, glossary)
+            .stream()
             .map(DeclaredProperty::property)
             .collect(Collectors.toMap(GlossaryTermProperty::getName, def -> def, (a, b) -> a));
     return keys.stream()
@@ -122,8 +141,9 @@ public final class GlossaryTermPropertyRules {
   public static void validateKeys(
       final GlossaryTerm term,
       final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary,
       final Collection<String> keys) {
-    keyProblem(term, ancestorsNearestFirst, keys)
+    keyProblem(term, ancestorsNearestFirst, glossary, keys)
         .ifPresent(
             reason -> {
               throw badRequest(reason);
@@ -185,13 +205,72 @@ public final class GlossaryTermPropertyRules {
         .forEach(term -> violations.add(term.getFullyQualifiedName()));
   }
 
-  /** Rule 7: whether a moved term still fits the ancestors it will have. */
+  /** Rule 8: whether a moved term still fits the scope it will have. */
   public static boolean fitsAncestors(
-      final GlossaryTerm term, final List<GlossaryTerm> ancestorsNearestFirst) {
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
     final Set<String> keys =
         nullOrEmpty(term.getPropertyValues()) ? Set.of() : term.getPropertyValues().keySet();
-    return ancestorClash(term, ancestorsNearestFirst).isEmpty()
-        && keyProblem(term, ancestorsNearestFirst, keys).isEmpty();
+    return ancestorClash(term, ancestorsNearestFirst, glossary).isEmpty()
+        && keyProblem(term, ancestorsNearestFirst, glossary, keys).isEmpty();
+  }
+
+  /** Rule 4: the names of the required effective properties for which the term stores no value. */
+  public static List<String> missingRequired(
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
+    final Map<String, List<String>> values =
+        nullOrEmpty(term.getPropertyValues()) ? Map.of() : term.getPropertyValues();
+    return GlossaryTermPropertyResolver.declaredProperties(term, ancestorsNearestFirst, glossary)
+        .stream()
+        .map(DeclaredProperty::property)
+        .filter(GlossaryTermPropertyResolver::isRequired)
+        .map(GlossaryTermProperty::getName)
+        .filter(name -> nullOrEmpty(values.get(name)))
+        .toList();
+  }
+
+  public static void validateRequired(
+      final GlossaryTerm term,
+      final List<GlossaryTerm> ancestorsNearestFirst,
+      final Glossary glossary) {
+    final List<String> missing = missingRequired(term, ancestorsNearestFirst, glossary);
+    if (!missing.isEmpty()) {
+      throw badRequest(
+          "Term '%s' needs a value for the required properties: %s"
+              .formatted(term.getFullyQualifiedName(), String.join(", ", missing)));
+    }
+  }
+
+  /** Rule 3: a key whose list is empty means no value, so it is removed before the term is stored. */
+  public static void removeEmptyValues(final Map<String, List<String>> values) {
+    if (values != null) {
+      values.values().removeIf(entry -> entry == null || entry.isEmpty());
+    }
+  }
+
+  /** Rule 5: a change to enumValues, entityTypes or multiValued that may break stored values. */
+  public static boolean changesShape(
+      final GlossaryTermProperty before, final GlossaryTermProperty after) {
+    return !Objects.equals(before.getEnumValues(), after.getEnumValues())
+        || !Objects.equals(before.getEntityTypes(), after.getEntityTypes())
+        || isMultiValued(before) != isMultiValued(after);
+  }
+
+  private static boolean isMultiValued(final GlossaryTermProperty property) {
+    return Boolean.TRUE.equals(property.getMultiValued());
+  }
+
+  private static String clashMessage(
+      final GlossaryTerm term, final GlossaryTermProperty declared, final String declaringFqn) {
+    return "Term '%s' declares '%s', which '%s' already declares for it as '%s'"
+        .formatted(
+            term.getFullyQualifiedName(),
+            matchingOwnName(term, declared),
+            declaringFqn,
+            declared.getName());
   }
 
   public static IllegalArgumentException badRequest(final String message) {
@@ -216,18 +295,56 @@ public final class GlossaryTermPropertyRules {
         : GlossaryTermPropertyValues.problem(definition, term.getPropertyValues().get(key));
   }
 
-  private static void validateDefinition(final GlossaryTermProperty definition) {
+  private static void validateDefinition(
+      final GlossaryTermProperty definition,
+      final boolean declaredByGlossary,
+      final Predicate<String> isReferenceableType) {
     validateName(definition);
     if (definition.getDatatype() == null) {
       throw badRequest("Property '%s' needs a datatype".formatted(definition.getName()));
     }
+    if (declaredByGlossary && definition.getInheritable() != null) {
+      throw badRequest(
+          "Property '%s' is declared by a glossary, so it always applies to every term and cannot carry 'inheritable'"
+              .formatted(definition.getName()));
+    }
     validateEnumValues(definition);
+    validateEntityTypes(definition, isReferenceableType);
     validateUnitAndLabel(definition);
     if (Boolean.TRUE.equals(definition.getMultiValued())
         && !MULTI_VALUED_DATATYPES.contains(definition.getDatatype())) {
       throw badRequest(
-          "Property '%s' of datatype %s cannot be multi-valued; only string and enum can"
+          "Property '%s' of datatype %s cannot be multi-valued; only string, enum and entityReference can"
               .formatted(definition.getName(), definition.getDatatype().value()));
+    }
+  }
+
+  private static void validateEntityTypes(
+      final GlossaryTermProperty definition, final Predicate<String> isReferenceableType) {
+    final Set<String> types = definition.getEntityTypes();
+    final boolean isReference =
+        definition.getDatatype() == GlossaryTermPropertyDatatype.ENTITY_REFERENCE;
+    final int size = types == null ? 0 : types.size();
+    if (isReference && (size < 1 || size > MAX_ENTITY_TYPES)) {
+      throw badRequest(
+          "Reference property '%s' needs 1 to %d entity types, got %d"
+              .formatted(definition.getName(), MAX_ENTITY_TYPES, size));
+    }
+    if (!isReference && size > 0) {
+      throw badRequest(
+          "Property '%s' is not an entityReference, so it cannot list entity types"
+              .formatted(definition.getName()));
+    }
+    if (isReference) {
+      types.stream()
+          .filter(type -> !isReferenceableType.test(type))
+          .findFirst()
+          .ifPresent(
+              type -> {
+                throw badRequest(
+                    "Property '%s' lists '%s', which is not an entity type with stored entities"
+                        .formatted(definition.getName(), type));
+              });
     }
   }
 

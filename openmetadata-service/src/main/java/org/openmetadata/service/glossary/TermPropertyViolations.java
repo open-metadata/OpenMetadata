@@ -43,6 +43,12 @@ final class TermPropertyViolations {
     }
   }
 
+  void throwBadRequestIfAny(final String reason) {
+    if (!isEmpty()) {
+      throw GlossaryTermPropertyRules.badRequest("%s: %s".formatted(reason, describe()));
+    }
+  }
+
   static CustomExceptionMessage conflict(final String message) {
     return new CustomExceptionMessage(Response.Status.CONFLICT, CONFLICT_ERROR_TYPE, message);
   }

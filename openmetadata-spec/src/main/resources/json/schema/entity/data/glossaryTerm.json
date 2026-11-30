@@ -105,7 +105,7 @@
       "default": null
     },
     "propertyValues": {
-      "description": "Values this term sets, keyed by property name. An empty list means the term deliberately has no value, and the terms below it inherit that absence.",
+      "description": "Values this term stores, keyed by the name of a property the term has. A term stores only its own values; none are inherited. An empty list means no value and is removed before the term is stored.",
       "type": "object",
       "existingJavaType": "java.util.Map<java.lang.String, java.util.List<java.lang.String>>",
       "additionalProperties": {
@@ -113,7 +113,7 @@
       }
     },
     "effectiveProperties": {
-      "description": "Read-only. Every property the term has, declared or inherited, with the values that apply to it. Computed on read when `fields` asks for it.",
+      "description": "Read-only. Every property the term has, declared by the glossary, an ancestor or the term itself, with the values the term stores. Computed on read when `fields` asks for it.",
       "type": "array",
       "items": {
         "$ref": "../../type/glossaryTermProperty.json#/definitions/effectiveGlossaryTermProperty"

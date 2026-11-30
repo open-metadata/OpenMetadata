@@ -276,7 +276,7 @@ public class PolicyEvaluator {
         permissionIterator.remove();
       } else if (editAllPermission
           && permission.getOperation() != MetadataOperation.EDIT_ALL
-          && permission.getOperation().value().startsWith("Edit")) {
+          && OperationContext.isEditOperation(permission.getOperation())) {
         permissionIterator.remove();
       }
     }

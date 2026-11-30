@@ -20,7 +20,8 @@ class GlossaryTermPropertyChangeTest {
     GlossaryTermPropertyChange change =
         GlossaryTermPropertyChange.between(List.of(before), List.of(after));
 
-    assertTrue(change.isEmpty());
+    assertTrue(change.shapeChanged().isEmpty());
+    assertEquals(List.of(after), change.edited());
   }
 
   @Test

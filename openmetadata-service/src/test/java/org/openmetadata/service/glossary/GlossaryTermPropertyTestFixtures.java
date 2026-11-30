@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
@@ -39,5 +40,13 @@ final class GlossaryTermPropertyTestFixtures {
         .withFullyQualifiedName(fqn)
         .withPropertyDefinitions(definitions)
         .withPropertyValues(values == null ? null : new LinkedHashMap<>(values));
+  }
+
+  static Glossary glossary(final String name, final List<GlossaryTermProperty> definitions) {
+    return new Glossary()
+        .withId(UUID.nameUUIDFromBytes(name.getBytes()))
+        .withName(name)
+        .withFullyQualifiedName(name)
+        .withPropertyDefinitions(definitions);
   }
 }

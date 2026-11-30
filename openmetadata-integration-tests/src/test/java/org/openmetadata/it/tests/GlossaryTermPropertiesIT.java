@@ -87,23 +87,22 @@ class GlossaryTermPropertiesIT {
   }
 
   @Test
-  void termInheritsTheNearestEntryAndNonInheritablePropertiesStayLocal(TestNamespace ns) {
+  void termInheritsTheDefinitionButNotTheValueAndNonInheritablePropertiesStayLocal(
+      TestNamespace ns) {
     Tree tree = tree(ns);
     GlossaryTerm work = withEffective(admin, tree.work());
     EffectiveGlossaryTermProperty scope = effective(work, "regulatoryScope");
 
     assertEquals(1, work.getEffectiveProperties().size());
     assertTrue(scope.getInherited());
-    assertEquals(List.of("GDPR"), scope.getValues());
+    assertEquals(List.of(), scope.getValues());
     assertEquals(
         tree.customer().getFullyQualifiedName(), scope.getDeclaredBy().getFullyQualifiedName());
-    assertEquals(
-        tree.customer().getFullyQualifiedName(), scope.getValuesFrom().getFullyQualifiedName());
     assertNull(effective(work, "retentionDays"));
   }
 
   @Test
-  void ownEntryOverridesAndEmptyListClears(TestNamespace ns) {
+  void eachTermShowsOnlyTheValuesItStoresAndAnEmptyListIsNoValue(TestNamespace ns) {
     Tree tree = tree(ns);
 
     EffectiveGlossaryTermProperty phone =
@@ -112,11 +111,8 @@ class GlossaryTermPropertiesIT {
         effective(withEffective(admin, tree.mobile()), "regulatoryScope");
 
     assertEquals(List.of("CCPA"), phone.getValues());
-    assertEquals(
-        tree.phone().getFullyQualifiedName(), phone.getValuesFrom().getFullyQualifiedName());
     assertEquals(List.of(), mobile.getValues());
-    assertEquals(
-        tree.mobile().getFullyQualifiedName(), mobile.getValuesFrom().getFullyQualifiedName());
+    assertNull(stored(tree.mobile().getId()).getPropertyValues());
   }
 
   @Test

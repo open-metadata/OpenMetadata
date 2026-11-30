@@ -2,7 +2,7 @@
   "$id": "https://open-metadata.org/schema/type/glossaryTermProperty.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GlossaryTermProperty",
-  "description": "A typed property that a glossary term declares for itself and, when inheritable, for every term below it. See ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.",
+  "description": "A typed property that a glossary declares for every term in it, or that a glossary term declares for itself and, when inheritable, for every term below it. See ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.",
   "type": "object",
   "javaType": "org.openmetadata.schema.type.GlossaryTermProperty",
   "definitions": {
@@ -10,19 +10,30 @@
       "description": "Datatype of a glossary term property. Values are stored as lexical strings and checked against the matching XSD datatype.",
       "type": "string",
       "javaType": "org.openmetadata.schema.type.GlossaryTermPropertyDatatype",
-      "enum": ["string", "integer", "decimal", "boolean", "date", "dateTime", "enum", "url"]
+      "enum": [
+        "string",
+        "markdown",
+        "integer",
+        "decimal",
+        "boolean",
+        "date",
+        "dateTime",
+        "enum",
+        "url",
+        "entityReference"
+      ]
     },
     "glossaryTermPropertyValues": {
-      "description": "Values of a glossary term property, as lexical strings. An empty list means the term deliberately has no value.",
+      "description": "Values of a glossary term property, as lexical strings, or entity ids for an `entityReference` property. An empty list means no value and is removed before the term is stored. A `markdown` value holds up to 65,536 characters and any other value up to 2,048.",
       "type": "array",
       "items": {
         "type": "string",
-        "maxLength": 2048
+        "maxLength": 65536
       },
       "maxItems": 100
     },
     "effectiveGlossaryTermProperty": {
-      "description": "A property a glossary term has, declared by the term itself or inherited from an ancestor, with the values that apply to the term.",
+      "description": "A property a glossary term has, declared by the glossary, by the term itself or by an ancestor, with the values the term stores for it.",
       "type": "object",
       "javaType": "org.openmetadata.schema.type.EffectiveGlossaryTermProperty",
       "properties": {
@@ -31,20 +42,24 @@
           "$ref": "#"
         },
         "declaredBy": {
-          "description": "The glossary term that declares the property.",
+          "description": "The glossary or glossary term that declares the property.",
           "$ref": "entityReference.json"
         },
         "inherited": {
-          "description": "True when another term declares the property.",
+          "description": "True when the glossary or another term declares the property.",
           "type": "boolean"
         },
         "values": {
-          "description": "Values that apply to this term. Empty when the property has no value here.",
+          "description": "The values this term stores. Empty when the term stores none.",
           "$ref": "#/definitions/glossaryTermPropertyValues"
         },
-        "valuesFrom": {
-          "description": "The glossary term whose entry supplied the values. Absent when no entry applies.",
-          "$ref": "entityReference.json"
+        "references": {
+          "description": "For an `entityReference` property, the entities `values` name, in the same order. Entities that were hard deleted, or that the caller may not view, are left out.",
+          "type": "array",
+          "items": {
+            "$ref": "entityReference.json"
+          },
+          "default": null
         }
       },
       "required": ["property", "declaredBy", "inherited", "values"],
@@ -81,6 +96,18 @@
       "uniqueItems": true,
       "default": null
     },
+    "entityTypes": {
+      "description": "Entity types an `entityReference` property may name, such as `user`, `team` or `table`. Required for `entityReference` and rejected otherwise.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "default": null
+    },
     "unit": {
       "description": "Display unit for the values. Nothing converts between units.",
       "type": "string",
@@ -88,14 +115,18 @@
       "maxLength": 256
     },
     "multiValued": {
-      "description": "When true the property holds up to 100 values. Allowed for `string` and `enum` only.",
+      "description": "When true the property holds up to 100 values. Allowed for `string`, `enum` and `entityReference` only.",
       "type": "boolean",
       "default": false
     },
     "inheritable": {
-      "description": "When true every term below the declaring term gets the property and can inherit its value.",
+      "description": "Term definitions only. When true, which is also the meaning of an absent flag, every term below the declaring term has the property. A glossary definition that carries it is rejected.",
+      "type": "boolean"
+    },
+    "required": {
+      "description": "When true every term the property applies to must hold a value, and the server refuses a write of a term that lacks one.",
       "type": "boolean",
-      "default": true
+      "default": false
     }
   },
   "required": ["name", "datatype"],

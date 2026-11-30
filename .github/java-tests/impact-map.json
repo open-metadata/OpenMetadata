@@ -686,6 +686,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/glossary/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/tags/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Glossary*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/CustomPropertyReferences.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Tag*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Classification*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/RecognizerFeedback*",

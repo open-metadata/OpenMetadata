@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.enumProperty;
+import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.glossary;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.property;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.term;
 
@@ -14,10 +15,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
@@ -35,10 +38,21 @@ class GlossaryTermPropertyRulesTest {
               property("retentionDays", INTEGER).withInheritable(false)),
           Map.of("regulatoryScope", List.of("GDPR"), "retentionDays", List.of("365")));
 
+  private static final Predicate<String> ANY_TYPE = type -> !type.equals("nothing");
+
+  private final Glossary base = glossary("G", List.of(property("owner", STRING)));
+
   private static String badRequest(final List<GlossaryTermProperty> definitions) {
     return assertThrows(
             IllegalArgumentException.class,
-            () -> GlossaryTermPropertyRules.validateDefinitions(definitions))
+            () -> GlossaryTermPropertyRules.validateDefinitions(definitions, false, ANY_TYPE))
+        .getMessage();
+  }
+
+  private static String badRequestOfGlossary(final List<GlossaryTermProperty> definitions) {
+    return assertThrows(
+            IllegalArgumentException.class,
+            () -> GlossaryTermPropertyRules.validateDefinitions(definitions, true, ANY_TYPE))
         .getMessage();
   }
 
@@ -51,7 +65,7 @@ class GlossaryTermPropertyRulesTest {
   @Test
   void acceptsNamesWithDotsAndSpacesThatMustStayQuotedInJsonPaths() {
     GlossaryTermPropertyRules.validateDefinitions(
-        List.of(property("a.b c%d", STRING), property("50% (approx)", STRING)));
+        List.of(property("a.b c%d", STRING), property("50% (approx)", STRING)), false, ANY_TYPE);
   }
 
   @Test
@@ -65,10 +79,10 @@ class GlossaryTermPropertyRulesTest {
   void atMostFiftyDefinitions() {
     final List<GlossaryTermProperty> fifty =
         IntStream.range(0, 50).mapToObj(index -> property("p" + index, STRING)).toList();
-    GlossaryTermPropertyRules.validateDefinitions(fifty);
+    GlossaryTermPropertyRules.validateDefinitions(fifty, false, ANY_TYPE);
     final List<GlossaryTermProperty> fiftyOne = new ArrayList<>(fifty);
     fiftyOne.add(property("extra", STRING));
-    assertEquals("A term declares at most 50 properties, got 51", badRequest(fiftyOne));
+    assertEquals("A glossary or term declares at most 50 properties, got 51", badRequest(fiftyOne));
   }
 
   @Test
@@ -83,12 +97,69 @@ class GlossaryTermPropertyRulesTest {
   }
 
   @Test
-  void onlyStringAndEnumCanBeMultiValued() {
+  void onlyStringEnumAndReferenceCanBeMultiValued() {
     assertEquals(
-        "Property 'n' of datatype integer cannot be multi-valued; only string and enum can",
+        "Property 'n' of datatype integer cannot be multi-valued; only string, enum and entityReference can",
         badRequest(List.of(property("n", INTEGER).withMultiValued(true))));
     GlossaryTermPropertyRules.validateDefinitions(
-        List.of(property("s", STRING).withMultiValued(true)));
+        List.of(property("s", STRING).withMultiValued(true)), false, ANY_TYPE);
+  }
+
+  @Test
+  void glossaryDefinitionCannotCarryInheritable() {
+    assertTrue(
+        badRequestOfGlossary(List.of(property("p", STRING).withInheritable(true)))
+            .contains("cannot carry 'inheritable'"));
+    GlossaryTermPropertyRules.validateDefinitions(List.of(property("p", STRING)), true, ANY_TYPE);
+  }
+
+  @Test
+  void referencePropertyNeedsOneToTwentyListedStoredTypes() {
+    final var noTypes = property("r", GlossaryTermPropertyDatatype.ENTITY_REFERENCE);
+    assertEquals(
+        "Reference property 'r' needs 1 to 20 entity types, got 0", badRequest(List.of(noTypes)));
+    assertEquals(
+        "Property 'r' lists 'nothing', which is not an entity type with stored entities",
+        badRequest(List.of(noTypes.withEntityTypes(new LinkedHashSet<>(Set.of("nothing"))))));
+    assertTrue(
+        badRequest(
+                List.of(property("s", STRING).withEntityTypes(new LinkedHashSet<>(Set.of("user")))))
+            .contains("is not an entityReference"));
+  }
+
+  @Test
+  void markdownHoldsSixtyFiveThousandCharactersAndStringTwoThousand() {
+    final var markdown = property("m", GlossaryTermPropertyDatatype.MARKDOWN);
+    assertTrue(GlossaryTermPropertyValues.problem(markdown, List.of("x".repeat(65_536))).isEmpty());
+    assertTrue(
+        GlossaryTermPropertyValues.problem(markdown, List.of("x".repeat(65_537))).isPresent());
+    assertTrue(
+        GlossaryTermPropertyValues.problem(property("s", STRING), List.of("x".repeat(2049)))
+            .isPresent());
+  }
+
+  @Test
+  void requiredNamesTheMissingValuesAcrossGlossaryAncestorsAndTerm() {
+    final Glossary required = glossary("G", List.of(property("owner", STRING).withRequired(true)));
+    final GlossaryTerm email =
+        term(
+            "G.Customer.Email",
+            List.of(property("channel", STRING).withRequired(true)),
+            Map.of("channel", List.of("mail")));
+
+    assertEquals(
+        List.of("owner"),
+        GlossaryTermPropertyRules.missingRequired(email, List.of(customer), required));
+    assertEquals(
+        List.of(), GlossaryTermPropertyRules.missingRequired(email, List.of(customer), base));
+  }
+
+  @Test
+  void emptyListsAreRemovedBeforeStoring() {
+    final Map<String, List<String>> values =
+        new java.util.LinkedHashMap<>(Map.of("a", List.of(), "b", List.of("1")));
+    GlossaryTermPropertyRules.removeEmptyValues(values);
+    assertEquals(Map.of("b", List.of("1")), values);
   }
 
   @Test
@@ -126,7 +197,7 @@ class GlossaryTermPropertyRulesTest {
                 IllegalArgumentException.class,
                 () -> GlossaryTermPropertyRules.validateStoredSize(definitions, huge))
             .getMessage()
-            .startsWith("A term's property definitions and values take at most 262144 bytes"));
+            .startsWith("Property definitions and values take at most 262144 bytes"));
   }
 
   @Test
@@ -137,11 +208,12 @@ class GlossaryTermPropertyRulesTest {
     final WebServiceException conflict =
         assertThrows(
             WebServiceException.class,
-            () -> GlossaryTermPropertyRules.validateNoAncestorClash(email, List.of(customer)));
+            () ->
+                GlossaryTermPropertyRules.validateNoAncestorClash(email, List.of(customer), base));
 
     assertEquals(Response.Status.CONFLICT.getStatusCode(), conflict.getResponse().getStatus());
     assertEquals(
-        "Term 'G.Customer.Email' declares 'RegulatoryScope', which ancestor 'G.Customer' already makes inheritable as 'regulatoryScope'",
+        "Term 'G.Customer.Email' declares 'RegulatoryScope', which 'G.Customer' already declares for it as 'regulatoryScope'",
         conflict.getMessage());
   }
 
@@ -149,7 +221,7 @@ class GlossaryTermPropertyRulesTest {
   void aNameTheAncestorKeepsToItselfDoesNotClash() {
     final GlossaryTerm email =
         term("G.Customer.Email", List.of(property("retentionDays", STRING)), null);
-    assertTrue(GlossaryTermPropertyRules.ancestorClash(email, List.of(customer)).isEmpty());
+    assertTrue(GlossaryTermPropertyRules.ancestorClash(email, List.of(customer), base).isEmpty());
   }
 
   @Test
@@ -158,7 +230,8 @@ class GlossaryTermPropertyRulesTest {
         term("G.Customer.Email", null, Map.of("retentionDays", List.of("5")));
     assertEquals(
         "Term 'G.Customer.Email' has no property named 'retentionDays'; declare it on the term or an ancestor that makes it inheritable",
-        GlossaryTermPropertyRules.keyProblem(email, List.of(customer), Set.of("retentionDays"))
+        GlossaryTermPropertyRules.keyProblem(
+                email, List.of(customer), base, Set.of("retentionDays"))
             .orElseThrow());
   }
 
@@ -168,7 +241,8 @@ class GlossaryTermPropertyRulesTest {
         term("G.Customer.Phone", null, Map.of("regulatoryScope", List.of("HIPAA")));
     assertEquals(
         "Value 'HIPAA' is not a valid enum for property 'regulatoryScope'",
-        GlossaryTermPropertyRules.keyProblem(phone, List.of(customer), Set.of("regulatoryScope"))
+        GlossaryTermPropertyRules.keyProblem(
+                phone, List.of(customer), base, Set.of("regulatoryScope"))
             .orElseThrow());
   }
 
@@ -227,8 +301,8 @@ class GlossaryTermPropertyRulesTest {
     final GlossaryTerm phone =
         term("G.Customer.Phone", null, Map.of("regulatoryScope", List.of("CCPA")));
 
-    assertTrue(GlossaryTermPropertyRules.fitsAncestors(phone, List.of(customer)));
-    assertFalse(GlossaryTermPropertyRules.fitsAncestors(phone, List.of()));
+    assertTrue(GlossaryTermPropertyRules.fitsAncestors(phone, List.of(customer), base));
+    assertFalse(GlossaryTermPropertyRules.fitsAncestors(phone, List.of(), base));
   }
 
   @Test

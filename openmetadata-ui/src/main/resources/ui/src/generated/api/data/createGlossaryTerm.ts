@@ -67,8 +67,9 @@ export interface CreateGlossaryTerm {
      */
     propertyDefinitions?: GlossaryTermProperty[];
     /**
-     * Values this term sets, keyed by property name. An empty list means the term deliberately
-     * has no value, and the terms below it inherit that absence.
+     * Values this term stores, keyed by the name of a property the term has. A term stores only
+     * its own values; none are inherited. An empty list means no value and is removed before
+     * the term is stored.
      */
     propertyValues?: { [key: string]: string[] };
     provider?:       ProviderType;
@@ -188,8 +189,8 @@ export interface EntityReference {
 }
 
 /**
- * A typed property that a glossary term declares for itself and, when inheritable, for
- * every term below it. See
+ * A typed property that a glossary declares for every term in it, or that a glossary term
+ * declares for itself and, when inheritable, for every term below it. See
  * ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.
  */
 export interface GlossaryTermProperty {
@@ -206,21 +207,34 @@ export interface GlossaryTermProperty {
      */
     displayName?: string;
     /**
+     * Entity types an `entityReference` property may name, such as `user`, `team` or `table`.
+     * Required for `entityReference` and rejected otherwise.
+     */
+    entityTypes?: string[];
+    /**
      * Allowed values of an `enum` property. Required for `enum` and rejected otherwise.
      */
     enumValues?: string[];
     /**
-     * When true every term below the declaring term gets the property and can inherit its value.
+     * Term definitions only. When true, which is also the meaning of an absent flag, every term
+     * below the declaring term has the property. A glossary definition that carries it is
+     * rejected.
      */
     inheritable?: boolean;
     /**
-     * When true the property holds up to 100 values. Allowed for `string` and `enum` only.
+     * When true the property holds up to 100 values. Allowed for `string`, `enum` and
+     * `entityReference` only.
      */
     multiValued?: boolean;
     /**
      * Name of the property. Values are keyed by it, so it never changes.
      */
     name: string;
+    /**
+     * When true every term the property applies to must hold a value, and the server refuses a
+     * write of a term that lacks one.
+     */
+    required?: boolean;
     /**
      * Display unit for the values. Nothing converts between units.
      */
@@ -238,8 +252,10 @@ export enum GlossaryTermPropertyDatatype {
     Date = "date",
     DateTime = "dateTime",
     Decimal = "decimal",
+    EntityReference = "entityReference",
     Enum = "enum",
     Integer = "integer",
+    Markdown = "markdown",
     String = "string",
     URL = "url",
 }

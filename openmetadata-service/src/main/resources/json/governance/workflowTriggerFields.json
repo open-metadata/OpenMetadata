@@ -292,7 +292,8 @@
       "lifeCycle"
     ],
     "glossary": [
-      "mutuallyExclusive"
+      "mutuallyExclusive",
+      "propertyDefinitions"
     ],
     "glossaryTerm": [
       "style",

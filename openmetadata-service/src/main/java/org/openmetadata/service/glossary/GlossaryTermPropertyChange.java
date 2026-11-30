@@ -5,14 +5,13 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 
 /**
- * What an edit does to a term's own definitions, matched by name because the name is the key
+ * What an edit does to the definitions of a glossary or term, matched by name because the name is the key
  * values are stored under. Renaming a property is a removal and a new declaration.
  */
 public record GlossaryTermPropertyChange(
@@ -20,7 +19,8 @@ public record GlossaryTermPropertyChange(
     List<GlossaryTermProperty> added,
     List<GlossaryTermProperty> becameInheritable,
     List<GlossaryTermProperty> lostInheritance,
-    List<GlossaryTermProperty> shapeChanged) {
+    List<GlossaryTermProperty> shapeChanged,
+    List<GlossaryTermProperty> edited) {
 
   public static GlossaryTermPropertyChange between(
       final List<GlossaryTermProperty> original, final List<GlossaryTermProperty> updated) {
@@ -38,6 +38,10 @@ public record GlossaryTermPropertyChange(
             .toList(),
         after.values().stream()
             .filter(def -> shapeDiffers(before.get(def.getName()), def))
+            .toList(),
+        after.values().stream()
+            .filter(def -> before.containsKey(def.getName()))
+            .filter(def -> !def.equals(before.get(def.getName())))
             .toList());
   }
 
@@ -66,7 +70,8 @@ public record GlossaryTermPropertyChange(
         && added.isEmpty()
         && becameInheritable.isEmpty()
         && lostInheritance.isEmpty()
-        && shapeChanged.isEmpty();
+        && shapeChanged.isEmpty()
+        && edited.isEmpty();
   }
 
   private static Map<String, GlossaryTermProperty> byName(final List<GlossaryTermProperty> defs) {
@@ -88,12 +93,6 @@ public record GlossaryTermPropertyChange(
 
   private static boolean shapeDiffers(
       final GlossaryTermProperty before, final GlossaryTermProperty after) {
-    return before != null
-        && (!Objects.equals(before.getEnumValues(), after.getEnumValues())
-            || isMultiValued(before) != isMultiValued(after));
-  }
-
-  private static boolean isMultiValued(final GlossaryTermProperty property) {
-    return Boolean.TRUE.equals(property.getMultiValued());
+    return before != null && GlossaryTermPropertyRules.changesShape(before, after);
   }
 }
