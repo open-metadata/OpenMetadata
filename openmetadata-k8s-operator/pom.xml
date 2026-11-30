@@ -20,8 +20,7 @@
         
         <!-- Java Operator SDK version -->
         <java-operator-sdk.version>4.9.2</java-operator-sdk.version>
-        <!-- Kubernetes client version (should match openmetadata-service) -->
-        <kubernetes-client.version>21.0.1</kubernetes-client.version>
+        <skipBootJar>false</skipBootJar>
     </properties>
     
     <dependencies>
@@ -39,6 +38,13 @@
             <version>${fabric8.version}</version>
         </dependency>
         
+        <!-- Kubernetes Java client for the health check's API server probe (VersionApi) -->
+        <dependency>
+            <groupId>io.kubernetes</groupId>
+            <artifactId>client-java</artifactId>
+            <version>${kubernetes-client.version}</version>
+        </dependency>
+
         <!-- Jackson for JSON processing -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
@@ -82,12 +88,13 @@
             <version>9.2.1</version>
         </dependency>
         
-        <!-- OpenMetadata common types (for sharing OMJob model) -->
+        <!-- OpenMetadata types the operator runs with (PipelineStatusType, CommonUtil). Compile
+             scope, so they ship in the boot jar: depend on the spec, not the server, which would
+             bundle the whole server's dependency tree into the operator image. -->
         <dependency>
             <groupId>org.open-metadata</groupId>
-            <artifactId>openmetadata-service</artifactId>
+            <artifactId>openmetadata-spec</artifactId>
             <version>${project.version}</version>
-            <scope>provided</scope>
         </dependency>
         
         <!-- Validation -->
@@ -172,22 +179,51 @@
                 </configuration>
             </plugin>
             
-            <!-- Spring Boot Maven plugin for creating fat JAR -->
+            <!-- Runnable fat JAR (-boot.jar) for the image and the release asset. Shade, unlike a
+                 Spring Boot repackage, leaves provided-scope dependencies out. The service files
+                 are merged because the Kubernetes client finds its HTTP client through them.
+                 The plain jar stays the main artifact with its full pom, for the integration
+                 tests. -DskipBootJar=true skips it in builds that only run tests.
+                 ADR:2026-11-30-the-k8s-operator-boot-jar-ships-only-what-the-operator-declares -->
             <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-                <version>3.3.5</version>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.2</version>
                 <executions>
                     <execution>
+                        <phase>package</phase>
                         <goals>
-                            <goal>repackage</goal>
+                            <goal>shade</goal>
                         </goals>
+                        <configuration>
+                            <skip>${skipBootJar}</skip>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>boot</shadedClassifierName>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>module-info.class</exclude>
+                                        <exclude>META-INF/versions/*/module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>org.openmetadata.operator.OMJobOperatorApplication</mainClass>
+                                    <manifestEntries>
+                                        <Multi-Release>true</Multi-Release>
+                                    </manifestEntries>
+                                </transformer>
+                            </transformers>
+                        </configuration>
                     </execution>
                 </executions>
-                <configuration>
-                    <mainClass>org.openmetadata.operator.OMJobOperatorApplication</mainClass>
-                    <classifier>boot</classifier>
-                </configuration>
             </plugin>
             
             <!-- Dockerfile Maven plugin for container image -->
