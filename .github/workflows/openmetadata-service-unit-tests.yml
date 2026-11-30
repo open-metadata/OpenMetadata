@@ -102,8 +102,12 @@ jobs:
               - 'pom.xml'
               - 'Makefile'
               - 'bootstrap/**'
+            # The root pom holds the operator's library versions (fabric8, Jackson,
+            # okhttp), so a bump there can break the operator build.
             k8s_operator:
+              - '.github/workflows/openmetadata-service-unit-tests.yml'
               - 'openmetadata-k8s-operator/**'
+              - 'pom.xml'
             # Everything that ends up inside the server image or decides how it
             # is launched. Not 'openmetadata-service/**': the smoke test asserts
             # image properties, not application behaviour, so a Java-only change
