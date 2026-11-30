@@ -124,4 +124,37 @@ describe('Knowledge page version', () => {
       );
     });
   });
+
+  it('Should not treat a custom property containing "description" as the article diff', () => {
+    const BlockEditor = jest.requireMock(
+      'components/BlockEditor/BlockEditor'
+    ) as jest.Mock;
+    BlockEditor.mockClear();
+
+    render(
+      <KnowledgePageVersion
+        knowledgePage={{
+          ...MOCK_KNOWLEDGE_PAGE_VERSION_DATA,
+          description: 'Real article body',
+          changeDescription: {
+            ...MOCK_KNOWLEDGE_PAGE_VERSION_DATA.changeDescription,
+            fieldsAdded: [],
+            fieldsDeleted: [],
+            fieldsUpdated: [
+              {
+                name: 'extension.descriptionSource',
+                oldValue: '"old seo text"',
+                newValue: '"new seo text"',
+              },
+            ],
+          },
+        }}
+      />
+    );
+
+    const { content } = BlockEditor.mock.calls[0][0];
+
+    expect(content).toContain('Real article body');
+    expect(content).not.toContain('seo text');
+  });
 });
