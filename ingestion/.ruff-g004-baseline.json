@@ -2657,8 +2657,7 @@
     },
     "ingestion/src/metadata/profiler/metrics/window/third_quartile.py": {
       "da1e884c063fde308bac22b337f98e2d0d8e96c49931552c1287db43a7305b9e": 1,
-      "e99b7a42fbf7a86a47f24e06084f5f38e4f6995b1bed20c34cf705e7a3c80f03": 1,
-      "f440fa06f9c2be8851c3c188fa1cefe79ec55ee057200ecc86c8aac85133aa55": 1
+      "e99b7a42fbf7a86a47f24e06084f5f38e4f6995b1bed20c34cf705e7a3c80f03": 1
     },
     "ingestion/src/metadata/profiler/orm/functions/table_metric_computer.py": {
       "7e6c822337f7e0ce139402a563e6d0c8bea0857cdcd6ce7d69c09fbf6c762a15": 1
