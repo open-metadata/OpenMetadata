@@ -1566,15 +1566,13 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   /**
    * Mirror of the "Data Product Domain Validation" rule (LogicOps#validateDataProductDomainMatch):
    * an asset with any data product but no domains always fails, so every assignment must go; a data
-   * product with no domains never conflicts; otherwise a data product conflicts when its domains are
-   * disjoint from the asset's effective domains.
+   * product with no domains never conflicts; otherwise a data product conflicts when none of the
+   * asset's effective domains is one of its domains or a subdomain of one.
    */
   private boolean conflicts(Set<UUID> dataProductDomainIds, Set<UUID> effectiveDomainIds) {
-    if (effectiveDomainIds.isEmpty()) {
-      return true;
-    }
-    return !dataProductDomainIds.isEmpty()
-        && Collections.disjoint(dataProductDomainIds, effectiveDomainIds);
+    return effectiveDomainIds.isEmpty()
+        || (!dataProductDomainIds.isEmpty()
+            && !DomainRepository.isWithinAnyDomain(effectiveDomainIds, dataProductDomainIds));
   }
 
   private Map<UUID, Set<UUID>> batchFetchDomainIds(List<String> assetIds) {
