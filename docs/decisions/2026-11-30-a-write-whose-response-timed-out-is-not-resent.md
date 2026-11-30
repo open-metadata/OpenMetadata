@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-30 (initial)
 - **Deciders:** harshsoni2024
-- **Guard:** `ingestion/tests/unit/test_ometa_client_resilience.py` (`test_write_is_not_resent_after_its_read_timed_out`, `test_write_on_a_dropped_connection_is_resent`), `ingestion/tests/unit/topology/test_delete_stale.py` (`TestStaleDeleteIsSentOnce`)
+- **Guard:** `ingestion/tests/unit/test_ometa_client_resilience.py` (`test_write_is_not_resent_after_its_read_timed_out`, `test_write_on_a_dropped_connection_is_resent`, `test_write_whose_tls_handshake_timed_out_is_resent`), `ingestion/tests/unit/topology/test_delete_stale.py` (`TestStaleDeleteIsSentOnce`)
 - **Related:** ADR:2026-11-20-terminal-ingestion-status-reads-and-writes-retry-transient-failures
 
 ## Context
