@@ -13,6 +13,7 @@
 import {
   formatClientContent,
   getHtmlStringFromMarkdownString,
+  getReadableText,
   isHTMLString,
 } from './BlockEditorPureUtils';
 
@@ -552,5 +553,25 @@ describe('formatClientContent: mentions and hashtags', () => {
 
     expect(result).toContain('@Infrastructure');
     expect(result.match(/@Infrastructure/g) ?? []).toHaveLength(1);
+  });
+});
+
+describe('getReadableText', () => {
+  it('reads an imported markdown description and its editor re-save as the same text', () => {
+    const markdown =
+      'Hierarchy: **deal → segment → portfolio → batch**\n\nThe "Acquisition" stage is the deal\'s `start`.';
+    const editorHtml =
+      '<p>Hierarchy: <strong>deal → segment → portfolio → batch</strong></p>' +
+      '<p>The &#34;Acquisition&#34; stage is the deal&#39;s <code>start</code>.</p>';
+
+    expect(getReadableText(markdown)).toBe(
+      'Hierarchy: deal → segment → portfolio → batch\nThe "Acquisition" stage is the deal\'s start.'
+    );
+    expect(getReadableText(editorHtml)).toBe(getReadableText(markdown));
+  });
+
+  it('returns plain values unchanged and empty input as an empty string', () => {
+    expect(getReadableText('Deal')).toBe('Deal');
+    expect(getReadableText(undefined)).toBe('');
   });
 });
