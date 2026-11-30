@@ -128,8 +128,22 @@ def configure_log_format(log_format: str | None = None) -> str:
     return applied
 
 
+def apply_requested_log_format() -> str | None:
+    """
+    Apply OPENMETADATA_LOG_FORMAT when it is set, and leave the root handlers alone when it is not.
+
+    A host application such as Airflow installs its own root handler and formatter before importing
+    `metadata`; `basicConfig()` never touches it, so neither may the default text format.
+
+    :return: the format applied, or None when none was requested
+    """
+    if not os.getenv(LOG_FORMAT_ENV_VAR):
+        return None
+    return configure_log_format()
+
+
 logging.basicConfig(format=BASE_LOGGING_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
-configure_log_format()
+apply_requested_log_format()
 
 REDACTED_KEYS = {"serviceConnection", "securityConfig"}
 

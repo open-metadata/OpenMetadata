@@ -226,6 +226,26 @@ class TestLogFormat:
         finally:
             root.removeHandler(handler)
 
+    def test_import_time_default_leaves_host_handlers_alone(self, monkeypatch):
+        """Airflow installs its own root handler before importing `metadata`; text mode must not reformat it"""
+        from metadata.utils.logger import JsonLogFormatter, apply_requested_log_format
+
+        host_formatter = logging.Formatter("airflow %(message)s")
+        handler = logging.StreamHandler()
+        handler.setFormatter(host_formatter)
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            monkeypatch.delenv("OPENMETADATA_LOG_FORMAT", raising=False)
+            assert apply_requested_log_format() is None
+            assert handler.formatter is host_formatter
+
+            monkeypatch.setenv("OPENMETADATA_LOG_FORMAT", "json")
+            assert apply_requested_log_format() == "json"
+            assert isinstance(handler.formatter, JsonLogFormatter)
+        finally:
+            root.removeHandler(handler)
+
     def test_configure_log_format_rejects_unknown_value(self, caplog):
         with caplog.at_level(logging.WARNING, logger=METADATA_LOGGER):
             assert configure_log_format("yaml") == "text"

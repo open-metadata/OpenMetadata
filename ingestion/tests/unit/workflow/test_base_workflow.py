@@ -823,3 +823,31 @@ def test_ingest_dbt_cli_status_file_contract(tmp_path, workflow_class, success, 
         assert payload["success"] is success
         failures = [failure for step in payload["steps"] for failure in step["failures"] or []]
         assert [failure["name"] for failure in failures] == ([] if success else ["bum"])
+
+
+def test_run_metrics_are_recorded_when_status_publishing_fails():
+    """A run whose final status cannot reach the server is the one operators most need metrics for"""
+    workflow = SimpleWorkflow(config=config)
+
+    with (
+        patch.object(workflow, "set_ingestion_pipeline_status", side_effect=RuntimeError("server unreachable")),
+        patch.object(workflow, "_record_telemetry") as mock_record_telemetry,
+        patch.object(workflow, "stop", wraps=workflow.stop) as mock_stop,
+        pytest.raises(RuntimeError, match="server unreachable"),
+    ):
+        workflow.execute()
+
+    mock_record_telemetry.assert_called_once()
+    mock_stop.assert_called_once()
+
+
+def test_telemetry_failure_does_not_block_stop():
+    workflow = SimpleWorkflow(config=config)
+
+    with (
+        patch.object(workflow, "_record_telemetry", side_effect=RuntimeError("telemetry broken")),
+        patch.object(workflow, "stop", wraps=workflow.stop) as mock_stop,
+    ):
+        workflow.execute()
+
+    mock_stop.assert_called_once()

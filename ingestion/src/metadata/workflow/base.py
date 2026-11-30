@@ -369,8 +369,14 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
                 finally:
                     self.send_progress_update(self.terminal_progress_update_type(pipeline_state))
                 self.print_status()
-                self._record_telemetry(pipeline_state)
             finally:
+                # Run metrics must not depend on the server-side status emitters
+                # above: a failed run whose status cannot be posted is exactly the
+                # one operators need to see.
+                try:
+                    self._record_telemetry(pipeline_state)
+                except Exception:
+                    logger.debug("Could not record workflow telemetry", exc_info=True)
                 # `stop()` is in the outer `finally` so it runs even if
                 # `build_ingestion_status()` (or any later emitter) raises —
                 # otherwise the non-daemon `RepeatedTimer` thread, the OM
