@@ -11,6 +11,9 @@ import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -24,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -37,6 +41,10 @@ import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
+import org.openmetadata.service.search.vector.ChunkSetStore.ChunkHeader;
+import org.openmetadata.service.search.vector.ChunkSetStore.DocVersion;
+import org.openmetadata.service.search.vector.ChunkSetStore.MemoryKind;
+import org.openmetadata.service.search.vector.ChunkSetStore.StoredChunks;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
@@ -52,7 +60,6 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @Slf4j
 public abstract class AbstractVectorIndexService implements VectorIndexService {
   private static final ObjectMapper MAPPER = new ObjectMapper();
-  private static final String ALREADY_CLOSED_EXCEPTION = "already_closed_exception";
   private static final Retry GENERIC_REQUEST_RETRY =
       Retry.of(
           "vector-index-request",
@@ -66,27 +73,37 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
               .build());
   private static final int OVER_FETCH_MULTIPLIER = 2;
   private static final long UNKNOWN_COUNT = -1L;
-  private static final String FINGERPRINT_FIELD = "fingerprint";
   private static final String PARENT_ID_FIELD = "parentId";
   private static final String ENTITY_TYPE_FILTER = "entityType";
-  private static final String CHUNK_HEADER_FIELDS =
-      "fingerprint,chunkCount,docVersion,"
-          + String.join(
-              ",",
-              ContextMemoryIndex.FIELD_STATUS,
-              ContextMemoryIndex.FIELD_ANCHOR_ID,
-              ContextMemoryIndex.FIELD_MEMORY_SCOPE,
-              ContextMemoryIndex.FIELD_MEMORY_TYPE,
-              ContextMemoryIndex.FIELD_PINNED);
 
   @Getter private final EmbeddingClient embeddingClient;
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
+  private final Clock clock;
+  private final ChunkIndexCleanup cleanup;
+  private final AtomicBoolean cleanupWatched = new AtomicBoolean();
+  private final ChunkSetStore chunkSets = new ChunkSetStore(this::performRequest, this::engineName);
+  private final ChunkSetsDelete chunkSetsDelete = new ChunkSetsDelete(new ChunkDeleteRequests());
 
   protected AbstractVectorIndexService(
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors) {
+    this(embeddingClient, readableAnchors, Clock.systemUTC(), ChunkIndexCleanup.forCluster());
+  }
+
+  /**
+   * {@code clock} times the staged generation lookup's cache and its backoff. {@code cleanup} is
+   * what a staged generation is checked against before it goes live, and runs the live chunk
+   * index's cleanups.
+   */
+  protected AbstractVectorIndexService(
+      EmbeddingClient embeddingClient,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Clock clock,
+      ChunkIndexCleanup cleanup) {
     this.embeddingClient = embeddingClient;
     this.readableAnchors = readableAnchors;
+    this.clock = clock;
+    this.cleanup = cleanup;
   }
 
   /** Status and body of one engine response. {@code body} is null when the engine sent none. */
@@ -181,7 +198,14 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   private static final String CHUNK_INDEX_BASE = "data_asset_embeddings_chunks";
-  private static final String INCOMPLETE_CHUNK_WRITES = "incompleteChunkWrites";
+  // Set on a chunk index that holds no chunk its header does not count: one created empty, or one
+  // removeChunksNoHeaderCounts has gone through.
+  private static final String CHUNK_SETS_BOUNDED = "chunkSetsBounded";
+  // Set on a chunk index that holds no chunk of a deleted entity: one created empty, or one
+  // removeChunksOfDeletedEntities has gone through. A staged generation is created without it.
+  private static final String CHUNKS_OF_DELETED_ENTITIES_REMOVED = "chunksOfDeletedEntitiesRemoved";
+  // How long the check before a swap may read: the sweep after the swap reads the rest.
+  private static final Duration CHECK_BEFORE_SWAP_BUDGET = Duration.ofMinutes(2);
   private volatile boolean chunkIndexEnsured = false;
   private volatile boolean ontologyChunkIndexEnsured;
 
@@ -299,13 +323,13 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       throws IOException {
     String parentId = entity.getId().toString();
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(entity);
-    ChunkHeader stagedHeader = getChunkHeader(staged, parentId);
+    StoredChunks stagedChunks = chunkSets.readStoredChunks(staged, parentId);
     boolean written = true;
-    if (chunkRefresh(entity, fingerprint, stagedHeader) != ChunkRefresh.NONE) {
+    if (chunkRefresh(entity, fingerprint, stagedChunks.header()) != ChunkRefresh.NONE) {
       Optional<List<Map<String, Object>>> chunkDocs =
           stagedBackfillChunks(entity, parentId, fingerprint);
       if (chunkDocs.isPresent()) {
-        replaceChunks(staged, parentId, chunkDocs.get(), previousCount(stagedHeader));
+        chunkSets.replaceChunks(staged, parentId, chunkDocs.get(), stagedChunks);
       }
       written = chunkDocs.isPresent();
     }
@@ -319,7 +343,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   private Optional<List<Map<String, Object>>> stagedBackfillChunks(
       EntityInterface<?> entity, String parentId, String fingerprint) {
     String live = getChunkIndexName();
-    ChunkHeader liveHeader = getChunkHeader(live, parentId);
+    ChunkHeader liveHeader = liveHeaderForReuse(live, parentId);
     Optional<List<Map<String, Object>>> chunkDocs = Optional.empty();
     if (liveHeader != null && fingerprint.equals(liveHeader.fingerprint())) {
       chunkDocs = Optional.of(rebuildChunksReusingEmbeddings(entity, live, parentId, liveHeader));
@@ -382,19 +406,26 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     }
   }
 
+  /**
+   * Like a data asset's, a term's header that cannot be read leaves its chunks for the next update
+   * and still refreshes a stale embedding on its term document.
+   */
   private void refreshOntologyChunksAndEntityDoc(
       EntityInterface<?> entity, String entityIndexName, String ontologyBody, String fingerprint)
       throws IOException {
     String parentId = entity.getId().toString();
     String chunkIndexName = ontologyChunkWriteTarget();
     boolean entityDocStale = !fingerprint.equals(getExistingFingerprint(entityIndexName, parentId));
-    ChunkHeader header = getChunkHeader(chunkIndexName, parentId);
-    ChunkRefresh refresh = chunkRefresh(entity, fingerprint, header);
+    Optional<StoredChunks> stored = readChunksForAnEdit(chunkIndexName, parentId);
+    ChunkRefresh refresh =
+        stored
+            .map(chunks -> chunkRefresh(entity, fingerprint, chunks.header()))
+            .orElse(ChunkRefresh.NONE);
     if (entityDocStale || refresh != ChunkRefresh.NONE) {
       List<Map<String, Object>> chunkDocs =
           refresh == ChunkRefresh.RESTAMP
               ? rebuildChunksReusingEmbeddings(
-                  entity, chunkIndexName, parentId, header, ontologyBody)
+                  entity, chunkIndexName, parentId, stored.get().header(), ontologyBody)
               : VectorDocBuilder.fromEntity(entity, embeddingClient, ontologyBody);
       OntologyTermSearch.writeCurrentEmbedding(
           entity.getEntityReference(),
@@ -412,9 +443,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       throws IOException {
     String parentId = entity.getId().toString();
     String chunkIndexName = ontologyChunkWriteTarget();
-    ChunkHeader header = getChunkHeader(chunkIndexName, parentId);
-    if (chunkRefresh(entity, fingerprint, header) != ChunkRefresh.NONE) {
-      replaceChunks(chunkIndexName, parentId, chunkDocs, previousCount(header));
+    Optional<StoredChunks> stored = readChunksForAnEdit(chunkIndexName, parentId);
+    if (stored.isPresent()
+        && chunkRefresh(entity, fingerprint, stored.get().header()) != ChunkRefresh.NONE) {
+      writeLiveChunks(chunkIndexName, parentId, chunkDocs, stored.get());
     }
     if (!chunkDocs.isEmpty()) {
       partialUpdateEntity(
@@ -460,6 +492,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     }
   }
 
+  /**
+   * A chunk set whose header cannot be read is treated like a chunk index that cannot be written:
+   * the stale entity embedding is still refreshed, and the chunks wait for the next update.
+   */
   private void refreshChunksAndEntityDoc(
       EntityInterface<?> entity,
       String entityIndexName,
@@ -467,16 +503,46 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       boolean entityDocStale)
       throws IOException {
     String parentId = entity.getId().toString();
+    Optional<StoredChunks> stored = readChunksForAnEdit(getChunkIndexName(), parentId);
+    if (stored.isPresent()) {
+      refreshReadableChunksAndEntityDoc(
+          entity, entityIndexName, currentFingerprint, entityDocStale, stored.get());
+    } else if (entityDocStale) {
+      refreshEntityDocOnly(entity, entityIndexName);
+    }
+  }
+
+  private Optional<StoredChunks> readChunksForAnEdit(String indexName, String parentId) {
+    Optional<StoredChunks> stored;
+    try {
+      stored = Optional.of(chunkSets.readStoredChunks(indexName, parentId));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not read the chunk header of {}; refreshing only its entity embedding: {}",
+          parentId,
+          e.getMessage());
+      stored = Optional.empty();
+    }
+    return stored;
+  }
+
+  private void refreshReadableChunksAndEntityDoc(
+      EntityInterface<?> entity,
+      String entityIndexName,
+      String currentFingerprint,
+      boolean entityDocStale,
+      StoredChunks stored)
+      throws IOException {
+    String parentId = entity.getId().toString();
     String chunkIndexName = getChunkIndexName();
-    ChunkHeader header = getChunkHeader(chunkIndexName, parentId);
-    ChunkRefresh refresh = chunkRefresh(entity, currentFingerprint, header);
+    ChunkRefresh refresh = chunkRefresh(entity, currentFingerprint, stored.header());
     if (entityDocStale || refresh != ChunkRefresh.NONE) {
       List<Map<String, Object>> chunkDocs =
           refresh == ChunkRefresh.RESTAMP
-              ? rebuildChunksReusingEmbeddings(entity, chunkIndexName, parentId, header)
+              ? rebuildChunksReusingEmbeddings(entity, chunkIndexName, parentId, stored.header())
               : VectorDocBuilder.fromEntity(entity, embeddingClient);
       if (refresh != ChunkRefresh.NONE) {
-        writeLiveChunks(chunkIndexName, parentId, chunkDocs, header);
+        writeLiveChunks(chunkIndexName, parentId, chunkDocs, stored);
         mirrorToStagedGeneration(parentId, chunkDocs);
       }
       if (entityDocStale && !chunkDocs.isEmpty()) {
@@ -496,9 +562,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       String chunkIndexName,
       String parentId,
       List<Map<String, Object>> chunkDocs,
-      ChunkHeader header) {
+      StoredChunks stored) {
     try {
-      replaceChunks(chunkIndexName, parentId, chunkDocs, previousCount(header));
+      chunkSets.replaceChunks(chunkIndexName, parentId, chunkDocs, stored);
     } catch (IOException | RuntimeException e) {
       LOG.error(
           "Failed to write chunks for {} into {}; the entity embedding is still refreshed: {}",
@@ -534,7 +600,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       String entityType =
           chunkDocs.isEmpty() ? null : (String) chunkDocs.getFirst().get(ENTITY_TYPE_FILTER);
       String target = chunkWriteTarget(entityType, stagedChunkTarget);
-      replaceChunks(target, parentId, chunkDocs, previousCount(getChunkHeader(target, parentId)));
+      chunkSets.replaceChunks(
+          target, parentId, chunkDocs, chunkSets.readStoredChunks(target, parentId));
       written = true;
     } catch (IOException | RuntimeException e) {
       // The entity keeps its embedding either way; the caller counts and retries the miss.
@@ -544,32 +611,51 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     return written;
   }
 
+  /**
+   * Always deletes from the live index: a staged run can be abandoned, and a delete applied only to
+   * the staged generation would then be lost. Also deletes from an in-flight staged generation this
+   * server knows of, so a promoted run does not bring the chunks back; one it misses, or does not
+   * know of yet, is checked against the database before it goes live. A miss in the live index
+   * throws once the staged generation was tried, so the caller reports it.
+   */
   @Override
   public void deleteEntityChunks(String parentId) {
-    // Always delete from the live index: a staged run can be abandoned, and a delete applied only
-    // to the staged generation would then be lost — the deleted entity's chunks would keep
-    // surfacing until the next full recreate, the exact staleness this feature exists to prevent.
-    deleteChunksFrom(getChunkIndexName(), parentId);
-    // Also delete from an in-flight staged generation so a promoted run does not resurrect them.
-    String staged = resolveChunkSinkTarget();
-    if (staged != null && !deleteChunksFrom(staged, parentId)) {
-      blockPromotionForMissedDelete(staged);
+    Exception failure = deleteEntitiesChunks(List.of(parentId)).get(parentId);
+    if (failure != null) {
+      throw new IllegalStateException(
+          "Could not delete the chunks of " + parentId + " from " + getChunkIndexName(), failure);
     }
   }
 
-  private boolean deleteChunksFrom(String indexName, String parentId) {
-    boolean deleted;
-    try {
-      ChunkHeader header = getChunkHeader(indexName, parentId);
-      if (header != null || !indexMissing(indexName)) {
-        removeChunkSet(indexName, parentId, previousCount(header));
+  /**
+   * The same deletes as {@link #deleteEntityChunks}, a batch of parents at a time. See {@link
+   * ChunkSetsDelete}.
+   */
+  @Override
+  public Map<String, Exception> deleteEntitiesChunks(List<String> parentIds) {
+    String live = getChunkIndexName();
+    Map<String, Exception> liveFailures = chunkSetsDelete.delete(live, parentIds);
+    String staged = resolveChunkSinkTarget();
+    if (staged != null) {
+      Map<String, Exception> stagedFailures = chunkSetsDelete.delete(staged, parentIds);
+      if (!stagedFailures.isEmpty()) {
+        logMissedDeletes(staged, stagedFailures);
       }
-      deleted = true;
-    } catch (Exception e) {
-      LOG.debug("Failed to delete chunks for {} from {}: {}", parentId, indexName, e.getMessage());
-      deleted = false;
     }
-    return deleted;
+    if (!liveFailures.isEmpty()) {
+      logMissedDeletes(live, liveFailures);
+    }
+    return liveFailures;
+  }
+
+  private static void logMissedDeletes(String indexName, Map<String, Exception> failures) {
+    Map.Entry<String, Exception> first = failures.entrySet().iterator().next();
+    LOG.debug(
+        "Failed to delete the chunks of {} parents from {}, {} first: {}",
+        failures.size(),
+        indexName,
+        first.getKey(),
+        first.getValue().getMessage());
   }
 
   /**
@@ -614,10 +700,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   // wipe-and-remigrate), but dropping the live index up front turns any mid-run failure into a
   // retrieval outage. Instead the run writes into a bare next-generation index
   // ({chunk_base}_g<N>), invisible to reads, and only when every vector-indexable entity type
-  // finalizes successfully, and no chunk write into the generation failed, is the generation
-  // promoted: one atomic _aliases call points the read and search aliases at it and removes the
-  // previous target. Any failure before promotion leaves the old chunks fully live; abandoned
-  // generations are swept at the next staged recreate.
+  // finalizes successfully, and the generation checked against the database holds no chunk of a
+  // deleted entity, is the generation promoted: one atomic _aliases call points the read and search
+  // aliases at it and removes the previous target. Any failure before promotion leaves the old
+  // chunks fully live; abandoned generations are swept at the next staged recreate.
 
   private final Object stagedChunkLock = new Object();
   private volatile String stagedChunkIndex;
@@ -630,12 +716,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   private final Set<String> stagedFinalizedTypes = ConcurrentHashMap.newKeySet();
   // Types whose entity index kept its live index. Any of them keeps the live chunks too.
   private final Set<String> stagedKeptLiveTypes = ConcurrentHashMap.newKeySet();
-  // Generations this JVM saved, or failed to save, the missed-delete flag on. A new staged run or
-  // a participant leaving its run clears them.
-  private final Set<String> flaggedGenerations = ConcurrentHashMap.newKeySet();
-  private final Set<String> unflaggedGenerations = ConcurrentHashMap.newKeySet();
   private final Set<String> warnedMirrorGenerations = ConcurrentHashMap.newKeySet();
-  private volatile boolean stagedDeleteMissed;
   // Run-scoped staged chunk index latched by a non-coordinator participant from its ReindexContext
   // (see latchParticipantStagedTarget). Null on the coordinator, which uses stagedChunkIndex; null
   // on a participant whose reindex thread has not yet latched (startup race). Volatile: set by the
@@ -690,7 +771,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       deleteOrphanChunkGenerations(base, liveTarget);
       generation = nextChunkGenerationName(base);
       try {
-        executeGenericRequest("PUT", "/" + generation, buildChunkIndexMapping(false));
+        executeGenericRequest("PUT", "/" + generation, buildStagedGenerationMapping());
       } catch (Exception e) {
         throw new RuntimeException("Failed to create staged chunk index " + generation, e);
       }
@@ -698,9 +779,6 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       stagedExpectedTypes = DATA_ASSET_TYPES_LOWERCASE;
       stagedFinalizedTypes.clear();
       stagedKeptLiveTypes.clear();
-      flaggedGenerations.clear();
-      unflaggedGenerations.clear();
-      stagedDeleteMissed = false;
       LOG.info(
           "Staged chunk index {} created; chunks stay live at {} until promotion",
           generation,
@@ -815,7 +893,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   /**
    * Points the read and search aliases at the staged generation and removes the previous target in
    * one atomic {@code _aliases} call — no window where reads see neither or both generations.
-   * Strict like the orphan sweep: a live target that cannot be resolved fails the promotion.
+   * Strict like the orphan sweep: a live target that cannot be resolved fails the promotion. Once
+   * the generation is live, the leased cleanups check it against the database again, for a delete
+   * that missed it between the check here and the swap, or that a check that could not finish
+   * left; from the swap on, every server deletes through the alias.
    */
   private void promoteStagedChunkIndex() {
     synchronized (stagedChunkLock) {
@@ -832,6 +913,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
               keepLive.get());
         } else {
           swapInStagedGeneration(generation, base, liveTarget);
+          startChunkIndexCleanup();
         }
         stagedChunkIndex = null;
       }
@@ -843,12 +925,62 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     String reason = null;
     if (!keptLive.isEmpty()) {
       reason = "the entity indexes of " + keptLive + " kept their live index";
-    } else if (stagedDeleteMissed || isStagedGenerationIncomplete(generation)) {
-      reason = "a delete of a removed entity's chunks failed";
-    } else if (!stagedCanReplaceLive(generation, liveTarget)) {
-      reason = "it holds no chunks while the live index does, or a count could not be read";
+    } else {
+      removeChunksOfDeletedEntitiesFrom(generation);
+      if (!stagedCanReplaceLive(generation, liveTarget)) {
+        reason = "it holds no chunks while the live index does, or a count could not be read";
+      }
     }
     return Optional.ofNullable(reason);
+  }
+
+  /**
+   * The run wrote the generation from the database, but an entity it read can be deleted before
+   * the swap by a server that does not know the generation yet, or whose delete into it fails: its
+   * chunks would go live with the generation. So the generation is checked against the database
+   * first, and the chunks of every entity that no longer exists or is soft deleted are removed. A
+   * check that cannot finish, or runs out of its time, does not hold the swap back: the generation
+   * starts without the sweep's record, so the cleanups after the swap remove what the check did not
+   * reach.
+   */
+  private void removeChunksOfDeletedEntitiesFrom(String generation) {
+    DeletedEntityChunkSweep sweep = new DeletedEntityChunkSweep(new SweepRequests());
+    Instant deadline = clock.instant().plus(CHECK_BEFORE_SWAP_BUDGET);
+    try {
+      executeGenericRequest("POST", "/" + generation + "/_refresh", null);
+      DeletedEntityChunksRemoved outcome =
+          sweep.sweep(generation, cleanup.live(), () -> !clock.instant().isBefore(deadline));
+      logCheckBeforeSwap(generation, sweep, outcome);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not finish checking staged chunk index {} against the database after {} pages "
+              + "of parents, having removed the chunks of {} deleted entities; it goes live "
+              + "anyway, and the sweep after the swap removes the rest: {}",
+          generation,
+          sweep.pagesRead(),
+          sweep.removed(),
+          e.getMessage());
+      LOG.debug("The check of staged chunk index {} failed", generation, e);
+    }
+  }
+
+  private static void logCheckBeforeSwap(
+      String generation, DeletedEntityChunkSweep sweep, DeletedEntityChunksRemoved outcome) {
+    if (sweep.finished()) {
+      LOG.info(
+          "Removed the chunks of {} deleted entities from staged chunk index {} before the swap",
+          outcome.parents(),
+          generation);
+    } else {
+      LOG.warn(
+          "Stopped checking staged chunk index {} against the database after {} pages of parents, "
+              + "its {} budget, having removed the chunks of {} deleted entities; it goes live, "
+              + "and the sweep after the swap checks the rest",
+          generation,
+          sweep.pagesRead(),
+          CHECK_BEFORE_SWAP_BUDGET,
+          outcome.parents());
+    }
   }
 
   /** An empty generation replaces only an empty live index; an unknown count keeps the live one. */
@@ -883,87 +1015,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     LOG.info("Promoted staged chunk index {} (previous target: {})", generation, oldTarget);
   }
 
-  /**
-   * Any node whose delete from the generation failed flagged it on the index itself (see {@link
-   * #blockPromotionForMissedDelete}), so the coordinator sees participants' failures too. Strict
-   * like the swap: a flag that cannot be read fails the promotion.
-   */
-  private boolean isStagedGenerationIncomplete(String generation) {
-    boolean incomplete;
-    try {
-      String mappingJson = executeGenericRequest("GET", "/" + generation + "/_mapping", null);
-      incomplete =
-          MAPPER
-              .readTree(mappingJson)
-              .path(generation)
-              .path("mappings")
-              .path("_meta")
-              .path(INCOMPLETE_CHUNK_WRITES)
-              .asBoolean(false);
-    } catch (IOException | RuntimeException e) {
-      throw new RuntimeException("Failed to read staged chunk index state " + generation, e);
-    }
-    return incomplete;
-  }
-
-  /**
-   * A delete the staged generation missed would bring a removed entity's chunks back at promotion,
-   * so it is the one chunk failure that blocks promotion. The flag is a {@code _meta} entry rather
-   * than JVM state because the delete may fail on a participant while the coordinator promotes.
-   */
-  private void blockPromotionForMissedDelete(String generation) {
-    if (generation.equals(stagedChunkIndex)) {
-      stagedDeleteMissed = true;
-    }
-    saveMissedDeleteFlagOnce(generation);
-  }
-
-  private void saveMissedDeleteFlagOnce(String generation) {
-    if (!flaggedGenerations.contains(generation)) {
-      if (flagStagedGenerationIncomplete(generation)) {
-        flaggedGenerations.add(generation);
-        unflaggedGenerations.remove(generation);
-      } else {
-        unflaggedGenerations.add(generation);
-      }
-    }
-  }
-
-  private boolean flagStagedGenerationIncomplete(String generation) {
-    boolean flagged;
-    try {
-      ObjectNode body = MAPPER.createObjectNode();
-      body.set("_meta", chunkMeta().put(INCOMPLETE_CHUNK_WRITES, true));
-      executeGenericRequest("PUT", "/" + generation + "/_mapping", body.toString());
-      flagged = true;
-    } catch (RuntimeException e) {
-      LOG.error(
-          "Could not flag staged chunk index {} as missing a delete; this node's partition will "
-              + "fail unless a retry saves the flag: {}",
-          generation,
-          e.getMessage());
-      flagged = false;
-    }
-    return flagged;
-  }
-
-  /**
-   * Fails the caller's partition when this node missed a delete from the run's generation and
-   * could not save the flag that blocks its promotion. The failed partition reaches the coordinator
-   * through the job's partition records and keeps the type's live index, which blocks the swap.
-   */
-  @Override
-  public void requireStagedChunkFailuresRecorded() {
-    String generation = stagedChunkIndex != null ? stagedChunkIndex : participantStagedTarget;
-    if (generation != null && unflaggedGenerations.contains(generation)) {
-      saveMissedDeleteFlagOnce(generation);
-      if (unflaggedGenerations.contains(generation)) {
-        throw new UnrecordedStagedChunkDeleteException(generation);
-      }
-    }
-  }
-
   private static final long SINK_TARGET_CACHE_MS = 15_000;
+  private static final long FAILED_PROBE_BACKOFF_MS = 2_000;
   private volatile String cachedSinkTarget;
   private volatile long cachedSinkTargetAt;
 
@@ -981,10 +1034,11 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    *       never depend on best-effort discovery — the gap that lost live edits when discovery
    *       cached a stale {@code null} on a participant JVM (see fd054753fa).
    *   <li>Best-effort cluster-state probe ({@link #findActiveStagedGeneration}) with a short
-   *       JVM-local cache that may hold {@code null} (no un-promoted {@code *_g*} index exists
-   *       yet, or a transient probe failure). Reached only before a participant latches (startup
-   *       race) or on a JVM with no run context; a {@code null} here is harmless for deletes but
-   *       causes {@link #mirrorToStagedGeneration} to skip the mirror.
+   *       JVM-local cache that may hold {@code null} when no un-promoted {@code *_g*} index exists.
+   *       A probe that fails keeps the last answer for {@value FAILED_PROBE_BACKOFF_MS} ms, not
+   *       for the whole cache window, and an outage does not add a lookup to every chunk write or
+   *       delete. Reached only before a participant latches (startup race) or on a JVM with no run
+   *       context.
    * </ol>
    *
    * <p>Sink writes ({@code writeEntityChunks} / {@code backfillEntityChunks}) do not use this
@@ -996,14 +1050,27 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       target = participantStagedTarget; // participant latch from ReindexContext
     }
     if (target == null) {
-      long now = System.currentTimeMillis();
-      if (now - cachedSinkTargetAt > SINK_TARGET_CACHE_MS) {
-        cachedSinkTarget = findActiveStagedGeneration();
-        cachedSinkTargetAt = now;
-      }
-      target = cachedSinkTarget;
+      target = probedSinkTarget();
     }
     return target;
+  }
+
+  private String probedSinkTarget() {
+    long now = clock.millis();
+    if (now - cachedSinkTargetAt > SINK_TARGET_CACHE_MS) {
+      try {
+        cachedSinkTarget = findActiveStagedGeneration();
+        cachedSinkTargetAt = now;
+      } catch (IOException | RuntimeException e) {
+        cachedSinkTargetAt = now - SINK_TARGET_CACHE_MS + FAILED_PROBE_BACKOFF_MS;
+        LOG.warn(
+            "Could not look up a staged chunk generation; the last answer stands and the lookup "
+                + "is tried again in {} ms: {}",
+            FAILED_PROBE_BACKOFF_MS,
+            e.getMessage());
+      }
+    }
+    return cachedSinkTarget;
   }
 
   /**
@@ -1035,29 +1102,26 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   @Override
   public void clearParticipantStagedTarget() {
     participantStagedTarget = null;
-    flaggedGenerations.clear();
-    unflaggedGenerations.clear();
   }
 
-  /** Newest generation index not yet holding the read alias, or null when none exists. */
-  private String findActiveStagedGeneration() {
+  /**
+   * Newest generation index not yet holding the read alias, or null when none exists. Throws when
+   * the cluster cannot answer, which is not the same as "none".
+   */
+  private String findActiveStagedGeneration() throws IOException {
     String base = getChunkIndexName();
     String result = null;
     long best = 0;
-    try {
-      JsonNode response = MAPPER.readTree(executeGenericRequest("GET", "/" + base + "_g*", null));
-      Iterator<String> names = response.fieldNames();
-      while (names.hasNext()) {
-        String name = names.next();
-        boolean promoted = response.path(name).path("aliases").has(base);
-        long generation = chunkGenerationNumber(name, base);
-        if (!promoted && generation > best) {
-          best = generation;
-          result = name;
-        }
+    JsonNode response = MAPPER.readTree(executeGenericRequest("GET", "/" + base + "_g*", null));
+    Iterator<String> names = response.fieldNames();
+    while (names.hasNext()) {
+      String name = names.next();
+      boolean promoted = response.path(name).path("aliases").has(base);
+      long generation = chunkGenerationNumber(name, base);
+      if (!promoted && generation > best) {
+        best = generation;
+        result = name;
       }
-    } catch (Exception e) {
-      LOG.debug("Staged chunk generation lookup failed: {}", e.getMessage());
     }
     return result;
   }
@@ -1277,7 +1341,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       JsonNode mappings = MAPPER.readTree(mappingJson).path(indexName).path("mappings");
       int existingVersion = mappings.path("_meta").path("chunkDocVersion").asInt(0);
       if (existingVersion < VectorDocBuilder.CHUNK_DOC_VERSION) {
-        executeGenericRequest("PUT", "/" + indexName + "/_mapping", buildChunkMappingUpgradeBody());
+        executeGenericRequest(
+            "PUT", "/" + indexName + "/_mapping", buildChunkMappingUpgradeBody(mappings));
         LOG.info(
             "Upgraded chunk index {} mapping chunkDocVersion {} -> {} (denormalized fields "
                 + "backfill on next Search Reindex)",
@@ -1297,10 +1362,25 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     return upgraded;
   }
 
+  /** An index created empty holds no chunk past its header and none of a deleted entity. */
   private String buildChunkIndexMapping(boolean withSearchAlias) {
+    return buildChunkIndexMapping(
+        withSearchAlias,
+        chunkMeta().put(CHUNK_SETS_BOUNDED, true).put(CHUNKS_OF_DELETED_ENTITIES_REMOVED, true));
+  }
+
+  /**
+   * A generation fills from entities the run read, some of which may be deleted before it goes
+   * live, so it starts without the record of the sweep, which runs once it is live.
+   */
+  private String buildStagedGenerationMapping() {
+    return buildChunkIndexMapping(false, chunkMeta().put(CHUNK_SETS_BOUNDED, true));
+  }
+
+  private String buildChunkIndexMapping(boolean withSearchAlias, ObjectNode meta) {
     var mappings = MAPPER.createObjectNode().put("dynamic", false);
     mappings.set("properties", buildChunkProperties());
-    mappings.set("_meta", chunkMeta());
+    mappings.set("_meta", meta);
     var root = chunkIndexSettings();
     root.set("mappings", mappings);
     // Staged generations are created bare: attaching the search alias before promotion would make
@@ -1334,13 +1414,137 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    * the backfill such a query loses those memories' vector hits and never gains a wrong one. Weigh
    * that before making any future field a filter depends on.
    */
-  private String buildChunkMappingUpgradeBody() {
+  private String buildChunkMappingUpgradeBody(JsonNode mappings) {
     ObjectNode properties = buildChunkProperties();
     properties.remove("embedding");
     var body = MAPPER.createObjectNode();
     body.set("properties", properties);
-    body.set("_meta", chunkMeta());
+    body.set("_meta", existingMeta(mappings).setAll(chunkMeta()));
     return body.toString();
+  }
+
+  // A mapping update replaces _meta whole, so an update keeps the entries it does not change.
+  private static ObjectNode existingMeta(JsonNode mappings) {
+    JsonNode meta = mappings.path("_meta");
+    return meta.isObject() ? ((ObjectNode) meta).deepCopy() : MAPPER.createObjectNode();
+  }
+
+  /**
+   * Brings the live chunk index under the header's bound, for chunk sets written before chunk 0
+   * became a conditional write, then records on the index that it holds no chunk its header does
+   * not count. An index created empty starts with that record, so this runs once per index. A
+   * failure throws and leaves the record unset. See {@link ChunkSetHeal}.
+   */
+  @Override
+  public Optional<ChunkSetsBounded> removeChunksNoHeaderCounts() throws IOException {
+    ensureChunkIndex();
+    String target = resolveLiveChunkTargetStrict(getChunkIndexName());
+    Optional<ChunkSetsBounded> healed = Optional.empty();
+    if (target != null && !recorded(target, CHUNK_SETS_BOUNDED)) {
+      healed = Optional.of(new ChunkSetHeal(new HealRequests()).healParentsOf(target));
+      record(target, CHUNK_SETS_BOUNDED);
+    }
+    return healed;
+  }
+
+  /**
+   * Removes the chunks of the entities {@code live} does not report, for chunk sets that recursive
+   * deletes left behind, then records on the index that it holds none. An index created empty starts
+   * with that record, so this runs once per index. A failure throws and leaves the record unset.
+   * See {@link DeletedEntityChunkSweep}.
+   */
+  @Override
+  public Optional<DeletedEntityChunksRemoved> removeChunksOfDeletedEntities(LiveEntities live)
+      throws IOException {
+    ensureChunkIndex();
+    String target = resolveLiveChunkTargetStrict(getChunkIndexName());
+    Optional<DeletedEntityChunksRemoved> removed = Optional.empty();
+    if (target != null && !recorded(target, CHUNKS_OF_DELETED_ENTITIES_REMOVED)) {
+      removed = Optional.of(new DeletedEntityChunkSweep(new SweepRequests()).sweep(target, live));
+      record(target, CHUNKS_OF_DELETED_ENTITIES_REMOVED);
+    }
+    return removed;
+  }
+
+  @Override
+  public void startChunkIndexCleanup() {
+    if (cleanupWatched.compareAndSet(false, true)) {
+      cleanup.watchOn(this);
+    }
+    cleanup.startOn(this);
+  }
+
+  @Override
+  public boolean chunkIndexCleanupsRecorded() throws IOException {
+    String target = resolveLiveChunkTargetStrict(getChunkIndexName());
+    boolean recorded = target == null;
+    if (!recorded) {
+      JsonNode meta = chunkIndexMappings(target).path("_meta");
+      recorded =
+          meta.path(CHUNK_SETS_BOUNDED).asBoolean(false)
+              && meta.path(CHUNKS_OF_DELETED_ENTITIES_REMOVED).asBoolean(false);
+    }
+    return recorded;
+  }
+
+  private boolean recorded(String indexName, String flag) throws IOException {
+    return chunkIndexMappings(indexName).path("_meta").path(flag).asBoolean(false);
+  }
+
+  private JsonNode chunkIndexMappings(String indexName) throws IOException {
+    String mappingJson = executeGenericRequest("GET", "/" + indexName + "/_mapping", null);
+    return MAPPER.readTree(mappingJson).path(indexName).path("mappings");
+  }
+
+  private void record(String indexName, String flag) throws IOException {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.set("_meta", existingMeta(chunkIndexMappings(indexName)).put(flag, true));
+    executeGenericRequest("PUT", "/" + indexName + "/_mapping", body.toString());
+  }
+
+  /** The heal's requests, retried as every by-id chunk request is. */
+  private final class HealRequests implements ChunkSetHeal.Requests {
+    @Override
+    public JsonNode search(String index, String body) {
+      return chunkSets.searchEveryShard(index, body);
+    }
+
+    @Override
+    public int headerCount(String index, String parentId) {
+      return chunkSets.readStoredChunks(index, parentId).count();
+    }
+
+    @Override
+    public void deleteUnlessRewritten(
+        String index, String parentId, Map<String, DocVersion> chunks) {
+      chunkSets.deleteChunksUnlessRewritten(index, parentId, chunks);
+    }
+  }
+
+  /** The sweep's requests, retried as every chunk request is. */
+  private final class SweepRequests implements DeletedEntityChunkSweep.Requests {
+    @Override
+    public JsonNode search(String index, String body) {
+      return chunkSets.searchEveryShard(index, body);
+    }
+
+    @Override
+    public Map<String, Exception> deleteChunkSets(String index, List<String> parentIds) {
+      return chunkSetsDelete.delete(index, parentIds);
+    }
+  }
+
+  /** The batched delete's requests, retried as every by-id chunk request is. */
+  private final class ChunkDeleteRequests implements ChunkSetsDelete.Requests {
+    @Override
+    public Map<String, StoredChunks> readHeaders(String index, List<String> parentIds) {
+      return chunkSets.readStoredChunks(index, parentIds);
+    }
+
+    @Override
+    public List<JsonNode> bulk(String index, String body) {
+      return chunkSets.sendBulkItems(index, "a batch of chunk sets", body);
+    }
   }
 
   private ObjectNode chunkMeta() {
@@ -1493,18 +1697,18 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   private boolean writeChunksIfStale(EntityInterface<?> entity, String chunkIndexName)
       throws IOException {
     String parentId = entity.getId().toString();
-    ChunkHeader header = getChunkHeader(chunkIndexName, parentId);
+    StoredChunks stored = chunkSets.readStoredChunks(chunkIndexName, parentId);
     String currentFingerprint = VectorDocBuilder.computeFingerprintForEntity(entity);
-    ChunkRefresh refresh = chunkRefresh(entity, currentFingerprint, header);
+    ChunkRefresh refresh = chunkRefresh(entity, currentFingerprint, stored.header());
     boolean written = refresh != ChunkRefresh.REEMBED || embeddingClient.isAvailable();
     if (refresh == ChunkRefresh.NONE) {
       LOG.debug("Skipping chunk embedding for {} - content and filters current", parentId);
     } else if (written) {
       List<Map<String, Object>> chunkDocs =
           refresh == ChunkRefresh.RESTAMP
-              ? rebuildChunksReusingEmbeddings(entity, chunkIndexName, parentId, header)
+              ? rebuildChunksReusingEmbeddings(entity, chunkIndexName, parentId, stored.header())
               : VectorDocBuilder.fromEntity(entity, embeddingClient);
-      replaceChunks(chunkIndexName, parentId, chunkDocs, previousCount(header));
+      chunkSets.replaceChunks(chunkIndexName, parentId, chunkDocs, stored);
     }
     return written;
   }
@@ -1604,32 +1808,6 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     return out;
   }
 
-  /** Header of an entity's chunk set, read from chunk 0. */
-  record ChunkHeader(
-      String fingerprint,
-      int chunkCount,
-      int docVersion,
-      String status,
-      String anchorId,
-      MemoryKind memoryKind) {}
-
-  /** The memory kind a chunk was stamped with; filters read it, the fingerprint does not see it. */
-  record MemoryKind(String scope, String type, boolean pinned) {
-    static MemoryKind of(ContextMemory memory) {
-      return new MemoryKind(
-          ContextMemoryIndex.memoryScopeValue(memory),
-          ContextMemoryIndex.memoryTypeValue(memory),
-          Boolean.TRUE.equals(memory.getPinned()));
-    }
-
-    static MemoryKind read(JsonNode source) {
-      return new MemoryKind(
-          source.path(ContextMemoryIndex.FIELD_MEMORY_SCOPE).asText(null),
-          source.path(ContextMemoryIndex.FIELD_MEMORY_TYPE).asText(null),
-          source.path(ContextMemoryIndex.FIELD_PINNED).asBoolean(false));
-    }
-  }
-
   /** How an entity's stored chunks must be brought up to date. */
   enum ChunkRefresh {
     NONE,
@@ -1668,7 +1846,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       LOG.debug("No staged chunk generation to mirror the live update for {}", parentId);
     } else {
       try {
-        replaceChunks(staged, parentId, chunkDocs, previousCount(getChunkHeader(staged, parentId)));
+        chunkSets.replaceChunks(
+            staged, parentId, chunkDocs, chunkSets.readStoredChunks(staged, parentId));
       } catch (IOException | RuntimeException e) {
         logMissedMirror(staged, parentId, e);
       }
@@ -1698,279 +1877,18 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     return header != null && header.docVersion() < VectorDocBuilder.CHUNK_DOC_VERSION;
   }
 
-  private static int previousCount(ChunkHeader header) {
-    return header == null ? 0 : header.chunkCount();
-  }
-
   /**
-   * Real-time by-id GET of chunk 0's content and filter metadata. It sees unrefreshed writes and
-   * avoids a search request on each entity update.
+   * The live header, only to decide whether the live vectors can be reused. A header that cannot
+   * be read just means no reuse: nothing is written to the index it was read from.
    */
-  private ChunkHeader getChunkHeader(String indexName, String parentId) {
+  private ChunkHeader liveHeaderForReuse(String live, String parentId) {
     ChunkHeader header = null;
     try {
-      String endpoint =
-          "/" + indexName + "/_doc/" + parentId + "_0?_source_includes=" + CHUNK_HEADER_FIELDS;
-      RawResponse response = performRequest("GET", endpoint, null);
-      JsonNode root =
-          response.status() < 400
-              ? MAPPER.readTree(bodyOrEmptyObject(response))
-              : MAPPER.missingNode();
-      if (root.path("found").asBoolean(false)) {
-        JsonNode source = root.path("_source");
-        header =
-            new ChunkHeader(
-                source.path("fingerprint").asText(null),
-                source.path("chunkCount").asInt(0),
-                source.path("docVersion").asInt(0),
-                source.path(ContextMemoryIndex.FIELD_STATUS).asText(null),
-                source.path(ContextMemoryIndex.FIELD_ANCHOR_ID).asText(null),
-                MemoryKind.read(source));
-      }
-    } catch (Exception e) {
-      LOG.debug("No chunk header for {} in {}: {}", parentId, indexName, e.getMessage());
+      header = chunkSets.readStoredChunks(live, parentId).header();
+    } catch (RuntimeException e) {
+      LOG.debug("Not reusing the live vectors of {}: {}", parentId, e.getMessage());
     }
     return header;
-  }
-
-  /**
-   * Overwrites chunk ids {@code 0..N-1} and deletes the trailing stale ids {@code
-   * N..previousCount-1} left behind by a shrinking body. Deletes are by id, so they do not depend
-   * on search visibility of prior writes. An empty set removes the parent's chunks.
-   */
-  private void replaceChunks(
-      String indexName, String parentId, List<Map<String, Object>> chunkDocs, int previousCount)
-      throws IOException {
-    if (chunkDocs.isEmpty()) {
-      removeChunkSet(indexName, parentId, previousCount);
-    } else {
-      if (previousCount == 0) {
-        cleanOrphanChunks(indexName, parentId);
-      }
-      writeChunkBulk(indexName, parentId, chunkDocs, previousCount);
-    }
-  }
-
-  /**
-   * Chunk 0 carries the header the next update compares against, and a bulk request is not atomic.
-   * So the other chunks and the trailing deletes go first, and chunk 0 follows only when they all
-   * succeeded: a rejected chunk leaves the old header, and the next update writes the set again.
-   *
-   * <p>The header's {@code chunkCount} is also the bound every trim and delete trusts: no chunk id
-   * at or past it may be stored. A write that adds ids past the bound first raises it, see {@link
-   * #reserveChunkIds}.
-   */
-  private void writeChunkBulk(
-      String indexName, String parentId, List<Map<String, Object>> chunkDocs, int previousCount)
-      throws IOException {
-    if (chunkDocs.size() > Math.max(previousCount, 1)) {
-      reserveChunkIds(indexName, parentId, chunkDocs.getFirst());
-    }
-    StringBuilder bodyChunks = new StringBuilder();
-    for (int i = 1; i < chunkDocs.size(); i++) {
-      appendChunkIndex(bodyChunks, indexName, parentId, i, chunkDocs.get(i));
-    }
-    appendChunkDeletes(bodyChunks, indexName, parentId, chunkDocs.size(), previousCount);
-    sendChunkBulk(indexName, parentId, bodyChunks);
-    if (!chunkDocs.isEmpty()) {
-      StringBuilder header = new StringBuilder();
-      appendChunkIndex(header, indexName, parentId, 0, chunkDocs.getFirst());
-      sendChunkBulk(indexName, parentId, header);
-    }
-  }
-
-  /**
-   * Writes chunk 0 with the new {@code chunkCount} and no fingerprint before the ids past the old
-   * bound. A write that then stops part way leaves a header that covers every id it wrote, so a
-   * later trim or delete reaches them, and that no update reads as current, so the next one writes
-   * the set again.
-   */
-  private void reserveChunkIds(String indexName, String parentId, Map<String, Object> header)
-      throws IOException {
-    Map<String, Object> pending = new LinkedHashMap<>(header);
-    pending.remove(FINGERPRINT_FIELD);
-    StringBuilder bulk = new StringBuilder();
-    appendChunkIndex(bulk, indexName, parentId, 0, pending);
-    sendChunkBulk(indexName, parentId, bulk);
-  }
-
-  /**
-   * Deletes every chunk of a parent. By id up to the header's bound first, which reaches writes the
-   * index has not refreshed yet, then by query for anything a header that was missing or behind
-   * did not cover. Chunk 0 goes last, so a delete that stops part way keeps the header and its
-   * bound for the retry.
-   */
-  private void removeChunkSet(String indexName, String parentId, int previousCount) {
-    StringBuilder trailing = new StringBuilder();
-    appendChunkDeletes(trailing, indexName, parentId, 1, previousCount);
-    sendChunkBulk(indexName, parentId, trailing);
-    deleteTrailingChunksByQuery(indexName, parentId);
-    StringBuilder header = new StringBuilder();
-    appendChunkDeletes(header, indexName, parentId, 0, 1);
-    sendChunkBulk(indexName, parentId, header);
-  }
-
-  /** Deletes the parent's chunks other than chunk 0 that a refreshed search can see. */
-  private void deleteTrailingChunksByQuery(String indexName, String parentId) {
-    ObjectNode bool = MAPPER.createObjectNode();
-    bool.putArray("filter").addObject().putObject("term").put(PARENT_ID_FIELD, parentId);
-    bool.putArray("must_not").addObject().putObject("ids").putArray("values").add(parentId + "_0");
-    ObjectNode body = MAPPER.createObjectNode();
-    body.putObject("query").set("bool", bool);
-    String response =
-        executeGenericRequest(
-            "POST", "/" + indexName + "/_delete_by_query?conflicts=proceed", body.toString());
-    failOnDeleteByQueryFailures(indexName, parentId, response);
-  }
-
-  private void failOnDeleteByQueryFailures(String indexName, String parentId, String response) {
-    JsonNode failures;
-    try {
-      failures = MAPPER.readTree(response).path("failures");
-    } catch (IOException e) {
-      throw new IllegalStateException(
-          "Chunk delete for " + parentId + " in " + indexName + " returned an unparseable response",
-          e);
-    }
-    if (!failures.isEmpty()) {
-      throw new IllegalStateException(
-          "Chunk delete for " + parentId + " in " + indexName + " had failures: " + failures);
-    }
-  }
-
-  private static void appendChunkIndex(
-      StringBuilder bulk, String indexName, String parentId, int index, Map<String, Object> doc)
-      throws IOException {
-    bulk.append("{\"index\":{\"_index\":\"")
-        .append(indexName)
-        .append("\",\"_id\":\"")
-        .append(parentId)
-        .append('_')
-        .append(index)
-        .append("\"}}\n")
-        .append(MAPPER.writeValueAsString(doc))
-        .append('\n');
-  }
-
-  private void sendChunkBulk(String indexName, String parentId, StringBuilder bulk) {
-    if (!bulk.isEmpty()) {
-      String response = executeGenericRequest("POST", "/_bulk", bulk.toString());
-      failOnBulkItemErrors(indexName, parentId, response);
-    }
-  }
-
-  /**
-   * The bulk API reports per-item failures (rejected executions under load, mapping conflicts) as
-   * HTTP 200 with {@code errors:true} — exactly the failure class a heavy reindex produces.
-   * Silently accepting them would leave holes with no log trail; throwing surfaces the failure to
-   * the callers' catch-and-log so a partially-written entity is at least visible in the logs.
-   */
-  private void failOnBulkItemErrors(String indexName, String parentId, String response) {
-    try {
-      JsonNode root = MAPPER.readTree(response);
-      if (root.path("errors").asBoolean(false)) {
-        throw new IllegalStateException(
-            "Bulk chunk write for "
-                + parentId
-                + " into "
-                + indexName
-                + " had item failures: "
-                + firstBulkItemErrors(root));
-      }
-    } catch (IllegalStateException e) {
-      throw e;
-    } catch (Exception parseFailure) {
-      // Conservative: an unparseable 200 could be hiding item failures, and in a staged
-      // generation silently accepting it becomes a chunk drop at promotion.
-      throw new IllegalStateException(
-          "Bulk chunk write for "
-              + parentId
-              + " into "
-              + indexName
-              + " returned an unparseable response",
-          parseFailure);
-    }
-  }
-
-  private static StringBuilder firstBulkItemErrors(JsonNode root) {
-    StringBuilder reasons = new StringBuilder();
-    int reported = 0;
-    for (JsonNode item : root.path("items")) {
-      // replaceChunks emits index AND delete actions (trailing-chunk cleanup); create for
-      // completeness — each item is keyed by whichever action it was.
-      for (String action : BULK_ACTIONS) {
-        JsonNode error = item.path(action).path("error");
-        if (!error.isMissingNode() && reported < 3) {
-          reasons.append(action).append(' ');
-          reasons.append(error.path("type").asText("?")).append(": ");
-          reasons.append(error.path("reason").asText("?")).append("; ");
-          reported++;
-        }
-      }
-    }
-    return reasons;
-  }
-
-  private static final List<String> BULK_ACTIONS = List.of("index", "delete", "create");
-
-  /**
-   * Belt-and-braces for a chunk set stored without its chunk-0 header, which only a write from
-   * before {@link #reserveChunkIds} can leave. {@code previousCount == 0} is overwhelmingly the
-   * brand-new-entity case on the write and reindex-backfill hot paths, so the guard is the cheapest
-   * primitive available — a real-time by-id existence probe of chunk 1 that never touches the
-   * search layer. Only when a trailing chunk survived without its header do we pay a
-   * delete-by-query heal. (A set missing both chunk 0 and chunk 1 evades the probe; a delete of the
-   * parent still removes it.)
-   */
-  private void cleanOrphanChunks(String indexName, String parentId) {
-    try {
-      if (chunkDocExists(indexName, parentId + "_1")) {
-        LOG.warn("Healing orphan chunk docs for parent {} with missing chunk-0 header", parentId);
-        deleteTrailingChunksByQuery(indexName, parentId);
-      }
-    } catch (Exception e) {
-      LOG.debug("Orphan chunk cleanup skipped for {}: {}", parentId, e.getMessage());
-    }
-  }
-
-  /**
-   * A chunk index is created by the first write, so an entity deleted before that has nothing to
-   * delete. Only a 404 counts as missing: a probe that fails sends the delete, which reports its own
-   * failure.
-   */
-  private boolean indexMissing(String indexName) {
-    boolean missing;
-    try {
-      missing = performRequest("HEAD", "/" + indexName, null).status() == 404;
-    } catch (IOException e) {
-      LOG.debug("Index existence probe failed for {}: {}", indexName, e.getMessage());
-      missing = false;
-    }
-    return missing;
-  }
-
-  private boolean chunkDocExists(String indexName, String docId) {
-    boolean exists = false;
-    try {
-      String endpoint = "/" + indexName + "/_doc/" + docId + "?_source=false";
-      exists = performRequest("HEAD", endpoint, null).status() < 300;
-    } catch (Exception e) {
-      LOG.debug("Chunk existence probe failed for {}: {}", docId, e.getMessage());
-    }
-    return exists;
-  }
-
-  private static void appendChunkDeletes(
-      StringBuilder bulk, String indexName, String parentId, int fromIndex, int toExclusive) {
-    for (int i = fromIndex; i < toExclusive; i++) {
-      bulk.append("{\"delete\":{\"_index\":\"")
-          .append(indexName)
-          .append("\",\"_id\":\"")
-          .append(parentId)
-          .append('_')
-          .append(i)
-          .append("\"}}\n");
-    }
   }
 
   @Override
@@ -2375,7 +2293,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     String errorBody = Objects.requireNonNullElse(response.body(), "no body");
     String message =
         engineName() + " request failed with status " + response.status() + ": " + errorBody;
-    return response.status() >= 500 && errorBody.contains(ALREADY_CLOSED_EXCEPTION)
+    return response.status() >= 500 && errorBody.contains(ChunkSetStore.ALREADY_CLOSED_EXCEPTION)
         ? new ClosedSegmentException(message)
         : new IOException(message);
   }

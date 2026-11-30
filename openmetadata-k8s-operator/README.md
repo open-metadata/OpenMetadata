@@ -66,11 +66,8 @@ mvn package -Pdocker
 ### Local Development
 
 ```bash
-# Run operator locally (requires kubeconfig)
-mvn spring-boot:run
-
-# Or run the built JAR
-java -jar target/openmetadata-k8s-operator-1.12.0-SNAPSHOT-boot.jar
+# Run the built JAR locally (requires kubeconfig)
+java -jar target/openmetadata-k8s-operator-<version>-boot.jar
 ```
 
 ### Configuration
