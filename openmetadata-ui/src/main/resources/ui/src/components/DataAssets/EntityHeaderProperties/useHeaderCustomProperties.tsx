@@ -13,6 +13,7 @@
 import { compare } from 'fast-json-patch';
 import { isUndefined } from 'lodash';
 import { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CUSTOM_PROPERTY_HEADER_ID_PREFIX } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityHeader } from '../../../generated/system/ui/page';
 import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
@@ -24,6 +25,7 @@ import { getPropertyRenderer } from '../../common/CustomPropertyTable/CustomProp
 import { useCustomPropertyValueSave } from '../../common/CustomPropertyTable/useCustomPropertyValueSave';
 import { EntityWithExtension } from '../../common/CustomPropertyTable/useCustomPropertyValueSave.interface';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
+import { getPropertyTypeBadge } from '../../Settings/CustomProperty/CustomPropertyTable.utils';
 import { AssetsUnion } from '../AssetsSelectionModal/AssetSelectionModal.interface';
 import { DataAssetWithDomains } from '../DataAssetsHeader/DataAssetsHeader.interface';
 import { HeaderProperty } from './EntityHeaderProperties.types';
@@ -62,6 +64,7 @@ export const useHeaderCustomProperties = ({
       id.startsWith(CUSTOM_PROPERTY_HEADER_ID_PREFIX)
     )
   );
+  const { t } = useTranslation();
   const { onUpdate: providerUpdate } = useGenericContext<EntityWithExtension>();
   const patchExtension = useCallback(
     async (updated: EntityWithExtension) => {
@@ -95,7 +98,7 @@ export const useHeaderCustomProperties = ({
     return {
       id: getCustomPropertyHeaderId(property.name),
       label: getEntityName(property),
-      customPropertyType: getEntityName(property.propertyType),
+      customPropertyType: getPropertyTypeBadge(property.propertyType, t).label,
       isReadOnly: false,
       isEmpty: isPropertyValueEmpty(property.propertyType.name, value),
       testId: `header-custom-property-${property.name}`,

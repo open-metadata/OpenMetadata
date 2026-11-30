@@ -118,7 +118,7 @@ describe('useHeaderCustomProperties', () => {
       {
         id: 'extension.steward',
         label: 'Data Steward',
-        customPropertyType: 'String',
+        customPropertyType: 'label.string',
         isReadOnly: false,
         isEmpty: false,
         testId: 'header-custom-property-steward',
@@ -127,7 +127,7 @@ describe('useHeaderCustomProperties', () => {
       {
         id: 'extension.sla',
         label: 'sla',
-        customPropertyType: 'integer',
+        customPropertyType: 'label.integer',
         isReadOnly: false,
         isEmpty: true,
         testId: 'header-custom-property-sla',
