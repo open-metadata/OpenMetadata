@@ -1005,8 +1005,8 @@ public interface CoreRelationshipDAOs {
 
     @SqlQuery(
         "SELECT json FROM entity_relationship WHERE fromId = :fromId AND toId = :toId "
-            + "AND relation = :relation AND relationType = '' AND deleted = FALSE FOR UPDATE")
-    Optional<String> lockRelationshipDetails(
+            + "AND relation = :relation AND relationType = '' AND deleted = FALSE")
+    Optional<String> findActiveLineageDetails(
         @BindUUID("fromId") UUID fromId,
         @BindUUID("toId") UUID toId,
         @Bind("relation") int relation);

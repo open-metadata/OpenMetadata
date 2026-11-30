@@ -123,6 +123,7 @@ import org.openmetadata.service.util.RestUtil;
 public class LineageRepository {
   private final CollectionDAO dao;
 
+  private static final int MAX_COMMITTED_PROJECTION_WRITES = 3;
   private static final SearchClient searchClient = Entity.getSearchRepository().getSearchClient();
 
   public LineageRepository() {
@@ -437,18 +438,10 @@ public class LineageRepository {
 
   private void projectCommittedLineage(EntityReference from, EntityReference to) {
     try {
-      // Another writer may have updated the edge or its rollup since this transaction committed.
-      dao.<IOException>useTransaction(
-          transaction -> {
-            Optional<String> json =
-                transaction
-                    .relationshipDAO()
-                    .lockRelationshipDetails(
-                        from.getId(), to.getId(), Relationship.UPSTREAM.ordinal());
-            if (json.isPresent()) {
-              projectCommittedLineage(from, to, json.get());
-            }
-          });
+      final String stored = readCommittedLineage(from, to);
+      if (stored != null) {
+        syncCommittedLineage(from, to, stored);
+      }
     } catch (IOException | RuntimeException exception) {
       SearchIndexRetryQueue.enqueue(
           to.getId().toString(),
@@ -459,16 +452,44 @@ public class LineageRepository {
     }
   }
 
-  private void projectCommittedLineage(EntityReference from, EntityReference to, String json)
+  private String readCommittedLineage(EntityReference from, EntityReference to) {
+    return dao.relationshipDAO()
+        .findActiveLineageDetails(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal())
+        .orElse(null);
+  }
+
+  private void syncCommittedLineage(EntityReference from, EntityReference to, String initial)
       throws IOException {
     try {
-      LineageSearchUpdate update =
-          buildLineageSearchUpdate(from, to, JsonUtils.readValue(json, LineageDetails.class));
-      searchClient.updateLineageChecked(update.index(), update.target(), update.data());
-      invalidateLineageCacheForEdge(from, to);
+      String stored = initial;
+      String written;
+      int writes = 0;
+      // Another writer may commit while search is in flight. Re-read to repair a stale write.
+      do {
+        writeCommittedLineageToSearch(from, to, stored);
+        written = stored;
+        stored = readCommittedLineage(from, to);
+        writes++;
+      } while (!Objects.equals(written, stored) && writes < MAX_COMMITTED_PROJECTION_WRITES);
+      if (!Objects.equals(written, stored)) {
+        throw new IllegalStateException("Committed lineage kept changing during search projection");
+      }
     } finally {
+      // RDF replays against the live row, so a deleted edge is removed rather than re-added.
       addLineageToRdf(from, to);
     }
+  }
+
+  private void writeCommittedLineageToSearch(EntityReference from, EntityReference to, String json)
+      throws IOException {
+    if (json == null) {
+      removeLineageFromSearchChecked(getDocumentUniqueId(from, to));
+    } else {
+      final LineageSearchUpdate update =
+          buildLineageSearchUpdate(from, to, JsonUtils.readValue(json, LineageDetails.class));
+      searchClient.updateLineageChecked(update.index(), update.target(), update.data());
+    }
+    invalidateLineageCacheForEdge(from, to);
   }
 
   private boolean insertLineageIfAbsent(
@@ -1906,12 +1927,7 @@ public class LineageRepository {
   private void removeLineageFromSearch(EntityReference fromEntity, EntityReference toEntity) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
-      searchClient.updateChildren(
-          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
-          "upstreamLineage.docUniqueId",
-          List.of(uniqueValue),
-          new ImmutablePair<>(
-              REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+      removeLineageFromSearchChecked(uniqueValue);
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(
@@ -1920,6 +1936,15 @@ public class LineageRepository {
           SearchIndexRetryQueue.failureReason("deleteLineageFromSearch", e));
       LOG.error("Failed to delete lineage from search for {}: {}", uniqueValue, e.getMessage());
     }
+  }
+
+  private void removeLineageFromSearchChecked(String uniqueValue) throws IOException {
+    searchClient.updateChildren(
+        List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+        "upstreamLineage.docUniqueId",
+        List.of(uniqueValue),
+        new ImmutablePair<>(
+            REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
   }
 
   private EntityLineage getLineage(

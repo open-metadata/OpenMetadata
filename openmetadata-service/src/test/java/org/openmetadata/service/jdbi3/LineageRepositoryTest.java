@@ -16,6 +16,7 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -29,15 +30,20 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.io.IOException;
 import java.io.StringReader;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.sqlobject.transaction.TransactionalConsumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,7 +64,9 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.util.LineageDomainRollups;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -183,6 +191,135 @@ class LineageRepositoryTest {
     indexed.set(true);
     backgroundTasks.forEach(Runnable::run);
     assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
+  }
+
+  @Test
+  void committedLineageProjectionKeepsTheNewerRollup() throws Exception {
+    final var projection = new CommittedLineageProjection();
+    final String newerRow = lineageRollupJson(2);
+    final var indexedEdges = new AtomicInteger();
+    doAnswer(
+            call -> {
+              assertFalse(
+                  projection.transactionOpen().get(), "Search must not run inside a transaction");
+              projection.row().set(newerRow);
+              indexedEdges.set(call.<EsLineageData>getArgument(2).getAssetEdges());
+              return null;
+            })
+        .when(lineageSearchClient())
+        .updateLineageChecked(any(), any(), any());
+
+    projectCommittedLineage(projection);
+
+    assertEquals(2, indexedEdges.get());
+  }
+
+  @Test
+  void committedLineageProjectionDoesNotRestoreADeletedEdge() throws Exception {
+    final var projection = new CommittedLineageProjection();
+    final var indexed = new AtomicBoolean();
+    final SearchClient client = lineageSearchClient();
+    doAnswer(
+            call -> {
+              projection.row().set(null);
+              indexed.set(true);
+              return null;
+            })
+        .when(client)
+        .updateLineageChecked(any(), any(), any());
+    doAnswer(
+            call -> {
+              assertFalse(
+                  projection.transactionOpen().get(), "Search must not run inside a transaction");
+              indexed.set(false);
+              return null;
+            })
+        .when(client)
+        .updateChildren(any(List.class), any(String.class), any(List.class), any(Pair.class));
+    when(searchRepository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS)).thenReturn("all");
+
+    projectCommittedLineage(projection);
+
+    assertFalse(indexed.get());
+  }
+
+  @Test
+  void committedLineageProjectionQueuesRetryIfTheRowKeepsChanging() throws Exception {
+    final var projection = new CommittedLineageProjection();
+    final var writes = new AtomicInteger();
+    doAnswer(
+            call -> {
+              projection.row().set(lineageRollupJson(writes.incrementAndGet() + 1));
+              return null;
+            })
+        .when(lineageSearchClient())
+        .updateLineageChecked(any(), any(), any());
+
+    final var failure =
+        assertThrows(InvocationTargetException.class, () -> projectCommittedLineage(projection));
+
+    assertInstanceOf(IllegalStateException.class, failure.getCause());
+    assertEquals(3, writes.get());
+    verify(projection.retries())
+        .upsert(
+            eq(toEntityId.toString()),
+            eq(toEntity.getFullyQualifiedName()),
+            contains("Committed lineage kept changing"),
+            eq(SearchIndexRetryQueue.STATUS_PENDING),
+            eq(toEntity.getType()));
+  }
+
+  private record CommittedLineageProjection(
+      AtomicReference<String> row,
+      AtomicBoolean transactionOpen,
+      CollectionDAO.SearchIndexRetryQueueDAO retries) {
+    private CommittedLineageProjection() {
+      this(
+          new AtomicReference<>(lineageRollupJson(1)),
+          new AtomicBoolean(),
+          mock(CollectionDAO.SearchIndexRetryQueueDAO.class));
+    }
+  }
+
+  private static String lineageRollupJson(final int assetEdges) {
+    return JsonUtils.pojoToJson(LineageDomainRollups.newRollupDetails(assetEdges));
+  }
+
+  private void projectCommittedLineage(final CommittedLineageProjection projection)
+      throws Exception {
+    final CollectionDAO previous = Entity.getCollectionDAO();
+    final CollectionDAO dao = mock(CollectionDAO.class);
+    final CollectionDAO.EntityRelationshipDAO relationships =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    final int relation = Relationship.UPSTREAM.ordinal();
+    when(dao.relationshipDAO()).thenReturn(relationships);
+    when(dao.searchIndexRetryQueueDAO()).thenReturn(projection.retries());
+    when(relationships.findActiveLineageDetails(fromEntityId, toEntityId, relation))
+        .thenAnswer(call -> Optional.ofNullable(projection.row().get()));
+    doAnswer(
+            call -> {
+              projection.transactionOpen().set(true);
+              try {
+                call.<TransactionalConsumer<CollectionDAO, IOException>>getArgument(0)
+                    .useTransaction(dao);
+              } finally {
+                projection.transactionOpen().set(false);
+              }
+              return null;
+            })
+        .when(dao)
+        .useTransaction(any());
+
+    mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    try {
+      final Method project =
+          LineageRepository.class.getDeclaredMethod(
+              "projectCommittedLineage", EntityReference.class, EntityReference.class);
+      project.setAccessible(true);
+      project.invoke(new LineageRepository(), fromEntity, toEntity);
+    } finally {
+      mockedEntity.when(Entity::getCollectionDAO).thenReturn(previous);
+    }
   }
 
   private static SearchClient lineageSearchClient() throws Exception {

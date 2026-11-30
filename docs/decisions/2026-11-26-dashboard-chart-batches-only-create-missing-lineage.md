@@ -1,9 +1,9 @@
 # Dashboard chart batches only create missing lineage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial)
+- **Revisions:** v1 2026-11-26 (initial) · v2 2026-11-30 (post-commit projection)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** `LineageResourceIT` and `test_dashboard_chart_lineage.py`
+- **Guard:** `LineageResourceIT`, `LineageRepositoryTest`, and `test_dashboard_chart_lineage.py`
 - **Related:** [#38698](https://github.com/open-metadata/OpenMetadata/issues/38698)
 
 ## Context
@@ -27,3 +27,13 @@ override runs use the existing flow. Other failures surface in ingestion status.
 Retries can safely resubmit a batch after a lost response. The worker still reads dashboard membership,
 and connector stages that read their own writes still flush before those reads. Membership and active
 endpoints are checked again in the server transaction so a stale worker read cannot add an edge.
+
+## Amendment (v2, 2026-11-30)
+
+Search, cache invalidation, and RDF run after the edge transaction releases its locks, following
+ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order. Search reads the committed
+edge again after each write so it can reflect a concurrent edit or deletion. Each projection is
+limited to three synchronous search writes so continuing edits cannot keep the batch waiting. If the
+edge is still changing at that limit or projection fails, the batch reports the projection failure
+and queues a durable reindex of the destination entity. The SQL edge remains committed. RDF replay
+also reads the live edge before projecting it.
