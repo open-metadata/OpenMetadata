@@ -134,15 +134,9 @@ public class DomainRepository extends EntityRepository<Domain> {
   /**
    * Whether any of {@code domainIds} is one of {@code scopeDomainIds} or a subdomain (any depth) of
    * one. A data product owns the assets of its domain's whole subtree, matching what the domain's
-   * Assets tab lists (ADR:2026-11-30-a-data-product-accepts-assets-from-its-domain-subtree).
-   */
-  public static boolean isWithinAnyDomain(Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
-    return isWithinAnyDomain(domainIds, scopeDomainIds, Map.of());
-  }
-
-  /**
-   * As {@link #isWithinAnyDomain(Set, Set)}, reusing the FQNs a caller already holds in {@code
-   * knownFqns}; only the ids missing from it are looked up, and only when no id matches exactly.
+   * Assets tab lists (ADR:2026-11-30-a-data-product-accepts-assets-from-its-domain-subtree). The
+   * FQNs a caller already holds are reused from {@code knownFqns}; only the missing ones are looked
+   * up, and only when no id matches exactly.
    */
   public static boolean isWithinAnyDomain(
       Set<UUID> domainIds, Set<UUID> scopeDomainIds, Map<UUID, String> knownFqns) {

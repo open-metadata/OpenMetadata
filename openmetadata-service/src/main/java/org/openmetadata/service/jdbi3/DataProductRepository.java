@@ -1322,27 +1322,26 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
     /**
      * Split the assets into those the move re-homes and those it leaves alone. A data product's
-     * assets may sit anywhere in its old domains' subtrees: an asset in a subdomain the new domains
-     * still cover keeps its domain; every other asset leaves the old domains and each old
-     * subdomain it holds, and joins the new domains.
+     * assets may sit anywhere in its old domains' subtrees: an asset in an old subdomain the new
+     * domains still cover, whether held or inherited, keeps its domain; every other asset leaves the
+     * old domains and each old subdomain it holds, and joins the new domains.
      */
     private DomainMovePlan planDomainMove(
         List<CollectionDAO.EntityRelationshipRecord> assets,
         List<EntityReference> oldDomains,
         List<EntityReference> newDomains) {
       Set<UUID> newDomainIds = domainIds(newDomains);
-      Map<UUID, Set<UUID>> heldByAsset =
-          heldSubdomains(assets, oldSubdomainIds(oldDomains, domainIds(oldDomains)));
-      Map<UUID, EntityReference> domainsById = domainsById(heldByAsset, newDomainIds);
+      Set<UUID> oldSubdomainIds = oldSubdomainIds(oldDomains, domainIds(oldDomains));
+      Map<UUID, Set<UUID>> ownDomains = ownDomains(assets);
+      Map<UUID, Set<UUID>> heldByAsset = restrictedTo(ownDomains, oldSubdomainIds);
+      Map<UUID, Set<UUID>> inheritedByAsset =
+          restrictedTo(inheritedDomains(assets, ownDomains.keySet()), oldSubdomainIds);
+      Map<UUID, EntityReference> domainsById =
+          domainsById(List.of(heldByAsset, inheritedByAsset), newDomainIds);
       Map<UUID, String> fqnById = new HashMap<>();
       domainsById.forEach((id, domain) -> fqnById.put(id, domain.getFullyQualifiedName()));
-      Set<UUID> coveredAssetIds =
-          heldByAsset.entrySet().stream()
-              .filter(
-                  held ->
-                      DomainRepository.isWithinAnyDomain(held.getValue(), newDomainIds, fqnById))
-              .map(Map.Entry::getKey)
-              .collect(Collectors.toSet());
+      Set<UUID> coveredAssetIds = coveredAssetIds(heldByAsset, newDomainIds, fqnById);
+      coveredAssetIds.addAll(coveredAssetIds(inheritedByAsset, newDomainIds, fqnById));
       heldByAsset.keySet().removeAll(coveredAssetIds);
       return new DomainMovePlan(
           assets.stream().filter(asset -> !coveredAssetIds.contains(asset.getId())).toList(),
@@ -1353,10 +1352,19 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
                       held -> held.getValue().stream().map(domainsById::get).toList())));
     }
 
+    private static Set<UUID> coveredAssetIds(
+        Map<UUID, Set<UUID>> domainsByAsset, Set<UUID> newDomainIds, Map<UUID, String> fqnById) {
+      return domainsByAsset.entrySet().stream()
+          .filter(
+              entry -> DomainRepository.isWithinAnyDomain(entry.getValue(), newDomainIds, fqnById))
+          .map(Map.Entry::getKey)
+          .collect(Collectors.toSet());
+    }
+
     private static Map<UUID, EntityReference> domainsById(
-        Map<UUID, Set<UUID>> heldByAsset, Set<UUID> newDomainIds) {
+        List<Map<UUID, Set<UUID>>> domainsByAsset, Set<UUID> newDomainIds) {
       Set<UUID> lookupIds = new HashSet<>(newDomainIds);
-      heldByAsset.values().forEach(lookupIds::addAll);
+      domainsByAsset.forEach(byAsset -> byAsset.values().forEach(lookupIds::addAll));
       return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(lookupIds), ALL).stream()
           .collect(Collectors.toMap(EntityReference::getId, Function.identity(), (a, b) -> a));
     }
@@ -1371,25 +1379,44 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       return subdomainIds;
     }
 
-    /** Asset id -> the old subdomains it directly holds, for assets holding any. */
-    private Map<UUID, Set<UUID>> heldSubdomains(
-        List<CollectionDAO.EntityRelationshipRecord> assets, Set<UUID> oldSubdomainIds) {
-      Map<UUID, Set<UUID>> heldByAsset = new HashMap<>();
-      daoCollection
-          .relationshipDAO()
-          .findFromBatch(
-              assets.stream().map(asset -> asset.getId().toString()).toList(),
-              Relationship.HAS.ordinal(),
-              DOMAIN,
-              ALL)
-          .stream()
-          .filter(row -> oldSubdomainIds.contains(UUID.fromString(row.getFromId())))
-          .forEach(
-              row ->
-                  heldByAsset
-                      .computeIfAbsent(UUID.fromString(row.getToId()), id -> new HashSet<>())
-                      .add(UUID.fromString(row.getFromId())));
-      return heldByAsset;
+    /** Asset id -> every domain it directly holds, for assets holding any. */
+    private Map<UUID, Set<UUID>> ownDomains(List<CollectionDAO.EntityRelationshipRecord> assets) {
+      return groupFromIdsByToId(
+          daoCollection
+              .relationshipDAO()
+              .findFromBatch(
+                  assets.stream().map(asset -> asset.getId().toString()).toList(),
+                  Relationship.HAS.ordinal(),
+                  DOMAIN,
+                  ALL));
+    }
+
+    /** Effective domains of the assets that hold none of their own and can inherit one. */
+    private Map<UUID, Set<UUID>> inheritedDomains(
+        List<CollectionDAO.EntityRelationshipRecord> assets, Set<UUID> holdingAssetIds) {
+      List<EntityReference> inheriting =
+          assets.stream()
+              .filter(
+                  asset ->
+                      !holdingAssetIds.contains(asset.getId())
+                          && Entity.getEntityRepository(asset.getType()).isSupportsDomains())
+              .map(asset -> new EntityReference().withId(asset.getId()).withType(asset.getType()))
+              .toList();
+      return inheriting.isEmpty() ? Map.of() : fetchEffectiveDomainIds(inheriting);
+    }
+
+    private static Map<UUID, Set<UUID>> restrictedTo(
+        Map<UUID, Set<UUID>> domainsByAsset, Set<UUID> domainIds) {
+      Map<UUID, Set<UUID>> restricted = new HashMap<>();
+      domainsByAsset.forEach(
+          (assetId, assetDomains) -> {
+            Set<UUID> within = new HashSet<>(assetDomains);
+            within.retainAll(domainIds);
+            if (!within.isEmpty()) {
+              restricted.put(assetId, within);
+            }
+          });
+      return restricted;
     }
 
     private static Set<UUID> domainIds(List<EntityReference> domains) {
@@ -1629,7 +1656,10 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
         dpRows.stream().map(CollectionDAO.EntityRelationshipObject::getFromId).distinct().toList();
     Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(dataProductIds);
     // One query: the FQNs of every domain compared below, for the subdomain check.
-    Map<UUID, String> domainFqns = domainFqns(dataProductDomains, effectiveDomainsByAsset);
+    Map<UUID, String> domainFqns =
+        domainFqns(
+            Stream.concat(
+                dataProductDomains.values().stream(), effectiveDomainsByAsset.values().stream()));
 
     Map<UUID, EntityReference> assetsById =
         assets.stream().collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
@@ -1693,13 +1723,15 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       return List.of();
     }
     Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(refIds(dataProducts));
+    Map<UUID, String> domainFqns =
+        domainFqns(Stream.concat(dataProductDomains.values().stream(), Stream.of(domainIds)));
     return dataProducts.stream()
         .filter(
             dataProduct ->
                 conflicts(
                     dataProductDomains.getOrDefault(dataProduct.getId(), Set.of()),
                     domainIds,
-                    Map.of()))
+                    domainFqns))
         .toList();
   }
 
@@ -1717,14 +1749,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
                 effectiveDomainIds, dataProductDomainIds, domainFqns));
   }
 
-  private static Map<UUID, String> domainFqns(
-      Map<UUID, Set<UUID>> dataProductDomains, Map<UUID, Set<UUID>> effectiveDomainsByAsset) {
-    List<UUID> domainIds =
-        Stream.concat(
-                dataProductDomains.values().stream(), effectiveDomainsByAsset.values().stream())
-            .flatMap(Set::stream)
-            .distinct()
-            .toList();
+  private static Map<UUID, String> domainFqns(Stream<Set<UUID>> domainSets) {
+    List<UUID> domainIds = domainSets.flatMap(Set::stream).distinct().toList();
     Map<UUID, String> fqnById = new HashMap<>();
     Entity.getEntityReferencesByIds(DOMAIN, domainIds, ALL)
         .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
