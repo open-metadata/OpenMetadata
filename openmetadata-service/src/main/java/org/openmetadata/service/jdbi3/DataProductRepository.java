@@ -99,9 +99,15 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   /** The assets a domain move re-homes, and the old subdomains each of them directly holds. */
   private record DomainMovePlan(
       List<CollectionDAO.EntityRelationshipRecord> moving,
-      Map<UUID, List<EntityReference>> heldSubdomainsByAsset) {
-    List<EntityReference> heldSubdomains() {
-      return heldSubdomainsByAsset.values().stream().flatMap(List::stream).distinct().toList();
+      Map<UUID, List<EntityReference>> heldSubdomainsByAsset,
+      List<EntityReference> inheritedSubdomains) {
+    /** Every old subdomain a re-homed asset held or inherited; search drops them all. */
+    List<EntityReference> subdomainsLeft() {
+      return Stream.concat(
+              heldSubdomainsByAsset.values().stream().flatMap(List::stream),
+              inheritedSubdomains.stream())
+          .distinct()
+          .toList();
     }
   }
 
@@ -1082,7 +1088,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
         if (searchRepository != null) {
           List<String> oldDomainFqns =
-              Stream.concat(origDomains.stream(), plan.heldSubdomains().stream())
+              Stream.concat(origDomains.stream(), plan.subdomainsLeft().stream())
                   .map(EntityReference::getFullyQualifiedName)
                   .distinct()
                   .toList();
@@ -1137,8 +1143,18 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
         List<CollectionDAO.EntityRelationshipRecord> assets,
         List<EntityReference> oldDomains,
         List<EntityReference> newDomains) {
-      Set<UUID> newDomainIds = domainIds(newDomains);
       Set<UUID> oldSubdomainIds = oldSubdomainIds(oldDomains, domainIds(oldDomains));
+      // With no old subdomains there is nothing to keep or strip; with no new domains there is
+      // nowhere to re-home to, so subdomain assets keep their domains.
+      return oldSubdomainIds.isEmpty() || newDomains.isEmpty()
+          ? new DomainMovePlan(assets, Map.of(), List.of())
+          : planSubdomainMove(assets, oldSubdomainIds, domainIds(newDomains));
+    }
+
+    private DomainMovePlan planSubdomainMove(
+        List<CollectionDAO.EntityRelationshipRecord> assets,
+        Set<UUID> oldSubdomainIds,
+        Set<UUID> newDomainIds) {
       Map<UUID, Set<UUID>> ownDomains = ownDomains(assets);
       Map<UUID, Set<UUID>> heldByAsset = restrictedTo(ownDomains, oldSubdomainIds);
       Map<UUID, Set<UUID>> inheritedByAsset =
@@ -1150,13 +1166,19 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       Set<UUID> coveredAssetIds = coveredAssetIds(heldByAsset, newDomainIds, fqnById);
       coveredAssetIds.addAll(coveredAssetIds(inheritedByAsset, newDomainIds, fqnById));
       heldByAsset.keySet().removeAll(coveredAssetIds);
+      inheritedByAsset.keySet().removeAll(coveredAssetIds);
       return new DomainMovePlan(
           assets.stream().filter(asset -> !coveredAssetIds.contains(asset.getId())).toList(),
           heldByAsset.entrySet().stream()
               .collect(
                   Collectors.toMap(
                       Map.Entry::getKey,
-                      held -> held.getValue().stream().map(domainsById::get).toList())));
+                      held -> held.getValue().stream().map(domainsById::get).toList())),
+          inheritedByAsset.values().stream()
+              .flatMap(Set::stream)
+              .distinct()
+              .map(domainsById::get)
+              .toList());
     }
 
     private static Set<UUID> coveredAssetIds(

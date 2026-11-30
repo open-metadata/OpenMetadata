@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -214,7 +213,7 @@ public class LogicOps {
 
               boolean hasMatchingDomain =
                   DomainRepository.isWithinAnyDomain(
-                      entityDomainIds, dpDomainIds, knownFqns(domains, dpDomains));
+                      entityDomainIds, dpDomainIds, serverResolvedFqns(dpDomains));
 
               if (!hasMatchingDomain) {
                 return false; // Domain mismatch found
@@ -271,10 +270,11 @@ public class LogicOps {
     return Arrays.stream(CustomLogicOps.values()).map(op -> op.key).toList();
   }
 
-  private static Map<UUID, String> knownFqns(
-      List<EntityReference> domains, List<EntityReference> dataProductDomains) {
+  // The asset's domain references come from the request body, so their FQNs are never trusted: a
+  // forged FQN could pass the subdomain check. The asset domains are looked up by id instead.
+  private static Map<UUID, String> serverResolvedFqns(List<EntityReference> dataProductDomains) {
     Map<UUID, String> fqnById = new HashMap<>();
-    Stream.concat(domains.stream(), dataProductDomains.stream())
+    dataProductDomains.stream()
         .filter(domain -> domain.getFullyQualifiedName() != null)
         .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
     return fqnById;

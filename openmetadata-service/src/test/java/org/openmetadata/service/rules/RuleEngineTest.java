@@ -288,6 +288,13 @@ class RuleEngineTest {
     assertEquals(true, applyDomainRule(parent, grandchild, parent, grandchild, prefixSibling));
     assertEquals(false, applyDomainRule(parent, prefixSibling, parent, grandchild, prefixSibling));
     assertEquals(false, applyDomainRule(grandchild, parent, parent, grandchild, prefixSibling));
+
+    EntityReference forgedSibling =
+        domainRef("Sales.forged").withId(prefixSibling.getId()).withName(prefixSibling.getName());
+    assertEquals(
+        false,
+        applyDomainRule(parent, forgedSibling, parent, grandchild, prefixSibling),
+        "The asset's domain FQN from the request is not trusted; the stored one is used");
   }
 
   private static EntityReference domainRef(String fqn) {
