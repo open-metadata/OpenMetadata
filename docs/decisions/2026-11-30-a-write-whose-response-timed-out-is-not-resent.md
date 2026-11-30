@@ -20,8 +20,12 @@ three more times.
 ## Decision
 
 - After a read timeout, the transport resends only GET, HEAD, OPTIONS and TRACE (`TransportRetry`).
-  A dropped connection is still retried for every method urllib3 allows.
+  A dropped connection is still retried for every method urllib3 allows. So is a TLS handshake that
+  timed out: urllib3 reports it as a read timeout, but no request was sent.
 - `deleteStale` is sent once, with the per-call `retries=0`, so it gets no 503/504 retries.
+- Only a 404 to `deleteStale` means an older server and falls back to the legacy client-side delete.
+  A call that gets no result fails instead. For example, a gateway error whose body the client
+  cannot read returns nothing, and falling back on it would start a second pass, client-side.
 - A caller whose write is safe to repeat retries it itself, as terminal pipeline status writes do.
 
 ## Consequences

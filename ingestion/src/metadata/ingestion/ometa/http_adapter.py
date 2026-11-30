@@ -60,11 +60,21 @@ def build_keepalive_socket_options() -> list[tuple[int, int, int | bytes]]:
     return options
 
 
+def _timed_out_in_tls_handshake(error: ReadTimeoutError) -> bool:
+    """urllib3 raises a TLS handshake timeout as a read timeout from `_validate_conn`, before sending anything."""
+    trace = error.__cause__.__traceback__ if error.__cause__ is not None else None
+    while trace is not None:
+        if trace.tb_frame.f_code.co_name == "_validate_conn":
+            return True
+        trace = trace.tb_next
+    return False
+
+
 class TransportRetry(Retry):
     """
     urllib3 Retry that never resends a write whose response timed out: the server may still be
     running it, so a resent PUT or DELETE would run alongside the first. Reads are resent, and a
-    dropped connection is retried for every method urllib3 allows.
+    dropped connection or a timed-out TLS handshake is retried for every method urllib3 allows.
     ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
     """
 
@@ -78,7 +88,11 @@ class TransportRetry(Retry):
         _stacktrace: TracebackType | None = None,
     ) -> Self:
         """Raise a write's read timeout instead of spending a retry on it."""
-        if isinstance(error, ReadTimeoutError) and (method or "").upper() not in _METHODS_RESENT_AFTER_A_READ_TIMEOUT:
+        if (
+            isinstance(error, ReadTimeoutError)
+            and (method or "").upper() not in _METHODS_RESENT_AFTER_A_READ_TIMEOUT
+            and not _timed_out_in_tls_handshake(error)
+        ):
             raise error.with_traceback(_stacktrace)
         return super().increment(method, url, response, error, _pool, _stacktrace)
 
