@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
@@ -112,13 +113,14 @@ class ChangeRequestDaoIT {
       dao().insert(closed);
       dao().update(closed.withStatus(ChangeRequestStatus.APPLIED));
     }
-    // 4 pending rows older than every closed row.
-    List<UUID> pendingIds = new java.util.ArrayList<>();
+    // 4 pending rows older than every closed row: update() above stamped each closed row with the
+    // current time, so these are dated before the test started.
+    List<UUID> pendingIds = new ArrayList<>();
     for (int i = 0; i < 4; i++) {
       ChangeRequest open = pending(entityId, "open" + i);
-      open.setUpdatedAt(base + 100L + i);
+      open.setUpdatedAt(base - 1_000L + i);
       dao().insert(open);
-      pendingIds.add(open.getId());
+      pendingIds.addFirst(open.getId());
     }
 
     // The legacy unfiltered query returns the 50 newest rows — all closed — and hides the open
