@@ -221,7 +221,9 @@ class McpClient:
                     break
                 seen.add(cursor)
             else:
-                logger.warning(f"Stopped reading {kind} from '{self.server_config.name}' after {MAX_LIST_PAGES} pages")
+                logger.warning(
+                    "Stopped reading %s from '%s' after %d pages", kind, self.server_config.name, MAX_LIST_PAGES
+                )
         except Exception as exc:
             raise McpProtocolError(f"Failed to list {kind}: {_reason(exc)}") from exc
         return items
@@ -232,7 +234,7 @@ class McpClient:
             try:
                 self._exit_stack.close()
             except Exception as exc:
-                logger.debug(f"Error closing MCP session: {exc}")
+                logger.debug("Error closing MCP session: %s", exc)
         self._exit_stack = None
         self._portal = None
         self._client = None
