@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from typing import IO
 
 from sqlalchemy import text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, Row
 from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.generated.schema.api.data.createQuery import CreateQueryRequest
@@ -54,6 +54,8 @@ from metadata.utils.stored_procedures import get_procedure_name_from_call
 
 logger = ingestion_logger()
 
+# Rows per driver fetch while spooling procedure history: peak memory is one batch
+# (ADR:2026-12-01-stored-procedure-history-is-spooled-to-disk-before-processing).
 STORED_PROCEDURE_FETCH_SIZE = 1000
 
 
@@ -150,11 +152,9 @@ class StoredProcedureLineageMixin(ABC):
         workflow, so a query history too large to scan used to cost the run its query
         lineage as well.
         """
-        spool = tempfile.TemporaryFile()  # noqa: SIM115 - closed below on both paths
         try:
-            self._spool_history(conn, query, spool)
+            spool = self._spool_history(conn, query)
         except Exception as exc:
-            spool.close()
             narrowed = list(self.narrow_stored_procedure_statement(query, exc))
             if not narrowed:
                 self.status.failed(
@@ -170,10 +170,9 @@ class StoredProcedureLineageMixin(ABC):
             return
 
         with spool:
-            spool.seek(0)
             yield from self._read_spooled_history(spool)
 
-    def _spool_history(self, conn: Connection, query: str, spool: IO[bytes]) -> None:
+    def _spool_history(self, conn: Connection, query: str) -> IO[bytes]:
         """
         Copy the whole history to a local file before any of it is processed. Holding it in
         memory OOM-kills the pod on a busy account, and handing the open cursor to lineage
@@ -186,31 +185,57 @@ class StoredProcedureLineageMixin(ABC):
 
         Rows are spooled as validated JSON, not pickled driver values: pytds returns
         datetimeoffset columns with a tzinfo that cannot be unpickled.
+
+        The file is returned rewound for reading, and closed here if the fetch fails, even
+        on an interrupt, so a failed attempt never leaves its partial history behind.
         """
-        for row in conn.execute(text(query)).yield_per(STORED_PROCEDURE_FETCH_SIZE):
-            # Bound outside the try so the handler can still name the procedure, and
-            # assigned inside it so an unreadable row cannot escape and drop every row after it.
-            row_data = {}
-            try:
-                row_data = row._asdict()
-                query_by_procedure = QueryByProcedure.model_validate(row_data)
-                if not query_by_procedure.procedure_name and query_by_procedure.procedure_text:
-                    query_by_procedure.procedure_name = get_procedure_name_from_call(
-                        query_text=query_by_procedure.procedure_text
-                    )
-            except Exception as exc:
-                self.status.failed(
-                    StackTraceError(
-                        name="Stored Procedure",
-                        error=f"Error trying to get procedure name for "
-                        f"[{row_data.get('PROCEDURE_NAME') or 'unknown procedure'}] due to [{exc}]",
-                        stackTrace=traceback.format_exc(),
-                    )
+        spool = tempfile.TemporaryFile()  # noqa: SIM115 - the caller closes it on success
+        try:
+            row_count = 0
+            for row in conn.execute(text(query)).yield_per(STORED_PROCEDURE_FETCH_SIZE):
+                query_by_procedure = self._parse_history_row(row)
+                if query_by_procedure is None:
+                    continue
+                # The body only feeds the name fallback in _parse_history_row; on MSSQL it is the
+                # whole module definition, repeated on every child statement.
+                spool.write(
+                    query_by_procedure.model_dump_json(by_alias=True, exclude={"procedure_text"}).encode() + b"\n"
                 )
-                continue
-            # The body only feeds the name fallback above; on MSSQL it is the whole module
-            # definition, repeated on every child statement.
-            spool.write(query_by_procedure.model_dump_json(by_alias=True, exclude={"procedure_text"}).encode() + b"\n")
+                row_count += 1
+            # The disk this stage holds for its length, so an evicted pod can be traced to it.
+            logger.info(
+                "Spooled %d stored procedure history rows (%d bytes) to a temporary file", row_count, spool.tell()
+            )
+            spool.seek(0)
+        except BaseException:
+            spool.close()
+            raise
+        return spool
+
+    def _parse_history_row(self, row: Row) -> QueryByProcedure | None:
+        """Read one history row, recording and skipping it (None) if it is unusable."""
+        # Bound outside the try so the handler can still name the procedure, and assigned
+        # inside it so an unreadable row cannot escape and drop every row after it.
+        row_data = {}
+        query_by_procedure = None
+        try:
+            row_data = row._asdict()
+            query_by_procedure = QueryByProcedure.model_validate(row_data)
+            if not query_by_procedure.procedure_name and query_by_procedure.procedure_text:
+                query_by_procedure.procedure_name = get_procedure_name_from_call(
+                    query_text=query_by_procedure.procedure_text
+                )
+        except Exception as exc:
+            query_by_procedure = None
+            self.status.failed(
+                StackTraceError(
+                    name="Stored Procedure",
+                    error=f"Error trying to get procedure name for "
+                    f"[{row_data.get('PROCEDURE_NAME') or 'unknown procedure'}] due to [{exc}]",
+                    stackTrace=traceback.format_exc(),
+                )
+            )
+        return query_by_procedure
 
     @staticmethod
     def _read_spooled_history(spool: IO[bytes]) -> Iterator[QueryByProcedure]:

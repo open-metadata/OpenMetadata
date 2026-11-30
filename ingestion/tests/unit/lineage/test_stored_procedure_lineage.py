@@ -15,13 +15,15 @@ This module contains comprehensive tests for stored procedure lineage functional
 ensuring memory-efficient streaming and proper processing.
 """
 
+import contextlib
+import tempfile
 import unittest
 import uuid
 from collections.abc import Iterator
 from datetime import datetime
 from unittest.mock import MagicMock, Mock, patch
 
-from pytds.tz import FixedOffsetTimezone
+import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.pool import StaticPool
@@ -1096,6 +1098,7 @@ class TestStoredProcedureHistoryIsSpooled:
 
     def test_driver_timezone_that_cannot_be_pickled_survives_the_spool(self):
         """MSSQL Query Store times are datetimeoffset, which pytds tags with FixedOffsetTimezone."""
+        FixedOffsetTimezone = pytest.importorskip("pytds.tz").FixedOffsetTimezone  # noqa: N806
         start = datetime(2026, 11, 27, 10, 0, tzinfo=FixedOffsetTimezone(330))
         row = _history_row("usp_load")
         row._asdict.return_value |= {"PROCEDURE_START_TIME": start, "QUERY_START_TIME": start}
@@ -1135,3 +1138,64 @@ class TestStoredProcedureHistoryIsSpooled:
         assert queries[0].procedure_start_time == datetime(2026, 11, 27, 10, 0)
         assert queries[0].procedure_text is None
         mixin.status.failed.assert_not_called()
+
+    @pytest.mark.parametrize("interruption", [OperationalError("fetch", {}, Exception("reset")), KeyboardInterrupt()])
+    def test_spool_is_closed_when_the_fetch_is_interrupted(self, interruption):
+        """A failed or interrupted fetch must not leave its partial history open on disk."""
+        opened = []
+        real_temporary_file = tempfile.TemporaryFile
+
+        def tracking_temporary_file(*args, **kwargs):
+            opened.append(real_temporary_file(*args, **kwargs))
+            return opened[-1]
+
+        def cursor():
+            yield _history_row("proc_a")
+            raise interruption
+
+        mixin = TestableStoredProcedureMixin()
+        mixin.engine._mock_conn.execute.return_value.yield_per.return_value = cursor()
+
+        # A query failure is recorded and swallowed; an interrupt must still propagate.
+        propagates = (
+            pytest.raises(KeyboardInterrupt)
+            if isinstance(interruption, KeyboardInterrupt)
+            else contextlib.nullcontext()
+        )
+        with patch("tempfile.TemporaryFile", side_effect=tracking_temporary_file), propagates:
+            list(mixin.yield_stored_procedure_queries())
+
+        assert len(opened) == 1
+        assert opened[0].closed
+
+    def test_spool_is_closed_once_the_history_is_read(self):
+        opened = []
+        real_temporary_file = tempfile.TemporaryFile
+
+        def tracking_temporary_file(*args, **kwargs):
+            opened.append(real_temporary_file(*args, **kwargs))
+            return opened[-1]
+
+        mixin = TestableStoredProcedureMixin()
+        mixin.engine._mock_conn.execute.return_value.yield_per.return_value = [_history_row("proc_a")]
+
+        with patch("tempfile.TemporaryFile", side_effect=tracking_temporary_file):
+            queries = list(mixin.yield_stored_procedure_queries())
+
+        assert [query.procedure_name for query in queries] == ["proc_a"]
+        assert opened[0].closed
+
+    def test_spool_size_is_logged(self, caplog):
+        mixin = TestableStoredProcedureMixin()
+        mixin.engine._mock_conn.execute.return_value.yield_per.return_value = [
+            _history_row("proc_a"),
+            _history_row("proc_b"),
+        ]
+
+        with caplog.at_level("INFO"):
+            list(mixin.yield_stored_procedure_queries())
+
+        spooled = [record.getMessage() for record in caplog.records if "Spooled" in record.getMessage()]
+        assert len(spooled) == 1
+        assert spooled[0].startswith("Spooled 2 stored procedure history rows (")
+        assert not spooled[0].startswith("Spooled 2 stored procedure history rows (0 bytes)")
