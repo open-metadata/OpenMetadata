@@ -120,6 +120,8 @@ function onBreadcrumb(item: EntityBreadcrumb): void {
           :data-testid="headerContainerTestId || undefined"
           class="entity-detail__header-block"
         >
+          <slot v-if="$slots.header" name="header" />
+          <template v-else>
           <div
             v-if="breadcrumbs.length || $slots['header-toolbar']"
             class="entity-detail__crumb-row"
@@ -173,6 +175,7 @@ function onBreadcrumb(item: EntityBreadcrumb): void {
             <slot name="actions" />
           </Space>
           </div>
+          </template>
         </div>
         <Alert v-if="error" type="error" show-icon :message="error" data-testid="entity-detail-error" />
         <!-- Additive error-action slot (M-3): rendered only when an error

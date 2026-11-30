@@ -43,7 +43,7 @@ const DETAIL_ENDPOINTS: Record<string, { collection: string; fields: string }> =
   table: {
     collection: 'tables',
     fields:
-      'owners,tags,columns,domains,extension,service,database,databaseSchema,tableType,tablePartition,tableConstraints,aliases,followers,votes,joins,dataProducts,certification,testSuite',
+      'owners,tags,columns,domains,extension,service,database,databaseSchema,tableType,tablePartition,tableConstraints,aliases,followers,votes,joins,dataProducts,certification,testSuite,dataModel,schemaDefinition,retentionPeriod,sourceUrl,lifeCycle,profile',
   },
   topic: { collection: 'topics', fields: 'owners,tags,domains,extension,service,messageSchema,partitions,replicationFactor,retentionSize,cleanupPolicies,maximumMessageSize,followers,votes,dataProducts,certification' },
   dashboard: {
@@ -357,6 +357,10 @@ export function openSearchHit(
   }
   void push(location);
   return true;
+}
+
+export function resolveCollection(entityType: string): string | null {
+  return DETAIL_ENDPOINTS[entityType]?.collection ?? null;
 }
 
 export function resolveVersionsPath(entityType: string, id: string): string | null {

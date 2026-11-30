@@ -15,6 +15,7 @@ import {
   roleDetailLocation,
 } from '@/views/admin/accessPaths';
 import { membersTabGuard, resolveGuard } from './guards';
+import { OFFICIAL_ENTITY_DETAIL_TYPES } from './entityDetailGuard';
 import { router } from './index';
 import type { GuardDeclaration } from './guards';
 
@@ -370,6 +371,37 @@ describe('settings route-pattern manifest (§4.5)', () => {
       fqn: 'svc.db.schema.orders',
     });
     expect(router.resolve('/update-tags/table/svc.db.schema.orders').name).toBe('update-tags');
+    // Official siblings: request-description / update-description sit
+    // beside request-tags / update-tags (one intact record each).
+    expect(router.resolve('/request-description/table/svc.db.schema.orders').name).toBe(
+      'request-description',
+    );
+    expect(router.resolve('/update-description/table/svc.db.schema.orders').name).toBe(
+      'update-description',
+    );
+    expect(router.getRoutes().filter((route) => route.name === 'request-tags')).toHaveLength(1);
+    // Shared official task routes are entity-type params, not table-only.
+    expect(router.resolve('/request-description/dashboard/bi.sales').name).toBe(
+      'request-description',
+    );
+    expect(router.resolve('/update-tags/pipeline/airflow.daily_etl').name).toBe('update-tags');
+    // Shared EntityRouter version paths (official /{entityType}/{fqn}/versions/{version}
+    // and optional :tab). Metric keeps its earlier MetricDetailView records and is
+    // not asserted here.
+    const sharedVersionTypes = OFFICIAL_ENTITY_DETAIL_TYPES.filter((type) => type !== 'metric');
+    for (const entityType of sharedVersionTypes) {
+      const detail = router.resolve(`/${entityType}/example.fqn/versions/0.2`);
+      expect(detail.name, entityType).toBe('asset-version-detail');
+      expect(detail.params).toMatchObject({ entityType, fqn: 'example.fqn', version: '0.2' });
+      const tabbed = router.resolve(`/${entityType}/example.fqn/versions/0.2/schema`);
+      expect(tabbed.name, entityType).toBe('asset-version-tab');
+      expect(tabbed.params).toMatchObject({
+        entityType,
+        fqn: 'example.fqn',
+        version: '0.2',
+        tab: 'schema',
+      });
+    }
     expect(router.resolve('/governance/ontology').name).toBe('ontology-explorer');
     // Leftover /govern/ontology/studio stays a named resolver onto the
     // official shell; Vue Router resolve() does not run the replace.

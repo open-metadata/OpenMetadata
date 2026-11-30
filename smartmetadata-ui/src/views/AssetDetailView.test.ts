@@ -35,7 +35,42 @@ vi.mock('@vue-flow/core', async () => (await import('@/test/vueFlowStub')).vueFl
 vi.mock('@vue-flow/background', async () => (await import('@/test/vueFlowStub')).vueFlowStubs['@vue-flow/background']());
 vi.mock('@vue-flow/controls', async () => (await import('@/test/vueFlowStub')).vueFlowStubs['@vue-flow/controls']());
 vi.mock('@vue-flow/minimap', async () => (await import('@/test/vueFlowStub')).vueFlowStubs['@vue-flow/minimap']());
-
+vi.mock('@/components/entity/TableSqlDefinition.vue', () => ({
+  default: { name: 'TableSqlDefinition', template: '<div data-testid="table-sql-definition" />' },
+}));
+// The workstation CodeMirror language package cannot load (missing
+// sublanguageProp). Stub the utils module completely so StoredProcedure
+// and other code widgets still mount; do not importOriginal.
+vi.mock('@/utils/codeMirrorUtils', () => {
+  const CSMode = {
+    JAVASCRIPT: 'javascript',
+    SQL: 'sql',
+    SPARQL: 'application/sparql-query',
+    PYTHON: 'python',
+    CLIKE: 'clike',
+    YAML: 'yaml',
+  };
+  return {
+    CSMode,
+    JSON_TAB_SIZE: 2,
+    SCHEMA_DEFAULT_OPTIONS: {},
+    CODE_DEFAULT_OPTIONS: {},
+    COPY_RESET_TIMEOUT_MS: 1500,
+    getJSONFromString: (data: string) => data,
+    getSchemaEditorValue: (value: unknown) => String(value ?? ''),
+    resolveIsReadOnly: () => true,
+    mergeOptions: (first: object, second: object) => ({ ...first, ...second }),
+    getCodeMirrorLanguage: () => [],
+    getCodeMirrorExtensions: () => [],
+    getCodeMirrorBaseExtensions: () => [],
+    createCodeMirrorBuffer: () => ({}),
+    bufferHandleChange: () => undefined,
+    bufferHandleBlur: () => false,
+    bufferReceiveExternal: () => 'applied',
+    fallbackCopyTextToClipboard: () => false,
+    copyTextToClipboard: async () => false,
+  };
+});
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -303,7 +338,10 @@ describe('AssetDetailView governance', () => {
     expect(wrapper.text()).toContain('alice');
     expect(wrapper.text()).toContain('Sensitive');
     expect(wrapper.text()).toContain('Marketing');
-    expect(wrapper.find('[data-testid="edit-governance"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="data-assets-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="manage-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="asset-versions"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="edit-governance"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="asset-tabs"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Regular');
     expect(wrapper.text()).toContain('BigQuery Prod');
@@ -335,9 +373,10 @@ describe('AssetDetailView governance', () => {
     expect(wrapper.find('[data-testid="lineage-graph"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="lineage-minimap"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="lineage-open-full-page"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain('raw_orders');
-    expect(wrapper.text()).toContain('Activity feed');
-    expect(wrapper.text()).toContain('Schema');
+    // Official header shows entity name (fixture name is `orders`), not the FQN.
+    expect(wrapper.find('[data-testid="entity-header-name"]').text()).toBe('orders');
+    expect(wrapper.text()).toContain('Activity Feeds & Tasks');
+    expect(wrapper.text()).toContain('Columns');
     expect(wrapper.text()).toContain('Lineage');
     expect(wrapper.text()).toContain('Data Observability');
   });
@@ -389,93 +428,42 @@ describe('AssetDetailView governance', () => {
     // container plus its reaction controls, instead of the old table.
     expect(wrapper.find('[data-testid="asset-conversation-c1"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="conversation-reaction-c1-thumbsUp"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="edit-custom-properties"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="create-asset-conversation"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="edit-custom-properties"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="create-asset-conversation"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="manage-button"]').exists()).toBe(true);
   });
 
-  it('PATCHes the table by id when governance is saved', async () => {
+  it('PATCHes the table description from the official description widget', async () => {
     const { wrapper } = await mountView();
-    await wrapper.find('[data-testid="edit-governance"]').trigger('click');
+    const edit = wrapper.find('[data-testid="edit-description"]');
+    expect(edit.exists()).toBe(true);
+    await edit.trigger('click');
     await flushPromises();
-    // D-3: the modal description is a rich-text editor now, not a
-    // TextArea. The testid anchor is kept on its wrapper; the content
-    // is set through the editor's exposed API after its content timer
-    // has landed the initial value, and the stored format is HTML.
-    const editorBox = wrapper.find('[data-testid="asset-description"]');
-    expect(editorBox.exists()).toBe(true);
     await tick();
-    const editor = editorBox.findComponent(SmRichTextEditor);
-    expect(editor.exists()).toBe(true);
-    (editor.vm as unknown as { setEditorContent: (content: string) => void }).setEditorContent(
+    const editor = wrapper.findAllComponents(SmRichTextEditor).find((item) => item.props('readonly') !== true);
+    expect(editor).toBeTruthy();
+    (editor!.vm as unknown as { setEditorContent: (content: string) => void }).setEditorContent(
       'Updated description',
     );
-    const ok = wrapper.findAll('button').find((button) => button.text() === 'Save');
+    // Official Description modal is teleported to document.body.
+    const ok = document.body.querySelector('[data-testid="save"]') as HTMLButtonElement | null;
     expect(ok).toBeTruthy();
-    await ok!.trigger('click');
+    ok!.click();
     await flushPromises();
     const patch = lastMatchingFetch((url, init) => url.includes('/api/v1/tables/tbl-1') && init?.method === 'PATCH');
     expect((patch.init?.headers as Record<string, string>)['Content-Type']).toBe('application/json-patch+json');
     const body = JSON.parse(String(patch.init?.body)) as Array<{ path: string; value?: unknown }>;
-    expect(body.some((op) => op.path === '/description' && op.value === '<p>Updated description</p>')).toBe(true);
-    expect(body.some((op) => op.path === '/tags')).toBe(true);
-    expect(body.some((op) => op.path === '/owners')).toBe(true);
-    expect(body.some((op) => op.path === '/domains')).toBe(true);
+    expect(body.some((op) => op.path === '/description' && String(op.value).includes('Updated description'))).toBe(true);
   });
 
-  it('preserves a Generated labelType when governance is saved', async () => {
+  it('keeps official header surfaces and no invented governance modal', async () => {
     const { wrapper } = await mountView();
-    await wrapper.find('[data-testid="edit-governance"]').trigger('click');
-    await flushPromises();
-    const ok = wrapper.findAll('button').find((button) => button.text() === 'Save');
-    expect(ok).toBeTruthy();
-    await ok!.trigger('click');
-    await flushPromises();
-    const patch = lastMatchingFetch((url, init) => url.includes('/api/v1/tables/tbl-1') && init?.method === 'PATCH');
-    const body = JSON.parse(String(patch.init?.body)) as Array<{ path: string; value?: unknown }>;
-    expect(body.find((op) => op.path === '/tags')?.value).toEqual([
-      {
-        tagFQN: 'PII.Sensitive',
-        source: 'Classification',
-        labelType: 'Generated',
-        state: 'Confirmed',
-      },
-    ]);
-  });
-
-  it('preserves a Generated labelType when the tag is absent from the catalog (existing-tag fallback)', async () => {
-    // The stub catalog serves PII.Sensitive, so the test above exercises the
-    // catalog-branch overlay. Empty the /api/v1/tags page here so the
-    // existing-tag fallback overlay in selectedTagOptions is the branch
-    // that carries the labelType onto the PATCH; all other requests fall
-    // through to the shared stub, including the table GET that carries
-    // the Generated tag and the PATCH itself.
-    const baseFetch = vi.mocked(fetch);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input).includes('/api/v1/tags')) {
-          return jsonResponse({ data: [] });
-        }
-        return baseFetch(input, init);
-      }),
-    );
-    const { wrapper } = await mountView();
-    await wrapper.find('[data-testid="edit-governance"]').trigger('click');
-    await flushPromises();
-    const ok = wrapper.findAll('button').find((button) => button.text() === 'Save');
-    expect(ok).toBeTruthy();
-    await ok!.trigger('click');
-    await flushPromises();
-    const patch = lastMatchingFetch((url, init) => url.includes('/api/v1/tables/tbl-1') && init?.method === 'PATCH');
-    const body = JSON.parse(String(patch.init?.body)) as Array<{ path: string; value?: unknown }>;
-    expect(body.find((op) => op.path === '/tags')?.value).toEqual([
-      {
-        tagFQN: 'PII.Sensitive',
-        source: 'Classification',
-        labelType: 'Generated',
-        state: 'Confirmed',
-      },
-    ]);
+    expect(wrapper.find('[data-testid="data-assets-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="manage-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="header-domain"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="header-owners"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="edit-governance"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="view-lineage"]').exists()).toBe(false);
   }, 20000);
 });
 
@@ -564,7 +552,8 @@ describe('AssetDetailView non-table shells', () => {
     // Batch 6 asset-overview: the `project` identity row retired with
     // the details default pane — pin's Dashboard DETAILS layout has no
     // project widget, so 'Finance' no longer renders on the tab.
-    expect(wrapper.text()).not.toContain('Finance');
+    // Official dashboard header ExtraInfoLabel shows project.
+    expect(wrapper.text()).toContain('Finance');
   });
 
   it('draws a pipeline DAG only from returned tasks and shows Empty when tasks are missing', async () => {
@@ -772,12 +761,11 @@ describe('AssetDetailView non-table shells', () => {
     );
 
     const chart = await mountTypedView('chart', 'bi.sales.revenue');
-    // Batch 6 asset-overview: the chart-type / service / dashboards
-    // identity rows retired with the overview default pane — pin's
-    // Chart DETAILS layout has no widget for them. ('sales' also
-    // appears in the header FQN, so it cannot pin the retirement.)
+    // Batch 6 asset-overview: the chart-type identity row retired with
+    // the overview default pane — pin's Chart DETAILS layout has no
+    // widget for it. Official chart breadcrumbs still include the service.
     expect(chart.wrapper.text()).not.toContain('Bar');
-    expect(chart.wrapper.text()).not.toContain('superset');
+    expect(chart.wrapper.find('[data-testid="entity-detail-breadcrumb"]').text()).toContain('superset');
     expect(chart.wrapper.find('[data-testid="asset-tabs"]').exists()).toBe(true);
     expect(chart.wrapper.find('[data-testid="asset-schema-table"]').exists()).toBe(false);
     expect(chart.wrapper.text()).not.toContain('No detail page is wired');
@@ -904,9 +892,9 @@ describe('AssetDetailView R2 header and split tabs', () => {
   it('shows the tier tag, owners and official database tabs, and no lineage tab', async () => {
     stubDatabase([]);
     const { wrapper } = await mountTypedView('database', 'svc.analytics');
-    expect(wrapper.find('[data-testid="asset-tier"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="asset-tier"]').text()).toContain('Tier.Tier1');
-    expect(wrapper.find('[data-testid="asset-header-owners"]').text()).toContain('bob');
+    expect(wrapper.find('[data-testid="header-tier"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="header-tier"]').text()).toContain('Tier1');
+    expect(wrapper.find('[data-testid="header-owners"]').text()).toContain('bob');
     expect(wrapper.text()).toContain('Schemas');
     expect(wrapper.text()).not.toContain('Lineage');
     expect(wrapper.find('[data-testid="asset-database-schemas-table"]').exists()).toBe(true);
@@ -943,7 +931,7 @@ describe('AssetDetailView R2 header and split tabs', () => {
     await wrapper.vm.$nextTick();
     await flushPromises();
     const up = wrapper.find('[data-testid="asset-vote-up"]');
-    expect(up.text()).toContain('Upvote (2)');
+    expect(up.find('[data-testid="up-vote-count"]').text()).toContain('2');
     await up.trigger('click');
     await flushPromises();
     const call = lastMatchingFetch(
@@ -1247,7 +1235,7 @@ describe('AssetDetailView persona tab customization (C-4)', () => {
     await wrapper.vm.$nextTick();
     // F-2: replacement semantics — only the customized tabs render;
     // the unlisted Table tabs stay removed instead of resurrecting.
-    expect(tabLabels(wrapper)).toEqual(['Flow', 'Schema', 'Feed']);
+    expect(tabLabels(wrapper)).toEqual(['Flow', 'Columns', 'Feed']);
     wrapper.unmount();
   }, 20000);
 
@@ -1259,15 +1247,15 @@ describe('AssetDetailView persona tab customization (C-4)', () => {
     await flushPromises();
     await flushPromises();
     await wrapper.vm.$nextTick();
+    // Official TableTabsUtils: SCHEMA is label.column-plural; activity is
+    // label.activity-feed-and-task-plural; dbt / view-definition hide when empty.
     expect(tabLabels(wrapper)).toEqual([
-      'Schema',
-      'Activity feed',
+      'Columns',
+      'Activity Feeds & Tasks',
       'Sample data',
       'Queries',
       'Data Observability',
       'Lineage',
-      'dbt',
-      'View definition',
       'Contract',
       'Custom Properties',
     ]);
@@ -1294,7 +1282,7 @@ describe('AssetDetailView persona tab customization (C-4)', () => {
     await flushPromises();
     await flushPromises();
     await wrapper.vm.$nextTick();
-    expect(tabLabels(wrapper)[0]).toBe('Schema');
+    expect(tabLabels(wrapper)[0]).toBe('Columns');
     expect(wrapper.text()).not.toContain('Flow');
     wrapper.unmount();
   }, 20000);
@@ -1330,6 +1318,18 @@ describe('AssetDetailView widget layer (B-8)', () => {
             await docGate;
           }
           return doc ? jsonResponse(doc) : new Response('not found', { status: 404 });
+        }
+        if (url.includes('/api/v1/permissions/')) {
+          return jsonResponse({
+            resource: 'table',
+            permissions: [
+              { operation: 'ViewBasic', access: 'allow' },
+              { operation: 'ViewSampleData', access: 'allow' },
+              { operation: 'ViewCustomFields', access: 'allow' },
+              { operation: 'EditDescription', access: 'allow' },
+              { operation: 'EditCustomFields', access: 'allow' },
+            ],
+          });
         }
         const entity = entityResponder(url);
         if (entity) {
@@ -1761,22 +1761,21 @@ describe('AssetDetailView widget layer (B-8)', () => {
     wrapper.unmount();
   }, 20000);
 
-  it('renders existing panes with no grid when there is no persona document', async () => {
+  it('renders the official GenericTab on the schema mount tab when there is no persona document', async () => {
     stubWithDoc(null, tableResponder(BASE_TABLE));
     localStorage.setItem('sm.persona.v1', 'p1');
     const { wrapper } = await mountView('table', 'svc.db.schema.orders');
     await settle(wrapper);
-    expect(wrapper.findAllComponents(GenericTab).length).toBe(0);
+    // Official TableClassBase mounts GenericTab on SCHEMA even without a persona page.
+    expect(wrapper.findAllComponents(GenericTab).length).toBe(1);
     expect(wrapper.find('[data-testid="asset-schema-table"]').exists()).toBe(true);
     wrapper.unmount();
   }, 20000);
 
-  it('renders existing panes with no grid when the customized page carries no tab list (Batch 6)', async () => {
-    // Batch 6 mount-gate convergence: with the registry empty, a
-    // customized page without a `tabs` list leaves the default tabs
-    // in place but no entry resolves for the mount slot, so the grid
-    // stays unmounted and the default pane renders — the same
-    // no-entry behavior as with no persona document at all.
+  it('renders the official GenericTab on schema when the customized page carries no tab list (Batch 6)', async () => {
+    // Official UNCONDITIONAL_MOUNT_TABS.Table includes schema, so a
+    // persona page without a `tabs` list still mounts GenericTab on
+    // SCHEMA (TableClassBase default widgets) rather than skipping the grid.
     stubWithDoc(
       {
         name: 'analyst-persona',
@@ -1789,7 +1788,7 @@ describe('AssetDetailView widget layer (B-8)', () => {
     localStorage.setItem('sm.persona.v1', 'p1');
     const { wrapper } = await mountView('table', 'svc.db.schema.orders');
     await settle(wrapper);
-    expect(wrapper.findAllComponents(GenericTab).length).toBe(0);
+    expect(wrapper.findAllComponents(GenericTab).length).toBe(1);
     expect(wrapper.find('[data-testid="asset-schema-table"]').exists()).toBe(true);
     wrapper.unmount();
   }, 20000);
@@ -2495,14 +2494,14 @@ describe('AssetDetailView widget layer (B-8)', () => {
     await settle(wrapper);
     // Precondition: with the document still gated, the deep-linked
     // lineage tab is selected from the default list.
-    expect(tabLabels(wrapper)[0]).toBe('Schema');
+    expect(tabLabels(wrapper)[0]).toBe('Columns');
     expect(wrapper.find('.ant-tabs-nav').findAll('.ant-tabs-tab-active')[0].text()).toContain('Lineage');
     releaseDoc();
     await settle(wrapper);
-    expect(tabLabels(wrapper)).toEqual(['Schema', 'Activity feed']);
+    expect(tabLabels(wrapper)).toEqual(['Columns', 'Activity Feeds & Tasks']);
     const activeNav = wrapper.find('.ant-tabs-nav').findAll('.ant-tabs-tab-active');
     expect(activeNav).toHaveLength(1);
-    expect(activeNav[0].text()).toContain('Schema');
+    expect(activeNav[0].text()).toContain('Columns');
     expect(wrapper.findAll('.ant-tabs-tabpane-active')).toHaveLength(1);
     wrapper.unmount();
   }, 20000);
@@ -2979,7 +2978,8 @@ describe('AssetDetailView widget layer (B-8)', () => {
     expect(wrapper.findAll('[data-testid="dashboard-chart-table"]').length).toBe(1);
     // The retired pane's project identity row is gone (pin's DETAILS
     // layout has no project widget).
-    expect(wrapper.text()).not.toContain('Finance');
+    // Official dashboard header ExtraInfoLabel shows project.
+    expect(wrapper.text()).toContain('Finance');
     wrapper.unmount();
   }, 20000);
 
@@ -3079,7 +3079,9 @@ describe('AssetDetailView widget layer (B-8)', () => {
     // One code block, inside the grid's StoredProcedureCode cell:
     // the retired default pane rendered the same piece.
     expect(wrapper.findAll('[data-testid="asset-code-block"]').length).toBe(1);
-    expect(wrapper.text()).toContain('SELECT 1');
+    // SmCodeEditor holds the official SQL value; CodeMirror does not paint text in this environment.
+    const codeEditors = wrapper.findAllComponents({ name: 'SmCodeEditor' });
+    expect(codeEditors.some((editor) => String(editor.props('value') ?? '').includes('SELECT 1'))).toBe(true);
     wrapper.unmount();
   }, 20000);
 

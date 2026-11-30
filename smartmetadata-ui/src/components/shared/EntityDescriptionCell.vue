@@ -18,14 +18,16 @@
   ModalWithMarkdownEditor shape, as already landed in
   views/admin/AccessDescription.vue).
 
-  Deliberately NOT included (official pieces outside D-3): the
-  request-description task button, the comment button, and the AI
-  suggestion alert. `onDescriptionUpdate` is optional: without it the
-  cell is preview-only and renders no edit button.
+  Request-description / update-description task actions follow official
+  Description.tsx when entityType + entityFqn are provided and the type
+  is a TASK_ENTITIES member. The comment button and AI suggestion
+  alert stay out of scope. `onDescriptionUpdate` is optional: without
+  it the cell is preview-only and renders no edit button.
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 import { EditOutlined } from '@ant-design/icons-vue';
 import { Button, Modal, Typography, message } from 'ant-design-vue';
 import SmRichTextEditor from '@/components/shared/SmRichTextEditor.vue';
@@ -50,6 +52,8 @@ const props = withDefaults(
     removeBlur?: boolean;
     emptyText?: string;
     onDescriptionUpdate?: (description: string) => Promise<unknown> | unknown;
+    entityType?: string;
+    entityFqn?: string;
   }>(),
   {
     isVersionView: false,
@@ -62,6 +66,47 @@ const props = withDefaults(
 );
 
 const { t } = useI18n();
+const router = useRouter();
+
+const TASK_ENTITIES = new Set([
+  'table',
+  'topic',
+  'dashboard',
+  'pipeline',
+  'mlmodel',
+  'container',
+  'dashboardDataModel',
+  'storedProcedure',
+  'searchIndex',
+  'glossary',
+  'glossaryTerm',
+  'database',
+  'databaseSchema',
+]);
+
+const canRequestDescription = computed(
+  () =>
+    props.showActions &&
+    !props.isVersionView &&
+    !props.isReadOnly &&
+    Boolean(props.entityType && props.entityFqn) &&
+    TASK_ENTITIES.has(props.entityType ?? ''),
+);
+
+const requestDescriptionLabel = computed(() =>
+  isEmpty.value ? t('message.request-description') : t('message.request-update-description'),
+);
+
+function onRequestDescription(): void {
+  if (!props.entityType || !props.entityFqn) {
+    return;
+  }
+  const path = isEmpty.value
+    ? `/request-description/${props.entityType}/${encodeURIComponent(props.entityFqn)}`
+    : `/update-description/${props.entityType}/${encodeURIComponent(props.entityFqn)}`;
+  void router.push(path);
+}
+
 
 const editorOpen = ref(false);
 const editorKey = ref(0);
@@ -144,6 +189,16 @@ async function saveDescription(): Promise<void> {
           {{ readMore ? t('label.collapse') : t('label.expand') }}
         </Button>
       </div>
+      <Button
+        v-if="canRequestDescription"
+        type="text"
+        size="small"
+        data-testid="request-description"
+        :title="requestDescriptionLabel"
+        @click="onRequestDescription"
+      >
+        {{ requestDescriptionLabel }}
+      </Button>
       <Button
         v-if="canEdit"
         type="text"

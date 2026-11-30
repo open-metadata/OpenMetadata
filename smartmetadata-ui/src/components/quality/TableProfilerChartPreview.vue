@@ -29,6 +29,7 @@ import {
 } from '@/quality/tableProfilerChart';
 import CustomMetricGraphs from './CustomMetricGraphs.vue';
 import NoProfilerBanner from './NoProfilerBanner.vue';
+import NoProfilerDocsMessage from './NoProfilerDocsMessage.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -102,7 +103,7 @@ const customSeries = computed(() =>
 
 const emptyText = computed(() =>
   props.showHeader && !isProfilingEnabled.value
-    ? t('message.no-profiler-card-message-with-link')
+    ? ''
     : t('charts.empty'),
 );
 
@@ -117,7 +118,7 @@ async function load(): Promise<void> {
   const range = rangeFromRoute();
   try {
     const [profiles, system] = await Promise.all([
-      listTableProfiles(props.entityFqn, range.startTs, range.endTs),
+      listTableProfiles(props.entityFqn, range.startTs, range.endTs).catch((error) => { throw error; }),
       listSystemProfiles(props.entityFqn, range.startTs, range.endTs).catch(() => []),
     ]);
     rowPoints.value = calculateRowCountMetrics(profiles);
@@ -157,6 +158,7 @@ watch(
   <div v-else class="table-profiler-chart-preview" data-testid="table-profiler-chart-container">
     <template v-if="showHeader">
       <NoProfilerBanner v-if="!isProfilingEnabled" />
+      <NoProfilerDocsMessage v-if="!isProfilingEnabled" />
       <div class="table-profiler-chart-preview__summary">
         <div
           v-for="summary in overallSummary"

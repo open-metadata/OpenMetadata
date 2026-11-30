@@ -243,6 +243,7 @@ describe('customizePageData dispatch', () => {
       Pipeline: ['tasks'],
       SearchIndex: ['fields'],
       StoredProcedure: ['code'],
+      Table: ['schema'],
       Tag: ['overview'],
       Topic: ['schema'],
     });
@@ -265,11 +266,11 @@ describe('customizePageData dispatch', () => {
     expect(isUnconditionalMountTab('StoredProcedure', 'code')).toBe(true);
     expect(isUnconditionalMountTab('Tag', 'overview')).toBe(true);
     expect(isUnconditionalMountTab('Topic', 'schema')).toBe(true);
-    // Table/schema stays unflipped: pin's default layout carries a
-    // TableSharding widget with no product cell or data path (§3.1).
+    // Table/schema is flipped to official GenericTab (TableClassBase
+    // getTableDetailPageBaseTabs mounts GenericTab on SCHEMA).
     // MlModel/details stays unflipped: MlModel mounts its grid on
     // FEATURES, not DETAILS.
-    expect(isUnconditionalMountTab('Table', 'schema')).toBe(false);
+    expect(isUnconditionalMountTab('Table', 'schema')).toBe(true);
     expect(isUnconditionalMountTab('MlModel', 'details')).toBe(false);
     expect(isUnconditionalMountTab('NoSuchPage', 'schema')).toBe(false);
   });

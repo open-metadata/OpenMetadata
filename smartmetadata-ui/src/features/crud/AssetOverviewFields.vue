@@ -138,6 +138,8 @@ const showRelated = computed(
           :entity-name="asset.displayName || asset.name"
           :has-edit-access="descriptionAccess"
           :expanded="descriptionExpanded"
+          :entity-type="entityType"
+          :entity-fqn="asset.fullyQualifiedName"
           :on-description-update="onDescriptionUpdate"
         />
       </Descriptions.Item>

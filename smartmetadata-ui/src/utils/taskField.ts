@@ -7,6 +7,7 @@
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
+import { ENTITY_LINK_SEPARATOR } from '@/utils/entityLink';
 import { getEntityName } from '@/utils/dataContract';
 
 /** Official TASK_SANITIZE_VALUE_REGEX (constants/regex.constants.ts). */
@@ -98,6 +99,20 @@ export function getFormattedTaskFieldValue(value?: string | null): string | unde
  * Official getTagTaskFieldPath (TaskFieldUtils.ts): a column/field path
  * when field+value are present, otherwise undefined (entity-level tags).
  */
+/**
+ * Official getDescriptionTaskFieldPath (TaskFieldUtils.ts): entity-level
+ * descriptions use 'description'; column/field paths use the container
+ * + formatted value + 'description' with ENTITY_LINK_SEPARATOR.
+ */
+export function getDescriptionTaskFieldPath(field?: string | null, value?: string | null): string {
+  const container = getNormalizedTaskFieldContainer(field);
+  const formattedValue = getFormattedTaskFieldValue(value);
+  if (!container || !formattedValue) {
+    return 'description';
+  }
+  return `${container}${ENTITY_LINK_SEPARATOR}${formattedValue}${ENTITY_LINK_SEPARATOR}description`;
+}
+
 export function getTagTaskFieldPath(field?: string | null, value?: string | null): string | undefined {
   const container = getNormalizedTaskFieldContainer(field);
   const formattedValue = getFormattedTaskFieldValue(value);

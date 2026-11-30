@@ -119,6 +119,7 @@ const DataAccessRequestsView = () => import('@/views/collaboration/DataAccessReq
 const DataAccessRequestCreateView = () => import('@/views/collaboration/DataAccessRequestCreateView.vue');
 const InboxView = () => import('@/views/inbox/InboxView.vue');
 const TasksListView = () => import('@/views/collaboration/TasksListView.vue');
+const DescriptionUpdateTaskPage = () => import('@/views/collaboration/DescriptionUpdateTaskPage.vue');
 const TagUpdateTaskPage = () => import('@/views/collaboration/TagUpdateTaskPage.vue');
 const ContextCenterOverviewView = () => import('@/views/contextCenter/ContextCenterOverviewView.vue');
 const ContextCenterArticlesView = () => import('@/views/contextCenter/ContextCenterArticlesView.vue');
@@ -1345,6 +1346,26 @@ export const router = createRouter({
         { path: 'tasks/:id', name: 'task', component: TaskDetailView, props: true },
         // Official REQUEST_TAGS / UPDATE_TAGS (RequestTagPage / UpdateTagPage):
         // real TagUpdate task-create forms, not placeholder pages.
+        {
+          path: 'request-description/:entityType/:fqn',
+          name: 'request-description',
+          component: DescriptionUpdateTaskPage,
+          props: (route) => ({
+            mode: 'request' as const,
+            entityType: route.params.entityType as string,
+            fqn: route.params.fqn as string,
+          }),
+        },
+        {
+          path: 'update-description/:entityType/:fqn',
+          name: 'update-description',
+          component: DescriptionUpdateTaskPage,
+          props: (route) => ({
+            mode: 'update' as const,
+            entityType: route.params.entityType as string,
+            fqn: route.params.fqn as string,
+          }),
+        },
         {
           path: 'request-tags/:entityType/:fqn',
           name: 'request-tags',

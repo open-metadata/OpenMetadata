@@ -527,7 +527,22 @@ export interface AssetDetail {
    * RelatedMetrics widget's rows. Requested via the metric field set.
    */
   relatedMetrics?: EntityRef[];
-  /** Soft-delete flag; the table_queries tab skips its fetch for deleted tables (pin isTableDeleted). */
+  /** Official Table.dataModel — dbt tab visibility and QueryViewer source. */
+  dataModel?: {
+    sql?: string;
+    rawSql?: string;
+    path?: string;
+    dbtSourceProject?: string;
+  };
+  /** Official Table.schemaDefinition — view/schema-definition tab. */
+  schemaDefinition?: string;
+  /** Official Table.retentionPeriod — header Retention editor (table only). */
+  retentionPeriod?: string;
+  /** Official Table.lifeCycle.created.timestamp — header created-time extraInfo. */
+  lifeCycle?: { created?: { timestamp?: number } };
+  /** Official Table.profile column/row counts used by getTableHeaderInfo. */
+  profile?: { columnCount?: number; rowCount?: number };
+    /** Soft-delete flag; the table_queries tab skips its fetch for deleted tables (pin isTableDeleted). */
   deleted?: boolean;
   /** Present on official version snapshots (`GET /v1/{collection}/{id}/versions/{version}`). */
   version?: number | string;

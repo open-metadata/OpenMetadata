@@ -30,6 +30,7 @@ import type { TestCaseCountByStatus } from '@/quality/testCaseSummary';
 import type { OperationPermissions } from '@/api/permissions';
 import type { CustomMetricRecord } from '@/api/customMetrics';
 import CustomMetricGraphs from './CustomMetricGraphs.vue';
+import NoProfilerDocsMessage from './NoProfilerDocsMessage.vue';
 import ColumnSummary from './ColumnSummary.vue';
 
 const props = defineProps<{
@@ -118,7 +119,7 @@ const columnCustomMetrics = computed(() =>
 const noProfilerMessage = computed(() =>
   props.isProfilingEnabled
     ? t('message.profiler-is-enabled-but-no-data-available')
-    : t('message.no-profiler-card-message-with-link'),
+    : '',
 );
 
 const activeColumnTests = computed(
@@ -126,9 +127,9 @@ const activeColumnTests = computed(
 );
 
 const columnTestSeries = computed<ChartSeries[]>(() => [
-  { name: 'Success', points: [{ label: 'Success', value: activeColumnTests.value?.success ?? 0 }] },
-  { name: 'Failed', points: [{ label: 'Failed', value: activeColumnTests.value?.failed ?? 0 }] },
-  { name: 'Aborted', points: [{ label: 'Aborted', value: activeColumnTests.value?.aborted ?? 0 }] },
+  { name: t('label.success'), points: [{ label: t('label.success'), value: activeColumnTests.value?.success ?? 0 }] },
+  { name: t('label.failed'), points: [{ label: t('label.failed'), value: activeColumnTests.value?.failed ?? 0 }] },
+  { name: t('label.aborted'), points: [{ label: t('label.aborted'), value: activeColumnTests.value?.aborted ?? 0 }] },
 ]);
 
 const currentDay = computed(() => columnProfilerData.value[0]);
@@ -247,6 +248,7 @@ watch(
       </Card>
     </div>
 
+    <NoProfilerDocsMessage v-if="!isProfilingEnabled" />
     <div class="single-column-profile__card" data-testid="count-metrics">
       <Typography.Text strong>{{ t('label.data-count-plural') }}</Typography.Text>
       <SmChart kind="line" test-id="count-metric-chart" :series="seriesFor(columnMetric.countMetrics)" :empty="noProfilerMessage" :height="240" />

@@ -3,7 +3,7 @@
   Licensed under the Apache License, Version 2.0.
 -->
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import {Alert, Button, Empty, Form, Input, Select, Space, Tag, Typography, message} from 'ant-design-vue';
@@ -44,6 +44,19 @@ import type { OperationPermissions } from '@/api/permissions';
 import { getQueryCount } from '@/api/queries';
 import { getVoteStatus, voteAsset, type VoteType } from '@/api/votes';
 import { getLatestTableProfile, getTableSampleData, getTopicSampleData, listTableProfiles } from '@/api/profiler';
+import { getContractByEntityId } from '@/api/dataContracts';
+import { getTaskCounts } from '@/api/tasks';
+import DataAssetsHeader from '@/components/entity/DataAssetsHeader.vue';
+import PermissionPlaceholder from '@/components/shared/PermissionPlaceholder.vue';
+import { setEntityDocumentTitle } from '@/router/title';
+import {
+  getAssetHeaderBreadcrumbs,
+  isDbtTabHidden,
+  isViewDefinitionTabHidden,
+  isViewTableType,
+  queryWithoutForeignTabParams,
+} from '@/catalog/tableDetails';
+
 import { listTestCases } from '@/api/testCases';
 import { getEntityUsage } from '@/api/usage';
 import LineageCanvas from '@/components/lineage/LineageCanvas.vue';
@@ -68,7 +81,6 @@ import {
 import { resolveWidgetLayout } from '@/composables/customizeWidgetLayout';
 import { isUnconditionalMountTab, isWidgetLayoutTab } from '@/views/admin/persona/editors/customizePageData';
 import { getTierTag } from '@/ingestion/tierTags';
-import { getUsagePercentile } from '@/catalog/usagePercentile';
 import {
   columnNullPoints,
   namedSeries,
@@ -94,7 +106,7 @@ import {
   parseOwnerKey,
   type GovernanceCatalog,
 } from '@/governance/catalogOptions';
-import { descriptionPatch, dataProductsPatch, domainsPatch, extensionPatch, ownersPatch, tableConstraintsPatch, tagsPatch, columnDescriptionPatch, columnTagsPatch, API_SCHEMA_FIELD_BASES, toTagLabel, type TagLabelInput } from '@/governance/assetPatch';
+import { descriptionPatch, dataProductsPatch, domainsPatch, extensionPatch, ownersPatch, tableConstraintsPatch, tagsPatch, columnDescriptionPatch, columnTagsPatch, certificationPatch, API_SCHEMA_FIELD_BASES, toTagLabel, type TagLabelInput } from '@/governance/assetPatch';
 import { setFieldPatch, type JsonPatchOp } from '@/admin/jsonPatch';
 import { schemaRowKeys, searchSchemaRows, updateNestedSchemaRows } from '@/utils/schemaColumns';
 import { mapPipelineTaskGraph } from '@/pipeline/taskGraph';
@@ -112,6 +124,7 @@ const props = defineProps<{
   fqn: string;
 }>();
 
+const TableSqlDefinition = defineAsyncComponent(() => import('@/components/entity/TableSqlDefinition.vue'));
 const router = useRouter();
 const route = useRoute();
 const { t, te } = useI18n();
@@ -211,6 +224,53 @@ const lineageHasEditAccess = computed(
  * until the permission operations resolve.
  */
 const ungatedFlags = computed(() => getDerivedPermissionFlags(assetOps.value ?? {}));
+const canDelete = computed(() => isAdminUser.value || assetFlags.value.canDelete);
+const canViewAll = computed(() => isAdminUser.value || assetFlags.value.canViewAll);
+const canEditDisplayName = computed(() => isAdminUser.value || assetFlags.value.canEditDisplayName);
+const canRestore = computed(() => permissionStore.isAdminUser || ungatedFlags.value.canEditAll);
+const canEditCertification = computed(
+  () => isAdminUser.value || assetFlags.value.can('EditCertification') || assetFlags.value.canEditAll,
+);
+const canViewSampleData = computed(
+  () => isAdminUser.value || assetFlags.value.can('ViewSampleData'),
+);
+const openTaskCount = ref(0);
+const contractStatus = ref<string | undefined>(undefined);
+
+watch(
+  () => [props.entityType, asset.value?.fullyQualifiedName, asset.value?.displayName, asset.value?.name] as const,
+  async ([entityType, fqn, displayName, name]) => {
+    const title = displayName || name;
+    setEntityDocumentTitle(title || undefined);
+    if (!fqn) {
+      openTaskCount.value = 0;
+      contractStatus.value = undefined;
+      return;
+    }
+    try {
+      const counts = await getTaskCounts({ aboutEntity: fqn });
+      openTaskCount.value = counts.open ?? 0;
+    } catch {
+      openTaskCount.value = 0;
+    }
+    try {
+      const id = asset.value?.id;
+      if (!id) {
+        contractStatus.value = undefined;
+        return;
+      }
+      const contract = await getContractByEntityId(id, entityType);
+      contractStatus.value = contract?.latestResult?.status;
+    } catch {
+      contractStatus.value = undefined;
+    }
+  },
+);
+
+onUnmounted(() => {
+  setEntityDocumentTitle(undefined);
+});
+
 const metricDefinitionCanEdit = computed(
   () => permissionStore.isAdminUser || ungatedFlags.value.canEditAll,
 );
@@ -314,6 +374,33 @@ async function onDomainsChange(domainIds: string[]): Promise<void> {
   message.success(t('asset.updated'));
   await load();
 }
+
+async function onCertificationChange(tagFqn?: string): Promise<void> {
+  if (!asset.value?.id) {
+    return;
+  }
+  await patchAsset(
+    props.entityType,
+    asset.value.id,
+    certificationPatch(asset.value.certification, tagFqn),
+  );
+  message.success(t('asset.updated'));
+  await load();
+}
+
+async function onRetentionChange(value: string): Promise<void> {
+  if (!asset.value?.id) {
+    return;
+  }
+  await patchAsset(
+    props.entityType,
+    asset.value.id,
+    setFieldPatch('/retentionPeriod', asset.value.retentionPeriod, value || undefined),
+  );
+  message.success(t('asset.updated'));
+  await load();
+}
+
 
 async function onDataProductsChange(products: EntityRef[]): Promise<void> {
   if (!asset.value?.id) {
@@ -482,11 +569,12 @@ function entityLabel(entityType: string): string {
   return te(key) ? t(key) : entityType;
 }
 
-const breadcrumbs = computed<EntityBreadcrumb[]>(() => [
-  { label: t('nav.explore'), to: { name: 'search' } },
-  { label: entityLabel(props.entityType) },
-  { label: asset.value?.displayName || asset.value?.name || decodedFqn.value },
-]);
+const breadcrumbs = computed<EntityBreadcrumb[]>(() => {
+  if (!asset.value) {
+    return [];
+  }
+  return getAssetHeaderBreadcrumbs(props.entityType, asset.value);
+});
 
 const TAB_TEST_IDS: Record<AssetTabKey, string> = {
   overview: 'asset-tab-overview',
@@ -569,17 +657,45 @@ const tabs = computed<EntityDetailTab[]>(() => {
     return [];
   }
   const defs = entityDetailTabDefs(props.entityType);
-  const defaults: EntityDetailTab[] = defs
-    ? defs.map((def) => ({
+  const visibleDefs =
+    defs && props.entityType === 'table'
+      ? defs.filter((def) => {
+          if (def.key === 'dbt') {
+            return !isDbtTabHidden(asset.value);
+          }
+          if (def.key === 'view_definition') {
+            return !isViewDefinitionTabHidden(asset.value);
+          }
+          return true;
+        })
+      : defs;
+  const defaults: EntityDetailTab[] = visibleDefs
+    ? visibleDefs.map((def) => {
+        let label = t(`asset.tabs.${def.labelKey}`);
+        if (props.entityType === 'table') {
+          if (def.key === 'schema') {
+            label = t('label.column-plural');
+          } else if (def.key === 'activity_feed') {
+            label = t('label.activity-feed-and-task-plural');
+          } else if (def.key === 'dbt') {
+            label = t('label.dbt-lowercase');
+          } else if (def.key === 'view_definition') {
+            label = isViewTableType(asset.value)
+              ? t('label.view-definition')
+              : t('label.schema-definition');
+          }
+        }
+        return {
         key: def.key,
-        label: t(`asset.tabs.${def.labelKey}`),
+        label,
         testId: `asset-tab-${def.key}`,
         // Pin tableQueryCountFn: the badge shows once the count resolves;
         // while it is pending (or failed) the tab renders without one.
         ...(def.key === 'table_queries' && queryCount.value !== undefined
           ? { count: queryCount.value }
           : {}),
-      }))
+      };
+      })
     : assetTabKeys(props.entityType).map((key) => ({
         key,
         label: t(`asset.tabs.${key}`),
@@ -729,23 +845,9 @@ function pieceForContentKey(contentKey: string | null): AssetDetailPieceId | nul
   return contentKey ? (WIDGET_CONTENT_PIECES[contentKey] ?? null) : null;
 }
 
-// Pin detail header: the percentile renders only when usageSummary is
-// present (the `&&` gate), with a missing rank falling back to 0.
-const usagePercentileText = computed(() =>
-  asset.value?.usageSummary
-    ? getUsagePercentile(
-        asset.value.usageSummary.weeklyStats?.percentileRank ?? 0,
-        false,
-        (key) => t(key),
-      )
-    : undefined,
-);
-
 function onTabChange(key: string): void {
   activeTab.value = key;
-  const next = { ...route.query };
-  delete next.tab;
-  delete next.subTab;
+  const next = queryWithoutForeignTabParams({ ...route.query }, key);
   void router
     .replace({
       path: getEntityDetailsPath(props.entityType, props.fqn, key),
@@ -1076,16 +1178,18 @@ async function loadQuality(): Promise<void> {
         t('asset.columnNullChart'),
         columnNullPoints(tableProfile.value.columns),
       );
-    } catch {
+    } catch (error) {
       tableProfile.value = null;
       columnNullSeries.value = [];
+      message.error(error instanceof Error ? error.message : t('asset.testsFailed'));
     }
     const window = seriesWindow();
     try {
       const history = await listTableProfiles(asset.value.fullyQualifiedName, window.startTs, window.endTs);
       rowCountSeries.value = namedSeries(t('asset.rowCountChart'), profilesToRowCountPoints(history));
-    } catch {
+    } catch (error) {
       rowCountSeries.value = [];
+      message.error(error instanceof Error ? error.message : t('asset.testsFailed'));
     }
     try {
       const days = await getEntityUsage('table', asset.value.fullyQualifiedName, 30);
@@ -1971,7 +2075,7 @@ onMounted(() => {
 <template>
   <div>
     <EntityDetailShell
-      :title="asset?.displayName || asset?.name || decodedFqn"
+      :title="asset?.displayName || asset?.name || ''"
       :name="asset?.name"
       :fqn="asset?.fullyQualifiedName || decodedFqn"
       :lead="entityLabel(entityType)"
@@ -1984,70 +2088,38 @@ onMounted(() => {
       tabs-test-id="asset-tabs"
       @update:activeTab="onTabChange"
     >
-      <template #meta>
-        <Space wrap>
-          <Tag v-if="tierTag" color="blue" data-testid="asset-tier">{{ tierTag.tagFQN }}</Tag>
-          <Typography.Text v-if="asset?.owners.length" type="secondary" data-testid="asset-header-owners">
-            {{ asset?.owners.map((owner) => owner.displayName || owner.name).join(' · ') }}
-          </Typography.Text>
-          <!-- Pin header pairs ExtraInfoLabel label=Usage with the
-               non-literal percentile value; the value's leading space
-               separates label and value, so no space is added here. -->
-          <Typography.Text v-if="usagePercentileText" type="secondary" data-testid="asset-usage-percentile">
-            {{ t('usage.usage') }}{{ usagePercentileText }}
-          </Typography.Text>
-        </Space>
-      </template>
-      <template #actions>
-        <Button
-          data-testid="asset-follow"
-          :loading="followLoading"
-          :disabled="!asset?.id || !currentUserId"
-          @click="onToggleFollow"
-        >
-          {{ isFollowing ? t('asset.unfollow') : t('asset.follow') }}
-          <template v-if="followers.length">({{ followers.length }})</template>
-        </Button>
-        <Button
-          data-testid="asset-vote-up"
-          :type="voteStatus === 'votedUp' ? 'primary' : 'default'"
-          :loading="voteLoading"
-          :disabled="!asset?.id || !currentUserId"
-          @click="onToggleVote('votedUp')"
-        >
-          {{ t('asset.voteUp') }} ({{ asset?.votes?.upVotes ?? 0 }})
-        </Button>
-        <Button
-          data-testid="asset-vote-down"
-          :type="voteStatus === 'votedDown' ? 'primary' : 'default'"
-          :loading="voteLoading"
-          :disabled="!asset?.id || !currentUserId"
-          @click="onToggleVote('votedDown')"
-        >
-          {{ t('asset.voteDown') }} ({{ asset?.votes?.downVotes ?? 0 }})
-        </Button>
-        <Button
-          data-testid="view-lineage"
-          @click="router.push(lineageLocation(entityType, decodedFqn))"
-        >
-          {{ t('asset.viewLineage') }}
-        </Button>
-        <Button data-testid="asset-versions" @click="router.push({ name: 'asset-version', params: { entityType, fqn: decodedFqn } })">
-          {{ t('asset.versionsTitle') }}
-        </Button>
-        <Button data-testid="edit-governance" :disabled="!asset?.id || !canEditGovernance" @click="openEdit">
-          {{ t('asset.editGovernance') }}
-        </Button>
-        <Button data-testid="create-asset-conversation" :disabled="!asset" @click="openComment">
-          {{ t('asset.postConversation') }}
-        </Button>
-        <Button
-          data-testid="edit-custom-properties"
-          :disabled="!asset?.id || !canEditCustomFields || !customProperties.length"
-          @click="openCustomProperties"
-        >
-          {{ t('asset.editCustomProperties') }}
-        </Button>
+      <template v-if="asset" #header>
+        <DataAssetsHeader
+          :entity-type="entityType"
+          :asset="asset"
+          :breadcrumbs="breadcrumbs"
+          :is-following="isFollowing"
+          :follow-loading="followLoading"
+          :follow-disabled="!asset?.id || !currentUserId"
+          :vote-status="voteStatus"
+          :vote-loading="voteLoading"
+          :vote-disabled="!asset?.id || !currentUserId"
+          :open-task-count="openTaskCount"
+          :contract-status="contractStatus"
+          :can-delete="canDelete"
+          :can-restore="canRestore"
+          :can-edit-display-name="canEditDisplayName"
+          :can-edit-all="canEditAll"
+          :can-view-all="canViewAll"
+          :can-edit-owners="canEditOwners"
+          :can-edit-domains="canEditDomains"
+          :can-edit-tags="canEditTags"
+          :can-edit-certification="canEditCertification"
+          :catalog="catalog"
+          :on-owners-change="onOwnersChange"
+          :on-domains-change="onDomainsChange"
+          :on-tags-change="onTagsChange"
+          :on-certification-change="onCertificationChange"
+          :on-retention-change="entityType === 'table' ? onRetentionChange : undefined"
+          @toggle-follow="onToggleFollow"
+          @toggle-vote="onToggleVote"
+          @reloaded="load"
+        />
       </template>
       <template v-if="asset" #overview>
           <GenericTab
@@ -2406,6 +2478,11 @@ onMounted(() => {
               data-testid="asset-tab-residual"
               :description="residualReasonFor('sample_data')"
             />
+            <PermissionPlaceholder
+              v-else-if="entityType === 'table' && !canViewSampleData"
+              :permission-value="t('label.view-entity', { entity: t('label.sample-data') })"
+              data-testid="permission-error-placeholder"
+            />
             <AssetSamplePanel
               v-else
               :table-sample="tableSample"
@@ -2519,7 +2596,7 @@ onMounted(() => {
             </template>
           </GenericTab>
           <template v-else>
-            <Empty data-testid="asset-tab-residual" :description="residualReasonFor('dbt')" />
+            <TableSqlDefinition kind="dbt" :asset="asset" />
           </template>
       </template>
       <template v-if="asset" #view_definition>
@@ -2533,7 +2610,7 @@ onMounted(() => {
             </template>
           </GenericTab>
           <template v-else>
-            <Empty data-testid="asset-tab-residual" :description="residualReasonFor('view_definition')" />
+            <TableSqlDefinition kind="view" :asset="asset" />
           </template>
       </template>
       <template v-if="asset" #contract>

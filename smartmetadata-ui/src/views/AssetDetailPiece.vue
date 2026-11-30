@@ -937,6 +937,8 @@ const tableColumnNames = computed(() => flattenColumnNames(props.context.asset.s
         :expanded="context.descriptionExpanded"
         :remove-blur="isLargeWidget(widget)"
         :on-description-update="context.onDescriptionUpdate"
+        :entity-type="context.entityType"
+        :entity-fqn="context.asset.fullyQualifiedName"
       />
     </div>
   </template>

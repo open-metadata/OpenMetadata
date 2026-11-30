@@ -253,6 +253,7 @@ export const UNCONDITIONAL_MOUNT_TABS: Record<string, readonly string[]> = {
   StoredProcedure: ['code'],
   Tag: ['overview'],
   Topic: ['schema'],
+  Table: ['schema'],
 };
 
 export function isUnconditionalMountTab(pageType: string, tabId: string): boolean {

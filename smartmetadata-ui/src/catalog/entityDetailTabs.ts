@@ -30,8 +30,8 @@ const TABLE_TABS: EntityDetailTabDef[] = [
   { key: 'table_queries', labelKey: 'tableQueries', slot: 'tableQueries' },
   { key: 'profiler', labelKey: 'dataObservability', slot: 'profiler' },
   { key: 'lineage', labelKey: 'lineage', slot: 'lineage' },
-  { key: 'dbt', labelKey: 'dbt', slot: 'residual', residual: 'asset.tabResidual.dbt' },
-  { key: 'view_definition', labelKey: 'viewDefinition', slot: 'residual', residual: 'asset.tabResidual.viewDefinition' },
+  { key: 'dbt', labelKey: 'dbt', slot: 'dbt' },
+  { key: 'view_definition', labelKey: 'viewDefinition', slot: 'view_definition' },
   { key: 'contract', labelKey: 'contract', slot: 'contract' },
   { key: 'custom_properties', labelKey: 'customProperties', slot: 'customProperties' },
 ];

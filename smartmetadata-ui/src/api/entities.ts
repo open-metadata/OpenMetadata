@@ -420,6 +420,44 @@ export async function fetchAssetDetail(
   return finishAssetDetail(entityType, fqn, body);
 }
 
+function mapTableDataModel(value: unknown): AssetDetail['dataModel'] {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const sql = asString(rec.sql) || undefined;
+  const rawSql = asString(rec.rawSql) || undefined;
+  const modelPath = asString(rec.path) || undefined;
+  const dbtSourceProject = asString(rec.dbtSourceProject) || undefined;
+  if (!sql && !rawSql && !modelPath && !dbtSourceProject) {
+    return undefined;
+  }
+  return { sql, rawSql, path: modelPath, dbtSourceProject };
+}
+
+function mapLifeCycle(value: unknown): AssetDetail['lifeCycle'] {
+  const rec = asRecord(value);
+  const created = rec ? asRecord(rec.created) : null;
+  const timestamp = created ? asNumber(created.timestamp) : undefined;
+  if (timestamp === undefined) {
+    return undefined;
+  }
+  return { created: { timestamp } };
+}
+
+function mapTableProfileSummary(value: unknown): AssetDetail['profile'] {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const columnCount = asNumber(rec.columnCount);
+  const rowCount = asNumber(rec.rowCount);
+  if (columnCount === undefined && rowCount === undefined) {
+    return undefined;
+  }
+  return { columnCount, rowCount };
+}
+
 function finishAssetDetail(entityType: string, fqn: string, body: Record<string, unknown>): AssetDetail {
   const schema = schemaRowsFor(entityType, body);
   const code =
@@ -532,7 +570,12 @@ function finishAssetDetail(entityType: string, fqn: string, body: Record<string,
     rowCount: asNumber(body.rowCount),
     apiCollection: mapRef(body.apiCollection),
     extension: asRecord(body.extension) || undefined,
-    usageSummary: mapUsageSummary(body.usageSummary),
+    dataModel: mapTableDataModel(body.dataModel),
+    schemaDefinition: asString(body.schemaDefinition) || undefined,
+    retentionPeriod: asString(body.retentionPeriod) || undefined,
+    lifeCycle: mapLifeCycle(body.lifeCycle),
+    profile: mapTableProfileSummary(body.profile),
+        usageSummary: mapUsageSummary(body.usageSummary),
     joins: mapTableJoins(body.joins),
     testSuite: mapRef(body.testSuite),
     relatedMetrics: mapEntityRefs(body.relatedMetrics),

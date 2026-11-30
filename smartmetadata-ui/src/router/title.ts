@@ -23,6 +23,16 @@ import { NAV_ENTRIES, NAV_FOOTER_ENTRIES, selectedNavKey } from '@/layouts/nav';
  */
 const PRODUCT_TITLE = 'iSmart';
 
+/** Official PageLayoutV1 pageTitle={entityName} for entity details. */
+let entityDocumentTitle: string | undefined;
+let titleApply: (() => void) | undefined;
+
+export function setEntityDocumentTitle(title?: string): void {
+  entityDocumentTitle = title || undefined;
+  titleApply?.();
+}
+
+
 const SPECIAL_TITLES: Record<string, string> = {
   signup: 'auth.signUpTitle',
   'forgot-password': 'auth.forgotTitle',
@@ -72,6 +82,9 @@ export function documentTitleFor(
   route: TitleRoute,
   translate: (key: string) => string,
 ): string {
+  if (entityDocumentTitle) {
+    return `${entityDocumentTitle} - ${PRODUCT_TITLE}`;
+  }
   const key = resolveDocumentTitleKey(route);
   return key ? `${translate(key)} - ${PRODUCT_TITLE}` : PRODUCT_TITLE;
 }
@@ -90,6 +103,7 @@ export function installDocumentTitle(router: Router, i18n: TitleI18n): void {
       (key: string) => i18n.global.t(key),
     );
   };
+  titleApply = apply;
   router.afterEach(apply);
   // Navigation alone misses locale switches (no route change), so re-apply
   // when the language changes and the tab text follows the new locale.
