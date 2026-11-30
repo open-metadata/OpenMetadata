@@ -1129,15 +1129,13 @@
       ]
     },
     {
-      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, the drawer list with its delete dialog, and the server's announcement repository and resource that decide who may write them.",
+      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, and the drawer list with its delete dialog.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/rest/announcementsAPI.ts",
         "openmetadata-ui/src/main/resources/ui/src/components/Modals/AnnouncementModal/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Announcement/**",
         "openmetadata-ui/src/main/resources/ui/src/components/common/AnnouncementsWidget/**",
-        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts",
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
-        "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
+        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts"
       ],
       "projects": ["chromium"],
       "specs": [
@@ -1145,6 +1143,22 @@
         "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
         "playwright/e2e/Features/Announcements/AnnouncementEntity.spec.ts",
         "playwright/e2e/Features/Announcements/EntityHeaderAnnouncements.spec.ts"
+      ]
+    },
+    {
+      "_comment": "The server's announcement repository and resource decide who may write announcements, so every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
+      "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
+      ],
+      "specs": [
+        "playwright/e2e/Features/Announcements/*.spec.ts",
+        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
+        "playwright/e2e/Pages/Entity.spec.ts",
+        "playwright/e2e/Pages/ServiceEntity.spec.ts",
+        "playwright/e2e/Pages/Domains.spec.ts",
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
+        "playwright/e2e/Features/LandingPageWidgets/LandingPageCriticalAnnouncements.spec.ts"
       ]
     },
     {
