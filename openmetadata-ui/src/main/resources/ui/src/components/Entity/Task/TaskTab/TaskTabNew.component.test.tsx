@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -2076,6 +2077,80 @@ describe('TaskTabNew resolving a workflow task with a form', () => {
       comment: 'Fine',
       newValue: expect.anything(),
       payload: filled,
+    });
+  });
+
+  describe('with no transition to take', () => {
+    const noTransitions = (): Task => ({
+      ...suggestion('TableConstraint', {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+      }),
+      status: TaskEntityStatus.Open,
+      availableTransitions: [],
+    });
+
+    const renderWithNoTransitions = async () => {
+      const { useAuth } = require('../../../../hooks/authHooks');
+      const {
+        getResolvedTaskFormSchema,
+      } = require('../../../../utils/TaskFormSchemaUtils');
+
+      useAuth.mockReturnValue({ isAdminUser: true });
+      getResolvedTaskFormSchema.mockResolvedValue(
+        formSchema({ suggestedValue: { type: 'string' } })
+      );
+      await act(async () => {
+        render(<TaskTabNew {...mockProps} task={noTransitions()} />, {
+          wrapper: MemoryRouter,
+        });
+      });
+    };
+
+    it('resolves a constraint suggestion through the resolve action with only the keys its form declares', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWithNoTransitions();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-accept-task-action-primary'));
+      });
+
+      await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+      expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+        resolutionType: 'Approved',
+        newValue: CONSTRAINT,
+        payload: { suggestedValue: CONSTRAINT },
+      });
+    });
+
+    it('resolves a constraint suggestion through the edit modal with only the keys its form declares', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      mockFilledPayload = {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+        newDescription: 'a default',
+      };
+      await renderWithNoTransitions();
+
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      await user.click(screen.getByTestId('edit-accept-task-action-trigger'));
+      await user.click(await screen.findByTestId('task-action-menu-item-edit'));
+      await act(async () => {
+        const fillButtons = await screen.findAllByTestId('fill-payload');
+        fireEvent.click(fillButtons[fillButtons.length - 1]);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('label.ok'));
+      });
+
+      await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+      expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+        resolutionType: 'Approved',
+        newValue: CONSTRAINT,
+        payload: { suggestedValue: CONSTRAINT },
+      });
     });
   });
 });

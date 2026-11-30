@@ -379,5 +379,32 @@ describe('suggestionsAPI', () => {
         newValue: JSON.stringify(TAGS),
       });
     });
+
+    it('reject-all of descriptions and of tags never resolves the constraint suggestion', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      for (const type of [
+        SuggestionType.SuggestDescription,
+        SuggestionType.SuggestTagLabel,
+      ]) {
+        await approveRejectAllSuggestions(
+          'user-1',
+          'db.schema.my_table',
+          type,
+          SuggestionAction.Reject
+        );
+      }
+
+      expect(resolveTask).toHaveBeenCalledTimes(2);
+      expect(resolveTask).toHaveBeenNthCalledWith(1, 'task-desc', {
+        resolutionType: TaskResolutionType.Rejected,
+        newValue: 'description for task-desc',
+      });
+      expect(resolveTask).toHaveBeenNthCalledWith(2, 'task-tag', {
+        resolutionType: TaskResolutionType.Rejected,
+        newValue: JSON.stringify(TAGS),
+      });
+    });
   });
 });
