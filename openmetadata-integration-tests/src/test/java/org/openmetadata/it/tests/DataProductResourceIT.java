@@ -753,6 +753,64 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         listOrEmpty(kept.getDomains()).stream().map(EntityReference::getId).toList(),
         "An asset in a subdomain the new domain still covers keeps its own domain");
     assertTrue(hasDataProduct(kept.getDataProducts(), product.getId()));
+
+    var retailSchema = createSchemaWithDomain(ns, "retail_widen_schema", retail);
+    Table inheritingTable = createChildTable(ns, "retail_widen_child", retailSchema, null);
+    moveDataProductDomain(product, emea);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(inheritingTable.getEntityReference())));
+
+    moveDataProductDomain(product, sales);
+
+    Table inheritor =
+        SdkClients.adminClient()
+            .tables()
+            .get(inheritingTable.getId().toString(), "domains,dataProducts");
+    assertEquals(
+        List.of(retail.getId()),
+        listOrEmpty(inheritor.getDomains()).stream().map(EntityReference::getId).toList(),
+        "An asset inheriting a covered subdomain keeps inheriting it rather than being pinned");
+    assertTrue(
+        listOrEmpty(inheritor.getDomains()).stream()
+            .allMatch(domain -> Boolean.TRUE.equals(domain.getInherited())));
+  }
+
+  @Test
+  void test_domainPageMoveWithinSubtreeKeepsDataProduct(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_page");
+    Domain emea = createSubDomain(ns, "emea_page", sales);
+    Domain retail = createSubDomain(ns, "retail_page", emea);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_page"))
+                .withDescription("Data product of the top domain")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table retailTable = createTestTable(ns, "retail_page_table", retail);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(retailTable.getEntityReference())));
+
+    BulkOperationResult moved =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/domains/" + emea.getFullyQualifiedName() + "/assets/add",
+                new BulkAssets().withAssets(List.of(retailTable.getEntityReference())),
+                BulkOperationResult.class);
+    assertEquals(ApiStatus.SUCCESS, moved.getStatus());
+
+    Table stored =
+        SdkClients.adminClient()
+            .tables()
+            .get(retailTable.getId().toString(), "domains,dataProducts");
+    assertTrue(
+        listOrEmpty(stored.getDomains()).stream().anyMatch(d -> d.getId().equals(emea.getId())));
+    assertTrue(
+        hasDataProduct(stored.getDataProducts(), product.getId()),
+        "Moving an asset within the data product's domain subtree must keep the data product");
   }
 
   @Test
