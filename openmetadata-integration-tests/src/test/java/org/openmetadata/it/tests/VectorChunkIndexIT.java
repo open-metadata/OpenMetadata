@@ -57,7 +57,7 @@ import org.openmetadata.service.search.vector.VectorIndexService.LiveEntities;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.elasticsearch.ElasticsearchContainer;
@@ -348,8 +348,8 @@ class VectorChunkIndexIT {
   @Execution(ExecutionMode.SAME_THREAD)
   class OnOpenSearch {
     private final CountingProvider provider = new CountingProvider();
-    private final OpensearchContainer<?> container =
-        new OpensearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+    private final OpenSearchContainer<?> container =
+        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
             .withStartupTimeout(Duration.ofMinutes(5))
             .withEnv("DISABLE_SECURITY_PLUGIN", "true")
             .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")

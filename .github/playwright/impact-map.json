@@ -1146,6 +1146,22 @@
       ]
     },
     {
+      "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
+      "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
+      ],
+      "specs": [
+        "playwright/e2e/Features/Announcements/*.spec.ts",
+        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
+        "playwright/e2e/Pages/Entity.spec.ts",
+        "playwright/e2e/Pages/ServiceEntity.spec.ts",
+        "playwright/e2e/Pages/Domains.spec.ts",
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
+        "playwright/e2e/Features/LandingPageWidgets/LandingPageCriticalAnnouncements.spec.ts"
+      ]
+    },
+    {
       "_comment": "Shared shell of the AI-mode settings modal: the nav registry, its ids and the section/row layout every panel renders. A change here can move or restyle any panel, so every modal spec runs.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/profileNavConfig.tsx",

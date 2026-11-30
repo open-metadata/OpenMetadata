@@ -33,7 +33,7 @@ nox --no-venv -s cli-e2e -- mysql --suite v2 --no-cov
 The `cli-e2e` session defaults to legacy tests; `--suite v2` selects the replacement directory and
 enforces its contracts. BigQuery uses six workers and Snowflake four. Both workflows use
 `reusable-py-cli-e2e-tests.yml` for stack setup, reporting, failure diagnostics and teardown.
-V2 remains manually dispatched with coverage disabled during stabilization.
+V2 runs nightly at 02:00 UTC on `main`, an hour after v1, and on manual dispatch, with coverage disabled during stabilization.
 
 Use `OM_JWT_TOKEN` for an existing token. Without it, `server.py` authenticates with `OM_ADMIN_EMAIL` / `OM_ADMIN_PASSWORD` (defaults: `admin@open-metadata.org` / `admin`) and obtains the ingestion-bot token. Missing credentials, unreachable services, and failed provisioning are errors, not skips.
 
@@ -53,7 +53,7 @@ env -u OM_JWT_TOKEN OM_SERVER_URL=http://127.0.0.1:1/api \
 ```
 
 Nightly runs this offline suite once, in the unit-test environment on the highest supported Python
-version. PR and merge-queue unit runs exclude it. The live connector workflow remains manually triggered.
+version. PR and merge-queue unit runs exclude it. The live connector workflow runs nightly and on manual dispatch.
 
 ## Boundaries
 
@@ -119,7 +119,7 @@ The v2 Postgres suite replaces the observable assertions in `cli_e2e/test_cli_po
 | View and all 22 column lineages | `lineage.view` |
 | Auto-classification | `classification.tags` |
 
-The inherited v1 usage method has no assertions, and Postgres has no declared system-profile cases. Partition profiling skips without a Postgres-specific configuration, and data quality returns without a Postgres test table. These are not claimed as migrated coverage. The v2 workflow's manual dispatch includes Postgres, while the v1 workflow keeps its Postgres entry until the stability window completes.
+The inherited v1 usage method has no assertions, and Postgres has no declared system-profile cases. Partition profiling skips without a Postgres-specific configuration, and data quality returns without a Postgres test table. These are not claimed as migrated coverage. The v2 workflow's connector list includes Postgres, while the v1 workflow keeps its Postgres entry until the stability window completes.
 
 ## Debugging and reporting
 
@@ -197,7 +197,7 @@ permission difference in the environment, not a product defect.
 
 Remove the v1 BigQuery tests and their `ci-nightly.yml` default connector entries only after this suite has
 passed for the agreed stability window.
-The manually dispatched v2 workflow runs BigQuery with six workers and passes the existing test
+The v2 workflow runs BigQuery with six workers and passes the existing test
 environment credentials only to its BigQuery matrix job.
 
 ## Oracle
@@ -346,7 +346,7 @@ table column types (binary values were stored as their Python repr), and `tableD
 service from the workflow's connection instead of the server's copy, whose secrets a non-bot token reads
 masked.
 
-The manually dispatched v2 workflow runs Snowflake with four workers and passes the v1 job's existing
+The v2 workflow runs Snowflake with four workers and passes the v1 job's existing
 `TEST_SNOWFLAKE_*` secrets (key pair, database and warehouse) only to its Snowflake matrix job. The v1
 test drops and recreates that database for every test, so the Snowflake jobs of both workflows share the
 concurrency group `cli-e2e-snowflake-database`, which runs one at a time and never cancels a running job.
@@ -443,8 +443,7 @@ now maps to `TEXT`, like every other textual type, for every connector that has 
 **Wired into CI.** `mssql` is in `py-cli-e2e-tests-v2.yml`'s dispatch default, which also defines the
 allowed connector list. Selection is validated before image builds. It runs in the
 generic `Run CLI E2E v2 tests` step, like Oracle and Postgres, because the suite owns its source
-through testcontainers and needs no secrets. The workflow is `workflow_dispatch` only, so the suite
-runs when it is dispatched rather than on every PR; the command above still runs it locally.
+through testcontainers and needs no secrets. The workflow runs nightly and on dispatch, not on every PR; the command above still runs it locally.
 
 Remove the v1 MSSQL test and its `ci-nightly.yml` default connector entry only after this suite has passed
 for the agreed stability window.

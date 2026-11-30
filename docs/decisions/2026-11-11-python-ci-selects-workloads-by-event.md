@@ -1,7 +1,7 @@
 # Python CI selects workloads by event and shares preparation across runners
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E)
 - **Deciders:** Pablo Takara
 - **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`
 - **Related:** ADR:2026-11-09-python-classification-models-use-explicit-profiles-and-caches; https://github.com/open-metadata/OpenMetadata/issues/35889; https://github.com/open-metadata/OpenMetadata/pull/37562; https://github.com/open-metadata/OpenMetadata/pull/38105
@@ -68,7 +68,7 @@ workflows and their cache warmer also use `ubuntu-latest`, with Chromium apt cac
 
 Nightly connector and operator image tests share one ingestion image built at the tested revision, in parallel with
 backend and classification preparation. Consumers verify its revision and dependency selection
-before using the existing image preload path. The manual v2 connector workflow shares both backend
+before using the existing image preload path. The v2 connector workflow shares both backend
 and ingestion builds within its run. Reusable connector callers can retain per-runner builds.
 
 Stack startup does not prepare or modify host Python environments. Python integration, connector,
@@ -80,7 +80,7 @@ or delete local data. Test results retain JUnit and outcome metadata;
 raw test logs are uploaded for
 unsuccessful tests, and coverage text is rendered once centrally in CI.
 
-The nightly runs at 01:00 UTC. Manual dispatch runs the selected entrypoint's workloads,
+The nightly runs at 01:00 UTC; the v2 connector workflow runs at 02:00 UTC (see the nightly v2 connector E2E amendment). Manual dispatch runs the selected entrypoint's workloads,
 bypassing path filtering without simulating a merge-group commit. CI helper, Python tooling and
 offline E2E framework meta-tests run only in scheduled and manual nightly workloads,
 once on the highest supported interpreter. They are distinct from connector E2E execution;
@@ -103,7 +103,7 @@ Static checks run once on the minimum interpreter.
 `reusable-py-cli-e2e-tests.yml` contains only connector E2E jobs. Preserve the 17 legacy connector lanes,
 their test environment, cloud authentication, diagnostics and Snowflake concurrency with
 V2. The default connector list lives in `ci-nightly.yml`; manual nightly runs may override it with
-a JSON array. The manual V2 entrypoint validates its connector selection before building images
+a JSON array. The V2 entrypoint validates its connector selection before building images
 and calls the same reusable runner with `test-suite: v2`, without collecting coverage during
 stabilization. Both suites use the highest supported interpreter and Nox's `cli-e2e` session,
 with shared reporting, failure diagnostics, a 90-minute job limit and stack teardown. V2 retains
@@ -177,3 +177,14 @@ ADR:2026-11-27-ci-components-share-one-status-gate-that-always-runs. The merge-q
 only that action. The PR job's checkout now always runs: it fetches the repository when a suite is
 selected, and only the gate action otherwise, including after a planner failure. Suites still run
 only after successful planning selects them.
+
+## Amendment: nightly v2 connector E2E (2026-11-30)
+
+`py-cli-e2e-tests-v2.yml` runs on a 02:00 UTC schedule on `main`, an hour after
+`ci-nightly`, as well as on manual dispatch. Scheduled runs use its default connector list. A
+connector migrated to v2 stays in both suites until its scheduled v2 runs pass for the agreed
+stability window; only then is it removed from `ci-nightly.yml`'s default list. Graduation needs
+that run history, which manual dispatch did not produce. The offset spreads load on sources the
+suites share; Snowflake jobs stay serialized by the shared concurrency group. The v2 run reports
+through its own workflow status and does not join the nightly gate or its Slack notification
+during stabilization. Release-branch scheduling is a separate change.

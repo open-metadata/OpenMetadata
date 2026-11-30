@@ -77,9 +77,11 @@
          versioned without a patch digit (2.23), unlike core/databind (2.23.0), so it is
          managed only through the BOM below and must never take this property. -->
     <jackson.version>2.23.0</jackson.version>
-    <!-- fabric8 6.14 is the first 6.x line that serializes with Jackson 2.19+; older clients NPE
-         in MapSerializer on any-getter fields. Keep it in step with jackson.version. -->
-    <fabric8.version>6.14.0</fabric8.version>
+    <!-- fabric8 serializes with Jackson 3 (tools-jackson.version), not jackson.version. Only the
+         k8s operator uses it, through the Java Operator SDK, so move it together with
+         java-operator-sdk.version in openmetadata-k8s-operator/pom.xml
+         (ADR:2026-11-30-omjob-status-carries-only-the-fields-the-chart-crd-declares). -->
+    <fabric8.version>8.0.0</fabric8.version>
     <tools-jackson.version>3.3.0</tools-jackson.version>
     <plexus-utils.version>4.2.0</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
