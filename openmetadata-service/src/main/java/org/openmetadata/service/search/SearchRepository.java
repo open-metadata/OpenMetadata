@@ -1161,14 +1161,17 @@ public class SearchRepository {
   public void deleteIndex(IndexMapping indexMapping) {
     try {
       String indexName = indexMapping.getIndexName(clusterAlias);
-      if (searchClient.indexExists(indexName)) {
-        searchClient.deleteIndex(indexMapping);
-      } else {
-        Set<String> aliasTargets = searchClient.getIndicesByAlias(indexName);
+      // After a recreate reindex the canonical name is an alias over the rebuilt index. The exists
+      // check is true for aliases as well, and an index can't be deleted through its alias, so the
+      // alias targets have to be resolved first.
+      Set<String> aliasTargets = searchClient.getIndicesByAlias(indexName);
+      if (!aliasTargets.isEmpty()) {
         for (String target : aliasTargets) {
           searchClient.removeAliases(target, Set.of(indexName));
           searchClient.deleteIndex(target);
         }
+      } else if (searchClient.indexExists(indexName)) {
+        searchClient.deleteIndex(indexMapping);
       }
     } catch (Exception e) {
       LOG.error(
