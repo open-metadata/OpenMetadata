@@ -15,6 +15,7 @@ import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -200,7 +201,7 @@ class OpenSearchAggregationRbacTest {
     JsonNode query = json(sent.getFirst()).path("query");
     assertTrue(
         query.findValues("multi_match").stream()
-            .flatMap(match -> match.path("fields").valueStream())
+            .flatMap(match -> StreamSupport.stream(match.path("fields").spliterator(), false))
             .map(field -> field.asText().split("\\^", 2)[0])
             .anyMatch("description"::equals),
         () -> "Page aggregation must search the configured description field: " + query);
