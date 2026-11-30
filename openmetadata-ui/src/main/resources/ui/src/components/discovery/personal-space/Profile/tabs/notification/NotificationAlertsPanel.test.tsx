@@ -358,7 +358,11 @@ describe('NotificationAlertsPanel', () => {
     );
     (PaginationCardWithControls as jest.Mock).mockImplementation(
       ({ onPageChange }) => (
-        <button data-testid="go-to-page-2" onClick={() => onPageChange(2)} />
+        <button
+          aria-label="go to page 2"
+          data-testid="go-to-page-2"
+          onClick={() => onPageChange(2)}
+        />
       )
     );
 
@@ -426,7 +430,11 @@ describe('NotificationAlertsPanel', () => {
     );
     (PaginationCardWithControls as jest.Mock).mockImplementation(
       ({ onPageChange }) => (
-        <button data-testid="go-to-page-2" onClick={() => onPageChange(2)} />
+        <button
+          aria-label="go to page 2"
+          data-testid="go-to-page-2"
+          onClick={() => onPageChange(2)}
+        />
       )
     );
 
@@ -473,7 +481,11 @@ describe('NotificationAlertsPanel', () => {
     });
     (PaginationCardWithControls as jest.Mock).mockImplementation(
       ({ onPageChange }) => (
-        <button data-testid="go-to-page-3" onClick={() => onPageChange(3)} />
+        <button
+          aria-label="go to page 3"
+          data-testid="go-to-page-3"
+          onClick={() => onPageChange(3)}
+        />
       )
     );
 
