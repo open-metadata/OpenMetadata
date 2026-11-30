@@ -62,16 +62,16 @@ from metadata.utils.class_helper import (
 )
 from metadata.utils.helpers import datetime_to_ts
 from metadata.utils.logger import ingestion_logger, set_loggers_level
-from metadata.utils.telemetry import (
-    record_workflow_run,
-    setup_telemetry,
-    start_span,
-)
 from metadata.utils.operation_metrics import OperationMetricsState
 from metadata.utils.progress_tracker import ProgressTrackerState
 from metadata.utils.streamable_logger import (
     cleanup_streamable_logging,
     setup_streamable_logging_for_workflow,
+)
+from metadata.utils.telemetry import (
+    record_workflow_run,
+    setup_telemetry,
+    start_span,
 )
 from metadata.workflow.workflow_output_handler import WorkflowOutputHandler
 from metadata.workflow.workflow_resource_metrics import WorkflowResourceMetrics
@@ -385,10 +385,11 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
     def _record_telemetry(self, pipeline_state: PipelineState) -> None:
         """Report the run outcome as OpenTelemetry metrics. No-op unless export is enabled."""
         statuses = [step.get_status() for step in self.workflow_steps()]
+        end_ts = datetime_to_ts(datetime.now())
         record_workflow_run(
             workflow_type=type(self).__name__,
             state=pipeline_state.value,
-            duration_seconds=(datetime_to_ts(datetime.now()) - self._start_ts) / 1000,
+            duration_seconds=(end_ts - self._start_ts) / 1000 if end_ts is not None else 0.0,
             records=sum(len(status.records) for status in statuses),
             updated_records=sum(len(status.updated_records) for status in statuses),
             failures=sum(len(status.failures) for status in statuses),

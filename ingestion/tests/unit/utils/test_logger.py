@@ -169,15 +169,22 @@ class TestLogFormat:
         assert parsed["line"] == 42
         assert "trace_id" not in parsed
 
+    def test_json_formatter_strips_ansi_colour_codes(self):
+        from metadata.utils.logger import ANSI, JsonLogFormatter
+
+        message = f"{ANSI.BOLD.value}{ANSI.BRIGHT_CYAN.value}Workflow Success %: 100.0{ANSI.ENDC.value}"
+        out = JsonLogFormatter().format(self._record(message, ()))
+
+        assert json.loads(out)["message"] == "Workflow Success %: 100.0"
+        assert "u001b" not in out
+
     def test_json_formatter_includes_exception(self):
-        import sys
 
         from metadata.utils.logger import JsonLogFormatter
 
-        try:
+        with pytest.raises(ValueError, match="boom") as raised:
             raise ValueError("boom")
-        except ValueError:
-            record = self._record(exc_info=sys.exc_info())
+        record = self._record(exc_info=(raised.type, raised.value, raised.tb))
 
         assert "ValueError: boom" in json.loads(JsonLogFormatter().format(record))["exception"]
 

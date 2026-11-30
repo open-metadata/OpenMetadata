@@ -55,11 +55,20 @@ LOG_FORMAT_JSON = "json"
 SUPPORTED_LOG_FORMATS = (LOG_FORMAT_TEXT, LOG_FORMAT_JSON)
 
 
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _strip_ansi(text: str) -> str:
+    """Terminal colour codes mean nothing to a log collector; they only show up as \\u001b noise in JSON"""
+    return _ANSI_ESCAPE.sub("", text)
+
+
 class JsonLogFormatter(logging.Formatter):
     """
     Render each record as a single-line JSON object so log collectors can parse it
-    without multiline or regex rules. When an OpenTelemetry span is active, its
-    trace_id/span_id are added so logs can be correlated with traces.
+    without multiline or regex rules. ANSI colour codes are stripped from the text.
+    When an OpenTelemetry span is active, its trace_id/span_id are added so logs can
+    be correlated with traces.
     """
 
     def format(self, record: logging.LogRecord) -> str:
@@ -69,12 +78,12 @@ class JsonLogFormatter(logging.Formatter):
             "logger": record.name,
             "module": record.module,
             "line": record.lineno,
-            "message": record.getMessage(),
+            "message": _strip_ansi(record.getMessage()),
         }
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = _strip_ansi(self.formatException(record.exc_info))
         if record.stack_info:
-            payload["stack"] = self.formatStack(record.stack_info)
+            payload["stack"] = _strip_ansi(self.formatStack(record.stack_info))
         payload.update(_current_trace_context())
         return json.dumps(payload, default=str)
 

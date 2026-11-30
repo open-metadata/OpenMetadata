@@ -115,7 +115,7 @@ def test_service_name_default_does_not_override_env(monkeypatch, env, expected):
         monkeypatch.setenv(name, value)
 
     assert telemetry.setup_telemetry() is True
-    assert telemetry._tracer_provider.resource.attributes["service.name"] == expected  # noqa: SLF001
+    assert telemetry._tracer_provider.resource.attributes["service.name"] == expected
 
 
 def test_each_signal_is_exported_once_per_process():
@@ -149,7 +149,7 @@ def test_each_signal_is_exported_once_per_process():
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
     }
     try:
-        subprocess.run([sys.executable, "-c", script], env=env, check=True, timeout=120)  # noqa: S603
+        subprocess.run([sys.executable, "-c", script], env=env, check=True, timeout=120)
     finally:
         server.shutdown()
 

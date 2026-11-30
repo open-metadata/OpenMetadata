@@ -99,7 +99,7 @@ def setup_telemetry(service_name: str = DEFAULT_SERVICE_NAME) -> bool:
 
     protocol = os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc").strip().lower()
     if protocol not in ("grpc", "http/protobuf"):
-        logger.warning(f"Unsupported OTEL_EXPORTER_OTLP_PROTOCOL [{protocol}]; telemetry disabled.")
+        logger.warning("Unsupported OTEL_EXPORTER_OTLP_PROTOCOL [%s]; telemetry disabled.", protocol)
         return False
 
     try:
@@ -136,13 +136,13 @@ def setup_telemetry(service_name: str = DEFAULT_SERVICE_NAME) -> bool:
         trace.set_tracer_provider(tracer_provider)
         metrics.set_meter_provider(meter_provider)
     except Exception as exc:  # pylint: disable=broad-except
-        logger.warning(f"Could not initialise OpenTelemetry export: {exc}")
+        logger.warning("Could not initialise OpenTelemetry export: %s", exc)
         logger.debug("OpenTelemetry setup failure", exc_info=True)
         return False
 
     _tracer_provider = tracer_provider
     _meter_provider = meter_provider
-    logger.info(f"OpenTelemetry export enabled (protocol: {protocol})")
+    logger.info("OpenTelemetry export enabled (protocol: %s)", protocol)
     return True
 
 
@@ -180,9 +180,9 @@ def record_workflow_run(
     try:
         attributes = {"workflow.type": workflow_type, "workflow.state": state}
         _instrument("counter", "openmetadata.ingestion.workflow.runs", "{run}", "Workflow runs").add(1, attributes)
-        _instrument(
-            "histogram", "openmetadata.ingestion.workflow.duration", "s", "Workflow execution time"
-        ).record(duration_seconds, attributes)
+        _instrument("histogram", "openmetadata.ingestion.workflow.duration", "s", "Workflow execution time").record(
+            duration_seconds, attributes
+        )
         type_attributes = {"workflow.type": workflow_type}
         for name, value, description in (
             ("openmetadata.ingestion.records", records, "Records processed"),
