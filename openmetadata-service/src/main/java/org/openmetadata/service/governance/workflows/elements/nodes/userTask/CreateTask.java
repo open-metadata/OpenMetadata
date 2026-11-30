@@ -396,7 +396,17 @@ public class CreateTask implements TaskListener {
       Object payload) {
 
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    UUID requestedTaskId = resolveRequestedTaskId(delegateTask);
+    // Entity approval steps each create their own task; only a task lifecycle reuses its draft
+    // task. Without this, a later step in an entity workflow reopened the earlier step's task.
+    String workflowDefinitionId =
+        WorkflowVariableResolver.stringVariable(
+            delegateTask, WorkflowStartVariables.WORKFLOW_DEFINITION_ID);
+    UUID resolvedWorkflowDefinitionId =
+        resolveWorkflowDefinitionId(delegateTask, workflowDefinitionId);
+    UUID requestedTaskId =
+        TaskWorkflowLifecycleResolver.isEntityEventWorkflow(resolvedWorkflowDefinitionId)
+            ? null
+            : resolveRequestedTaskId(delegateTask);
     String taskName =
         WorkflowVariableResolver.stringVariable(delegateTask, WorkflowStartVariables.TASK_NAME);
     String taskDisplayName =
@@ -430,11 +440,6 @@ public class CreateTask implements TaskListener {
     String requestedUpdatedBy =
         WorkflowVariableResolver.stringVariable(
             delegateTask, WorkflowStartVariables.TASK_UPDATED_BY);
-    String workflowDefinitionId =
-        WorkflowVariableResolver.stringVariable(
-            delegateTask, WorkflowStartVariables.WORKFLOW_DEFINITION_ID);
-    UUID resolvedWorkflowDefinitionId =
-        resolveWorkflowDefinitionId(delegateTask, workflowDefinitionId);
     boolean workflowManagedDraftTask =
         WorkflowVariableResolver.booleanVariable(
             delegateTask, WorkflowStartVariables.TASK_WORKFLOW_MANAGED);

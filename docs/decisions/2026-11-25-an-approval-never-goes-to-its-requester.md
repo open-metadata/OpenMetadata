@@ -1,7 +1,7 @@
 # An approval never goes to its requester
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-25 (initial); v2 2026-11-27 (owner fallback)
+- **Revisions:** v1 2026-11-25 (initial); v2 2026-11-27 (owner fallback); v3 2026-11-30 (later approval step)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `WorkflowDefinitionResourceIT.test_editorWhoIsTheOnlyApproverIsNeverAskedToApprove`,
   `WorkflowDefinitionResourceIT.test_editorIsLeftOffTheApprovalWhenSomeoneElseCanApprove`,
@@ -51,10 +51,15 @@ every task, not only approvals. Guard: `TaskRepositoryAssigneesTest.neverFallsBa
 The workflow builder shows each strategy with its outcome, including the owner fallback, and on a
 task workflow (`noOp` trigger) shows `none` as sending the open task to the asset's owners.
 
-On 2.0 these outcomes hold for an entity workflow's first approval step. A later step reads the
-earlier step's task id: it counts as workflow-managed, copies that task's assignees and reuses that
-task, so under `none` it keeps a task open instead of approving. Main fixes this with the
-lifecycle-gate changes (#34693), which 2.0 does not have. The task's creator on 2.0 is the asset's
-last editor, so if someone other than the requester last edited the asset, the owner fallback skips
-that editor rather than the requester.
+On 2.0 the task's creator is the asset's last editor, so if someone other than the requester last
+edited the asset, the owner fallback skips that editor rather than the requester.
+
+## Amendment — 2026-11-30: a later approval step (2.0)
+
+A later approval step in an entity workflow read the earlier step's task id: it counted as
+workflow-managed, copied that task's assignees and reused that task, so under `none` it kept a task
+open instead of approving. As on main, a task id whose task belongs to an entity-event workflow no
+longer marks a step as a task workflow's or supplies its assignees, and each approval step in an
+entity-event workflow creates its own task. Guard:
+`WorkflowDefinitionResourceIT.test_secondApprovalStepWithNobodyToAskApprovesOnItsOwn`.
 
