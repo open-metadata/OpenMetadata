@@ -1216,7 +1216,7 @@ class PowerbiSource(DashboardServiceSource):
         """Value of a Power Query text parameter (`"VALUE" meta [IsParameterQuery=true, ...]`) of the dataset"""
         dataset = self.state.find_dataset(datamodel_entity.name.root)
         for dexpression in (dataset.expressions or []) if dataset else []:
-            if dexpression.name == name and dexpression.expression:
+            if dexpression.name == name and isinstance(dexpression.expression, str):
                 kw_match = re.search(r'^"([^"]+)"\s+meta', dexpression.expression)
                 if kw_match:
                     return kw_match.group(1)
