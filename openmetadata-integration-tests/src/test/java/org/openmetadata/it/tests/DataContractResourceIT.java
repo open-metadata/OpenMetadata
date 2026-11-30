@@ -10774,6 +10774,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                     .withName(ns.prefix("Marketing"))
                     .withDescription("Marketing domain")
                     .withDomainType(DomainType.AGGREGATE));
+    // Domain teardown also deletes its child data product.
+    ns.trackRoot(Entity.DOMAIN, marketingDomain);
     DataProduct salesProduct =
         client
             .dataProducts()
