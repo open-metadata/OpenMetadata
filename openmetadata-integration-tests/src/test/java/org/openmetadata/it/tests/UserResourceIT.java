@@ -132,6 +132,12 @@ import org.openmetadata.service.util.TokenUtil;
 @Execution(ExecutionMode.CONCURRENT)
 public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
+  /** The user picker searches this index, so a deleted user must leave it. */
+  @Test
+  void test_hardDeletedUser_leavesTheUserSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
+  }
+
   {
     // User CSV export/import is done through the Team endpoint, not User endpoint
     // The actual export is /v1/teams/name/{teamName}/export which exports users in that team

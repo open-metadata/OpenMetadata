@@ -6543,6 +6543,25 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     return client.search().query("*").index(getSearchIndexName()).execute();
   }
 
+  /**
+   * Hard deletes an indexed entity and waits for its search document to go: the pickers that
+   * search this index (owners, tags, glossary terms) must stop offering it.
+   */
+  protected void assertHardDeleteRemovesSearchDocument(TestNamespace ns) {
+    final String entityId = createEntity(createSearchRequest(ns)).getId().toString();
+    awaitSearchDocument(entityId, true);
+    hardDeleteEntity(entityId);
+    awaitSearchDocument(entityId, false);
+  }
+
+  private void awaitSearchDocument(String entityId, boolean isIndexed) {
+    Awaitility.await("search document " + entityId + (isIndexed ? " indexed" : " removed"))
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(120))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(isIndexed, searchForEntity(entityId).contains(entityId)));
+  }
+
   // ===================================================================
   // AUTHORIZATION TESTS
   // Equivalent to: post_delete_entity_as_bot, put_entityUpdate_as_non_owner_4xx,
