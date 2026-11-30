@@ -144,8 +144,8 @@ public final class TableConstraintSuggestion {
 
   /**
    * Refuses a resolution whose payload changes the task's suggestion type to or from {@code
-   * TableConstraint}. Approving is authorized for the type the task was filed with, so a changed
-   * type would write a table constraint on the right to edit a description.
+   * TableConstraint}. Approving is authorized for the task's current type, so a changed type would
+   * write a table constraint on the right to edit a description.
    */
   public static void requireSameSuggestionType(Task task, Object requestPayload) {
     if (task == null || task.getType() != TaskEntityType.Suggestion || requestPayload == null) {
@@ -232,6 +232,28 @@ public final class TableConstraintSuggestion {
     List<TableConstraint> constraints = new ArrayList<>(listOrEmpty(table.getTableConstraints()));
     constraints.add(constraint);
     return constraints;
+  }
+
+  /**
+   * The comment an approval leaves: the constraint the resolution adds, from the task's payload
+   * with the resolution's laid over it, or the equal constraint the table already has. A new value
+   * is not named, because it never changes the constraint.
+   */
+  public static String resolutionComment(Task task, Object requestPayload, String newValue) {
+    JsonNode merged =
+        JsonUtils.valueToTree(
+            TaskWorkflowHandler.mergeResolutionPayload(task, requestPayload, newValue));
+    TableConstraint constraint = constraintOf(merged);
+    boolean added = toAdd(loadTable(task), constraint).isPresent();
+    String prefix = added ? "Added table constraint" : "Table already has constraint";
+    return "%s: %s".formatted(prefix, describe(constraint));
+  }
+
+  private static String describe(TableConstraint constraint) {
+    String description =
+        "%s on %s".formatted(constraint.getConstraintType(), listOrEmpty(constraint.getColumns()));
+    List<String> referred = listOrEmpty(constraint.getReferredColumns());
+    return referred.isEmpty() ? description : "%s referring to %s".formatted(description, referred);
   }
 
   /** The constraint a task's {@code suggestedValue} carries. */

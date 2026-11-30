@@ -750,6 +750,40 @@ public class TaskTableConstraintSuggestionIT {
   }
 
   @Test
+  void approvingWithANewValueAddsTheFiledConstraintAndTheCommentNamesIt(TestNamespace ns) {
+    Table table = ownedTable(ns, "newvalue");
+    Task task =
+        file(
+            ns,
+            table,
+            "newvalue",
+            payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+    String otherConstraint = JsonUtils.pojoToJson(constraint(ConstraintType.PRIMARY_KEY, "id"));
+
+    Task approved =
+        SdkClients.user3Client()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue(otherConstraint));
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(table);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+    assertEquals(List.of("name"), constraints.get(0).getColumns());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(otherConstraint, stored.getResolution().getNewValue());
+    assertEquals(
+        List.of("Added table constraint: UNIQUE on [name]"),
+        stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+  }
+
+  @Test
   void theKeysOfAnOpenSuggestionCannotChangeAfterItIsFiled(TestNamespace ns) {
     Table table = ownedTable(ns, "frozen");
     Task task =
