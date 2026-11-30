@@ -3,9 +3,11 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-30 (initial)
 - **Deciders:** Adrià Manero
-- **Guard:** the "Check the boot jar carries every class the operator uses" step of
-  `.github/actions/java-k8s-operator-tests` (`jdeps --missing-deps`); reviewer for resources such
-  as `logback.xml` and `META-INF/services` files
+- **Guard:** two steps of `.github/actions/java-k8s-operator-tests` run on the boot jar:
+  `jdeps --missing-deps` for every class the operator's own code names, and `BootJarSmokeCheck`
+  for what it reaches through other libraries or `ServiceLoader` (the fabric8 HTTP client, the
+  Kubernetes Java client, Logback and `logback.xml`, Prometheus, cron-utils). Reviewer for
+  anything new beyond those
 - **Related:** #38753
 
 ## Context

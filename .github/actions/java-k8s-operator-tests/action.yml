@@ -30,6 +30,16 @@ runs:
           exit 1
         fi
 
+    # jdeps sees only the classes the operator's own code names. This loads, from the boot jar
+    # alone, what the operator reaches through other libraries or ServiceLoader: the fabric8 HTTP
+    # client, the Kubernetes Java client, Logback with the operator's logback.xml, Prometheus and
+    # cron-utils.
+    - name: Smoke-check the boot jar's runtime dependencies
+      shell: bash
+      run: |
+        java -cp openmetadata-k8s-operator/target/openmetadata-k8s-operator-*-boot.jar \
+          openmetadata-k8s-operator/src/test/java/org/openmetadata/operator/BootJarSmokeCheck.java
+
     - name: Run k8s-operator unit tests
       id: k8s-tests
       continue-on-error: true
