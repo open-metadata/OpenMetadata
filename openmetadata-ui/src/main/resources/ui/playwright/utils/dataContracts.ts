@@ -570,12 +570,8 @@ export const selectContractStatus = async (page: Page, status: string) => {
 };
 
 /**
- * Types `value` into a core Autocomplete with the field centred, then lets
- * chooseSelectOption own the click. The listbox is a non-modal popover that
- * closes on any ancestor scroll, including the one Playwright makes to bring
- * an option below the fold into view, and a one-shot option.click() then
- * waits out the whole test timeout on the detached node (run 46342111798).
- * The typed filter is Autocomplete state, so the ArrowDown reopen keeps it.
+ * Picks through chooseSelectOption, which reopens a scroll-closed popover.
+ * The typed filter is Autocomplete state, so its ArrowDown reopen keeps it.
  */
 const typeAndPickAutocompleteOption = async (
   page: Page,
