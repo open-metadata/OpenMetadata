@@ -9,6 +9,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+from metadata.data_quality.interface.sqlalchemy.sqa_test_suite_interface import SQATestSuiteInterface
 from metadata.ingestion.source.database.cloudberry.connection import CloudberryConnection
 from metadata.ingestion.source.database.cloudberry.lineage import CloudberryLineageSource
 from metadata.ingestion.source.database.cloudberry.metadata import CloudberrySource
@@ -23,4 +24,5 @@ ServiceSpec = BaseSpec(
     connection_class=get_class_path(CloudberryConnection),
     profiler_class=get_class_path(SQAProfilerInterface),
     sampler_class=get_class_path(SQASampler),
+    test_suite_class=get_class_path(SQATestSuiteInterface),
 )

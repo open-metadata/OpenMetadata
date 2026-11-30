@@ -44,9 +44,24 @@ CREATE TABLE "physical.metadata".compressed_row (id int, payload text)
 GRANT USAGE ON SCHEMA "physical.metadata" TO om_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA "physical.metadata" TO om_reader;
 
+CREATE SCHEMA data_quality;
+CREATE TABLE data_quality.checks (id int, amount numeric, label text, code text) DISTRIBUTED BY (id);
+INSERT INTO data_quality.checks VALUES
+    (1, 10, 'alpha', 'same'), (2, 20, 'beta', 'same'),
+    (3, NULL, 'bad9', 'third'), (4, 40, NULL, 'fourth');
+GRANT USAGE ON SCHEMA data_quality TO om_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA data_quality TO om_reader;
+
 \connect om_cloudberry_second
 CREATE SCHEMA physical_metadata;
 CREATE TABLE physical_metadata.compressed_row (id int, payload text)
     USING ao_row WITH (compresstype=zstd, compresslevel=3) DISTRIBUTED BY (id);
 GRANT USAGE ON SCHEMA physical_metadata TO om_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA physical_metadata TO om_reader;
+
+CREATE SCHEMA data_quality;
+CREATE TABLE data_quality.checks (id int, amount numeric, label text, code text)
+    USING ao_column DISTRIBUTED BY (id);
+INSERT INTO data_quality.checks VALUES (1, 10, 'alpha', 'first'), (2, 20, 'beta', 'second');
+GRANT USAGE ON SCHEMA data_quality TO om_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA data_quality TO om_reader;

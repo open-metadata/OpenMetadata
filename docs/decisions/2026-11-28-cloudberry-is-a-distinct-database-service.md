@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-28 (initial)
 - **Deciders:** gpby
-- **Guard:** `ingestion/tests/unit/source/database/cloudberry/test_connection.py`, `ingestion/tests/integration/cloudberry/test_catalog.py`, and `test_profiler.py` in the same integration directory; cross-language registration is guarded by reviewer
+- **Guard:** `ingestion/tests/unit/source/database/cloudberry/test_connection.py`, `ingestion/tests/integration/cloudberry/test_catalog.py`, `test_profiler.py`, and `test_data_quality.py` in the same integration directory; cross-language registration is guarded by reviewer
 - **Related:** [#38743](https://github.com/open-metadata/OpenMetadata/issues/38743), [PR #38744](https://github.com/open-metadata/OpenMetadata/pull/38744)
 
 ## Context
@@ -49,7 +49,9 @@ must use the same service identity.
   support. Do not route Cloudberry through the legacy Greenplum partition queries or add
   Cloudberry branches to the generic PostgreSQL connector.
 - Use the `POSTGRES` lineage dialect and PostgreSQL-qualified view definitions. Reuse the shared
-  SQLAlchemy profiler and sampler; view lineage does not imply database query-log ingestion.
+  SQLAlchemy profiler, sampler, and `SQATestSuiteInterface` for Data Quality. Resolve the database
+  from each tested table, including when the connection ingests multiple databases. View lineage
+  does not imply database query-log ingestion.
 - Store distribution columns as one `DIST_KEY` table constraint, preserving composite-key order.
   Random and replicated tables have no distribution-key constraint. Store supported heap/AO
   compression metadata in the standard `compressionEnabled`, `compressionCodec`, and
