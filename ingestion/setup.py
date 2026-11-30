@@ -380,6 +380,11 @@ plugins: dict[str, set[str]] = {
         "thrift-sasl~=0.4",
         "impyla~=0.24.0",
     },
+    "informix": {
+        # JDBC-only: the driver generation must match the server, and the
+        # bson jar is fetched alongside it. See informix/dialect.py.
+        "sqlalchemy-jdbcapi>=2.2.1,<3",
+    },
     "iomete": {
         "iomete-sqlalchemy>=1.0.22",
         # ADBC 1.13 requires Python >=3.11; retain 1.12 for Python 3.10 compatibility.
@@ -407,6 +412,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["giturlparse"],
         "python-liquid~=2.3",  # 3.x removed Template(source); Looker renders sql_table_name with it
     },
+    "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
     "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
@@ -538,6 +544,7 @@ test_unit = {
     "testcontainers",
     VERSIONS["factory-boy"],
     *plugins["exasol"],
+    *plugins["mcp"],
     *plugins["teradata"],
 }
 
