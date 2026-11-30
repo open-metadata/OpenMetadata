@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T03:20:37Z",
+  "generatedAt": "2026-11-30T03:13:54Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "44661891093",
-      "sourceSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "recordedAt": "2026-11-20T03:05:55Z"
-    },
     {
       "runId": "44856696294",
       "sourceSha": "0b8b4e875530e3a6cf20cc5f1638d77bbd72c484",
@@ -53,6 +48,11 @@
       "runId": "46216597406",
       "sourceSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
       "recordedAt": "2026-11-29T03:20:37Z"
+    },
+    {
+      "runId": "46342111798",
+      "sourceSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
+      "recordedAt": "2026-11-30T03:13:54Z"
     }
   ],
   "entries": {
@@ -77,16 +77,6 @@
       "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
       "hardFailure": false
     },
-    "Basic :: Features/TeamsHierarchy.spec.ts :: Add Nested Teams and Test TeamsSelectable \u203a Add teams in hierarchy": {
-      "observations": [
-        "44661891093"
-      ],
-      "project": "Basic",
-      "file": "Features/TeamsHierarchy.spec.ts",
-      "title": "Add Nested Teams and Test TeamsSelectable \u203a Add teams in hierarchy",
-      "lastSeenSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "hardFailure": false
-    },
     "ImportExport :: Pages/ODCSImportExport.spec.ts :: ODCS Import/Export \u203a Import ODCS with SLA, modify SLA via UI, export and verify SLA changes": {
       "observations": [
         "46098833241"
@@ -99,7 +89,6 @@
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "44661891093",
         "44856696294",
         "44976793294",
         "45101283550",
@@ -185,12 +174,13 @@
     },
     "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
       "observations": [
-        "44976793294"
+        "44976793294",
+        "46342111798"
       ],
       "project": "Knowledge Graph",
       "file": "Features/KnowledgeGraph.spec.ts",
       "title": "Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
-      "lastSeenSha": "78e4716b17be950e79e3634c49f0b52323d6732a",
+      "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
       "hardFailure": false
     },
     "Reindex :: Features/DataQuality/ProfilerSettingsAfterReindex.spec.ts :: Profiler settings survive a table reindex": {
@@ -216,7 +206,6 @@
     },
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog": {
       "observations": [
-        "44661891093",
         "44976793294",
         "45101283550"
       ],
@@ -248,16 +237,6 @@
       "lastSeenSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
       "hardFailure": true
     },
-    "chromium :: Features/AIMode/IncidentGroups.spec.ts :: AI mode Incident Manager \u2014 changing grouped incidents \u203a leaves assigned incidents as they are when acknowledging": {
-      "observations": [
-        "44661891093"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/IncidentGroups.spec.ts",
-      "title": "AI mode Incident Manager \u2014 changing grouped incidents \u203a leaves assigned incidents as they are when acknowledging",
-      "lastSeenSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "hardFailure": true
-    },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
       "observations": [
         "44976793294"
@@ -267,46 +246,6 @@
       "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
       "lastSeenSha": "78e4716b17be950e79e3634c49f0b52323d6732a",
       "hardFailure": false
-    },
-    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a Save & go saves the edits, then leaves": {
-      "observations": [
-        "44661891093"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/PersonaSettings.spec.ts",
-      "title": "Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a Save & go saves the edits, then leaves",
-      "lastSeenSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "hardFailure": true
-    },
-    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a breadcrumb and side nav ask first and Escape keeps the edits": {
-      "observations": [
-        "44661891093"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/PersonaSettings.spec.ts",
-      "title": "Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a breadcrumb and side nav ask first and Escape keeps the edits",
-      "lastSeenSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "hardFailure": true
-    },
-    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a footer Cancel asks in a popover and Discard returns to the persona detail": {
-      "observations": [
-        "44661891093"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/PersonaSettings.spec.ts",
-      "title": "Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a footer Cancel asks in a popover and Discard returns to the persona detail",
-      "lastSeenSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "hardFailure": true
-    },
-    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a modal close asks first and Discard closes the settings modal": {
-      "observations": [
-        "44661891093"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/PersonaSettings.spec.ts",
-      "title": "Persona settings \u2014 leaving an in-modal editor with unsaved changes \u203a modal close asks first and Discard closes the settings modal",
-      "lastSeenSha": "2cc8c5525582f44dd70ed861b2aef44ea0e0be1e",
-      "hardFailure": true
     },
     "chromium :: Features/ServiceAgentsRefresh.spec.ts :: Service Agents refresh \u203a should refetch the agents list and nothing else": {
       "observations": [
@@ -338,6 +277,16 @@
       "file": "Flow/AppBasic.spec.ts",
       "title": "should call installed app api and it should respond with 200",
       "lastSeenSha": "0b8b4e875530e3a6cf20cc5f1638d77bbd72c484",
+      "hardFailure": false
+    },
+    "chromium :: Pages/DataContractInheritance.spec.ts :: Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)": {
+      "observations": [
+        "46342111798"
+      ],
+      "project": "chromium",
+      "file": "Pages/DataContractInheritance.spec.ts",
+      "title": "Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)",
+      "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
       "hardFailure": false
     },
     "chromium :: Pages/DataContracts.spec.ts :: Data Contracts With Persona Store Procedure \u203a Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona": {
@@ -377,6 +326,7 @@
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
     "Ingestion :: Features/DataQuality/DataQuality.spec.ts :: Data Quality \u203a shows every section for a scheduled failed test case run",
     "Ingestion :: Features/IncidentManager.spec.ts :: Incident Manager \u203a Complete Incident lifecycle with table owner",
+    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
     "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog",
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason",
