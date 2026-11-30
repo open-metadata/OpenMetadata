@@ -1,20 +1,27 @@
 package org.openmetadata.service.glossary;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.enumProperty;
+import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.glossary;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.property;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.term;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 
 class GlossaryTermPropertyResolverTest {
+  private final Glossary base =
+      glossary("G", List.of(property("owner", GlossaryTermPropertyDatatype.STRING)));
   private final GlossaryTerm customer =
       term(
           "G.Customer",
@@ -24,99 +31,58 @@ class GlossaryTermPropertyResolverTest {
                   .withInheritable(false)),
           Map.of("regulatoryScope", List.of("GDPR"), "retentionDays", List.of("365")));
   private final GlossaryTerm email = term("G.Customer.Email", null, null);
-  private final GlossaryTerm work = term("G.Customer.Email.Work", null, null);
-  private final GlossaryTerm phone =
-      term("G.Customer.Phone", null, Map.of("regulatoryScope", List.of("CCPA")));
-  private final GlossaryTerm mobile =
-      term("G.Customer.Phone.Mobile", null, Map.of("regulatoryScope", List.of()));
+
+  private List<EffectiveGlossaryTermProperty> resolve(
+      final GlossaryTerm term, final List<GlossaryTerm> ancestors) {
+    return GlossaryTermPropertyResolver.resolve(term, ancestors, base, Map.of());
+  }
 
   @Test
-  void termWithNoEntryInheritsTheNearestEntryUpToTheDeclaringTerm() {
-    final List<EffectiveGlossaryTermProperty> effective =
-        GlossaryTermPropertyResolver.resolve(work, List.of(email, customer));
+  void definitionIsInheritedButTheValueIsNot() {
+    final EffectiveGlossaryTermProperty scope = resolve(email, List.of(customer)).getFirst();
 
-    assertEquals(1, effective.size());
-    final EffectiveGlossaryTermProperty scope = effective.getFirst();
     assertEquals("regulatoryScope", scope.getProperty().getName());
     assertTrue(scope.getInherited());
-    assertEquals(List.of("GDPR"), scope.getValues());
+    assertEquals(List.of(), scope.getValues());
     assertEquals("G.Customer", scope.getDeclaredBy().getFullyQualifiedName());
-    assertEquals("G.Customer", scope.getValuesFrom().getFullyQualifiedName());
   }
 
   @Test
-  void nonInheritablePropertyStaysOnTheDeclaringTerm() {
+  void termShowsOnlyItsOwnStoredValues() {
+    final EffectiveGlossaryTermProperty scope = resolve(customer, List.of()).getFirst();
+
+    assertEquals(List.of("GDPR"), scope.getValues());
+    assertFalse(scope.getInherited());
+  }
+
+  @Test
+  void nonInheritableTermPropertyStaysOnTheDeclaringTerm() {
     final List<String> onCustomer =
-        GlossaryTermPropertyResolver.resolve(customer, List.of()).stream()
-            .map(entry -> entry.getProperty().getName())
-            .toList();
+        resolve(customer, List.of()).stream().map(e -> e.getProperty().getName()).toList();
     final List<String> onEmail =
-        GlossaryTermPropertyResolver.resolve(email, List.of(customer)).stream()
-            .map(entry -> entry.getProperty().getName())
-            .toList();
+        resolve(email, List.of(customer)).stream().map(e -> e.getProperty().getName()).toList();
 
-    assertEquals(List.of("regulatoryScope", "retentionDays"), onCustomer);
-    assertEquals(List.of("regulatoryScope"), onEmail);
+    assertEquals(List.of("regulatoryScope", "retentionDays", "owner"), onCustomer);
+    assertEquals(List.of("regulatoryScope", "owner"), onEmail);
   }
 
   @Test
-  void ownEntryOverridesTheInheritedOne() {
-    final EffectiveGlossaryTermProperty scope =
-        GlossaryTermPropertyResolver.resolve(phone, List.of(customer)).getFirst();
+  void glossaryPropertyAppliesToEveryTermAndNamesTheGlossary() {
+    final EffectiveGlossaryTermProperty owner = resolve(email, List.of(customer)).getLast();
+
+    assertEquals("owner", owner.getProperty().getName());
+    assertEquals("G", owner.getDeclaredBy().getFullyQualifiedName());
+    assertTrue(owner.getInherited());
+  }
+
+  @Test
+  void aTermOffersNoValueForAnInheritedPropertyThatAnAncestorStores() {
+    final GlossaryTerm withOwnValue =
+        term("G.Customer.Phone", null, Map.of("regulatoryScope", List.of("CCPA")));
+
+    final EffectiveGlossaryTermProperty scope = resolve(withOwnValue, List.of(customer)).getFirst();
 
     assertEquals(List.of("CCPA"), scope.getValues());
-    assertEquals("G.Customer.Phone", scope.getValuesFrom().getFullyQualifiedName());
-    assertTrue(scope.getInherited());
-  }
-
-  @Test
-  void emptyListIsAnEntryThatClearsTheValue() {
-    final EffectiveGlossaryTermProperty scope =
-        GlossaryTermPropertyResolver.resolve(mobile, List.of(phone, customer)).getFirst();
-
-    assertEquals(List.of(), scope.getValues());
-    assertEquals("G.Customer.Phone.Mobile", scope.getValuesFrom().getFullyQualifiedName());
-  }
-
-  @Test
-  void termBelowAnEmptyListInheritsTheAbsence() {
-    final GlossaryTerm leaf = term("G.Customer.Phone.Mobile.Work", null, null);
-
-    final EffectiveGlossaryTermProperty scope =
-        GlossaryTermPropertyResolver.resolve(leaf, List.of(mobile, phone, customer)).getFirst();
-
-    assertEquals(List.of(), scope.getValues());
-    assertEquals("G.Customer.Phone.Mobile", scope.getValuesFrom().getFullyQualifiedName());
-  }
-
-  @Test
-  void ownPropertyWithNoEntryHasNoValueAndNoSource() {
-    final GlossaryTerm bare =
-        term("G.Bare", List.of(property("note", GlossaryTermPropertyDatatype.STRING)), null);
-
-    final EffectiveGlossaryTermProperty note =
-        GlossaryTermPropertyResolver.resolve(bare, List.of()).getFirst();
-
-    assertEquals(List.of(), note.getValues());
-    assertNull(note.getValuesFrom());
-    assertEquals(false, note.getInherited());
-  }
-
-  @Test
-  void entryOnATermAboveTheDeclaringTermIsIgnored() {
-    final GlossaryTerm root = term("G.Root", null, Map.of("regulatoryScope", List.of("CCPA")));
-    final GlossaryTerm declaring =
-        term(
-            "G.Root.Mid",
-            List.of(enumProperty("regulatoryScope", true, true, "GDPR", "CCPA")),
-            null);
-    final GlossaryTerm leaf = term("G.Root.Mid.Leaf", null, null);
-
-    final EffectiveGlossaryTermProperty scope =
-        GlossaryTermPropertyResolver.resolve(leaf, List.of(declaring, root)).getFirst();
-
-    assertEquals(List.of(), scope.getValues());
-    assertNull(scope.getValuesFrom());
   }
 
   @Test
@@ -127,15 +93,14 @@ class GlossaryTermPropertyResolverTest {
         term("G.A.B", List.of(property("Tier", GlossaryTermPropertyDatatype.INTEGER)), null);
     final GlossaryTerm leaf = term("G.A.B.C", null, null);
 
-    final List<EffectiveGlossaryTermProperty> effective =
-        GlossaryTermPropertyResolver.resolve(leaf, List.of(nearer, farther));
+    final List<EffectiveGlossaryTermProperty> effective = resolve(leaf, List.of(nearer, farther));
 
-    assertEquals(1, effective.size());
     assertEquals("G.A.B", effective.getFirst().getDeclaredBy().getFullyQualifiedName());
+    assertEquals(2, effective.size());
   }
 
   @Test
-  void ownDefinitionsComeFirstInDeclaredOrderThenAncestorsNearestFirst() {
+  void ownDefinitionsComeFirstThenAncestorsNearestFirstThenTheGlossary() {
     final GlossaryTerm top =
         term("G.T", List.of(property("fromTop", GlossaryTermPropertyDatatype.STRING)), null);
     final GlossaryTerm middle =
@@ -149,10 +114,35 @@ class GlossaryTermPropertyResolverTest {
             null);
 
     final List<String> names =
-        GlossaryTermPropertyResolver.resolve(own, List.of(middle, top)).stream()
-            .map(entry -> entry.getProperty().getName())
-            .toList();
+        resolve(own, List.of(middle, top)).stream().map(e -> e.getProperty().getName()).toList();
 
-    assertEquals(List.of("z", "a", "fromMiddle", "fromTop"), names);
+    assertEquals(List.of("z", "a", "fromMiddle", "fromTop", "owner"), names);
+  }
+
+  @Test
+  void referenceValuesWithoutAStoredTargetAreDropped() {
+    final UUID live = UUID.randomUUID();
+    final UUID gone = UUID.randomUUID();
+    final GlossaryTerm holder =
+        term(
+            "G.Holder",
+            List.of(
+                property("steward", GlossaryTermPropertyDatatype.ENTITY_REFERENCE)
+                    .withEntityTypes(java.util.Set.of("user"))
+                    .withMultiValued(true)),
+            Map.of("steward", List.of(live.toString(), gone.toString())));
+    final EntityReference user = new EntityReference().withId(live).withType("user");
+
+    final EffectiveGlossaryTermProperty steward =
+        GlossaryTermPropertyResolver.resolve(holder, List.of(), null, Map.of(live.toString(), user))
+            .getFirst();
+
+    assertEquals(List.of(live.toString()), steward.getValues());
+    assertEquals(List.of(user), steward.getReferences());
+  }
+
+  @Test
+  void plainPropertiesCarryNoReferences() {
+    assertNull(resolve(customer, List.of()).getFirst().getReferences());
   }
 }

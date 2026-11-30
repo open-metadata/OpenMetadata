@@ -52,6 +52,15 @@
         "type": "string"
       }
     },
+    "propertyDefinitions": {
+      "description": "Typed properties this glossary declares. They apply to every term in the glossary, at any depth.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/glossaryTermProperty.json"
+      },
+      "maxItems": 50,
+      "default": null
+    },
     "extension": {
       "description": "Entity extension data with custom attributes added to the entity.",
       "$ref": "../../type/basic.json#/definitions/entityExtension"

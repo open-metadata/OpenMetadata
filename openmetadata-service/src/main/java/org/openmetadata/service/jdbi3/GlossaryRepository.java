@@ -33,6 +33,7 @@ import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
@@ -56,6 +57,7 @@ import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.CsvUtil;
 import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.data.TermReference;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -78,6 +80,9 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryPropertyGuard;
+import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.ontology.RelationshipTypeResolver;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
@@ -93,8 +98,11 @@ import org.openmetadata.service.util.IntakeFormValidator;
 
 @Slf4j
 public class GlossaryRepository extends EntityRepository<Glossary> {
-  private static final String UPDATE_FIELDS = "";
-  private static final String PATCH_FIELDS = "";
+  private static final String PROPERTY_FIELDS = "propertyDefinitions";
+  private static final String UPDATE_FIELDS = PROPERTY_FIELDS;
+  private static final String PATCH_FIELDS = PROPERTY_FIELDS;
+  private final GlossaryPropertyGuard propertyGuard;
+  private final GlossaryTermPropertyImpacts propertyImpacts;
 
   public GlossaryRepository() {
     super(
@@ -104,6 +112,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         Entity.getCollectionDAO().glossaryDAO(),
         PATCH_FIELDS,
         UPDATE_FIELDS);
+    propertyGuard = new GlossaryPropertyGuard(Entity.getCollectionDAO());
+    propertyImpacts = new GlossaryTermPropertyImpacts(Entity.getCollectionDAO());
     quoteFqn = true;
     supportsSearch = true;
     renameAllowed = true;
@@ -121,6 +131,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   public void clearFields(Glossary glossary, Fields fields) {
     glossary.setTermCount(fields.contains("termCount") ? glossary.getTermCount() : null);
     glossary.withUsageCount(fields.contains("usageCount") ? glossary.getUsageCount() : null);
+    glossary.setPropertyDefinitions(
+        fields.contains("propertyDefinitions") ? glossary.getPropertyDefinitions() : null);
   }
 
   @Override
@@ -168,7 +180,35 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   }
 
   @Override
-  public void prepare(Glossary glossary, boolean update) {}
+  public void prepare(Glossary glossary, boolean update) {
+    propertyGuard.checkOnPrepare(glossary);
+  }
+
+  public GlossaryTermPropertyImpact getPropertyImpact(UUID glossaryId, String propertyName) {
+    Glossary glossary = Entity.getEntity(GLOSSARY, glossaryId, PROPERTY_FIELDS, Include.ALL);
+    return propertyImpacts.impact(
+        glossary.getFullyQualifiedName(), propertyName, glossary.getPropertyDefinitions());
+  }
+
+  /** The stored row carries no empty property container. */
+  @Override
+  protected ObjectNode storageJsonNode(Glossary entity) {
+    ObjectNode node = super.storageJsonNode(entity);
+    if (node.has(PROPERTY_FIELDS) && node.get(PROPERTY_FIELDS).isEmpty()) {
+      node.remove(PROPERTY_FIELDS);
+    }
+    return node;
+  }
+
+  @Override
+  protected Glossary prepareForVersionHistory(Glossary entity) {
+    if (entity.getPropertyDefinitions() == null || !entity.getPropertyDefinitions().isEmpty()) {
+      return entity;
+    }
+    Glossary copy = JsonUtils.deepCopy(entity, Glossary.class);
+    copy.setPropertyDefinitions(null);
+    return copy;
+  }
 
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
@@ -180,6 +220,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   public Set<String> getFieldsKeptByPut() {
     Set<String> kept = new HashSet<>(super.getFieldsKeptByPut());
     kept.add("mutuallyExclusive");
+    kept.add(PROPERTY_FIELDS);
     return Set.copyOf(kept);
   }
 
@@ -685,8 +726,41 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       compareAndUpdate("name", () -> updateName(updated));
+      updatePropertyDefinitions();
       // Mutually exclusive cannot be updated
       updated.setMutuallyExclusive(original.getMutuallyExclusive());
+    }
+
+    private void updatePropertyDefinitions() {
+      applyPutProtocolToDefinitions();
+      if (!Boolean.TRUE.equals(original.getDeleted())
+          && !Boolean.TRUE.equals(updated.getDeleted())) {
+        propertyGuard.checkEdit(original, updated);
+      }
+      if (nullOrEmpty(updated.getPropertyDefinitions())) {
+        updated.setPropertyDefinitions(null);
+      }
+      recordListChange(
+          PROPERTY_FIELDS,
+          listOrEmpty(original.getPropertyDefinitions()),
+          listOrEmpty(updated.getPropertyDefinitions()),
+          new ArrayList<>(),
+          new ArrayList<>(),
+          Objects::equals);
+      propertyGuard.purgeEntries(original, updated);
+    }
+
+    // The protocol of extension and style: a PUT that omits the list keeps the stored one, a PUT
+    // that sends one replaces it, and a bot PUT only adds to what is stored.
+    private void applyPutProtocolToDefinitions() {
+      if (operation.isPut()) {
+        updated.setPropertyDefinitions(
+            new ArrayList<>(
+                GlossaryTermPropertyPermissions.afterPut(
+                    original.getPropertyDefinitions(),
+                    updated.getPropertyDefinitions(),
+                    updatedByBot())));
+      }
     }
 
     public void updateName(Glossary updated) {
