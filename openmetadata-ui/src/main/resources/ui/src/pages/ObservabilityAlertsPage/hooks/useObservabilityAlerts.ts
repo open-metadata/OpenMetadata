@@ -33,8 +33,8 @@ import { getAllAlerts } from '../../../rest/alertsAPI';
 import observabilityRouterClassBase from '../../../utils/ObservabilityRouterClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import {
-  ALERT_TABLE_COLUMN_IDS,
   AlertTableColumn,
+  ALERT_TABLE_COLUMN_IDS,
 } from '../ObservabilityAlertsPage.constants';
 import {
   AlertPermission,
