@@ -1168,6 +1168,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       // Validate and Store Tags
       if (!dryRun && CommonUtil.nullOrEmpty(result.getFailedRequest())) {
         assignment.write(entityRepository, asset.getTags(), asset.getFullyQualifiedName());
+        invalidateCacheAfterTagMutation(asset.getEntityReference());
 
         searchRepository.updateEntity(ref);
         RdfUpdater.updateEntity(asset);
@@ -1182,6 +1183,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       // list.
       daoCollection.tagUsageDAO().deleteTagsByTarget(term.getFullyQualifiedName());
       applyTags(getUniqueTags(glossary.getTags()), term.getFullyQualifiedName());
+      invalidateCacheAfterTagMutation(term.getEntityReference());
 
       searchRepository.updateEntity(term.getEntityReference());
       RdfUpdater.updateEntity(term);
@@ -1241,6 +1243,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
     if (!dryRun && CommonUtil.nullOrEmpty(result.getFailedRequest())) {
       assignment.write(this, targetColumn.getTags(), columnFqn);
+      invalidateCacheAfterTagMutation(table.getEntityReference());
       searchRepository.updateEntity(table.getEntityReference());
       RdfUpdater.updateEntity(table);
     }
@@ -1471,6 +1474,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             .tagUsageDAO()
             .deleteTagsByTagAndTargetEntity(
                 term.getFullyQualifiedName(), asset.getFullyQualifiedName());
+        invalidateCacheAfterTagMutation(asset.getEntityReference());
       }
       success.add(new BulkResponse().withRequest(ref));
       result.setNumberOfRowsPassed(result.getNumberOfRowsPassed() + 1);
@@ -1511,6 +1515,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       daoCollection
           .tagUsageDAO()
           .deleteTagsByTagAndTargetEntity(term.getFullyQualifiedName(), columnFqn);
+      invalidateCacheAfterTagMutation(table.getEntityReference());
     }
     success.add(new BulkResponse().withRequest(columnRef));
     result.setNumberOfRowsPassed(result.getNumberOfRowsPassed() + 1);
@@ -2807,31 +2812,32 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   public RestUtil.PutResponse<GlossaryTerm> createOrUpdateForImport(
       UriInfo uriInfo, GlossaryTerm updated, String updatedBy) {
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      GlossaryTerm original = findByNameOrNull(updated.getFullyQualifiedName(), Include.ALL);
 
-    GlossaryTerm original = findByNameOrNull(updated.getFullyQualifiedName(), Include.ALL);
-
-    // Glossary term's parent can change which alters its FQN. If the FQN lookup fails, try
-    // locating the term by (glossary, name) combination.
-    if (original == null) {
-      try {
-        String existingTermString =
-            Entity.getCollectionDAO()
-                .glossaryTermDAO()
-                .getGlossaryTermByNameAndGlossaryIgnoreCase(
-                    updated.getGlossary().getFullyQualifiedName(), updated.getName());
-        if (existingTermString != null && !existingTermString.isEmpty()) {
-          original = JsonUtils.readValue(existingTermString, GlossaryTerm.class);
+      // Glossary term's parent can change which alters its FQN. If the FQN lookup fails, try
+      // locating the term by (glossary, name) combination.
+      if (original == null) {
+        try {
+          String existingTermString =
+              Entity.getCollectionDAO()
+                  .glossaryTermDAO()
+                  .getGlossaryTermByNameAndGlossaryIgnoreCase(
+                      updated.getGlossary().getFullyQualifiedName(), updated.getName());
+          if (existingTermString != null && !existingTermString.isEmpty()) {
+            original = JsonUtils.readValue(existingTermString, GlossaryTerm.class);
+          }
+        } catch (Exception ignored) {
         }
-      } catch (Exception ignored) {
       }
-    }
 
-    if (original == null) {
-      return new RestUtil.PutResponse<>(
-          Response.Status.CREATED, withHref(uriInfo, createNewEntity(updated)), ENTITY_CREATED);
-    }
+      if (original == null) {
+        return new RestUtil.PutResponse<>(
+            Response.Status.CREATED, withHref(uriInfo, createNewEntity(updated)), ENTITY_CREATED);
+      }
 
-    return updateForImport(uriInfo, original, updated, updatedBy);
+      return updateForImport(uriInfo, original, updated, updatedBy);
+    }
   }
 
   @Override
