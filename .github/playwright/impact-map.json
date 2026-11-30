@@ -1129,13 +1129,15 @@
       ]
     },
     {
-      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, and the drawer list with its delete dialog.",
+      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, the drawer list with its delete dialog, and the server's announcement repository and resource that decide who may write them.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/rest/announcementsAPI.ts",
         "openmetadata-ui/src/main/resources/ui/src/components/Modals/AnnouncementModal/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Announcement/**",
         "openmetadata-ui/src/main/resources/ui/src/components/common/AnnouncementsWidget/**",
-        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts"
+        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
       ],
       "projects": ["chromium"],
       "specs": [
