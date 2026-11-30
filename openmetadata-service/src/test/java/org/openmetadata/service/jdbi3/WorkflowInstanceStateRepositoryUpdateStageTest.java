@@ -1,7 +1,6 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -10,7 +9,6 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -19,7 +17,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.governance.workflows.Stage;
-import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
 import org.openmetadata.schema.governance.workflows.WorkflowInstanceState;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -28,12 +25,9 @@ import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 
 /**
- * Unit tests for {@link WorkflowInstanceStateRepository#updateStage}. The method derives the
- * persisted {@link WorkflowInstance.WorkflowStatus} from specific keys in the variables map: the
- * canonical {@code failure} and {@code global_exception} keys, plus a defensive {@code status}
- * fallback so failure recorders that wrote {@code status=FAILED} (the historical contract) still
- * persist a failure. These tests lock in that contract so the cross-component mismatch that
- * silently persisted failures as FINISHED cannot return.
+ * {@link WorkflowInstanceStateRepository#updateStage} derives the persisted status only from the
+ * {@code failure} and {@code global_exception} keys; the synthetic failure rows the stage and
+ * failure listeners write must use them, or they are stored as FINISHED and shown as completed.
  */
 class WorkflowInstanceStateRepositoryUpdateStageTest {
 
@@ -98,122 +92,43 @@ class WorkflowInstanceStateRepositoryUpdateStageTest {
   }
 
   @Test
-  void aStatusOfFailedPersistsAsFailure() {
-    // The exact map WorkflowInstanceStageListener's catch block used to send.
+  void aStageHistoryWriteFailurePersistsAsExceptionWithItsMessage() {
+    // The map WorkflowInstanceStageListener's catch block writes for the <stage>_failed row.
     Map<String, Object> failureData = new HashMap<>();
-    failureData.put("status", "FAILED");
-    failureData.put("error", "boom");
-    failureData.put("errorClass", "RuntimeException");
+    failureData.put(globalException(), "Deadlock found when trying to get lock");
+    failureData.put("error", "Deadlock found when trying to get lock");
+    failureData.put("errorClass", "UnableToExecuteStatementException");
 
     repository.updateStage(stageId, 10L, failureData);
 
-    assertEquals(WorkflowStatus.FAILURE, storedState().getStatus());
+    WorkflowInstanceState state = storedState();
+    assertEquals(WorkflowStatus.EXCEPTION, state.getStatus());
+    assertEquals("Deadlock found when trying to get lock", state.getException());
   }
 
   @Test
-  void aStatusOfFailedWithExceptionDetailsPersistsAsFailure() {
-    // The exact map WorkflowFailureListener.addFailureStage used to send.
+  void aWorkflowLevelFailurePersistsAsExceptionWithItsMessage() {
+    // The map WorkflowFailureListener.addFailureStage writes for the workflowFailureListener row.
     Map<String, Object> stageData = new HashMap<>();
-    stageData.put("status", "FAILED");
+    stageData.put(globalException(), "job blew up");
     stageData.put("failureType", "JOB_EXECUTION_FAILURE");
     stageData.put("processInstanceId", "process-instance");
     stageData.put("exception", "job blew up");
 
     repository.updateStage(stageId, 10L, stageData);
 
-    assertEquals(WorkflowStatus.FAILURE, storedState().getStatus());
-  }
-
-  @Test
-  void theEnumValueFailureIsHonoredLikeTheLegacyFailedAlias() {
-    repository.updateStage(
-        stageId, 10L, variables(Map.of(Workflow.STATUS_VARIABLE_KEY, "FAILURE")));
-
-    assertEquals(WorkflowStatus.FAILURE, storedState().getStatus());
-  }
-
-  @Test
-  void aStatusOfExceptionPersistsAsException() {
-    repository.updateStage(
-        stageId, 10L, variables(Map.of(Workflow.STATUS_VARIABLE_KEY, "EXCEPTION")));
-
-    assertEquals(WorkflowStatus.EXCEPTION, storedState().getStatus());
-  }
-
-  @Test
-  void aStatusOfFinishedLeavesTheStageFinished() {
-    repository.updateStage(
-        stageId, 10L, variables(Map.of(Workflow.STATUS_VARIABLE_KEY, "FINISHED")));
-
-    assertEquals(WorkflowStatus.FINISHED, storedState().getStatus());
-  }
-
-  @Test
-  void aNonFailureStatusValueIsNotHonoredAsATerminalStageStatus() {
-    // updateStage records a stage's terminal state; the status fallback only escalates to a
-    // failure/error status, never to RUNNING / SUPERSEDED / CANCELLED.
-    for (String value : List.of("RUNNING", "SUPERSEDED", "CANCELLED")) {
-      store(WorkflowStatus.RUNNING);
-      repository.updateStage(stageId, 10L, variables(Map.of(Workflow.STATUS_VARIABLE_KEY, value)));
-      assertEquals(WorkflowStatus.FINISHED, storedState().getStatus(), "status=" + value);
-    }
-  }
-
-  @Test
-  void anUnrecognizedStatusValueLeavesTheStageFinished() {
-    repository.updateStage(stageId, 10L, variables(Map.of(Workflow.STATUS_VARIABLE_KEY, "NOPE")));
-
-    assertEquals(WorkflowStatus.FINISHED, storedState().getStatus());
-  }
-
-  @Test
-  void theFailureVariableTakesPrecedenceOverTheStatusFallback() {
-    Map<String, Object> vars = new HashMap<>();
-    vars.put(Workflow.FAILURE_VARIABLE, true);
-    vars.put(Workflow.STATUS_VARIABLE_KEY, "EXCEPTION");
-
-    repository.updateStage(stageId, 10L, vars);
-
-    assertEquals(WorkflowStatus.FAILURE, storedState().getStatus());
-  }
-
-  @Test
-  void theGlobalExceptionTakesPrecedenceOverTheStatusFallback() {
-    Map<String, Object> vars = new HashMap<>();
-    vars.put(
-        WorkflowVariableHandler.getNamespacedVariableName(
-            Workflow.GLOBAL_NAMESPACE, Workflow.EXCEPTION_VARIABLE),
-        "sink exploded");
-    vars.put(Workflow.STATUS_VARIABLE_KEY, "FAILED");
-
-    repository.updateStage(stageId, 10L, vars);
-
     WorkflowInstanceState state = storedState();
     assertEquals(WorkflowStatus.EXCEPTION, state.getStatus());
-    assertEquals("sink exploded", state.getException());
+    assertEquals("job blew up", state.getException());
   }
 
   @Test
-  void theStatusFallbackDoesNotOverwriteAnExceptionFieldSetByTheGlobalExceptionKey() {
-    Map<String, Object> vars = new HashMap<>();
-    vars.put(
-        WorkflowVariableHandler.getNamespacedVariableName(
-            Workflow.GLOBAL_NAMESPACE, Workflow.EXCEPTION_VARIABLE),
-        "from-global-exception");
-    vars.put(Workflow.STATUS_VARIABLE_KEY, "FAILED");
+  void aProcessVariableNamedStatusDoesNotDecideTheStageStatus() {
+    // A normal stage end passes every process variable; a variable that happens to be called
+    // "status" must not turn a completed stage into a failed one.
+    repository.updateStage(stageId, 10L, variables(Map.of("status", "Failed")));
 
-    repository.updateStage(stageId, 10L, vars);
-
-    assertEquals("from-global-exception", storedState().getException());
-  }
-
-  @Test
-  void theStatusFallbackSetsOnlyTheStatusAndLeavesTheExceptionFieldNull() {
-    repository.updateStage(stageId, 10L, variables(Map.of(Workflow.STATUS_VARIABLE_KEY, "FAILED")));
-
-    WorkflowInstanceState state = storedState();
-    assertEquals(WorkflowStatus.FAILURE, state.getStatus());
-    assertNull(state.getException());
+    assertEquals(WorkflowStatus.FINISHED, storedState().getStatus());
   }
 
   @Test
@@ -241,6 +156,11 @@ class WorkflowInstanceStateRepositoryUpdateStageTest {
                 .withId(stageId)
                 .withStage(new Stage().withName(STAGE_NAME))
                 .withStatus(status)));
+  }
+
+  private static String globalException() {
+    return WorkflowVariableHandler.getNamespacedVariableName(
+        Workflow.GLOBAL_NAMESPACE, Workflow.EXCEPTION_VARIABLE);
   }
 
   private static Map<String, Object> variables(Map<String, Object> vars) {

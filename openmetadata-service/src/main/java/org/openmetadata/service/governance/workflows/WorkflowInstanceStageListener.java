@@ -1,9 +1,12 @@
 package org.openmetadata.service.governance.workflows;
 
+import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.STAGE_INSTANCE_STATE_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
+import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -95,8 +98,13 @@ public class WorkflowInstanceStageListener implements JavaDelegate {
                     workflowName,
                     System.currentTimeMillis());
 
+            // EXCEPTION, not FAILURE: this catch only guards the stage-history write, so the
+            // node itself ran. WorkflowInstanceRepository.finalEndState fails the run on any
+            // FAILURE stage, which would report a run whose work succeeded as failed.
             java.util.Map<String, Object> failureData = new java.util.HashMap<>();
-            failureData.put(FAILURE_VARIABLE, true);
+            failureData.put(
+                getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE),
+                Optional.ofNullable(exc.getMessage()).orElse(exc.getClass().getSimpleName()));
             failureData.put("error", exc.getMessage());
             failureData.put("errorClass", exc.getClass().getSimpleName());
 
