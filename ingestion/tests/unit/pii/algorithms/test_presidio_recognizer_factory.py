@@ -864,6 +864,7 @@ def test_local_personal_date_factory_preserves_configuration(language):
         confidenceThreshold=0.8,
         recognizerConfig=RecognizerConfig(
             root=PredefinedRecognizer(
+                type="predefined",
                 name=PredefinedRecognizerName.PersonalDateRecognizer,
                 context=["geburtsdatum"],
                 supportedLanguage=language,
@@ -885,7 +886,9 @@ def test_generic_date_factory_remains_independent():
     config = Recognizer(
         name="generic-date",
         enabled=True,
-        recognizerConfig=RecognizerConfig(root=PredefinedRecognizer(name=PredefinedRecognizerName.DateRecognizer)),
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(type="predefined", name=PredefinedRecognizerName.DateRecognizer)
+        ),
     )
     assert isinstance(PresidioRecognizerFactory.create_recognizer(config), ValidatedDateRecognizer)
 
@@ -896,7 +899,9 @@ def test_factory_skips_unsupported_local_personal_date_entities(entities, caplog
         name="invalid-personal-date",
         enabled=True,
         recognizerConfig=RecognizerConfig(
-            root=PredefinedRecognizer(name=PredefinedRecognizerName.PersonalDateRecognizer, supportedEntities=entities)
+            root=PredefinedRecognizer(
+                type="predefined", name=PredefinedRecognizerName.PersonalDateRecognizer, supportedEntities=entities
+            )
         ),
     )
     assert PresidioRecognizerFactory.create_recognizer(config) is None

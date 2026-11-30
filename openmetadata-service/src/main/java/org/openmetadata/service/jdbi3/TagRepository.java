@@ -27,10 +27,13 @@ import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 import static org.openmetadata.service.util.EntityUtil.getId;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +70,7 @@ import org.openmetadata.service.search.InheritedFieldEntitySearch;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldQuery;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
 import org.openmetadata.service.search.PropagationDescriptor;
+import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -74,6 +78,7 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -83,13 +88,19 @@ public class TagRepository extends EntityRepository<Tag> {
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
   public TagRepository() {
+    this(true);
+  }
+
+  protected TagRepository(boolean registerEntity) {
     super(
         TagResource.TAG_COLLECTION_PATH,
         Entity.TAG,
         Tag.class,
         Entity.getCollectionDAO().tagDAO(),
         "",
-        "");
+        "",
+        Set.of(),
+        registerEntity);
     supportsSearch = true;
     renameAllowed = true;
     onlyReviewersDeleteInReview = true;
@@ -268,17 +279,136 @@ public class TagRepository extends EntityRepository<Tag> {
   }
 
   /**
-   * Heals seeded Tags: system recognizers the Tag lost - or that a later release added - are put
-   * back by name, and a provider knocked off the seeded value is restored. A recognizer that is
-   * still there is never touched, so user edits to it survive.
+   * Heals seeded tags by name and restores their provider. NonSensitive additionally upgrades the
+   * exact released date pair and preserves deliberate absence of its affected default slots.
    */
   public void reconcileSeededTags(List<Tag> seedTags) {
     for (Tag seedTag : listOrEmpty(seedTags)) {
       try {
-        reconcileSeededTag(seedTag);
+        if ("PII.NonSensitive".equals(seedTag.getFullyQualifiedName())) {
+          final Tag locator = findByNameOrNull(seedTag.getFullyQualifiedName(), ALL);
+          if (locator != null) {
+            reconcilePersonalDateTag(seedTag, locator.getId());
+          }
+        } else {
+          reconcileSeededTag(seedTag);
+        }
       } catch (Exception e) {
         LOG.warn("Failed to reconcile seeded tag {}", seedTag.getFullyQualifiedName(), e);
       }
+    }
+  }
+
+  /** Raw JSON is required here to preserve absent fields, own flags and feedback exactly. */
+  protected final void reconcilePersonalDateTag(Tag seedTag, UUID id) {
+    boolean finished = false;
+    for (int attempt = 0; attempt < 2 && !finished; attempt++) {
+      finished = executeInTransaction(() -> reconcilePersonalDateAttempt(seedTag, id));
+    }
+    if (!finished) {
+      LOG.warn("Personal-date defaults skipped: conflict for {}", seedTag.getFullyQualifiedName());
+    }
+  }
+
+  private boolean reconcilePersonalDateAttempt(Tag seedTag, UUID id) {
+    final String snapshot = dao.findJsonByIdForUpdate(id, NON_DELETED);
+    boolean finished = true;
+    if (snapshot != null) {
+      final JsonNode parsed = JsonUtils.readTree(snapshot);
+      if (parsed instanceof ObjectNode raw && isLiveSeedRow(raw, seedTag, id)) {
+        final TagPersonalDateUpgrade.Result transition = TagPersonalDateUpgrade.apply(raw);
+        final ObjectNode updated = transition.tag();
+        healUnrelatedPersonalDateDefaults(updated, seedTag);
+        if (!updated.equals(raw)) {
+          finished = persistPersonalDateDefaults(seedTag, id, snapshot, updated);
+        }
+        if (finished) {
+          logPersonalDateTransition(seedTag, transition.reason());
+        }
+      }
+    }
+    return finished;
+  }
+
+  private boolean isLiveSeedRow(ObjectNode raw, Tag seedTag, UUID id) {
+    return !raw.path("deleted").asBoolean(false)
+        && id.toString().equals(raw.path("id").asText())
+        && seedTag.getFullyQualifiedName().equals(raw.path("fullyQualifiedName").asText());
+  }
+
+  private void healUnrelatedPersonalDateDefaults(ObjectNode updated, Tag seedTag) {
+    final JsonNode existing = updated.path("recognizers");
+    if (existing.isArray() || existing.isMissingNode() || existing.isNull()) {
+      final Set<String> names = new HashSet<>();
+      existing.forEach(entry -> names.add(entry.path("name").asText()));
+      final List<Recognizer> missing =
+          systemRecognizers(seedTag).stream()
+              .filter(entry -> !TagPersonalDateUpgrade.AFFECTED_NAMES.contains(entry.getName()))
+              .filter(entry -> !names.contains(entry.getName()))
+              .toList();
+      if (!missing.isEmpty()) {
+        final ArrayNode entries =
+            existing.isArray() ? (ArrayNode) existing : updated.putArray("recognizers");
+        missing.forEach(
+            entry ->
+                entries.add(
+                    JsonUtils.valueToTree(
+                        JsonUtils.deepCopy(entry, Recognizer.class).withId(UUID.randomUUID()))));
+      }
+    }
+    if (seedTag.getProvider() != null) {
+      updated.set("provider", JsonUtils.valueToTree(seedTag.getProvider()));
+    }
+  }
+
+  private boolean persistPersonalDateDefaults(
+      Tag seedTag, UUID id, String snapshot, ObjectNode updated) {
+    final String fqn = seedTag.getFullyQualifiedName();
+    final boolean committed =
+        dao.updateIfMatches(
+                dao.getTableName(),
+                dao.getNameHashColumn(),
+                fqn,
+                id.toString(),
+                JsonUtils.pojoToJson(updated),
+                snapshot)
+            == 1;
+    if (committed) {
+      invalidateCacheForEntity(TAG, id, fqn);
+      final EntityReference locator =
+          new EntityReference().withType(TAG).withId(id).withFullyQualifiedName(fqn);
+      PostCommitActionQueue.runOrDefer(() -> refreshPersonalDateSearch(locator));
+    }
+    return committed;
+  }
+
+  private void refreshPersonalDateSearch(EntityReference locator) {
+    try {
+      if (getSearchRepository() == null) {
+        throw new IllegalStateException("Search repository unavailable during seed reconciliation");
+      }
+      getSearchRepository().updateEntity(locator);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Personal-date search synchronization outstanding for {}; inspect search retry queue and repair before rollout",
+          locator.getFullyQualifiedName(),
+          e);
+      SearchIndexRetryQueue.enqueue(
+          locator.getId().toString(),
+          locator.getFullyQualifiedName(),
+          TAG,
+          SearchIndexRetryQueue.failureReason("personal-date-default-upgrade", e));
+    }
+  }
+
+  private void logPersonalDateTransition(Tag seedTag, String reason) {
+    if ("mixed_version_default_collision".equals(reason)) {
+      LOG.warn(
+          "Personal-date defaults skipped for {}: {}; stop old servers and repair conflicting defaults explicitly; no rules deleted",
+          seedTag.getFullyQualifiedName(),
+          reason);
+    } else {
+      LOG.info("Personal-date defaults for {}: {}", seedTag.getFullyQualifiedName(), reason);
     }
   }
 

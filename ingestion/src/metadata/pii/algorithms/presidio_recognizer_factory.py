@@ -215,16 +215,16 @@ class PresidioRecognizerFactory:
         recognizer: Recognizer,
     ) -> EntityRecognizer | None:
         """Create a custom recognizer with user-defined logic."""
-        if (
-            config.name.value == "PersonalDateRecognizer"
-            and config.supportedEntities
-            and [entity.value for entity in config.supportedEntities] != ["DATE_TIME"]
-        ):
-            logger.warning(
-                "Skipping recognizer %s: PersonalDateRecognizer supports only DATE_TIME", recognizer.name.root
-            )
-            return None
         try:
+            if (
+                config.name.value == "PersonalDateRecognizer"
+                and config.supportedEntities
+                and [entity.value for entity in config.supportedEntities] != ["DATE_TIME"]
+            ):
+                logger.warning(
+                    "Skipping recognizer %s: PersonalDateRecognizer supports only DATE_TIME", recognizer.name.root
+                )
+                return None
             predefined_class = (
                 PersonalDateRecognizer
                 if config.name.value == "PersonalDateRecognizer"

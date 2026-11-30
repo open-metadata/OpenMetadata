@@ -1063,6 +1063,7 @@ class TestTagProcessorMultiClassification:
                 TagLabelFactory.create(
                     parent="General",
                     name="Date",
+                    source=TagSource.Classification,
                 )
             ],
         )
@@ -1372,7 +1373,7 @@ def test_explicit_generic_date_configuration_still_tags_operational_date(classif
 
 
 @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any, ClassificationLanguage.de])
-def test_configured_personal_date_language_uses_one_nlp_pass_per_keyed_leaf(shipped_pii, language, monkeypatch):
+def test_configured_personal_date_language_reuses_nlp_parse_across_keyed_leaves(shipped_pii, language, monkeypatch):
     classification = _shipped_classification(shipped_pii)
     tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
     config = tag.recognizers[0].recognizerConfig.root
@@ -1380,19 +1381,53 @@ def test_configured_personal_date_language_uses_one_nlp_pass_per_keyed_leaf(ship
     config.context = ["geburtsdatum"]
     effective = ClassificationLanguage.en if language is ClassificationLanguage.any else language
     engine = load_nlp_engine(classification_language=effective)
-    original = engine.process_text
+    engine_class = type(engine)
+    original = engine_class.process_text
     calls = []
 
-    def process(text, lang):
+    def process(self, text, lang):
         calls.append((text, lang))
-        return original(text, lang)
+        return original(self, text, lang)
 
-    monkeypatch.setattr(engine, "process_text", process)
+    monkeypatch.setattr(engine_class, "process_text", process)
     column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
     processor = _processor(classification, [tag], language)
     labels = processor.create_column_tag_labels(column, [{"created_at": "1990-04-12", "geburtsdatum": "1990-04-12"}])
     assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
-    assert calls == [("1990-04-12", effective.value), ("1990-04-12", effective.value)]
+    assert calls == [("1990-04-12", effective.value)]
+
+
+@pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
+@pytest.mark.parametrize("first_key", ["dob", "created_at"])
+def test_shared_nlp_memo_preserves_each_leaf_personal_context(shipped_pii, language, first_key, monkeypatch):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag.recognizers[0].recognizerConfig.root.supportedLanguage = language
+    column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
+    engine = load_nlp_engine(classification_language=ClassificationLanguage.en)
+    engine_class = type(engine)
+    original = engine_class.process_text
+    calls = []
+
+    def process(self, text, lang):
+        calls.append((text, lang))
+        return original(self, text, lang)
+
+    monkeypatch.setattr(engine_class, "process_text", process)
+    memo = {}
+    text = "1990-04-12T01:02:03Z"
+    second_key = "created_at" if first_key == "dob" else "dob"
+    base_trace = None
+    for keys in [(first_key,), (second_key,), (), (first_key,), (second_key,)]:
+        analyzer = TagAnalyzer(tag, column, engine, language, nlp_artifacts_memo=memo)
+        analysis = analyzer.analyze([text], value_contexts=[keys])
+        assert bool(analysis.recognizer_results) == (keys == ("dob",))
+        base = memo[("en", text)]
+        assert not hasattr(base, "mapping_keys")
+        if base_trace is None:
+            base_trace = base.to_json()
+        assert base.to_json() == base_trace
+    assert calls == [(text, "en")]
 
 
 @pytest.mark.parametrize(
@@ -1526,7 +1561,7 @@ def test_invalid_personal_date_entity_configuration_does_not_abort_other_rules()
                 target=Target.content,
                 recognizerConfig=PredefinedRecognizerFactory.create(name=name, context=[], supportedEntities=entities),
             )
-            for name, entities in [(Name.PersonalDateRecognizer, ["PERSON"]), (Name.EmailRecognizer, ["EMAIL_ADDRESS"])]
+            for name, entities in [(Name.PersonalDateRecognizer, ["PERSON"]), (Name.EmailRecognizer, [])]
         ],
     )
     column = Column(name="notes", fullyQualifiedName="db.schema.table.notes", dataType=DataType.STRING)

@@ -11,7 +11,8 @@
  *  limitations under the License.
  */
 /**
- * Built-in recognizer definition. See
+ * Built-in recognizer definition, including OpenMetadata PersonalDateRecognizer and
+ * upstream Presidio recognizers. See
  * https://github.com/microsoft/presidio/tree/04920aafbb2958b7359183bf5a72af627cdb2808/presidio-analyzer/presidio_analyzer/predefined_recognizers
  */
 export interface PredefinedRecognizer {
@@ -67,6 +68,7 @@ export enum Name {
     ItVatCodeRecognizer = "ItVatCodeRecognizer",
     MedicalLicenseRecognizer = "MedicalLicenseRecognizer",
     NhsRecognizer = "NhsRecognizer",
+    PersonalDateRecognizer = "PersonalDateRecognizer",
     PhoneRecognizer = "PhoneRecognizer",
     PlPeselRecognizer = "PlPeselRecognizer",
     SgFinRecognizer = "SgFinRecognizer",

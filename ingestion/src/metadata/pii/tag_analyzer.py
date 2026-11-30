@@ -10,7 +10,7 @@ from presidio_analyzer import (
     RecognizerRegistry,
     RecognizerResult,
 )
-from presidio_analyzer.nlp_engine import NlpEngine
+from presidio_analyzer.nlp_engine import NlpArtifacts, NlpEngine
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from pydantic import BaseModel
 
@@ -48,6 +48,8 @@ TARGET_MAP = {
 
 _NAMED_ENTITY_TYPES = frozenset({"PERSON", "LOCATION", "NRP"})
 _MIN_DISTINCT_UNCONTEXTUALIZED_NER_MATCHES = 2
+# Keeps the first N parses and evicts none: ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
+NLP_ARTIFACTS_MEMO_MAX_SIZE = 500
 
 
 def _column_fqn_named_by(entity_link: str) -> str | None:
@@ -146,11 +148,24 @@ class TagAnalyzer:
         column: Column,
         nlp_engine: NlpEngine,
         language: ClassificationLanguage = ClassificationLanguage.en,
+        nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] | None = None,
     ):
         self.tag = tag
         self._column = column
         self._nlp_engine = nlp_engine
         self._language = language
+        # spaCy parsing dominates classification CPU and does not depend on the tag, so the
+        # analyzers of one column share a memo instead of re-parsing every sample value per tag.
+        self._nlp_artifacts_memo = {} if nlp_artifacts_memo is None else nlp_artifacts_memo
+
+    def _nlp_artifacts(self, value: str, language: str, nlp_engine: NlpEngine) -> NlpArtifacts:
+        key = (language, value)
+        artifacts = self._nlp_artifacts_memo.get(key)
+        if artifacts is None:
+            artifacts = nlp_engine.process_text(value, language)
+            if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
+                self._nlp_artifacts_memo[key] = artifacts
+        return artifacts
 
     def should_skip_recognizer(self, exception_list: list[RecognizerException]):
         # Compare FQNs rather than links: splitting the column FQN on every dot to build its link broke
@@ -276,20 +291,20 @@ class TagAnalyzer:
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
         return evidence
 
-    @staticmethod
     def _analyze_value(
+        self,
         analyzer: AnalyzerEngine,
         value: str,
         language: str,
         context: list[str] | None,
         mapping_keys: tuple[str, ...],
     ) -> list[RecognizerResult]:
+        artifacts = self._nlp_artifacts(value, language, analyzer.nlp_engine)
         if mapping_keys:
-            artifacts = MappingKeyNlpArtifacts(analyzer.nlp_engine.process_text(value, language), mapping_keys)
-            return analyzer.analyze(
-                value, language=language, context=context, return_decision_process=True, nlp_artifacts=artifacts
-            )
-        return analyzer.analyze(value, language=language, context=context, return_decision_process=True)
+            artifacts = MappingKeyNlpArtifacts(artifacts, mapping_keys)
+        return analyzer.analyze(
+            value, language=language, context=context, return_decision_process=True, nlp_artifacts=artifacts
+        )
 
     def _analyze_upper_cased_names(
         self,
