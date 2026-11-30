@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
@@ -171,7 +171,18 @@ jest.mock('../../Modals/EntityNameModal/EntityNameModal.component', () =>
 );
 
 jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
-  jest.fn().mockReturnValue(null)
+  jest.fn(
+    ({
+      onSubmit,
+    }: {
+      onSubmit: (style: { color?: string; iconURL?: string }) => void;
+    }) => (
+      <button
+        data-testid="icon-color-submit"
+        onClick={() => onSubmit({ color: '#ff0000', iconURL: 'new.svg' })}
+      />
+    )
+  )
 );
 
 // Captures the `createPermission` prop directly instead of driving antd's real Dropdown
@@ -399,5 +410,29 @@ describe('DomainDetails lifecycle stage', () => {
     render(suffix);
 
     expect(screen.getByText('Draft')).toBeInTheDocument();
+  });
+});
+
+describe('DomainDetails style save', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockPermissions(ENTITY_PERMISSIONS);
+  });
+
+  it('keeps the cover image when the icon and color are saved', async () => {
+    const coverImage = { url: '/cover.png', position: '-10%' };
+    renderComponent({
+      domain: { ...MOCK_DOMAIN, style: { color: '#000000', coverImage } },
+    });
+
+    fireEvent.click(await screen.findByTestId('icon-color-submit'));
+
+    await waitFor(() =>
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          style: { color: '#ff0000', iconURL: 'new.svg', coverImage },
+        })
+      )
+    );
   });
 });

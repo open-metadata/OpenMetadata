@@ -81,20 +81,30 @@ const EditCoverImageModal: FC<EditCoverImageModalProps> = ({
     setIsDirty(true);
   };
 
+  const uploadCover = async (): Promise<string | undefined> => {
+    if (!value || 'url' in value) {
+      return value?.url;
+    }
+    const { onImageUpload } =
+      imageClassBase.getBlockEditorAttachmentProps() ?? {};
+    try {
+      return await onImageUpload?.(value.file, entityType, entityFqn);
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+
+      throw error;
+    }
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      let url = value && 'url' in value ? value.url : undefined;
-      if (value && 'file' in value) {
-        const { onImageUpload } =
-          imageClassBase.getBlockEditorAttachmentProps() ?? {};
-        url = await onImageUpload?.(value.file, entityType, entityFqn);
-      }
+      const url = await uploadCover();
       await onSave(
         url ? { url, position: value?.position?.y || undefined } : undefined
       );
-    } catch (error) {
-      showErrorToast(error as AxiosError);
+    } catch {
+      // Upload errors are toasted above; onSave (the page's onUpdate) toasts its own.
     } finally {
       setIsSaving(false);
     }
@@ -182,6 +192,7 @@ const EditCoverImageModal: FC<EditCoverImageModalProps> = ({
     <ModalOverlay
       isOpen
       isDismissable={!isSaving}
+      isKeyboardDismissDisabled={isSaving}
       onOpenChange={(isOpen) => !isOpen && onCancel()}>
       <Modal>
         <Dialog

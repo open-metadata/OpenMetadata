@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
@@ -152,6 +158,21 @@ jest.mock('../../../hooks/useMarketplaceStore', () => {
 jest.mock('../../../rest/dataProductAPI', () => ({
   getDataProductPortsView: jest.fn().mockResolvedValue({ data: [] }),
 }));
+jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
+  jest.fn(
+    ({
+      onSubmit,
+    }: {
+      onSubmit: (style: { color?: string; iconURL?: string }) => void;
+    }) => (
+      <button
+        data-testid="icon-color-submit"
+        onClick={() => onSubmit({ color: '#ff0000', iconURL: 'new.svg' })}
+      />
+    )
+  )
+);
+
 jest.mock('../../../rest/contractAPI', () => ({
   getContractByEntityId: jest.fn().mockResolvedValue(null),
 }));
@@ -530,5 +551,37 @@ describe('DataProductsDetailsPage — contract latest-result button', () => {
     expect(
       screen.queryByTestId('data-contract-latest-result-btn')
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('DataProductsDetailsPage — style save', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockPermissions(ENTITY_PERMISSIONS);
+  });
+
+  it('keeps the cover image when the icon and color are saved', async () => {
+    const coverImage = { url: '/cover.png', position: '-10%' };
+    const onUpdate = jest.fn().mockResolvedValue(undefined);
+    render(
+      <DataProductsDetailsPage
+        {...defaultProps}
+        dataProduct={{
+          ...mockDataProduct,
+          style: { color: '#000000', coverImage },
+        }}
+        onUpdate={onUpdate}
+      />
+    );
+
+    fireEvent.click(await screen.findByTestId('icon-color-submit'));
+
+    await waitFor(() =>
+      expect(onUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          style: { color: '#ff0000', iconURL: 'new.svg', coverImage },
+        })
+      )
+    );
   });
 });

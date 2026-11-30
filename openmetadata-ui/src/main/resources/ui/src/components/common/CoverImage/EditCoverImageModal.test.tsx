@@ -18,6 +18,11 @@ import EditCoverImageModal, {
 } from './EditCoverImageModal';
 
 const mockOnImageUpload = jest.fn();
+const mockShowErrorToast = jest.fn();
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: (...args: unknown[]) => mockShowErrorToast(...args),
+}));
 
 jest.mock('../../BlockEditor/Extensions/image/ImageClassBase', () => ({
   __esModule: true,
@@ -63,6 +68,19 @@ const renderModal = (props: Partial<EditCoverImageModalProps> = {}) => {
   );
 
   return { onSave };
+};
+
+const selectFile = async () => {
+  const file = new File(['img'], 'engineering-cover.png', {
+    type: 'image/png',
+  });
+  const input = screen
+    .getByTestId('cover-image-upload-empty-zone')
+    .querySelector('input[type="file"]') as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [file] } });
+  await screen.findByText('engineering-cover.png');
+
+  return file;
 };
 
 describe('EditCoverImageModal', () => {
@@ -137,5 +155,42 @@ describe('EditCoverImageModal', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(undefined));
 
     expect(mockOnImageUpload).not.toHaveBeenCalled();
+  });
+
+  it('keeps the modal open and toasts once when the upload fails', async () => {
+    const uploadError = new Error('upload failed');
+    mockOnImageUpload.mockRejectedValue(uploadError);
+    const { onSave } = renderModal();
+    await selectFile();
+
+    fireEvent.click(screen.getByTestId('edit-cover-save'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('edit-cover-save')).toBeEnabled()
+    );
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(mockShowErrorToast).toHaveBeenCalledTimes(1);
+    expect(mockShowErrorToast).toHaveBeenCalledWith(uploadError);
+    expect(screen.getByTestId('edit-cover-image-modal')).toBeInTheDocument();
+  });
+
+  it('leaves the save error toast to onSave and re-enables Save', async () => {
+    const onSave = jest.fn().mockRejectedValue(new Error('patch failed'));
+    renderModal({
+      coverImage: { url: 'https://example.com/cover.png' },
+      onSave,
+    });
+
+    fireEvent.click(screen.getByTestId('edit-cover-remove'));
+    fireEvent.click(screen.getByTestId('edit-cover-save'));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(undefined));
+    await waitFor(() =>
+      expect(screen.getByTestId('edit-cover-save')).toBeEnabled()
+    );
+
+    expect(mockShowErrorToast).not.toHaveBeenCalled();
+    expect(screen.getByTestId('edit-cover-image-modal')).toBeInTheDocument();
   });
 });
