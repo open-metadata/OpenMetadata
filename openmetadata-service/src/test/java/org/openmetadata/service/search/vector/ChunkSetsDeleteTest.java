@@ -17,10 +17,10 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.service.search.vector.AbstractVectorIndexService.ChunkHeader;
-import org.openmetadata.service.search.vector.AbstractVectorIndexService.DocVersion;
-import org.openmetadata.service.search.vector.AbstractVectorIndexService.MemoryKind;
-import org.openmetadata.service.search.vector.AbstractVectorIndexService.StoredChunks;
+import org.openmetadata.service.search.vector.ChunkSetStore.ChunkHeader;
+import org.openmetadata.service.search.vector.ChunkSetStore.DocVersion;
+import org.openmetadata.service.search.vector.ChunkSetStore.MemoryKind;
+import org.openmetadata.service.search.vector.ChunkSetStore.StoredChunks;
 
 /**
  * The deletes of many chunk sets, against an index that answers each bulk item as a cluster does:

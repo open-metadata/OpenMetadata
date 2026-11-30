@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.service.search.vector.AbstractVectorIndexService.DocVersion;
+import org.openmetadata.service.search.vector.ChunkSetStore.DocVersion;
 import org.openmetadata.service.search.vector.VectorIndexService.ChunkSetsBounded;
 
 /**

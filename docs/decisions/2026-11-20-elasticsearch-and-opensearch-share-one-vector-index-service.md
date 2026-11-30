@@ -62,7 +62,9 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
 ## Decision
 
 - **One implementation.** `AbstractVectorIndexService` holds every behaviour that does not depend
-  on the engine. It talks to the cluster through REST JSON only.
+  on the engine. It talks to the cluster through REST JSON only. It reads and writes each entity's
+  chunk set through `ChunkSetStore`, which owns the header reads, the conditional writes of chunk 0
+  and the retry of every by-id chunk request, and decides nothing about when a set is written.
 - **An engine class supplies its dialect and nothing else**: how to send a request, the chunk index
   settings, the mapping of the embedding field and the kNN search body. OpenSearch maps
   `knn_vector`. Elasticsearch maps `dense_vector` with cosine similarity and searches with a
