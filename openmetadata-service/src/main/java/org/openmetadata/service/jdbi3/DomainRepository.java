@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
@@ -133,21 +134,27 @@ public class DomainRepository extends EntityRepository<Domain> {
   public static boolean isWithinAnyDomain(Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
     boolean within = !Collections.disjoint(domainIds, scopeDomainIds);
     if (!within && !domainIds.isEmpty() && !scopeDomainIds.isEmpty()) {
-      Set<String> scopeFqns = domainFqns(scopeDomainIds);
+      Map<UUID, String> fqnById = domainFqnsById(domainIds, scopeDomainIds);
       within =
-          domainFqns(domainIds).stream()
-              .anyMatch(
-                  fqn ->
-                      scopeFqns.stream()
-                          .anyMatch(scope -> FullyQualifiedName.isParent(fqn, scope)));
+          domainIds.stream()
+              .map(fqnById::get)
+              .anyMatch(fqn -> isUnderAny(fqn, scopeDomainIds.stream().map(fqnById::get)));
     }
     return within;
   }
 
-  private static Set<String> domainFqns(Set<UUID> domainIds) {
-    return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(domainIds), ALL).stream()
-        .map(EntityReference::getFullyQualifiedName)
-        .collect(Collectors.toSet());
+  private static boolean isUnderAny(String fqn, Stream<String> scopeFqns) {
+    return fqn != null
+        && scopeFqns.anyMatch(scope -> scope != null && FullyQualifiedName.isParent(fqn, scope));
+  }
+
+  private static Map<UUID, String> domainFqnsById(Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
+    Set<UUID> allIds = new HashSet<>(domainIds);
+    allIds.addAll(scopeDomainIds);
+    return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(allIds), ALL).stream()
+        .collect(
+            Collectors.toMap(
+                EntityReference::getId, EntityReference::getFullyQualifiedName, (a, b) -> a));
   }
 
   @Override
@@ -566,6 +573,16 @@ public class DomainRepository extends EntityRepository<Domain> {
       }
     }
     return message.toString();
+  }
+
+  @Override
+  protected void entitySpecificCleanup(String deletedBy, Domain domain) {
+    super.entitySpecificCleanup(deletedBy, domain);
+    // Outside a cascade (the root, after its subtree is gone) only this domain is still deleting.
+    DomainHardDeleteContext context = domainHardDeleteSubtree.get();
+    dataProductRepository()
+        .detachConflictsOfDeletedDomain(
+            domain.getId(), context == null ? Set.of(domain.getId()) : context.deletingDomainIds);
   }
 
   private void cleanupOldDomain(EntityReference ref, String fromEntity, Relationship relationship) {

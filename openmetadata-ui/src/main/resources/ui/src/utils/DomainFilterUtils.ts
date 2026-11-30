@@ -166,24 +166,7 @@ export const getQueryFilterForDomain = (domainFqn: string) => {
   return {
     query: {
       bool: {
-        must: [
-          {
-            bool: {
-              should: [
-                {
-                  term: {
-                    'domains.fullyQualifiedName': domainFqn,
-                  },
-                },
-                {
-                  prefix: {
-                    'domains.fullyQualifiedName': `${domainFqn}.`,
-                  },
-                },
-              ],
-            },
-          },
-        ],
+        must: [{ bool: { should: getDomainSubtreeClauses(domainFqn) } }],
         must_not: [
           {
             terms: {
@@ -209,24 +192,7 @@ export const getQueryFilterForDataProducts = (domainFqn: string) => {
   return {
     query: {
       bool: {
-        must: [
-          {
-            bool: {
-              should: [
-                {
-                  term: {
-                    'domains.fullyQualifiedName': domainFqn,
-                  },
-                },
-                {
-                  prefix: {
-                    'domains.fullyQualifiedName': `${domainFqn}.`,
-                  },
-                },
-              ],
-            },
-          },
-        ],
+        must: [{ bool: { should: getDomainSubtreeClauses(domainFqn) } }],
       },
     },
   };
