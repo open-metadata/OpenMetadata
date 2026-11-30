@@ -249,3 +249,37 @@ def test_date_only_label_separator_uses_own_configured_terms(artifacts):
     text = "1990-04-12:geburtsdatum"
     results = recognize(rec, text, artifacts)
     assert {text[r.start : r.end] for r in results} == {"1990-04-12"}
+
+
+@pytest.mark.parametrize("fraction", ["", ".1", ".12", ".1234", ".12345"])
+@pytest.mark.parametrize("offset", ["", "Z", "+02:00", "+0200", "-0430"])
+def test_iso_offsets_and_fraction_lengths_preserve_full_candidate(fraction, offset, artifacts):
+    date_text = f"1990-04-12T01:02:03{fraction}{offset}"
+    text = f"dob: {date_text}"
+    rec = PersonalDateRecognizer()
+    results = recognize(rec, text, artifacts)
+    assert {text[result.start : result.end] for result in results} == {date_text}
+    assert all(result.score == 1.0 for result in results)
+    assert all(
+        result.recognition_metadata[presidio_constants.RECOGNIZER_METADATA_IDENTIFIER] == rec.id for result in results
+    )
+    assert recognize(rec, date_text, artifacts, context=["created_at"]) == []
+
+
+@pytest.mark.parametrize(
+    "date_text",
+    [
+        "1990-02-31T01:02:03+0200",
+        "1990-04-12T24:00:00+0200",
+        "1990-04-12T25:02:03.1+0200",
+        "1990-04-12T01:60:03.12+0200",
+        "1990-04-12T01:02:60.1234+0200",
+        "1990-04-12T01:02:03.12345+2400",
+        "1990-04-12T01:02:03.1+0260",
+        "1990-04-12T01:02:03.1234567+0200",
+        "1990-04-12T01:02:03.12+0200junk",
+        "1990-04-12T01:02:03.1234+02:xx",
+    ],
+)
+def test_invalid_iso_offsets_and_fractions_do_not_admit_prefix(date_text, artifacts):
+    assert recognize(PersonalDateRecognizer(), f"dob: {date_text}", artifacts) == []

@@ -12,9 +12,9 @@
 
 import re
 from copy import copy
-from datetime import datetime
 from itertools import pairwise
 
+from dateutil.parser import isoparse
 from presidio_analyzer import AnalysisExplanation, EntityRecognizer, RecognizerResult
 from presidio_analyzer.nlp_engine import NlpArtifacts
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
@@ -130,7 +130,7 @@ class PersonalDateRecognizer(EntityRecognizer):
             candidates += self._spacy.analyze(text, ["DATE_TIME"], nlp_artifacts)
         for match in _ISO_DATETIME.finditer(text, 0, MAX_NLP_TEXT_LENGTH):
             try:
-                datetime.fromisoformat(match.group().replace("Z", "+00:00"))
+                isoparse(match.group())
             except ValueError:
                 continue
             candidates.append(
