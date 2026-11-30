@@ -63,7 +63,7 @@ export const TABLE_HEADER = [
 const documentationOf = (header: string[]) => ({
   summary: 'CSV columns',
   headers: header.map((name) => ({
-    name: name.replace('*', ''),
+    name: name.replace(/\*/g, ''),
     required: name.endsWith('*'),
     description: name,
     examples: [],
