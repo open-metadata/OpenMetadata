@@ -24,7 +24,6 @@ import { Direction } from '../generated/api/data/ontologyConceptQuery';
 import { AssetType } from '../generated/api/data/updateOntologyConceptBinding';
 import { OntologyChangeSetState } from '../generated/entity/data/ontologyChangeSet';
 import APIClient from './axiosClient';
-import { NATIVE_EXPORT_EXTENSIONS } from './ontologyExport.constants';
 import {
   activateOntologyRelease,
   captureOntologyRelease,
@@ -66,6 +65,7 @@ import {
   undoOntologyChangeSet,
   upsertInferenceRule,
 } from './ontologyAPI';
+import { NATIVE_EXPORT_EXTENSIONS } from './ontologyExport.constants';
 
 jest.mock('./axiosClient', () => ({
   delete: jest.fn(),

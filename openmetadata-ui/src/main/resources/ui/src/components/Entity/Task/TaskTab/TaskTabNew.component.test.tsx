@@ -473,6 +473,31 @@ jest.mock('../MetadataCompletionTask/MetadataCompletionTask', () => ({
   default: jest.fn().mockReturnValue(<p>MetadataCompletionTask</p>),
 }));
 
+// A transition form's data, as a person fills it in. While it is set, the
+// payload fields are one button that submits it; otherwise the real fields render.
+let mockFilledPayload: Record<string, unknown> | undefined;
+jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
+  const actual = jest.requireActual(
+    '../../../../pages/TasksPage/shared/TaskPayloadSchemaFields'
+  );
+
+  return {
+    __esModule: true,
+    default: (props: {
+      onChange: (payload: Record<string, unknown>) => void;
+    }) =>
+      mockFilledPayload ? (
+        <button
+          data-testid="fill-payload"
+          onClick={() => props.onChange(mockFilledPayload as never)}>
+          fill
+        </button>
+      ) : (
+        <actual.default {...props} />
+      ),
+  };
+});
+
 const mockProps = {
   task: MOCK_TASK,
   owners: [],
@@ -1845,6 +1870,212 @@ describe('TaskTabNew Component', () => {
         MOCK_TASK_WITH_COMMENT.id,
         true
       );
+    });
+  });
+});
+
+describe('TaskTabNew resolving a workflow task with a form', () => {
+  const CONSTRAINT = '{"constraintType":"UNIQUE","columns":["name"]}';
+  const transition = (id: 'approve' | 'reject', extra = {}) => ({
+    id,
+    label: id === 'approve' ? 'Approve' : 'Reject',
+    resolutionType:
+      id === 'approve'
+        ? TaskResolutionType.Approved
+        : TaskResolutionType.Rejected,
+    targetStageId: id,
+    targetTaskStatus:
+      id === 'approve' ? TaskEntityStatus.Approved : TaskEntityStatus.Rejected,
+    requiresComment: true,
+    ...extra,
+  });
+  const suggestion = (suggestionType: string, payload: object): Task => ({
+    ...MOCK_WORKFLOW_TASK,
+    type: TaskEntityType.Suggestion,
+    category: TaskCategory.MetadataUpdate,
+    payload: { suggestionType, ...payload } as Task['payload'],
+  });
+  const constraintTask = (id: 'approve' | 'reject', extra = {}) => ({
+    ...suggestion('TableConstraint', {
+      fieldPath: 'tableConstraints',
+      suggestedValue: CONSTRAINT,
+    }),
+    availableTransitions: [transition(id, extra)],
+  });
+  const formSchema = (
+    properties: Record<string, unknown>,
+    transitionForms?: Record<string, unknown>
+  ) => ({
+    name: 'TableConstraintSuggestion',
+    taskType: TaskEntityType.Suggestion,
+    taskCategory: TaskCategory.MetadataUpdate,
+    formSchema: { type: 'object', properties },
+    uiSchema: {},
+    transitionForms,
+  });
+
+  const submit = async (
+    task: Task,
+    schema: ReturnType<typeof formSchema>,
+    filled: Record<string, unknown>
+  ) => {
+    const { useAuth } = require('../../../../hooks/authHooks');
+    const {
+      getResolvedTaskFormSchema,
+    } = require('../../../../utils/TaskFormSchemaUtils');
+    const { resolveTask } = require('../../../../rest/tasksAPI');
+
+    useAuth.mockReturnValue({ isAdminUser: true });
+    getResolvedTaskFormSchema.mockResolvedValue(schema);
+    mockFilledPayload = filled;
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={task} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+    });
+    await act(async () => {
+      const fillButtons = await screen.findAllByTestId('fill-payload');
+      fireEvent.click(fillButtons[fillButtons.length - 1]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('label.ok'));
+    });
+
+    return resolveTask as jest.Mock;
+  };
+
+  afterEach(() => {
+    mockFilledPayload = undefined;
+  });
+
+  it('rejects a constraint suggestion with a comment sent once and no payload', async () => {
+    const resolveTask = await submit(
+      constraintTask('reject'),
+      formSchema({ suggestedValue: { type: 'string' } }),
+      {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+        newDescription: 'a default',
+        comment: 'Not unique',
+      }
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+    const [, body] = resolveTask.mock.calls[0];
+
+    expect(body).toEqual({
+      transitionId: 'reject',
+      resolutionType: 'Rejected',
+      comment: 'Not unique',
+      newValue: CONSTRAINT,
+    });
+    expect(body.payload).toBeUndefined();
+  });
+
+  it('approves a constraint suggestion with a comment and only the keys its form declares', async () => {
+    const resolveTask = await submit(
+      constraintTask('approve', { formRef: 'approveForm' }),
+      formSchema(
+        { suggestedValue: { type: 'string' } },
+        {
+          approveForm: {
+            formSchema: {
+              type: 'object',
+              properties: { reasoning: { type: 'string' } },
+            },
+          },
+        }
+      ),
+      {
+        fieldPath: 'tableConstraints',
+        suggestedValue: CONSTRAINT,
+        reasoning: 'Checked',
+        newDescription: 'a default',
+        comment: 'Looks right',
+      }
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+    expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+      transitionId: 'approve',
+      resolutionType: 'Approved',
+      comment: 'Looks right',
+      newValue: CONSTRAINT,
+      payload: { reasoning: 'Checked' },
+    });
+  });
+
+  it('keeps a comment in the payload when the transition form declares it', async () => {
+    const resolveTask = await submit(
+      constraintTask('reject', { formRef: 'rejectForm' }),
+      formSchema(
+        {},
+        {
+          rejectForm: {
+            formSchema: {
+              type: 'object',
+              properties: {
+                comment: { type: 'string' },
+                reasoning: { type: 'string' },
+              },
+            },
+          },
+        }
+      ),
+      { comment: 'Not unique', reasoning: 'Seen', suggestedValue: CONSTRAINT }
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+    expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+      transitionId: 'reject',
+      resolutionType: 'Rejected',
+      comment: 'Not unique',
+      newValue: CONSTRAINT,
+      payload: { comment: 'Not unique', reasoning: 'Seen' },
+    });
+  });
+
+  it.each([
+    [
+      'a description suggestion',
+      suggestion('Description', {
+        fieldPath: 'description',
+        suggestedValue: 'A new description',
+      }),
+    ],
+    [
+      'a tag suggestion',
+      suggestion('Tag', {
+        fieldPath: 'columns.id.tags',
+        suggestedValue: '[]',
+      }),
+    ],
+  ])('sends %s the whole form data, as before', async (_name, base) => {
+    const filled = {
+      fieldPath: 'x',
+      suggestedValue: 'filled',
+      newDescription: 'a default',
+      comment: 'Fine',
+    };
+    const resolveTask = await submit(
+      { ...base, availableTransitions: [transition('reject')] },
+      formSchema({ suggestedValue: { type: 'string' } }),
+      filled
+    );
+
+    await waitFor(() => expect(resolveTask).toHaveBeenCalledTimes(1));
+
+    expect(resolveTask).toHaveBeenCalledWith(MOCK_WORKFLOW_TASK.id, {
+      transitionId: 'reject',
+      resolutionType: 'Rejected',
+      comment: 'Fine',
+      newValue: expect.anything(),
+      payload: filled,
     });
   });
 });
