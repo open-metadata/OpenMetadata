@@ -169,6 +169,28 @@ class TestLogFormat:
         assert parsed["line"] == 42
         assert "trace_id" not in parsed
 
+    def test_json_formatter_includes_stack_info(self):
+        from metadata.utils.logger import JsonLogFormatter
+
+        record = self._record()
+        record.stack_info = "Stack (most recent call last):\n  File 'workflow.py', line 1, in run"
+
+        parsed = json.loads(JsonLogFormatter().format(record))
+
+        assert "File 'workflow.py'" in parsed["stack"]
+
+    def test_json_formatter_works_without_opentelemetry(self, monkeypatch):
+        import sys
+
+        from metadata.utils.logger import JsonLogFormatter
+
+        monkeypatch.setitem(sys.modules, "opentelemetry", None)
+
+        parsed = json.loads(JsonLogFormatter().format(self._record()))
+
+        assert parsed["message"] == "hello world"
+        assert "trace_id" not in parsed
+
     def test_json_formatter_strips_ansi_colour_codes(self):
         from metadata.utils.logger import ANSI, JsonLogFormatter
 

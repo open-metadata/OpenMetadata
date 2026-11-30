@@ -118,6 +118,85 @@ def test_service_name_default_does_not_override_env(monkeypatch, env, expected):
     assert telemetry._tracer_provider.resource.attributes["service.name"] == expected
 
 
+def test_setup_is_idempotent(monkeypatch):
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+
+    assert telemetry.setup_telemetry() is True
+    provider = telemetry._tracer_provider
+
+    assert telemetry.setup_telemetry() is True
+    assert telemetry._tracer_provider is provider
+
+
+def test_grpc_is_the_default_protocol():
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.grpc")
+
+    span_exporter = telemetry._span_exporter("grpc")
+    metric_exporter = telemetry._metric_exporter("grpc")
+    try:
+        assert type(span_exporter).__module__.startswith("opentelemetry.exporter.otlp.proto.grpc")
+        assert type(metric_exporter).__module__.startswith("opentelemetry.exporter.otlp.proto.grpc")
+    finally:
+        span_exporter.shutdown()
+        metric_exporter.shutdown()
+
+
+def test_missing_sdk_disables_telemetry(monkeypatch, caplog):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setitem(sys.modules, "opentelemetry.sdk.trace", None)
+
+    with caplog.at_level(logging.WARNING):
+        assert telemetry.setup_telemetry() is False
+
+    assert "SDK is not installed" in caplog.text
+    assert telemetry._tracer_provider is None
+
+
+def test_setup_failure_never_raises(monkeypatch, caplog):
+    pytest.importorskip("opentelemetry.sdk")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+
+    def broken_exporter(_protocol):
+        raise RuntimeError("collector config is broken")
+
+    monkeypatch.setattr(telemetry, "_span_exporter", broken_exporter)
+
+    with caplog.at_level(logging.WARNING):
+        assert telemetry.setup_telemetry() is False
+
+    assert "Could not initialise OpenTelemetry export" in caplog.text
+    assert telemetry._tracer_provider is None
+    assert telemetry._meter_provider is None
+
+
+def test_workflow_instruments_are_created_once():
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.metrics import MeterProvider
+
+    telemetry._meter_provider = MeterProvider()
+
+    telemetry.record_workflow_run("MetadataWorkflow", "success", 1.0, 1, 0, 0, 0)
+    created = dict(telemetry._instruments)
+    telemetry.record_workflow_run("MetadataWorkflow", "failure", 2.0, 2, 0, 1, 0)
+
+    assert len(created) == 6
+    assert telemetry._instruments == created
+
+
+def test_recording_failure_never_raises():
+    class BrokenMeterProvider:
+        def get_meter(self, *_args, **_kwargs):
+            raise RuntimeError("meter is broken")
+
+    telemetry._meter_provider = BrokenMeterProvider()
+
+    telemetry.record_workflow_run("MetadataWorkflow", "success", 1.0, 1, 0, 0, 0)
+
+
 def test_each_signal_is_exported_once_per_process():
     pytest.importorskip("opentelemetry.sdk")
     pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
