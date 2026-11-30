@@ -376,11 +376,9 @@ describe('TableV2 select-all excludes getCheckboxProps-disabled rows', () => {
     expect(onChange).toHaveBeenLastCalledWith([], [], { type: 'multiple' });
   });
 
-  it('preserveSelectedRowKeys does not re-add the disabled rows on the current page', () => {
-    // The disabled row's key is on the current page, so the re-merge's
-    // `!currentPageKeys.has(...)` filter drops it from `preservedKeys`; with
-    // the resolve-side filter also dropping it from current-page selection,
-    // the disabled row cannot survive a select-all under either path.
+  it('keeps an already-selected disabled row through select-all with preserveSelectedRowKeys', () => {
+    // AntD leaves a disabled row's state untouched on select-all, so a locked
+    // selection on the current page stays reported exactly once.
     const onChange = jest.fn();
     render(
       <TableV2
@@ -402,8 +400,11 @@ describe('TableV2 select-all excludes getCheckboxProps-disabled rows', () => {
     fireEvent.click(screen.getByTestId('select-all-visible-rows'));
 
     expect(onChange).toHaveBeenLastCalledWith(
-      ['sibling'],
-      [expect.objectContaining({ id: 'sibling' })],
+      ['parent', 'sibling'],
+      [
+        expect.objectContaining({ id: 'parent' }),
+        expect.objectContaining({ id: 'sibling' }),
+      ],
       { type: 'multiple' }
     );
   });

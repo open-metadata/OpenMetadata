@@ -165,13 +165,6 @@ const DEFAULT_INDENT_PX = 12;
 const EXPANDER_GUTTER_PX = 16;
 
 /**
- * Stable empty stand-in for `disabledRowKeys` when no `getCheckboxProps` is
- * supplied, so the selection resolver can branch on a `Set` without rebuilding
- * one each call. Read-only and never mutated.
- */
-const EMPTY_DISABLED: ReadonlySet<string> = new Set();
-
-/**
  * AntD's size scale mapped onto the core component's.
  *
  * Only `small` is a step down; everything else, a table that sets no size
@@ -1712,17 +1705,12 @@ const TableV2 = <T extends object>(
    * parent record, and two rows sharing a `rowKey` stay distinct — resolving by
    * key handed the call site both when only one was selected.
    *
-   * React Aria stores a select-all as the literal `'all'` sentinel and only
-   * excludes `disabledKeys` when `'all'` is read back through
-   * `SelectionManager.selectedKeys` (via `canSelectItem`). Materialising `'all'`
-   * straight to `rowEntries` here — without consulting `disabledRowKeys` —
-   * would report `getCheckboxProps`-disabled rows as selected to the caller,
-   * breaking parity with AntD's `useSelection` (whose header select-all filters
-   * disabled rows out of `recordKeys`) and with react-stately's own view of the
-   * selection. The same filter guards the `Set` branch: react-stately never
-   * surfaces disabled ids there under normal interaction, but a controlled
-   * `selectedRowKeys` echo through `preserveSelectedRowKeys` could, and the
-   * cost is one `has` check per row.
+   * A select-all arrives as the literal `'all'`, which covers every row —
+   * including `getCheckboxProps`-disabled ones. AntD's `useSelection` only adds
+   * or removes enabled rows and leaves a disabled row's state as it was, so a
+   * disabled row is reported only if the caller already had it selected
+   * (a locked selection). React Aria's `toggleSelection` copies the raw
+   * selection, so such a row also arrives in the `Set` branch and must survive.
    */
   const handleSelectionChange = useCallback(
     (keys: AriaSelection) => {
@@ -1738,9 +1726,12 @@ const TableV2 = <T extends object>(
                 Boolean(entry)
               );
 
-      const disabled = disabledRowKeys ?? EMPTY_DISABLED;
+      const previouslySelected = new Set(
+        (rest.rowSelection.selectedRowKeys ?? []).map(String)
+      );
       const selectedFiltered = selected.filter(
-        (entry) => !disabled.has(entry.id)
+        ({ id, key }) =>
+          !disabledRowKeys?.has(id) || previouslySelected.has(String(key))
       );
 
       let selectedKeys: React.Key[] = selectedFiltered.map(({ key }) => key);

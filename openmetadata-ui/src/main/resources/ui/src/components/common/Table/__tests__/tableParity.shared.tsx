@@ -766,10 +766,50 @@ export const runTableParitySuite = (
       expect(onChange.mock.calls[0][0]).toEqual(['charlie', 'alpha', 'bravo']);
     });
 
+    // AntD only adds or removes enabled rows, so a row that is both disabled
+    // and already selected (a locked selection) keeps its state through
+    // select-all and through toggling another row.
+    it('keeps an already-selected disabled row through select-all', () => {
+      const onChange = jest.fn();
+      renderTable({
+        rowSelection: {
+          getCheckboxProps: (record: ParityRow) => ({
+            disabled: record.name === 'alpha',
+          }),
+          onChange,
+          selectedRowKeys: ['alpha'],
+        },
+      });
+      fireEvent.click(adapter.getSelectAllControl() as HTMLElement);
+
+      expect(onChange.mock.calls[0][0]).toEqual(['charlie', 'alpha', 'bravo']);
+      expect(onChange.mock.calls[0][1]).toEqual(PARITY_ROWS);
+    });
+
+    it('keeps an already-selected disabled row when another row is toggled', () => {
+      const onChange = jest.fn();
+      renderTable({
+        rowSelection: {
+          getCheckboxProps: (record: ParityRow) => ({
+            disabled: record.name === 'alpha',
+          }),
+          onChange,
+          selectedRowKeys: ['alpha'],
+        },
+      });
+      const charlieRow = screen
+        .getAllByRole('row')
+        .find((row) => within(row).queryByText('charlie')) as HTMLElement;
+
+      fireEvent.click(within(charlieRow).getByRole('checkbox'));
+
+      expect([...onChange.mock.calls[0][0]].sort()).toEqual([
+        'alpha',
+        'charlie',
+      ]);
+    });
+
     it('does not leak disabled rows into the records of a per-row pick', () => {
-      // The Set branch of the resolver filters disabled rows out too — a
-      // controlled echo through preserveSelectedRowKeys could otherwise hand
-      // one back in. Selecting an enabled row must report just that row.
       const onChange = jest.fn();
       renderTable({
         rowSelection: {
