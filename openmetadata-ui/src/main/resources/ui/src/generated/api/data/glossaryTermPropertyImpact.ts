@@ -11,20 +11,28 @@
  *  limitations under the License.
  */
 /**
- * How many terms below a declaring glossary term store a value for one of its properties.
- * The UI shows it before deleting the property, turning off its inheritance or changing its
- * allowed values.
+ * What a change to a glossary or glossary term property does to the terms in its scope. The
+ * UI shows it before deleting the property, turning its inheritance off or on, changing its
+ * allowed values, or making it required.
  */
 export interface GlossaryTermPropertyImpact {
     /**
+     * Number of live terms in the property's scope that store no value for it.
+     */
+    termsMissingValue: number;
+    /**
      * Up to 20 of those terms.
      */
-    sample: EntityReference[];
+    termsMissingValueSample: EntityReference[];
     /**
-     * Number of terms below the declaring term that store an entry for the property,
-     * soft-deleted terms included.
+     * Number of terms in the property's scope that store a value for it, soft-deleted terms
+     * included.
      */
-    termsWithEntries: number;
+    termsWithValues: number;
+    /**
+     * Up to 20 of those terms.
+     */
+    termsWithValuesSample: EntityReference[];
 }
 
 /**

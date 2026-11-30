@@ -5,103 +5,165 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Consumer;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.GlossaryTermProperty;
-import org.openmetadata.schema.type.Include;
-import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.jdbi3.EntityDAO;
-import org.openmetadata.service.jdbi3.EntityDataDAOs.GlossaryTermDAO;
-import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.glossary.GlossaryTermPropertyReferences.Typed;
+import org.openmetadata.service.glossary.GlossaryTermPropertyResolver.DeclaredProperty;
+import org.openmetadata.service.glossary.GlossaryTermPropertyScopes.Above;
+import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
- * Loads the terms a rule needs and runs {@link GlossaryTermPropertyRules} on them. The repository
- * calls it where the design says the rules run, and the pure classes hold the rules themselves.
+ * Runs the write rules of {@link GlossaryTermPropertyRules} for a term, loading what each rule
+ * reads. The repository calls it where the design says the rules run.
  */
 public final class GlossaryTermPropertyGuard {
-  static final int SUBTREE_PAGE_SIZE = 1000;
-  private final GlossaryTermDAO dao;
-
-  public GlossaryTermPropertyGuard(final GlossaryTermDAO dao) {
-    this.dao = dao;
+  /** What a term write found to store in the reference index; null when the write is exempt. */
+  public record PropertyWrite(Typed typed) {
+    static final PropertyWrite EXEMPT = new PropertyWrite(null);
   }
 
-  /** The ancestors of {@code termFqn}, nearest first. The glossary is not a term and is left out. */
-  public List<GlossaryTerm> ancestorsOf(final String termFqn) {
-    return loadTerms(FullyQualifiedName.getAncestors(termFqn));
+  private final GlossaryTermPropertyScopes scopes;
+  private final GlossaryTermPropertyReferences references;
+
+  public GlossaryTermPropertyGuard(final CollectionDAO dao) {
+    this.scopes = new GlossaryTermPropertyScopes(dao);
+    this.references = new GlossaryTermPropertyReferences(dao);
   }
 
-  /** Sets {@code effectiveProperties} on every term, reading all their ancestors in one query. */
+  public GlossaryTermPropertyReferences references() {
+    return references;
+  }
+
+  static boolean isReferenceableType(final String type) {
+    return Entity.hasEntityRepository(type) && CustomPropertyReferences.hasEntityTable(type);
+  }
+
+  /** Sets {@code effectiveProperties} on every term, reading what they share once. */
   public void setEffectiveProperties(final List<GlossaryTerm> terms) {
-    final Set<String> ancestorFqns = new LinkedHashSet<>();
-    terms.forEach(
-        term -> ancestorFqns.addAll(FullyQualifiedName.getAncestors(term.getFullyQualifiedName())));
-    final Map<String, GlossaryTerm> byFqn = termsByFqn(new ArrayList<>(ancestorFqns));
+    final Map<String, Above> above = scopes.aboveMany(terms);
+    final Map<UUID, Map<String, Map<String, String>>> held =
+        references.held(
+            terms.stream()
+                .filter(term -> hasReferenceProperty(term, above.get(term.getFullyQualifiedName())))
+                .map(GlossaryTerm::getId)
+                .toList());
+    final Map<String, EntityReference> resolved = references.resolve(held);
     for (final GlossaryTerm term : terms) {
-      final List<GlossaryTerm> ancestors =
-          FullyQualifiedName.getAncestors(term.getFullyQualifiedName()).stream()
-              .map(byFqn::get)
-              .filter(Objects::nonNull)
-              .toList();
-      term.setEffectiveProperties(GlossaryTermPropertyResolver.resolve(term, ancestors));
+      final Above scope = above.get(term.getFullyQualifiedName());
+      term.setEffectiveProperties(
+          GlossaryTermPropertyResolver.resolve(
+              term,
+              scope.ancestors(),
+              scope.glossary(),
+              liveReferences(held.get(term.getId()), resolved)));
     }
   }
 
-  /** Rules 1 and 2 against ancestors for every write, and rule 3 for every key of a new term. */
+  /** Rules 1, 2 and 3 for a term being written; the updater runs the full set for an existing one. */
   public void checkOnPrepare(final GlossaryTerm entity, final boolean update) {
     entity.setEffectiveProperties(null);
-    GlossaryTermPropertyRules.validateDefinitions(entity.getPropertyDefinitions());
+    GlossaryTermPropertyRules.validateDefinitions(
+        entity.getPropertyDefinitions(), false, GlossaryTermPropertyGuard::isReferenceableType);
     GlossaryTermPropertyRules.validateStoredSize(
         entity.getPropertyDefinitions(), entity.getPropertyValues());
-    if (!hasPropertyData(entity)) {
+    GlossaryTermPropertyRules.removeEmptyValues(entity.getPropertyValues());
+    final Above above = scopes.above(entity.getParent(), entity.getGlossary());
+    GlossaryTermPropertyRules.validateNoAncestorClash(entity, above.ancestors(), above.glossary());
+    if (!update) {
+      checkNewTerm(entity, above);
+    }
+  }
+
+  private void checkNewTerm(final GlossaryTerm entity, final Above above) {
+    GlossaryTermPropertyRules.validateKeys(
+        entity, above.ancestors(), above.glossary(), keysOf(entity));
+    final List<DeclaredProperty> declared =
+        GlossaryTermPropertyResolver.declaredProperties(
+            entity, above.ancestors(), above.glossary());
+    references.validateAndDropDangling(entity, declared, Map.of(), Map.of());
+    GlossaryTermPropertyRules.validateRequired(entity, above.ancestors(), above.glossary());
+  }
+
+  /** Writes the reference rows of a term that was just created. */
+  public void writeReferencesOnCreate(final GlossaryTerm entity) {
+    if (nullOrEmpty(entity.getPropertyValues())) {
       return;
     }
-    final List<GlossaryTerm> chain = chainOf(entity.getParent());
-    GlossaryTermPropertyRules.validateNoAncestorClash(entity, chain);
-    if (!update) {
-      GlossaryTermPropertyRules.validateKeys(entity, chain, keysOf(entity));
-    }
+    final Above above = scopes.above(entity.getParent(), entity.getGlossary());
+    final List<DeclaredProperty> declared =
+        GlossaryTermPropertyResolver.declaredProperties(
+            entity, above.ancestors(), above.glossary());
+    references.write(
+        entity, references.validateAndDropDangling(entity, declared, Map.of(), Map.of()));
   }
 
   /**
-   * Rules 1 to 4 and 7 for an edit of {@code original} into {@code updated}. Drops stored entries
-   * that name no effective property, because the edit either removed their definition or an ancestor
-   * did earlier, and keeps the move rule 7 from dropping anything.
+   * Rules 1 to 5 and 8 for an edit of {@code original} into {@code updated}. Drops stored entries
+   * that name no effective property and stored references whose target was hard deleted, and
+   * returns what the reference index must hold afterwards.
    */
-  public void checkEdit(final GlossaryTerm original, final GlossaryTerm updated) {
-    final boolean placementChanged = placementChanged(original, updated);
-    if (!placementChanged && !hasPropertyData(original) && !hasPropertyData(updated)) {
-      return;
+  public PropertyWrite checkEdit(final GlossaryTerm original, final GlossaryTerm updated) {
+    if (isExempt(original, updated)) {
+      return PropertyWrite.EXEMPT;
     }
-    GlossaryTermPropertyRules.validateDefinitions(updated.getPropertyDefinitions());
-    GlossaryTermPropertyRules.validateDatatypesUnchanged(
-        original.getPropertyDefinitions(), updated.getPropertyDefinitions());
-    GlossaryTermPropertyRules.validateStoredSize(
-        updated.getPropertyDefinitions(), updated.getPropertyValues());
+    final boolean placementChanged = placementChanged(original, updated);
+    final Above above =
+        placementChanged
+            ? scopes.above(updated.getParent(), updated.getGlossary())
+            : scopes.above(original.getFullyQualifiedName());
+    validateOwnDefinitions(original, updated);
     final GlossaryTermPropertyChange change =
         GlossaryTermPropertyChange.between(
             original.getPropertyDefinitions(), updated.getPropertyDefinitions());
-    checkAgainstAncestors(original, updated, change, placementChanged);
+    GlossaryTermPropertyRules.removeEmptyValues(updated.getPropertyValues());
+    if (!placementChanged) {
+      dropStaleEntries(original, updated, change, above);
+    }
+    if (!change.isEmpty() || placementChanged) {
+      GlossaryTermPropertyRules.validateNoAncestorClash(
+          updated, above.ancestors(), above.glossary());
+    }
+    GlossaryTermPropertyRules.validateKeys(
+        updated,
+        above.ancestors(),
+        above.glossary(),
+        GlossaryTermPropertyRules.changedKeys(
+            original.getPropertyValues(), updated.getPropertyValues()));
+    final Typed typed = syncReferences(original, updated, above);
+    GlossaryTermPropertyRules.validateRequired(updated, above.ancestors(), above.glossary());
     checkBelow(original, updated, change);
     if (placementChanged) {
-      checkMove(updated, original.getFullyQualifiedName(), updated.getParent());
+      checkMove(
+          updated, original.getFullyQualifiedName(), updated.getParent(), updated.getGlossary());
+    }
+    return new PropertyWrite(typed);
+  }
+
+  /** Writes the reference rows {@link #checkEdit} found, and drops ids a concurrent delete took. */
+  public void writeReferences(final GlossaryTerm updated, final PropertyWrite write) {
+    if (write.typed() != null) {
+      final Set<String> dropped = references.write(updated, write.typed());
+      if (!dropped.isEmpty() && updated.getPropertyValues() != null) {
+        updated.getPropertyValues().values().forEach(ids -> ids.removeAll(dropped));
+        GlossaryTermPropertyRules.removeEmptyValues(updated.getPropertyValues());
+      }
     }
   }
 
-  /** Rules 5 and 6: removes the entries below the term that the edit leaves without a property. */
+  /** Rules 6 and 7: removes the entries below the term that the edit leaves without a property. */
   public void purgeEntriesBelow(final GlossaryTerm original, final GlossaryTerm updated) {
     final GlossaryTermPropertyChange change =
         GlossaryTermPropertyChange.between(
@@ -113,78 +175,84 @@ public final class GlossaryTermPropertyGuard {
             .distinct()
             .toList();
     if (!names.isEmpty()) {
-      removeEntriesBelow(original.getFullyQualifiedName(), names);
+      scopes.removeEntriesBelow(original.getFullyQualifiedName(), names);
     }
   }
 
-  /** Rule 7: the moved term and everything below it must still fit the ancestors it gets. */
+  /** Rule 4 for a CSV row, which is written without the updater. */
+  public void requireValuesForImport(final GlossaryTerm row) {
+    final Above above = scopes.above(row.getParent(), row.getGlossary());
+    GlossaryTermPropertyRules.validateRequired(row, above.ancestors(), above.glossary());
+  }
+
+  /**
+   * Rule 8: the moved term and everything below it must still fit the glossary and ancestors they
+   * get. A clash or a value no property covers is a 409, a missing required value a 400.
+   */
   public void checkMove(
-      final GlossaryTerm movedRoot, final String rootFqn, final EntityReference newParent) {
-    final List<GlossaryTerm> newChain = chainOf(newParent);
-    final TermPropertyViolations violations = new TermPropertyViolations();
-    if (!GlossaryTermPropertyRules.fitsAncestors(movedRoot, newChain)) {
-      violations.add(rootFqn);
-    }
+      final GlossaryTerm movedRoot,
+      final String rootFqn,
+      final EntityReference newParent,
+      final EntityReference newGlossary) {
+    final Above newAbove = scopes.above(newParent, newGlossary);
+    final TermPropertyViolations conflicts = new TermPropertyViolations();
+    final TermPropertyViolations missing = new TermPropertyViolations();
+    collectMoveViolations(movedRoot, newAbove, List.of(), conflicts, missing);
     final Map<String, GlossaryTerm> declarers = declarersBelow(movedRoot, rootFqn);
-    scanSubtree(
+    scopes.scanBelow(
         rootFqn,
         page ->
-            page.stream()
-                .filter(term -> !fitsMoved(term, rootFqn, declarers, newChain))
-                .forEach(term -> violations.add(term.getFullyQualifiedName())));
-    violations.throwConflictIfAny(
+            page.forEach(
+                term ->
+                    collectMoveViolations(
+                        term,
+                        newAbove,
+                        subtreeAncestors(term, rootFqn, declarers),
+                        conflicts,
+                        missing)));
+    conflicts.throwConflictIfAny(
         "Moving '%s' would leave these terms with a property name clash or values no property covers"
+            .formatted(rootFqn));
+    missing.throwBadRequestIfAny(
+        "Moving '%s' needs a value for the required properties of the new glossary or ancestors on these terms"
             .formatted(rootFqn));
   }
 
-  /** How many terms below {@code term} store an entry for its property {@code name}. */
-  public GlossaryTermPropertyImpact impact(final GlossaryTerm term, final String name) {
-    final GlossaryTermProperty definition =
-        listOrEmpty(term.getPropertyDefinitions()).stream()
-            .filter(candidate -> candidate.getName().equals(name))
-            .findFirst()
-            .orElseThrow(
-                () ->
-                    new EntityNotFoundException(
-                        "Glossary term '%s' does not declare a property named '%s'"
-                            .formatted(term.getFullyQualifiedName(), name)));
-    if (!GlossaryTermPropertyResolver.isInheritable(definition)) {
-      return new GlossaryTermPropertyImpact().withTermsWithEntries(0).withSample(List.of());
+  private static void collectMoveViolations(
+      final GlossaryTerm term,
+      final Above newAbove,
+      final List<GlossaryTerm> subtreeAncestors,
+      final TermPropertyViolations conflicts,
+      final TermPropertyViolations missing) {
+    final List<GlossaryTerm> chain = new ArrayList<>(subtreeAncestors);
+    chain.addAll(newAbove.ancestors());
+    if (!GlossaryTermPropertyRules.fitsAncestors(term, chain, newAbove.glossary())) {
+      conflicts.add(term.getFullyQualifiedName());
+    } else if (!GlossaryTermPropertyRules.missingRequired(term, chain, newAbove.glossary())
+        .isEmpty()) {
+      missing.add(term.getFullyQualifiedName());
     }
-    return impactBelow(term.getFullyQualifiedName(), name);
   }
 
-  private GlossaryTermPropertyImpact impactBelow(final String fqn, final String name) {
-    final String path = GlossaryTermDAO.propertyEntryPath(name);
-    final List<EntityReference> sample =
-        dao.listPropertyEntries(fqn, path, name, TermPropertyViolations.SAMPLE_LIMIT).stream()
-            .map(json -> JsonUtils.readValue(json, GlossaryTerm.class).getEntityReference())
-            .toList();
-    return new GlossaryTermPropertyImpact()
-        .withTermsWithEntries(dao.countPropertyEntries(fqn, path, name))
-        .withSample(sample);
+  private void validateOwnDefinitions(final GlossaryTerm original, final GlossaryTerm updated) {
+    GlossaryTermPropertyRules.validateDefinitions(
+        updated.getPropertyDefinitions(), false, GlossaryTermPropertyGuard::isReferenceableType);
+    GlossaryTermPropertyRules.validateDatatypesUnchanged(
+        original.getPropertyDefinitions(), updated.getPropertyDefinitions());
+    GlossaryTermPropertyRules.validateStoredSize(
+        updated.getPropertyDefinitions(), updated.getPropertyValues());
   }
 
-  private void checkAgainstAncestors(
-      final GlossaryTerm original,
-      final GlossaryTerm updated,
-      final GlossaryTermPropertyChange change,
-      final boolean placementChanged) {
-    final List<GlossaryTerm> chain =
-        placementChanged
-            ? chainOf(updated.getParent())
-            : ancestorsOf(original.getFullyQualifiedName());
-    if (!placementChanged) {
-      dropStaleEntries(original, updated, change, chain);
-    }
-    if (!change.isEmpty() || placementChanged) {
-      GlossaryTermPropertyRules.validateNoAncestorClash(updated, chain);
-    }
-    GlossaryTermPropertyRules.validateKeys(
-        updated,
-        chain,
-        GlossaryTermPropertyRules.changedKeys(
-            original.getPropertyValues(), updated.getPropertyValues()));
+  private Typed syncReferences(
+      final GlossaryTerm original, final GlossaryTerm updated, final Above above) {
+    final List<DeclaredProperty> declared =
+        GlossaryTermPropertyResolver.declaredProperties(
+            updated, above.ancestors(), above.glossary());
+    final Map<String, Map<String, String>> held =
+        references.held(List.of(updated.getId())).getOrDefault(updated.getId(), Map.of());
+    final Map<String, List<String>> stored =
+        original.getPropertyValues() == null ? Map.of() : original.getPropertyValues();
+    return references.validateAndDropDangling(updated, declared, stored, held);
   }
 
   // An entry that names no effective property is dropped when it is the stored one; a changed
@@ -193,25 +261,24 @@ public final class GlossaryTermPropertyGuard {
       final GlossaryTerm original,
       final GlossaryTerm updated,
       final GlossaryTermPropertyChange change,
-      final List<GlossaryTerm> chain) {
+      final Above above) {
     final Map<String, List<String>> values = updated.getPropertyValues();
     if (nullOrEmpty(values)) {
       return;
     }
     change.removed().forEach(removed -> values.remove(removed.getName()));
     final Set<String> effective =
-        GlossaryTermPropertyResolver.declaredProperties(updated, chain).stream()
+        GlossaryTermPropertyResolver.declaredProperties(
+                updated, above.ancestors(), above.glossary())
+            .stream()
             .map(declared -> declared.property().getName())
             .collect(Collectors.toSet());
-    final Set<String> unchanged = unchangedKeys(original.getPropertyValues(), values);
-    unchanged.stream().filter(key -> !effective.contains(key)).forEach(values::remove);
-  }
-
-  private static Set<String> unchangedKeys(
-      final Map<String, List<String>> original, final Map<String, List<String>> updated) {
-    final Set<String> unchanged = new LinkedHashSet<>(updated.keySet());
-    unchanged.removeAll(GlossaryTermPropertyRules.changedKeys(original, updated));
-    return unchanged;
+    final Set<String> changed =
+        GlossaryTermPropertyRules.changedKeys(original.getPropertyValues(), values);
+    new LinkedHashSet<>(values.keySet())
+        .stream()
+            .filter(key -> !changed.contains(key) && !effective.contains(key))
+            .forEach(values::remove);
   }
 
   private void checkBelow(
@@ -222,8 +289,10 @@ public final class GlossaryTermPropertyGuard {
     final List<GlossaryTermProperty> reshaped = change.shapeChanged();
     final TermPropertyViolations broken = new TermPropertyViolations();
     reshaped.forEach(
-        definition ->
-            GlossaryTermPropertyRules.collectBrokenValues(definition, List.of(updated), broken));
+        definition -> {
+          GlossaryTermPropertyRules.collectBrokenValues(definition, List.of(updated), broken);
+          collectBrokenReferenceTypes(definition, List.of(updated.getId()), broken, updated);
+        });
     final TermPropertyViolations clashes = new TermPropertyViolations();
     scanBelowIfNeeded(original, reaching, reshaped, clashes, broken);
     clashes.throwConflictIfAny(
@@ -231,6 +300,25 @@ public final class GlossaryTermPropertyGuard {
             .formatted(original.getFullyQualifiedName()));
     broken.throwConflictIfAny(
         "The change to the property would break values stored by these terms");
+  }
+
+  private void collectBrokenReferenceTypes(
+      final GlossaryTermProperty definition,
+      final List<UUID> termIds,
+      final TermPropertyViolations broken,
+      final GlossaryTerm term) {
+    if (definition.getEntityTypes() == null) {
+      return;
+    }
+    references
+        .held(termIds)
+        .getOrDefault(term.getId(), Map.of())
+        .getOrDefault(definition.getName(), Map.of())
+        .values()
+        .stream()
+        .filter(type -> !definition.getEntityTypes().contains(type))
+        .findFirst()
+        .ifPresent(type -> broken.add(term.getFullyQualifiedName()));
   }
 
   private void scanBelowIfNeeded(
@@ -244,7 +332,7 @@ public final class GlossaryTermPropertyGuard {
     if (reaching.isEmpty() && reshapedInherited.isEmpty()) {
       return;
     }
-    scanSubtree(
+    scopes.scanBelow(
         original.getFullyQualifiedName(),
         page -> {
           GlossaryTermPropertyRules.collectNameClashes(reaching, page, clashes);
@@ -252,14 +340,17 @@ public final class GlossaryTermPropertyGuard {
               definition ->
                   GlossaryTermPropertyRules.collectBrokenValues(definition, page, broken));
         });
+    reshapedInherited.forEach(
+        definition ->
+            collectBrokenTypesBelow(definition, original.getFullyQualifiedName(), broken));
   }
 
-  private void removeEntriesBelow(final String fqn, final List<String> names) {
-    final List<EntityDAO.EntityIdFqnPair> affected =
-        EntityRepository.invalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, fqn);
-    names.forEach(
-        name -> dao.removePropertyEntries(fqn, GlossaryTermDAO.propertyEntryPath(name), name));
-    EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, affected);
+  private void collectBrokenTypesBelow(
+      final GlossaryTermProperty definition,
+      final String fqn,
+      final TermPropertyViolations broken) {
+    GlossaryTermPropertyScopeChecks.collectTermsReferencingOutsideTypes(
+        scopes.termDao(), definition, fqn, broken);
   }
 
   private Map<String, GlossaryTerm> declarersBelow(final GlossaryTerm root, final String rootFqn) {
@@ -267,26 +358,13 @@ public final class GlossaryTermPropertyGuard {
     if (hasInheritableDefinition(root)) {
       declarers.put(rootFqn, root);
     }
-    scanSubtree(
+    scopes.scanBelow(
         rootFqn,
         page ->
             page.stream()
                 .filter(GlossaryTermPropertyGuard::hasInheritableDefinition)
                 .forEach(term -> declarers.put(term.getFullyQualifiedName(), term)));
     return declarers;
-  }
-
-  private static boolean fitsMoved(
-      final GlossaryTerm term,
-      final String rootFqn,
-      final Map<String, GlossaryTerm> declarers,
-      final List<GlossaryTerm> newChain) {
-    if (!hasPropertyData(term)) {
-      return true;
-    }
-    final List<GlossaryTerm> chain = new ArrayList<>(subtreeAncestors(term, rootFqn, declarers));
-    chain.addAll(newChain);
-    return GlossaryTermPropertyRules.fitsAncestors(term, chain);
   }
 
   // The terms between a moved term and the moved root, root included, that declare an inheritable
@@ -305,52 +383,30 @@ public final class GlossaryTermPropertyGuard {
     return found;
   }
 
-  private List<GlossaryTerm> chainOf(final EntityReference parent) {
-    if (parent == null || !Entity.GLOSSARY_TERM.equals(parent.getType())) {
-      return List.of();
-    }
-    final String parentFqn = resolveFqn(parent);
-    final List<String> fqns = new ArrayList<>();
-    fqns.add(parentFqn);
-    fqns.addAll(FullyQualifiedName.getAncestors(parentFqn));
-    return loadTerms(fqns);
+  private static boolean isExempt(final GlossaryTerm original, final GlossaryTerm updated) {
+    return Boolean.TRUE.equals(original.getDeleted()) || Boolean.TRUE.equals(updated.getDeleted());
   }
 
-  private String resolveFqn(final EntityReference parent) {
-    return nullOrEmpty(parent.getFullyQualifiedName())
-        ? dao.findEntityById(parent.getId(), Include.ALL).getFullyQualifiedName()
-        : parent.getFullyQualifiedName();
+  private boolean hasReferenceProperty(final GlossaryTerm term, final Above above) {
+    return GlossaryTermPropertyResolver.declaredProperties(
+            term, above.ancestors(), above.glossary())
+        .stream()
+        .anyMatch(
+            declared ->
+                declared.property().getDatatype() == GlossaryTermPropertyDatatype.ENTITY_REFERENCE);
   }
 
-  private List<GlossaryTerm> loadTerms(final List<String> fqnsNearestFirst) {
-    final Map<String, GlossaryTerm> byFqn = termsByFqn(fqnsNearestFirst);
-    return fqnsNearestFirst.stream().map(byFqn::get).filter(Objects::nonNull).toList();
-  }
-
-  private Map<String, GlossaryTerm> termsByFqn(final List<String> fqns) {
-    return dao.findEntityByNames(fqns, Include.ALL).stream()
-        .collect(
-            Collectors.toMap(
-                GlossaryTerm::getFullyQualifiedName,
-                term -> term,
-                (first, second) -> first,
-                LinkedHashMap::new));
-  }
-
-  private void scanSubtree(final String fqn, final Consumer<List<GlossaryTerm>> pageConsumer) {
-    String afterId = "";
-    boolean more = true;
-    while (more) {
-      final List<GlossaryTerm> page =
-          dao.listSubtreeAfter(fqn, afterId, SUBTREE_PAGE_SIZE).stream()
-              .map(json -> JsonUtils.readValue(json, GlossaryTerm.class))
-              .toList();
-      if (!page.isEmpty()) {
-        pageConsumer.accept(page);
-        afterId = page.getLast().getId().toString();
-      }
-      more = page.size() == SUBTREE_PAGE_SIZE;
-    }
+  private static Map<String, EntityReference> liveReferences(
+      final Map<String, Map<String, String>> heldByProperty,
+      final Map<String, EntityReference> resolved) {
+    final Map<String, EntityReference> live = new HashMap<>();
+    listOrEmpty(heldByProperty == null ? null : List.copyOf(heldByProperty.values()))
+        .forEach(
+            ids ->
+                ids.keySet().stream()
+                    .filter(resolved::containsKey)
+                    .forEach(id -> live.put(id, resolved.get(id))));
+    return live;
   }
 
   private static boolean placementChanged(final GlossaryTerm original, final GlossaryTerm updated) {
@@ -360,10 +416,6 @@ public final class GlossaryTermPropertyGuard {
 
   private static Object idOf(final EntityReference reference) {
     return reference == null ? null : reference.getId();
-  }
-
-  private static boolean hasPropertyData(final GlossaryTerm term) {
-    return !nullOrEmpty(term.getPropertyDefinitions()) || !nullOrEmpty(term.getPropertyValues());
   }
 
   private static boolean hasInheritableDefinition(final GlossaryTerm term) {

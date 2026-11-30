@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.resources.glossary;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.Entity.GLOSSARY;
@@ -54,10 +55,12 @@ import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.ValidateGlossaryTagsRequest;
@@ -85,12 +88,14 @@ import org.openmetadata.schema.type.RelationshipTypeUsage;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GlossaryRepository;
@@ -160,13 +165,10 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
 
   public GlossaryTermResource(Authorizer authorizer, Limits limits) {
     super(Entity.GLOSSARY_TERM, authorizer, limits);
-    // Without the mapping a patch of either field would fall back to EditAll.
+    // Without the mapping a patch of the values would fall back to EditAll. The definitions have no
+    // fixed operation: patchOperationContext reads them off the difference the patch makes.
     ResourceRegistry.mapEntityFieldOperation(
-        Entity.GLOSSARY_TERM,
-        "propertyDefinitions",
-        MetadataOperation.EDIT_GLOSSARY_TERM_PROPERTIES);
-    ResourceRegistry.mapEntityFieldOperation(
-        Entity.GLOSSARY_TERM, "propertyValues", MetadataOperation.EDIT_GLOSSARY_TERM_PROPERTIES);
+        Entity.GLOSSARY_TERM, "propertyValues", MetadataOperation.EDIT_PROPERTY_VALUES);
   }
 
   @Override
@@ -175,7 +177,151 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
         "children,relatedTerms,reviewers,usageCount,"
             + "propertyDefinitions,propertyValues,effectiveProperties",
         MetadataOperation.VIEW_BASIC);
-    return List.of(MetadataOperation.EDIT_GLOSSARY_TERM_PROPERTIES);
+    return List.of(
+        MetadataOperation.CREATE_PROPERTY,
+        MetadataOperation.EDIT_PROPERTY,
+        MetadataOperation.DELETE_PROPERTY,
+        MetadataOperation.EDIT_PROPERTY_VALUES);
+  }
+
+  @Override
+  protected OperationContext patchOperationContext(
+      JsonPatch patch, ResourceContextInterface resourceContext) {
+    return GlossaryPropertyPatchOperations.contextFor(
+        entityType,
+        patch,
+        resourceContext,
+        GlossaryTerm.class,
+        id ->
+            repository.get(
+                null, id, repository.getFields("propertyDefinitions"), Include.NON_DELETED, false),
+        GlossaryTerm::getPropertyDefinitions);
+  }
+
+  /**
+   * A definition needs CreateProperty on the term that declares it, as Create is checked. A PUT of
+   * an existing term needs EditAll, and also the operations of its diff, so an explicit deny of one
+   * of them still refuses it.
+   */
+  @Override
+  protected void authorizeCreateOrUpdate(
+      SecurityContext securityContext, GlossaryTerm entity, GlossaryTerm stored) {
+    if (stored == null) {
+      authorizePropertiesOfNewTerm(securityContext, entity);
+    } else if (entity.getPropertyDefinitions() != null || entity.getPropertyValues() != null) {
+      authorizePropertiesOfPut(securityContext, entity, stored.getId());
+    }
+  }
+
+  private void authorizePropertiesOfNewTerm(SecurityContext securityContext, GlossaryTerm entity) {
+    if (!nullOrEmpty(entity.getPropertyDefinitions())) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, MetadataOperation.CREATE_PROPERTY),
+          new CreateResourceContext<>(entityType, entity));
+    }
+  }
+
+  private void authorizePropertiesOfPut(
+      SecurityContext securityContext, GlossaryTerm sent, UUID storedId) {
+    boolean bot = DefaultAuthorizer.getSubjectContext(securityContext).isBot();
+    GlossaryTerm current =
+        repository.get(
+            null,
+            storedId,
+            repository.getFields("propertyDefinitions,propertyValues"),
+            Include.ALL,
+            false);
+    Set<MetadataOperation> operations =
+        new LinkedHashSet<>(
+            GlossaryTermPropertyPermissions.definitionOperations(
+                current.getPropertyDefinitions(),
+                GlossaryTermPropertyPermissions.afterPut(
+                    current.getPropertyDefinitions(), sent.getPropertyDefinitions(), bot)));
+    if (GlossaryTermPropertyPermissions.changesValues(
+        current.getPropertyValues(),
+        GlossaryTermPropertyPermissions.valuesAfterPut(
+            current.getPropertyValues(), sent.getPropertyValues(), bot))) {
+      operations.add(MetadataOperation.EDIT_PROPERTY_VALUES);
+    }
+    if (!operations.isEmpty()) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, operations.toArray(new MetadataOperation[0])),
+          getResourceContextById(storedId));
+    }
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<GlossaryTerm> terms) {
+    if (!fields.contains("propertyValues") && !fields.contains("effectiveProperties")) {
+      return;
+    }
+    List<EntityReference> references = new ArrayList<>();
+    for (GlossaryTerm term : terms) {
+      references.addAll(referencesOf(term, fields.contains("propertyValues")));
+    }
+    Set<UUID> hidden = hiddenValueIds(securityContext, references);
+    terms.forEach(term -> GlossaryTermPropertyViews.removeHidden(term, hidden));
+  }
+
+  @Override
+  protected GlossaryTerm viewableValues(SecurityContext securityContext, GlossaryTerm term) {
+    Set<UUID> hidden = hiddenValueIds(securityContext, referencesOf(term, true));
+    if (hidden.isEmpty()) {
+      return term;
+    }
+    GlossaryTerm viewable = JsonUtils.deepCopy(term, GlossaryTerm.class);
+    GlossaryTermPropertyViews.removeHidden(viewable, hidden);
+    return viewable;
+  }
+
+  @Override
+  protected void keepHiddenValues(
+      SecurityContext securityContext, GlossaryTerm sent, GlossaryTerm stored) {
+    if (sent.getPropertyValues() == null || isAdmin(securityContext)) {
+      return;
+    }
+    GlossaryTerm current =
+        repository.get(
+            null, stored.getId(), repository.getFields("propertyValues"), Include.ALL, false);
+    Set<UUID> hidden =
+        hiddenValueIds(securityContext, repository.getHeldReferences(stored.getId()));
+    GlossaryTermPropertyViews.addBackHidden(
+        sent, GlossaryTermPropertyViews.hiddenByKey(current, hidden));
+  }
+
+  @Override
+  protected JsonPatch patchKeepingHiddenValues(
+      SecurityContext securityContext, JsonPatch patch, Supplier<GlossaryTerm> stored) {
+    if (!GlossaryTermPropertyViews.mayChangeValues(patch) || isAdmin(securityContext)) {
+      return patch;
+    }
+    GlossaryTerm term = stored.get();
+    Set<UUID> hidden = hiddenValueIds(securityContext, repository.getHeldReferences(term.getId()));
+    return GlossaryTermPropertyViews.keepHidden(term, patch, hidden);
+  }
+
+  private List<EntityReference> referencesOf(GlossaryTerm term, boolean fromStoredValues) {
+    List<EntityReference> references = new ArrayList<>();
+    if (fromStoredValues && !nullOrEmpty(term.getPropertyValues())) {
+      references.addAll(repository.getHeldReferences(term.getId()));
+    }
+    listOrEmpty(term.getEffectiveProperties())
+        .forEach(effective -> references.addAll(listOrEmpty(effective.getReferences())));
+    return references;
+  }
+
+  private Set<UUID> hiddenValueIds(
+      SecurityContext securityContext, List<EntityReference> references) {
+    return references.isEmpty() || isAdmin(securityContext)
+        ? Set.of()
+        : hiddenIds(securityContext, references);
+  }
+
+  private static boolean isAdmin(SecurityContext securityContext) {
+    return DefaultAuthorizer.getSubjectContext(securityContext).isAdmin();
   }
 
   public static class GlossaryTermList extends ResultList<GlossaryTerm> {
@@ -1257,22 +1403,22 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
   @Path("/{id}/propertyDefinitions/{name}/impact")
   @Operation(
       operationId = "getGlossaryTermPropertyImpact",
-      summary = "Preview the effect of removing a term property",
+      summary = "Preview the effect of changing a term property",
       description =
           "Counts the terms below the declaring term that store a value for one of its "
-              + "properties, with a sample of up to 20. Deleting the property or turning off its "
-              + "inheritance removes those values.",
+              + "properties and the live terms that store none, with a sample of up to 20 of "
+              + "each. Deleting the property or turning off its inheritance removes those "
+              + "values, and making it required blocks writes of the terms that lack one. A name "
+              + "the term does not declare yet is previewed as an inheritable property.",
       responses = {
         @ApiResponse(
             responseCode = "200",
-            description = "The terms that hold a value",
+            description = "The terms that hold a value and the terms that lack one",
             content =
                 @Content(
                     mediaType = "application/json",
                     schema = @Schema(implementation = GlossaryTermPropertyImpact.class))),
-        @ApiResponse(
-            responseCode = "404",
-            description = "The term does not declare a property with this name")
+        @ApiResponse(responseCode = "404", description = "The term is not found")
       })
   public GlossaryTermPropertyImpact getPropertyImpact(
       @Context SecurityContext securityContext,

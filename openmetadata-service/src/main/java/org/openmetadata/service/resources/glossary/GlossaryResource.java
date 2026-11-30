@@ -50,11 +50,12 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.net.URI;
-import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.data.OntologyImportResult;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
@@ -69,6 +70,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.jdbi3.GlossaryRepository;
 import org.openmetadata.service.jdbi3.GlossaryRepository.GlossaryCsv;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -83,7 +85,9 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.CSVExportResponse;
 
 @Path("/v1/glossaries")
@@ -103,7 +107,8 @@ public class GlossaryResource extends EntityResource<Glossary, GlossaryRepositor
   private static final String SPARQL_TSV = "text/tab-separated-values";
   private static final SparqlQueryExecutionGuard SPARQL_EXECUTION_GUARD =
       SparqlQueryExecutionGuard.shared();
-  static final String FIELDS = "owners,tags,reviewers,usageCount,termCount,domains,extension";
+  static final String FIELDS =
+      "owners,tags,reviewers,usageCount,termCount,domains,extension,propertyDefinitions";
   private final GlossaryMapper mapper = new GlossaryMapper();
 
   public GlossaryResource(Authorizer authorizer, Limits limits) {
@@ -112,8 +117,98 @@ public class GlossaryResource extends EntityResource<Glossary, GlossaryRepositor
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
-    addViewOperation("reviewers,usageCount,termCount", MetadataOperation.VIEW_BASIC);
-    return Collections.emptyList();
+    addViewOperation(
+        "reviewers,usageCount,termCount,propertyDefinitions", MetadataOperation.VIEW_BASIC);
+    return List.of(
+        MetadataOperation.CREATE_PROPERTY,
+        MetadataOperation.EDIT_PROPERTY,
+        MetadataOperation.DELETE_PROPERTY);
+  }
+
+  @Override
+  protected OperationContext patchOperationContext(
+      JsonPatch patch, ResourceContextInterface resourceContext) {
+    return GlossaryPropertyPatchOperations.contextFor(
+        entityType,
+        patch,
+        resourceContext,
+        Glossary.class,
+        id ->
+            repository.get(
+                null, id, repository.getFields("propertyDefinitions"), Include.NON_DELETED, false),
+        Glossary::getPropertyDefinitions);
+  }
+
+  /**
+   * A definition needs CreateProperty on the glossary that declares it. A PUT of an existing
+   * glossary needs EditAll, and also the operations of its diff, so an explicit deny of one of them
+   * still refuses it.
+   */
+  @Override
+  protected void authorizeCreateOrUpdate(
+      SecurityContext securityContext, Glossary entity, Glossary stored) {
+    if (stored == null && !nullOrEmpty(entity.getPropertyDefinitions())) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, MetadataOperation.CREATE_PROPERTY),
+          new CreateResourceContext<>(entityType, entity));
+    } else if (stored != null && entity.getPropertyDefinitions() != null) {
+      authorizeDefinitionsOfPut(securityContext, entity, stored.getId());
+    }
+  }
+
+  private void authorizeDefinitionsOfPut(
+      SecurityContext securityContext, Glossary sent, UUID storedId) {
+    boolean bot = DefaultAuthorizer.getSubjectContext(securityContext).isBot();
+    Glossary current =
+        repository.get(
+            null, storedId, repository.getFields("propertyDefinitions"), Include.ALL, false);
+    Set<MetadataOperation> operations =
+        GlossaryTermPropertyPermissions.definitionOperations(
+            current.getPropertyDefinitions(),
+            GlossaryTermPropertyPermissions.afterPut(
+                current.getPropertyDefinitions(), sent.getPropertyDefinitions(), bot));
+    if (!operations.isEmpty()) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, operations.toArray(new MetadataOperation[0])),
+          getResourceContextById(storedId));
+    }
+  }
+
+  @GET
+  @Path("/{id}/propertyDefinitions/{name}/impact")
+  @Operation(
+      operationId = "getGlossaryPropertyImpact",
+      summary = "Preview the effect of changing a glossary property",
+      description =
+          "Counts the terms in the glossary that store a value for one of its properties and the "
+              + "live terms that store none, with a sample of up to 20 of each. Deleting the "
+              + "property removes those values, and making it required blocks writes of the terms "
+              + "that lack one. A name the glossary does not declare yet is previewed the same way.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The terms that hold a value and the terms that lack one",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = GlossaryTermPropertyImpact.class))),
+        @ApiResponse(responseCode = "404", description = "The glossary is not found")
+      })
+  public GlossaryTermPropertyImpact getPropertyImpact(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the glossary", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Parameter(description = "Name of the property", schema = @Schema(type = "string"))
+          @PathParam("name")
+          String name) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        getResourceContextById(id));
+    return repository.getPropertyImpact(id, name);
   }
 
   public static class GlossaryList extends ResultList<Glossary> {

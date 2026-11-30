@@ -49,7 +49,6 @@ import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -156,20 +155,31 @@ class GlossaryTermPropertiesAccessIT {
 
     GlossaryTermPropertyImpact impact = impact(admin, fixture.customer(), "regulatoryScope");
 
-    assertEquals(2, impact.getTermsWithEntries());
+    assertEquals(1, impact.getTermsWithValues());
     assertEquals(
-        List.of(fixture.phone().getFullyQualifiedName(), fixture.mobile().getFullyQualifiedName()),
-        impact.getSample().stream().map(ref -> ref.getFullyQualifiedName()).sorted().toList());
+        List.of(fixture.phone().getFullyQualifiedName()),
+        impact.getTermsWithValuesSample().stream()
+            .map(ref -> ref.getFullyQualifiedName())
+            .toList());
+    assertEquals(1, impact.getTermsMissingValue());
+    assertEquals(
+        List.of(fixture.mobile().getFullyQualifiedName()),
+        impact.getTermsMissingValueSample().stream()
+            .map(ref -> ref.getFullyQualifiedName())
+            .toList());
   }
 
   @Test
-  void impactIsZeroForALocalPropertyAndNotFoundForAnUndeclaredOne(TestNamespace ns) {
+  void impactIsZeroForALocalPropertyAndPreviewsAnUndeclaredName(TestNamespace ns) {
     Fixture fixture = fixture(ns, glossary(ns, "impactlocal", null));
 
-    assertEquals(0, impact(admin, fixture.customer(), "region").getTermsWithEntries());
-    ApiException missing =
-        assertThrows(ApiException.class, () -> impact(admin, fixture.customer(), "nope"));
-    assertEquals(404, missing.getStatusCode());
+    GlossaryTermPropertyImpact local = impact(admin, fixture.customer(), "region");
+    GlossaryTermPropertyImpact undeclared = impact(admin, fixture.customer(), "nope");
+
+    assertEquals(0, local.getTermsWithValues());
+    assertEquals(0, local.getTermsMissingValue());
+    assertEquals(0, undeclared.getTermsWithValues());
+    assertEquals(2, undeclared.getTermsMissingValue());
   }
 
   @Test
@@ -182,17 +192,17 @@ class GlossaryTermPropertiesAccessIT {
 
     GlossaryTermPropertyImpact impact = impact(admin, root, "regulatoryScope");
 
-    assertEquals(23, impact.getTermsWithEntries());
-    assertEquals(20, impact.getSample().size());
+    assertEquals(23, impact.getTermsWithValues());
+    assertEquals(20, impact.getTermsWithValuesSample().size());
+    assertEquals(0, impact.getTermsMissingValue());
   }
 
   @Test
   void impactAfterDeletingTheEntriesBelowIsZero(TestNamespace ns) {
     Fixture fixture = fixture(ns, glossary(ns, "impactzero", null));
     patch(admin, fixture.phone(), removeOp("/propertyValues/regulatoryScope"));
-    patch(admin, fixture.mobile(), removeOp("/propertyValues/regulatoryScope"));
 
-    assertEquals(0, impact(admin, fixture.customer(), "regulatoryScope").getTermsWithEntries());
+    assertEquals(0, impact(admin, fixture.customer(), "regulatoryScope").getTermsWithValues());
   }
 
   @Test
@@ -228,7 +238,12 @@ class GlossaryTermPropertiesAccessIT {
         clientWithRules(
             ns,
             "propsonly",
-            rule("props", Rule.Effect.ALLOW, MetadataOperation.EDIT_GLOSSARY_TERM_PROPERTIES));
+            rule(
+                "props",
+                Rule.Effect.ALLOW,
+                MetadataOperation.EDIT_PROPERTY_VALUES,
+                MetadataOperation.CREATE_PROPERTY,
+                MetadataOperation.EDIT_PROPERTY));
 
     patch(editor, fixture.phone(), SCOPE_VALUE_PATCH);
     patch(editor, fixture.customer(), NEW_DEFINITION_PATCH);
@@ -255,7 +270,11 @@ class GlossaryTermPropertiesAccessIT {
             ns,
             "editalldeny",
             editAll,
-            rule("noprops", Rule.Effect.DENY, MetadataOperation.EDIT_GLOSSARY_TERM_PROPERTIES));
+            rule(
+                "noprops",
+                Rule.Effect.DENY,
+                MetadataOperation.EDIT_PROPERTY_VALUES,
+                MetadataOperation.CREATE_PROPERTY));
 
     patch(editor, fixture.phone(), SCOPE_VALUE_PATCH);
     patch(denied, fixture.customer(), op("replace", "/description", "\"still editable\""));
@@ -290,7 +309,7 @@ class GlossaryTermPropertiesAccessIT {
     GlossaryTerm read = withEffective(viewer, fixture.mobile());
 
     assertEquals(1, read.getEffectiveProperties().size());
-    assertEquals(2, impact(viewer, fixture.customer(), "regulatoryScope").getTermsWithEntries());
+    assertEquals(1, impact(viewer, fixture.customer(), "regulatoryScope").getTermsWithValues());
   }
 
   @Test

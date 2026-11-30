@@ -7,13 +7,16 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.apache.jena.vocabulary.XSD;
 import org.openmetadata.schema.type.GlossaryTermProperty;
+import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.service.ontology.OwlDatatypeSupport;
 
 /** Checks the values a term stores for a property against the property's definition. */
 public final class GlossaryTermPropertyValues {
   public static final int MAX_VALUE_LENGTH = 2048;
+  public static final int MAX_MARKDOWN_LENGTH = 65_536;
   public static final int MAX_MULTI_VALUES = 100;
   private static final Set<String> BOOLEAN_LITERALS = Set.of("true", "false");
   private static final Set<String> WEB_SCHEMES = Set.of("http", "https");
@@ -36,6 +39,14 @@ public final class GlossaryTermPropertyValues {
         .findFirst();
   }
 
+  /** The reference ids an {@code entityReference} property holds; empty for any other datatype. */
+  public static List<String> referenceIds(
+      final GlossaryTermProperty property, final List<String> values) {
+    return property.getDatatype() == GlossaryTermPropertyDatatype.ENTITY_REFERENCE
+        ? listOrEmpty(values)
+        : List.of();
+  }
+
   public static void validate(final GlossaryTermProperty property, final List<String> values) {
     problem(property, values)
         .ifPresent(
@@ -47,7 +58,7 @@ public final class GlossaryTermPropertyValues {
   private static Optional<String> valueProblem(
       final GlossaryTermProperty property, final String value) {
     final boolean valid =
-        value != null && isWithinLength(value) && isValidForDatatype(property, value);
+        value != null && isWithinLength(property, value) && isValidForDatatype(property, value);
     return valid
         ? Optional.empty()
         : Optional.of(
@@ -55,14 +66,18 @@ public final class GlossaryTermPropertyValues {
                 .formatted(abbreviate(value), property.getDatatype().value(), property.getName()));
   }
 
-  private static boolean isWithinLength(final String value) {
-    return value.length() <= MAX_VALUE_LENGTH;
+  private static boolean isWithinLength(final GlossaryTermProperty property, final String value) {
+    final int limit =
+        property.getDatatype() == GlossaryTermPropertyDatatype.MARKDOWN
+            ? MAX_MARKDOWN_LENGTH
+            : MAX_VALUE_LENGTH;
+    return value.length() <= limit;
   }
 
   private static boolean isValidForDatatype(
       final GlossaryTermProperty property, final String value) {
     return switch (property.getDatatype()) {
-      case STRING -> true;
+      case STRING, MARKDOWN -> true;
       case INTEGER -> OwlDatatypeSupport.isValidXsdLexicalForm(XSD.integer.getURI(), value);
       case DECIMAL -> OwlDatatypeSupport.isValidXsdLexicalForm(XSD.decimal.getURI(), value);
       case BOOLEAN -> BOOLEAN_LITERALS.contains(value);
@@ -70,7 +85,18 @@ public final class GlossaryTermPropertyValues {
       case DATE_TIME -> OwlDatatypeSupport.isValidXsdLexicalForm(XSD.dateTime.getURI(), value);
       case ENUM -> property.getEnumValues().contains(value);
       case URL -> isWebUrl(value);
+      case ENTITY_REFERENCE -> isCanonicalUuid(value);
     };
+  }
+
+  // Ids are stored the way the database returns them, so a differently cased id would never match
+  // its own reference row.
+  private static boolean isCanonicalUuid(final String value) {
+    try {
+      return UUID.fromString(value).toString().equals(value);
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
   }
 
   private static boolean isWebUrl(final String value) {

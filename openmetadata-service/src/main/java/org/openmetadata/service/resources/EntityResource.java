@@ -410,6 +410,47 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     }
   }
 
+  /**
+   * Hides, in the entities a read returns, the values that name entities the caller may not view.
+   * For values nested in a field that {@link #viewFilteredReferenceFields} cannot describe. None
+   * by default.
+   */
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<T> entities) {}
+
+  /** The entity as a write response shows it to the caller; the entity itself when nothing hides. */
+  protected T viewableValues(SecurityContext securityContext, T entity) {
+    return entity;
+  }
+
+  /** Adds back to a PUT the stored values the caller was not shown. None by default. */
+  protected void keepHiddenValues(SecurityContext securityContext, T entity, T stored) {}
+
+  /** The patch with the stored values the caller was not shown written back. As sent by default. */
+  protected JsonPatch patchKeepingHiddenValues(
+      SecurityContext securityContext, JsonPatch patch, Supplier<T> stored) {
+    return patch;
+  }
+
+  @SuppressWarnings("unchecked")
+  private Response withViewableValues(SecurityContext securityContext, Response response) {
+    if (!entityClass.isInstance(response.getEntity())) {
+      return response;
+    }
+    T entity = (T) response.getEntity();
+    T viewable = viewableValues(securityContext, entity);
+    return viewable == entity ? response : Response.fromResponse(response).entity(viewable).build();
+  }
+
+  /**
+   * The context a patch is authorized with. A resource whose patch needs operations that depend
+   * on what the patch changes, rather than on the fields it names, overrides this.
+   */
+  protected OperationContext patchOperationContext(
+      JsonPatch patch, ResourceContextInterface resourceContext) {
+    return new OperationContext(entityType, patch);
+  }
+
   /** A reference-list field of {@code E} whose targets are filtered per caller. */
   public record ReferenceListField<E>(
       String name,
@@ -435,6 +476,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   protected final void retainViewableReferences(
       SecurityContext securityContext, Fields fields, List<T> entities) {
+    if (fields != null && !nullOrEmpty(entities)) {
+      retainViewableValues(securityContext, fields, entities);
+    }
     List<ReferenceListField<T>> requested =
         viewFilteredReferenceFields().stream()
             .filter(field -> fields != null && fields.contains(field.name()))
@@ -454,14 +498,26 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    */
   private Set<UUID> hiddenReferences(
       SecurityContext securityContext, List<ReferenceListField<T>> lists, List<T> entities) {
-    SubjectContext subject = getSubjectContext(securityContext);
-    Map<String, Boolean> typeMayDiffer = new HashMap<>();
-    List<EntityReference> toCheck =
+    return hiddenIds(
+        securityContext,
         entities.stream()
             .flatMap(
                 entity ->
                     lists.stream()
                         .flatMap(list -> listOrEmpty(list.getter().apply(entity)).stream()))
+            .toList());
+  }
+
+  /**
+   * Ids among {@code references} the caller may not view, checked in one batch per target type
+   * where a row-dependent rule could refuse a view.
+   */
+  protected final Set<UUID> hiddenIds(
+      SecurityContext securityContext, List<EntityReference> references) {
+    SubjectContext subject = getSubjectContext(securityContext);
+    Map<String, Boolean> typeMayDiffer = new HashMap<>();
+    List<EntityReference> toCheck =
+        references.stream()
             .filter(
                 ref ->
                     ref.getType() != null
@@ -486,7 +542,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * filters them. The entity is the one the repository wrote, which handlers that run after the
    * write may still read, so the response carries a filtered copy instead.
    */
-  private Response withViewableReferences(SecurityContext securityContext, Response response) {
+  private Response withViewableReferences(SecurityContext securityContext, Response sent) {
+    Response response = withViewableValues(securityContext, sent);
     Object written = response.getEntity();
     return entityClass.isInstance(written)
         ? filterWriteResponse(securityContext, response, entityClass.cast(written))
@@ -541,7 +598,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * written as it was sent.
    */
   private JsonPatch patchAsShown(
-      SecurityContext securityContext, JsonPatch patch, Supplier<T> storedEntity) {
+      SecurityContext securityContext, JsonPatch sent, Supplier<T> storedEntity) {
+    JsonPatch patch = patchKeepingHiddenValues(securityContext, sent, storedEntity);
     Set<String> patched = JsonUtils.extractPatchedFields(patch);
     List<ReferenceListField<T>> lists =
         writtenReferenceLists(repository.getPatchFields()).stream()
@@ -563,6 +621,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
    */
   private void keepHiddenReferences(SecurityContext securityContext, T entity, T stored) {
+    keepHiddenValues(securityContext, entity, stored);
     List<ReferenceListField<T>> lists = writtenReferenceLists(repository.getPutFields());
     if (lists.isEmpty() || getSubjectContext(securityContext).isAdmin()) {
       return;
@@ -1574,11 +1633,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    OperationContext operationContext = new OperationContext(entityType, patch);
-    authorizer.authorize(
-        securityContext,
-        operationContext,
-        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
+    ResourceContextInterface patchContext =
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH);
+    authorizer.authorize(securityContext, patchOperationContext(patch, patchContext), patchContext);
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     PatchResponse<T> response =
         repository.patch(
@@ -1651,11 +1708,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    OperationContext operationContext = new OperationContext(entityType, patch);
-    authorizer.authorize(
-        securityContext,
-        operationContext,
-        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
+    ResourceContextInterface patchContext =
+        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH);
+    authorizer.authorize(securityContext, patchOperationContext(patch, patchContext), patchContext);
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     Supplier<T> stored =
         () ->
