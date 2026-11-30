@@ -50,7 +50,14 @@ public final class ApprovalCycle {
   }
 
   public static void recordReviewedRange(WorkflowVariableHandler variables, ReviewedRange range) {
-    String value = JsonUtils.pojoToJson(range);
+    setReviewedRange(variables, JsonUtils.pojoToJson(range));
+  }
+
+  public static void clearReviewedRange(WorkflowVariableHandler variables) {
+    setReviewedRange(variables, null);
+  }
+
+  private static void setReviewedRange(WorkflowVariableHandler variables, String value) {
     String node = variables.getNodeNamespace();
     if (node != null) {
       variables.setNamespacedVariable(node, REVIEWED_RANGE_VARIABLE, value);
@@ -73,6 +80,7 @@ public final class ApprovalCycle {
     return variable instanceof String json
         ? Optional.ofNullable(JsonUtils.readValue(json, ReviewedRange.class))
             .filter(range -> entityId.equals(range.entityId()))
+            .filter(range -> range.tip() > 0)
         : Optional.empty();
   }
 }

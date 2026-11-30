@@ -43,6 +43,7 @@ import org.openmetadata.service.governance.EntityStatusAdapter;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.MutationPlanner;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
@@ -94,7 +95,7 @@ public class RollbackEntityImpl implements JavaDelegate {
     try {
       RollbackContext context = createContext(execution);
       RejectionOutcome outcome =
-          applyRejection(context, reviewedRange(execution, context.currentEntity()));
+          applyRejection(execution, context, reviewedRange(execution, context.currentEntity()));
       setOutcomeVariables(execution, context, outcome);
     } catch (RuntimeException exception) {
       LOG.error("[RollbackEntity] Entity rejection failed", exception);
@@ -140,18 +141,24 @@ public class RollbackEntityImpl implements JavaDelegate {
             || !JsonUtils.valueToTree(task.getPayload()).has("lifecycleMove"));
   }
 
-  private RejectionOutcome applyRejection(RollbackContext context, Optional<ReviewedRange> range) {
+  private RejectionOutcome applyRejection(
+      DelegateExecution execution, RollbackContext context, Optional<ReviewedRange> range) {
     return range
-        .map(review -> rejectReviewedChanges(context, review))
+        .map(review -> rejectReviewedChanges(execution, context, review))
         .orElseGet(
             () ->
                 applyRejection(context.repository(), context.currentEntity(), context.updatedBy()));
   }
 
-  private RejectionOutcome rejectReviewedChanges(RollbackContext context, ReviewedRange range) {
+  private RejectionOutcome rejectReviewedChanges(
+      DelegateExecution execution, RollbackContext context, ReviewedRange range) {
     EntityInterface<?> current =
         ApprovalCycleHistory.currentVersion(context.repository(), context.currentEntity().getId());
-    ApprovalCycleHistory history = ApprovalCycleHistory.forEntityType(context.entityType());
+    ApprovalCycleHistory history =
+        ApprovalCycleHistory.forWorkflow(
+            context.entityType(),
+            WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
+            new WorkflowVariableHandler(execution));
     ObjectNode restored = history.undoReviewedChanges(current, range);
     String status =
         history.priorDecision(current, range.base()).orElse(EntityStatus.REJECTED.value());

@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.it.tests.ChangeRequestITSupport.generateBotToken;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -43,17 +45,21 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.EntityStatus;
@@ -62,6 +68,8 @@ import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.config.OpenMetadataConfig;
+import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -78,10 +86,17 @@ import org.openmetadata.service.util.EntityUtil;
 public class ApprovalTaskPreviewIT {
 
   private static final String GLOSSARY_WORKFLOW = "GlossaryTermApprovalWorkflow";
+  private static final String CUSTOM_WORKFLOW_LOCK = "APPROVAL_CUSTOM_WORKFLOW";
   private static final String DESCRIPTION = "description";
   private static final String DISPLAY_NAME = "displayName";
   private static final String SYNONYMS = "synonyms";
   private static final String FINISHED = "FINISHED";
+  private static final String ROLLBACK_NODE =
+      """
+      {"type":"automatedTask","subType":"rollbackEntityTask","name":"undo",
+        "displayName":"Undo","config":{},
+        "inputNamespaceMap":{"relatedEntity":"global","updatedBy":"review"}}
+      """;
   private static final Duration TIMEOUT = Duration.ofMinutes(3);
   private static final Duration POLL_INTERVAL = Duration.ofSeconds(1);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -270,6 +285,7 @@ public class ApprovalTaskPreviewIT {
   }
 
   @Test
+  @ResourceLock(CUSTOM_WORKFLOW_LOCK)
   void aWorkflowThatKeepsRejectedContentPreviewsOnlyTheNextEdit(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Glossary glossary =
@@ -316,6 +332,7 @@ public class ApprovalTaskPreviewIT {
   }
 
   @Test
+  @ResourceLock(CUSTOM_WORKFLOW_LOCK)
   void rejectionRevertsATableEditEvenWithoutEntityReviewers(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     var service = DatabaseServiceTestFactory.createPostgres(ns);
@@ -325,16 +342,7 @@ public class ApprovalTaskPreviewIT {
             ns, schema.getFullyQualifiedName(), "Original definition");
     String fqn = table.getFullyQualifiedName();
     String id = table.getId().toString();
-    WorkflowDefinition workflow =
-        createApprovalWorkflow(
-            ns,
-            Entity.TABLE,
-            fqn,
-            """
-        {"type":"automatedTask","subType":"rollbackEntityTask","name":"undo",
-          "displayName":"Undo","config":{},
-          "inputNamespaceMap":{"relatedEntity":"global","updatedBy":"review"}}
-        """);
+    WorkflowDefinition workflow = createApprovalWorkflow(ns, Entity.TABLE, fqn, ROLLBACK_NODE);
     try {
       awaitWorkflowDeployment(workflow);
       admin.tables().patch(id, descriptionPatch("Approved definition"));
@@ -416,6 +424,117 @@ public class ApprovalTaskPreviewIT {
     awaitRestoredTerm(term, EntityStatus.REJECTED, "Edited definition", List.of());
   }
 
+  @Test
+  @ResourceLock(CUSTOM_WORKFLOW_LOCK)
+  void aListedTriggeringBotEditIsPreviewedAndUndoneOnReject(TestNamespace ns) throws Exception {
+    GlossaryTerm term = approvedTerm(ns, "listed_bot", "Original definition");
+    TriggeringBot bot = TriggeringBot.create(ns, "term");
+    WorkflowDefinition workflow =
+        createApprovalWorkflow(
+            ns,
+            Entity.GLOSSARY_TERM,
+            term.getFullyQualifiedName(),
+            ROLLBACK_NODE,
+            List.of(bot.name()));
+    try {
+      awaitWorkflowDeployment(workflow);
+      editDescription(bot.client(), term, "Bot definition");
+
+      Task task =
+          awaitPreview(
+              term, Map.of(DESCRIPTION, replaced("Bot definition", "Original definition")));
+      addSynonym(SdkClients.ingestionBotClient(), term, "Ingested alias");
+      reject(task);
+
+      awaitRestoredTerm(
+          term, EntityStatus.APPROVED, "Original definition", List.of("Ingested alias"));
+    } finally {
+      deleteWorkflow(workflow);
+    }
+  }
+
+  @Test
+  @ResourceLock(CUSTOM_WORKFLOW_LOCK)
+  void aListedBotCycleCoversHumanSupersedeAndTriggeringBotRemoval(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary =
+        createGlossary(ns, "bot_then_human", "Original definition", "Original label");
+    String fqn = glossary.getFullyQualifiedName();
+    String id = glossary.getId().toString();
+    TriggeringBot bot = TriggeringBot.create(ns, "sup");
+    WorkflowDefinition workflow =
+        createApprovalWorkflow(ns, Entity.GLOSSARY, fqn, ROLLBACK_NODE, List.of(bot.name()));
+    try {
+      awaitWorkflowDeployment(workflow);
+      admin.glossaries().patch(id, descriptionPatch("Approved definition"));
+      approve(
+          awaitPreview(
+              fqn, Map.of(DESCRIPTION, replaced("Approved definition", "Original definition"))),
+          fqn,
+          () -> admin.glossaries().get(id).getEntityStatus());
+
+      bot.client().glossaries().patch(id, descriptionPatch("Bot definition"));
+      awaitPreview(fqn, Map.of(DESCRIPTION, replaced("Bot definition", "Approved definition")));
+      admin.glossaries().patch(id, replaceTextPatch(DISPLAY_NAME, "Human label"));
+      Task superseded =
+          awaitPreview(
+              fqn,
+              Map.of(
+                  DESCRIPTION,
+                  replaced("Bot definition", "Approved definition"),
+                  DISPLAY_NAME,
+                  replaced("Human label", "Original label")));
+      reject(superseded);
+      awaitRestoredGlossary(
+          id, fqn, EntityStatus.APPROVED, "Approved definition", "Original label");
+
+      bot.client().glossaries().patch(id, descriptionPatch("Second bot definition"));
+      Task removedBotTask =
+          awaitPreview(
+              fqn, Map.of(DESCRIPTION, replaced("Second bot definition", "Approved definition")));
+      admin
+          .workflowDefinitions()
+          .patch(
+              workflow.getId(),
+              JsonUtils.readTree(
+                  "[{\"op\":\"remove\",\"path\":\"/trigger/config/triggeringBots\"}]"));
+      reject(removedBotTask);
+      awaitRestoredGlossary(
+          id, fqn, EntityStatus.APPROVED, "Approved definition", "Original label");
+    } finally {
+      deleteWorkflow(workflow);
+    }
+  }
+
+  private static Glossary createGlossary(
+      TestNamespace ns, String name, String description, String displayName) {
+    return ns.trackRoot(
+        Entity.GLOSSARY,
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.shortPrefix(name))
+                    .withDescription(description)
+                    .withDisplayName(displayName)));
+  }
+
+  private static void awaitRestoredGlossary(
+      String id, String fqn, EntityStatus status, String description, String displayName) {
+    await("rejection of " + fqn)
+        .atMost(TIMEOUT)
+        .pollInterval(POLL_INTERVAL)
+        .untilAsserted(
+            () -> {
+              Glossary restored = SdkClients.adminClient().glossaries().get(id);
+              assertEquals(status, restored.getEntityStatus());
+              assertEquals(description, restored.getDescription());
+              assertEquals(displayName, restored.getDisplayName());
+              assertTrue(openApprovals(fqn).isEmpty());
+            });
+  }
+
   private static GlossaryTerm approvedTerm(TestNamespace ns, String name, String description)
       throws Exception {
     GlossaryTerm term = createTerm(ns, name, description);
@@ -466,11 +585,7 @@ public class ApprovalTaskPreviewIT {
   }
 
   private static void approve(Task task, String aboutFqn, Supplier<EntityStatus> status) {
-    SdkClients.user1Client()
-        .tasks()
-        .resolve(
-            task.getId().toString(),
-            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+    resolve(task, TaskResolutionType.Approved);
     await("approval of " + aboutFqn)
         .atMost(TIMEOUT)
         .pollInterval(POLL_INTERVAL)
@@ -487,11 +602,22 @@ public class ApprovalTaskPreviewIT {
   }
 
   private static void reject(Task task) {
-    SdkClients.user1Client()
-        .tasks()
-        .resolve(
-            task.getId().toString(),
-            new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+    resolve(task, TaskResolutionType.Rejected);
+  }
+
+  // The task row commits before Flowable finishes creating its runtime task, so a resolution sent
+  // right as the task appears can transiently receive 409 Conflict asking the client to retry.
+  private static void resolve(Task task, TaskResolutionType resolutionType) {
+    ResolveTask resolution = new ResolveTask().withResolutionType(resolutionType);
+    await("resolution of " + task.getId())
+        .atMost(TIMEOUT)
+        .pollInterval(POLL_INTERVAL)
+        .ignoreException(ConflictException.class)
+        .until(
+            () -> {
+              SdkClients.user1Client().tasks().resolve(task.getId().toString(), resolution);
+              return true;
+            });
   }
 
   private static void awaitRestoredTerm(
@@ -626,13 +752,23 @@ public class ApprovalTaskPreviewIT {
 
   private static WorkflowDefinition createApprovalWorkflow(
       TestNamespace ns, String entityType, String fqn, String rejectNode) {
+    return createApprovalWorkflow(ns, entityType, fqn, rejectNode, List.of());
+  }
+
+  private static WorkflowDefinition createApprovalWorkflow(
+      TestNamespace ns,
+      String entityType,
+      String fqn,
+      String rejectNode,
+      List<String> triggeringBots) {
     String scope =
         JsonUtils.pojoToJson(Map.of("!=", List.of(Map.of("var", "fullyQualifiedName"), fqn)));
     String definition =
         """
         {"name":"%s","displayName":"Test Approval", "description":"Approval preview regression",
           "trigger":{"type":"eventBasedEntity","config":{"entityTypes":["%s"],
-            "events":["Updated"],"include":["description","displayName"],"filter":%s},
+            "events":["Updated"],"include":["description","displayName"],"filter":%s,
+            "triggeringBots":%s},
             "output":["relatedEntity","updatedBy"]},
           "nodes":[
             {"type":"startEvent","subType":"startEvent","name":"start","displayName":"Start"},
@@ -653,6 +789,7 @@ public class ApprovalTaskPreviewIT {
                 "preview_workflow_" + ns.shortPrefix(),
                 entityType,
                 JsonUtils.pojoToJson(Map.of(entityType, scope)),
+                JsonUtils.pojoToJson(triggeringBots),
                 statusNode("inReview", "In Review", "global"),
                 JsonUtils.pojoToJson(SharedEntities.get().USER1_REF),
                 statusNode("accept", "Approved", "review"),
@@ -660,6 +797,45 @@ public class ApprovalTaskPreviewIT {
     return SdkClients.adminClient()
         .workflowDefinitions()
         .create(JsonUtils.readValue(definition, CreateWorkflowDefinition.class));
+  }
+
+  private record TriggeringBot(String name, OpenMetadataClient client) {
+    static TriggeringBot create(TestNamespace ns, String suffix) {
+      String userName = "prevbot%s%s".formatted(suffix, ns.shortPrefix());
+      User user =
+          SdkClients.adminClient()
+              .users()
+              .create(
+                  new CreateUser()
+                      .withName(userName)
+                      .withEmail("%s@test.com".formatted(userName))
+                      .withDescription("Admin-created bot for approval preview tests")
+                      .withIsBot(true)
+                      .withIsAdmin(true)
+                      .withAuthenticationMechanism(
+                          new AuthenticationMechanism()
+                              .withAuthType(AuthenticationMechanism.AuthType.JWT)
+                              .withConfig(
+                                  new JWTAuthMechanism()
+                                      .withJWTTokenExpiry(JWTTokenExpiry.Unlimited))));
+      String botName = ns.prefix("prevbot_" + suffix);
+      ns.trackRoot(
+          Entity.BOT,
+          SdkClients.adminClient()
+              .bots()
+              .create(
+                  new CreateBot()
+                      .withName(botName)
+                      .withDescription("Admin-created bot listed in triggeringBots")
+                      .withBotUser(user.getName())));
+      ns.trackRoot(Entity.USER, user);
+      OpenMetadataConfig config =
+          OpenMetadataConfig.builder()
+              .serverUrl(SdkClients.baseUrl())
+              .accessToken(generateBotToken(user))
+              .build();
+      return new TriggeringBot(botName, new OpenMetadataClient(config));
+    }
   }
 
   private static String statusNode(String name, String status, String actorNamespace) {

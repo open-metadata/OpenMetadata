@@ -1321,23 +1321,29 @@ public class CreateTask implements TaskListener {
             null,
             () ->
                 cyclePreview(
-                    new WorkflowVariableHandler(delegateTask), entity, priors, reentering));
+                    new WorkflowVariableHandler(delegateTask),
+                    getProcessDefinitionKeyFromId(delegateTask.getProcessDefinitionId()),
+                    entity,
+                    priors,
+                    reentering));
   }
 
   // The history is read fresh, so a cache another node filled before the cycle's latest edit
   // cannot leave that edit out of the preview.
-  private static CyclePreview cyclePreview(
+  static CyclePreview cyclePreview(
       WorkflowVariableHandler variables,
+      String workflowFqn,
       EntityInterface<?> entity,
       List<Task> priors,
       boolean reentering) {
     String entityType = Entity.getEntityTypeFromObject(entity);
     Optional<ReviewedRange> ownRange =
         reentering ? ownApprovalRange(variables, entity.getId()) : Optional.empty();
-    ApprovalCycle.recordReviewedRange(variables, new ReviewedRange(entity.getId(), 0, 0, null));
+    ApprovalCycle.clearReviewedRange(variables);
     CyclePreview preview;
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
-      ApprovalCycleHistory history = ApprovalCycleHistory.forEntityType(entityType);
+      ApprovalCycleHistory history =
+          ApprovalCycleHistory.forWorkflow(entityType, workflowFqn, variables);
       EntityInterface<?> current =
           ApprovalCycleHistory.currentVersion(
               Entity.getEntityRepository(entityType), entity.getId());
@@ -1376,7 +1382,6 @@ public class CreateTask implements TaskListener {
                         WorkflowHandler.getInstance()
                             .reviewedApprovalRange(prior.getId(), entityId))
                 .flatMap(Optional::stream))
-        .filter(range -> range.tip() > 0)
         .map(ReviewedRange::base)
         .toList();
   }

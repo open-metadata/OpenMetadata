@@ -12,6 +12,9 @@
  */
 package org.openmetadata.service.governance.workflows.util;
 
+import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.HashSet;
 import java.util.List;
@@ -29,7 +32,9 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.EntityUtil;
@@ -77,13 +82,39 @@ public final class ApprovalCycleHistory {
     this.governedVersion = governedVersion;
   }
 
-  public static ApprovalCycleHistory forEntityType(String entityType) {
+  public static ApprovalCycleHistory forWorkflow(
+      String entityType, String workflowFqn, WorkflowVariableHandler variables) {
+    Object bot =
+        variables == null
+            ? null
+            : variables.getNamespacedVariable(GLOBAL_NAMESPACE, CHANGED_BY_BOT_VARIABLE);
+    String changedByBot = bot instanceof String user && !user.isBlank() ? user : null;
+    return forWorkflow(entityType, workflowFqn, changedByBot);
+  }
+
+  static ApprovalCycleHistory forWorkflow(
+      String entityType, String workflowFqn, String changedByBot) {
     EntityRepository<?> repository = Entity.getEntityRepository(entityType);
     return new ApprovalCycleHistory(
         (id, version) -> storedVersion(repository, id, version),
-        version ->
-            !WorkflowEventConsumer.isHistoricalBotChange(
-                version.getUpdatedBy(), version.getImpersonatedBy()));
+        version -> isGovernedVersion(workflowFqn, changedByBot, version));
+  }
+
+  static boolean isGovernedVersion(
+      String workflowFqn, String changedByBot, EntityInterface<?> version) {
+    String updatedBy = version.getUpdatedBy();
+    String impersonatedBy = version.getImpersonatedBy();
+    return !WorkflowEventConsumer.isWorkflowAutomation(updatedBy, impersonatedBy)
+        && (!WorkflowEventConsumer.isHistoricalBotChange(updatedBy, impersonatedBy)
+            || isTriggeringBot(workflowFqn, changedByBot, updatedBy));
+  }
+
+  private static boolean isTriggeringBot(
+      String workflowFqn, String changedByBot, String updatedBy) {
+    return updatedBy != null
+        && (updatedBy.equals(changedByBot)
+            || (workflowFqn != null
+                && GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(workflowFqn, updatedBy)));
   }
 
   public static EntityInterface<?> currentVersion(EntityRepository<?> repository, UUID entityId) {

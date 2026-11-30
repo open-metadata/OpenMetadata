@@ -46,3 +46,6 @@ automation did outside review.
 - Rollback steps outside this approval flow keep their existing behavior.
 - Reading the history is bounded. An incomplete history can show and undo only the changes it can
   still identify, so a partially retained cycle can require manual review.
+- A task already open before the upgrade has no recorded runtime interval and falls back to its
+  triggering edit's predecessor (`legacyReviewedRange`). For a chain of superseded tasks already
+  open at upgrade time, rejecting that task undoes only the last triggering edit.

@@ -33,9 +33,11 @@ import java.time.Instant;
 import java.time.Period;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,7 +60,11 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
@@ -1282,6 +1288,41 @@ class CreateTaskTest {
     assertEquals(
         Map.of("feedback", "keep me", ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY, true),
         result);
+  }
+
+  @Test
+  void testFailedHistoryReadClearsReviewedRangeInsteadOfLeavingPlaceholder() {
+    UUID termId = UUID.randomUUID();
+    GlossaryTerm term =
+        new GlossaryTerm().withId(termId).withName("term").withFullyQualifiedName("glossary.term");
+    Map<String, Object> store = new HashMap<>();
+    DelegateExecution execution = Mockito.mock(DelegateExecution.class);
+    when(execution.getCurrentActivityId()).thenReturn("review.task");
+    when(execution.getVariable(Mockito.anyString()))
+        .thenAnswer(inv -> store.get(inv.getArgument(0)));
+    Mockito.doAnswer(inv -> store.put(inv.getArgument(0), inv.getArgument(1)))
+        .when(execution)
+        .setVariable(Mockito.anyString(), Mockito.any());
+    WorkflowVariableHandler variables = new WorkflowVariableHandler(execution);
+    ApprovalCycle.recordReviewedRange(variables, new ReviewedRange(termId, 0.1, 0.2, 100L));
+    EntityRepository<?> repository = Mockito.mock(EntityRepository.class);
+    when(repository.find(termId, Include.ALL, false))
+        .thenThrow(EntityNotFoundException.byMessage("glossaryTerm was deleted"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
+      entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
+
+      assertThrows(
+          EntityNotFoundException.class,
+          () ->
+              CreateTask.cyclePreview(
+                  variables, "GlossaryTermApprovalWorkflow", term, List.of(), true));
+    }
+
+    assertTrue(ApprovalCycle.reviewedRange(variables, "review", termId).isEmpty());
+    assertNull(store.get("review_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+    assertNull(store.get("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
   }
 
   private static Task openApproval(UUID workflowDefinitionId, long createdAt) {

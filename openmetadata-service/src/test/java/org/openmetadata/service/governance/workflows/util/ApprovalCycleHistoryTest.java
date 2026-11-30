@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -30,17 +31,22 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycleHistory.CycleChanges;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.CyclePreview;
@@ -363,6 +369,60 @@ class ApprovalCycleHistoryTest {
         0.3,
         ApprovalCycleHistory.previousVersion(
             0.4, new ChangeDescription().withPreviousVersion(0.4)));
+  }
+
+  @Test
+  void isGovernedVersion_includesTriggeringBotsAndSkipsUnlistedBotsAndWorkflowAutomation() {
+    String workflow = "GlossaryTermApprovalWorkflow";
+    User listedBot = new User().withName("custom-bot").withIsBot(true);
+    User unlistedBot = new User().withName("ingestion-bot").withIsBot(true);
+    User human = new User().withName(AUTHOR).withIsBot(false);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<GovernanceApprovalRegistry> registry =
+            mockStatic(GovernanceApprovalRegistry.class)) {
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.USER, "custom-bot", Include.ALL))
+          .thenReturn(listedBot);
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.USER, "ingestion-bot", Include.ALL))
+          .thenReturn(unlistedBot);
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.USER, AUTHOR, Include.ALL))
+          .thenReturn(human);
+      registry
+          .when(() -> GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(workflow, "custom-bot"))
+          .thenReturn(true);
+      registry
+          .when(
+              () ->
+                  GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(
+                      "OtherWorkflow", "custom-bot"))
+          .thenReturn(false);
+      registry
+          .when(
+              () -> GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(workflow, "ingestion-bot"))
+          .thenReturn(false);
+
+      GlossaryTerm listedEdit = described(0.2, 0.1, "D0", "D1").withUpdatedBy("custom-bot");
+      GlossaryTerm unlistedEdit = described(0.3, 0.2, "D1", "D2").withUpdatedBy("ingestion-bot");
+      GlossaryTerm humanEdit = described(0.4, 0.3, "D2", "D3").withUpdatedBy(AUTHOR);
+      GlossaryTerm automationWriteForListedBot =
+          term(0.5, 0.4, status(EntityStatus.APPROVED, EntityStatus.IN_REVIEW))
+              .withUpdatedBy("custom-bot")
+              .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT);
+
+      assertTrue(ApprovalCycleHistory.isGovernedVersion(workflow, null, listedEdit));
+      assertTrue(ApprovalCycleHistory.isGovernedVersion("OtherWorkflow", "custom-bot", listedEdit));
+      assertFalse(ApprovalCycleHistory.isGovernedVersion("OtherWorkflow", null, listedEdit));
+      assertFalse(ApprovalCycleHistory.isGovernedVersion(workflow, "custom-bot", unlistedEdit));
+      assertTrue(ApprovalCycleHistory.isGovernedVersion(workflow, null, humanEdit));
+      assertFalse(
+          ApprovalCycleHistory.isGovernedVersion(
+              workflow, "custom-bot", automationWriteForListedBot));
+      assertFalse(ApprovalCycleHistory.isGovernedVersion(null, null, unlistedEdit));
+      assertTrue(ApprovalCycleHistory.isGovernedVersion(null, null, humanEdit));
+    }
   }
 
   private <T> T withWarnings(Supplier<T> read) {
