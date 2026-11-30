@@ -853,11 +853,28 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 .withDescription("Data product whose domain will move")
                 .withDomains(List.of(sales.getFullyQualifiedName())));
     Table emeaTable = createTestTable(ns, "emea_table", emea);
+    var emeaSchema = createSchemaWithDomain(ns, "emea_move_schema", emea);
+    Table inheritingTable = createChildTable(ns, "emea_move_child", emeaSchema, null);
     bulkAddAssets(
         product.getFullyQualifiedName(),
-        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+        new BulkAssets()
+            .withAssets(
+                List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
+    Awaitility.await("inheriting asset indexed under the subdomain")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(() -> assertTrue(domainAssetsContain(emea, inheritingTable.getId())));
 
     moveDataProductDomain(product, marketing);
+
+    Awaitility.await("inheriting asset re-indexed out of the old subdomain")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertFalse(domainAssetsContain(emea, inheritingTable.getId()));
+              assertTrue(domainAssetsContain(marketing, inheritingTable.getId()));
+            });
 
     Table moved =
         SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
@@ -1025,6 +1042,53 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     assertTrue(
         hasDataProduct(inheritor.getDataProducts(), product.getId()),
         "An asset that now inherits the data product's domain from its schema keeps it");
+  }
+
+  @Test
+  void test_forgedDomainFqnCannotBypassTheDomainRule(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_forged");
+    Domain salesOps = createTestDomain(ns, "sales_forged_ops");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_forged"))
+                .withDescription("Data product a forged FQN must not reach")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table opsTable = createTestTable(ns, "ops_forged_table", salesOps);
+
+    Table forged =
+        SdkClients.adminClient().tables().get(opsTable.getId().toString(), "domains,dataProducts");
+    forged.setDomains(
+        List.of(
+            new EntityReference()
+                .withId(salesOps.getId())
+                .withType("domain")
+                .withFullyQualifiedName(sales.getFullyQualifiedName() + ".forged")));
+    forged.setDataProducts(List.of(product.getEntityReference()));
+
+    assertThrows(
+        Exception.class,
+        () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged),
+        "The rule must judge the asset's domain by its stored FQN, not the one in the request");
+    assertFalse(
+        hasDataProduct(
+            SdkClients.adminClient()
+                .tables()
+                .get(opsTable.getId().toString(), "dataProducts")
+                .getDataProducts(),
+            product.getId()));
+  }
+
+  private boolean domainAssetsContain(Domain domain, UUID assetId) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/domains/" + domain.getId() + "/assets?limit=100&offset=0",
+                null,
+                RequestOptions.builder().build());
+    return response.contains("\"id\":\"" + assetId + "\"");
   }
 
   private Domain createSubDomain(TestNamespace ns, String suffix, Domain parent) {

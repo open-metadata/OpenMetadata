@@ -8,7 +8,8 @@
   `test_domainChangeRehomesSubdomainAssets`, `test_domainWideningKeepsCoveredSubdomainAssets`,
   `test_domainPageMoveWithinSubtreeKeepsDataProduct`,
   `test_hardDeletingSubdomainDetachesParentDomainDataProduct`,
-  `test_hardDeletingSubdomainKeepsDataProductTheContainerStillMatches`),
+  `test_hardDeletingSubdomainKeepsDataProductTheContainerStillMatches`,
+  `test_forgedDomainFqnCannotBypassTheDomainRule`),
   `DomainFilterUtils.test.ts`, `dataProductAPI.test.ts`
 - **Related:** #37376
 
@@ -21,7 +22,8 @@ domain's data product could not hold assets its own domain page lists.
 An asset satisfies the rule when one of its effective domains is one of the data product's domains
 or a subdomain of one, at any depth, by FQN ancestry (`DomainRepository.isWithinAnyDomain`). The
 reverse does not hold: a subdomain's data product does not accept an asset of its parent domain,
-and a domain whose name merely shares a prefix is not a subdomain.
+and a domain whose name merely shares a prefix is not a subdomain. The FQNs compared are the stored
+ones, resolved by id; an FQN carried in the request body is never trusted.
 
 Every path that applies the rule uses that one check: the rule operation (`LogicOps`), the
 detach-on-domain-change mirror (`DataProductRepository#conflicts`), the Add Assets picker
