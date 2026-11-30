@@ -594,7 +594,13 @@ public abstract class SecretsManager {
       scope = ReferenceScope.from(external, secretId, toEncryptObject, context);
     }
     return encryptPasswordFields(
-        toEncryptObject, secretId, store, persistExternalSecrets, false, scope);
+        toEncryptObject,
+        secretId,
+        store,
+        persistExternalSecrets,
+        false,
+        scope,
+        scope == null ? null : List.of());
   }
 
   private Object encryptPasswordFields(
@@ -603,7 +609,8 @@ public abstract class SecretsManager {
       boolean store,
       boolean persistExternalSecrets,
       boolean inCollection,
-      ReferenceScope scope) {
+      ReferenceScope scope,
+      List<String> logicalPath) {
     try {
       if (!DO_NOT_ENCRYPT_CLASSES.contains(toEncryptObject.getClass())) {
         // for each get method
@@ -622,7 +629,8 @@ public abstract class SecretsManager {
                         store,
                         persistExternalSecrets,
                         inCollection,
-                        scope);
+                        scope,
+                        logicalPath == null ? null : appendPath(logicalPath, fieldName));
                     // check if it has annotation
                   } else if (obj != null && method.getAnnotation(PasswordField.class) != null) {
                     if (obj instanceof Map<?, ?> secretMap) {
@@ -633,13 +641,19 @@ public abstract class SecretsManager {
                           store,
                           persistExternalSecrets,
                           inCollection,
-                          scope);
+                          scope,
+                          logicalPath == null ? null : appendPath(logicalPath, fieldName));
                     } else {
                       String clearValue = fernet.decryptIfApplies((String) obj);
                       // store value if proceed
                       String storedFieldValue =
                           inCollection && scope != null
-                              ? storeListFieldValue(fieldName, clearValue, secretId, scope)
+                              ? storeListFieldValue(
+                                  fieldName,
+                                  clearValue,
+                                  secretId,
+                                  scope,
+                                  appendPath(logicalPath, fieldName))
                               : storeValue(
                                   fieldName, clearValue, secretId, store && persistExternalSecrets);
                       if (scope != null) {
@@ -658,10 +672,14 @@ public abstract class SecretsManager {
                               : store ? fernet.encrypt(newFieldValue) : newFieldValue,
                           toSet);
                     }
-                  } else {
+                  } else if (obj instanceof Collection<?> collection) {
+                    List<String> identities =
+                        logicalPath == null
+                            ? List.of()
+                            : ReflectionUtil.getCollectionElementIdentities(collection);
                     forEachTraversableElement(
-                        obj,
-                        (element, elementKey) ->
+                        collection,
+                        (element, elementKey, index) ->
                             encryptPasswordFields(
                                 element,
                                 buildSecretId(
@@ -672,7 +690,15 @@ public abstract class SecretsManager {
                                 store,
                                 persistExternalSecrets,
                                 true,
-                                scope));
+                                scope,
+                                logicalPath == null
+                                    ? null
+                                    : appendPath(
+                                        logicalPath,
+                                        fieldName,
+                                        identities.isEmpty()
+                                            ? elementKey
+                                            : identities.get(index))));
                   }
                 });
       }
@@ -701,6 +727,7 @@ public abstract class SecretsManager {
         new SecretLocation(List.of(secretId), savedFields.isEmpty() ? null : List.of()),
         false,
         true,
+        true,
         secret -> {
           final String clear = fernet.decryptIfApplies(secret.value());
           final boolean hasPlaintext = clear != null && !Boolean.TRUE.equals(isSecret(clear));
@@ -728,6 +755,7 @@ public abstract class SecretsManager {
         new SecretLocation(List.of(secretId), List.of()),
         false,
         false,
+        false,
         secret -> {
           if (secret.inCollection()
               && !CommonUtil.nullOrEmpty(fernet.decryptIfApplies(secret.value()))) {
@@ -742,21 +770,31 @@ public abstract class SecretsManager {
    * secret that another element in the saved or incoming config still references.
    */
   private String storeListFieldValue(
-      String fieldName, String value, String secretId, ReferenceScope scope) {
+      String fieldName,
+      String value,
+      String secretId,
+      ReferenceScope scope,
+      List<String> logicalPath) {
     String defaultSecretId = buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
     if (value == null || value.isEmpty()) {
-      scope.secretIdToDeleteOnClear(defaultSecretId).ifPresent(this::deleteStoredSecret);
+      scope
+          .secretIdToDeleteOnClear(defaultSecretId, logicalPath)
+          .ifPresent(this::deleteStoredSecret);
       return null;
     }
     if (Boolean.TRUE.equals(isSecret(value))) {
       return value;
     }
-    return storeWithFreshFallback(fieldName, defaultSecretId, value, scope);
+    return storeWithFreshFallback(fieldName, defaultSecretId, value, scope, logicalPath);
   }
 
   private String storeWithFreshFallback(
-      String fieldName, String defaultSecretId, String value, ReferenceScope scope) {
-    Optional<String> existingId = scope.selectExistingWriteId(defaultSecretId);
+      String fieldName,
+      String defaultSecretId,
+      String value,
+      ReferenceScope scope,
+      List<String> logicalPath) {
+    Optional<String> existingId = scope.selectExistingWriteId(defaultSecretId, logicalPath);
     if (existingId.isPresent()) {
       try {
         return storeOwnedValue(fieldName, existingId.get(), value);
@@ -797,7 +835,8 @@ public abstract class SecretsManager {
       boolean store,
       boolean persistExternalSecrets,
       boolean inCollection,
-      ReferenceScope scope) {
+      ReferenceScope scope,
+      List<String> logicalPath) {
     String mapSecretId = buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
     rejectCollidingEntrySecretIds(secretMap, fieldName, mapSecretId);
     transformSecretMapEntries(
@@ -809,7 +848,8 @@ public abstract class SecretsManager {
           }
           String storedValue =
               inCollection && scope != null
-                  ? storeListFieldValue(entryKey, clearValue, mapSecretId, scope)
+                  ? storeListFieldValue(
+                      entryKey, clearValue, mapSecretId, scope, appendPath(logicalPath, entryKey))
                   : storeValue(entryKey, clearValue, mapSecretId, store && persistExternalSecrets);
           if (scope != null) {
             scope.recordResult(clearValue, storedValue, inCollection, true);
@@ -1112,13 +1152,14 @@ public abstract class SecretsManager {
   private void visitStoredSecrets(
       Object toDeleteSecretsFrom, List<String> secretIds, Consumer<StoredSecret> visitor) {
     visitStoredSecrets(
-        toDeleteSecretsFrom, new SecretLocation(secretIds, null), false, false, visitor);
+        toDeleteSecretsFrom, new SecretLocation(secretIds, null), false, false, false, visitor);
   }
 
   private void visitStoredSecrets(
       Object toDeleteSecretsFrom,
       SecretLocation location,
       boolean inCollection,
+      boolean includeNullListFields,
       boolean validatingWrite,
       Consumer<StoredSecret> visitor) {
     final String secretId = location.secretId();
@@ -1140,12 +1181,13 @@ public abstract class SecretsManager {
                           buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT)),
                           fieldName),
                       inCollection,
+                      includeNullListFields,
                       validatingWrite,
                       visitor);
                 } else if (method.getAnnotation(PasswordField.class) != null
                     && (obj != null
                         || (inCollection
-                            && validatingWrite
+                            && includeNullListFields
                             && method.getReturnType() == String.class))) {
                   if (obj instanceof Map<?, ?> secretMap) {
                     String mapId =
@@ -1178,6 +1220,7 @@ public abstract class SecretsManager {
                                   fieldName,
                                   identities.isEmpty() ? elementKey : identities.get(index)),
                               true,
+                              includeNullListFields,
                               validatingWrite,
                               visitor));
                 }
@@ -1334,7 +1377,7 @@ public abstract class SecretsManager {
       boolean inCollection,
       List<String> logicalPath) {}
 
-  // Only preflight needs the logical path. Multiple fields can share a provider id.
+  // Preflight validation and reference allocation need the logical path when fields share a slot.
   private record SecretLocation(List<String> providerIds, List<String> logicalPath) {
     private String secretId() {
       return providerIds.getLast();
@@ -1455,111 +1498,176 @@ public abstract class SecretsManager {
     private final ExternalSecretsManager manager;
     private final WriteContext<?> context;
     private final String root;
-    private final Map<String, Set<String>> incomingReferrers;
-    private final Map<String, Set<String>> savedReferrers;
-    private final Map<String, String> savedRefBySlot;
+    private final Map<String, Set<List<String>>> incomingReferrers;
+    private final Map<String, Set<List<String>>> savedReferrers;
+    private final Map<List<String>, String> savedRefByPath;
+    private final Map<String, Set<String>> savedRefsBySlot;
+    private final Set<String> ambiguousSavedSlots;
     private final Set<String> claimed = new HashSet<>();
 
     private ReferenceScope(
         ExternalSecretsManager manager,
         String root,
         WriteContext<?> context,
-        Map<String, Set<String>> incomingReferrers,
-        Map<String, Set<String>> savedReferrers,
-        Map<String, String> savedRefBySlot) {
+        Map<String, Set<List<String>>> incomingReferrers,
+        Map<String, Set<List<String>>> savedReferrers,
+        Map<List<String>, String> savedRefByPath,
+        Map<String, Set<String>> savedRefsBySlot,
+        Set<String> ambiguousSavedSlots) {
       this.manager = manager;
       this.root = root;
       this.context = context;
       this.incomingReferrers = incomingReferrers;
       this.savedReferrers = savedReferrers;
-      this.savedRefBySlot = savedRefBySlot;
+      this.savedRefByPath = savedRefByPath;
+      this.savedRefsBySlot = savedRefsBySlot;
+      this.ambiguousSavedSlots = ambiguousSavedSlots;
     }
 
     private static ReferenceScope from(
         ExternalSecretsManager manager, String root, Object incoming, WriteContext<?> context) {
-      Map<String, Set<String>> incomingReferrers = new HashMap<>();
-      collectReferences(manager, root, incoming, incomingReferrers, null);
-      Map<String, Set<String>> savedReferrers = new HashMap<>();
-      Map<String, String> savedRefBySlot = new HashMap<>();
+      Map<String, Set<List<String>>> incomingReferrers = new HashMap<>();
+      collectReferences(manager, root, incoming, false, incomingReferrers, null, null, null);
+      Map<String, Set<List<String>>> savedReferrers = new HashMap<>();
+      Map<List<String>, String> savedRefByPath = new HashMap<>();
+      Map<String, Set<String>> savedRefsBySlot = new HashMap<>();
+      Map<String, Set<List<String>>> savedPathsBySlot = new HashMap<>();
       Object saved = context.original();
       if (saved != null) {
-        collectReferences(manager, root, saved, savedReferrers, savedRefBySlot);
+        collectReferences(
+            manager,
+            root,
+            saved,
+            true,
+            savedReferrers,
+            savedRefByPath,
+            savedRefsBySlot,
+            savedPathsBySlot);
       }
+      Set<String> ambiguousSavedSlots = new HashSet<>();
+      savedPathsBySlot.forEach(
+          (slot, paths) -> {
+            if (paths.size() > 1) {
+              ambiguousSavedSlots.add(slot);
+            }
+          });
       return new ReferenceScope(
-          manager, root, context, incomingReferrers, savedReferrers, savedRefBySlot);
+          manager,
+          root,
+          context,
+          incomingReferrers,
+          savedReferrers,
+          savedRefByPath,
+          savedRefsBySlot,
+          ambiguousSavedSlots);
     }
 
     private static void collectReferences(
         SecretsManager manager,
         String root,
         Object config,
-        Map<String, Set<String>> referrers,
-        Map<String, String> refBySlot) {
+        boolean includeNullListFields,
+        Map<String, Set<List<String>>> referrers,
+        Map<List<String>, String> refByPath,
+        Map<String, Set<String>> refsBySlot,
+        Map<String, Set<List<String>>> pathsBySlot) {
       manager.visitStoredSecrets(
           config,
-          List.of(root),
-          secret ->
-              manager
-                  .referencedSecretName(secret.value())
-                  .ifPresent(
-                      ref -> {
-                        String canonRef = manager.canonicalSecretName(ref);
-                        String canonSlot = manager.canonicalSecretName(secret.slot());
-                        referrers
-                            .computeIfAbsent(canonRef, unused -> new HashSet<>())
-                            .add(canonSlot);
-                        if (refBySlot != null) {
-                          refBySlot.put(canonSlot, ref);
-                        }
-                      }));
+          new SecretLocation(List.of(root), List.of()),
+          false,
+          includeNullListFields,
+          false,
+          secret -> {
+            String canonSlot = manager.canonicalSecretName(secret.slot());
+            List<String> logicalPath = secret.logicalPath();
+            if (pathsBySlot != null) {
+              pathsBySlot.computeIfAbsent(canonSlot, unused -> new HashSet<>()).add(logicalPath);
+            }
+            manager
+                .referencedSecretName(secret.value())
+                .ifPresent(
+                    ref -> {
+                      String canonRef = manager.canonicalSecretName(ref);
+                      referrers
+                          .computeIfAbsent(canonRef, unused -> new HashSet<>())
+                          .add(logicalPath);
+                      if (refByPath != null) {
+                        refByPath.put(logicalPath, ref);
+                      }
+                      if (refsBySlot != null) {
+                        refsBySlot
+                            .computeIfAbsent(canonSlot, unused -> new HashSet<>())
+                            .add(canonRef);
+                      }
+                    });
+          });
     }
 
-    private Optional<String> selectExistingWriteId(String defaultSecretId) {
-      Optional<String> previous = displacedReference(defaultSecretId);
-      if (previous
-          .filter(context::owns)
-          .filter(ref -> manager.isGeneratedListReference(root, defaultSecretId, ref))
-          .isPresent()) {
+    private Optional<String> selectExistingWriteId(
+        String defaultSecretId, List<String> logicalPath) {
+      String canonSlot = manager.canonicalSecretName(defaultSecretId);
+      if (ambiguousSavedSlots.contains(canonSlot)
+          || hasOwnedGeneratedDisplacedReference(defaultSecretId, logicalPath)) {
         return Optional.empty();
       }
-      return availableDefaultId(defaultSecretId);
+      return availableDefaultId(defaultSecretId, logicalPath);
     }
 
-    private Optional<String> secretIdToDeleteOnClear(String defaultSecretId) {
-      return displacedReference(defaultSecretId).isPresent()
-          ? Optional.empty()
-          : availableDefaultId(defaultSecretId);
+    private Optional<String> secretIdToDeleteOnClear(
+        String defaultSecretId, List<String> logicalPath) {
+      String canonSlot = manager.canonicalSecretName(defaultSecretId);
+      if (ambiguousSavedSlots.contains(canonSlot)
+          || hasDisplacedReference(defaultSecretId, logicalPath)) {
+        return Optional.empty();
+      }
+      return availableDefaultId(defaultSecretId, logicalPath);
     }
 
     /** A renamed slot can still hold a reference allocated under its old name. */
-    private Optional<String> displacedReference(String defaultSecretId) {
+    private boolean hasDisplacedReference(String defaultSecretId, List<String> logicalPath) {
       String slot = manager.canonicalSecretName(defaultSecretId);
-      return Optional.ofNullable(savedRefBySlot.get(slot))
-          .map(manager::canonicalSecretName)
-          .filter(reference -> !slot.equals(reference));
+      return displacedReferences(slot, logicalPath).stream().anyMatch(ref -> !slot.equals(ref));
     }
 
-    private Optional<String> availableDefaultId(String defaultSecretId) {
-      return isReferencedByOther(defaultSecretId, defaultSecretId)
+    private boolean hasOwnedGeneratedDisplacedReference(
+        String defaultSecretId, List<String> logicalPath) {
+      String slot = manager.canonicalSecretName(defaultSecretId);
+      return displacedReferences(slot, logicalPath).stream()
+          .filter(ref -> !slot.equals(ref))
+          .filter(context::owns)
+          .anyMatch(ref -> manager.isGeneratedListReference(root, defaultSecretId, ref));
+    }
+
+    private Set<String> displacedReferences(String canonSlot, List<String> logicalPath) {
+      Set<String> refs = new HashSet<>();
+      String pathRef = savedRefByPath.get(logicalPath);
+      if (pathRef != null) {
+        refs.add(manager.canonicalSecretName(pathRef));
+      }
+      refs.addAll(savedRefsBySlot.getOrDefault(canonSlot, Set.of()));
+      return refs;
+    }
+
+    private Optional<String> availableDefaultId(String defaultSecretId, List<String> logicalPath) {
+      return isReferencedByOther(defaultSecretId, logicalPath)
           ? Optional.empty()
           : Optional.of(defaultSecretId);
     }
 
-    private boolean isReferencedByOther(String candidateSecretId, String currentSlot) {
+    private boolean isReferencedByOther(String candidateSecretId, List<String> logicalPath) {
       String canonCandidate = manager.canonicalSecretName(candidateSecretId);
-      String canonSlot = manager.canonicalSecretName(currentSlot);
       return claimed.contains(canonCandidate)
-          || hasOtherReferrer(incomingReferrers, canonCandidate, canonSlot)
-          || hasOtherReferrer(savedReferrers, canonCandidate, canonSlot);
+          || hasOtherReferrer(incomingReferrers, canonCandidate, logicalPath)
+          || hasOtherReferrer(savedReferrers, canonCandidate, logicalPath);
     }
 
     private static boolean hasOtherReferrer(
-        Map<String, Set<String>> referrers, String canonCandidate, String canonSlot) {
-      Set<String> slots = referrers.get(canonCandidate);
-      if (slots == null || slots.isEmpty()) {
+        Map<String, Set<List<String>>> referrers, String canonCandidate, List<String> currentPath) {
+      Set<List<String>> paths = referrers.get(canonCandidate);
+      if (paths == null || paths.isEmpty()) {
         return false;
       }
-      return slots.size() > 1 || !slots.contains(canonSlot);
+      return paths.size() > 1 || !paths.contains(currentPath);
     }
 
     private String freshIdBase(String defaultSecretId) {

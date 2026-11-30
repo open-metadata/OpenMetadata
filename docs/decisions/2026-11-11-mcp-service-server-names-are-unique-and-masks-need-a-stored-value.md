@@ -1,7 +1,7 @@
 # MCP service server names are unique, and a masked value is kept only where a stored value exists
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-14 (checked on any server change, order included); v3 2026-11-19 (secret ids of list elements stay distinct once cleaned); v4 2026-11-23 (allocate a fresh id when another element still references a list element's default id); v5 2026-11-27 (stage replacements for committed fresh ids and retire them after commit); v6 2026-11-27 (retain references shared between configurations); v7 2026-11-29 (reject ambiguous list credential changes before provider access)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-14 (checked on any server change, order included); v3 2026-11-19 (secret ids of list elements stay distinct once cleaned); v4 2026-11-23 (allocate a fresh id when another element still references a list element's default id); v5 2026-11-27 (stage replacements for committed fresh ids and retire them after commit); v6 2026-11-27 (retain references shared between configurations); v7 2026-11-29 (reject ambiguous list credential changes before provider access); v8 2026-11-30 (preserve saved logical identities and stage writes when legacy list members share a provider slot)
 - **Deciders:** backend
 - **Guard:** `PasswordEntityMaskerTest.testMaskedSecretWithNoStoredValueIsRejected`, `PasswordEntityMaskerTest.testNamesSharingASecretIdKeepTheirOwnKeysWhenReordered`; `ReflectionUtilCollectionKeysTest`, `SecretMapEntriesExternalStoreTest.reorderingServersThatShareACleanedNameThenReplacingOneKeyKeepsTheOther`, `SecretMapEntriesExternalStoreTest.renamingAServerThenReusingItsOldNameInALaterSaveKeepsBothKeys`, `ListSecretReferenceAllocationTest`, `SecretsManagerNullSecretIT.renamedMcpServerKeepsItsApiKeyWhenOldNameIsReusedAndSwapped`, `SecretsManagerNullSecretIT.replacingACommittedFreshReferenceStagesItsValueUntilCommit`, `SecretsManagerNullSecretIT.clearingARenamedFreshReferenceRetainsItUntilItsLastAliasCommits`, `SecretsManagerNullSecretIT.anotherServiceCanResolveTheCredentialAfterItsOwnerChanges`, `SecretsManagerNullSecretIT.anExistingPipelineReferenceProtectsADeletedServicesCredential`, `SecretsManagerNullSecretIT.aStoredTestConnectionWorkflowKeepsItsCredentialUntilHardDeletion`; `McpServiceResourceIT.post_mcpServiceWithDuplicateServerNames_400`, `McpServiceResourceIT.put_renamedServerWithMaskedApiKey_400_keepsStoredKey`, `McpServiceResourceIT.put_reorderedStoredServersWithSameName_400_otherEditsStillSave`
 - **Related:** open-metadata/openmetadata-collate#7962, ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
@@ -138,3 +138,16 @@ Regression guards in `ListSecretReferenceAllocationTest`
 - `kubernetesAllowsAlreadyAbsentCredentialsInAmbiguousSlots`
 - `kubernetesAllowsAnAbsentCredentialBesideAnUnchangedSavedReference`
 - `kubernetesKeepsMaskedCredentialsInAmbiguousSlots`
+
+## Amendment (v8, 2026-11-30)
+
+Reference allocation tracks saved and incoming referrers by logical element path rather than
+collapsing saved members by provider secret id. When a locked stored configuration already contains
+multiple list fields resolving to the same provider slot (for example, legacy Kubernetes names
+truncated to 253 characters) and an update removes one member while editing or clearing the
+survivor, writes stage a fresh secret id and clears defer deletion until post-commit cleanup so a
+rolled-back save preserves every committed reference and credential value.
+
+Regression guard in `ListSecretReferenceAllocationTest`
+
+- `kubernetesRollbackPreservesLegacyCollidingCredentialsWhenOneMemberIsRemoved`

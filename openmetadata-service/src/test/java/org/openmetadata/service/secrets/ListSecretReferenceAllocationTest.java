@@ -36,8 +36,10 @@ import com.azure.security.keyvault.secrets.SecretClient;
 import com.azure.security.keyvault.secrets.models.KeyVaultSecret;
 import com.macasaet.fernet.Key;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
+import io.kubernetes.client.openapi.models.V1ObjectMeta;
 import io.kubernetes.client.openapi.models.V1Secret;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +50,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.HandleConsumer;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -847,6 +851,239 @@ class ListSecretReferenceAllocationTest {
   }
 
   @Test
+  void kubernetesRollbackPreservesLegacyCollidingCredentialsWhenOneMemberIsRemoved()
+      throws Exception {
+    Parameters params = new Parameters();
+    params.setAdditionalProperty("skipInit", "true");
+    KubernetesSecretsManager k8s =
+        KubernetesSecretsManager.getInstance(
+            new SecretsManager.SecretsConfig(CLUSTER, "prefix", List.of(), params));
+    Map<String, String> k8sStore = new HashMap<>();
+    CoreV1Api api = mock(CoreV1Api.class);
+    k8s.setApiClient(api);
+    k8s.setNamespace("default");
+
+    when(api.readNamespacedSecret(anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              String name = call.getArgument(0);
+              CoreV1Api.APIreadNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIreadNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        String val = k8sStore.get(name);
+                        if (val == null) {
+                          throw new io.kubernetes.client.openapi.ApiException(404, "not found");
+                        }
+                        return new V1Secret()
+                            .metadata(new V1ObjectMeta().name(name))
+                            .data(Map.of("value", val.getBytes(StandardCharsets.UTF_8)));
+                      });
+              return req;
+            });
+    when(api.createNamespacedSecret(anyString(), any(V1Secret.class)))
+        .thenAnswer(
+            call -> {
+              V1Secret secret = call.getArgument(1);
+              CoreV1Api.APIcreateNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIcreateNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        k8sStore.put(
+                            secret.getMetadata().getName(),
+                            new String(secret.getData().get("value"), StandardCharsets.UTF_8));
+                        return secret;
+                      });
+              return req;
+            });
+    when(api.replaceNamespacedSecret(anyString(), anyString(), any(V1Secret.class)))
+        .thenAnswer(
+            call -> {
+              String name = call.getArgument(0);
+              V1Secret secret = call.getArgument(2);
+              CoreV1Api.APIreplaceNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIreplaceNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        k8sStore.put(
+                            name,
+                            new String(secret.getData().get("value"), StandardCharsets.UTF_8));
+                        return secret;
+                      });
+              return req;
+            });
+    when(api.deleteNamespacedSecret(anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              String name = call.getArgument(0);
+              CoreV1Api.APIdeleteNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIdeleteNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        k8sStore.remove(name);
+                        return null;
+                      });
+              return req;
+            });
+
+    SecretsManagerFactory.setSecretsManager(k8s);
+    // Two distinct server names whose long prefixes truncate to the same 253-char Kubernetes name
+    // without being hashed by ReflectionUtil (their cleaned names stay distinct).
+    String alphaServer = "s".repeat(220) + "alpha";
+    String betaServer = "s".repeat(220) + "beta";
+    String root = k8s.buildSecretId(true, ServiceType.MCP.value(), SERVICE);
+    String sharedSlot =
+        k8s.buildSecretId(false, k8s.buildSecretId(false, root, "servers", alphaServer), "apikey");
+    assertEquals(
+        sharedSlot,
+        k8s.buildSecretId(false, k8s.buildSecretId(false, root, "servers", betaServer), "apikey"));
+    String freshSlot =
+        k8s.buildSecretId(
+            false, root, k8s.compactFieldTag(sharedSlot), SecretKeyEncoding.freshSuffix());
+
+    // Case 1: legacy config with [freshSlot, sharedSlot]; removing betaServer and changing or
+    // clearing alphaServer must not overwrite or delete sharedSlot before commit.
+    k8sStore.put(freshSlot, "alpha-original");
+    k8sStore.put(sharedSlot, "beta-original");
+    UUID id = UUID.randomUUID();
+    McpService legacy =
+        mcpService(
+            id,
+            List.of(
+                server(alphaServer, SecretsManager.SECRET_FIELD_PREFIX + freshSlot),
+                server(betaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot)));
+    AtomicReference<String> committedJson = new AtomicReference<>(JsonUtils.pojoToJson(legacy));
+    CollectionDAO.McpServiceDAO dao = mockMcpDao(committedJson);
+    McpTestRepository repository = new McpTestRepository(dao);
+    doThrow(new IllegalStateException("DB write failed"))
+        .when(dao)
+        .update(any(UUID.class), anyString(), anyString());
+
+    McpService editSurvivor = mcpService(id, List.of(server(alphaServer, "alpha-replacement")));
+    assertThrows(IllegalStateException.class, () -> repository.storeEntity(editSurvivor, true));
+
+    McpConnection afterEditRollback =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + freshSlot,
+        referenceOf(afterEditRollback, alphaServer));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + sharedSlot,
+        referenceOf(afterEditRollback, betaServer));
+    assertEquals(
+        Map.of(freshSlot, "alpha-original", sharedSlot, "beta-original"),
+        k8sStore,
+        "Edit rollback must delete the staged secret and preserve both legacy Kubernetes secrets");
+
+    McpService clearSurvivor = mcpService(id, List.of(server(alphaServer, "")));
+    assertThrows(IllegalStateException.class, () -> repository.storeEntity(clearSurvivor, true));
+
+    McpConnection afterClearRollback =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + freshSlot,
+        referenceOf(afterClearRollback, alphaServer));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + sharedSlot,
+        referenceOf(afterClearRollback, betaServer));
+    assertEquals(
+        Map.of(freshSlot, "alpha-original", sharedSlot, "beta-original"),
+        k8sStore,
+        "Clear rollback must preserve both legacy Kubernetes secrets and their values");
+
+    // Case 2: both legacy members point to sharedSlot; removing one and editing or clearing the
+    // survivor must stage/defer rather than mutating or deleting sharedSlot before commit.
+    k8sStore.clear();
+    k8sStore.put(sharedSlot, "shared-legacy-value");
+    McpService sharedLegacy =
+        mcpService(
+            id,
+            List.of(
+                server(alphaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot),
+                server(betaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot)));
+    committedJson.set(JsonUtils.pojoToJson(sharedLegacy));
+
+    McpService editSharedSurvivor =
+        mcpService(id, List.of(server(alphaServer, "shared-replacement")));
+    assertThrows(
+        IllegalStateException.class, () -> repository.storeEntity(editSharedSurvivor, true));
+
+    McpConnection afterSharedEditRollback =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + sharedSlot,
+        referenceOf(afterSharedEditRollback, alphaServer));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + sharedSlot,
+        referenceOf(afterSharedEditRollback, betaServer));
+    assertEquals(
+        Map.of(sharedSlot, "shared-legacy-value"),
+        k8sStore,
+        "Edit rollback must preserve the shared legacy Kubernetes secret value");
+
+    McpService clearSharedSurvivor = mcpService(id, List.of(server(alphaServer, "")));
+    assertThrows(
+        IllegalStateException.class, () -> repository.storeEntity(clearSharedSurvivor, true));
+    assertEquals(
+        Map.of(sharedSlot, "shared-legacy-value"),
+        k8sStore,
+        "Clear rollback must preserve the shared legacy Kubernetes secret value");
+
+    // Case 3: reverse order [sharedSlot, freshSlot]; removing betaServer and editing/clearing
+    // alphaServer must also stage/defer so rollback preserves both saved references and values.
+    k8sStore.clear();
+    k8sStore.put(sharedSlot, "alpha-default");
+    k8sStore.put(freshSlot, "beta-fresh");
+    McpService reverseLegacy =
+        mcpService(
+            id,
+            List.of(
+                server(alphaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot),
+                server(betaServer, SecretsManager.SECRET_FIELD_PREFIX + freshSlot)));
+    committedJson.set(JsonUtils.pojoToJson(reverseLegacy));
+
+    McpService reverseEdit =
+        mcpService(id, List.of(server(alphaServer, "alpha-reverse-replacement")));
+    assertThrows(IllegalStateException.class, () -> repository.storeEntity(reverseEdit, true));
+    McpConnection afterReverseEditRollback =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + sharedSlot,
+        referenceOf(afterReverseEditRollback, alphaServer));
+    assertEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + freshSlot,
+        referenceOf(afterReverseEditRollback, betaServer));
+    assertEquals(
+        Map.of(sharedSlot, "alpha-default", freshSlot, "beta-fresh"),
+        k8sStore,
+        "Reverse-order edit rollback must preserve both legacy Kubernetes secrets");
+
+    McpService reverseClear = mcpService(id, List.of(server(alphaServer, "")));
+    assertThrows(IllegalStateException.class, () -> repository.storeEntity(reverseClear, true));
+    assertEquals(
+        Map.of(sharedSlot, "alpha-default", freshSlot, "beta-fresh"),
+        k8sStore,
+        "Reverse-order clear rollback must preserve both legacy Kubernetes secrets");
+
+    // Case 4: when the save succeeds, the surviving member points to its new staged secret.
+    CollectionDAO.McpServiceDAO succeedingDao = mockMcpDao(committedJson);
+    McpTestRepository succeedingRepo = new McpTestRepository(succeedingDao);
+    McpService committedUpdate =
+        mcpService(id, List.of(server(alphaServer, "alpha-committed-replacement")));
+    succeedingRepo.storeEntity(committedUpdate, true);
+    McpConnection afterCommit =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertEquals(1, afterCommit.getServers().size());
+    assertEquals("alpha-committed-replacement", resolveKey(k8s, afterCommit, alphaServer));
+    assertNotEquals(
+        SecretsManager.SECRET_FIELD_PREFIX + sharedSlot, referenceOf(afterCommit, alphaServer));
+  }
+
+  @Test
   void databaseSecretsManagerAndPreparePathStayUnaffected() {
     DBSecretsManager db =
         DBSecretsManager.getInstance(
@@ -1031,14 +1268,54 @@ class ListSecretReferenceAllocationTest {
   private static CollectionDAO mockCollectionDao() {
     EntityExtensionDAO extensionDao = mockExtensionDao();
     CollectionDAO collection = mock(CollectionDAO.class);
+    AtomicReference<Handle> activeHandle = new AtomicReference<>();
     when(collection.entityExtensionDAO()).thenReturn(extensionDao);
+    doAnswer(
+            invocation -> {
+              Handle handle = activeHandle.get();
+              if (handle != null) {
+                invocation.<HandleConsumer<RuntimeException>>getArgument(0).useHandle(handle);
+              }
+              return null;
+            })
+        .when(collection)
+        .useHandle(any());
     when(collection.inTransaction(
             ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
         .thenAnswer(
-            invocation ->
-                invocation
-                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(0)
-                    .inTransaction(collection));
+            invocation -> {
+              Handle previous = activeHandle.get();
+              Handle handle = mock(Handle.class);
+              List<Runnable> afterCommit = new ArrayList<>();
+              List<Runnable> afterRollback = new ArrayList<>();
+              when(handle.afterCommit(any(Runnable.class)))
+                  .thenAnswer(
+                      hook -> {
+                        afterCommit.add(hook.getArgument(0));
+                        return handle;
+                      });
+              when(handle.afterRollback(any(Runnable.class)))
+                  .thenAnswer(
+                      hook -> {
+                        afterRollback.add(hook.getArgument(0));
+                        return handle;
+                      });
+              activeHandle.set(handle);
+              try {
+                Object result =
+                    invocation
+                        .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>
+                            getArgument(0)
+                        .inTransaction(collection);
+                afterCommit.forEach(Runnable::run);
+                return result;
+              } catch (RuntimeException e) {
+                afterRollback.forEach(Runnable::run);
+                throw e;
+              } finally {
+                activeHandle.set(previous);
+              }
+            });
     return collection;
   }
 
