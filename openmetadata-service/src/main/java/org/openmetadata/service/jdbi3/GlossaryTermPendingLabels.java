@@ -252,14 +252,36 @@ public final class GlossaryTermPendingLabels implements Managed {
     return exists ? author : GOVERNANCE_BOT;
   }
 
-  // One edit per person who linked the term on the asset. Returns 1 when any edit showed it.
+  // One edit per person who linked the term on a target under the asset; a person with no label
+  // there is skipped, so the asset is loaded once per linker it holds. Returns 1 when any edit
+  // showed it.
   private static int showOnHolder(
       String termFqn, TargetHolder holder, Map<String, Map<String, TagLabel>> labelsByWriter) {
     boolean anyShown = false;
     for (Map.Entry<String, Map<String, TagLabel>> group : labelsByWriter.entrySet()) {
-      anyShown |= showAs(termFqn, holder, group.getValue(), group.getKey());
+      Map<String, TagLabel> underHolder = labelsUnder(holder.hash(), group.getValue());
+      if (!underHolder.isEmpty()) {
+        anyShown |= showAs(termFqn, holder, underHolder, group.getKey());
+      }
     }
     return anyShown ? 1 : 0;
+  }
+
+  /**
+   * The labels on the holder or on a target nested under it. Target hashes are built segment by
+   * segment, so a nested target's hash extends the holder's by whole segments.
+   */
+  static Map<String, TagLabel> labelsUnder(
+      String holderHash, Map<String, TagLabel> labelsByTarget) {
+    String nestedPrefix = holderHash + ".";
+    Map<String, TagLabel> under = new HashMap<>();
+    labelsByTarget.forEach(
+        (target, label) -> {
+          if (target.equals(holderHash) || target.startsWith(nestedPrefix)) {
+            under.put(target, label);
+          }
+        });
+    return under;
   }
 
   // One edit for all the writer's targets on the asset; if the asset refuses it, one edit per
