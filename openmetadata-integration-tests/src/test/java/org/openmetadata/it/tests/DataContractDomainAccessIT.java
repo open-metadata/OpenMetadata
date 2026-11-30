@@ -158,25 +158,32 @@ public class DataContractDomainAccessIT {
     Deque<Runnable> cleanup = new ArrayDeque<>();
     try {
       Fixture fixture = createFixture(ns, cleanup);
-      String foreignTable =
-          JsonUtils.pojoToJson(fixture.foreignTableWithoutContract().getEntityReference());
-      String patch = "[{\"op\":\"replace\",\"path\":\"/entity\",\"value\":%s}]";
+      DataContract ownContract = fixture.own();
+      String description = "Edited while attempting to change the governed entity";
+      String patch =
+          """
+          [
+            {"op":"replace","path":"/entity","value":%s},
+            {"op":"replace","path":"/description","value":%s}
+          ]
+          """
+              .formatted(
+                  JsonUtils.pojoToJson(fixture.foreignTableWithoutContract().getEntityReference()),
+                  JsonUtils.pojoToJson(description));
 
       fixture
           .member()
           .getHttpClient()
           .executeForString(
-              HttpMethod.PATCH,
-              CONTRACTS + "/" + fixture.own().getId(),
-              JsonUtils.readTree(patch.formatted(foreignTable)));
+              HttpMethod.PATCH, CONTRACTS + "/" + ownContract.getId(), JsonUtils.readTree(patch));
 
+      DataContract stored =
+          SdkClients.adminClient().dataContracts().get(ownContract.getId().toString());
+      assertEquals(description, stored.getDescription(), "PATCH should persist the description");
       assertEquals(
-          fixture.own().getEntity().getId(),
-          SdkClients.adminClient()
-              .dataContracts()
-              .get(fixture.own().getId().toString())
-              .getEntity()
-              .getId());
+          ownContract.getEntity().getId(),
+          stored.getEntity().getId(),
+          "PATCH should preserve the governed entity");
     } finally {
       drain(cleanup);
     }
