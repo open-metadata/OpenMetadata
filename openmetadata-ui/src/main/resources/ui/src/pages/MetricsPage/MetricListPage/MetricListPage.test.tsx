@@ -19,6 +19,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
@@ -476,25 +477,31 @@ jest.mock('@openmetadata/ui-core-components', () => {
 jest.mock('../../../components/Explore/ExploreQuickFilters', () => ({
   __esModule: true,
   default: ({
+    additionalActions,
     fields,
     onFieldValueSelect,
   }: {
+    additionalActions?: ReactNode;
     fields: Array<{ key: string; label: string }>;
     onFieldValueSelect: (field: unknown) => void;
-  }) =>
-    fields.map((field) => (
-      <button
-        data-testid={`quick-filter-${field.key}`}
-        key={field.key}
-        onClick={() =>
-          onFieldValueSelect({
-            ...field,
-            value: [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
-          })
-        }>
-        {field.label}
-      </button>
-    )),
+  }) => (
+    <>
+      {fields.map((field) => (
+        <button
+          data-testid={`quick-filter-${field.key}`}
+          key={field.key}
+          onClick={() =>
+            onFieldValueSelect({
+              ...field,
+              value: [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+            })
+          }>
+          {field.label}
+        </button>
+      ))}
+      {additionalActions}
+    </>
+  ),
 }));
 
 jest.mock('react-router-dom', () => ({

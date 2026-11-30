@@ -588,7 +588,40 @@ const MetricListPage = () => {
     [setPage]
   );
 
+  const statusFilterControl = useMemo(
+    () => (
+      <Dropdown.Root>
+        <Button
+          color={statusFilter ? 'link-color' : 'link-gray'}
+          data-testid="metric-status-filter"
+          iconTrailing={ChevronDown}>
+          {statusFilter ? getStatusLabel(statusFilter) : t('label.status')}
+        </Button>
+        <Dropdown.Popover>
+          <Dropdown.Menu
+            selectedKeys={new Set([statusFilter ?? 'all'])}
+            onAction={(key) =>
+              handleStatusFilterChange(
+                key === 'all' ? undefined : (key as EntityStatus)
+              )
+            }>
+            <Dropdown.Item id="all" label={t('label.all')} />
+            {METRIC_STATUS_FILTER_OPTIONS.map((status) => (
+              <Dropdown.Item
+                id={status}
+                key={status}
+                label={getStatusLabel(status)}
+              />
+            ))}
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown.Root>
+    ),
+    [statusFilter, getStatusLabel, handleStatusFilterChange, t]
+  );
+
   const { quickFilters } = useQuickFiltersWithComponent({
+    additionalActions: statusFilterControl,
     defaultFilters: METRIC_LISTING_FILTERS,
     parsedFilters: quickFilterFields,
     searchIndex: SearchIndex.METRIC,
@@ -1478,21 +1511,18 @@ const MetricListPage = () => {
   const renderSelectionOrSearch = () => {
     if (selectedMetricIds.length === 0) {
       return (
-        <Box align="center" className="tw:w-full tw:flex-wrap" gap={3}>
-          <Input
-            autoComplete="off"
-            className="tw:w-full tw:sm:max-w-84"
-            data-testid="metric-search"
-            icon={Search}
-            placeholder={t('label.search-entity', {
-              entity: t('label.metric-plural'),
-            })}
-            value={searchText}
-            wrapperClassName="tw:w-full tw:sm:max-w-84"
-            onChange={handleSearchTextChange}
-          />
-          {quickFilters}
-        </Box>
+        <Input
+          autoComplete="off"
+          className="tw:w-full tw:sm:max-w-84"
+          data-testid="metric-search"
+          icon={Search}
+          placeholder={t('label.search-entity', {
+            entity: t('label.metric-plural'),
+          })}
+          value={searchText}
+          wrapperClassName="tw:w-full tw:sm:max-w-84"
+          onChange={handleSearchTextChange}
+        />
       );
     }
 
@@ -1538,9 +1568,6 @@ const MetricListPage = () => {
       return null;
     }
 
-    const statusLabel = statusFilter
-      ? getStatusLabel(statusFilter)
-      : t('label.status');
     const expandAction = areAllGroupsExpanded ? collapseAll : expandAll;
     const expandLabel = areAllGroupsExpanded
       ? t('label.collapse-all')
@@ -1548,45 +1575,24 @@ const MetricListPage = () => {
 
     return (
       <>
-        <Dropdown.Root>
-          <Button color="link-color" iconTrailing={ChevronDown}>
-            {statusLabel}
-          </Button>
-          <Dropdown.Popover>
-            <Dropdown.Menu
-              selectedKeys={new Set([statusFilter ?? 'all'])}
-              onAction={(key) =>
-                handleStatusFilterChange(
-                  key === 'all' ? undefined : (key as EntityStatus)
-                )
-              }>
-              <Dropdown.Item id="all" label={t('label.all')} />
-              {METRIC_STATUS_FILTER_OPTIONS.map((status) => (
-                <Dropdown.Item
-                  id={status}
-                  key={status}
-                  label={getStatusLabel(status)}
-                />
-              ))}
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-        </Dropdown.Root>
         {/* Bulk edit's "filtered" scope only re-applies search and status, so it would edit
             metrics the quick filters hide. */}
         {permissionFlags.canEditAll && !hasQuickFilters && (
-          <Button
-            className="tw:focus-visible:outline-none! tw:focus-visible:bg-brand-primary_alt"
-            color="link-color"
-            data-testid="bulk-edit-metric"
-            iconLeading={Edit01}
-            onPress={handleBulkEdit}>
-            {t('label.bulk-edit-all')}
-          </Button>
+          <>
+            <Button
+              className="tw:focus-visible:outline-none! tw:focus-visible:bg-brand-primary_alt"
+              color="link-color"
+              data-testid="bulk-edit-metric"
+              iconLeading={Edit01}
+              onPress={handleBulkEdit}>
+              {t('label.bulk-edit-all')}
+            </Button>
+            <span
+              aria-hidden="true"
+              className="tw:h-5 tw:w-px tw:bg-border-secondary"
+            />
+          </>
         )}
-        <span
-          aria-hidden="true"
-          className="tw:h-5 tw:w-px tw:bg-border-secondary"
-        />
         {isTreeMode && hasGroups && (
           <>
             <Button
@@ -1651,7 +1657,7 @@ const MetricListPage = () => {
   const renderToolbar = (columnCustomize: ReactNode = null) => (
     <Box
       align="center"
-      className="tw:flex-col tw:border-b tw:border-secondary tw:px-4 tw:py-3 tw:sm:flex-row tw:sm:flex-nowrap"
+      className="tw:flex-col tw:sm:flex-row tw:sm:flex-nowrap"
       data-testid="metric-list-toolbar"
       gap={3}
       justify="between">
@@ -1669,14 +1675,18 @@ const MetricListPage = () => {
   );
 
   const renderToolbarWithFilters = (columnCustomize: ReactNode = null) => (
-    <>
+    <Box
+      className="tw:border-b tw:border-secondary tw:px-4 tw:py-3"
+      direction="col"
+      gap={3}>
       {renderToolbar(columnCustomize)}
-      {selectedMetricIds.length === 0 && filterSelectionDisplay && (
-        <Box className="tw:border-b tw:border-secondary tw:px-4 tw:py-3">
+      {selectedMetricIds.length === 0 && (
+        <>
+          <Box data-testid="metric-list-filters">{quickFilters}</Box>
           {filterSelectionDisplay}
-        </Box>
+        </>
       )}
-    </>
+    </Box>
   );
 
   const isPlaceholderState = getIsPlaceholderState({
