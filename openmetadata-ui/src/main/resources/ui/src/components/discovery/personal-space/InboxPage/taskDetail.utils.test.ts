@@ -1030,6 +1030,28 @@ describe('getTaskDetailDescriptor for an approval request', () => {
     });
   });
 
+  // A text card shows one value a side, so several values read as chips, each as its text.
+  it('lists a field with several rich values as chips of readable text', () => {
+    const [change] =
+      getTaskDetailDescriptor(
+        approvalTask({
+          proposedChanges: {
+            'extension.notes': {
+              removed: [],
+              added: ['<p>Reviewed by <strong>finance</strong></p>', '# of Orders'],
+            },
+          },
+        }),
+        t
+      ).proposedChanges ?? [];
+
+    expect(change).toMatchObject({
+      before: [],
+      after: ['Reviewed by finance', '# of Orders'],
+      isText: false,
+    });
+  });
+
   // A lifecycle or change-request approval carries no field edits.
   it('lists no changes when the approval proposes none', () => {
     expect(

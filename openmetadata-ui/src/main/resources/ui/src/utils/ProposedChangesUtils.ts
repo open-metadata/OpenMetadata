@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { isHTMLString } from './BlockEditorPureUtils';
+import { getReadableText, isHTMLString } from './BlockEditorPureUtils';
 
 export interface ProposedChange {
   added: string[];
@@ -72,3 +72,7 @@ export const getProposedFieldLeaf = (field: string) =>
  */
 export const isRichTextProposedValue = (field: string, value: string) =>
   getProposedFieldLeaf(field) === 'description' || isHTMLString(value);
+
+/** A proposed value as a reader sees it: rich text reduced to its text, plain values untouched. */
+export const getProposedChangeText = (field: string, value: string) =>
+  isRichTextProposedValue(field, value) ? getReadableText(value) : value;

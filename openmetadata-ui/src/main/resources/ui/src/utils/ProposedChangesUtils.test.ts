@@ -12,6 +12,7 @@
  */
 import {
   extractProposedChanges,
+  getProposedChangeText,
   isRichTextProposedValue,
 } from './ProposedChangesUtils';
 
@@ -49,5 +50,15 @@ describe('isRichTextProposedValue', () => {
     ['owners', 'Data Team', false],
   ])('reads %s = %p as rich text: %p', (field, value, expected) => {
     expect(isRichTextProposedValue(field, value)).toBe(expected);
+  });
+});
+
+describe('getProposedChangeText', () => {
+  it.each([
+    ['extension.notes', '<p>Reviewed by the team&#39;s lead</p>', "Reviewed by the team's lead"],
+    ['description', 'Old **text**', 'Old text'],
+    ['displayName', '# of Orders', '# of Orders'],
+  ])('reads %s = %p as %p', (field, value, expected) => {
+    expect(getProposedChangeText(field, value)).toBe(expected);
   });
 });

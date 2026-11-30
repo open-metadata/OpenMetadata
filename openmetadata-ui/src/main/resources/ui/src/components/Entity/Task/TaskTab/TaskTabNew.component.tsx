@@ -96,7 +96,6 @@ import {
   TaskPayload,
   TaskResolutionType,
 } from '../../../../rest/tasksAPI';
-import { getReadableText } from '../../../../utils/BlockEditorPureUtils';
 import {
   formatDate,
   formatIsoDuration,
@@ -108,9 +107,9 @@ import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBa
 import { checkPermission } from '../../../../utils/PermissionsUtils';
 import {
   extractProposedChanges,
+  getProposedChangeText,
   getProposedFieldLeaf,
   isPlainRecord,
-  isRichTextProposedValue,
 } from '../../../../utils/ProposedChangesUtils';
 import {
   getClassificationTagPath,
@@ -213,9 +212,6 @@ const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
 // Free-text fields: a replaced value arrives whole on both sides, so it is shown as a word diff.
 // Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
 const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
-
-const toProposedChangeText = (field: string, value: string) =>
-  isRichTextProposedValue(field, value) ? getReadableText(value) : value;
 
 // A task that reviews a change request names it in its payload.
 const changeRequestIdOf = (payload: unknown): string | undefined =>
@@ -1843,8 +1839,8 @@ export const TaskTabNew = ({
                   removed.length === 1 &&
                   added.length === 1 &&
                   !isMostlyRewritten(
-                    toProposedChangeText(field, removed[0]),
-                    toProposedChangeText(field, added[0])
+                    getProposedChangeText(field, removed[0]),
+                    getProposedChangeText(field, added[0])
                   );
 
                 return (
@@ -1859,8 +1855,8 @@ export const TaskTabNew = ({
                         data-testid={`proposed-changes-${field}-diff`}
                         size="text-sm">
                         {getTextDiffElements(
-                          toProposedChangeText(field, removed[0]),
-                          toProposedChangeText(field, added[0])
+                          getProposedChangeText(field, removed[0]),
+                          getProposedChangeText(field, added[0])
                         )}
                       </Typography>
                     ) : (
@@ -1877,7 +1873,7 @@ export const TaskTabNew = ({
                             <span
                               className="task-proposed-changes-chip task-proposed-changes-chip--removed"
                               key={`${field}-removed-${val}`}>
-                              {toProposedChangeText(field, val)}
+                              {getProposedChangeText(field, val)}
                             </span>
                           )
                         )}
@@ -1893,7 +1889,7 @@ export const TaskTabNew = ({
                             <span
                               className="task-proposed-changes-chip task-proposed-changes-chip--added"
                               key={`${field}-added-${val}`}>
-                              {toProposedChangeText(field, val)}
+                              {getProposedChangeText(field, val)}
                             </span>
                           )
                         )}

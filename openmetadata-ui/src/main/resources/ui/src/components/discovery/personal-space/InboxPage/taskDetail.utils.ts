@@ -42,6 +42,7 @@ import { getFeedChangeFieldLabel } from '../../../../utils/FeedUtilsPure';
 import Fqn from '../../../../utils/Fqn';
 import {
   extractProposedChanges,
+  getProposedChangeText,
   isRichTextProposedValue,
   ProposedChange,
 } from '../../../../utils/ProposedChangesUtils';
@@ -616,18 +617,28 @@ const describeDomainUpdate = (
   };
 };
 
+// A text card shows one value a side, so a field with several reads as chips, each as its text.
 const toProposedActivityChange = ([field, { added, removed }]: [
   string,
   ProposedChange
-]): ActivityChange => ({
-  labelKey: 'label.field',
-  label: getFieldPathLabel(field),
-  before: removed,
-  after: added,
-  isText: [...removed, ...added].some((value) =>
-    isRichTextProposedValue(field, value)
-  ),
-});
+]): ActivityChange => {
+  const isText =
+    removed.length <= 1 &&
+    added.length <= 1 &&
+    [...removed, ...added].some((value) =>
+      isRichTextProposedValue(field, value)
+    );
+  const toValues = (values: string[]) =>
+    isText ? values : values.map((value) => getProposedChangeText(field, value));
+
+  return {
+    labelKey: 'label.field',
+    label: getFieldPathLabel(field),
+    before: toValues(removed),
+    after: toValues(added),
+    isText,
+  };
+};
 
 // An approval lists the edits it gates, one change per field, under its context.
 const describeApprovalRequest = (
