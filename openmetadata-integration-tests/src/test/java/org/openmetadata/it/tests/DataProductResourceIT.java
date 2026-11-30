@@ -864,6 +864,35 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
   }
 
   @Test
+  void test_domainWideningKeepsCoveredSubdomainAssets(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_widen");
+    Domain emea = createSubDomain(ns, "emea_widen", sales);
+    Domain retail = createSubDomain(ns, "retail_widen", emea);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_emea_widen"))
+                .withDescription("Data product widened to its parent domain")
+                .withDomains(List.of(emea.getFullyQualifiedName())));
+    Table retailTable = createTestTable(ns, "retail_widen_table", retail);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(retailTable.getEntityReference())));
+
+    moveDataProductDomain(product, sales);
+
+    Table kept =
+        SdkClients.adminClient()
+            .tables()
+            .get(retailTable.getId().toString(), "domains,dataProducts");
+    assertEquals(
+        List.of(retail.getId()),
+        listOrEmpty(kept.getDomains()).stream().map(EntityReference::getId).toList(),
+        "An asset in a subdomain the new domain still covers keeps its own domain");
+    assertTrue(hasDataProduct(kept.getDataProducts(), product.getId()));
+  }
+
+  @Test
   void test_hardDeletingSubdomainDetachesParentDomainDataProduct(TestNamespace ns)
       throws Exception {
     Domain sales = createTestDomain(ns, "sales_delete");
@@ -875,9 +904,13 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 .withDescription("Data product of the surviving parent domain")
                 .withDomains(List.of(sales.getFullyQualifiedName())));
     Table emeaTable = createTestTable(ns, "emea_delete_table", emea);
+    var emeaSchema = createSchemaWithDomain(ns, "emea_delete_schema", emea);
+    Table inheritingTable = createChildTable(ns, "emea_delete_child", emeaSchema, null);
     bulkAddAssets(
         product.getFullyQualifiedName(),
-        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+        new BulkAssets()
+            .withAssets(
+                List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
 
     SdkClients.adminClient()
         .domains()
@@ -890,6 +923,16 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         "An asset left without a domain must not keep a data product it can no longer match");
     orphan.setDescription("edited after its subdomain was deleted");
     SdkClients.adminClient().tables().update(orphan.getId().toString(), orphan);
+
+    Table inheritor =
+        SdkClients.adminClient()
+            .tables()
+            .get(inheritingTable.getId().toString(), "domains,dataProducts");
+    assertFalse(
+        hasDataProduct(inheritor.getDataProducts(), product.getId()),
+        "A descendant that inherited the deleted subdomain must lose the data product too");
+    inheritor.setDescription("edited after its inherited subdomain was deleted");
+    SdkClients.adminClient().tables().update(inheritor.getId().toString(), inheritor);
   }
 
   private Domain createSubDomain(TestNamespace ns, String suffix, Domain parent) {
