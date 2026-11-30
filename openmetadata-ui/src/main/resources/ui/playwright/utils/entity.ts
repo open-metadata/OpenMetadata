@@ -724,7 +724,7 @@ export const removeTier = async (page: Page, endpoint: string) => {
   await waitForAllLoadersToDisappear(page);
 
   await expect(page.getByTestId('Tier')).not.toBeAttached();
-  await expect(page.getByTestId('edit-tier')).toHaveText('Add');
+  await expect(page.getByTestId('edit-tier')).toContainText('Add');
 };
 
 // The certification picker loads 50 at a time; searching reaches any certification.
@@ -815,7 +815,7 @@ export const removeCertification = async (page: Page, endpoint: string) => {
   await certificationMenu.waitFor({ state: 'hidden' });
 
   await expect(page.getByTestId('certification-value')).not.toBeAttached();
-  await expect(page.getByTestId('edit-certification')).toHaveText('Add');
+  await expect(page.getByTestId('edit-certification')).toContainText('Add');
 };
 
 export const updateDescription = async (

@@ -195,7 +195,7 @@ const verifyOutcome = async (
     } else {
       await expect(
         page.getByTestId('header-domain-container').getByTestId('add-domain')
-      ).toHaveText('Add');
+      ).toContainText('Add');
     }
 
     return;

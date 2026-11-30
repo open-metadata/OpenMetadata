@@ -43,18 +43,19 @@ describe('HeaderPropertyField', () => {
     expect(screen.queryByText('label.add')).not.toBeInTheDocument();
   });
 
-  it('offers Add in place of an empty value the viewer can fill', () => {
+  it('makes the whole cell the trigger when the viewer can fill an empty value', () => {
     render(
       <HeaderPropertyField
         property={property({ isEmpty: true, renderEditor })}
       />
     );
 
-    expect(screen.getByTestId('edit-owners')).toHaveTextContent('label.add');
-    expect(screen.getByTestId('edit-owners')).toHaveAttribute(
-      'aria-label',
-      'label.add-entity'
-    );
+    const trigger = screen.getByTestId('edit-owners');
+
+    expect(screen.getByTestId('editor')).toContainElement(trigger);
+    expect(trigger).toContainElement(screen.getByText('Owners'));
+    expect(trigger).toHaveTextContent('label.add');
+    expect(trigger).toHaveAttribute('aria-label', 'label.add-entity');
     expect(screen.queryByText('Anika')).not.toBeInTheDocument();
   });
 
