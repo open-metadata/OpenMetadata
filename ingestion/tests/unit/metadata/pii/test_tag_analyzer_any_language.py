@@ -583,6 +583,32 @@ def test_any_language_memo_isolates_distinct_any_and_en_models(
     assert {result.tag.name.root for result in scored} == {"AnyPerson"}
 
 
+def test_nlp_artifacts_memo_handles_unhashable_equal_engines(pii_classification, column):
+    class _UnhashableEqualEngine:
+        __hash__ = None  # type: ignore[assignment]
+
+        def __init__(self, marker: object):
+            self.marker = marker
+            self.calls = 0
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, _UnhashableEqualEngine)
+
+        def process_text(self, text: str, language: str) -> object:
+            self.calls += 1
+            return (self.marker, language, text)
+
+    engine_a = _UnhashableEqualEngine("a")
+    engine_b = _UnhashableEqualEngine("b")
+    analyzer = TagAnalyzer(tag=_make_en_tag(pii_classification), column=column, nlp_engine=engine_a)  # type: ignore[arg-type]
+
+    assert analyzer._nlp_artifacts("sample", "en", engine_a) == ("a", "en", "sample")  # type: ignore[arg-type]
+    assert analyzer._nlp_artifacts("sample", "en", engine_a) == ("a", "en", "sample")  # type: ignore[arg-type]
+    assert analyzer._nlp_artifacts("sample", "en", engine_b) == ("b", "en", "sample")  # type: ignore[arg-type]
+    assert engine_a.calls == 1
+    assert engine_b.calls == 1
+
+
 def test_secondary_language_model_failure_propagates_after_healthy_language(
     pii_classification,
     column,

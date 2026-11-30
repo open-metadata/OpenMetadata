@@ -9,7 +9,7 @@ from typing import (
 
 if TYPE_CHECKING:
     from presidio_analyzer import RecognizerResult
-    from presidio_analyzer.nlp_engine import NlpArtifacts, NlpEngine
+    from presidio_analyzer.nlp_engine import NlpEngine
 
 from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.table import Column, DataType
@@ -28,7 +28,7 @@ from metadata.pii.algorithms.presidio_utils import (
     set_presidio_logger_level,
 )
 from metadata.pii.models import ScoredTag
-from metadata.pii.tag_analyzer import TARGET_MAP, TagAnalysis, TagAnalyzer
+from metadata.pii.tag_analyzer import TARGET_MAP, NlpArtifactsMemo, TagAnalysis, TagAnalyzer
 
 
 @final
@@ -169,7 +169,7 @@ class ScoreTagsForColumnService:
         self._language = language
 
     def __call__(self, column: Column, data: Sequence[Any], tags_to_analyze: list[Tag]) -> list[ScoredTag]:
-        nlp_artifacts_memo: dict[tuple[NlpEngine, str, str], NlpArtifacts] = {}
+        nlp_artifacts_memo: NlpArtifactsMemo = {}
         tag_analyzers = (
             TagAnalyzer(
                 tag=tag,

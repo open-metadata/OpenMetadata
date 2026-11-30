@@ -170,15 +170,33 @@ def test_configured_model_override_loads_a_local_spacy_model_without_download(tm
     model.to_disk(model_path)
     monkeypatch.delenv("OM_PII_SPACY_MODEL_ANY", raising=False)
     monkeypatch.setenv("OM_PII_SPACY_MODEL_EN", str(model_path))
-    monkeypatch.setattr(presidio_utils, "download", Mock(side_effect=AssertionError("must stay local")))
-    monkeypatch.setattr(SpacyNlpEngine, "_download_spacy_model_if_needed", staticmethod(lambda _: None))
+    download = Mock(side_effect=AssertionError("must stay local"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
 
     engine = presidio_utils.load_nlp_engine_for_language(language)
 
     assert engine.is_loaded()
     assert engine.get_supported_languages() == ["en"]
     assert engine.get_nlp("en").lang == "en"
-    presidio_utils.download.assert_not_called()
+    download.assert_not_called()
+
+
+def test_configured_blank_shortcut_override_never_downloads(monkeypatch):
+    import spacy
+
+    monkeypatch.delenv("OM_PII_SPACY_MODEL_ANY", raising=False)
+    monkeypatch.setenv("OM_PII_SPACY_MODEL_EN", "blank:en")
+    download = Mock(side_effect=AssertionError("must stay local"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+
+    engine = presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.en)
+
+    assert engine.is_loaded()
+    assert engine.get_supported_languages() == ["en"]
+    assert engine.get_nlp("en").lang == "en"
+    download.assert_not_called()
 
 
 def test_missing_configured_model_override_never_downloads(monkeypatch):
@@ -214,9 +232,7 @@ def test_invalid_configured_model_override_uses_local_model_guidance(monkeypatch
 def test_configured_model_engine_failure_uses_local_model_guidance(monkeypatch):
     monkeypatch.setenv("OM_PII_SPACY_MODEL_EN", "company_en_ner")
     monkeypatch.setattr(presidio_utils, "_load_spacy_model", lambda *_args, **_kwargs: None)
-    engine = Mock(spec=SpacyNlpEngine)
-    engine.load.side_effect = ValueError("invalid engine config")
-    monkeypatch.setattr(presidio_utils, "SpacyNlpEngine", lambda **_kwargs: engine)
+    monkeypatch.setattr(SpacyNlpEngine, "load", Mock(side_effect=ValueError("invalid engine config")))
 
     with pytest.raises(ClassificationModelLoadError) as failure:
         presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.en)

@@ -49,6 +49,7 @@ _NAMED_ENTITY_TYPES = frozenset({"PERSON", "LOCATION", "NRP"})
 _MIN_DISTINCT_UNCONTEXTUALIZED_NER_MATCHES = 2
 # Keeps the first N parses and evicts none: ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
 NLP_ARTIFACTS_MEMO_MAX_SIZE = 500
+NlpArtifactsMemo = dict[tuple[int, str, str], tuple[NlpEngine, NlpArtifacts]]
 
 
 def _column_fqn_named_by(entity_link: str) -> str | None:
@@ -147,7 +148,7 @@ class TagAnalyzer:
         column: Column,
         nlp_engine: NlpEngine,
         language: ClassificationLanguage = ClassificationLanguage.en,
-        nlp_artifacts_memo: dict[tuple[NlpEngine, str, str], NlpArtifacts] | None = None,
+        nlp_artifacts_memo: NlpArtifactsMemo | None = None,
     ):
         self.tag = tag
         self._column = column
@@ -155,15 +156,18 @@ class TagAnalyzer:
         self._language = language
         # spaCy parsing dominates classification CPU and does not depend on the tag, so the
         # analyzers of one column share a memo instead of re-parsing every sample value per tag.
-        self._nlp_artifacts_memo = {} if nlp_artifacts_memo is None else nlp_artifacts_memo
+        self._nlp_artifacts_memo: NlpArtifactsMemo = {} if nlp_artifacts_memo is None else nlp_artifacts_memo
 
     def _nlp_artifacts(self, value: str, language: str, nlp_engine: NlpEngine) -> NlpArtifacts:
-        key = (nlp_engine, language, value)
-        artifacts = self._nlp_artifacts_memo.get(key)
-        if artifacts is None:
-            artifacts = nlp_engine.process_text(value, language)
-            if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
-                self._nlp_artifacts_memo[key] = artifacts
+        key = (id(nlp_engine), language, value)
+        cached = self._nlp_artifacts_memo.get(key)
+        if cached is not None:
+            return cached[1]
+        artifacts = nlp_engine.process_text(value, language)
+        if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
+            # Retain the engine reference alongside its artifacts so Python cannot reuse id(nlp_engine)
+            # while the column-scoped memo is alive.
+            self._nlp_artifacts_memo[key] = (nlp_engine, artifacts)
         return artifacts
 
     def should_skip_recognizer(self, exception_list: list[RecognizerException]):

@@ -136,6 +136,14 @@ def context_matches(recognizer_context: Iterable[str], context: list[str]) -> bo
     return False
 
 
+class _LocalSpacyNlpEngine(SpacyNlpEngine):
+    """SpacyNlpEngine that loads configured local overrides without invoking Presidio's downloader."""
+
+    @staticmethod
+    def _download_spacy_model_if_needed(model_name: str) -> None:
+        return None
+
+
 @lru_cache(maxsize=32)
 def load_nlp_engine(
     model_name: str | None = None,
@@ -161,7 +169,9 @@ def load_nlp_engine(
         "lang_code": supported_language,
         "model_name": model_name,
     }
-    nlp_engine = SpacyNlpEngine(models=[model])
+    nlp_engine: SpacyNlpEngine = (
+        SpacyNlpEngine(models=[model]) if allow_model_download else _LocalSpacyNlpEngine(models=[model])
+    )
     try:
         nlp_engine.load()
     except MemoryError:

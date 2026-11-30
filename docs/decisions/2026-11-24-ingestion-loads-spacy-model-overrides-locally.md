@@ -1,7 +1,7 @@
 # Ingestion loads spaCy model overrides locally
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-30 (isolate per-column parse memo by NLP engine)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-30 (block Presidio auto-download on overrides and isolate per-column parse memo by NLP engine identity)
 - **Deciders:** iamkiayun
 - **Guard:** `test_model_loading.py`, `test_tag_analyzer_any_language.py`, `test_model_registry.py`
 - **Related:** https://github.com/open-metadata/OpenMetadata/issues/32073, https://github.com/open-metadata/OpenMetadata/pull/38551, ADR:2026-11-03-classification-model-outages-fail-after-sampling, ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
@@ -35,8 +35,11 @@ it according to ADR:2026-11-03-classification-model-outages-fail-after-sampling.
 
 ## Amendment
 
-v2: The per-column `NlpArtifacts` memo in `TagAnalyzer` keys entries on
-`(nlp_engine, language, value)` rather than `(language, value)`. In an `any` workflow, both
+v2: Configured runtime overrides construct a local-only `SpacyNlpEngine` subclass that disables
+Presidio's built-in `_download_spacy_model_if_needed` fallback, ensuring spaCy shortcuts such as
+`blank:en` or vanished paths never trigger `spacy.cli.download`. The per-column `NlpArtifacts`
+memo in `TagAnalyzer` keys entries on `(id(nlp_engine), language, value)` and retains the engine
+reference alongside the cached artifacts for the memo's lifetime. In an `any` workflow, both
 `OM_PII_SPACY_MODEL_ANY` and `OM_PII_SPACY_MODEL_EN` run with Presidio language code `"en"`, so
-including the engine instance prevents distinct overrides from reusing each other's cached parses
-while preserving reuse across tags that share the same loaded engine.
+keying on engine identity prevents distinct overrides from reusing each other's cached parses while
+preserving reuse across tags that share the same loaded engine.
