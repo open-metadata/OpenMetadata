@@ -462,13 +462,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@azure/msal-react@npm:^2.1.1":
-  version: 2.2.0
-  resolution: "@azure/msal-react@npm:2.2.0"
+"@azure/msal-react@npm:^5.8.3":
+  version: 5.8.3
+  resolution: "@azure/msal-react@npm:5.8.3"
   peerDependencies:
-    "@azure/msal-browser": ^3.27.0
-    react: ^16.8.0 || ^17 || ^18
-  checksum: 10c0/a12b15ce42c960ac97ece224412993db1910def9f46f0c3fed31385b8ecf66979981dbc0bab44ef5669d8352b899f8d0c786667c615316d65fb18bfe36dddf0d
+    "@azure/msal-browser": ^5.30.0
+    react: ^16.8.0 || ^17 || ^18 || ^19.2.1
+  checksum: 10c0/4fd78816947338bba3fad8b9b43035ada7b33ab27f07a39e45905d6be5c25d4a5914e78ddf06f96d3186fb20eb5d13d399e12366e0cedc9db8902196c26e8f43
   languageName: node
   linkType: hard
 
@@ -14748,7 +14748,7 @@ __metadata:
     "@apidevtools/json-schema-ref-parser": "npm:15.3.6"
     "@auth0/auth0-react": "npm:^2.30.0"
     "@azure/msal-browser": "npm:^3.25.0"
-    "@azure/msal-react": "npm:^2.1.1"
+    "@azure/msal-react": "npm:^5.8.3"
     "@babel/core": "npm:^7.29.7"
     "@babel/plugin-transform-runtime": "npm:^7.14.5"
     "@babel/preset-env": "npm:^7.29.7"
