@@ -153,7 +153,6 @@ class SystemRepositoryEmbeddingsValidationTest {
         new LLMConfiguration()
             .withGoogle(
                 new LLMGoogleConfig()
-                    .withUseVertexAI(true)
                     .withVertexProject("test-project")
                     .withVertexLocation("europe-west4"))
             .withEmbeddings(
@@ -167,6 +166,11 @@ class SystemRepositoryEmbeddingsValidationTest {
       assertTrue(
           result.getMessage().contains("Vertex AI project: test-project, location: europe-west4"));
       assertTrue(result.getMessage().contains("gemini-embedding-001"));
+
+      config.getGoogle().withVertexProject("   ");
+      StepValidation apiKeyResult = systemRepository.getEmbeddingsValidation(appConfig);
+      assertFalse(apiKeyResult.getPassed());
+      assertTrue(apiKeyResult.getMessage().contains("endpoint: generativelanguage.googleapis.com"));
     }
   }
 

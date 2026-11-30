@@ -180,16 +180,12 @@ export interface LlmConfigurationGoogle {
     temperature?:    number;
     timeoutSeconds?: number;
     /**
-     * Use Vertex AI with Application Default Credentials for Google embeddings. Chat continues
-     * to use the Gemini API.
-     */
-    useVertexAI?: boolean;
-    /**
      * Google Cloud location for Vertex AI embedding requests.
      */
     vertexLocation?: string;
     /**
-     * Google Cloud project for Vertex AI embedding requests.
+     * Google Cloud project for Vertex AI embedding requests. When set, Google embeddings use
+     * Vertex AI with Application Default Credentials; chat continues to use the Gemini API.
      */
     vertexProject?: string;
 }

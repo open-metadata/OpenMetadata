@@ -1,9 +1,9 @@
 # Google embeddings can use Vertex AI with Application Default Credentials
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-27 (switching a populated index)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-27 (switching a populated index) · v3 2026-11-30 (select Vertex AI from `vertexProject`)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** GoogleEmbeddingClientTest, SearchRepositoryBehaviorTest.googleEmbeddingsUseVertexOnlyWhenEnabled and VectorChunkIndexIT
+- **Guard:** GoogleEmbeddingClientTest, SearchRepositoryBehaviorTest.googleEmbeddingsUseVertexOnlyWhenProjectIsSet and VectorChunkIndexIT
 - **Related:** [#38915](https://github.com/open-metadata/OpenMetadata/issues/38915), [Google text embeddings API](https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/text-embeddings-api)
 
 ## Context
@@ -13,12 +13,13 @@ The Gemini Developer API integration requires an API key and uses a different re
 
 ## Decision
 
-Set `EMBEDDING_PROVIDER=google`, `LLM_GOOGLE_USE_VERTEX_AI=true` and
-`LLM_GOOGLE_VERTEX_PROJECT` to use Vertex AI. Select the model's location with
+Set `EMBEDDING_PROVIDER=google` and a non-blank `LLM_GOOGLE_VERTEX_PROJECT` (`google.vertexProject`)
+to use Vertex AI — no separate boolean flag is required. Select the model's location with
 `LLM_GOOGLE_VERTEX_LOCATION` (default `us-central1`). The Google auth library obtains and
 refreshes the workload's Application Default Credentials. The client constructs Google's
-prediction URL from the project, location and configured model. The API key and custom Gemini
-endpoint continue to apply to the existing API-key path. Chat configuration remains independent.
+prediction URL from the project, location and configured model. Leaving `LLM_GOOGLE_VERTEX_PROJECT`
+unset or blank selects the existing Gemini API-key path (`apiKey` and custom `endpoint`). Chat
+configuration remains independent and continues to use `apiKey`.
 
 ## Consequences
 

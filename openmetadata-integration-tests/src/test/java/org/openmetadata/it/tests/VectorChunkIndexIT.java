@@ -268,7 +268,7 @@ class VectorChunkIndexIT {
       assertStoredMarker(service, chunkDocument(service, orders, 1), 0.5);
       assertTrue(canReuse(service, entityIndex, orders));
 
-      config.getGoogle().setUseVertexAI(true);
+      config.getGoogle().setVertexProject("test-project");
       provider.marker = 0.75f;
       assertFalse(
           canReuse(service, entityIndex, orders),
@@ -291,7 +291,7 @@ class VectorChunkIndexIT {
           "The next unchanged run reuses both types");
 
       assertStagedSwitchVectors(service, provider, orders, 0);
-      config.getGoogle().setUseVertexAI(false);
+      config.getGoogle().setVertexProject("");
       provider.marker = 0.5f;
       assertFalse(
           canReuse(service, entityIndex, orders),

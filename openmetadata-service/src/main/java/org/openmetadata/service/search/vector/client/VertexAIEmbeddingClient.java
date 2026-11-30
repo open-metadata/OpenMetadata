@@ -66,6 +66,16 @@ public final class VertexAIEmbeddingClient extends EmbeddingClient {
   }
 
   /**
+   * Vertex AI mode is selected for Google embeddings whenever a non-blank GCP project is set.
+   * Chat configuration continues to use the Gemini API key independently.
+   */
+  public static boolean isVertexConfigured(LLMGoogleConfig google) {
+    return google != null
+        && google.getVertexProject() != null
+        && !google.getVertexProject().isBlank();
+  }
+
+  /**
    * Namespace for stored vector fingerprints. Other providers keep their historical text-only
    * fingerprints so enabling Vertex for the first time invalidates precisely the old vectors.
    */
@@ -75,8 +85,7 @@ public final class VertexAIEmbeddingClient extends EmbeddingClient {
     if (embeddings != null
         && embeddings.getProvider() == LLMEmbeddingsConfig.Provider.GOOGLE
         && embeddings.getGoogle() != null
-        && config.getGoogle() != null
-        && Boolean.TRUE.equals(config.getGoogle().getUseVertexAI())) {
+        && isVertexConfigured(config.getGoogle())) {
       final LLMGoogleEmbeddingConfig google = embeddings.getGoogle();
       prefix =
           String.join(

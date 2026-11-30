@@ -60,7 +60,9 @@ class VectorDocBuilderTest {
       String legacy = VectorDocBuilder.computeFingerprintForEntity(table);
       holder.when(LlmConfigHolder::get).thenReturn(config);
       assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
-      config.getGoogle().setUseVertexAI(true);
+      config.getGoogle().setVertexProject("   ");
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getGoogle().setVertexProject("test-project");
       String vertex = VectorDocBuilder.computeFingerprintForEntity(table);
       assertNotEquals(legacy, vertex);
       google.setEmbeddingDimension(512);

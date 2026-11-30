@@ -133,6 +133,7 @@ import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler;
 import org.openmetadata.service.security.Authorizer;
@@ -1605,7 +1606,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     if (embeddings.getGoogle() != null) {
       LLMGoogleConfig google = llmConfig.getGoogle();
       String destination;
-      if (google != null && Boolean.TRUE.equals(google.getUseVertexAI())) {
+      if (VertexAIEmbeddingClient.isVertexConfigured(google)) {
         destination =
             String.format(
                 "Vertex AI project: %s, location: %s (Application Default Credentials)",

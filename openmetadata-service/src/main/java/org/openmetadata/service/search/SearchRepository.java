@@ -5682,7 +5682,7 @@ public class SearchRepository {
           throw new IllegalStateException(
               "Google configuration is required when using google provider");
         }
-        yield Boolean.TRUE.equals(llmConfig.getGoogle().getUseVertexAI())
+        yield VertexAIEmbeddingClient.isVertexConfigured(llmConfig.getGoogle())
             ? new VertexAIEmbeddingClient(llmConfig)
             : new GoogleEmbeddingClient(llmConfig);
       }

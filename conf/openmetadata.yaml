@@ -703,8 +703,7 @@ llmConfiguration:
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
     modelId: ${LLM_GOOGLE_MODEL_ID:-"gemini-2.5-flash"}
-    # Google embeddings can use the workload's Application Default Credentials on Vertex AI.
-    useVertexAI: ${LLM_GOOGLE_USE_VERTEX_AI:-false}
+    # Set vertexProject to use Vertex AI with Application Default Credentials for Google embeddings.
     vertexProject: ${LLM_GOOGLE_VERTEX_PROJECT:-""}
     vertexLocation: ${LLM_GOOGLE_VERTEX_LOCATION:-"us-central1"}
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}

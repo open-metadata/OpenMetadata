@@ -4044,18 +4044,23 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void googleEmbeddingsUseVertexOnlyWhenEnabled() throws Exception {
+  void googleEmbeddingsUseVertexOnlyWhenProjectIsSet() throws Exception {
     LLMConfiguration config = embeddingConfigWithProvider(Provider.GOOGLE);
     config.getEmbeddings().setGoogle(new LLMGoogleEmbeddingConfig());
-    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture"));
+    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture").withVertexProject("   "));
     try (var adc = mockStatic(GoogleCredentials.class)) {
       assertInstanceOf(GoogleEmbeddingClient.class, repository.createEmbeddingClient(config));
       adc.verifyNoInteractions();
-      config.getGoogle().withApiKey(null).withUseVertexAI(true).withVertexProject("test-project");
       GoogleCredentials credentials = mock(GoogleCredentials.class);
       adc.when(GoogleCredentials::getApplicationDefault).thenReturn(credentials);
+      config.getGoogle().withVertexProject("test-project");
+      assertInstanceOf(
+          VertexAIEmbeddingClient.class,
+          repository.createEmbeddingClient(config),
+          "Setting vertexProject selects Vertex AI embeddings even when apiKey is set for chat");
+      config.getGoogle().withApiKey(null);
       assertInstanceOf(VertexAIEmbeddingClient.class, repository.createEmbeddingClient(config));
-      adc.verify(GoogleCredentials::getApplicationDefault);
+      adc.verify(GoogleCredentials::getApplicationDefault, times(2));
     }
   }
 
