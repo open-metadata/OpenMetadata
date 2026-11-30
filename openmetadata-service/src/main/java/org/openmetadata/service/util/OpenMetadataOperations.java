@@ -26,6 +26,7 @@ import io.dropwizard.jackson.Jackson;
 import io.dropwizard.jersey.validation.Validators;
 import jakarta.validation.Validator;
 import jakarta.ws.rs.BadRequestException;
+import java.io.Console;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
@@ -56,6 +57,7 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
@@ -111,6 +113,8 @@ import org.openmetadata.service.events.AuditOnlyFilterFactory;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.fernet.KeyRing;
+import org.openmetadata.service.fernet.rotation.FernetKeyRotation;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.AppMarketPlaceRepository;
 import org.openmetadata.service.jdbi3.AppRepository;
@@ -134,6 +138,7 @@ import org.openmetadata.service.logging.SwitchableAccessLayoutFactory;
 import org.openmetadata.service.logging.SwitchableEventLayoutFactory;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
+import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.resources.CollectionRegistry;
 import org.openmetadata.service.resources.apps.AppMapper;
 import org.openmetadata.service.resources.apps.AppMarketPlaceMapper;
@@ -149,6 +154,7 @@ import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.SecretsManagerUpdateService;
@@ -188,6 +194,9 @@ public class OpenMetadataOperations implements Callable<Integer> {
   private static final String CATALOG_VERSION_RESOURCE = "/catalog/VERSION";
   private static final String UNKNOWN_VERSION = "unknown";
   private static final String DEFAULT_VERSION = "1.8.0-SNAPSHOT";
+  // Exit code of `rebuild-domain-lineage --status` while a rebuild or a domain reindex is due.
+  private static final int DOMAIN_LINEAGE_REPAIR_DUE = 2;
+  private static final long NOT_A_DOMAIN_LINEAGE_REINDEX = -1;
   private static final Duration DEPLOY_CONNECT_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration MIN_DEPLOY_CHUNK_TIMEOUT = Duration.ofMinutes(2);
   private static final String STATUS_FAILED = "FAILED";
@@ -222,7 +231,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
             + "'drop-create', 'changelog', 'migrate', 'migrate-secrets', 'reindex', 'reembed', 'reindex-rdf', 'reindexdi', 'deploy-pipelines', "
             + "'dbServiceCleanup', 'relationshipCleanup', 'tagUsageCleanup', 'drop-indexes', 'remove-security-config', 'create-indexes', "
             + "'setOpenMetadataUrl', 'configureEmailSettings', 'get-security-config', 'update-security-config', 'install-app', 'delete-app', 'create-user', 'reset-password', "
-            + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens'");
+            + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens', "
+            + "'rotate-fernet-key'");
     LOG.info(
         "Use 'reindex --auto-tune' for automatic performance optimization based on cluster capabilities");
     LOG.info(
@@ -236,6 +246,10 @@ public class OpenMetadataOperations implements Callable<Integer> {
             + "except revoked ones; add --skip-current to leave the tokens the configured key "
             + "already signs unchanged. "
             + "Expiry values: OneHour, One (1 day), Seven (7 days), Thirty, Sixty, Ninety, Unlimited (default)");
+    LOG.info(
+        "Use 'rotate-fernet-key' to see which stored values still need an older Fernet key; add "
+            + "--apply to re-encrypt them with the primary key (--yes skips the prompt, "
+            + "--every-table also reads the large tables that cannot hold a secret)");
     return 0;
   }
 
@@ -1619,6 +1633,64 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
+  @Command(
+      name = "rebuild-domain-lineage",
+      description =
+          "Recounts every domain lineage edge from the asset lineage it stands for, as the 2.1.2"
+              + " migration does. It overwrites the counts, so pause lineage and domain writes"
+              + " (ingestion, the lineage API, domain and data product edits, CSV imports) or stop"
+              + " the server while it runs; it scans all of entity_relationship, so its run time"
+              + " grows with that table. Then run `reindex --force --entities=domain,dataProduct`:"
+              + " without --force, a reindex skips mappings it finds unchanged and the domain view"
+              + " keeps the old counts. With --status it changes nothing and reports whether a"
+              + " rebuild or a reindex is due: exit code 0 when neither is, 2 when one is.")
+  public Integer rebuildDomainLineage(
+      @Option(
+              names = {"--status"},
+              defaultValue = "false",
+              description = "Only report whether a rebuild or a domain reindex is due.")
+          boolean statusOnly) {
+    try {
+      parseConfig();
+      return statusOnly ? reportDomainLineageStatus() : rebuildAndRecordDomainLineage();
+    } catch (Exception e) {
+      LOG.error("Failed to rebuild domain lineage due to ", e);
+      return 1;
+    }
+  }
+
+  // The rebuild records the drift version it started from, so a domain write that leaves rollups
+  // stale while it scans still reads as due afterwards.
+  private int rebuildAndRecordDomainLineage() {
+    long driftAtStart = DomainLineageRecovery.read().driftVersion();
+    Map<DomainLineageRebuild.Change, Long> changes = DomainLineageRebuild.rebuild(collectionDAO);
+    DomainLineageRecovery.markRebuilt(driftAtStart);
+    printToAsciiTable(
+        List.of("Change", "Domain pairs"),
+        changes.entrySet().stream()
+            .map(change -> List.of(change.getKey().name(), String.valueOf(change.getValue())))
+            .toList(),
+        "No domain lineage edge exists or is due.");
+    LOG.info(DomainLineageRecovery.describe(DomainLineageRecovery.read()));
+    return 0;
+  }
+
+  private int reportDomainLineageStatus() {
+    DomainLineageRecovery.State state = DomainLineageRecovery.read();
+    printToAsciiTable(
+        List.of("Status", "Drift", "Rebuilt", "Reindexed", "Last drift reason"),
+        List.of(
+            List.of(
+                state.status().name(),
+                String.valueOf(state.driftVersion()),
+                String.valueOf(state.rebuiltVersion()),
+                String.valueOf(state.reindexedVersion()),
+                String.valueOf(state.lastReason()))),
+        "No domain lineage state is stored.");
+    LOG.info(DomainLineageRecovery.describe(state));
+    return state.status() == DomainLineageRecovery.Status.HEALTHY ? 0 : DOMAIN_LINEAGE_REPAIR_DUE;
+  }
+
   @Command(name = "reindex", description = "Re Indexes data into search engine from command line.")
   public Integer reIndex(
       @Option(
@@ -1735,26 +1807,57 @@ public class OpenMetadataOperations implements Callable<Integer> {
         cleanEntityStr = entityStr.substring(1, entityStr.length() - 1);
       }
       Set<String> entities = new HashSet<>(Arrays.asList(cleanEntityStr.split(",")));
-      return executeSearchReindexApp(
-          appName,
-          entities,
-          batchSize,
-          payloadSize,
-          producerThreads,
-          consumerThreads,
-          queueSize,
-          backOff,
-          maxBackOff,
-          maxRequests,
-          retries,
-          autoTune,
-          force,
-          slackBotToken,
-          slackChannel);
+      long rebuiltAtStart = domainLineageRebuiltVersion(force, entities);
+      int result =
+          executeSearchReindexApp(
+              appName,
+              entities,
+              batchSize,
+              payloadSize,
+              producerThreads,
+              consumerThreads,
+              queueSize,
+              backOff,
+              maxBackOff,
+              maxRequests,
+              retries,
+              autoTune,
+              force,
+              slackBotToken,
+              slackChannel);
+      if (result == 0 && rebuiltAtStart != NOT_A_DOMAIN_LINEAGE_REINDEX) {
+        DomainLineageRecovery.markReindexed(rebuiltAtStart);
+      }
+      return result;
     } catch (Exception e) {
       LOG.error("Failed to reindex due to ", e);
       return 1;
     }
+  }
+
+  /**
+   * The rebuilt version a forced reindex of the domain documents starts from, which it records once
+   * it succeeds, so it clears only the rebuilds that finished before it began.
+   */
+  private long domainLineageRebuiltVersion(boolean force, Set<String> entities) {
+    long rebuilt = NOT_A_DOMAIN_LINEAGE_REINDEX;
+    if (force && DomainLineageRecovery.reindexCoversDomainLineage(entities)) {
+      rebuilt = readDomainLineageRebuiltVersion();
+    }
+    return rebuilt;
+  }
+
+  // The reindex does not depend on the rebuild state, so a state it cannot read, as before the
+  // 2.1.2
+  // migration created it, only leaves the reindex unrecorded.
+  private long readDomainLineageRebuiltVersion() {
+    long rebuilt = NOT_A_DOMAIN_LINEAGE_REINDEX;
+    try {
+      rebuilt = DomainLineageRecovery.read().rebuiltVersion();
+    } catch (JdbiException e) {
+      LOG.warn("Could not read the domain lineage rebuild state; this reindex is not recorded", e);
+    }
+    return rebuilt;
   }
 
   @Command(
@@ -1870,8 +1973,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
             vecService,
             run.processedCounts(),
             run.failedCounts());
-    for (String entityType :
-        org.openmetadata.service.search.vector.utils.AvailableEntityTypes.LIST) {
+    for (String entityType : EmbeddedEntityTypes.ALL) {
       if (isReembedableEntityType(entityType)) {
         // Ontology term embeddings are rebuilt only via the release-aware reindex path, which
         // publishes terms through the gated writer that keeps drafts out of search. See
@@ -1938,8 +2040,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
   }
 
   private static void logReembedSummary(ReembedRun run) {
-    for (String entityType :
-        org.openmetadata.service.search.vector.utils.AvailableEntityTypes.LIST) {
+    for (String entityType : EmbeddedEntityTypes.ALL) {
       LOG.info(
           "Finished re-embedding {} entities for type {} (failed reads: {})",
           run.processedCounts().getOrDefault(entityType, new AtomicInteger(0)).get(),
@@ -2083,8 +2184,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
 
   private int calculateReembedTotalBatches(int batchSize, Map<String, Integer> entityTotals) {
     int totalBatches = 0;
-    for (String entityType :
-        org.openmetadata.service.search.vector.utils.AvailableEntityTypes.LIST) {
+    for (String entityType : EmbeddedEntityTypes.ALL) {
       if (!isReembedableEntityType(entityType)) {
         // Ontology term embeddings are rebuilt only via the release-aware reindex path, which
         // publishes terms through the gated writer that keeps drafts out of search (see ADR
@@ -3108,6 +3208,91 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
+  @Command(
+      name = "rotate-fernet-key",
+      description =
+          "Re-encrypts the stored Fernet tokens with the primary key of FERNET_KEY, so that an "
+              + "older key can be removed from the servers. Without --apply the command only reads "
+              + "and reports. It leaves out the large tables that cannot hold a secret unless "
+              + "--every-table is given, and only a run of every table vouches that an older key "
+              + "can go. Exit codes: 0 every value read opens with the primary key, 1 the command "
+              + "failed, 2 refused before reading or writing (no key, --apply with one key or with "
+              + "the default key, not confirmed, Redis unreachable), 3 not safe to remove an older "
+              + "key, 4 only values that no configured key opens.")
+  public Integer rotateFernetKey(
+      @Option(
+              names = {"--apply"},
+              defaultValue = "false",
+              description =
+                  "Re-encrypt the stored values. Without this flag the command only reports.")
+          boolean apply,
+      @Option(
+              names = {"--yes", "-y"},
+              defaultValue = "false",
+              description = "Skip the interactive confirmation when applying.")
+          boolean skipPrompt,
+      @Option(
+              names = {"--every-table"},
+              defaultValue = "false",
+              description =
+                  "Also read the large tables that cannot hold a secret, such as data assets and "
+                      + "change events, and every entity version. Run it once to confirm before an "
+                      + "older key leaves the servers.")
+          boolean everyTable) {
+    try {
+      OpenMetadataApplicationConfig appConfig = loadApplicationConfig();
+      KeyRing keys = FernetKeyRotation.parseKeys(appConfig.getFernetConfiguration());
+      FernetKeyRotation.Options options =
+          FernetKeyRotation.Options.of(
+              apply, everyTable, () -> skipPrompt || confirmRotation(keys));
+      DataSourceFactory dataSourceFactory = appConfig.getDataSourceFactory();
+      if (dataSourceFactory == null) {
+        LOG.error("No database in config file");
+        return 1;
+      }
+      String driverClass = dataSourceFactory.getDriverClass();
+      ConnectionType dialect = ConnectionType.from(driverClass);
+      if (dialect == null) {
+        LOG.error("rotate-fernet-key does not support driver class '{}'", driverClass);
+        return 1;
+      }
+      FernetKeyRotation.Report report =
+          FernetKeyRotation.run(
+              options,
+              keys,
+              () -> openRotationJdbi(dataSourceFactory),
+              dialect,
+              appConfig.getCacheConfig());
+      report.print(System.out, OpenMetadataOperations::printToAsciiTable);
+      return report.exitCode();
+    } catch (FernetKeyRotation.Refused refused) {
+      System.err.println("Nothing was changed. " + refused.getMessage());
+      return EXIT_KEY_MISMATCH;
+    } catch (Exception e) {
+      LOG.error("Failed to rotate the Fernet key", e);
+      return 1;
+    }
+  }
+
+  // A run without a console (automation, a pipe) cannot confirm; it passes --yes instead.
+  private static boolean confirmRotation(KeyRing keys) {
+    Console console = System.console();
+    boolean confirmed = false;
+    if (console == null) {
+      LOG.info("There is no console to confirm on; pass --yes to apply without a prompt.");
+    } else {
+      String answer =
+          console.readLine(
+              "Every OpenMetadata server must already list key %s first. "
+                  + "Re-encrypt every stored value with it? [y/N] ",
+              keys.fingerprints().getFirst());
+      confirmed =
+          answer != null
+              && (answer.trim().equalsIgnoreCase("y") || answer.trim().equalsIgnoreCase("yes"));
+    }
+    return confirmed;
+  }
+
   /**
    * Writes bot tokens straight to the database because after a signing-key change the stored
    * ingestion-bot token no longer authenticates against the server. The server's JWKS is checked
@@ -3589,7 +3774,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
-  public void parseConfig() throws Exception {
+  private OpenMetadataApplicationConfig loadApplicationConfig() throws Exception {
     ObjectMapper objectMapper = Jackson.newObjectMapper();
     objectMapper.registerSubtypes(
         AuditExcludeFilterFactory.class,
@@ -3600,21 +3785,14 @@ public class OpenMetadataOperations implements Callable<Integer> {
     YamlConfigurationFactory<OpenMetadataApplicationConfig> factory =
         new YamlConfigurationFactory<>(
             OpenMetadataApplicationConfig.class, validator, objectMapper, "dw");
-    config =
-        factory.build(
-            new SubstitutingSourceProvider(
-                new RawConfigCapture(
-                    new FileConfigurationSourceProvider(), ConfigTemplateKind.SERVER),
-                new EnvironmentVariableSubstitutor(false, true)),
-            configFilePath);
-    IndexMappingLoader.init(config.getElasticSearchConfiguration());
-    Fernet.getInstance().setFernetKey(config);
-    LlmConfigHolder.initialize(config.getLlmConfiguration());
-    DataSourceFactory dataSourceFactory = config.getDataSourceFactory();
-    if (dataSourceFactory == null) {
-      throw new IllegalArgumentException("No database in config file");
-    }
-    // Check for db auth providers.
+    return factory.build(
+        new SubstitutingSourceProvider(
+            new RawConfigCapture(new FileConfigurationSourceProvider(), ConfigTemplateKind.SERVER),
+            new EnvironmentVariableSubstitutor(false, true)),
+        configFilePath);
+  }
+
+  private static Jdbi openRotationJdbi(DataSourceFactory dataSourceFactory) {
     DatabaseAuthenticationProviderFactory.get(dataSourceFactory.getUrl())
         .ifPresent(
             databaseAuthenticationProvider -> {
@@ -3625,11 +3803,22 @@ public class OpenMetadataOperations implements Callable<Integer> {
                       dataSourceFactory.getPassword());
               dataSourceFactory.setPassword(token);
             });
+    return JdbiUtils.createAndSetupJDBI(dataSourceFactory);
+  }
 
+  public void parseConfig() throws Exception {
+    config = loadApplicationConfig();
+    IndexMappingLoader.init(config.getElasticSearchConfiguration());
+    Fernet.getInstance().setFernetKey(config);
+    LlmConfigHolder.initialize(config.getLlmConfiguration());
+    DataSourceFactory dataSourceFactory = config.getDataSourceFactory();
+    if (dataSourceFactory == null) {
+      throw new IllegalArgumentException("No database in config file");
+    }
     nativeSQLScriptRootPath = config.getMigrationConfiguration().getNativePath();
     extensionSQLScriptRootPath = config.getMigrationConfiguration().getExtensionPath();
 
-    jdbi = JdbiUtils.createAndSetupJDBI(dataSourceFactory);
+    jdbi = openRotationJdbi(dataSourceFactory);
 
     // Initialize the MigrationValidationClient, used in the Settings Repository
     MigrationValidationClient.initialize(jdbi.onDemand(MigrationDAO.class), config);
