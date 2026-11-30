@@ -164,24 +164,35 @@ public final class FailedRowsSamplePolicy {
     return new Binding(association, matches);
   }
 
-  private record BaselineColumn(
-      List<String> path, String dataType, boolean sensitive, boolean inherited) {}
-
-  public static boolean sameBaseline(Table original, Table current) {
-    return directSensitive(original.getTags()) == directSensitive(current.getTags())
-        && baseline(original).equals(baseline(current));
+  public record BaselineColumn(
+      List<String> path, String dataType, boolean sensitive, boolean inherited) {
+    public BaselineColumn {
+      path = List.copyOf(path);
+    }
   }
 
-  private static List<BaselineColumn> baseline(Table table) {
-    return columns(table).stream()
-        .map(
-            state ->
-                new BaselineColumn(
-                    state.path(),
-                    String.valueOf(state.column().getDataType()),
-                    sensitive(state),
-                    state.inheritedSensitive()))
-        .toList();
+  public record Baseline(UUID tableId, boolean sensitive, List<BaselineColumn> columns) {
+    public Baseline {
+      columns = List.copyOf(columns);
+    }
+  }
+
+  public static Baseline baseline(Table table) {
+    List<BaselineColumn> states =
+        columns(table).stream()
+            .map(
+                state ->
+                    new BaselineColumn(
+                        state.path(),
+                        String.valueOf(state.column().getDataType()),
+                        sensitive(state),
+                        state.inheritedSensitive()))
+            .toList();
+    return new Baseline(table.getId(), directSensitive(table.getTags()), states);
+  }
+
+  public static boolean sameBaseline(Table original, Table current) {
+    return baseline(original).equals(baseline(current));
   }
 
   public static boolean changesColumnPaths(Table original, Table updated) {

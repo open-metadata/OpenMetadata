@@ -23,6 +23,36 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 
 class FailedRowsSamplePolicyTest {
+  @Test
+  void mutationBaselineFreezesPathsTypesAndEffectiveSensitivity() {
+    Table original =
+        table(
+            column("parent", false).withChildren(new ArrayList<>(List.of(column("secret", true)))));
+    var baseline = FailedRowsSamplePolicy.baseline(original);
+    original.setTags(tags(true));
+    original.getColumns().getFirst().setName("renamed");
+    original.getColumns().getFirst().getChildren().getFirst().setTags(tags(false));
+    assertEquals(List.of("parent", "secret"), baseline.columns().get(1).path());
+    assertTrue(baseline.columns().get(1).sensitive());
+    assertFalse(baseline.sensitive());
+    assertThrows(UnsupportedOperationException.class, () -> baseline.columns().clear());
+    assertThrows(
+        UnsupportedOperationException.class, () -> baseline.columns().get(1).path().clear());
+  }
+
+  @Test
+  void mutationBaselineIgnoresPresentationEditsButDetectsPrivatePolicyChanges() {
+    Table original = table(column("name", false));
+    var baseline = FailedRowsSamplePolicy.baseline(original);
+    original.setDescription("Unrelated edit");
+    assertEquals(baseline, FailedRowsSamplePolicy.baseline(original));
+    original.getColumns().getFirst().setTags(tags(true));
+    assertFalse(baseline.equals(FailedRowsSamplePolicy.baseline(original)));
+    original.getColumns().getFirst().setTags(tags(false));
+    original.getColumns().getFirst().setDataType(ColumnDataType.INT);
+    assertFalse(baseline.equals(FailedRowsSamplePolicy.baseline(original)));
+  }
+
   @ParameterizedTest
   @CsvSource({"true,true,true", "true,false,false", "false,false,false", "false,true,true"})
   void usesLastCommittedClassificationRatherThanUploadClassification(

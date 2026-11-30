@@ -106,7 +106,7 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
   }
 
   private void applyGroup(List<EntityEdit<T>> group) {
-    Map<UUID, T> originals = load(group);
+    Map<UUID, MutationRead<T>> originals = load(group);
     // The originals carry every patch field, tags included, so policies read them as loaded.
     BulkFieldHydrator loaded = new BulkFieldHydrator(Map.of());
     List<String> events = new ArrayList<>();
@@ -119,24 +119,28 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
     repository.insertChangeEventsBatch(events);
   }
 
-  private Map<UUID, T> load(List<EntityEdit<T>> group) {
+  private Map<UUID, MutationRead<T>> load(List<EntityEdit<T>> group) {
     List<UUID> ids = group.stream().map(EntityEdit::id).distinct().toList();
-    List<T> entities = repository.get(null, ids, loadFields, Include.NON_DELETED);
+    List<MutationRead<T>> reads = repository.readForMutation(ids, loadFields, Include.NON_DELETED);
+    List<T> entities = reads.stream().map(MutationRead::entity).toList();
     String entityType = repository.getEntityType();
     if (ChildFieldResolver.supports(entityType)) {
       entities.forEach(entity -> ChildFieldResolver.ensureChildFqns(entity, entityType));
     }
-    return entities.stream().collect(Collectors.toMap(EntityInterface::getId, Function.identity()));
+    return reads.stream()
+        .collect(Collectors.toMap(read -> read.entity().getId(), Function.identity()));
   }
 
   // The returned event is the one a PATCH of this entity records.
-  private Optional<String> applyOne(T original, EntityEdit<T> edit, BulkFieldHydrator loaded) {
+  private Optional<String> applyOne(
+      MutationRead<T> read, EntityEdit<T> edit, BulkFieldHydrator loaded) {
+    T original = read.entity();
     Optional<String> event = Optional.empty();
     try {
       JsonPatch patch = patchOf(original, edit);
       if (!patch.toJsonArray().isEmpty()) {
         authorize(original, patch, loaded);
-        event = dryRun ? prepare(original, patch) : save(original, patch);
+        event = dryRun ? prepare(original, patch) : save(read, patch);
       }
     } catch (Exception e) {
       LOG.debug("Patch failed for {} {}", repository.getEntityType(), original.getId(), e);
@@ -171,8 +175,9 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
   }
 
   // A held PATCH saves nothing and records no event: its change request does.
-  private Optional<String> save(T original, JsonPatch patch) {
-    PatchResponse<T> response = repository.patch(original, patch, requester.actor());
+  private Optional<String> save(MutationRead<T> read, JsonPatch patch) {
+    T original = read.entity();
+    PatchResponse<T> response = repository.patch(read, patch, requester.actor());
     Optional.ofNullable(response.pendingChangeRequestId())
         .ifPresent(id -> held.put(original.getId(), ApprovalGate.pendingMessage(id)));
     Optional<String> event = Optional.empty();

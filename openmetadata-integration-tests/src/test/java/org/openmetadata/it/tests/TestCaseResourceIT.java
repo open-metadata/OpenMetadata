@@ -5363,6 +5363,53 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void test_failedRowsBareOriginalDoesNotRefillClassificationBaseline(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table original = admin.tables().get(createTable(ns).getId().toString(), "*");
+    Table changed = JsonUtils.deepCopy(original, Table.class);
+    changed.getColumns().get(1).setTags(failedRowsSensitiveTags());
+    admin.tables().update(changed.getId().toString(), changed);
+    Table updated = JsonUtils.deepCopy(original, Table.class);
+    updated.setColumns(List.of(updated.getColumns().getFirst()));
+    Table before = admin.tables().get(original.getId().toString(), "columns,tags");
+    var evidence = removalRecord(original);
+    TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
+    PreconditionFailedException error =
+        assertThrows(
+            PreconditionFailedException.class,
+            () -> repository.update(null, original, updated, "admin"));
+    assertEquals(412, error.getResponse().getStatus());
+    Table persisted = admin.tables().get(original.getId().toString(), "columns,tags");
+    assertEquals(before.getColumns(), persisted.getColumns());
+    assertEquals(before.getVersion(), persisted.getVersion());
+    assertEquals(evidence, removalRecord(original));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void test_failedRowsDeferredStructuralUpdateRejectsBeforeSideEffects(
+      boolean removeColumn, TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table original = admin.tables().get(createTable(ns).getId().toString(), "*");
+    Table updated = JsonUtils.deepCopy(original, Table.class);
+    if (removeColumn) {
+      updated.setColumns(List.of(updated.getColumns().getFirst()));
+    } else {
+      updated.setDescription("A schema-bearing payload with unchanged column paths");
+    }
+    updated.setUpdatedBy("admin");
+    TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
+    var evidence = removalRecord(original);
+    TableRepository.TableUpdater updater =
+        repository.new TableUpdater(original, updated, Operation.PUT, null);
+    assertThrows(IllegalStateException.class, updater::updateWithDeferredStore);
+    Table persisted = admin.tables().get(original.getId().toString(), "columns,tags");
+    assertEquals(original.getVersion(), persisted.getVersion());
+    assertEquals(original.getColumns(), persisted.getColumns());
+    assertEquals(evidence, removalRecord(original));
+  }
+
+  @Test
   void test_failedRowsReadAndSaveWaitForRemovalCommit(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Table table = admin.tables().get(createTable(ns).getId().toString(), "columns,tags");

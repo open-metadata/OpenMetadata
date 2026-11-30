@@ -298,6 +298,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/*ListFilter*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/locator/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Read*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/MutationRead*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Bulk*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ChildField*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/CoreRelationship*",

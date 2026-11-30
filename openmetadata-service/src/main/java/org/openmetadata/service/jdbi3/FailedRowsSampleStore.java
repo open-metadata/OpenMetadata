@@ -51,22 +51,21 @@ final class FailedRowsSampleStore {
         : FailedRowsSamplePolicy.decodeRemovalRecord(json);
   }
 
-  void captureRemoval(Table original, Table updated) {
-    Table current = lockTable(original.getId());
+  void captureRemoval(FailedRowsSamplePolicy.Baseline baseline, Table updated) {
+    Table current = lockTable(baseline.tableId());
     RemovalRecord record = readRemovals(current.getId());
     RemovalRecord appended = FailedRowsSamplePolicy.append(record, current, updated);
-    if (record.sequence().equals(appended.sequence())) {
-      return;
+    if (!record.sequence().equals(appended.sequence())) {
+      if (!baseline.equals(FailedRowsSamplePolicy.baseline(current))) {
+        throw new PreconditionFailedException(
+            "The table source columns or classification changed. Please refresh and retry.");
+      }
+      dao.entityExtensionDAO()
+          .insert(
+              current.getId(),
+              FAILED_ROWS_COLUMN_REMOVALS_EXTENSION,
+              FAILED_ROWS_COLUMN_REMOVALS_EXTENSION,
+              JsonUtils.pojoToJson(appended));
     }
-    if (!FailedRowsSamplePolicy.sameBaseline(original, current)) {
-      throw new PreconditionFailedException(
-          "The table source columns or classification changed. Please refresh and retry.");
-    }
-    dao.entityExtensionDAO()
-        .insert(
-            current.getId(),
-            FAILED_ROWS_COLUMN_REMOVALS_EXTENSION,
-            FAILED_ROWS_COLUMN_REMOVALS_EXTENSION,
-            JsonUtils.pojoToJson(appended));
   }
 }

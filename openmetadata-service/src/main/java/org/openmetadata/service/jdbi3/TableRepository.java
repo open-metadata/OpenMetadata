@@ -122,6 +122,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.exception.EntitySpecViolationException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.HeldTerm;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecord;
 import org.openmetadata.service.rdf.RdfUpdater;
@@ -143,6 +144,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LikeEscape;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
+import org.openmetadata.service.util.RestUtil.PutResponse;
 import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
@@ -193,8 +195,95 @@ public class TableRepository extends EntityRepository<Table> {
 
   @Override
   protected boolean requiresAtomicBulkUpdate(Table original, Table updated) {
-    // Additions also route the whole FQN group atomically: a later request may remove them.
-    return original != null && FailedRowsSamplePolicy.changesColumnPaths(original, updated);
+    return original != null;
+  }
+
+  private record TableSnapshot(FailedRowsSamplePolicy.Baseline baseline)
+      implements MutationRead.Snapshot {}
+
+  @Override
+  protected MutationRead<Table> mutationOriginal(Table original) {
+    return new MutationRead<>(
+        original, new TableSnapshot(FailedRowsSamplePolicy.baseline(original)));
+  }
+
+  @Override
+  public MutationRead<Table> readForMutation(UUID id, Fields fields, Include include) {
+    return readLockedMutation(id, fields, include, null, true);
+  }
+
+  private MutationRead<Table> readLockedMutation(
+      UUID id, Fields fields, Include include, String fqn, boolean inherited) {
+    return executeInTransaction(
+        () -> {
+          Table original = new FailedRowsSampleStore(daoCollection).lockTable(id);
+          boolean deleted = Boolean.TRUE.equals(original.getDeleted());
+          if ((include == Include.NON_DELETED && deleted)
+              || (include == Include.DELETED && !deleted)) {
+            throw new EntityNotFoundException("Table not found: " + id);
+          }
+          if (fqn != null
+              && !FullyQualifiedName.buildHash(fqn)
+                  .equals(FullyQualifiedName.buildHash(original.getFullyQualifiedName()))) {
+            throw new PreconditionFailedException(
+                "Table identity changed. Please refresh and retry.");
+          }
+          TableSnapshot snapshot = new TableSnapshot(FailedRowsSamplePolicy.baseline(original));
+          setFieldsInternal(original, fields);
+          if (inherited) {
+            setInheritedFields(original, fields);
+          }
+          clearFieldsInternal(original, fields);
+          return new MutationRead<>(original, snapshot);
+        });
+  }
+
+  @Override
+  public MutationRead<Table> findForMutation(String fqn, Include include) {
+    Table candidate = findByNameOrNull(fqn, include);
+    return candidate == null
+        ? MutationRead.ordinary(null)
+        : readLockedMutation(candidate.getId(), putFields, include, fqn, false);
+  }
+
+  @Override
+  public MutationRead<Table> readForMutation(String fqn, Fields fields, Include include) {
+    Table candidate = findByName(fqn, include, false);
+    return readLockedMutation(candidate.getId(), fields, include, fqn, true);
+  }
+
+  @Override
+  public List<MutationRead<Table>> readForMutation(List<UUID> ids, Fields fields, Include include) {
+    List<MutationRead<Table>> reads = new ArrayList<>();
+    for (UUID id : ids) {
+      try {
+        reads.add(readForMutation(id, fields, include));
+      } catch (EntityNotFoundException exception) {
+        LOG.debug("Table {} is unavailable for batch mutation", id, exception);
+      }
+    }
+    return reads;
+  }
+
+  @Override
+  public MutationRead<Table> findMutationMatchForImport(Table entity) {
+    return findForMutation(entity.getFullyQualifiedName(), Include.ALL);
+  }
+
+  @Override
+  public PutResponse<Table> retryImportMutation(ImportMutation<Table> mutation, String updatedBy) {
+    return updateForImport(null, mutation.original(), mutation.updated(), updatedBy, updatedBy);
+  }
+
+  @Override
+  protected boolean requiresCanonicalImport(Table original, Table updated) {
+    return original != null;
+  }
+
+  @Override
+  protected EntityUpdater getUpdater(
+      MutationRead<Table> read, Table updated, Operation operation, ChangeSource source) {
+    return new TableUpdater(read, updated, operation, source);
   }
 
   public TableRepository() {
@@ -1506,8 +1595,9 @@ public class TableRepository extends EntityRepository<Table> {
    */
   @Override
   protected boolean hasLostSourceFields(Table stored, Table incoming) {
-    return !nullOrEmpty(incoming.getSchemaDefinition())
-        && nullOrEmpty(stored.getSchemaDefinition());
+    return (!nullOrEmpty(incoming.getSchemaDefinition())
+            && nullOrEmpty(stored.getSchemaDefinition()))
+        || FailedRowsSamplePolicy.changesColumnPaths(stored, incoming);
   }
 
   @Transaction
@@ -2446,9 +2536,32 @@ public class TableRepository extends EntityRepository<Table> {
 
   /** Handles entity updated from PUT and POST operation. */
   public class TableUpdater extends ColumnEntityUpdater {
+    private final FailedRowsSamplePolicy.Baseline mutationBaseline;
+
     public TableUpdater(
         Table original, Table updated, Operation operation, ChangeSource changeSource) {
-      super(original, updated, operation, changeSource);
+      this(MutationRead.ordinary(original), updated, operation, changeSource);
+    }
+
+    protected TableUpdater(
+        MutationRead<Table> read, Table updated, Operation operation, ChangeSource changeSource) {
+      super(read.entity(), updated, operation, changeSource);
+      mutationBaseline =
+          read.snapshot() instanceof TableSnapshot snapshot
+              ? snapshot.baseline()
+              : FailedRowsSamplePolicy.baseline(read.entity());
+    }
+
+    @Override
+    protected void beforeDeferredMutation() {
+      throw new IllegalStateException("Table updates require the canonical updater");
+    }
+
+    @Override
+    protected void beforeDeferredLifecycleMutation() {
+      if (FailedRowsSamplePolicy.changesColumnPaths(original, updated)) {
+        throw new IllegalStateException("Lifecycle table updates must preserve column paths");
+      }
     }
 
     @Override
@@ -2459,7 +2572,7 @@ public class TableRepository extends EntityRepository<Table> {
     @Override
     protected void beforeEntityMutation() {
       if (!operation.isDelete()) {
-        new FailedRowsSampleStore(daoCollection).captureRemoval(original, updated);
+        new FailedRowsSampleStore(daoCollection).captureRemoval(mutationBaseline, updated);
       }
     }
 
