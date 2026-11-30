@@ -370,11 +370,33 @@ class TagPersonalDateUpgradeIT {
   private void awaitSearch(Tag tag, Tag expected) {
     Awaitility.await()
         .atMost(Duration.ofSeconds(30))
-        .ignoreExceptions()
-        .untilAsserted(() -> assertTrue(searchMatches(tag, expected)));
+        .untilAsserted(
+            () -> {
+              JsonNode source = searchSource(tag);
+              assertEquals(
+                  recognizerJson(expected),
+                  source.path("recognizers"),
+                  "Search recognizers for " + tag.getFullyQualifiedName());
+              assertEquals(
+                  JsonUtils.valueToTree(expected.getAutoClassificationEnabled()),
+                  source.path("autoClassificationEnabled"),
+                  "Search classification flag for " + tag.getFullyQualifiedName());
+            });
   }
 
   private boolean searchMatches(Tag tag, Tag expected) {
+    JsonNode source = searchSource(tag);
+    return recognizerJson(expected).equals(source.path("recognizers"))
+        && JsonUtils.valueToTree(expected.getAutoClassificationEnabled())
+            .equals(source.path("autoClassificationEnabled"));
+  }
+
+  private JsonNode recognizerJson(Tag tag) {
+    // Compare timestamp numbers through the same JSON boundary as the search response.
+    return JsonUtils.readTree(JsonUtils.pojoToJson(tag.getRecognizers()));
+  }
+
+  private JsonNode searchSource(Tag tag) {
     String response =
         SdkClients.adminClient()
             .search()
@@ -382,12 +404,7 @@ class TagPersonalDateUpgradeIT {
             .index("tag_search_index")
             .size(1)
             .execute();
-    JsonNode source =
-        JsonUtils.readTree(response).path("hits").path("hits").path(0).path("_source");
-    return JsonUtils.valueToTree(expected.getRecognizers()).equals(source.path("recognizers"))
-        && expected
-            .getAutoClassificationEnabled()
-            .equals(source.path("autoClassificationEnabled").asBoolean());
+    return JsonUtils.readTree(response).path("hits").path("hits").path(0).path("_source");
   }
 
   private record Fixture(Tag tag, Tag seed) {}
