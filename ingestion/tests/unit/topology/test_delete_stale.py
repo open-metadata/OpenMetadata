@@ -443,7 +443,7 @@ def _om_server(respond):
 
 
 def _keep_deleting_past_the_read_timeout(_handler):
-    time.sleep(_READ_TIMEOUT_SECONDS + 0.5)
+    time.sleep(_READ_TIMEOUT_SECONDS + 2)
 
 
 def _answer_like_a_gateway_that_stopped_waiting(handler):
