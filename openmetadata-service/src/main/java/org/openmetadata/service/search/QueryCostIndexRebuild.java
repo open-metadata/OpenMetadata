@@ -16,12 +16,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
-import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -37,47 +37,68 @@ import org.openmetadata.service.jdbi3.ListFilter;
  */
 @Slf4j
 public final class QueryCostIndexRebuild {
+  /** Cost records read per page; each page is written as one bulk request. */
   static final int BATCH_SIZE = 500;
 
   private QueryCostIndexRebuild() {}
 
   /**
-   * Rebuilds the index unless it was last rebuilt with the mapping this server ships. The migrate
-   * command runs this before the upgraded servers start, so nothing reads the index meanwhile. A
-   * failed rebuild is not recorded, so the next migrate tries again.
+   * Rebuilds the index unless it was last rebuilt with the mapping this server ships. A rebuild that
+   * fails before its index is promoted is not recorded, so the next migrate tries again.
    */
   public static void rebuildIfStale(
       SearchRepository searchRepository, CollectionDAO collectionDAO) {
-    IndexMapping mapping = searchRepository.getIndexMapping(Entity.QUERY_COST_RECORD);
-    if (mapping == null) {
-      return;
-    }
     try {
-      IndexMappingVersionTracker tracker = IndexMappingVersionTracker.create(collectionDAO);
-      if (!tracker.isCurrent(Entity.QUERY_COST_RECORD)) {
-        requireSearchAvailable(searchRepository);
-        long indexed = rebuild(searchRepository, mapping);
-        tracker.updateMappingVersion(Entity.QUERY_COST_RECORD);
-        LOG.info("Rebuilt the query cost index with {} cost records", indexed);
+      if (isStale(searchRepository, collectionDAO)) {
+        LOG.info("Rebuilt the query cost index with {} cost records", rebuild(searchRepository));
       }
-    } catch (Exception e) {
+    } catch (IOException | RuntimeException e) {
+      // Search being unreachable must not fail the database migration around this step.
       LOG.error(
-          "Could not rebuild the query cost index; the next migrate retries it, or run Search"
-              + " Indexing for queryCostRecord with Recreate Indexes on",
+          "Could not rebuild the query cost index; run Search Indexing for queryCostRecord with"
+              + " Recreate Indexes on if the next migrate does not",
           e);
     }
   }
 
-  static long rebuild(SearchRepository searchRepository, IndexMapping mapping) throws IOException {
-    searchRepository.deleteIndex(mapping);
-    if (searchRepository.indexExists(mapping)) {
-      throw new IOException("The query cost index could not be deleted");
+  private static boolean isStale(SearchRepository searchRepository, CollectionDAO collectionDAO)
+      throws IOException {
+    return searchRepository.getIndexMapping(Entity.QUERY_COST_RECORD) != null
+        && !IndexMappingVersionTracker.create(collectionDAO).isCurrent(Entity.QUERY_COST_RECORD);
+  }
+
+  /**
+   * Fills a staged index with the current mapping and promotes it the way a recreate reindex does:
+   * the live index keeps serving until the aliases swap to the staged one in a single step, and the
+   * promotion records the mapping as current.
+   */
+  static long rebuild(SearchRepository searchRepository) throws IOException {
+    if (!searchRepository.getSearchClient().isClientAvailable()) {
+      throw new IOException("The search engine is not reachable");
     }
-    searchRepository.createIndex(mapping);
-    if (!searchRepository.indexExists(mapping)) {
-      throw new IOException("The query cost index could not be created");
+    RecreateIndexHandler handler = searchRepository.createReindexHandler();
+    ReindexContext context = handler.reCreateIndexes(Set.of(Entity.QUERY_COST_RECORD));
+    String stagedIndex =
+        context
+            .getStagedIndex(Entity.QUERY_COST_RECORD)
+            .orElseThrow(() -> new IOException("The query cost index could not be staged"));
+    EntityReindexContext promotion =
+        SearchRepository.entityReindexContext(context, Entity.QUERY_COST_RECORD);
+    long indexed;
+    try {
+      indexed = indexEveryCostRecord(searchRepository, stagedIndex);
+    } catch (IOException | RuntimeException e) {
+      handler.finalizeReindex(promotion, false);
+      throw e;
     }
-    String indexName = searchRepository.getWriteIndexName(mapping);
+    if (!handler.finalizeReindex(promotion, true)) {
+      throw new IOException("The rebuilt query cost index could not be promoted");
+    }
+    return indexed;
+  }
+
+  private static long indexEveryCostRecord(SearchRepository searchRepository, String index)
+      throws IOException {
     EntityTimeSeriesRepository<?> records =
         Entity.getEntityTimeSeriesRepository(Entity.QUERY_COST_RECORD);
     long indexed = 0;
@@ -94,7 +115,7 @@ public final class QueryCostIndexRebuild {
               true);
       List<Map<String, String>> documents = documentsOf(searchRepository, page.getData());
       if (!documents.isEmpty()) {
-        searchRepository.getSearchClient().createEntities(indexName, documents);
+        searchRepository.getSearchClient().createEntities(index, documents);
         indexed += documents.size();
       }
       cursor = page.getPaging() == null ? null : page.getPaging().getAfter();
@@ -122,11 +143,5 @@ public final class QueryCostIndexRebuild {
       }
     }
     return documents;
-  }
-
-  private static void requireSearchAvailable(SearchRepository searchRepository) throws IOException {
-    if (!searchRepository.getSearchClient().isClientAvailable()) {
-      throw new IOException("The search engine is not reachable");
-    }
   }
 }
