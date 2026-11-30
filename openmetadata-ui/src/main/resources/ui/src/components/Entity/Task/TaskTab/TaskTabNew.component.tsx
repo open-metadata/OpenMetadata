@@ -102,9 +102,14 @@ import {
   TaskResolutionType,
 } from '../../../../rest/tasksAPI';
 import {
+  getReadableText,
+  isHTMLString,
+} from '../../../../utils/BlockEditorPureUtils';
+import {
   formatDate,
   formatIsoDuration,
 } from '../../../../utils/date-time/DateTimeUtils';
+import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import EntityLink from '../../../../utils/EntityLink';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
@@ -162,6 +167,7 @@ import { EditorContentRef } from '../../../common/RichTextEditor/RichTextEditor.
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
 import './task-tab-new.less';
 import { TaskTabProps } from './TaskTab.interface';
+import { isMostlyRewritten } from './TaskTab.utils';
 
 const FeedbackApprovalTask = withSuspenseFallback(
   lazy(() => import('../../../../pages/TasksPage/shared/FeedbackApprovalTask'))
@@ -177,12 +183,20 @@ const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   domains: (fqn) => getDomainDetailsPath(fqn),
 };
 
-const stripHtmlTags = (value: string): string =>
-  value
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+// Field names can be nested (`columns.customer_id.description`), so match on the last segment.
+const fieldLeaf = (field: string) => field.split('.').pop() ?? field;
+
+// Free-text fields: a replaced value arrives whole on both sides, so it is shown as a word diff.
+// Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
+const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
+
+// Descriptions are rich text (Markdown from imports, HTML from the editor), and so is any editor
+// HTML such as a markdown custom property (`extension.<name>`). Plain values such as
+// "# of Orders" must not go through the Markdown parser.
+const toProposedChangeText = (field: string, value: string) =>
+  fieldLeaf(field) === 'description' || isHTMLString(value)
+    ? getReadableText(value)
+    : value;
 
 const extractProposedChanges = (payload: unknown): ProposedChanges | null => {
   if (
@@ -376,6 +390,91 @@ export const TaskTabNew = ({
   const proposedChanges = useMemo(
     () => (isTaskApprovalRequest ? extractProposedChanges(task.payload) : null),
     [isTaskApprovalRequest, task.payload]
+  );
+  // Memoised: each description is parsed and word-diffed, and the comment editor re-renders this
+  // component on every keystroke.
+  const proposedChangesSection = useMemo(
+    () =>
+      proposedChanges !== null && (
+        <Col span={24}>
+          <div className="task-proposed-changes">
+            <Typography.Text className="task-proposed-changes-title">
+              {t('label.proposed-change-plural')}
+            </Typography.Text>
+            <div className="task-proposed-changes-fields">
+              {Object.entries(proposedChanges).map(
+                ([field, { added, removed }]) => {
+                  const getUrl = FIELD_ROUTE_MAP[field];
+                  const isTextEdit =
+                    TEXT_DIFF_FIELDS.has(fieldLeaf(field)) &&
+                    removed.length === 1 &&
+                    added.length === 1 &&
+                    !isMostlyRewritten(
+                      toProposedChangeText(field, removed[0]),
+                      toProposedChangeText(field, added[0])
+                    );
+
+                  return (
+                    <div
+                      className="task-proposed-changes-field-row"
+                      key={field}>
+                      <Typography.Text className="task-proposed-changes-field-name">
+                        {startCase(field)}
+                      </Typography.Text>
+                      {isTextEdit ? (
+                        <div
+                          className="tw:whitespace-pre-wrap tw:break-words tw:text-sm"
+                          data-testid={`proposed-changes-${field}-diff`}>
+                          {getTextDiffElements(
+                            toProposedChangeText(field, removed[0]),
+                            toProposedChangeText(field, added[0])
+                          )}
+                        </div>
+                      ) : (
+                        <div className="task-proposed-changes-chips">
+                          {removed.map((val, index) =>
+                            getUrl ? (
+                              <Link
+                                className="task-proposed-changes-chip task-proposed-changes-chip--removed"
+                                key={`${field}-removed-${val}-${index}`}
+                                to={getUrl(val)}>
+                                {val}
+                              </Link>
+                            ) : (
+                              <span
+                                className="task-proposed-changes-chip task-proposed-changes-chip--removed"
+                                key={`${field}-removed-${val}-${index}`}>
+                                {toProposedChangeText(field, val)}
+                              </span>
+                            )
+                          )}
+                          {added.map((val, index) =>
+                            getUrl ? (
+                              <Link
+                                className="task-proposed-changes-chip task-proposed-changes-chip--added"
+                                key={`${field}-added-${val}-${index}`}
+                                to={getUrl(val)}>
+                                {val}
+                              </Link>
+                            ) : (
+                              <span
+                                className="task-proposed-changes-chip task-proposed-changes-chip--added"
+                                key={`${field}-added-${val}-${index}`}>
+                                {toProposedChangeText(field, val)}
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+              )}
+            </div>
+          </div>
+        </Col>
+      ),
+    [proposedChanges, t]
   );
   const readOnlyTaskPayload = useMemo(
     () =>
@@ -1793,66 +1892,7 @@ export const TaskTabNew = ({
       </Col>
       <Divider className="m-0" type="horizontal" />
       {!darHeaderRows && <Col span={24}>{taskHeader}</Col>}
-      {proposedChanges !== null && (
-        <Col span={24}>
-          <div className="task-proposed-changes">
-            <Typography.Text className="task-proposed-changes-title">
-              {t('label.proposed-change-plural')}
-            </Typography.Text>
-            <div className="task-proposed-changes-fields">
-              {Object.entries(proposedChanges).map(
-                ([field, { added, removed }]) => {
-                  const getUrl = FIELD_ROUTE_MAP[field];
-
-                  return (
-                    <div
-                      className="task-proposed-changes-field-row"
-                      key={field}>
-                      <Typography.Text className="task-proposed-changes-field-name">
-                        {startCase(field)}
-                      </Typography.Text>
-                      <div className="task-proposed-changes-chips">
-                        {removed.map((val, index) =>
-                          getUrl ? (
-                            <Link
-                              className="task-proposed-changes-chip task-proposed-changes-chip--removed"
-                              key={`${field}-removed-${val}-${index}`}
-                              to={getUrl(val)}>
-                              {val}
-                            </Link>
-                          ) : (
-                            <span
-                              className="task-proposed-changes-chip task-proposed-changes-chip--removed"
-                              key={`${field}-removed-${val}-${index}`}>
-                              {stripHtmlTags(val)}
-                            </span>
-                          )
-                        )}
-                        {added.map((val, index) =>
-                          getUrl ? (
-                            <Link
-                              className="task-proposed-changes-chip task-proposed-changes-chip--added"
-                              key={`${field}-added-${val}-${index}`}
-                              to={getUrl(val)}>
-                              {val}
-                            </Link>
-                          ) : (
-                            <span
-                              className="task-proposed-changes-chip task-proposed-changes-chip--added"
-                              key={`${field}-added-${val}-${index}`}>
-                              {stripHtmlTags(val)}
-                            </span>
-                          )
-                        )}
-                      </div>
-                    </div>
-                  );
-                }
-              )}
-            </div>
-          </div>
-        </Col>
-      )}
+      {proposedChangesSection}
       <Col span={24}>
         {isTaskRecognizerFeedbackApproval && task.payload && (
           <div className="feedback-details-container">
