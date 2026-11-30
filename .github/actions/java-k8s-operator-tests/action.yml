@@ -1,21 +1,16 @@
 name: Run Kubernetes operator unit tests
-description: Run Kubernetes operator unit tests.
+description: >-
+  Build the Kubernetes operator with the modules it depends on and run its unit tests.
+  The caller checks out the repository, hydrates Maven and sets up JDK 21 first.
 runs:
   using: composite
   steps:
-    - name: Hydrate Maven dependencies
-      uses: ./.github/actions/hydrate-maven-cache
-
-    - name: Set up JDK 21
-      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-      with:
-        java-version: "21"
-        distribution: "temurin"
-
+    # No `clean`: in the PR backend job this reuses the modules the service unit
+    # tests already compiled.
     - name: Build k8s-operator dependencies
       shell: bash
       run: |
-        mvn -B -T 1C clean install -pl openmetadata-k8s-operator -am -Dmaven.test.skip=true
+        mvn -B -T 1C install -pl openmetadata-k8s-operator -am -Dmaven.test.skip=true
 
     - name: Run k8s-operator unit tests
       id: k8s-tests

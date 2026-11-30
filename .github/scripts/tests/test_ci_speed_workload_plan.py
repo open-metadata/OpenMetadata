@@ -59,7 +59,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "pull_request",
             {"action": "synchronize", "pull_request": {"draft": False}},
             ["java-checkstyle", "java-unit", "java-integration", "python-backend"],
-            {"checkstyle", "java-unit"},
+            {"checkstyle", "java-unit", "java"},
         ),
         (
             "merge-queue",
@@ -74,6 +74,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             ],
             {
                 "checkstyle",
+                "java",
                 "java-unit",
                 "java-it",
                 "java-it-redis",
@@ -141,6 +142,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             [],
             {
                 "checkstyle",
+                "java",
                 "java-unit",
                 "java-operator",
                 "docker-smoke",
@@ -176,6 +178,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             [],
             {
                 "checkstyle",
+                "java",
                 "java-unit",
                 "java-operator",
                 "docker-smoke",
@@ -199,7 +202,7 @@ def test_manual_ui_workload_selects_only_ui(tmp_path, entrypoint):
     assert selected == {"ui", "ui-unit"}
 
 
-def test_planner_uses_event_checkout_and_exports_ui():
+def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     workflow = yaml.load(
         (WORKFLOWS / "reusable-ci-plan.yml").read_text(), Loader=yaml.BaseLoader
     )
@@ -213,7 +216,12 @@ def test_planner_uses_event_checkout_and_exports_ui():
     assert "ref" not in checkout["with"]
     assert select["outputs"]["ref"] == "${{ github.sha }}"
     outputs = workflow["on"]["workflow_call"]["outputs"]
-    for name in ("ui", "ui-unit"):
+    # An output the script writes but the workflow does not export reads as ''
+    # in every caller, so the job it selects would never run.
+    _, written = run_plan(tmp_path, "pr", "workflow_dispatch", {}, "")
+    names = [line.split("=", 1)[0] for line in written.read_text().splitlines()]
+    assert {"java", "ui", "ui-unit"} <= set(names)
+    for name in names:
         assert outputs[name]["value"] == "${{ jobs.select.outputs." + name + " }}"
         assert select["outputs"][name] == "${{ steps.workloads.outputs." + name + " }}"
 
@@ -235,8 +243,8 @@ def path_filters():
         ("README.md", set(), set()),
         (
             "openmetadata-ui/pom.xml",
-            {"checkstyle"},
-            {"checkstyle"},
+            {"checkstyle", "java"},
+            {"checkstyle", "java"},
         ),
         (
             "openmetadata-ui/src/main/resources/ui/package.json",
@@ -263,8 +271,8 @@ def path_filters():
         ("scripts/tests/test_yarn_engines_plugin.py", {"ci-rules"}, {"ci-rules"}),
         (
             "docker/development/Dockerfile.dockerignore",
-            {"docker-smoke"},
-            {"docker-smoke", "python", "static"},
+            {"docker-smoke", "java"},
+            {"docker-smoke", "java", "python", "static"},
         ),
         (
             "docker/rdf-store/kubernetes/fuseki-deployment.yaml",
@@ -273,14 +281,15 @@ def path_filters():
         ),
         (
             "openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java",
-            {"checkstyle"},
-            {"checkstyle", "java-it", "java-it-redis"},
+            {"checkstyle", "java"},
+            {"checkstyle", "java", "java-it", "java-it-redis"},
         ),
         (
             "openmetadata-spec/src/main/resources/json/schema/governance/workflows/workflowDefinition.json",
-            {"checkstyle", "java-unit", "python", "static", "json-yaml", "ui"},
+            {"checkstyle", "java-unit", "java", "python", "static", "json-yaml", "ui"},
             {
                 "checkstyle",
+                "java",
                 "java-unit",
                 "java-it",
                 "java-it-redis",
@@ -305,6 +314,7 @@ def path_filters():
             ".github/workflows/ci-pr.yml",
             {
                 "checkstyle",
+                "java",
                 "java-unit",
                 "docker-smoke",
                 "python",
@@ -316,6 +326,7 @@ def path_filters():
             },
             {
                 "checkstyle",
+                "java",
                 "java-unit",
                 "docker-smoke",
                 "java-it",

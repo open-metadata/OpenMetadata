@@ -11,10 +11,12 @@
 
 """Every CI component reports through one status gate action that always runs."""
 
+import importlib.util
 import json
 import os
 import re
 import subprocess
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,13 @@ GATE_ACTION = ".github/actions/ci-status-gate"
 ENTRYPOINTS = ("ci-pr.yml", "ci-merge-queue.yml")
 GATES = ("py-tests-status", "ui-tests-status", "backend-checks-status")
 REQUIRED_CHECKS = ROOT / ".github/ci/required-checks.txt"
+# Gates that run their suites as steps of their own job, with the planner output
+# that is true whenever any of those suites is selected. That output decides
+# whether the job checks out the repository or only the gate action.
+STEP_GATES = {
+    ("ci-pr.yml", "py-tests-status"): "static",
+    ("ci-pr.yml", "backend-checks-status"): "java",
+}
 
 SELECTED = re.compile(
     r"\$\{\{ needs\.plan\.outputs\.([\w-]+) == 'true' && 'success' \|\| 'skipped' \}\}"
@@ -45,7 +54,6 @@ OWN_GATE_RULES = (
 # Keys each entrypoint sets for itself in a job the two workflows share.
 ENTRYPOINT_OWNED = {
     "plan": {"with"},
-    "backend": {"if"},
     "ui-checkstyle": {"if"},
     "ui-coverage": {"if"},
 }
@@ -182,8 +190,9 @@ def test_every_gate_always_runs_and_expects_each_dependency(workflow, gate):
         # runs and fetches only the gate action when no suite is selected.
         checkout = job["steps"][0]
         assert "if" not in checkout
+        selector = STEP_GATES[workflow, gate]
         assert checkout["with"]["sparse-checkout"] == (
-            "${{ needs.plan.outputs.static != 'true' && '" + GATE_ACTION + "' || '' }}"
+            "${{ needs.plan.outputs." + selector + " != 'true' && '" + GATE_ACTION + "' || '' }}"
         )
         assert step["if"] == "${{ always() }}"
         sources = dict(NEEDS_LINE.findall(step["with"]["needs"]))
@@ -248,42 +257,92 @@ def test_pr_python_gate_checks_each_suite_step(outputs, results, error):
         assert result.returncode == 0, result.stdout + result.stderr
 
 
+JAVA_CHANGE = {"java": "true", "checkstyle": "true", "java-unit": "true"}
+IMAGE_CHANGE = {"java": "true", "docker-smoke": "true"}
+
+
 @pytest.mark.parametrize(
     ("outputs", "results", "error"),
     [
         pytest.param(
-            {"checkstyle": "true", "java-unit": "true"},
-            {"backend-checks": "success"},
+            JAVA_CHANGE,
+            {"checkstyle": "success", "unit-tests": "success"},
             None,
             id="java-change",
         ),
         pytest.param(
-            {"checkstyle": "true", "java-unit": "true"},
-            {"backend-checks": "failure"},
-            "backend-checks: expected success, got failure",
-            id="backend-failure",
+            {**JAVA_CHANGE, **IMAGE_CHANGE, "java-operator": "true"},
+            dict.fromkeys(
+                ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"],
+                "success",
+            ),
+            None,
+            id="everything-selected",
         ),
         pytest.param(
-            {"java-operator": "true"},
-            {"k8s_operator-unit-tests": "cancelled"},
-            "k8s_operator-unit-tests: expected success, got cancelled",
+            JAVA_CHANGE,
+            {"checkstyle": "failure", "unit-tests": "skipped"},
+            "checkstyle: expected success, got failure",
+            id="checkstyle-fails",
+        ),
+        pytest.param(
+            JAVA_CHANGE,
+            {"checkstyle": "success", "unit-tests": "failure"},
+            "unit-tests: expected success, got failure",
+            id="unit-tests-fail",
+        ),
+        pytest.param(
+            {"java": "true", "java-operator": "true"},
+            {"k8s-operator": "cancelled"},
+            "k8s-operator: expected success, got cancelled",
             id="operator-cancelled",
         ),
         pytest.param(
+            IMAGE_CHANGE,
+            {"backend-image": "failure", "docker-smoke": "skipped"},
+            "docker-smoke: expected success, got skipped",
+            id="image-build-fails",
+        ),
+        pytest.param(
             {},
-            {"docker-image-smoke-test": "failure"},
-            "docker-image-smoke-test: expected skipped, got failure",
-            id="unselected-job-ran",
+            {"docker-smoke": "failure"},
+            "docker-smoke: expected skipped, got failure",
+            id="unselected-step-ran",
         ),
     ],
 )
-def test_pr_backend_gate_checks_selected_jobs(outputs, results, error):
+def test_pr_backend_gate_checks_each_step(outputs, results, error):
     result = evaluate("ci-pr.yml", "backend-checks-status", outputs, {"plan": "success", **results})
     if error:
         assert result.returncode != 0
         assert f"::error::{error}" in result.stdout
     else:
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def load_planner():
+    spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "scripts/ci_plan.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("workflow", "gate"), sorted(STEP_GATES))
+def test_a_step_gate_checks_out_the_repository_whenever_a_suite_runs(workflow, gate):
+    # With the selector false the job fetches only the gate action, so a suite
+    # selected without it would run against a checkout that lacks its files.
+    _, step = gate_step(jobs(workflow)[gate])
+    expected = dict(EXPECTED_LINE.findall(step["with"]["expected"]))
+    expected.pop("plan")
+    suites = {SELECTED.fullmatch(template)[1] for template in expected.values()}
+    selector = STEP_GATES[workflow, gate]
+    filters = sorted(yaml.safe_load((ROOT / ".github/ci/paths.yml").read_text()))
+    select = load_planner().select
+    pull_request = {"action": "synchronize", "pull_request": {"draft": False}}
+    for size in range(len(filters) + 1):
+        for matched in combinations(filters, size):
+            plan = select("pr", "pull_request", pull_request, set(matched))
+            assert plan[selector] == any(plan[suite] for suite in suites), matched
 
 
 INTEGRATION = {"java-it": "true", "java-it-redis": "true"}
@@ -400,3 +459,42 @@ def test_jobs_shared_by_both_entrypoints_are_identical():
             assert pr[name][key] != queue[name][key], f"{name}.{key} no longer differs"
         same = {key: value for key, value in pr[name].items() if key not in owned}
         assert same == {key: value for key, value in queue[name].items() if key not in owned}, name
+
+
+def test_pr_backend_job_runs_the_queue_backend_checks_as_steps():
+    # The PR runs as steps of one job what the merge queue runs as separate jobs,
+    # with the same composites, so the two entrypoints check the same things.
+    pr = jobs("ci-pr.yml")["backend-checks-status"]["steps"]
+    queue = jobs("ci-merge-queue.yml")
+
+    def java_actions(steps):
+        return [s["uses"] for s in steps if s.get("uses", "").startswith("./.github/actions/java-")]
+
+    queue_jobs = ("backend-checks", "k8s_operator-unit-tests", "docker-image-smoke-test")
+    queue_actions = [a for name in queue_jobs for a in java_actions(queue[name]["steps"])]
+    assert java_actions(pr) == [
+        a for a in queue_actions if a != "./.github/actions/java-docker-smoke"
+    ]
+
+    # Checkstyle, unit tests and their summary are the same steps in both.
+    by_uses = {s.get("uses"): s for s in queue["backend-checks"]["steps"]}
+    for step in pr:
+        twin = by_uses.get(step.get("uses"))
+        if twin and step["uses"].startswith("./.github/actions/java-"):
+            assert step.get("with") == twin.get("with"), step["uses"]
+            assert step.get("id") == twin.get("id"), step["uses"]
+    [pr_unit] = [s for s in pr if s.get("id") == "unit-tests"]
+    assert pr_unit["if"] == by_uses["./.github/actions/java-service-unit-tests"]["if"]
+
+    # The queue loads the shared image and smoke tests it; the PR job builds the
+    # image with the composite the shared build uses, then runs the same script.
+    smoke = yaml.safe_load((ACTIONS / "java-docker-smoke/action.yml").read_text())
+    [script] = [s["run"] for s in smoke["runs"]["steps"] if "run" in s]
+    [pr_smoke] = [s for s in pr if s.get("id") == "docker-smoke"]
+    assert pr_smoke["run"] == script
+    [pr_image] = [s for s in pr if s.get("id") == "backend-image"]
+    shared = yaml.load(
+        (WORKFLOWS / "reusable-build-backend.yml").read_text(), Loader=yaml.BaseLoader
+    )["jobs"]["build"]["steps"]
+    assert pr_image["uses"] in {s.get("uses") for s in shared}
+    assert "archive" not in pr_image.get("with", {})

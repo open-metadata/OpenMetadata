@@ -483,24 +483,20 @@ def steps_of(workflow: str, job: str) -> list[dict]:
     return load(WORKFLOWS / workflow)["jobs"][job]["steps"]
 
 
+EXPANDED_ACTIONS = ("./.github/actions/java-", "./.github/actions/build-backend-image")
+
+
 def java_steps(workflow: str, job: str) -> list[dict]:
-    if job == "backend-checks":
-        # Each stage is a composite; expand them in place to see their commands.
-        return [
-            stage
-            for step in steps_of(workflow, job)
-            for stage in (
-                load(ROOT / step["uses"][2:] / "action.yml")["runs"]["steps"]
-                if step.get("uses", "").startswith("./.github/actions/java-")
-                else [step]
-            )
-        ]
-    [action] = [
-        step["uses"]
+    # Each Java stage is a composite; expand them in place to see their commands.
+    return [
+        stage
         for step in steps_of(workflow, job)
-        if step.get("uses", "").startswith("./.github/actions/java-")
+        for stage in (
+            load(ROOT / step["uses"][2:] / "action.yml")["runs"]["steps"]
+            if step.get("uses", "").startswith(EXPANDED_ACTIONS)
+            else [step]
+        )
     ]
-    return load(ROOT / action[2:] / "action.yml")["runs"]["steps"]
 
 
 def index_of(steps: list[dict], predicate) -> int:
@@ -508,16 +504,18 @@ def index_of(steps: list[dict], predicate) -> int:
 
 
 MAVEN_JOBS = [
-    "backend-checks",
-    "k8s_operator-unit-tests",
+    ("ci-pr.yml", "backend-checks-status"),
+    ("ci-merge-queue.yml", "backend-checks"),
+    ("ci-merge-queue.yml", "k8s_operator-unit-tests"),
+    ("reusable-build-backend.yml", "build"),
 ]
 
 
-# ci-pr.yml and ci-merge-queue.yml share these jobs, and
-# test_ci_speed_status_gates.py keeps them identical, so they are tested once.
-@pytest.mark.parametrize("job", MAVEN_JOBS)
-def test_java_jobs_restore_maven_before_build(job: str) -> None:
-    steps = java_steps("ci-pr.yml", job)
+# The Java composites leave Maven and the JDK to their caller, so every job that
+# runs one restores Maven before its first build.
+@pytest.mark.parametrize(("workflow", "job"), MAVEN_JOBS)
+def test_java_jobs_restore_maven_before_build(workflow: str, job: str) -> None:
+    steps = java_steps(workflow, job)
     hydrate = index_of(
         steps, lambda s: s.get("uses") == "./.github/actions/hydrate-maven-cache"
     )
@@ -530,8 +528,31 @@ def test_java_jobs_restore_maven_before_build(job: str) -> None:
     )
 
 
-@pytest.mark.parametrize("workflow", ("ci-pr.yml", "ci-merge-queue.yml"))
-def test_smoke_uses_the_workflow_backend_image(workflow: str) -> None:
+def test_pr_smoke_builds_its_own_image_only_when_selected() -> None:
+    # No other PR check uses the server image, so the backend job builds it
+    # itself instead of waiting for a separate build job and an artifact.
+    jobs = load(WORKFLOWS / "ci-pr.yml")["jobs"]
+    assert "backend" not in jobs
+    steps = steps_of("ci-pr.yml", "backend-checks-status")
+    image = index_of(steps, lambda s: s.get("id") == "backend-image")
+    smoke = index_of(steps, lambda s: s.get("id") == "docker-smoke")
+    assert image < smoke
+    assert steps[image]["uses"] == "./.github/actions/build-backend-image"
+    assert "needs.plan.outputs.docker-smoke == 'true'" in steps[image]["if"]
+    assert "steps.backend-image.outcome == 'success'" in steps[smoke]["if"]
+    # The smoke test reads the image this job built, not a downloaded one.
+    assert not any("load-backend-image" in s.get("uses", "") for s in java_steps("ci-pr.yml", "backend-checks-status"))
+
+
+def test_shared_backend_build_saves_the_image_the_loader_reads() -> None:
+    builder = load(WORKFLOWS / "reusable-build-backend.yml")["jobs"]["build"]
+    [build] = [s for s in builder["steps"] if s.get("uses") == "./.github/actions/build-backend-image"]
+    [upload] = [s for s in builder["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert build["with"]["archive"] == upload["with"]["path"]
+
+
+def test_merge_queue_smoke_uses_the_workflow_backend_image() -> None:
+    workflow = "ci-merge-queue.yml"
     jobs = load(WORKFLOWS / workflow)["jobs"]
     assert "backend" in jobs["docker-image-smoke-test"]["needs"]
     assert jobs["backend"]["uses"] == "./.github/workflows/reusable-build-backend.yml"
@@ -618,7 +639,7 @@ def mvn_command(steps: list[dict]) -> list[str]:
 
 
 def test_service_unit_tests_use_pom_forks_without_jacoco() -> None:
-    steps = java_steps("ci-pr.yml", "backend-checks")
+    steps = java_steps("ci-pr.yml", "backend-checks-status")
     command = mvn_command(steps)
     assert not any(
         arg.startswith(("-DforkCount", "-DunitTests.forkCount")) for arg in command
@@ -634,7 +655,7 @@ def test_service_unit_tests_use_pom_forks_without_jacoco() -> None:
 
 
 def test_service_unit_tests_skip_the_unused_apt_and_antlr_installs() -> None:
-    steps = java_steps("ci-pr.yml", "backend-checks")
+    steps = java_steps("ci-pr.yml", "backend-checks-status")
     scripts = " ".join(s.get("run", "") for s in steps)
     assert "apt-get" not in scripts
     assert "install_antlr_cli" not in scripts
@@ -645,13 +666,16 @@ def test_service_unit_tests_skip_the_unused_apt_and_antlr_installs() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_java_checkstyle_is_unified_fail_fast_in_backend_job() -> None:
-    for workflow in ("ci-pr.yml", "ci-merge-queue.yml"):
-        jobs = load(WORKFLOWS / workflow)["jobs"]
-        assert "backend-checks" in jobs["backend-checks-status"]["needs"]
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci-pr.yml", "backend-checks-status"), ("ci-merge-queue.yml", "backend-checks")],
+)
+def test_java_checkstyle_is_unified_fail_fast_in_backend_job(workflow: str, job: str) -> None:
+    # The queue's gate waits for the job; on PRs the gate is the job itself.
+    if job != "backend-checks-status":
+        assert job in load(WORKFLOWS / workflow)["jobs"]["backend-checks-status"]["needs"]
 
-    # Both entrypoints share the job, so its stages are checked once.
-    steps = steps_of("ci-pr.yml", "backend-checks")
+    steps = steps_of(workflow, job)
     checkstyle = index_of(steps, lambda s: s.get("id") == "checkstyle")
     unit_tests = index_of(steps, lambda s: s.get("id") == "unit-tests")
     report_action = "./.github/actions/java-backend-report"
@@ -755,3 +779,25 @@ def test_cache_ui_dist_is_restore_only_on_prs_and_signals_hits_from_both_paths()
         "steps.cache.outputs.cache-hit == 'true' || "
         "steps.cache-readonly.outputs.cache-hit == 'true'"
     )
+
+
+def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
+    # The operator tests and the smoke test were separate jobs, independent of
+    # checkstyle; as steps they keep running after an earlier step fails.
+    steps = steps_of("ci-pr.yml", "backend-checks-status")
+    order = [s.get("id") for s in steps if s.get("id")]
+    assert order == ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"]
+    for step in steps:
+        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke"}:
+            assert step["if"].startswith("${{ !cancelled() && "), step["id"]
+    # Maven and the JDK are set up once, before the first Java step, whenever
+    # any Java step is selected.
+    setup = [s for s in steps[: index_of(steps, lambda s: s.get("id") == "checkstyle")] if "if" in s]
+    assert [s.get("uses", "").partition("@")[0] for s in setup] == [
+        "./.github/actions/hydrate-maven-cache",
+        "actions/setup-java",
+    ]
+    for step in setup:
+        assert step["if"] == (
+            "${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}"
+        )

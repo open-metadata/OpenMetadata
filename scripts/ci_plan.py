@@ -46,13 +46,18 @@ def select(
         and "airflow-apis" in matched
     )
     java_it = queue and (manual_java or "java-integration" in matched)
+    checkstyle = java_unit or (not draft and "java-checkstyle" in matched)
+    java_operator = not draft and (manual_java or "java-operator" in matched)
+    docker_smoke = not draft and (manual_java or "docker-smoke" in matched)
     validate_changed_paths = event == "merge_group" or pr_update
 
     return {
-        "checkstyle": java_unit or (not draft and "java-checkstyle" in matched),
+        "checkstyle": checkstyle,
         "java-unit": java_unit,
-        "java-operator": not draft and (manual_java or "java-operator" in matched),
-        "docker-smoke": not draft and (manual_java or "docker-smoke" in matched),
+        "java-operator": java_operator,
+        "docker-smoke": docker_smoke,
+        # Any check that the PR backend job runs as a step.
+        "java": checkstyle or java_operator or docker_smoke,
         "java-it": java_it,
         "java-it-redis": java_it,
         "python": python,

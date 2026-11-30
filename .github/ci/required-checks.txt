@@ -3,7 +3,6 @@
 # a reusable workflow, which GitHub would report as `<caller> / <job>`.
 # test_ci_speed_status_gates.py enforces this. Rename a check here, in both
 # workflows and in the ruleset together.
-backend-checks
 backend-checks-status
 py-tests-status
 ui-checkstyle

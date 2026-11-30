@@ -33,6 +33,8 @@ on:
         value: ${{ jobs.select.outputs.java-operator }}
       docker-smoke:
         value: ${{ jobs.select.outputs.docker-smoke }}
+      java:
+        value: ${{ jobs.select.outputs.java }}
       java-it:
         value: ${{ jobs.select.outputs.java-it }}
       java-it-redis:
@@ -73,6 +75,7 @@ jobs:
       java-unit: ${{ steps.workloads.outputs.java-unit }}
       java-operator: ${{ steps.workloads.outputs.java-operator }}
       docker-smoke: ${{ steps.workloads.outputs.docker-smoke }}
+      java: ${{ steps.workloads.outputs.java }}
       java-it: ${{ steps.workloads.outputs.java-it }}
       java-it-redis: ${{ steps.workloads.outputs.java-it-redis }}
       python: ${{ steps.workloads.outputs.python }}

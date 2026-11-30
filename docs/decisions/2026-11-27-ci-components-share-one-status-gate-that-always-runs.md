@@ -1,7 +1,7 @@
 # CI components share one status gate that always runs
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (the PR backend status runs its checks as steps)
 - **Deciders:** Adrià Manero
 - **Guard:** `.github/scripts/tests/test_ci_speed_status_gates.py`
 - **Related:** PR #38801, ADR:2026-11-26-ui-ci-runs-from-the-event-entrypoints-behind-one-required-check,
@@ -39,3 +39,16 @@ One rule decides every component's status, and a failing gate names the job that
 dependency of a gate fails until it has an expected result. The PR backend status costs one small
 job on PRs with no backend change. `ui-checkstyle` and `ui-coverage` stay until the ruleset
 requires `ui-tests-status`.
+
+## Amendment: the PR backend status runs its checks as steps (2026-11-30)
+
+On pull requests `backend-checks-status` runs the backend checks as steps of its own job, like
+`py-tests-status` (ADR:2026-11-25-backend-checks-reports-native-stage-failures). Both pass their
+step outcomes to the gate in the shape of `needs`. Each one checks out the whole repository only
+when a planner output that covers all of its steps is true, `static` for Python and `java` for the
+backend, and only the gate action otherwise.
+
+`backend-checks` is no longer a required name. `.github/ci/required-checks.txt` lists
+`backend-checks-status`, `py-tests-status`, `ui-checkstyle`, `ui-coverage` and `ui-tests-status`.
+The PR backend job and the merge-queue backend jobs no longer share a job definition. They share
+the composite actions instead, and the guard checks that both run the same ones.

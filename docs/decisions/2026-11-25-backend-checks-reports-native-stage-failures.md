@@ -1,9 +1,9 @@
 # Backend checks report failures at the stage that failed
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-25 (initial) · v2 2026-11-26 (Java rollup cutover) · v3 2026-11-27 (shared gate and stage composites)
+- **Revisions:** v1 2026-11-25 (initial) · v2 2026-11-26 (Java rollup cutover) · v3 2026-11-27 (shared gate and stage composites) · v4 2026-11-30 (one backend job on pull requests)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `test_java_checkstyle_is_unified_fail_fast_in_backend_job`, `test_merge_queue_backend_gate_verifies_selected_integration_jobs`, and `test_summary_leads_with_stage_results`
+- **Guard:** `test_java_checkstyle_is_unified_fail_fast_in_backend_job`, `test_merge_queue_backend_gate_verifies_selected_integration_jobs`, `test_pr_backend_gate_checks_each_step`, `test_pr_backend_job_runs_the_queue_backend_checks_as_steps`, and `test_summary_leads_with_stage_results`
 - **Related:** ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once
 
 ## Context
@@ -64,3 +64,28 @@ output of that job's own `if`, so `backend-checks` follows `checkstyle`, and a j
 without being selected now fails the rollup. Checkstyle and the service unit tests are the
 `java-checkstyle` and `java-service-unit-tests` composite actions, still two steps of
 `backend-checks` that fail separately, followed by the same summary.
+
+## Amendment: one backend job on pull requests (2026-11-30)
+
+On pull requests `backend-checks-status` is the only backend job, with the same shape as
+`py-tests-status`. Checkstyle, the service unit tests, the Kubernetes operator tests and the Docker
+smoke test run as steps of that job. Each step runs only when the planner selects it and fails on
+its own. A checkstyle failure still skips the service unit tests, and the summary still follows
+them. The operator tests, the image build and the smoke test still run after an earlier step
+fails, as they did when they were separate jobs. The job builds the server image itself, with the
+`build-backend-image` composite that `reusable-build-backend.yml` also uses, because no other PR
+check needs that image. Its last step passes the step outcomes to `ci-status-gate`.
+
+`ci-pr.yml` has no `backend-checks` job any more, so `merge-rules` requires only
+`backend-checks-status` for the backend. This replaces "Keep `backend-checks` required for early
+failures" in the Java rollup cutover amendment: the step that failed now shows inside the required
+check.
+
+`ci-merge-queue.yml` keeps `backend-checks`, the operator and smoke jobs, and the shared image
+build. Its integration-test lanes wait for `backend-checks`
+(ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once), and its
+Python integration tests share the image. There `backend-checks-status` is still a gate over jobs.
+
+A backend PR now uses at most one runner for these checks instead of up to five. The cost is that
+a PR that selects every check runs them one after another: the operator tests, the image build and
+the smoke test add about 8 minutes after the unit tests. Few PRs select them.

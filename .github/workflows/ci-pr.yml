@@ -37,14 +37,6 @@ jobs:
     with:
       entrypoint: pr
 
-  backend:
-    name: Build backend image
-    needs: plan
-    if: ${{ needs.plan.outputs.docker-smoke == 'true' }}
-    uses: ./.github/workflows/reusable-build-backend.yml
-    with:
-      ref: ${{ needs.plan.outputs.ref }}
-
   # The native check reports on fork PRs and catches planner failures and unexpected suite skips.
   py-tests-status:
     name: py-tests-status
@@ -160,73 +152,6 @@ jobs:
     steps:
       - run: test "${{ needs.ui-tests-status.result }}" = success
 
-  backend-checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    needs: plan
-    if: ${{ needs.plan.outputs.checkstyle == 'true' }}
-    steps:
-      - name: Checkout
-        id: checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-          persist-credentials: false
-      - name: Hydrate Maven dependencies
-        uses: ./.github/actions/hydrate-maven-cache
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        with:
-          java-version: "21"
-          distribution: "temurin"
-
-      # Fail-fast checkstyle: if formatting fails, skip unit tests and report
-      # the exact files in the summary below.
-      - name: "1/2: Java checkstyle"
-        id: checkstyle
-        uses: ./.github/actions/java-checkstyle
-
-      - name: "2/2: Service unit tests"
-        id: unit-tests
-        if: ${{ steps.checkstyle.outcome == 'success' && needs.plan.outputs.java-unit == 'true' }}
-        uses: ./.github/actions/java-service-unit-tests
-
-      - name: Summarize backend checks
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: ./.github/actions/java-backend-report
-        with:
-          checkstyle-outcome: ${{ steps.checkstyle.outcome }}
-          unit-tests-outcome: ${{ steps.unit-tests.outcome }}
-
-  k8s_operator-unit-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs: plan
-    if: ${{ needs.plan.outputs.java-operator == 'true' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-          persist-credentials: false
-      - name: Run Kubernetes operator unit tests
-        uses: ./.github/actions/java-k8s-operator-tests
-
-  docker-image-smoke-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    needs: [plan, backend]
-    if: ${{ needs.plan.outputs.docker-smoke == 'true' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-          persist-credentials: false
-      - name: Smoke test the server image
-        uses: ./.github/actions/java-docker-smoke
-
   validate-json-yaml:
     needs: plan
     if: ${{ needs.plan.outputs.json-yaml == 'true' || needs.plan.outputs.ci-rules == 'true' }}
@@ -267,26 +192,85 @@ jobs:
           compose_file: ./docker/docker-compose-quickstart/docker-compose.yml
           health_check_timeout: 300
 
-  # Required check for the backend. Like the Python and UI gates it runs on
-  # every non-draft PR: a job skipped by `if` reports success.
+  # Required check for the backend, one job like py-tests-status: the selected
+  # checks run as steps, and a gate step verifies their outcomes. It must run on
+  # every non-draft PR, because a job skipped by `if` reports success.
   backend-checks-status:
     name: backend-checks-status
-    needs: [plan, backend-checks, k8s_operator-unit-tests, docker-image-smoke-test]
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
+    needs: plan
     if: ${{ always() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
+      # Every selected check needs the whole repository; with none selected, or
+      # after a planner failure, the status gate below still needs its action.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
-          sparse-checkout: .github/actions/ci-status-gate
-      - uses: ./.github/actions/ci-status-gate
+          fetch-depth: 1
+          sparse-checkout: ${{ needs.plan.outputs.java != 'true' && '.github/actions/ci-status-gate' || '' }}
+      - name: Hydrate Maven dependencies
+        if: ${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}
+        uses: ./.github/actions/hydrate-maven-cache
+      - name: Set up JDK 21
+        if: ${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
-          needs: ${{ toJSON(needs) }}
+          java-version: "21"
+          distribution: "temurin"
+      # Fail-fast checkstyle: if formatting fails, skip unit tests and report
+      # the exact files in the summary below.
+      - name: Java checkstyle
+        id: checkstyle
+        if: ${{ needs.plan.result == 'success' && needs.plan.outputs.checkstyle == 'true' }}
+        uses: ./.github/actions/java-checkstyle
+      - name: Service unit tests
+        id: unit-tests
+        if: ${{ steps.checkstyle.outcome == 'success' && needs.plan.outputs.java-unit == 'true' }}
+        uses: ./.github/actions/java-service-unit-tests
+      - name: Summarize backend checks
+        if: ${{ always() && needs.plan.outputs.checkstyle == 'true' }}
+        uses: ./.github/actions/java-backend-report
+        with:
+          checkstyle-outcome: ${{ steps.checkstyle.outcome }}
+          unit-tests-outcome: ${{ steps.unit-tests.outcome }}
+      # The operator tests and the smoke test do not depend on checkstyle, so
+      # they still run after an earlier step fails.
+      - name: Kubernetes operator unit tests
+        id: k8s-operator
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.java-operator == 'true' }}
+        uses: ./.github/actions/java-k8s-operator-tests
+      # Only the smoke test needs the server image, so this job builds it.
+      - name: Build backend image
+        id: backend-image
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.docker-smoke == 'true' }}
+        uses: ./.github/actions/build-backend-image
+      - name: Smoke test the server image
+        id: docker-smoke
+        if: ${{ !cancelled() && needs.plan.outputs.docker-smoke == 'true' && steps.backend-image.outcome == 'success' }}
+        run: ./scripts/docker_smoke_test.sh
+      # The checks run as steps here, so the gate gets their outcomes in the
+      # shape of `needs`.
+      - name: Verify selected backend checks
+        if: ${{ always() }}
+        uses: ./.github/actions/ci-status-gate
+        with:
+          needs: |
+            {
+              "plan": {"result": "${{ needs.plan.result }}"},
+              "checkstyle": {"result": "${{ steps.checkstyle.outcome }}"},
+              "unit-tests": {"result": "${{ steps.unit-tests.outcome }}"},
+              "k8s-operator": {"result": "${{ steps.k8s-operator.outcome }}"},
+              "backend-image": {"result": "${{ steps.backend-image.outcome }}"},
+              "docker-smoke": {"result": "${{ steps.docker-smoke.outcome }}"}
+            }
           expected: |
             {
               "plan": "success",
-              "backend-checks": "${{ needs.plan.outputs.checkstyle == 'true' && 'success' || 'skipped' }}",
-              "k8s_operator-unit-tests": "${{ needs.plan.outputs.java-operator == 'true' && 'success' || 'skipped' }}",
-              "docker-image-smoke-test": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}"
+              "checkstyle": "${{ needs.plan.outputs.checkstyle == 'true' && 'success' || 'skipped' }}",
+              "unit-tests": "${{ needs.plan.outputs.java-unit == 'true' && 'success' || 'skipped' }}",
+              "k8s-operator": "${{ needs.plan.outputs.java-operator == 'true' && 'success' || 'skipped' }}",
+              "backend-image": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}",
+              "docker-smoke": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}"
             }

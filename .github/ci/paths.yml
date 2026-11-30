@@ -39,6 +39,7 @@ docker-smoke:
   - '.github/workflows/ci-pr.yml'
   - '.github/workflows/ci-merge-queue.yml'
   - '.github/actions/java-docker-smoke/**'
+  - '.github/actions/build-backend-image/**'
   - '.github/actions/load-backend-image/**'
   - '.github/workflows/reusable-build-backend.yml'
   - '.github/scripts/ci_backend_image.sh'
@@ -142,6 +143,7 @@ python-backend:
   - openmetadata-service/src/main/java/org/openmetadata/service/ResourceRegistry.java
   - .github/actions/python-diagnostics/**
   - .github/actions/setup-openmetadata-test-environment/action.yml
+  - .github/actions/build-backend-image/**
   - .github/actions/load-backend-image/**
   - .github/workflows/ci-merge-queue.yml
   - .github/workflows/reusable-py-integration.yml

@@ -264,6 +264,24 @@ def docker_commands(tmp_path, monkeypatch):
     return commands
 
 
+@pytest.mark.parametrize("save", [True, False])
+def test_backend_image_build_saves_only_when_given_an_archive(tmp_path, docker_commands, save):
+    # The PR backend job smoke tests the image in place; the shared build saves
+    # it for the jobs that load it.
+    archive = tmp_path / "image.tar.zst"
+    result = run("bash", ROOT / ".github/scripts/ci_backend_image.sh", "build", *([archive] if save else []))
+    assert result.returncode == 0, result.stderr
+    commands = [json.loads(line)[0] for line in docker_commands.read_text().splitlines()]
+    assert commands == (["build", "save"] if save else ["build"])
+    assert archive.exists() == save
+
+
+def test_backend_image_load_needs_an_archive(docker_commands):
+    result = run("bash", ROOT / ".github/scripts/ci_backend_image.sh", "load")
+    assert result.returncode == 2
+    assert not docker_commands.exists()
+
+
 @pytest.mark.parametrize("matching_revision", [True, False])
 def test_backend_image_load_checks_revision_and_prepares_compose_tags(
     tmp_path, monkeypatch, docker_commands, matching_revision
