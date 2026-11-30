@@ -963,6 +963,79 @@ public class IntakeFormResourceIT {
     }
   }
 
+  /** A PUT update carries a fresh id, so the stored entity is found by its name. */
+  @Test
+  void dataProduct_PUT_updateNotBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    CreateDataProduct request = minimalDataProductRequest(ns, domain, "put-update");
+    DataProduct dp = SdkClients.adminClient().dataProducts().create(request);
+
+    IntakeForm form =
+        createIntakeForm(
+            dataProductFormRequiring(
+                ns.prefix("intake-put-update"),
+                "dataProductType",
+                "Data Product Type",
+                FieldKind.NATIVE));
+    try {
+      DataProduct updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/dataProducts",
+                  request.withDescription("Updated through PUT without type"),
+                  DataProduct.class);
+      assertEquals(dp.getId(), updated.getId());
+      assertEquals("Updated through PUT without type", updated.getDescription());
+
+      CreateDataProduct newProduct = minimalDataProductRequest(ns, domain, "put-create");
+      Exception ex =
+          assertThrows(
+              Exception.class,
+              () ->
+                  SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(HttpMethod.PUT, "/v1/dataProducts", newProduct, DataProduct.class));
+      assertTrue(
+          ex.getMessage().contains("Data Product Type"),
+          "A PUT that creates must stay strict, got: " + ex.getMessage());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** A glossary term's fully qualified name is only built in prepare, before validation. */
+  @Test
+  void glossaryTerm_PUT_updateNotBlockedByFieldMissingBeforeFormWasEnabled(TestNamespace ns)
+      throws Exception {
+    CreateGlossaryTerm request = minimalGlossaryTermRequest(ns, "gt-put-update");
+    GlossaryTerm term = SdkClients.adminClient().glossaryTerms().create(request);
+
+    IntakeForm form =
+        createIntakeForm(
+            glossaryTermFormRequiring(
+                ns.prefix("gt-intake-put-update"),
+                "extension." + GLOSSARY_TERM_STEWARD_PROPERTY,
+                "Steward",
+                FieldKind.CUSTOM_PROPERTY));
+    try {
+      GlossaryTerm updated =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PUT,
+                  "/v1/glossaryTerms",
+                  request.withDescription("Updated through PUT without steward"),
+                  GlossaryTerm.class);
+      assertEquals(term.getId(), updated.getId());
+      assertEquals("Updated through PUT without steward", updated.getDescription());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Layering: schema-required still enforced independently
   // ---------------------------------------------------------------------------

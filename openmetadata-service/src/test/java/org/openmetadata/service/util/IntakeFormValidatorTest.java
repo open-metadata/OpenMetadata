@@ -441,6 +441,36 @@ class IntakeFormValidatorTest {
     assertTrue(!ex.getMessage().contains("Cost"), ex.getMessage());
   }
 
+  @Test
+  void validate_putUpdateFindsTheStoredEntityByName() {
+    when(mockRepo.findEnabledForEntityType(Entity.DATA_PRODUCT))
+        .thenReturn(intakeFormRequiring("extension.risk", FieldKind.CUSTOM_PROPERTY));
+    EntityRepository<?> dataProductRepo = mock(EntityRepository.class);
+    when(dataProductRepo.getAllowedFieldsCopy()).thenReturn(Set.of("extension"));
+    entityStatic
+        .when(() -> Entity.getEntityRepository(Entity.DATA_PRODUCT))
+        .thenReturn(dataProductRepo);
+    DataProduct stored = validDataProduct().withFullyQualifiedName("sales-analytics");
+    entityStatic
+        .when(() -> Entity.findByNameOrNull(Entity.DATA_PRODUCT, "sales-analytics", Include.ALL))
+        .thenReturn(stored);
+    entityStatic
+        .when(
+            () ->
+                Entity.getEntityOrNull(
+                    eq(Entity.DATA_PRODUCT), eq(stored.getId()), eq("extension"), eq(Include.ALL)))
+        .thenReturn(stored);
+
+    // A PUT request entity carries a fresh id; only its name matches the stored entity.
+    DataProduct putRequest = validDataProduct().withFullyQualifiedName("sales-analytics");
+    assertDoesNotThrow(() -> IntakeFormValidator.validate(putRequest, Entity.DATA_PRODUCT, true));
+
+    DataProduct putCreate = validDataProduct().withFullyQualifiedName("brand-new");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> IntakeFormValidator.validate(putCreate, Entity.DATA_PRODUCT, true));
+  }
+
   private static DataProduct validDataProduct() {
     return new DataProduct()
         .withId(UUID.randomUUID())

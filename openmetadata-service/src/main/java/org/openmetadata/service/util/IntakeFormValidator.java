@@ -104,14 +104,32 @@ public final class IntakeFormValidator {
   /** The missing fields the stored entity still has set, i.e. the ones this update clears. */
   private static List<IntakeFormField> clearedByUpdate(
       EntityInterface<?> entity, String entityType, List<IntakeFormField> missing) {
-    EntityInterface<?> original =
-        entity.getId() == null
-            ? null
-            : Entity.getEntityOrNull(
-                entityType, entity.getId(), fieldsToRead(entityType, missing), Include.ALL);
+    EntityInterface<?> original = findStored(entity, entityType, fieldsToRead(entityType, missing));
     return original == null
         ? missing
         : missing.stream().filter(field -> isFieldSet(original, field)).toList();
+  }
+
+  /**
+   * The stored version of the entity, or null when it does not exist yet. A PATCH carries the
+   * stored id; a PUT carries a fresh id from its create request, so the fully qualified name the
+   * caller set before validating is the only way to find what the PUT updates.
+   */
+  private static EntityInterface<?> findStored(
+      EntityInterface<?> entity, String entityType, String fields) {
+    EntityInterface<?> byId =
+        entity.getId() == null
+            ? null
+            : Entity.getEntityOrNull(entityType, entity.getId(), fields, Include.ALL);
+    EntityInterface<?> byName =
+        byId != null || entity.getFullyQualifiedName() == null
+            ? null
+            : Entity.findByNameOrNull(entityType, entity.getFullyQualifiedName(), Include.ALL);
+    EntityInterface<?> stored = byId;
+    if (stored == null && byName != null) {
+      stored = Entity.getEntityOrNull(entityType, byName.getId(), fields, Include.ALL);
+    }
+    return stored;
   }
 
   private static String fieldsToRead(String entityType, List<IntakeFormField> fields) {

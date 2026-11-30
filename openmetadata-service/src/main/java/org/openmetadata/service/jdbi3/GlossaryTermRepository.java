@@ -959,6 +959,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       keepAutomationToBots(entity);
     }
 
+    // A PUT update is found by its fully qualified name, which is otherwise built after prepare.
+    setFullyQualifiedName(entity);
     IntakeFormValidator.validate(entity, Entity.GLOSSARY_TERM, update);
   }
 
