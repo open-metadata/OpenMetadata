@@ -136,6 +136,12 @@ class WireFormatTest {
     assertEquals(crdFields(CRONOMJOB_CRD, "spec"), serializedProperties(CronOMJobSpec.class));
     assertEquals(
         crdFields(CRONOMJOB_CRD, "spec", "omJobSpec"), serializedProperties(OMJobSpec.class));
+    assertEquals(
+        crdFields(CRONOMJOB_CRD, "spec", "omJobSpec", "mainPodSpec"),
+        serializedProperties(OMJobSpec.OMJobPodSpec.class));
+    assertEquals(
+        crdFields(CRONOMJOB_CRD, "spec", "omJobSpec", "exitHandlerSpec"),
+        serializedProperties(OMJobSpec.OMJobPodSpec.class));
   }
 
   @Test
