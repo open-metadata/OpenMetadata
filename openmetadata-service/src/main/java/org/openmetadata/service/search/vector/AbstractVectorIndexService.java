@@ -26,6 +26,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -103,6 +104,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
   private final Clock clock;
   private final ChunkIndexCleanup cleanup;
+  private final AtomicBoolean cleanupWatched = new AtomicBoolean();
   private final ChunkSetsDelete chunkSetsDelete = new ChunkSetsDelete(new ChunkDeleteRequests());
 
   protected AbstractVectorIndexService(
@@ -913,8 +915,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    * one atomic {@code _aliases} call — no window where reads see neither or both generations.
    * Strict like the orphan sweep: a live target that cannot be resolved fails the promotion. Once
    * the generation is live, the leased cleanups check it against the database again, for a delete
-   * that missed it between the check here and the swap; from the swap on, every server deletes
-   * through the alias.
+   * that missed it between the check here and the swap, or that a check that could not finish
+   * left; from the swap on, every server deletes through the alias.
    */
   private void promoteStagedChunkIndex() {
     synchronized (stagedChunkLock) {
@@ -943,10 +945,11 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     String reason = null;
     if (!keptLive.isEmpty()) {
       reason = "the entity indexes of " + keptLive + " kept their live index";
-    } else if (!removeChunksOfDeletedEntitiesFrom(generation)) {
-      reason = "it could not be checked against the database for deleted entities";
-    } else if (!stagedCanReplaceLive(generation, liveTarget)) {
-      reason = "it holds no chunks while the live index does, or a count could not be read";
+    } else {
+      removeChunksOfDeletedEntitiesFrom(generation);
+      if (!stagedCanReplaceLive(generation, liveTarget)) {
+        reason = "it holds no chunks while the live index does, or a count could not be read";
+      }
     }
     return Optional.ofNullable(reason);
   }
@@ -956,28 +959,29 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    * the swap by a server that does not know the generation yet, or whose delete into it fails: its
    * chunks would go live with the generation. So the generation is checked against the database
    * first, and the chunks of every entity that no longer exists or is soft deleted are removed. A
-   * check that cannot finish keeps the live chunks.
+   * check that cannot finish does not hold the swap back: the generation starts without the
+   * sweep's record, so the cleanups after the swap remove what the check did not reach.
    */
-  private boolean removeChunksOfDeletedEntitiesFrom(String generation) {
-    boolean removed;
+  private void removeChunksOfDeletedEntitiesFrom(String generation) {
+    DeletedEntityChunkSweep sweep = new DeletedEntityChunkSweep(new SweepRequests());
     try {
       executeGenericRequest("POST", "/" + generation + "/_refresh", null);
-      DeletedEntityChunksRemoved outcome =
-          new DeletedEntityChunkSweep(new SweepRequests()).sweep(generation, cleanup.live());
+      DeletedEntityChunksRemoved outcome = sweep.sweep(generation, cleanup.live());
       LOG.info(
           "Removed the chunks of {} deleted entities from staged chunk index {} before the swap",
           outcome.parents(),
           generation);
-      removed = true;
     } catch (RuntimeException e) {
       LOG.warn(
-          "Could not check staged chunk index {} against the database: {}",
+          "Could not finish checking staged chunk index {} against the database after {} pages "
+              + "of parents, having removed the chunks of {} deleted entities; it goes live "
+              + "anyway, and the sweep after the swap removes the rest: {}",
           generation,
-          e.getMessage(),
-          e);
-      removed = false;
+          sweep.pagesRead(),
+          sweep.removed(),
+          e.getMessage());
+      LOG.debug("The check of staged chunk index {} failed", generation, e);
     }
-    return removed;
   }
 
   /** An empty generation replaces only an empty live index; an unknown count keeps the live one. */
@@ -1465,7 +1469,23 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
   @Override
   public void startChunkIndexCleanup() {
+    if (cleanupWatched.compareAndSet(false, true)) {
+      cleanup.watchOn(this);
+    }
     cleanup.startOn(this);
+  }
+
+  @Override
+  public boolean chunkIndexCleanupsRecorded() throws IOException {
+    String target = resolveLiveChunkTargetStrict(getChunkIndexName());
+    boolean recorded = target == null;
+    if (!recorded) {
+      JsonNode meta = chunkIndexMappings(target).path("_meta");
+      recorded =
+          meta.path(CHUNK_SETS_BOUNDED).asBoolean(false)
+              && meta.path(CHUNKS_OF_DELETED_ENTITIES_REMOVED).asBoolean(false);
+    }
+    return recorded;
   }
 
   private boolean recorded(String indexName, String flag) throws IOException {

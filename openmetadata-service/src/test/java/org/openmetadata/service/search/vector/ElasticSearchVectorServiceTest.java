@@ -98,12 +98,14 @@ class ElasticSearchVectorServiceTest {
   // Entity ids the database no longer holds live, and the cleanups a promotion started.
   private final Set<String> deletedEntities = ConcurrentHashMap.newKeySet();
   private final List<Runnable> startedCleanups = new ArrayList<>();
+  private final List<Runnable> scheduledChecks = new ArrayList<>();
   private final ChunkIndexCleanup cleanup =
       new ChunkIndexCleanup(
           (entityType, ids) ->
               ids.stream().filter(id -> !deletedEntities.contains(id)).collect(Collectors.toSet()),
           () -> mock(ChunkSetHealRunner.Lease.class),
-          startedCleanups::add);
+          startedCleanups::add,
+          (period, check) -> scheduledChecks.add(check));
 
   private final ListAppender<ILoggingEvent> serviceLog = new ListAppender<>();
 
@@ -885,17 +887,33 @@ class ElasticSearchVectorServiceTest {
     assertChunkDeleteSentBeforeTheSwap(staged, deleted);
   }
 
+  /**
+   * A check that cannot finish does not hold the generation back: it goes live, one warning says
+   * how far the check got, and the sweep that going live starts removes what it did not reach.
+   */
   @Test
-  void aGenerationThatCannotBeCheckedAgainstTheDatabaseKeepsTheLiveChunks() throws Exception {
+  void aGenerationThatCannotBeCheckedAgainstTheDatabaseGoesLiveAndIsSweptOnceLive()
+      throws Exception {
     answerByEndpointContaining(
         freshInstallRules("/_search", response(503, "{\"error\":\"unavailable\"}")));
     String staged = vectorService.beginStagedChunkRecreate();
 
     promoteEveryEntityIndex(staged);
 
-    assertEquals(0, sentCount("POST", "/_aliases"), "the live chunks stay");
-    assertTrue(logged(Level.WARN, "could not be checked against the database"));
-    assertEquals(List.of(), startedCleanups);
+    assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
+    assertTrue(logged(Level.WARN, "after 0 pages of parents"));
+    assertTrue(logged(Level.WARN, "it goes live anyway"));
+    assertEquals(1, startedCleanups.size(), "the sweep after the swap removes the rest");
+  }
+
+  /** Every server checks on a schedule, from its first start, whether the live index is swept. */
+  @Test
+  void aServerSchedulesOneCheckHoweverOftenItsCleanupsStart() {
+    vectorService.startChunkIndexCleanup();
+    vectorService.startChunkIndexCleanup();
+
+    assertEquals(1, scheduledChecks.size());
+    assertEquals(2, startedCleanups.size());
   }
 
   /**

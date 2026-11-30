@@ -38,6 +38,8 @@ final class DeletedEntityChunkSweep {
   }
 
   private final Requests requests;
+  private int pagesRead;
+  private int removed;
 
   DeletedEntityChunkSweep(Requests requests) {
     this.requests = requests;
@@ -45,17 +47,27 @@ final class DeletedEntityChunkSweep {
 
   /** Deletes the chunks of every parent of {@code index} that {@code live} does not report. */
   DeletedEntityChunksRemoved sweep(String index, LiveEntities live) {
-    int removed = 0;
     JsonNode afterKey = null;
     boolean morePages = true;
     while (morePages) {
       JsonNode parents =
           requests.search(index, parentsPage(afterKey)).path("aggregations").path(PARENTS);
+      pagesRead++;
       removed += removeDeleted(index, parentsByType(parents.path("buckets")), live);
       afterKey = parents.path("after_key");
       morePages = !parents.path("buckets").isEmpty() && afterKey.isObject();
     }
     return new DeletedEntityChunksRemoved(index, removed);
+  }
+
+  /** The pages of parents read so far, by a sweep that finished or one that failed. */
+  int pagesRead() {
+    return pagesRead;
+  }
+
+  /** The deleted entities whose chunks were removed so far. */
+  int removed() {
+    return removed;
   }
 
   private static Map<String, List<String>> parentsByType(JsonNode buckets) {

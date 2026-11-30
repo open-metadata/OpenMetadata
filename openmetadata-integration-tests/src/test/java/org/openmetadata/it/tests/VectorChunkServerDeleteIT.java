@@ -186,7 +186,8 @@ class VectorChunkServerDeleteIT {
   private static AbstractVectorIndexService vectorServiceOverTheServersCluster(
       SearchRepository search) {
     ChunkIndexCleanup cleanup =
-        new ChunkIndexCleanup(new RepositoryLiveEntities(), FreeLease::new, pass -> {});
+        new ChunkIndexCleanup(
+            new RepositoryLiveEntities(), FreeLease::new, pass -> {}, (period, check) -> {});
     return search.getSearchConfiguration().getSearchType() == SearchType.OPENSEARCH
         ? new OpenSearchVectorService(
             ((OpenSearchClient) search.getSearchClient()).getNewClient(),

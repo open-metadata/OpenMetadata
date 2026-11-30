@@ -728,7 +728,10 @@ class ChunkSetBoundTest {
           parameters -> Set.of(),
           clock,
           new ChunkIndexCleanup(
-              EVERY_ENTITY_LIVE, () -> new LeaseTable().leaseOf("server"), pass -> {}));
+              EVERY_ENTITY_LIVE,
+              () -> new LeaseTable().leaseOf("server"),
+              pass -> {},
+              (period, check) -> {}));
       this.cluster = cluster;
     }
 

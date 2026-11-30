@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -187,6 +188,61 @@ class ChunkSetHealRunnerTest {
 
     verify(service, times(2)).removeChunksNoHeaderCounts();
     verify(service, times(1)).removeChunksOfDeletedEntities(LIVE);
+  }
+
+  /** A scheduled check that finds both records reads them only: no lease, no pass. */
+  @Test
+  void aScheduledCheckOfARecordedIndexTakesNoLease() throws Exception {
+    ChunkSetHealRunner.Lease lease = mock(ChunkSetHealRunner.Lease.class);
+    when(service.chunkIndexCleanupsRecorded()).thenReturn(true);
+
+    new ChunkSetHealRunner(service, lease, LIVE, wait -> {}).runIfUnrecorded();
+
+    verify(lease, never()).tryAcquire();
+    verify(service, never()).removeChunksOfDeletedEntities(any());
+  }
+
+  /**
+   * A generation that went live on a server that stopped before its sweep has no record. Another
+   * server's scheduled check finds it missing and runs the pass under the lease, once.
+   */
+  @Test
+  void aScheduledCheckOfAnUnsweptIndexRunsThePassUnderTheLease() throws Exception {
+    ChunkSetHealRunner.Lease lease = mock(ChunkSetHealRunner.Lease.class);
+    when(lease.tryAcquire()).thenReturn(true);
+    when(service.chunkIndexCleanupsRecorded()).thenReturn(false);
+    when(service.removeChunksNoHeaderCounts()).thenReturn(Optional.empty());
+    when(service.removeChunksOfDeletedEntities(any()))
+        .thenReturn(Optional.of(new DeletedEntityChunksRemoved(INDEX, 3)));
+    List<Duration> waits = new ArrayList<>();
+
+    new ChunkSetHealRunner(service, lease, LIVE, waits::add).runIfUnrecorded();
+
+    InOrder inOrder = inOrder(lease, service);
+    inOrder.verify(lease).tryAcquire();
+    inOrder.verify(service).removeChunksOfDeletedEntities(LIVE);
+    inOrder.verify(lease).release();
+    assertEquals(List.of(), waits, "a scheduled check never waits; the next one retries");
+  }
+
+  /** A scheduled check whose pass fails leaves the record unset for the next check. */
+  @Test
+  void aScheduledCheckWhosePassFailsIsTriedAgainByTheNextCheck() throws Exception {
+    ChunkSetHealRunner.Lease lease = mock(ChunkSetHealRunner.Lease.class);
+    when(lease.tryAcquire()).thenReturn(true);
+    when(service.chunkIndexCleanupsRecorded()).thenReturn(false);
+    when(service.removeChunksNoHeaderCounts()).thenReturn(Optional.empty());
+    when(service.removeChunksOfDeletedEntities(any()))
+        .thenThrow(new IOException("503 after retries"))
+        .thenReturn(Optional.empty());
+    ChunkSetHealRunner runner = new ChunkSetHealRunner(service, lease, LIVE, wait -> {});
+
+    runner.runIfUnrecorded();
+    runner.runIfUnrecorded();
+
+    verify(service, times(2)).removeChunksOfDeletedEntities(LIVE);
+    verify(lease, times(2)).release();
+    assertEquals(List.of(Level.WARN), levelsOf(FAILED_PASS), "the failed check warned once");
   }
 
   private static IOException[] failures(int count) {

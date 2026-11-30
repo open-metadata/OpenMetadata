@@ -16,8 +16,9 @@
   descendant a recursive soft delete marks deleted loses them through that update; a sweep removes
   once the chunks earlier recursive deletes left behind); v8 2026-11-27 (a staged generation is
   checked against the database before it goes live and swept again once it is; a run no longer
-  waits for the generation lookup, and a missed delete no longer keeps the live chunks; a reindex
-  embeds no soft-deleted entity)
+  waits for the generation lookup, and neither a missed delete nor a check that cannot finish
+  keeps the live chunks; every server checks that the live index is swept; a reindex embeds no
+  soft-deleted entity)
 - **Deciders:** Search and AI context maintainers
 - **Guard:** `VectorChunkIndexIT` (each scenario on a real cluster of each engine),
   `VectorChunkServerDeleteIT` (deletes through a running server, the sweep's database lookup),
@@ -25,7 +26,8 @@
   delete sends, a header that cannot be read, the request retry, racing writers, the heal and its
   retries), `ChunkSetHealLeaseTest` (the heal's lease), `ChunkSetsDeleteTest` (the deletes of many
   chunk sets), `DeletedEntityChunkSweepTest`, `RepositoryLiveEntitiesTest` and
-  `ChunkSetHealRunnerTest` (the sweep, the entities it counts live, after the heal),
+  `ChunkSetHealRunnerTest` (the sweep, the entities it counts live, after the heal, the check
+  every server runs),
   `VectorEmbeddingHandlerTest` (which deletes reach the chunks, a restore embeds again),
   `OrderedLaneExecutorTest` (one task per lane, after the tasks queued for its entities),
   `SearchIndexRetryWorkerTest` and `VectorEmbeddingHandlerTest` (a live delete the cluster
@@ -122,19 +124,27 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   the generation. So once every type has finalized, the coordinator refreshes the generation and
   runs the sweep of deleted entities' chunks on it, as the startup sweep does on the live index:
   the parents of each page are looked up in their tables, and the chunks of those that no longer
-  exist or are soft deleted are deleted by their header's bound. A check that cannot finish keeps
-  the live chunks, and the next staged recreate sweeps the generation. A delete can still miss
-  the generation between the check and the swap, so a generation is created without
-  `_meta.chunksOfDeletedEntitiesRemoved`, and going live starts the leased runner the startup
-  uses, which sweeps the new live index in the background until it records the pass. From the
-  swap on, every server deletes through the alias, so no later delete can miss it. A server finds
+  exist or are soft deleted are deleted by their header's bound. The check does not gate the
+  swap: one that cannot finish, because a page exhausts its retries or the database does not
+  answer, logs one warning with how many pages it read and how many entities' chunks it removed,
+  and the generation goes live anyway. Keeping the live chunks instead would throw away the
+  whole rebuild, every provider call included, for a check the sweep after the swap repeats. A
+  delete can still miss the generation between the check and the swap, so a generation is
+  created without `_meta.chunksOfDeletedEntitiesRemoved`, and going live starts the leased runner
+  the startup uses, which sweeps the new live index in the background until it records the pass.
+  Every server also checks once a minute, from its start, whether the live index records both
+  cleanups, and runs the same pass under the same lease when it does not, so a sweep the server
+  that swapped did not finish, because it stopped, is finished by another. The trade-off: until
+  the sweep records its pass, the chunks of an entity deleted during the run can still match,
+  for about a minute after the swap, longer if the database is down. From the swap on, every
+  server deletes through the alias, so no later delete can miss it. A server finds
   the generation through a lookup it keeps for 15 seconds, and a lookup that fails keeps the last
   answer for 2 seconds, so an outage adds no lookup to every chunk write or delete. The run does
-  not wait for every server to find it: a delete is repaired by the check, and an edit on a server
-  that has not found the generation yet leaves its old text in the generation until the entity's
-  next edit, as a missed mirror does. A delete of a live entity's stale chunks that misses the
-  generation is such an edit too. An entity restored in the moment a sweep reads it can lose its
-  chunks until its next update or reindex.
+  not wait for every server to find it: a delete is repaired by the check or the sweep after
+  the swap, and an edit on a server that has not found the generation yet leaves its old text in
+  the generation until the entity's next edit, as a missed mirror does. A delete of a live
+  entity's stale chunks that misses the generation is such an edit too. An entity restored in the
+  moment a sweep reads it can lose its chunks until its next update or reindex.
 - **A live edit refreshes the entity document even when its chunk write fails.** Chunk 0
   carries the header the next update compares against, so it is written in its own request
   after every other chunk and delete succeeded. A failed write leaves the old header, and the
@@ -195,7 +205,8 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   it. A search a shard failed or that timed out answers 200 with what the rest found, so the heal
   retries such an answer like a busy cluster and never records a pass that missed chunks. A pass
   that fails throws and leaves the record unset. `ChunkSetHealRunner` runs the pass at startup and
-  tries again after 30 seconds, doubling up to 15 minutes, until the record is there. Only the
+  tries again after 30 seconds, doubling up to 15 minutes, until the record is there; each server's
+  check once a minute runs it again whenever a record is missing. Only the
   server holding the `VECTOR_CHUNK_HEAL` row of `search_reindex_lock` runs it: the expiring,
   renewed lease the search reindex and Data Insights runs take under their own keys. A server
   that finds the row held waits and tries again, so if the holder stops, the next one takes over

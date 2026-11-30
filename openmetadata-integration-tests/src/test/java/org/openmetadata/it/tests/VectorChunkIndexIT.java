@@ -121,27 +121,44 @@ class VectorChunkIndexIT {
 
   /**
    * The database the chunk indexes are checked against, as each scenario declares it: every entity
-   * is live until a scenario deletes it. The cleanups a promotion starts are kept for the scenario
-   * to run, so none runs behind another scenario.
+   * is live until a scenario deletes it. The cleanups a promotion starts, and the checks a server
+   * schedules, are kept for the scenario to run, so none runs behind another scenario.
    */
   private static final class TestDatabase {
     private final Set<String> deleted = ConcurrentHashMap.newKeySet();
     private final List<Runnable> startedCleanups = new CopyOnWriteArrayList<>();
+    private final List<Runnable> scheduledChecks = new CopyOnWriteArrayList<>();
+    private volatile boolean unreachable;
 
     ChunkIndexCleanup cleanup() {
+      return cleanupCheckedBy(scheduledChecks);
+    }
+
+    /** The cleanups of a server whose scheduled checks go to {@code checks}. */
+    ChunkIndexCleanup cleanupCheckedBy(List<Runnable> checks) {
       return new ChunkIndexCleanup(
-          (entityType, ids) ->
-              ids.stream().filter(id -> !deleted.contains(id)).collect(Collectors.toSet()),
-          FreeLease::new,
-          startedCleanups::add);
+          this::liveOf, FreeLease::new, startedCleanups::add, (period, check) -> checks.add(check));
+    }
+
+    private Set<String> liveOf(String entityType, List<String> ids) {
+      if (unreachable) {
+        throw new IllegalStateException("the database is unreachable");
+      }
+      return ids.stream().filter(id -> !deleted.contains(id)).collect(Collectors.toSet());
     }
 
     void delete(Table table) {
       deleted.add(id(table));
     }
 
+    void unreachable(boolean unreachable) {
+      this.unreachable = unreachable;
+    }
+
+    /** The server that started them stopped: its cleanups and scheduled checks never run. */
     void forgetStartedCleanups() {
       startedCleanups.clear();
+      scheduledChecks.clear();
     }
 
     int startedCleanups() {
@@ -391,6 +408,21 @@ class VectorChunkIndexIT {
     }
 
     @Test
+    void aGenerationTheCheckCannotFinishGoesLiveAndIsSweptOnceLive() {
+      assertAGenerationTheCheckCannotFinishGoesLiveAndIsSweptOnceLive(service, database);
+    }
+
+    @Test
+    void aServerThatSwappedAndStoppedLeavesTheSweepToAnother() {
+      List<Runnable> checks = new CopyOnWriteArrayList<>();
+      assertAServerThatSwappedAndStoppedLeavesTheSweepToAnother(
+          service,
+          new OpenSearchVectorService(client, provider, database.cleanupCheckedBy(checks)),
+          checks,
+          database);
+    }
+
+    @Test
     void aGrowthWhoseHeaderFailedLeavesNoChunkBehind() {
       assertAGrowthWhoseHeaderFailedLeavesNoChunkBehind(service);
     }
@@ -515,6 +547,21 @@ class VectorChunkIndexIT {
     void aDeleteAnotherServerSentOnlyToTheLiveIndexDoesNotGoLive() {
       assertADeleteAnotherServerSentOnlyToTheLiveIndexDoesNotGoLive(
           service, new ElasticSearchVectorService(client, provider, database.cleanup()), database);
+    }
+
+    @Test
+    void aGenerationTheCheckCannotFinishGoesLiveAndIsSweptOnceLive() {
+      assertAGenerationTheCheckCannotFinishGoesLiveAndIsSweptOnceLive(service, database);
+    }
+
+    @Test
+    void aServerThatSwappedAndStoppedLeavesTheSweepToAnother() {
+      List<Runnable> checks = new CopyOnWriteArrayList<>();
+      assertAServerThatSwappedAndStoppedLeavesTheSweepToAnother(
+          service,
+          new ElasticSearchVectorService(client, provider, database.cleanupCheckedBy(checks)),
+          checks,
+          database);
     }
 
     @Test
@@ -956,6 +1003,86 @@ class VectorChunkIndexIT {
           chunkIndexMeta(service, staged).path("chunksOfDeletedEntitiesRemoved").asBoolean());
       refresh(service, staged);
       assertEquals(Set.of(id(orders)), parentsFound(service));
+    } finally {
+      tables.forEach(table -> service.deleteEntityChunks(id(table)));
+      refresh(service, service.getChunkIndexName());
+    }
+  }
+
+  /**
+   * The check before the swap cannot reach the database, so it cannot remove the chunks of an
+   * entity deleted during the run. The generation goes live anyway, without the sweep's record, and
+   * the sweep that going live starts removes them once the database answers.
+   */
+  private static void assertAGenerationTheCheckCannotFinishGoesLiveAndIsSweptOnceLive(
+      AbstractVectorIndexService service, TestDatabase database) {
+    Table orders = table("orders", "Orders placed online");
+    Table refunds = table("refunds", "Refunds issued");
+    List<Table> tables = List.of(orders, refunds);
+    try {
+      String staged = service.beginStagedChunkRecreate();
+      assertNotNull(staged, "A reachable embedding provider stages a generation");
+      tables.forEach(table -> writeChunks(service, table, staged));
+      database.delete(refunds);
+      refresh(service, staged);
+      database.forgetStartedCleanups();
+      database.unreachable(true);
+
+      EmbeddedEntityTypes.ALL.forEach(type -> service.markEntityTypeReindexed(type, true, staged));
+
+      assertEquals(
+          Set.of(service.getChunkIndexName(), service.getIndexAlias()), aliasesOf(service, staged));
+      assertEquals(Set.of(id(refunds) + "_0"), storedChunkIds(service, staged, refunds));
+      assertFalse(chunkIndexMeta(service, staged).has("chunksOfDeletedEntitiesRemoved"));
+      assertEquals(1, database.startedCleanups(), "Going live starts the sweep");
+
+      database.unreachable(false);
+      database.runStartedCleanups();
+
+      assertEquals(Set.of(), storedChunkIds(service, staged, refunds), "Removed once live");
+      assertTrue(
+          chunkIndexMeta(service, staged).path("chunksOfDeletedEntitiesRemoved").asBoolean());
+      assertEquals(Set.of(id(orders) + "_0"), storedChunkIds(service, staged, orders));
+    } finally {
+      database.unreachable(false);
+      tables.forEach(table -> service.deleteEntityChunks(id(table)));
+      refresh(service, service.getChunkIndexName());
+    }
+  }
+
+  /**
+   * The server that swaps a generation in starts its sweep, but stops before the sweep runs. Every
+   * server checks on a schedule whether the live index records the sweep, so another server finds
+   * it missing and runs the pass under the lease.
+   */
+  private static void assertAServerThatSwappedAndStoppedLeavesTheSweepToAnother(
+      AbstractVectorIndexService service,
+      AbstractVectorIndexService anotherServer,
+      List<Runnable> anotherServersChecks,
+      TestDatabase database) {
+    Table orders = table("orders", "Orders placed online");
+    Table invoices = table("invoices", "Invoices sent");
+    List<Table> tables = List.of(orders, invoices);
+    try {
+      anotherServer.startChunkIndexCleanup();
+      database.runStartedCleanups();
+      assertEquals(1, anotherServersChecks.size(), "Its startup schedules one check");
+      String staged = service.beginStagedChunkRecreate();
+      assertNotNull(staged, "A reachable embedding provider stages a generation");
+      tables.forEach(table -> writeChunks(service, table, staged));
+      refresh(service, staged);
+      EmbeddedEntityTypes.ALL.forEach(type -> service.markEntityTypeReindexed(type, true, staged));
+      database.forgetStartedCleanups();
+      database.delete(invoices);
+      assertFalse(chunkIndexMeta(service, staged).has("chunksOfDeletedEntitiesRemoved"));
+
+      assertTimeoutPreemptively(
+          Duration.ofMinutes(2), () -> anotherServersChecks.forEach(Runnable::run));
+
+      assertEquals(Set.of(), storedChunkIds(service, staged, invoices), "Removed by the other");
+      assertTrue(
+          chunkIndexMeta(service, staged).path("chunksOfDeletedEntitiesRemoved").asBoolean());
+      assertEquals(Set.of(id(orders) + "_0"), storedChunkIds(service, staged, orders));
     } finally {
       tables.forEach(table -> service.deleteEntityChunks(id(table)));
       refresh(service, service.getChunkIndexName());

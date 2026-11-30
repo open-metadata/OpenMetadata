@@ -88,9 +88,17 @@ public interface VectorIndexService {
   /**
    * Starts, in the background, {@link #removeChunksNoHeaderCounts} and then {@link
    * #removeChunksOfDeletedEntities} on the live chunk index, on one server at a time, until it
-   * records both. Startup calls it, and so does a staged generation going live.
+   * records both. Startup calls it, and so does a staged generation going live. The first call also
+   * starts the check that runs the same pass whenever the live index lacks a record, so a server
+   * that stops part way leaves the pass to another.
    */
   void startChunkIndexCleanup();
+
+  /**
+   * Whether the live chunk index records both of its one-time cleanups, or there is no live chunk
+   * index. Reads the index's metadata only.
+   */
+  boolean chunkIndexCleanupsRecorded() throws IOException;
 
   /** Which entities exist and are not soft deleted. */
   @FunctionalInterface

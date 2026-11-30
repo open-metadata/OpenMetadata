@@ -16,7 +16,9 @@ import org.openmetadata.service.search.vector.VectorIndexService.LiveEntities;
  * pass that fails, or finds another server holding the lease, is tried again after a backoff that
  * doubles from {@link #FIRST_RETRY} up to {@link #LONGEST_RETRY}. Each server keeps trying until
  * both records are there, so a server that stops part way leaves the pass to the next one once its
- * lease expires. One line per cleanup is logged at the end.
+ * lease expires. A generation that goes live starts without the sweep's record, and every server
+ * checks for that on a schedule ({@link #runIfUnrecorded}), so a server that swaps one in and stops
+ * leaves its sweep to another. One line per cleanup is logged at the end.
  */
 @Slf4j
 public final class ChunkSetHealRunner implements Runnable {
@@ -63,6 +65,20 @@ public final class ChunkSetHealRunner implements Runnable {
         pauseFor(wait);
         wait = doubled(wait);
       }
+    }
+  }
+
+  /**
+   * One pass under the lease when the live chunk index lacks a record; reading the records takes no
+   * lease. A pass that fails is tried again on the next check.
+   */
+  public void runIfUnrecorded() {
+    try {
+      if (!service.chunkIndexCleanupsRecorded()) {
+        attempt(1, ChunkIndexCleanup.WATCH_PERIOD);
+      }
+    } catch (IOException | RuntimeException e) {
+      LOG.debug("Could not read whether the chunk index cleanups are recorded: {}", e.getMessage());
     }
   }
 
