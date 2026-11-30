@@ -145,12 +145,8 @@ runs connector E2E and its image and model preparation with coverage disabled. J
 Sonar publication is restricted to `main`.
 
 One final nightly job verifies the selected results and writes a workflow summary. On a failure it
-posts the failed and incomplete jobs to Slack with a link to the run. Each alert goes to the team
-that owns the job that failed: Python and ingestion jobs post to the ingestion channel and mention
-`onduty-integrations`; the backend image, the Java integration runtime and tests, and Java Sonar
-post to `#ci-cleanup` and mention `onduty-platform`. A job skipped because an upstream job failed
-is listed in the upstream owner's alert, so a backend failure never mentions the ingestion team.
-Sonar-only failures are reported without a mention.
+posts the failed and incomplete jobs to Slack with a link to the run. The nightly alerts amendment
+below says where each alert goes.
 
 ## Amendment: native PR Python check (2026-11-26)
 
@@ -161,6 +157,18 @@ publishes the native job result for both same-repository and fork PRs.
 The job uses a fixed `ubuntu-latest` runner. Checkout and suites run only after successful
 planning selects them. The final verification step also runs on planner failures and empty
 selections.
+
+## Amendment: nightly alerts go to the failing job's owner (2026-11-27)
+
+This replaces the rule in the Decision above that scheduled and manual nightly failures notify
+ingestion Slack and mention `onduty-integrations`. Each nightly alert now goes to the team that
+owns the job that failed, and `.github/scripts/nightly_summary.py` lists those owners. Python and
+ingestion jobs post to the ingestion channel and mention `onduty-integrations`. The backend image,
+the Java integration runtime and tests, and Java Sonar post to `#ci-cleanup` and mention
+`onduty-platform`. A job skipped because an upstream job failed is listed in the upstream owner's
+alert, so a backend failure never mentions the ingestion team. A Java Sonar failure on its own is
+reported without a mention. Successful or cancelled runs and PR and merge-queue runs stay silent,
+as before.
 
 ## Amendment: shared status gate (2026-11-27)
 
