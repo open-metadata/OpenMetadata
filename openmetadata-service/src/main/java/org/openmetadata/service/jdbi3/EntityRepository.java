@@ -84,10 +84,9 @@ import static org.openmetadata.service.util.EntityUtil.objectMatch;
 import static org.openmetadata.service.util.EntityUtil.tagLabelMatch;
 import static org.openmetadata.service.util.EntityUtil.validateCustomPropertyEntityReference;
 import static org.openmetadata.service.util.EntityUtil.validateCustomPropertyEntityReferenceList;
-import static org.openmetadata.service.util.LineageUtil.addDataProductsLineage;
-import static org.openmetadata.service.util.LineageUtil.addDomainLineage;
-import static org.openmetadata.service.util.LineageUtil.removeDataProductsLineage;
-import static org.openmetadata.service.util.LineageUtil.removeDomainLineage;
+import static org.openmetadata.service.util.LineageUtil.adjustDataProductsLineage;
+import static org.openmetadata.service.util.LineageUtil.dataProductPairs;
+import static org.openmetadata.service.util.LineageUtil.recountDataProductsLineage;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getAfterOffset;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getBeforeOffset;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getOffset;
@@ -308,6 +307,10 @@ import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.JsonStorageUtils;
 import org.openmetadata.service.util.LifeCycles;
+import org.openmetadata.service.util.LineageDomainCoordinator;
+import org.openmetadata.service.util.LineageDomainInheritors;
+import org.openmetadata.service.util.LineageDomainRollups;
+import org.openmetadata.service.util.LineageDomainRollups.DomainMove;
 import org.openmetadata.service.util.LineageUtil;
 import org.openmetadata.service.util.ListWithOffsetFunction;
 import org.openmetadata.service.util.PostCommitActionQueue;
@@ -3736,7 +3739,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                   .toEntity(entityType)
                   .relation(Relationship.HAS.ordinal())
                   .build());
-          addDomainLineage(domain.getId(), entityType, domain);
         }
       }
     }
@@ -4689,17 +4691,25 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // parents before the flush rewrites their edges.
     List<List<EntityReference>> previousParents =
         originals.stream().map(this::getCountingParents).toList();
+    List<DomainMove> domainMoves = importDomainMoves(originals, updatedEntities);
 
     // Store the row, extension, and relationship rewrites in one atomic transaction. The cache
     // invalidations issued here are recorded and drained once the transaction ends so no Redis
     // round trip runs while the handle is held.
+    boolean movesDomains = domainMoves.stream().anyMatch(DomainMove::changes);
     flushInOneTransaction(
         () -> {
+          if (movesDomains) {
+            LineageDomainCoordinator.lockDomainMoves();
+          }
+          LineageDomainInheritors inheritors = LineageDomainInheritors.ofMoved(domainMoves);
           storeVersions(previousVersions);
           updateMany(updatedEntities);
           replaceExtensions(originals, updatedEntities);
           clearRelationshipsForUpdateMany(updatedEntities);
           storeRelationshipsInternal(updatedEntities);
+          LineageDomainRollups.move(inheritors.followedBy(domainMoves));
+          inheritors.recordDriftWhenOverCap();
           // Drop every cached variant for each updated entity so the next GET rebuilds from the
           // freshly-stored row + relationships.
           for (T entity : updatedEntities) {
@@ -4710,6 +4720,43 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
     return updatedEntities;
+  }
+
+  private List<DomainMove> importDomainMoves(final List<T> originals, final List<T> updates) {
+    return supportsDomains
+        ? IntStream.range(0, originals.size())
+            .mapToObj(i -> domainMove(originals.get(i), updates.get(i)))
+            .toList()
+        : List.of();
+  }
+
+  // Inheritance is resolved only when the entity's own domains changed: it costs a parent read.
+  private DomainMove domainMove(final T original, final T update) {
+    final List<EntityReference> ownBefore =
+        EntityUpdater.getEntityReferences(original.getDomains());
+    final List<EntityReference> ownAfter = EntityUpdater.getEntityReferences(update.getDomains());
+    final DomainMove own = new DomainMove(original.getEntityReference(), ownBefore, ownAfter);
+    return own.changes()
+        ? new DomainMove(
+            own.entity(), domainsInEffect(original, ownBefore), domainsInEffect(update, ownAfter))
+        : own;
+  }
+
+  /**
+   * The domains an entity's lineage rolls up under: its own, or else the ones it inherits now. The
+   * inherited ones are resolved on a scratch copy, as {@link #withInheritedOwnersAndDomains} does,
+   * so the entity being written keeps its references.
+   */
+  private List<EntityReference> domainsInEffect(
+      final T entity, final List<EntityReference> ownDomains) {
+    return nullOrEmpty(ownDomains) ? inheritedDomains(entity) : ownDomains;
+  }
+
+  private List<EntityReference> inheritedDomains(final T entity) {
+    final T inheriting = JsonUtils.deepCopy(entity, entityClass);
+    inheriting.setDomains(new ArrayList<>());
+    setInheritedFields(inheriting, new Fields(allowedFields, FIELD_DOMAINS, true));
+    return listOrEmpty(inheriting.getDomains());
   }
 
   /**
@@ -4734,10 +4781,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private Set<Pair<UUID, UUID>> importDataProductPairs(List<T> originals, List<T> updates) {
     Set<Pair<UUID, UUID>> pairs = new HashSet<>();
     for (int i = 0; i < originals.size(); i++) {
-      Set<UUID> moved = movedDataProducts(originals.get(i), updates.get(i));
-      if (!moved.isEmpty()) {
-        pairs.addAll(dataProductPairs(originals.get(i).getId(), moved));
-      }
+      Set<UUID> moved =
+          movedDataProducts(originals.get(i).getDataProducts(), updates.get(i).getDataProducts());
+      pairs.addAll(dataProductPairs(originals.get(i).getId(), entityType, moved));
     }
     return pairs;
   }
@@ -4746,36 +4792,24 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       Set<Pair<UUID, UUID>> pairsBefore, List<T> originals, List<T> updates) {
     Set<Pair<UUID, UUID>> pairs = new HashSet<>(pairsBefore);
     pairs.addAll(importDataProductPairs(originals, updates));
-    LineageUtil.recountDataProductsLineage(pairs);
+    recountDataProductsLineage(pairs);
+  }
+
+  private static Set<UUID> missingFrom(Set<UUID> ids, Set<UUID> others) {
+    Set<UUID> missing = new HashSet<>(ids);
+    missing.removeAll(others);
+    return missing;
   }
 
   // A product the entity keeps changes no pair of its own: a changed neighbour's entry covers it.
-  private Set<UUID> movedDataProducts(T original, T update) {
-    Set<UUID> before = referenceIds(listOrEmpty(original.getDataProducts()));
-    Set<UUID> after = referenceIds(listOrEmpty(update.getDataProducts()));
+  private static Set<UUID> movedDataProducts(
+      List<EntityReference> beforeRefs, List<EntityReference> afterRefs) {
+    Set<UUID> before = referenceIds(listOrEmpty(beforeRefs));
+    Set<UUID> after = referenceIds(listOrEmpty(afterRefs));
     Set<UUID> moved = new HashSet<>(before);
     moved.addAll(after);
     moved.removeIf(product -> before.contains(product) && after.contains(product));
     return moved;
-  }
-
-  private Set<Pair<UUID, UUID>> dataProductPairs(UUID entityId, Set<UUID> dataProductIds) {
-    Set<UUID> downstream =
-        heldDataProducts(
-            daoCollection.relationshipDAO().findDownstreamDataProducts(entityId, entityType));
-    Set<UUID> upstream =
-        heldDataProducts(
-            daoCollection.relationshipDAO().findUpstreamDataProducts(entityId, entityType));
-    Set<Pair<UUID, UUID>> pairs = new HashSet<>();
-    for (UUID dataProductId : dataProductIds) {
-      downstream.forEach(neighbour -> pairs.add(Pair.of(dataProductId, neighbour)));
-      upstream.forEach(neighbour -> pairs.add(Pair.of(neighbour, dataProductId)));
-    }
-    return pairs;
-  }
-
-  private static Set<UUID> heldDataProducts(List<CollectionDAO.EntityRelationshipObject> has) {
-    return has.stream().map(row -> UUID.fromString(row.getFromId())).collect(Collectors.toSet());
   }
 
   @SuppressWarnings("unused")
@@ -5853,7 +5887,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * before removing references and queue the result with {@link PostCommitActionQueue#runOrDefer}
    * (ADR:2026-11-09-lifecycle-handlers-prepare-a-hard-delete-before-its-rows-are-removed).
    */
-  private Runnable prepareHardDeleteCleanup(List<T> entities) {
+  protected final Runnable prepareHardDeleteCleanup(List<T> entities) {
     Runnable repositoryCleanup = preparePostDeleteCleanup(entities);
     Runnable handlerCleanup =
         EntityLifecycleEventDispatcher.getInstance().prepareHardDelete(entities);
@@ -6549,7 +6583,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   /** {@code true} when this call opened the outermost boundary and therefore owns the retry. */
-  private static boolean enterRetryableBoundary() {
+  static boolean enterRetryableBoundary() {
     if (Boolean.TRUE.equals(RETRYABLE_BOUNDARY_OPEN.get())) {
       return false;
     }
@@ -10709,7 +10743,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             entityType,
             entity.getId());
         addRelationship(domain.getId(), entity.getId(), DOMAIN, entityType, Relationship.HAS);
-        addDomainLineage(domain.getId(), entityType, domain);
       }
     }
   }
@@ -11590,9 +11623,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       String writer = updated.getUpdatedBy();
       UpdaterSnapshot snapshot = snapshotUpdaterState();
       boolean[] firstAttempt = {true};
+      boolean movesDomains = movesOwnDomains(importMode);
       flushInOneTransaction(
           List.of(original),
           () -> {
+            if (movesDomains) {
+              LineageDomainCoordinator.lockDomainMoves();
+            }
             restoreUpdaterState(snapshot, !firstAttempt[0]);
             firstAttempt[0] = false;
             flushUpdateBody(useOptimisticStore || useOptimisticLocking, importMode);
@@ -11603,6 +11640,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           invalidateCachesAfterStore();
         }
       }
+    }
+
+    /**
+     * Whether this write replaces the entity's own domains, so it moves domain lineage rollups. It is
+     * decided before the transaction opens, by the rule {@link #updateDomains()} or {@link
+     * #updateDomainsForImport()} applies, so the domain move lock can be the transaction's first
+     * statement: on MySQL a REPEATABLE READ snapshot taken before the lock would hide the lineage
+     * writes that committed while the write waited for it. A write this misses still takes the lock
+     * when it moves rollups, later in its transaction.
+     * ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
+     */
+    private boolean movesOwnDomains(final boolean importMode) {
+      final List<EntityReference> written = supportsDomains ? domainsWritten(importMode) : null;
+      return written != null && !ownDomainIds(original.getDomains()).equals(ownDomainIds(written));
+    }
+
+    private List<EntityReference> domainsWritten(final boolean importMode) {
+      return importMode
+          ? getEntityReferences(updated.getDomains())
+          : writtenDomains(original, updated, operation, updatedByBot());
+    }
+
+    private static Set<UUID> ownDomainIds(final List<EntityReference> domains) {
+      return listOrEmpty(domains).stream()
+          .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+          .map(EntityReference::getId)
+          .collect(Collectors.toSet());
     }
 
     // Runs before any write, and before consolidation rebases `original` onto the pre-session
@@ -12567,12 +12631,39 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               addedDomains,
               removedDomains,
               entityReferenceMatch)) {
+        final LineageDomainInheritors inheritors = inheritorsBeforeWrite();
         updateDomains(original, origDomains, writtenDomains);
+        moveDomainRollups(origDomains, writtenDomains, inheritors);
         // Inherited domains are not written, but an entity without its own still holds them.
         updated.setDomains(
             writtenDomains.isEmpty() ? inheritedOnly(updated.getDomains()) : writtenDomains);
       } else {
         updated.setDomains(original.getDomains());
+      }
+    }
+
+    private LineageDomainInheritors inheritorsBeforeWrite() {
+      return isIndexBaselinePass()
+          ? LineageDomainInheritors.of(List.of(original.getEntityReference()))
+          : LineageDomainInheritors.NONE;
+    }
+
+    // Consolidation replays this diff against reverted baselines the stored rollups never saw.
+    private void moveDomainRollups(
+        final List<EntityReference> ownBefore,
+        final List<EntityReference> ownAfter,
+        final LineageDomainInheritors inheritors) {
+      if (isIndexBaselinePass()) {
+        LineageDomainRollups.move(
+            inheritors.followedBy(
+                List.of(
+                    new DomainMove(
+                        original.getEntityReference(),
+                        domainsInEffect(original, ownBefore),
+                        domainsInEffect(updated, ownAfter)))));
+        inheritors.recordDriftWhenOverCap();
+        LineageDomainCoordinator.reach(
+            LineageDomainCoordinator.Stage.DOMAIN_ROLLUPS_MOVED, original.getId());
       }
     }
 
@@ -12610,7 +12701,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               domain.getType(),
               domain.getFullyQualifiedName(),
               entity.getId());
-          removeDomainLineage(updated.getId(), entityType, domain);
           deleteRelationship(domain.getId(), DOMAIN, entity.getId(), entityType, Relationship.HAS);
         }
       }
@@ -12622,21 +12712,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     private void updateDataProducts() {
-      if (!supportsDataProducts) {
-        return;
+      if (supportsDataProducts) {
+        validateDataProducts(listOrEmpty(updated.getDataProducts()));
+        if (operation.isPut() && !nullOrEmpty(original.getDataProducts()) && updatedByBot()) {
+          // Revert change to non-empty DataProduct if it is being updated by a bot
+          // This is to prevent bots from overwriting the DataProduct. DataProduct need to be
+          // updated with a PATCH request
+          updated.setDataProducts(original.getDataProducts());
+        } else {
+          storeDataProductChange();
+        }
       }
+    }
+
+    private void storeDataProductChange() {
       List<EntityReference> origDataProducts = listOrEmpty(original.getDataProducts());
       List<EntityReference> updatedDataProducts = listOrEmpty(updated.getDataProducts());
-      validateDataProducts(updatedDataProducts);
-
-      if (operation.isPut() && !nullOrEmpty(original.getDataProducts()) && updatedByBot()) {
-        // Revert change to non-empty DataProduct if it is being updated by a bot
-        // This is to prevent bots from overwriting the DataProduct. DataProduct need to be
-        // updated with a PATCH request
-        updated.setDataProducts(original.getDataProducts());
-        return;
-      }
-
       if (!nullOrEmpty(updatedDataProducts) && belongsToNoDomain(updated)) {
         throw new IllegalArgumentException(
             "Domain cannot be empty when data products are provided.");
@@ -12679,10 +12770,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           original.getId());
       // The rollups follow the persisted entity; consolidation replays this diff against reverted
       // baselines they never saw.
-      if (isIndexBaselinePass()
-          && !referenceIds(origDataProducts).equals(referenceIds(updatedDataProducts))) {
-        removeDataProductsLineage(original.getId(), entityType, origDataProducts);
-        addDataProductsLineage(original.getId(), entityType, updatedDataProducts);
+      if (isIndexBaselinePass()) {
+        Set<UUID> before = referenceIds(origDataProducts);
+        Set<UUID> after = referenceIds(updatedDataProducts);
+        adjustDataProductsLineage(
+            original.getId(), entityType, missingFrom(after, before), missingFrom(before, after));
       }
     }
 
