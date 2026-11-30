@@ -22,8 +22,8 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Edit01 as Edit,
   Trash01 as Delete,
+  Edit01 as Edit,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
@@ -131,16 +131,22 @@ const NotificationAlertsPanel: React.FC<NotificationAlertsPanelProps> = ({
     };
   };
 
-  const fetchAllAlertsPermission = async (alertList: EventSubscription[]) => {
+  const fetchAllAlertsPermission = async (
+    alertList: EventSubscription[],
+    requestId: number
+  ) => {
+    let permissions: { id: string; edit: boolean; delete: boolean }[];
     try {
-      const responses = alertList.map((alert) =>
-        fetchAlertPermissionByFqn(alert)
+      permissions = await Promise.all(
+        alertList.map((alert) => fetchAlertPermissionByFqn(alert))
       );
-
-      setAlertPermissions(await Promise.all(responses));
     } catch {
       // On error fall back to empty — avoids infinite skeleton in the actions column
-      setAlertPermissions([]);
+      permissions = [];
+    }
+    // A superseded page's permissions must not replace the current page's.
+    if (requestId === fetchRequestIdRef.current) {
+      setAlertPermissions(permissions);
     }
   };
 
@@ -206,7 +212,7 @@ const NotificationAlertsPanel: React.FC<NotificationAlertsPanelProps> = ({
       if (requestId !== fetchRequestIdRef.current) {
         return undefined;
       }
-      await fetchAllAlertsPermission(alertList);
+      await fetchAllAlertsPermission(alertList, requestId);
 
       return responsePaging;
     } catch (error) {
@@ -256,7 +262,7 @@ const NotificationAlertsPanel: React.FC<NotificationAlertsPanelProps> = ({
           setAlerts(data);
           setPaging(responsePaging);
           setHashPage(newPage, undefined, usedCursor, pageSize);
-          await fetchAllAlertsPermission(data);
+          await fetchAllAlertsPermission(data, requestId);
         }
       }
     } catch (error) {
