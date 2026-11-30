@@ -299,4 +299,85 @@ describe('suggestionsAPI', () => {
       expect(resolveTask).toHaveBeenCalledWith('task-desc', expect.any(Object));
     });
   });
+
+  describe('a suggestion type the lists cannot show', () => {
+    const TAGS = [{ tagFQN: 'PII.Sensitive', source: 'Classification' }];
+    const constraintTask = {
+      id: 'task-constraint',
+      about: { type: 'table', fullyQualifiedName: 'db.schema.my_table' },
+      payload: {
+        fieldPath: 'tableConstraints',
+        suggestionType: 'TableConstraint',
+        suggestedValue: '{"constraintType":"UNIQUE","columns":["name"]}',
+      },
+      status: TaskEntityStatus.Open,
+      createdBy: { id: 'user-1', name: 'User 1', type: 'user' },
+    };
+    const tagTask = {
+      ...makeTask('task-tag', 'columns.col_1.tags', 'Tag'),
+      payload: {
+        fieldPath: 'columns.col_1.tags',
+        suggestionType: 'Tag',
+        suggestedValue: JSON.stringify(TAGS),
+      },
+    };
+    const mixed = () => ({
+      data: {
+        data: [
+          constraintTask,
+          makeTask('task-desc', 'columns.col_1.description', 'Description'),
+          tagTask,
+        ],
+        paging: { total: 3 },
+      },
+    });
+
+    it('lists only the description and the tag suggestion, with a total of 2', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+
+      const result = await getSuggestionsList();
+
+      expect(result.data.map((s) => [s.id, s.type])).toEqual([
+        ['task-desc', SuggestionType.SuggestDescription],
+        ['task-tag', SuggestionType.SuggestTagLabel],
+      ]);
+      expect(result.paging).toEqual({ total: 2 });
+    });
+
+    it('lists the same two for one user', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+
+      const result = await getSuggestionsByUserId('user-1');
+
+      expect(result.data.map((s) => s.id)).toEqual(['task-desc', 'task-tag']);
+      expect(result.paging).toEqual({ total: 2 });
+    });
+
+    it('accept-all of descriptions and of tags never resolves the constraint suggestion', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      for (const type of [
+        SuggestionType.SuggestDescription,
+        SuggestionType.SuggestTagLabel,
+      ]) {
+        await approveRejectAllSuggestions(
+          'user-1',
+          'db.schema.my_table',
+          type,
+          SuggestionAction.Accept
+        );
+      }
+
+      expect(resolveTask).toHaveBeenCalledTimes(2);
+      expect(resolveTask).toHaveBeenNthCalledWith(1, 'task-desc', {
+        resolutionType: TaskResolutionType.Approved,
+        newValue: 'description for task-desc',
+      });
+      expect(resolveTask).toHaveBeenNthCalledWith(2, 'task-tag', {
+        resolutionType: TaskResolutionType.Approved,
+        newValue: JSON.stringify(TAGS),
+      });
+    });
+  });
 });
