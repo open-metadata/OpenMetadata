@@ -51,6 +51,20 @@ class PipelineSummaryLastRunTimeTest {
   }
 
   @Test
+  void ignoresUnfinishedTaskEndTimes() {
+    PipelineStatus status = status(List.of(task(RUN_START, -1L), task(RUN_START + 5, -1L)));
+
+    assertEquals(RUN_START + 5, PipelineRepository.lastRunTime(status));
+  }
+
+  @Test
+  void fallsBackToTimestampWhenAllWallClockTimesUnset() {
+    PipelineStatus status = status(List.of(task(-1L, -1L))).withEndTime(-1L);
+
+    assertEquals(LOGICAL_DATE, PipelineRepository.lastRunTime(status));
+  }
+
+  @Test
   void fallsBackToTimestampWhenNoWallClockTimes() {
     PipelineStatus status = status(List.of());
 

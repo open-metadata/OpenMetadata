@@ -15,7 +15,6 @@ package org.openmetadata.service.util;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
-import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Function;
@@ -45,7 +44,7 @@ public final class PipelineStatusUtils {
    */
   public static OptionalLong effectiveExecutionTime(PipelineStatus status) {
     final OptionalLong executionTime;
-    if (status.getEndTime() != null) {
+    if (isSet(status.getEndTime())) {
       executionTime = OptionalLong.of(status.getEndTime());
     } else {
       final OptionalLong taskEnd = maxTaskTime(status, Status::getEndTime);
@@ -57,8 +56,12 @@ public final class PipelineStatusUtils {
   private static OptionalLong maxTaskTime(PipelineStatus status, Function<Status, Long> extractor) {
     return listOrEmpty(status.getTaskStatus()).stream()
         .map(extractor)
-        .filter(Objects::nonNull)
+        .filter(PipelineStatusUtils::isSet)
         .mapToLong(Long::longValue)
         .max();
+  }
+
+  private static boolean isSet(Long time) {
+    return time != null && time > 0;
   }
 }
