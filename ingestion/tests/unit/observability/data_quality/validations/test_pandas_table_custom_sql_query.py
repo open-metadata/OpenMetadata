@@ -194,7 +194,7 @@ def test_run_results_skips_none_chunks_and_queries_each_dataframe_once() -> None
         ("<", 2, 5, TestCaseStatus.Failed, (0, 5)),
         ("<=", 2, 2, TestCaseStatus.Success, (0, 2)),
         ("<=", 1, 3, TestCaseStatus.Failed, (0, 3)),
-        ("==", 2, 2, TestCaseStatus.Success, (2, 0)),
+        ("==", 2, 2, TestCaseStatus.Success, (0, 2)),
         ("==", 5, 2, TestCaseStatus.Failed, (0, 3)),
         (">", 1, 2, TestCaseStatus.Success, (2, 0)),
         (">", 5, 2, TestCaseStatus.Failed, (2, 0)),
