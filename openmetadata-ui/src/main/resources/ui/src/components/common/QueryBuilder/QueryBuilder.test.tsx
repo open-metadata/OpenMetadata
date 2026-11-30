@@ -881,6 +881,11 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 });
 
 describe('QueryBuilder – value options scope', () => {
+  // An earlier suite in this file switches to real timers when it finishes; these tests step through debounces.
+  beforeEach(() => jest.useFakeTimers());
+
+  afterEach(() => jest.useRealTimers());
+
   const SERVICE_FIELD = 'service.displayName.keyword';
   const DATABASE_FIELD = 'database.displayName.keyword';
 
@@ -947,7 +952,7 @@ describe('QueryBuilder – value options scope', () => {
 
     const [index, field, , q] = await databaseLookup();
 
-    expect(index).toBe(SearchIndex.TABLE);
+    expect(index).toEqual([SearchIndex.TABLE]);
     expect(field).toBe(DATABASE_FIELD);
     expect(JSON.parse(q)).toEqual({
       query: { bool: { must: [{ term: { [SERVICE_FIELD]: 'service_a' } }] } },
@@ -981,8 +986,8 @@ describe('QueryBuilder – value options scope', () => {
       [DATABASE_FIELD, 'displayName.keyword'].includes(field)
     ).length;
 
-  // Lets every lookup a render started resolve and re-render.
-  const settle = () => act(() => jest.advanceTimersByTimeAsync(0));
+  // Past the scope debounce, so every lookup a change starts has resolved and re-rendered.
+  const settle = () => act(() => jest.advanceTimersByTimeAsync(600));
 
   const withServiceValue = (conjunction: 'AND' | 'OR', service: string) => {
     const tree = serviceAndDatabase(conjunction) as unknown as {
@@ -1025,6 +1030,67 @@ describe('QueryBuilder – value options scope', () => {
       expect(databaseLookupCount() - settled).toBe(refetches);
     }
   );
+
+  it('should ask for deleted assets when a sibling rule requires them', async () => {
+    const tree = serviceAndDatabase('AND') as unknown as {
+      children1: Record<string, unknown>;
+    };
+    tree.children1.r3 = {
+      type: 'rule',
+      id: 'r3',
+      properties: {
+        field: 'deleted',
+        operator: 'equal',
+        value: [true],
+        valueSrc: ['value'],
+        valueType: ['boolean'],
+      },
+    };
+    render(
+      <QueryBuilder
+        entityType={EntityType.TABLE}
+        groupMode="flat"
+        outputType={SearchOutputType.ElasticSearch}
+        showCountPreview={false}
+        tree={tree as never}
+        valueOptionsScope={{}}
+      />
+    );
+
+    const call = await databaseLookup();
+
+    // Searched on the deleted assets, not ANDed with the lookup's default `deleted: false` into nothing.
+    expect(call[5]).toBe(true);
+  });
+
+  it('should not look the options up again when the caller re-renders with an equal scope', async () => {
+    const props = {
+      entityType: EntityType.TABLE,
+      groupMode: 'flat' as const,
+      outputType: SearchOutputType.ElasticSearch,
+      showCountPreview: false,
+      tree: serviceAndDatabase('AND'),
+    };
+    const { rerender } = render(
+      <QueryBuilder
+        {...props}
+        valueOptionsScope={{ searchIndex: [SearchIndex.ALL] }}
+      />
+    );
+    await databaseLookup();
+    await settle();
+    const settled = databaseLookupCount();
+
+    rerender(
+      <QueryBuilder
+        {...props}
+        valueOptionsScope={{ searchIndex: [SearchIndex.ALL] }}
+      />
+    );
+    await settle();
+
+    expect(databaseLookupCount()).toBe(settled);
+  });
 
   it('should list every value for a caller that does not opt in', async () => {
     renderScoped('AND');

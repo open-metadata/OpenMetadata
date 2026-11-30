@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-30 (initial)
 - **Deciders:** UI maintainers
-- **Guard:** `valueScope.test.ts`, `AdvancedSearchClassBase.test.ts` (`autocomplete withScope`), `QueryBuilder.test.tsx` (`value options scope`)
+- **Guard:** `valueScope.test.ts`, `AdvancedSearchClassBase.test.ts` (`autocomplete withScope`, which pins the fields that narrow), `QueryBuilder.test.tsx` (`value options scope`)
 - **Related:** openmetadata-collate#1336
 
 ## Context
@@ -27,9 +27,15 @@ fields: `service.displayName.keyword = A` means nothing on the `database` index,
 match". The bucket key is the same display name the rule stores, so saved rules still load.
 
 Only fields whose option value is the bare bucket key narrow (`autocomplete` without `q`,
-`sourceFields` or `sourceFieldOptionType`). Owners, tags, glossary terms and the like read their
-label from another index's `_source`, so they keep their own lookup. A scoped lookup that fails
-falls back to the unscoped options.
+`sourceFields` or `sourceFieldOptionType`): among the common fields, owners, domains, data
+products, display name, service type, entity type and `createdBy`, plus per-entity ones such as
+service, database and schema. Tags, glossary terms, tier, certification and `name.keyword` read a
+label from another index's `_source` or filter by another index's fields, so they keep their own
+lookup. A scoped lookup that fails falls back to the unscoped options.
+
+The option lookup applies its own `deleted` flag on top of the filter, so a sibling "Deleted is
+true" is passed as that flag rather than only as a clause; otherwise the two would AND to nothing.
+Scope changes are debounced (500 ms) per rule, so typing in one rule re-queries the others once.
 
 Each scoped fetcher gets its own debounce slot (`createDebouncedOptionsFetch`), so two rules on one
 field refetching together cannot settle each other's search as empty.
@@ -40,5 +46,5 @@ apply to every caller: a select keeps its chosen value in the list even when the
 longer hold it, so the rule still names what it matches, and a multi-select reloads its catalogue
 when its lookup changes (which, without a scope, only a new config does). A field whose key the
 assets cannot aggregate on lists its unscoped options rather than none.
-Revisit if Explore wants the same narrowing, or if owner/tag fields need it (they would need a
-scoped lookup that reads labels from the asset's own fields).
+Revisit if Explore wants the same narrowing, or if tag and glossary fields need it (they would need
+a scoped lookup that reads labels from the asset's own fields).

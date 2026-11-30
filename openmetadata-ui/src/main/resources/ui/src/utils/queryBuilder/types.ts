@@ -85,6 +85,17 @@ export interface QueryBuilderValueScope {
   field: string;
   // Serialised Elasticsearch filter, `{ "query": … }`.
   queryFilter: string;
+  // Draw from deleted assets; the lookup applies this flag on top of the filter.
+  deleted?: boolean;
+}
+
+// What the canvas tells each rule about its scope, when the caller opts in to narrowing value options.
+export interface QueryBuilderRuleScopeSource {
+  searchIndex: SearchIndex | SearchIndex[];
+  // The serialised filter a rule's options must satisfy, or undefined when nothing narrows it.
+  getQueryFilter: (ruleId: string) => string | undefined;
+  // Whether those options must come from deleted assets.
+  isDeleted: (ruleId: string) => boolean;
 }
 
 // An `asyncFetch` whose options can be drawn from the matching assets. Only fields whose option value is the stored

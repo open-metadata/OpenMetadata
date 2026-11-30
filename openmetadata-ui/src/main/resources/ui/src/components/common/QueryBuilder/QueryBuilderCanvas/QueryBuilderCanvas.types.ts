@@ -18,7 +18,10 @@ import type {
 import type { ReactNode } from 'react';
 import type { SearchIndex } from '../../../../enums/search.enum';
 import type { QueryFilterInterface } from '../../../../interface/queryFilter.interface';
-import type { QueryBuilderSurface } from '../../../../utils/queryBuilder/types';
+import type {
+  QueryBuilderRuleScopeSource,
+  QueryBuilderSurface,
+} from '../../../../utils/queryBuilder/types';
 
 // One node of the tree as `QbUtils.getTree` hands it back.
 // The controls the canvas renders.
@@ -72,11 +75,7 @@ interface QueryBuilderCanvasContext {
   // unless the caller opts in with `allowRemoveLastRule`.
   canRemoveRule: boolean;
   // Set only when the caller opts in to narrowing value options.
-  valueScope?: {
-    searchIndex: SearchIndex | SearchIndex[];
-    // The serialised filter a rule's options must satisfy, or undefined when nothing narrows it.
-    getQueryFilter: (ruleId: string) => string | undefined;
-  };
+  valueScope?: QueryBuilderRuleScopeSource;
 }
 
 // One Field control of a row: the node it edits and what it may choose.

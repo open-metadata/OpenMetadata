@@ -28,6 +28,7 @@ import { QUERY_BUILDER_GROUP_MODE } from './types';
 import {
   getRuleConstraints,
   getRuleValueScopeFilter,
+  isRuleScopedToDeleted,
   QueryBuilderScopeNode,
 } from './valueScope';
 
@@ -128,6 +129,85 @@ describe('getRuleConstraints', () => {
         (node) => node.id
       )
     ).toEqual([serviceGroup.id]);
+  });
+});
+
+const rule = (
+  id: string,
+  field: string,
+  operator = 'select_equals',
+  value: unknown[] = ['x']
+): QueryBuilderScopeNode => ({
+  id,
+  type: 'rule',
+  properties: { field, operator, value },
+});
+
+describe('getRuleConstraints – nested queries', () => {
+  it('stops at a rule_group, whose children only mean something inside it', () => {
+    const root: QueryBuilderScopeNode = {
+      id: 'root',
+      type: 'group',
+      properties: { conjunction: 'AND' },
+      children1: [
+        rule('service', EntityFields.SERVICE),
+        {
+          id: 'columns',
+          type: 'rule_group',
+          properties: { conjunction: 'AND' },
+          children1: [
+            rule('name', 'columns.name'),
+            rule('tag', 'columns.tags'),
+          ],
+        },
+      ],
+    };
+
+    expect(getRuleConstraints(root, 'name').map((node) => node.id)).toEqual([
+      'service',
+    ]);
+  });
+});
+
+describe('isRuleScopedToDeleted', () => {
+  const treeWith = (
+    conjunction: string,
+    ...siblings: QueryBuilderScopeNode[]
+  ): QueryBuilderScopeNode => ({
+    id: 'root',
+    type: 'group',
+    properties: { conjunction },
+    children1: [rule('database', EntityFields.DATABASE), ...siblings],
+  });
+
+  it.each([
+    [
+      '"Deleted is true"',
+      treeWith('AND', rule('d', 'deleted', 'equal', [true])),
+      true,
+    ],
+    [
+      '"Deleted is not false"',
+      treeWith('AND', rule('d', 'deleted', 'not_equal', [false])),
+      true,
+    ],
+    [
+      '"Deleted is not true"',
+      treeWith('AND', rule('d', 'deleted', 'not_equal', [true])),
+      false,
+    ],
+    [
+      'no Deleted rule',
+      treeWith('AND', rule('s', EntityFields.SERVICE)),
+      false,
+    ],
+    [
+      'an OR-ed "Deleted is true"',
+      treeWith('OR', rule('d', 'deleted', 'equal', [true])),
+      false,
+    ],
+  ])('is %s → %s', (_, root, expected) => {
+    expect(isRuleScopedToDeleted(root, 'database')).toBe(expected);
   });
 });
 

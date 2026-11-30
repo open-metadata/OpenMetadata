@@ -268,7 +268,9 @@ class AdvancedSearchClassBase {
             scope.searchIndex,
             scope.field,
             search,
-            scope.queryFilter
+            scope.queryFilter,
+            undefined,
+            scope.deleted
           )
             .then(
               (response) =>

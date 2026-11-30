@@ -71,6 +71,7 @@ export interface QueryBuilderProps {
   // ---- value options ----
   // Offers each rule only the values the assets matching its AND-ed rules still hold, so picking one cannot empty the
   // result. Unset by default: Explore's Advanced Search lists every value. `searchIndex` defaults to the entity type's.
+  // Its caller is Collate's Automator (openmetadata-collate), so it has none in this repository.
   valueOptionsScope?: Partial<QueryBuilderValueOptionsScope>;
 
   // ---- escape hatch ----

@@ -13,7 +13,10 @@
 import { Box } from '@openmetadata/ui-core-components';
 import { Utils as QbUtils } from '@react-awesome-query-builder/ui';
 import { FC, Fragment, useMemo } from 'react';
-import { getRuleValueScopeFilter } from '../../../../utils/queryBuilder/valueScope';
+import {
+  getRuleValueScopeFilter,
+  isRuleScopedToDeleted,
+} from '../../../../utils/queryBuilder/valueScope';
 import QueryBuilderAddGroup from './QueryBuilderAddGroup';
 import type {
   QueryBuilderCanvasProps,
@@ -71,6 +74,7 @@ const QueryBuilderCanvas: FC<QueryBuilderCanvasProps> = ({
                 config,
                 baseQueryFilter: valueOptionsScope.baseQueryFilter,
               }),
+            isDeleted: (ruleId: string) => isRuleScopedToDeleted(root, ruleId),
           }
         : undefined,
     }),

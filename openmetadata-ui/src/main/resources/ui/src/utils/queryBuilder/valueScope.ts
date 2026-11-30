@@ -22,7 +22,13 @@ import { toElasticSearchQuery } from './formatters';
 export interface QueryBuilderScopeNode {
   id?: string;
   type?: string;
-  properties?: { conjunction?: string; not?: boolean };
+  properties?: {
+    conjunction?: string;
+    not?: boolean;
+    field?: string | null;
+    operator?: string | null;
+    value?: unknown[];
+  };
   children1?: QueryBuilderScopeNode[];
 }
 
@@ -134,4 +140,23 @@ export const getRuleValueScopeFilter = ({
   );
 
   return filter ? JSON.stringify(filter) : undefined;
+};
+
+const DELETED_FIELD = 'deleted';
+const NOT_EQUAL = 'not_equal';
+
+/**
+ * Whether the rule's options must come from deleted assets: the option lookup applies its own `deleted` flag on top of
+ * the filter, so a sibling "Deleted is true" carried only in the filter would leave every option list empty.
+ */
+export const isRuleScopedToDeleted = (
+  root: QueryBuilderScopeNode | undefined,
+  ruleId: string
+): boolean => {
+  const deletedRule = getRuleConstraints(root, ruleId).find(
+    (node) => node.type === 'rule' && node.properties?.field === DELETED_FIELD
+  );
+  const value = deletedRule?.properties?.value?.[0] === true;
+
+  return deletedRule?.properties?.operator === NOT_EQUAL ? !value : value;
 };

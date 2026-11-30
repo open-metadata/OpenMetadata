@@ -255,53 +255,72 @@ describe('QueryBuilderRuleRow', () => {
     const SCOPE_FILTER = '{"query":{"term":{"service":"a"}}}';
     const rule = { id: 'r1', properties: { field: 'name', operator: '==' } };
 
+    const FIELD_FETCH = Object.assign(jest.fn(), { withScope });
+    const scopeOf = (queryFilter: string | undefined, isDeleted = false) => ({
+      searchIndex: ['all', 'dataContract'],
+      getQueryFilter: jest.fn(() => queryFilter),
+      isDeleted: () => isDeleted,
+    });
+
     beforeEach(() => {
       withScope.mockClear();
       utils.configUtils.getFieldConfig = () => ({
-        fieldSettings: {
-          asyncFetch: Object.assign(jest.fn(), { withScope }),
-          useAsyncSearch: true,
-        },
+        fieldSettings: { asyncFetch: FIELD_FETCH, useAsyncSearch: true },
         type: 'text',
       });
     });
 
     it('should hand the widget a fetch narrowed to what the other rules allow', () => {
-      const getQueryFilter = jest.fn(() => SCOPE_FILTER);
+      const valueScope = scopeOf(SCOPE_FILTER);
 
-      renderRow(rule, {
-        valueScope: { searchIndex: 'all', getQueryFilter },
-      });
+      renderRow(rule, { valueScope });
 
-      expect(getQueryFilter).toHaveBeenCalledWith('r1');
+      expect(valueScope.getQueryFilter).toHaveBeenCalledWith('r1');
       expect(withScope).toHaveBeenCalledWith({
-        searchIndex: 'all',
+        searchIndex: ['all', 'dataContract'],
         field: 'name',
         queryFilter: SCOPE_FILTER,
+        deleted: false,
       });
       expect(widgetProps.at(-1)?.asyncFetch).toBe(SCOPED_FETCH);
     });
 
     it('should keep the field fetch when nothing narrows the rule', () => {
-      renderRow(rule, {
-        valueScope: { searchIndex: 'all', getQueryFilter: () => undefined },
-      });
+      renderRow(rule, { valueScope: scopeOf(undefined) });
 
       expect(withScope).not.toHaveBeenCalled();
-      expect(widgetProps.at(-1)?.asyncFetch).not.toBe(SCOPED_FETCH);
+      expect(widgetProps.at(-1)?.asyncFetch).toBe(FIELD_FETCH);
     });
 
     it('should keep the field fetch for a caller that does not narrow', () => {
       renderRow(rule);
 
       expect(withScope).not.toHaveBeenCalled();
+      expect(widgetProps.at(-1)?.asyncFetch).toBe(FIELD_FETCH);
+    });
+
+    it('should ask for deleted assets when another rule requires them', () => {
+      renderRow(rule, { valueScope: scopeOf(SCOPE_FILTER, true) });
+
+      expect(withScope).toHaveBeenCalledWith(
+        expect.objectContaining({ deleted: true })
+      );
+    });
+
+    it('should not format the tree for a field that cannot narrow', () => {
+      const valueScope = scopeOf(SCOPE_FILTER);
+      utils.configUtils.getFieldConfig = () => ({
+        fieldSettings: { asyncFetch: jest.fn(), useAsyncSearch: true },
+        type: 'text',
+      });
+
+      renderRow(rule, { valueScope });
+
+      expect(valueScope.getQueryFilter).not.toHaveBeenCalled();
     });
 
     it('should reuse the narrowed fetch while the constraints stay the same', () => {
-      const valueScope = {
-        searchIndex: 'all',
-        getQueryFilter: () => SCOPE_FILTER,
-      };
+      const valueScope = scopeOf(SCOPE_FILTER);
       const { rerender } = renderRow(rule, { valueScope });
 
       rerender(

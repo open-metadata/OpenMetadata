@@ -1697,7 +1697,9 @@ describe('autocomplete withScope', () => {
       SearchIndex.ALL,
       EntityFields.DATABASE,
       'sa',
-      SCOPE_FILTER
+      SCOPE_FILTER,
+      undefined,
+      undefined
     );
   });
 
@@ -1768,6 +1770,12 @@ describe('autocomplete withScope', () => {
       { sourceFields: 'displayName,fullyQualifiedName' } as const,
     ],
     ['an index-specific query', { q: '{"query":{"match_all":{}}}' } as const],
+    [
+      'a source option type',
+      {
+        sourceFieldOptionType: { label: 'displayName', value: 'name' },
+      } as const,
+    ],
   ])('offers no scope for a field with %s', (_, extra) => {
     const autocomplete = new AdvancedSearchClassBase().autocomplete({
       searchIndex: SearchIndex.USER,
@@ -1776,5 +1784,60 @@ describe('autocomplete withScope', () => {
     });
 
     expect(autocomplete.withScope).toBeUndefined();
+  });
+
+  it('asks for deleted assets when the scope says so', async () => {
+    mockGetAggregateFieldOptions.mockResolvedValue(
+      bucketsFor(EntityFields.DATABASE, ['sales'])
+    );
+    const autocomplete = new AdvancedSearchClassBase().autocomplete({
+      searchIndex: SearchIndex.DATABASE,
+      entityField: EntityFields.DISPLAY_NAME_KEYWORD,
+    });
+
+    const result = autocomplete.withScope?.({
+      searchIndex: SearchIndex.ALL,
+      field: EntityFields.DATABASE,
+      queryFilter: SCOPE_FILTER,
+      deleted: true,
+    })?.('');
+    await jest.advanceTimersByTimeAsync(300);
+    await result;
+
+    expect(mockGetAggregateFieldOptions).toHaveBeenCalledWith(
+      SearchIndex.ALL,
+      EntityFields.DATABASE,
+      '',
+      SCOPE_FILTER,
+      undefined,
+      true
+    );
+  });
+
+  // Which of the fields every builder offers draw their options from the assets once scoped. The rest read a label
+  // from another index's documents, so they keep their own lookup.
+  it('narrows the common fields whose option is the stored value', () => {
+    const fields = new AdvancedSearchClassBase().getCommonConfig({});
+    const scopable = Object.entries(fields)
+      .filter(
+        ([, field]) =>
+          (
+            field as {
+              fieldSettings?: { asyncFetch?: { withScope?: unknown } };
+            }
+          ).fieldSettings?.asyncFetch?.withScope
+      )
+      .map(([key]) => key)
+      .sort();
+
+    expect(scopable).toEqual([
+      'createdBy',
+      EntityFields.DATA_PRODUCT,
+      EntityFields.DISPLAY_NAME_KEYWORD,
+      EntityFields.DOMAINS,
+      'entityType.keyword',
+      EntityFields.OWNERS,
+      EntityFields.SERVICE_TYPE,
+    ]);
   });
 });

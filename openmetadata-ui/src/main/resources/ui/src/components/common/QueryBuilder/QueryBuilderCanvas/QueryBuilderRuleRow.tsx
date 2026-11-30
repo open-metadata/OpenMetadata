@@ -16,6 +16,7 @@ import type { FieldProps } from '@react-awesome-query-builder/ui';
 import classNames from 'classnames';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useScopedAsyncFetch } from '../../../../hooks/queryBuilder/useScopedAsyncFetch';
 import type { ScopableAsyncFetch } from '../../../../utils/queryBuilder/types';
 import {
   getQueryBuilderColumnRatios,
@@ -82,28 +83,12 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       | { asyncFetch?: ScopableAsyncFetch }
       | undefined
   )?.asyncFetch;
-  const scopeIndex = context.valueScope?.searchIndex;
-  // A string, so the fetcher below is rebuilt only when the constraints themselves change, not on every edit.
-  const scopeQueryFilter = context.valueScope?.getQueryFilter(String(rule.id));
-
-  // Options this rule can still match given the rest of the tree, when the caller asked for that and the field can
-  // draw its options from the assets.
-  const asyncFetch = useMemo(() => {
-    if (
-      !field ||
-      !scopeIndex ||
-      !scopeQueryFilter ||
-      !fieldAsyncFetch?.withScope
-    ) {
-      return fieldAsyncFetch;
-    }
-
-    return fieldAsyncFetch.withScope({
-      searchIndex: scopeIndex,
-      field,
-      queryFilter: scopeQueryFilter,
-    });
-  }, [field, scopeIndex, scopeQueryFilter, fieldAsyncFetch]);
+  const asyncFetch = useScopedAsyncFetch({
+    field,
+    ruleId: String(rule.id),
+    fieldAsyncFetch,
+    scopeSource: context.valueScope,
+  });
 
   // Delegate the value cell to the widget the config already names for this field/operator pair.
   const valueCells = useMemo(() => {
