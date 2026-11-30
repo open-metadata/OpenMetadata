@@ -23,6 +23,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.DomainRepository;
 
 public class LogicOps {
 
@@ -209,8 +210,8 @@ public class LogicOps {
               Set<UUID> dpDomainIds =
                   dpDomains.stream().map(EntityReference::getId).collect(Collectors.toSet());
 
-              // Use Collections.disjoint for O(n+m) performance instead of O(n*m)
-              boolean hasMatchingDomain = !Collections.disjoint(entityDomainIds, dpDomainIds);
+              boolean hasMatchingDomain =
+                  DomainRepository.isWithinAnyDomain(entityDomainIds, dpDomainIds);
 
               if (!hasMatchingDomain) {
                 return false; // Domain mismatch found

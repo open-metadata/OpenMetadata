@@ -1216,6 +1216,255 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     }
   }
 
+  private void detachConflictingDataProductsAfterDomainChange(List<EntityReference> assets) {
+    if (assets.isEmpty()) {
+      return;
+    }
+    // Direct assets were just migrated to the data product's new domains. Reconcile each against
+    // its own (updated) effective domains, and hand those domains down as the inherited set for its
+    // subtree. Detached assets are reindexed once at the end (a single batched search write) rather
+    // than one call per asset, which matters when a mass-detach touches many descendants.
+    List<EntityReference> reindexQueue = new ArrayList<>();
+    Map<UUID, Set<UUID>> directDomains = fetchEffectiveDomainIds(assets);
+    reconcileConflicts(assets, directDomains, reindexQueue);
+    // Roots are reconciled above; seeding them as visited stops a root reached again as another
+    // root's descendant from being re-reconciled against inherited domains it doesn't use.
+    reconcileInheritingDescendants(
+        assets, directDomains, new HashSet<>(directDomains.keySet()), reindexQueue);
+    if (searchRepository != null && !reindexQueue.isEmpty()) {
+      // This runs inside the domain-change @Transaction. Defer the batched reindex until commit so
+      // its re-reads see the committed (post-detach) rows rather than the in-flight transaction
+      // state — matching updateEntitiesByReference's transactional contract.
+      searchRepository.deferIfFlushScopeActive(
+          () -> searchRepository.updateEntitiesByReference(reindexQueue),
+          "detachConflictingDataProductsReindex",
+          null,
+          null,
+          DATA_PRODUCT);
+    }
+  }
+
+  /**
+   * Reconcile every descendant of {@code parents} that inherits its domain (no domain of its own)
+   * against the domains it inherits. A descendant with its own domain is unaffected and prunes its
+   * subtree. Like bulkHardDeleteSubtree, parents are processed in bounded chunks and each chunk
+   * recurses depth-first, so no query or hydration spans a whole tree level (e.g. a database with
+   * hundreds of thousands of tables) — only one chunk's children at a time.
+   */
+  private void reconcileInheritingDescendants(
+      List<EntityReference> parents,
+      Map<UUID, Set<UUID>> inheritedByParent,
+      Set<UUID> visited,
+      List<EntityReference> reindexQueue) {
+    for (List<EntityReference> chunk : Lists.partition(parents, RECONCILE_CHUNK_SIZE)) {
+      Map<UUID, Set<UUID>> inheritedByChild = new HashMap<>();
+      List<EntityReference> children =
+          fetchUnvisitedChildren(chunk, inheritedByParent, visited, inheritedByChild);
+      reconcileInheritingChildren(children, inheritedByChild, visited, reindexQueue);
+    }
+  }
+
+  private void reconcileInheritingChildren(
+      List<EntityReference> children,
+      Map<UUID, Set<UUID>> inheritedByChild,
+      Set<UUID> visited,
+      List<EntityReference> reindexQueue) {
+    for (List<EntityReference> chunk : Lists.partition(children, RECONCILE_CHUNK_SIZE)) {
+      Map<UUID, Set<UUID>> ownDomains = batchFetchDomainIds(refIds(chunk));
+      List<EntityReference> inheriting =
+          chunk.stream()
+              .filter(child -> ownDomains.getOrDefault(child.getId(), Set.of()).isEmpty())
+              .toList();
+      reconcileConflicts(inheriting, inheritedByChild, reindexQueue);
+      reconcileInheritingDescendants(inheriting, inheritedByChild, visited, reindexQueue);
+    }
+  }
+
+  /**
+   * One query for the CONTAINS children of {@code parents}, returned as lightweight (id, type)
+   * references; each child's inherited domains (its parent's) are recorded in {@code
+   * inheritedByChild}. Children already in {@code visited} (reached via another parent or a cycle)
+   * are skipped, so the walk always terminates.
+   */
+  private List<EntityReference> fetchUnvisitedChildren(
+      List<EntityReference> parents,
+      Map<UUID, Set<UUID>> inheritedByParent,
+      Set<UUID> visited,
+      Map<UUID, Set<UUID>> inheritedByChild) {
+    List<EntityReference> children = new ArrayList<>();
+    for (CollectionDAO.EntityRelationshipObject row :
+        daoCollection
+            .relationshipDAO()
+            .findToBatchAllTypes(refIds(parents), Relationship.CONTAINS.ordinal(), NON_DELETED)) {
+      UUID childId = UUID.fromString(row.getToId());
+      if (visited.add(childId)) {
+        children.add(new EntityReference().withId(childId).withType(row.getToEntity()));
+        inheritedByChild.put(
+            childId, inheritedByParent.getOrDefault(UUID.fromString(row.getFromId()), Set.of()));
+      }
+    }
+    return children;
+  }
+
+  /**
+   * Detach, in as few queries as possible, every data-product assignment on {@code assets} whose
+   * domains no longer intersect the asset's effective domains. {@code effectiveDomainsByAsset}
+   * supplies each asset's domains — its own for direct assets, the inherited set for descendants.
+   */
+  private void reconcileConflicts(
+      List<EntityReference> assets,
+      Map<UUID, Set<UUID>> effectiveDomainsByAsset,
+      List<EntityReference> reindexQueue) {
+    if (assets.isEmpty()) {
+      return;
+    }
+    // One query: every data product assigned to any of these assets.
+    List<CollectionDAO.EntityRelationshipObject> dpRows =
+        daoCollection
+            .relationshipDAO()
+            .findFromBatch(refIds(assets), Relationship.HAS.ordinal(), DATA_PRODUCT, NON_DELETED);
+    if (dpRows.isEmpty()) {
+      return;
+    }
+    // One query: the domains of every data product referenced above (deduped).
+    List<String> dataProductIds =
+        dpRows.stream().map(CollectionDAO.EntityRelationshipObject::getFromId).distinct().toList();
+    Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(dataProductIds);
+
+    Map<UUID, EntityReference> assetsById =
+        assets.stream().collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
+    Map<UUID, List<EntityReference>> conflictsByAsset = new LinkedHashMap<>();
+    for (CollectionDAO.EntityRelationshipObject row : dpRows) {
+      UUID assetId = UUID.fromString(row.getToId());
+      UUID dataProductId = UUID.fromString(row.getFromId());
+      Set<UUID> effective = effectiveDomainsByAsset.getOrDefault(assetId, Set.of());
+      if (conflicts(dataProductDomains.getOrDefault(dataProductId, Set.of()), effective)) {
+        conflictsByAsset
+            .computeIfAbsent(assetId, k -> new ArrayList<>())
+            .add(new EntityReference().withId(dataProductId).withType(DATA_PRODUCT));
+      }
+    }
+    // Detached assets need full references (with FQN): invalidateCacheForEntity only evicts the
+    // by-name cache when the FQN is present, and descendant refs built from relationship rows carry
+    // none. populateEntityReferences fills them in place, batching one lookup per entity type and
+    // dropping any concurrently-deleted row.
+    List<EntityReference> detachedAssets =
+        conflictsByAsset.keySet().stream().map(assetsById::get).collect(Collectors.toList());
+    EntityUtil.populateEntityReferences(detachedAssets);
+    conflictsByAsset.forEach(
+        (assetId, dataProducts) ->
+            removeDataProductAssignments(assetsById.get(assetId), dataProducts, reindexQueue));
+  }
+
+  /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */
+  List<EntityReference> conflictingDataProducts(
+      List<EntityReference> dataProducts, Set<UUID> domainIds) {
+    if (nullOrEmpty(dataProducts)) {
+      return List.of();
+    }
+    Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(refIds(dataProducts));
+    return dataProducts.stream()
+        .filter(
+            dataProduct ->
+                conflicts(
+                    dataProductDomains.getOrDefault(dataProduct.getId(), Set.of()), domainIds))
+        .toList();
+  }
+
+  /**
+   * Mirror of the "Data Product Domain Validation" rule (LogicOps#validateDataProductDomainMatch):
+   * an asset with any data product but no domains always fails, so every assignment must go; a data
+   * product with no domains never conflicts; otherwise a data product conflicts when none of the
+   * asset's effective domains is one of its domains or a subdomain of one.
+   */
+  private boolean conflicts(Set<UUID> dataProductDomainIds, Set<UUID> effectiveDomainIds) {
+    return effectiveDomainIds.isEmpty()
+        || (!dataProductDomainIds.isEmpty()
+            && !DomainRepository.isWithinAnyDomain(effectiveDomainIds, dataProductDomainIds));
+  }
+
+  private Map<UUID, Set<UUID>> batchFetchDomainIds(List<String> assetIds) {
+    return groupFromIdsByToId(
+        daoCollection
+            .relationshipDAO()
+            .findFromBatch(assetIds, Relationship.HAS.ordinal(), DOMAIN, NON_DELETED));
+  }
+
+  /**
+   * Each direct asset's domains as the "Data Product Domain Validation" rule sees them: explicit, or
+   * inherited from its container when it has none. Clearing a data product's domains writes no new
+   * DOMAIN edge, so an asset that inherits its domain would otherwise read as domain-less and lose
+   * every data product, down its whole subtree. Inheriting assets go through the regular read path
+   * so each repository's own inheritance logic applies, in bounded chunks per entity type.
+   */
+  private Map<UUID, Set<UUID>> fetchEffectiveDomainIds(List<EntityReference> assets) {
+    Map<UUID, Set<UUID>> domainsByAsset = batchFetchDomainIds(refIds(assets));
+    assets.stream()
+        .filter(asset -> !domainsByAsset.containsKey(asset.getId()))
+        .collect(Collectors.groupingBy(EntityReference::getType))
+        .values()
+        .forEach(
+            sameType ->
+                Lists.partition(sameType, RECONCILE_CHUNK_SIZE)
+                    .forEach(chunk -> putInheritedDomainIds(chunk, domainsByAsset)));
+    return domainsByAsset;
+  }
+
+  private static void putInheritedDomainIds(
+      List<EntityReference> sameTypeAssets, Map<UUID, Set<UUID>> domainsByAsset) {
+    List<EntityInterface<?>> entities =
+        Entity.getEntities(sameTypeAssets, FIELD_DOMAINS, NON_DELETED);
+    for (EntityInterface<?> entity : entities) {
+      domainsByAsset.put(
+          entity.getId(),
+          listOrEmpty(entity.getDomains()).stream()
+              .map(EntityReference::getId)
+              .collect(Collectors.toSet()));
+    }
+  }
+
+  private Map<UUID, Set<UUID>> batchFetchDataProductDomainIds(List<String> dataProductIds) {
+    return groupFromIdsByToId(
+        daoCollection
+            .relationshipDAO()
+            .findFromBatch(dataProductIds, Relationship.CONTAINS.ordinal(), DOMAIN, NON_DELETED));
+  }
+
+  /** Group findFromBatch rows into toId (the entity) -> set of fromId (its related entities). */
+  private static Map<UUID, Set<UUID>> groupFromIdsByToId(
+      List<CollectionDAO.EntityRelationshipObject> rows) {
+    Map<UUID, Set<UUID>> grouped = new HashMap<>();
+    for (CollectionDAO.EntityRelationshipObject row : rows) {
+      grouped
+          .computeIfAbsent(UUID.fromString(row.getToId()), k -> new HashSet<>())
+          .add(UUID.fromString(row.getFromId()));
+    }
+    return grouped;
+  }
+
+  private static List<String> refIds(List<EntityReference> refs) {
+    return refs.stream().map(ref -> ref.getId().toString()).toList();
+  }
+
+  private void removeDataProductAssignments(
+      EntityReference asset,
+      List<EntityReference> dataProducts,
+      List<EntityReference> reindexQueue) {
+    daoCollection
+        .relationshipDAO()
+        .bulkRemoveFromRelationship(
+            dataProducts.stream().map(EntityReference::getId).toList(),
+            asset.getId(),
+            DATA_PRODUCT,
+            asset.getType(),
+            Relationship.HAS.ordinal());
+    removeDataProductsLineage(asset.getId(), asset.getType(), dataProducts);
+    EntityRepository.invalidateCacheForEntity(
+        asset.getType(), asset.getId(), asset.getFullyQualifiedName());
+    // Reindexed in one batched search write by the caller once reconciliation completes.
+    reindexQueue.add(asset);
+  }
+
   private Map<UUID, List<EntityReference>> batchFetchExperts(List<DataProduct> dataProducts) {
     Map<UUID, List<EntityReference>> expertsMap = new HashMap<>();
     if (dataProducts == null || dataProducts.isEmpty()) {

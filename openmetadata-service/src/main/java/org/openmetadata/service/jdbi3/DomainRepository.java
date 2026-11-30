@@ -28,6 +28,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -122,6 +123,31 @@ public class DomainRepository extends EntityRepository<Domain> {
     fieldFetchers.put(FIELD_PARENT, this::fetchAndSetParents);
     fieldFetchers.put(FIELD_EXPERTS, this::fetchAndSetExperts);
     fieldFetchers.put(FIELD_CHILDREN_COUNT, this::fetchAndSetChildrenCount);
+  }
+
+  /**
+   * Whether any of {@code domainIds} is one of {@code scopeDomainIds} or a subdomain (any depth) of
+   * one. A data product owns the assets of its domain's whole subtree, matching what the domain's
+   * Assets tab lists. The FQN lookup runs only when no id matches exactly.
+   */
+  public static boolean isWithinAnyDomain(Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
+    boolean within = !Collections.disjoint(domainIds, scopeDomainIds);
+    if (!within && !domainIds.isEmpty() && !scopeDomainIds.isEmpty()) {
+      Set<String> scopeFqns = domainFqns(scopeDomainIds);
+      within =
+          domainFqns(domainIds).stream()
+              .anyMatch(
+                  fqn ->
+                      scopeFqns.stream()
+                          .anyMatch(scope -> FullyQualifiedName.isParent(fqn, scope)));
+    }
+    return within;
+  }
+
+  private static Set<String> domainFqns(Set<UUID> domainIds) {
+    return Entity.getEntityReferencesByIds(DOMAIN, new ArrayList<>(domainIds), ALL).stream()
+        .map(EntityReference::getFullyQualifiedName)
+        .collect(Collectors.toSet());
   }
 
   @Override
