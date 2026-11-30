@@ -1,9 +1,10 @@
 # A service connection is returned only to bots and to callers who can edit the service
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-26 (initial)
+- **Revisions:** v1 2026-10-26 (initial) · v2 2026-12-01 (MCP reads and connectionless clients)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** reviewer
+- **Guard:** `ServiceConnectionAccessTest`, `GetEntityToolTest`,
+  `TestLineageDialectWithoutConnection`, `test_base_workflow.py`, `test_workflow_config_builder.py`
 - **Related:** [CVE reporting scope](2026-10-14-cve-reporting-covers-unauthenticated-access-only.md),
   [MCP responses mask stored credentials](2026-10-20-mcp-responses-mask-stored-credentials.md)
 
@@ -45,3 +46,16 @@ application config.
 - Masking remains the second layer for editors: `@PasswordField` values, including the
   server-connection JWT, are masked rather than exempt from masking.
 - A migration drops `elasticsSearch` and `securityConfig` from existing metadata service rows.
+
+
+## Amendment — 2026-12-01: MCP reads and clients without a connection
+
+- MCP entity details use the same `EDIT_ALL` permission check as REST to decide whether to return
+  a service connection. Password fields remain masked for every MCP caller, including bots.
+- Workflows that need a source connection fail with an actionable bot-token error when the server
+  returns none. dbt can proceed because it reads artifacts without connecting to the source.
+- dbt query lineage uses an explicit connection's dialect when available; otherwise it reads the
+  database service's public `serviceType` once per source instance. An unavailable service falls
+  back to the parser's ANSI dialect.
+- The data-quality SDK reports the missing connection when the table is selected, before building
+  a workflow, rather than failing later with an unrelated `add_table()` assertion.
