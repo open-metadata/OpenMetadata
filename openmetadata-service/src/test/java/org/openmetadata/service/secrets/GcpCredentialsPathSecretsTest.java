@@ -97,6 +97,11 @@ class GcpCredentialsPathSecretsTest {
         assertThrows(InvalidServiceConnectionException.class, () -> encrypt(mixed));
 
     assertFalse(e.getMessage().contains(PRIVATE_KEY), e.getMessage());
+    assertTrue(
+        e.getMessage()
+            .contains(
+                "matches none of its options [GCPValues, GCPCredentialsPath, GCPExternalAccount]"),
+        e.getMessage());
   }
 
   private static Object encrypt(Map<String, Object> gcpConfig) {

@@ -34,12 +34,13 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.openmetadata.annotations.PasswordField;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.util.ReflectionUtil;
 
 /**
- * What a {@link ClassConverter} does with a non-empty value that matches none of the options of its
- * {@code oneOf} when at least one option can hold a secret. The secret entry points pick a {@link
- * Handler} for the length of one conversion: {@link #refuse()} when saving, {@link
+ * What a {@link ClassConverter} does with a non-empty map, list or scalar that matches none of the
+ * options of its {@code oneOf} when at least one option can hold a secret. The secret entry points
+ * pick a {@link Handler} for the length of one conversion: {@link #refuse()} when saving, {@link
  * #replaceLeaves(UnaryOperator)} when reading. Every other conversion keeps the value as it is.
  */
 public final class UnmatchedOptions {
@@ -56,35 +57,43 @@ public final class UnmatchedOptions {
   }
 
   /** A value that matches none of {@code options}; {@code property} is null when it is not known. */
-  public record Unmatched(String property, Map<?, ?> value, List<Class<?>> options) {
+  public record Unmatched(String property, Object value, List<Class<?>> options) {
 
     /** Names the property, the options and the keys no option declares, never a value. */
     public String describe() {
       String subject = property == null ? "A value" : String.format("The value of [%s]", property);
       String optionNames =
           options.stream().map(Class::getSimpleName).collect(Collectors.joining(", "));
-      Set<String> undeclared = undeclaredKeys();
-      String reason =
-          undeclared.isEmpty()
-              ? "its keys and values fit no single option"
-              : "no option declares " + undeclared;
+      String reason = value instanceof Map<?, ?> map ? mapReason(map) : "its type fits no option";
       return String.format(
           "%s matches none of its options [%s]: %s.", subject, optionNames, reason);
     }
 
-    private Set<String> undeclaredKeys() {
+    private String mapReason(Map<?, ?> map) {
+      Set<String> undeclared = undeclaredKeys(map);
+      return undeclared.isEmpty()
+          ? "its keys and values fit no single option"
+          : "no option declares " + undeclared;
+    }
+
+    private Set<String> undeclaredKeys(Map<?, ?> map) {
       Set<String> keys =
-          value.keySet().stream()
-              .map(String::valueOf)
-              .collect(Collectors.toCollection(TreeSet::new));
+          map.keySet().stream().map(String::valueOf).collect(Collectors.toCollection(TreeSet::new));
       options.forEach(option -> keys.removeAll(declaredKeys(option)));
       return keys;
     }
   }
 
+  /** The refusal {@link #refuse()} throws. */
+  public static final class Refused extends IllegalArgumentException {
+    Refused(String message) {
+      super(message);
+    }
+  }
+
   public static Handler refuse() {
     return unmatched -> {
-      throw new IllegalArgumentException(unmatched.describe());
+      throw new Refused(unmatched.describe());
     };
   }
 
@@ -123,14 +132,41 @@ public final class UnmatchedOptions {
   static Object resolve(String property, Object value, List<Class<?>> options) {
     Handler handler = HANDLER.get();
     return handler != null && isSecretBearing(value, options)
-        ? handler.handle(new Unmatched(property, (Map<?, ?>) value, options))
+        ? handler.handle(new Unmatched(property, value, options))
         : value;
   }
 
   private static boolean isSecretBearing(Object value, List<Class<?>> options) {
-    return value instanceof Map<?, ?> map
-        && !map.isEmpty()
+    return hasUntypedContent(value)
+        && !isValueOfAnEnumOption(value, options)
         && options.stream().anyMatch(UnmatchedOptions::canHoldSecret);
+  }
+
+  /**
+   * A map, list or scalar as Jackson leaves it in an untyped field. An empty one holds nothing, and
+   * a typed object is walked by the masker and the secrets manager like any other.
+   */
+  private static boolean hasUntypedContent(Object value) {
+    return switch (value) {
+      case Map<?, ?> map -> !map.isEmpty();
+      case Collection<?> collection -> !collection.isEmpty();
+      case CharSequence text -> !text.isEmpty();
+      default -> value instanceof Number || value instanceof Boolean;
+    };
+  }
+
+  /** An enum option matches one of its own values, which the converters keep as they are. */
+  private static boolean isValueOfAnEnumOption(Object value, List<Class<?>> options) {
+    return value instanceof String text
+        && options.stream()
+            .filter(Class::isEnum)
+            .anyMatch(option -> enumValues(option).contains(text));
+  }
+
+  private static Set<String> enumValues(Class<?> option) {
+    return Arrays.stream(option.getEnumConstants())
+        .map(constant -> JsonUtils.valueToTree(constant).asText())
+        .collect(Collectors.toSet());
   }
 
   private static Object replaceLeaves(Object value, UnaryOperator<Object> leaf) {

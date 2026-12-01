@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.metadataIngestion.FilterPattern;
+import org.openmetadata.schema.services.connections.database.TrinoConnection;
 import org.openmetadata.schema.services.connections.database.databricks.PersonalAccessToken;
 import org.openmetadata.schema.services.connections.pipeline.DatabricksPipelineConnection;
 
@@ -71,6 +72,51 @@ class UnmatchedOptionsTest {
   }
 
   @Test
+  void refusesAListOrAScalarThatMatchesNoOption() {
+    for (Object value : List.of(List.of(Map.of("token", "databricks-token")), "databricks-token")) {
+      IllegalArgumentException e =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> UnmatchedOptions.during(UnmatchedOptions.refuse(), () -> convert(value)));
+
+      assertEquals(
+          "The value of [authType] matches none of its options [PersonalAccessToken,"
+              + " DatabricksOAuth, AzureADSetup]: its type fits no option.",
+          e.getMessage());
+    }
+  }
+
+  @Test
+  void replacesEveryLeafOfAListOrAScalarThatMatchesNoOption() {
+    UnmatchedOptions.Handler mask = UnmatchedOptions.replaceLeaves(leaf -> "x");
+
+    assertEquals(
+        List.of(Map.of("token", "x")),
+        UnmatchedOptions.during(mask, () -> convert(List.of(Map.of("token", "databricks-token"))))
+            .getAuthType());
+    assertEquals(
+        "x", UnmatchedOptions.during(mask, () -> convert("databricks-token")).getAuthType());
+  }
+
+  @Test
+  void keepsAnEmptyListWhileRefusing() {
+    assertEquals(
+        List.of(),
+        UnmatchedOptions.during(UnmatchedOptions.refuse(), () -> convert(List.of())).getAuthType());
+  }
+
+  @Test
+  void keepsTheValueOfAnEnumOptionAsItIsWhileRefusing() {
+    TrinoConnection connection =
+        UnmatchedOptions.during(UnmatchedOptions.refuse(), () -> convertTrino("OAuth2"));
+
+    assertEquals("OAuth2", connection.getAuthType());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> UnmatchedOptions.during(UnmatchedOptions.refuse(), () -> convertTrino("token")));
+  }
+
+  @Test
   void keepsAValueWhoseOptionsHoldNoSecret() {
     Map<String, Object> value = Map.of("unknown", "value");
     ClassConverter converter =
@@ -85,9 +131,16 @@ class UnmatchedOptionsTest {
         value, UnmatchedOptions.during(UnmatchedOptions.refuse(), () -> converter.convert(value)));
   }
 
-  private static DatabricksPipelineConnection convert(Map<String, Object> authType) {
+  private static DatabricksPipelineConnection convert(Object authType) {
     return (DatabricksPipelineConnection)
         ClassConverterFactory.getConverter(DatabricksPipelineConnection.class)
             .convert(Map.of("hostPort", "databricks.example:443", "authType", authType));
+  }
+
+  private static TrinoConnection convertTrino(String authType) {
+    return (TrinoConnection)
+        ClassConverterFactory.getConverter(TrinoConnection.class)
+            .convert(
+                Map.of("hostPort", "trino.example:443", "username", "user", "authType", authType));
   }
 }

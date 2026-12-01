@@ -23,8 +23,8 @@ it, and an ingestion bot can still receive its credentials.
 
 ## Decision
 
-The secrets entry points pick what a converter does with a non-empty value that matches none of
-its options, when at least one option can hold a secret (`UnmatchedOptions`):
+The secrets entry points pick what a converter does with a non-empty map, list or scalar that
+matches none of its options, when at least one option can hold a secret (`UnmatchedOptions`):
 
 - **Saving** refuses it with a 400 that names the property when known, the options and the keys
   no option declares. It never echoes a value.
@@ -40,12 +40,15 @@ its options, when at least one option can hold a secret (`UnmatchedOptions`):
 
 Unmasking keeps the value as it is, because every save then goes through the save entry point.
 Every other conversion keeps the value as it is: values whose options cannot hold a secret, an
-empty map (the "None" choice), and converter callers outside these entry points. The choice lives
+empty map or list (the "None" choice), an already typed object, which the secrets code walks like
+any other, and converter callers outside these entry points. The choice lives
 in a thread-local for the length of one conversion, set and cleared by `SecretsUtil.convert`.
 
 A converter's candidate list names one generated class per option of its `oneOf`, so a valid
 value always matches one of them. An inline option gets a schema file of its own with a
-`javaType` so that it has a class to list. `NestedSecretConverterCoverageTest` builds a value for
+`javaType` so that it has a class to list. A string enum option, such as Trino's no-config
+`authType`, is listed by its enum class: a string that is one of its values matches and is kept as
+it is, never converted to the enum. `NestedSecretConverterCoverageTest` builds a value for
 every option and fails when saving refuses one.
 
 ## Consequences
