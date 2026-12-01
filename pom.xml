@@ -167,6 +167,11 @@
          openmetadata-service, because common/spec/sdk/java-client otherwise resolve 33.4.8-jre
          via dropwizard-jersey and 33.3.1-android via google-auth-library. -->
     <guava.version>33.8.0-jre</guava.version>
+    <!-- CVE-2026-132784: Conscrypt server-side TLS session resumption bypasses per-connection
+         client-certificate checks, fixed in 2.10.0. 2.5.2 arrives via grpc-alts
+         (google-cloud-secretmanager → gax-grpc); grpc-bom does not manage it. Nothing here uses
+         Conscrypt as a server TLS provider, so the pin clears the scan rather than an exposure. -->
+    <conscrypt.version>2.10.0</conscrypt.version>
 
     <sonar.projectKey>open-metadata_OpenMetadata</sonar.projectKey>
     <sonar.moduleKey>${project.artifactId}</sonar.moduleKey>
@@ -258,6 +263,11 @@
         <groupId>com.google.guava</groupId>
         <artifactId>guava</artifactId>
         <version>${guava.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.conscrypt</groupId>
+        <artifactId>conscrypt-openjdk-uber</artifactId>
+        <version>${conscrypt.version}</version>
       </dependency>
       <dependency>
         <groupId>org.eclipse.jetty</groupId>
