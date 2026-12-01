@@ -111,11 +111,15 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   // otherwise load the whole level into the heap in one shot).
   private static final int RECONCILE_CHUNK_SIZE = 200;
 
-  /** The assets a domain move re-homes, and the old subdomains each of them directly holds. */
+  /**
+   * The assets a domain move re-homes, the old subdomains each of them directly holds, and the old
+   * domains each asset's lineage counted toward (its own domains, else the inherited ones).
+   */
   private record DomainMovePlan(
       List<CollectionDAO.EntityRelationshipRecord> moving,
       Map<UUID, List<EntityReference>> heldSubdomainsByAsset,
-      List<EntityReference> inheritedSubdomains) {
+      List<EntityReference> inheritedSubdomains,
+      Map<UUID, List<EntityReference>> lineageDomainsByAsset) {
     /** Every old subdomain a re-homed asset held or inherited; search drops them all. */
     List<EntityReference> subdomainsLeft() {
       return Stream.concat(
@@ -1158,22 +1162,59 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
         List<CollectionDAO.EntityRelationshipRecord> assets,
         List<EntityReference> oldDomains,
         List<EntityReference> newDomains) {
-      Set<UUID> oldSubdomainIds = oldSubdomainIds(oldDomains, domainIds(oldDomains));
+      Set<UUID> oldDomainIds = domainIds(oldDomains);
+      Set<UUID> oldSubdomainIds = oldSubdomainIds(oldDomains, oldDomainIds);
+      // Read before any HAS rewrite: lineage was counted against each asset's effective domains.
+      Map<UUID, Set<UUID>> ownDomains = ownDomains(assets);
+      Map<UUID, Set<UUID>> inheritedDomains = inheritedDomains(assets, ownDomains.keySet());
       // With no old subdomains there is nothing to keep or strip; with no new domains there is
       // nowhere to re-home to, so subdomain assets keep their domains.
-      return oldSubdomainIds.isEmpty() || newDomains.isEmpty()
-          ? new DomainMovePlan(assets, Map.of(), List.of())
-          : planSubdomainMove(assets, oldSubdomainIds, domainIds(newDomains));
+      boolean keepSubdomains = oldSubdomainIds.isEmpty() || newDomains.isEmpty();
+      Map<UUID, List<EntityReference>> lineageDomains =
+          lineageDomainsByAsset(
+              newDomains.isEmpty() ? List.of(ownDomains) : List.of(ownDomains, inheritedDomains),
+              keepSubdomains ? oldDomainIds : union(oldDomainIds, oldSubdomainIds));
+      return keepSubdomains
+          ? new DomainMovePlan(assets, Map.of(), List.of(), lineageDomains)
+          : planSubdomainMove(
+              assets,
+              restrictedTo(ownDomains, oldSubdomainIds),
+              restrictedTo(inheritedDomains, oldSubdomainIds),
+              domainIds(newDomains),
+              lineageDomains);
+    }
+
+    /**
+     * Asset id -> the left domains its lineage counted toward. Cleared domains leave only the ones
+     * an asset holds (e.g. one inheriting D keeps inheriting it), so callers pass own domains only.
+     */
+    private static Map<UUID, List<EntityReference>> lineageDomainsByAsset(
+        List<Map<UUID, Set<UUID>>> effectiveDomains, Set<UUID> leftDomainIds) {
+      Map<UUID, Set<UUID>> leftByAsset = new HashMap<>();
+      effectiveDomains.forEach(byAsset -> leftByAsset.putAll(restrictedTo(byAsset, leftDomainIds)));
+      if (leftByAsset.isEmpty()) {
+        return Map.of();
+      }
+      Map<UUID, EntityReference> domainsById = domainsById(List.of(leftByAsset), Set.of());
+      return leftByAsset.entrySet().stream()
+          .collect(
+              Collectors.toMap(
+                  Map.Entry::getKey,
+                  left -> left.getValue().stream().map(domainsById::get).toList()));
+    }
+
+    private static Set<UUID> union(Set<UUID> first, Set<UUID> second) {
+      Set<UUID> union = new HashSet<>(first);
+      union.addAll(second);
+      return union;
     }
 
     private DomainMovePlan planSubdomainMove(
         List<CollectionDAO.EntityRelationshipRecord> assets,
-        Set<UUID> oldSubdomainIds,
-        Set<UUID> newDomainIds) {
-      Map<UUID, Set<UUID>> ownDomains = ownDomains(assets);
-      Map<UUID, Set<UUID>> heldByAsset = restrictedTo(ownDomains, oldSubdomainIds);
-      Map<UUID, Set<UUID>> inheritedByAsset =
-          restrictedTo(inheritedDomains(assets, ownDomains.keySet()), oldSubdomainIds);
+        Map<UUID, Set<UUID>> heldByAsset,
+        Map<UUID, Set<UUID>> inheritedByAsset,
+        Set<UUID> newDomainIds,
+        Map<UUID, List<EntityReference>> lineageDomains) {
       Map<UUID, EntityReference> domainsById =
           domainsById(List.of(heldByAsset, inheritedByAsset), newDomainIds);
       Map<UUID, String> fqnById = new HashMap<>();
@@ -1193,7 +1234,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
               .flatMap(Set::stream)
               .distinct()
               .map(domainsById::get)
-              .toList());
+              .toList(),
+          lineageDomains);
     }
 
     private static Set<UUID> coveredAssetIds(
@@ -1275,14 +1317,12 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
         assetsByType.computeIfAbsent(record.getType(), k -> new ArrayList<>()).add(record.getId());
       }
 
+      removeLeftDomainLineage(plan);
+
       for (EntityReference oldDomain : oldDomains) {
         for (Map.Entry<String, List<UUID>> entry : assetsByType.entrySet()) {
           String assetType = entry.getKey();
           List<UUID> assetIds = entry.getValue();
-
-          for (UUID assetId : assetIds) {
-            removeDomainLineage(assetId, assetType, oldDomain);
-          }
 
           daoCollection
               .relationshipDAO()
@@ -1318,12 +1358,21 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       }
     }
 
-    /** Only the subdomains each re-homed asset actually holds, so no other asset's lineage moves. */
+    /** Each re-homed asset leaves only the domains its lineage counted toward, once each. */
+    private void removeLeftDomainLineage(DomainMovePlan plan) {
+      for (CollectionDAO.EntityRelationshipRecord asset : plan.moving()) {
+        for (EntityReference domain :
+            plan.lineageDomainsByAsset().getOrDefault(asset.getId(), List.of())) {
+          removeDomainLineage(asset.getId(), asset.getType(), domain);
+        }
+      }
+    }
+
+    /** Only the subdomains each re-homed asset actually holds. */
     private void removeHeldSubdomains(DomainMovePlan plan) {
       for (CollectionDAO.EntityRelationshipRecord asset : plan.moving()) {
         for (EntityReference subdomain :
             plan.heldSubdomainsByAsset().getOrDefault(asset.getId(), List.of())) {
-          removeDomainLineage(asset.getId(), asset.getType(), subdomain);
           deleteRelationship(
               subdomain.getId(), DOMAIN, asset.getId(), asset.getType(), Relationship.HAS);
         }

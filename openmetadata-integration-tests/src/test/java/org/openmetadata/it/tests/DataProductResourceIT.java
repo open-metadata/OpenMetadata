@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
@@ -37,6 +38,7 @@ import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.domains.DataProductPortsView;
+import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Dashboard;
@@ -57,9 +59,11 @@ import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -72,6 +76,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for DataProduct entity operations.
@@ -791,6 +796,52 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     assertTrue(
         listOrEmpty(inheritor.getDomains()).stream()
             .allMatch(domain -> Boolean.TRUE.equals(domain.getInherited())));
+  }
+
+  @Test
+  void test_domainMoveKeepsParentDomainLineageOfAnotherAsset(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_lineage");
+    Domain emea = createSubDomain(ns, "emea_lineage", sales);
+    Domain target = createTestDomain(ns, "target_lineage");
+    Domain marketing = createTestDomain(ns, "marketing_lineage");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_lineage"))
+                .withDescription("Data product whose subdomain asset moves away")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table salesTable = createTestTable(ns, "sales_lineage_table", sales);
+    Table emeaTable = createTestTable(ns, "emea_lineage_table", emea);
+    Table targetTable = createTestTable(ns, "target_lineage_table", target);
+    addTableLineage(salesTable, targetTable);
+    addTableLineage(emeaTable, targetTable);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    moveDataProductDomain(product, marketing);
+
+    assertNotNull(
+        domainLineage(sales, target),
+        "Moving a subdomain asset must not drop the parent domain edge another asset supports");
+    assertNull(domainLineage(emea, target));
+  }
+
+  private void addTableLineage(Table from, Table to) {
+    SdkClients.adminClient()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(from.getEntityReference())
+                        .withToEntity(to.getEntityReference())));
+  }
+
+  private static Object domainLineage(Domain from, Domain to) {
+    return Entity.getCollectionDAO()
+        .relationshipDAO()
+        .getRecord(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal());
   }
 
   @Test
