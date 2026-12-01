@@ -24,5 +24,10 @@ all of which come from the user's browser.
 ## Consequences
 No IP is stored, so the feature adds no new class of personal data and needs no GeoIP database or
 external lookup. Deployments without a geo-adding proxy show "Unknown location". A session keeps
-its sign-in location after the user moves. Revisit if a deployment needs other header names (make
-them configurable) or if locations must refresh on token refresh.
+its sign-in location after the user moves.
+
+The server cannot tell a header the proxy set from one the client sent. Without a proxy that
+overwrites these headers, a client chooses its own session's location, so the location is a hint
+for recognising a device, not evidence of where a sign-in came from; the device list itself is what
+reveals an unknown session. Revisit by trusting one configured provider's headers (default none)
+if the location must be trustworthy, or if a deployment needs other header names.
