@@ -207,6 +207,21 @@ const InnerAutocomplete = ({
   const canCreateItem =
     context.allowsCreation &&
     (context.hideDropdown || context.visibleItemCount === 0);
+  // A field with no dropdown has nothing to open. An open combobox still
+  // aria-hides the rest of the page, and an open that lands after focus has
+  // moved on is never closed, hiding the next field.
+  const canOpen =
+    !context.hideDropdown &&
+    comboBoxStateContext !== null &&
+    !comboBoxStateContext.isOpen;
+  const isOpenWithoutDropdown =
+    context.hideDropdown && Boolean(comboBoxStateContext?.isOpen);
+
+  useEffect(() => {
+    if (isOpenWithoutDropdown) {
+      comboBoxStateContext?.close();
+    }
+  }, [isOpenWithoutDropdown, comboBoxStateContext]);
 
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const inputValue = event.currentTarget.value;
@@ -236,7 +251,7 @@ const InnerAutocomplete = ({
 
         break;
       case 'ArrowDown':
-        if (comboBoxStateContext && !comboBoxStateContext.isOpen) {
+        if (canOpen) {
           comboBoxStateContext.open();
         }
 
@@ -245,7 +260,7 @@ const InnerAutocomplete = ({
   };
 
   const handleInputMouseDown = (_event: React.MouseEvent<HTMLInputElement>) => {
-    if (comboBoxStateContext && !comboBoxStateContext.isOpen) {
+    if (canOpen) {
       comboBoxStateContext.open();
     }
   };
@@ -649,6 +664,15 @@ export const AutocompleteBase = ({
     return [...unloadedRows, ...filtered];
   }, [children, visibleIds, itemMap, unrenderedSelection]);
 
+  // A caller that searches the server keeps its own copy of the text; clearing only ours
+  // left it on the old query, so the reopened list showed that query's results.
+  const clearFilter = useCallback(() => {
+    setFilterText('');
+    if (filterText) {
+      onSearchChange?.('');
+    }
+  }, [filterText, onSearchChange]);
+
   const onRemove = useCallback(
     (keys: Set<Key>) => {
       const key = keys.values().next().value;
@@ -657,9 +681,9 @@ export const AutocompleteBase = ({
       }
       setInternalSelected((prev) => prev.filter((item) => item.id !== key));
       onItemCleared?.(key);
-      setFilterText('');
+      clearFilter();
     },
-    [onItemCleared]
+    [onItemCleared, clearFilter]
   );
 
   const onSelectionChange = (id: Key | null) => {
@@ -680,11 +704,12 @@ export const AutocompleteBase = ({
     if (!item) {
       return;
     }
+    // Cleared before the insert, so state the caller sets on insert is not reset by its search.
+    clearFilter();
     if (!selectedKeys.includes(id as string)) {
       setInternalSelected((prev) => [...prev, item]);
       onItemInserted?.(id);
     }
-    setFilterText('');
   };
 
   const onInputChange = useCallback(
@@ -704,6 +729,7 @@ export const AutocompleteBase = ({
       const alreadySelected = internalSelected.some(
         (item) => item.id === value
       );
+      clearFilter();
       if (!multiple) {
         setInternalSelected([newItem]);
         if (!alreadySelected) {
@@ -713,9 +739,8 @@ export const AutocompleteBase = ({
         setInternalSelected((prev) => [...prev, newItem]);
         onItemInserted?.(value);
       }
-      setFilterText('');
     },
-    [onItemInserted, multiple, internalSelected]
+    [onItemInserted, multiple, internalSelected, clearFilter]
   );
 
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -834,7 +859,7 @@ export const AutocompleteBase = ({
             allowsEmptyCollection
             inputValue={filterText}
             items={visibleItems}
-            menuTrigger="focus"
+            menuTrigger={hideDropdown ? 'manual' : 'focus'}
             selectedKey={null}
             onInputChange={onInputChange}
             onOpenChange={handleOpenChange}

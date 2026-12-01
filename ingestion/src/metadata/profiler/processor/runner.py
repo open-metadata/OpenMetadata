@@ -42,12 +42,14 @@ class PandasRunner:
     """
     Runner for pandas-based data quality tests.
 
-    This class extends list to maintain backwards compatibility with existing
-    validators that expect self.runner to be a List[DataFrame]. It also provides
-    access to the raw (unpartitioned, unsampled) dataset via the raw_dataset property.
+    This class is not a list subclass. It implements __iter__ and __call__ to
+    maintain backwards compatibility with existing validators that iterate over
+    self.runner as if it were a List[DataFrame]; indexing, slicing and other
+    list methods are not supported. It also provides access to the raw
+    (unpartitioned, unsampled) dataset via the raw_dataset property.
 
     Usage:
-        - self.runner[0], for df in self.runner: - works (backwards compatible)
+        - for df in self.runner, self.runner() - works (backwards compatible)
         - self.runner.dataset - returns the processed dataset (same as iterating)
         - self.runner.raw_dataset - returns the raw, unpartitioned/unsampled dataset
     """
@@ -76,7 +78,8 @@ class PandasRunner:
     def dataset(self) -> Iterator["DataFrame"]:
         """Get the processed dataset (may be partitioned/sampled).
 
-        Returns the runner itself as a list for API consistency with QueryRunner.
+        Returns an iterator over the dataframes, equivalent to calling
+        the runner, for API consistency with QueryRunner.
         """
         return self._dataset()
 
@@ -149,6 +152,31 @@ class QueryRunner:
     def table_name(self):
         """Table name attribute access"""
         return self.raw_dataset.__table__.name
+
+    def get_table_reference(self) -> str:
+        """Logical SQL reference to the unsampled physical table on the execution bind.
+
+        ADR:2026-10-30-rule-library-uses-runner-physical-table
+        """
+        table = self.raw_dataset
+        if not isinstance(table, Table):
+            table = getattr(table, "__table__", None)
+        if not isinstance(table, Table):
+            raise ValueError("Rule Library SQL requires a physical SQLAlchemy Table in raw_dataset")  # noqa: TRY004
+
+        connection = self.session.connection()
+        reference = str(
+            table.compile(
+                dialect=connection.dialect,
+                schema_translate_map=connection.get_execution_options().get("schema_translate_map") or {},
+                render_schema_translate=True,
+                compile_kwargs={"asfrom": True},
+            )
+        )
+        # TextClause's final compilation applies DBAPI percent escaping; keep this fragment logical.
+        if connection.dialect.paramstyle in {"format", "pyformat"}:
+            reference = reference.replace("%%", "%")
+        return reference
 
     @property
     def schema_name(self):
@@ -336,7 +364,7 @@ class QueryRunner:
             yield from rows
 
     def dispatch_query_select_first(self, *entities, **kwargs):
-        """Dispatch query to sample or all table.
+        """Alias for `select_first_from_sample`.
         Note: Kept for backward compatibility
 
         Args:

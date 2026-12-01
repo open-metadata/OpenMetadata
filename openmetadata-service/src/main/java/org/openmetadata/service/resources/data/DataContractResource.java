@@ -70,6 +70,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.RefreshFrequencyDeserializer;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
@@ -79,7 +80,7 @@ import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.datacontract.odcs.ODCSImportAnalyzer;
 import org.openmetadata.service.datacontract.odcs.ODCSImportIssues;
-import org.openmetadata.service.datacontract.odcs.ODCSLenientReader;
+import org.openmetadata.service.datacontract.odcs.ODCSImportService;
 import org.openmetadata.service.datacontract.odcs.ODCSNativeCustomProperties;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleExporter;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleImporter;
@@ -122,6 +123,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   private static final ObjectMapper YAML_MAPPER =
       new ObjectMapper(new YAMLFactory())
           .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .registerModule(RefreshFrequencyDeserializer.module())
           .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
 
   private final ODCSQualityRuleImporter qualityRuleImporter;
@@ -1436,10 +1438,8 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   public Response parseODCSYaml(
       @Context UriInfo uriInfo, @Context SecurityContext securityContext, String yamlContent) {
     try {
-      ObjectMapper yamlMapper = YAML_MAPPER;
-      JsonNode rootNode = yamlMapper.readTree(yamlContent);
-      ODCSConverter.normalizeODCSInput(rootNode);
-      ODCSDataContract odcs = yamlMapper.treeToValue(rootNode, ODCSDataContract.class);
+      JsonNode rootNode = YAML_MAPPER.readTree(yamlContent);
+      ODCSDataContract odcs = ODCSImportService.readOrReject(YAML_MAPPER, rootNode).contract();
 
       ODCSParseResult result = new ODCSParseResult();
       result.setName(odcs.getName());
@@ -1755,9 +1755,9 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   private record ODCSImportDocument(ODCSDataContract contract, JsonNode original) {}
 
   private static ODCSImportDocument readODCS(ObjectMapper mapper, String content, String format) {
-    JsonNode original = readTree(mapper, content, format);
-    return new ODCSImportDocument(
-        ODCSLenientReader.readOrReject(mapper, original.deepCopy()), original);
+    ODCSImportService.Document document =
+        ODCSImportService.readOrReject(mapper, readTree(mapper, content, format));
+    return new ODCSImportDocument(document.contract(), document.original());
   }
 
   private static JsonNode readTree(ObjectMapper mapper, String content, String format) {
@@ -1891,6 +1891,9 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     if (entityRef != null && entityRef.getId() != null) {
       try {
         existing = repository.loadEntityDataContract(entityRef);
+        if (existing != null) {
+          repository.setFieldsInternal(existing, repository.getPutFields());
+        }
       } catch (JsonParsingException e) {
         LOG.debug(
             "Could not read the stored contract for entity {}: {}",
