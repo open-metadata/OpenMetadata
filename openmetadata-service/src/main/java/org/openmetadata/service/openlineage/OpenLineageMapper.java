@@ -403,6 +403,7 @@ public class OpenLineageMapper {
         : StringUtils.defaultIfBlank(fieldInfo.getTransformationType(), null);
   }
 
+  // The lineage UI parses this format back (columnTransformation.utils.ts); keep them in step.
   private static String describeTransformation(InputFieldTransformation transformation) {
     StringBuilder function = new StringBuilder(transformation.getType().strip());
     if (StringUtils.isNotBlank(transformation.getSubtype())) {
