@@ -458,9 +458,7 @@ const CustomizeEntityHeaderPanel = ({
           items={pinned}
           renderEmptyState={() => (
             <EmptyListNote>
-              {t('label.no-entity-found', {
-                entity: t('label.property-plural'),
-              })}
+              {t('message.no-matching-properties-in-header')}
             </EmptyListNote>
           )}>
           {(property) => (
@@ -534,9 +532,7 @@ const CustomizeEntityHeaderPanel = ({
         </ul>
         {unpinned.length === 0 && (
           <EmptyListNote>
-            {t('label.no-entity-found', {
-              entity: t('label.property-plural'),
-            })}
+            {t('message.every-matching-property-in-header')}
           </EmptyListNote>
         )}
 

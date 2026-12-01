@@ -214,6 +214,34 @@ describe('EntityHeaderProperties', () => {
       ).toBeDisabled();
     });
 
+    it('says when every matching property is pinned, or none is', async () => {
+      const { panel } = await openPanel({
+        properties: [
+          ...standardProperties.map(({ id }) => id),
+          'extension.steward',
+        ],
+      });
+
+      expect(
+        within(panel).getByText('message.every-matching-property-in-header')
+      ).toBeVisible();
+      expect(
+        within(panel).queryByText('message.no-matching-properties-in-header')
+      ).not.toBeInTheDocument();
+
+      await user.type(
+        within(panel).getByTestId('header-property-search'),
+        'no such property'
+      );
+
+      expect(
+        within(panel).getByText('message.no-matching-properties-in-header')
+      ).toBeVisible();
+      expect(
+        within(panel).getByText('message.every-matching-property-in-header')
+      ).toBeVisible();
+    });
+
     it('narrows both lists by filter and search, without the fit marker', async () => {
       const { panel } = await openPanel();
 
