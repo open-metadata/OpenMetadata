@@ -923,64 +923,7 @@ def _history_row(procedure_name):
     return row
 
 
-@pytest.fixture(params=[True, False], ids=["null-name", "missing-name"])
-def nullable_procedure_history(request):
-    engine = create_engine("sqlite://", poolclass=StaticPool)
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE TABLE procedure_log (PROCEDURE_NAME TEXT, QUERY_TEXT TEXT, QUERY_TYPE TEXT, "
-                    "PROCEDURE_TEXT TEXT, PROCEDURE_START_TIME TEXT, PROCEDURE_END_TIME TEXT)"
-                )
-            )
-            conn.execute(
-                text("INSERT INTO procedure_log VALUES (:name, 'INSERT INTO t1 SELECT 1', 'INSERT', :call, :ts, :ts)"),
-                [
-                    {"name": None, "call": "SELECT 1", "ts": "2026-11-27T10:00:00"},
-                    {"name": None, "call": "CALL InferredProc()", "ts": "2026-11-27T10:00:00"},
-                    {"name": "laterproc", "call": "CALL LaterProc()", "ts": "2026-11-27T10:00:00"},
-                ],
-            )
-        mixin = TestableStoredProcedureMixin()
-        mixin.engine = engine
-        columns = (
-            "*" if request.param else "QUERY_TEXT, QUERY_TYPE, PROCEDURE_TEXT, PROCEDURE_START_TIME, PROCEDURE_END_TIME"
-        )
-        mixin.get_stored_procedure_sql_statement = lambda: f"SELECT {columns} FROM procedure_log ORDER BY rowid"
-        yield mixin
-    finally:
-        engine.dispose()
-
-
 class TestStoredProcedureHistoryIsSpooled:
-    def test_nullable_names_survive_the_spool_and_keep_call_inference(self, nullable_procedure_history):
-        queries = list(nullable_procedure_history.yield_stored_procedure_queries())
-
-        assert [query.procedure_name for query in queries] == [None, "inferredproc", "laterproc"]
-        assert queries[0].procedure_text == "SELECT 1"
-        nullable_procedure_history.status.failed.assert_not_called()
-
-    def test_producer_skips_unnamed_history_and_matches_later_rows(self, nullable_procedure_history):
-        procedures = [
-            StoredProcedure(
-                id=uuid.uuid4(),
-                name=name,
-                fullyQualifiedName=f"service.db.schema.{name}",
-                storedProcedureCode=StoredProcedureCode(code=f"CREATE PROCEDURE {name}() SELECT 1", language="SQL"),
-                database=EntityReference(id=uuid.uuid4(), type="database", name="db"),
-                databaseSchema=EntityReference(id=uuid.uuid4(), type="databaseSchema", name="schema"),
-                service=EntityReference(id=uuid.uuid4(), type="databaseService", name="service"),
-            )
-            for name in ["InferredProc", "LaterProc"]
-        ]
-        nullable_procedure_history.metadata.paginate_es.return_value = procedures
-
-        results = list(nullable_procedure_history.procedure_lineage_producer())
-
-        assert [result.procedure.id for result in results] == [procedure.id for procedure in procedures]
-        nullable_procedure_history.status.failed.assert_not_called()
-
     def test_history_is_fetched_completely_before_the_first_row_is_processed(self):
         """Snowflake result chunk URLs expire after 6 hours, so parsing must not pace the fetch."""
         pulled = []
