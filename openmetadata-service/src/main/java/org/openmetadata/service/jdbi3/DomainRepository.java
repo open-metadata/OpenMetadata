@@ -75,6 +75,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.IntakeFormValidator;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public class DomainRepository extends EntityRepository<Domain> {
@@ -629,8 +630,7 @@ public class DomainRepository extends EntityRepository<Domain> {
     }
   }
 
-  // Evicts every user's cached context, here and on peers, once the delete has committed. Cached
-  // domains and defaultDomain are matched by FQN, so a same-named domain created later would
+  // Cached domains and defaultDomain are matched by FQN, so a same-named domain created later would
   // otherwise grant a former member its assets.
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
@@ -642,9 +642,17 @@ public class DomainRepository extends EntityRepository<Domain> {
     }
     return () -> {
       try (parentLifecycle) {
-        UserRepository.evictNowAndAfterCommit(SubjectCache::invalidateAllUserContextsEverywhere);
+        dropUserContextsNowAndEverywhereAfterCommit();
       }
     };
+  }
+
+  // Cached user contexts hold domain FQNs, which a rename or delete changes. This pod drops them
+  // now; every pod drops them once the change commits, as a peer told earlier could reload the
+  // old rows.
+  private static void dropUserContextsNowAndEverywhereAfterCommit() {
+    SubjectCache.invalidateAllUserContexts();
+    PostCommitActionQueue.runOrDefer(SubjectCache::invalidateAllUserContextsEverywhere);
   }
 
   @Override
@@ -968,9 +976,8 @@ public class DomainRepository extends EntityRepository<Domain> {
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.DOMAIN, renamedDomains);
       EntityRepository.finishInvalidateCacheForRenameCascade(
           Entity.DATA_PRODUCT, renamedDataProducts);
-      // Cached authorization contexts hold the old FQN that hasDomain() matches on; evict again
-      // after commit so a load overlapping this transaction cannot re-cache it
-      UserRepository.evictNowAndAfterCommit(SubjectCache::invalidateAllUserContextsEverywhere);
+      // Cached authorization contexts hold the old FQN that hasDomain() matches on
+      dropUserContextsNowAndEverywhereAfterCommit();
     }
 
     private void invalidateDomainReferencers(UUID domainId) {
