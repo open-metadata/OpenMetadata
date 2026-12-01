@@ -24,7 +24,10 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { Column, DataType } from '../../../generated/entity/data/table';
-import { ContractExecutionStatus } from '../../../generated/entity/datacontract/dataContractResult';
+import {
+  ContractExecutionStatus,
+  DataContractResult,
+} from '../../../generated/entity/datacontract/dataContractResult';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import { UNTOUCHED } from '../fixtures/dataAssets';
 import {
@@ -61,9 +64,18 @@ const TABLE_REF = {
 };
 const CONTRACT_FQN = `${TABLE_FQN}.dataContract_schema_contract`;
 
-/** Mounts the table page with `columns`, then opens its Contract tab. */
-const mountTable = async (columns: Column[], contract?: DataContract) => {
+/**
+ * Mounts the table page with `columns`, then opens its Contract tab. The
+ * contract's latest result is seeded first: the tab reads it once, as it
+ * renders.
+ */
+const mountTable = async (
+  columns: Column[],
+  contract?: DataContract,
+  latest?: DataContractResult
+) => {
   const server = serveDataContracts(TABLE_REF, contract);
+  server.setLatestResult(latest);
   await mountEntityPage(
     {
       ...entityConfig('Table'),
@@ -251,27 +263,30 @@ describe('Contract schema', suiteTimeout(120_000), () => {
     let server: ContractServer;
 
     beforeEach(async () => {
-      server = await mountTable([...renamed, kept], {
-        id: CONTRACT_ID,
-        name: 'schema_contract',
-        fullyQualifiedName: CONTRACT_FQN,
-        entity: TABLE_REF,
-        schema: [old0, old1, kept],
-        latestResult: {
-          resultId: '0a8f0c1e-0000-4000-8000-00000000c101',
-          status: ContractExecutionStatus.Failed,
-          timestamp: 1_767_225_600_000,
+      server = await mountTable(
+        [...renamed, kept],
+        {
+          id: CONTRACT_ID,
+          name: 'schema_contract',
+          fullyQualifiedName: CONTRACT_FQN,
+          entity: TABLE_REF,
+          schema: [old0, old1, kept],
+          latestResult: {
+            resultId: '0a8f0c1e-0000-4000-8000-00000000c101',
+            status: ContractExecutionStatus.Failed,
+            timestamp: 1_767_225_600_000,
+          },
         },
-      });
-      server.setLatestResult({
-        ...contractResult(CONTRACT_FQN, ContractExecutionStatus.Failed),
-        schemaValidation: {
-          total: 3,
-          passed: 1,
-          failed: 2,
-          failedFields: [old0.name, old1.name],
-        },
-      });
+        {
+          ...contractResult(CONTRACT_FQN, ContractExecutionStatus.Failed),
+          schemaValidation: {
+            total: 3,
+            passed: 1,
+            failed: 2,
+            failedFields: [old0.name, old1.name],
+          },
+        }
+      );
     }, scaled(90_000));
 
     test('Operation on Old Schema Columns Contract', async () => {

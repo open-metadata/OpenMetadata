@@ -31,6 +31,8 @@ import {
   DataContract,
   EntityStatus,
 } from '../../../generated/entity/data/dataContract';
+import { Column } from '../../../generated/entity/data/table';
+import { Topic } from '../../../generated/entity/data/topic';
 import { ContractExecutionStatus } from '../../../generated/entity/datacontract/dataContractResult';
 import {
   entityConfig,
@@ -63,6 +65,7 @@ import {
   rule,
   saveButton,
   saveSemantic,
+  selectAll,
   semanticCard,
   setPageSelected,
   startNewContract,
@@ -82,10 +85,33 @@ const OWNER_REF = {
 const OWNER_IS = `{"and":[{"some":[{"var":"owners"},{"==":[{"var":"fullyQualifiedName"},"${OWNER.fullyQualifiedName}"]}]}]}`;
 const DESCRIPTION_IS_SET = '{"!=":[{"var":"description"},null]}';
 
+/**
+ * The types whose contract has a Schema tab
+ * (DataContractUtils.getDataContractTabByEntity); the spec's
+ * `entitySupportsSchema` lists the same four.
+ */
+const SCHEMA_TYPES = new Set<EntityLabel>([
+  'Table',
+  'Topic',
+  'DashboardDataModel',
+  'ApiEndpoint',
+]);
+
+/** The fields the Schema tab lists for an asset: columns, or schema fields. */
+const schemaFieldsOf = (asset: EntityLike) =>
+  (asset.columns ??
+    asset.messageSchema?.schemaFields ??
+    (asset as { responseSchema?: Topic['messageSchema'] }).responseSchema
+      ?.schemaFields ??
+    []) as Column[];
+
+const fqnsOf = (fields?: { fullyQualifiedName?: string }[]) =>
+  (fields ?? []).map((field) => field.fullyQualifiedName);
+
 /** A saved contract, as the server returns it, for the steps that start from one. */
 const savedContract = (
   entity: { id: string; type: string; fullyQualifiedName?: string },
-  withSchema: boolean
+  schema?: Column[]
 ): DataContract => ({
   id: CONTRACT_ID,
   name: 'orders_contract',
@@ -104,7 +130,7 @@ const savedContract = (
       rule: `{"and":[{"some":[{"var":"owners"},{"==":[{"var":"fullyQualifiedName"},"${OWNER.fullyQualifiedName}"]}]},{"!=":[{"var":"description"},null]}]}`,
     },
   ],
-  ...(withSchema && { schema: [] }),
+  ...(schema && { schema }),
   version: 0.1,
   deleted: false,
 });
@@ -179,7 +205,9 @@ export const describeContractLifecycle = (label: EntityLabel) => {
     let server: ContractServer;
     let entity: { id: string; type: string; fullyQualifiedName?: string };
 
-    const mount = async (seed?: (e: typeof entity) => DataContract) => {
+    const mount = async (
+      seed?: (e: typeof entity, asset: EntityLike) => DataContract
+    ) => {
       const made = config.make();
       entity = {
         id: made.id,
@@ -188,7 +216,7 @@ export const describeContractLifecycle = (label: EntityLabel) => {
         fullyQualifiedName: (made as { fullyQualifiedName?: string })
           .fullyQualifiedName,
       };
-      server = serveDataContracts(entity, seed?.(entity));
+      server = serveDataContracts(entity, seed?.(entity, made));
       serveSuggestions({ user: USERS, team: TEAMS });
       const mounted = await mountEntityPage(config, ADMIN);
       await openContractTab();
@@ -206,10 +234,20 @@ export const describeContractLifecycle = (label: EntityLabel) => {
       await userEvent.click(editorTab('Terms of Service'));
       await typeInEditor('Terms the consumers accept');
 
-      const hasSchema = editorTab('Schema').query() !== null;
+      // The tab exists exactly for the types that have one.
+      const hasSchema = SCHEMA_TYPES.has(label);
+      let shownFields: (string | null)[] = [];
       if (hasSchema) {
         await userEvent.click(editorTab('Schema'));
         await setPageSelected(true);
+        shownFields = page
+          .getByCSS('[data-row-key]')
+          .elements()
+          .map((row) => row.getAttribute('data-row-key'));
+
+        expect(shownFields).not.toHaveLength(0);
+      } else {
+        expect(editorTab('Schema').query()).toBeNull();
       }
 
       await userEvent.click(editorTab('Semantics'));
@@ -258,6 +296,8 @@ export const describeContractLifecycle = (label: EntityLabel) => {
         owners: [expect.objectContaining({ id: OWNER.id, type: 'user' })],
         termsOfUse: '<p>Terms the consumers accept</p>',
       });
+      // Every field the page listed, and none for a type without a schema.
+      expect(fqnsOf(created.schema)).toEqual(shownFields);
       expect(created.semantics).toHaveLength(1);
       expect(JSON.parse(created.semantics?.[0].rule ?? '')).toEqual({
         and: [JSON.parse(OWNER_IS).and[0], JSON.parse(DESCRIPTION_IS_SET)],
@@ -273,7 +313,7 @@ export const describeContractLifecycle = (label: EntityLabel) => {
     });
 
     test('a run shows the semantics status on the tab and in the header', async () => {
-      const { reload } = await mount((e) => savedContract(e, false));
+      const { reload } = await mount((e) => savedContract(e));
       server.setLatestResult(
         contractResult(
           `${entity.fullyQualifiedName}.dataContract_orders_contract`,
@@ -298,7 +338,7 @@ export const describeContractLifecycle = (label: EntityLabel) => {
     });
 
     test('YAML view and the native and ODCS exports', async () => {
-      await mount((e) => savedContract(e, false));
+      await mount((e) => savedContract(e));
       await userEvent.click(page.getByTestId('contract-view-switch-tab-yaml'));
       const code = page.getByTestId('code-mirror-container');
 
@@ -325,7 +365,12 @@ export const describeContractLifecycle = (label: EntityLabel) => {
     });
 
     test('edit the details, schema and semantics', async () => {
-      await mount((e) => savedContract(e, false));
+      await mount((e, asset) =>
+        savedContract(
+          e,
+          SCHEMA_TYPES.has(label) ? schemaFieldsOf(asset) : undefined
+        )
+      );
       await pickAction('contract-edit-button');
 
       await expect.element(saveButton()).toBeDisabled();
@@ -333,6 +378,17 @@ export const describeContractLifecycle = (label: EntityLabel) => {
       await fillContractName('Orders contract v2');
       await typeInEditor('Modified Data Contract Description');
       await pickOwner(USERS[1].displayName);
+
+      // The saved fields show as selected; clearing them drops the schema.
+      if (SCHEMA_TYPES.has(label)) {
+        await userEvent.click(editorTab('Schema'));
+
+        await expect
+          .poll(() => (selectAll().element() as HTMLInputElement).checked)
+          .toBe(true);
+
+        await setPageSelected(false);
+      }
 
       await userEvent.click(editorTab('Semantics'));
       await userEvent.click(
@@ -360,6 +416,12 @@ export const describeContractLifecycle = (label: EntityLabel) => {
       expect(JSON.parse(server.current()?.semantics?.[0].rule ?? '')).toEqual(
         JSON.parse(OWNER_IS)
       );
+      // The new owner is added to the one the contract had.
+      expect(server.current()?.owners?.map((owner) => owner.id)).toEqual([
+        OWNER.id,
+        USERS[1].id,
+      ]);
+      expect(server.current()?.schema ?? []).toEqual([]);
 
       await expect
         .element(page.getByTestId('contract-title'))
@@ -367,10 +429,13 @@ export const describeContractLifecycle = (label: EntityLabel) => {
       await expect
         .element(page.getByText('Modified Data Contract Description'))
         .toBeVisible();
+      await expect
+        .element(page.getByTestId('schema-table-card'))
+        .not.toBeInTheDocument();
     });
 
     test('delete, then import from ODCS and OpenMetadata YAML', async () => {
-      await mount((e) => savedContract(e, false));
+      await mount((e) => savedContract(e));
       await pickAction('delete-contract-button');
       await userEvent.click(page.getByTestId('confirm-button'));
 
