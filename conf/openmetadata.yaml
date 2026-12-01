@@ -703,6 +703,9 @@ llmConfiguration:
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
     modelId: ${LLM_GOOGLE_MODEL_ID:-"gemini-2.5-flash"}
+    # Set vertexProject to use Vertex AI with Application Default Credentials for Google embeddings.
+    vertexProject: ${LLM_GOOGLE_VERTEX_PROJECT:-""}
+    vertexLocation: ${LLM_GOOGLE_VERTEX_LOCATION:-"us-central1"}
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}
   anthropic:
     apiKey: ${LLM_ANTHROPIC_API_KEY:-""}
@@ -710,8 +713,8 @@ llmConfiguration:
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
-  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey). The embedding provider may differ
-  # from the chat provider above.
+  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey or Vertex AI settings).
+  # The embedding provider may differ from the chat provider above.
   embeddings:
     provider: ${EMBEDDING_PROVIDER:-bedrock}  # bedrock | openai | google | djl
     maxConcurrentRequests: ${MAX_CONCURRENT_EMBEDDING_REQUESTS:-10}
@@ -824,8 +827,12 @@ pipelineServiceClientConfiguration:
     useOMJobOperator: ${USE_OMJOB_OPERATOR:-"true"}
 
 
-# no_encryption_at_rest is the default value, and it does what it says. Please read the manual on how
-# to secure your instance of OpenMetadata with TLS and encryption at rest.
+# Fernet key that encrypts the secrets stored in the database. Set FERNET_KEY to a key of your own,
+# for example the output of `openssl rand -base64 32`. While the keys include the default below, the
+# server logs an error on every start and the Health Check page reports it. To change the key of a
+# deployment that already stores secrets, follow docs/fernet-key-rotation.md: the servers learn the
+# new key, `rotate-fernet-key --apply` re-encrypts the stored secrets, then the old key is removed.
+# no_encryption_at_rest turns encryption off.
 fernetConfiguration:
   fernetKey: ${FERNET_KEY:-jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=}
 
@@ -1012,6 +1019,21 @@ cache:
   entityTtlSeconds: ${CACHE_ENTITY_TTL:-172800}             # 48 hour for entities
   relationshipTtlSeconds: ${CACHE_RELATIONSHIP_TTL:-172800} # 48 hour for relationships
   tagTtlSeconds: ${CACHE_TAG_TTL:-172800}                   # 48 hour for tags
+
+  # Memory & payload controls
+  # Compress entity and read-bundle JSON at/above this UTF-8 byte threshold. Set to 0 to disable
+  # (recommended temporarily during rolling upgrades from pods without om:gz1: decode support).
+  compressionThresholdBytes: ${CACHE_COMPRESSION_THRESHOLD_BYTES:-2048}
+  # Skip caching individual entity/bundle entries larger than this post-compression size (bytes). 0 = unlimited.
+  maxEntrySizeBytes: ${CACHE_MAX_ENTRY_SIZE_BYTES:-0}
+  # Do not populate Redis on createOrUpdate lookup misses (prevents ingestion sweeps filling Redis with cold entities).
+  populateOnUpsert: ${CACHE_POPULATE_ON_UPSERT:-false}
+  # Comma-separated entity types to exclude from Redis entity, read-bundle, tag, owner, domain,
+  # CONTAINS-parent, and warmup caches (e.g. "table,testCase").
+  excludedEntityTypes: ${CACHE_EXCLUDED_ENTITY_TYPES:-}
+  # Session store backend: auto (Redis when provider=redis), jdbc (keep sessions in DB), or redis.
+  # Changing this switches to an empty store: update all pods together and expect one forced sign-in.
+  sessionStore: ${CACHE_SESSION_STORE:-auto}
 
   # Redis configuration
   redis:
