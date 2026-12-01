@@ -302,33 +302,36 @@ describe('ColumnGrid column name click', () => {
     orderIdRows.forEach((row) => expect(getRowCheckbox(row)).not.toBeChecked());
   });
 
-  it('edits the checked rows again from Edit after a column-name drawer is cancelled', async () => {
+  it('drops a cancelled column-name edit and lets Edit target the checked rows again', async () => {
     mockGetColumnGrid.mockResolvedValue(GRID_WITH_GROUP);
 
     renderGrid();
 
+    const getDisplayNameInput = () =>
+      screen.getByTestId('display-name-input').querySelector('input');
+    const openOrderIdDrawer = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'order_id (2)' }));
+
+      return screen.findByDisplayValue(
+        '2 label.column-lowercase-plural label.selected-lowercase'
+      );
+    };
+
     const checkedRow = await screen.findByTestId('column-row-customer_id');
     fireEvent.click(getRowCheckbox(checkedRow) as Element);
-    fireEvent.click(
-      within(screen.getByTestId('column-row-order_id')).getByRole('button', {
-        name: 'order_id (2)',
-      })
-    );
-    await screen.findByDisplayValue(
-      '2 label.column-lowercase-plural label.selected-lowercase'
-    );
-    fireEvent.change(
-      screen
-        .getByTestId('display-name-input')
-        .querySelector('input') as Element,
-      { target: { value: 'Order' } }
-    );
+    await openOrderIdDrawer();
+    fireEvent.change(getDisplayNameInput() as Element, {
+      target: { value: 'Order' },
+    });
     fireEvent.click(screen.getByTestId('cancel-btn'));
     fireEvent.click(screen.getByTestId('edit-button'));
 
     expect(await screen.findByDisplayValue('customer_id')).toBeInTheDocument();
-    expect(
-      screen.getByTestId('display-name-input').querySelector('input')
-    ).not.toHaveValue('Order');
+    expect(getDisplayNameInput()).toHaveValue('');
+
+    fireEvent.click(screen.getByTestId('cancel-btn'));
+    await openOrderIdDrawer();
+
+    expect(getDisplayNameInput()).toHaveValue('');
   });
 });
