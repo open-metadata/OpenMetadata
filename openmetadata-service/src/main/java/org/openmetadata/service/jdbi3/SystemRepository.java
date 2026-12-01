@@ -2081,7 +2081,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
     FieldError error = null;
     if (provider == AuthProvider.SAML && authConfig.getSamlConfiguration() != null) {
       error = SamlValidator.validateSecurityConfiguration(authConfig.getSamlConfiguration());
-    } else if (provider != null && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+    } else if (SecurityConfigurationManager.isOidcProvider(provider)
+        && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+      // Only an OIDC provider uses the OIDC block: one left over from an earlier setup is not
+      // shown on the LDAP or Basic page, so it must not block their saves.
       error =
           AuthenticationCodeFlowHandler.unusableClientAuthentication(
                   authConfig.getOidcConfiguration())
