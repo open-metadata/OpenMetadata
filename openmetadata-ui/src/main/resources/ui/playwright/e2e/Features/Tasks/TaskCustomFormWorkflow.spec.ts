@@ -537,7 +537,9 @@ test.describe.serial(
         );
 
         if (await editAcceptDropdown.isVisible().catch(() => false)) {
-          await page.getByTestId('edit-accept-task-trigger').click();
+          await editAcceptDropdown
+            .getByTestId('edit-accept-task-action-trigger')
+            .click();
           await page.getByTestId('task-action-menu-item-edit').click();
         } else {
           const workflowActionButton = page.getByTestId(
