@@ -1,8 +1,10 @@
 package org.openmetadata.service.glossary;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.List;
+import java.util.stream.Stream;
 import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
@@ -31,6 +33,43 @@ public final class GlossaryTermPropertyImpacts {
             .filter(definition -> definition.getName().equals(name))
             .allMatch(GlossaryTermPropertyResolver::isInheritable);
     return reachesBelow ? impactBelow(scopeFqn, name) : empty();
+  }
+
+  /**
+   * The impact of the property {@code name} on the owning term and the terms below it. The owner
+   * counts because a required value or a deletion reaches its own entry too.
+   */
+  public GlossaryTermPropertyImpact impactOnTerm(final GlossaryTerm owner, final String name) {
+    final GlossaryTermPropertyImpact below =
+        impact(owner.getFullyQualifiedName(), name, owner.getPropertyDefinitions());
+    return withOwner(below, owner, name);
+  }
+
+  static GlossaryTermPropertyImpact withOwner(
+      final GlossaryTermPropertyImpact below, final GlossaryTerm owner, final String name) {
+    if (Boolean.TRUE.equals(owner.getDeleted())) {
+      return below;
+    }
+    final boolean holdsValue =
+        owner.getPropertyValues() != null && !nullOrEmpty(owner.getPropertyValues().get(name));
+    return holdsValue
+        ? new GlossaryTermPropertyImpact()
+            .withTermsWithValues(below.getTermsWithValues() + 1)
+            .withTermsWithValuesSample(withOwnerFirst(owner, below.getTermsWithValuesSample()))
+            .withTermsMissingValue(below.getTermsMissingValue())
+            .withTermsMissingValueSample(below.getTermsMissingValueSample())
+        : new GlossaryTermPropertyImpact()
+            .withTermsWithValues(below.getTermsWithValues())
+            .withTermsWithValuesSample(below.getTermsWithValuesSample())
+            .withTermsMissingValue(below.getTermsMissingValue() + 1)
+            .withTermsMissingValueSample(withOwnerFirst(owner, below.getTermsMissingValueSample()));
+  }
+
+  private static List<EntityReference> withOwnerFirst(
+      final GlossaryTerm owner, final List<EntityReference> sample) {
+    return Stream.concat(Stream.of(owner.getEntityReference()), sample.stream())
+        .limit(TermPropertyViolations.SAMPLE_LIMIT)
+        .toList();
   }
 
   private GlossaryTermPropertyImpact impactBelow(final String fqn, final String name) {

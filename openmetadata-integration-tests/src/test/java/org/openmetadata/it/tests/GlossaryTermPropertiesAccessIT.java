@@ -155,9 +155,10 @@ class GlossaryTermPropertiesAccessIT {
 
     GlossaryTermPropertyImpact impact = impact(admin, fixture.customer(), "regulatoryScope");
 
-    assertEquals(1, impact.getTermsWithValues());
+    assertEquals(2, impact.getTermsWithValues());
     assertEquals(
-        List.of(fixture.phone().getFullyQualifiedName()),
+        List.of(
+            fixture.customer().getFullyQualifiedName(), fixture.phone().getFullyQualifiedName()),
         impact.getTermsWithValuesSample().stream()
             .map(ref -> ref.getFullyQualifiedName())
             .toList());
@@ -170,16 +171,33 @@ class GlossaryTermPropertiesAccessIT {
   }
 
   @Test
-  void impactIsZeroForALocalPropertyAndPreviewsAnUndeclaredName(TestNamespace ns) {
+  void impactOfALocalPropertyCountsOnlyTheOwnerAndPreviewsAnUndeclaredName(TestNamespace ns) {
     Fixture fixture = fixture(ns, glossary(ns, "impactlocal", null));
 
     GlossaryTermPropertyImpact local = impact(admin, fixture.customer(), "region");
     GlossaryTermPropertyImpact undeclared = impact(admin, fixture.customer(), "nope");
 
-    assertEquals(0, local.getTermsWithValues());
+    assertEquals(1, local.getTermsWithValues());
     assertEquals(0, local.getTermsMissingValue());
     assertEquals(0, undeclared.getTermsWithValues());
-    assertEquals(2, undeclared.getTermsMissingValue());
+    assertEquals(3, undeclared.getTermsMissingValue());
+  }
+
+  @Test
+  void anOwnerWithoutAValueCountsAsMissingAndIsSampledFirst(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "impactowner", null));
+    patch(admin, fixture.customer(), removeOp("/propertyValues/regulatoryScope"));
+
+    GlossaryTermPropertyImpact impact = impact(admin, fixture.customer(), "regulatoryScope");
+
+    assertEquals(1, impact.getTermsWithValues());
+    assertEquals(2, impact.getTermsMissingValue());
+    assertEquals(
+        List.of(
+            fixture.customer().getFullyQualifiedName(), fixture.mobile().getFullyQualifiedName()),
+        impact.getTermsMissingValueSample().stream()
+            .map(ref -> ref.getFullyQualifiedName())
+            .toList());
   }
 
   @Test
@@ -194,7 +212,7 @@ class GlossaryTermPropertiesAccessIT {
 
     assertEquals(23, impact.getTermsWithValues());
     assertEquals(20, impact.getTermsWithValuesSample().size());
-    assertEquals(0, impact.getTermsMissingValue());
+    assertEquals(1, impact.getTermsMissingValue());
   }
 
   @Test
@@ -202,7 +220,7 @@ class GlossaryTermPropertiesAccessIT {
     Fixture fixture = fixture(ns, glossary(ns, "impactzero", null));
     patch(admin, fixture.phone(), removeOp("/propertyValues/regulatoryScope"));
 
-    assertEquals(0, impact(admin, fixture.customer(), "regulatoryScope").getTermsWithValues());
+    assertEquals(1, impact(admin, fixture.customer(), "regulatoryScope").getTermsWithValues());
   }
 
   @Test
@@ -309,7 +327,7 @@ class GlossaryTermPropertiesAccessIT {
     GlossaryTerm read = withEffective(viewer, fixture.mobile());
 
     assertEquals(1, read.getEffectiveProperties().size());
-    assertEquals(1, impact(viewer, fixture.customer(), "regulatoryScope").getTermsWithValues());
+    assertEquals(2, impact(viewer, fixture.customer(), "regulatoryScope").getTermsWithValues());
   }
 
   @Test
