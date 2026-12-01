@@ -562,6 +562,10 @@ const GlossaryV1 = ({
       {isEditModalOpen && (
         <GlossaryTermDrawer
           editMode={editMode}
+          glossaryFQN={
+            activeGlossaryTerm?.glossary?.fullyQualifiedName ??
+            (isGlossaryActive ? selectedData.fullyQualifiedName : undefined)
+          }
           glossaryTermFQN={activeGlossaryTerm?.fullyQualifiedName}
           onCancel={handleGlossaryTermDrawerClose}
           onSave={handleGlossaryTermSave}

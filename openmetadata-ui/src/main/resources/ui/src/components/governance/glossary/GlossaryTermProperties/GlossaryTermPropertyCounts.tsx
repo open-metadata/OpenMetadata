@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
 import { Box, Typography } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
@@ -25,22 +24,23 @@ const GlossaryTermPropertyCounts = ({
   effectiveProperties,
 }: GlossaryTermPropertyCountsProps) => {
   const { t } = useTranslation();
-  const { own, inherited } = getPropertyCounts(effectiveProperties);
+  const { set, missing } = getPropertyCounts(effectiveProperties);
 
-  if (own + inherited === 0) {
+  if ((effectiveProperties ?? []).length === 0) {
     return <Typography color="secondary">{NO_DATA_PLACEHOLDER}</Typography>;
   }
 
   return (
     <Box data-testid="glossary-term-property-counts" direction="col">
-      {own > 0 && (
-        <Typography size="text-sm">
-          {t('label.count-own', { count: own })}
-        </Typography>
-      )}
-      {inherited > 0 && (
-        <Typography color="secondary" size="text-xs">
-          {t('label.count-inherited', { count: inherited })}
+      <Typography size="text-sm">
+        {t('label.count-set', { count: set })}
+      </Typography>
+      {missing > 0 && (
+        <Typography
+          color="danger"
+          data-testid="glossary-term-property-missing-count"
+          size="text-xs">
+          {t('label.count-missing', { count: missing })}
         </Typography>
       )}
     </Box>

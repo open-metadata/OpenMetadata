@@ -14,6 +14,8 @@ import { useTranslation } from 'react-i18next';
 import { GlossaryTermPropertyDatatype } from '../../../../generated/type/glossaryTermProperty';
 import { GlossaryTermPropertyValueInputProps } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
 import GlossaryTermPropertyDateValue from './GlossaryTermPropertyDateValue';
+import GlossaryTermPropertyMarkdownValue from './GlossaryTermPropertyMarkdownValue';
+import GlossaryTermPropertyReferenceValue from './GlossaryTermPropertyReferenceValue';
 import GlossaryTermPropertySelectValue from './GlossaryTermPropertySelectValue';
 import GlossaryTermPropertyTextValue from './GlossaryTermPropertyTextValue';
 
@@ -28,6 +30,12 @@ const GlossaryTermPropertyValueInput = (
   };
   const { datatype, multiValued } = props.property;
 
+  if (datatype === GlossaryTermPropertyDatatype.Markdown) {
+    return <GlossaryTermPropertyMarkdownValue {...props} />;
+  }
+  if (datatype === GlossaryTermPropertyDatatype.EntityReference) {
+    return <GlossaryTermPropertyReferenceValue {...props} />;
+  }
   if (datatype === GlossaryTermPropertyDatatype.Boolean) {
     return <GlossaryTermPropertySelectValue {...props} />;
   }

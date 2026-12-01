@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useForm } from 'react-hook-form';
 import { InheritedPropertyEntry } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
@@ -31,7 +31,15 @@ const inherited = [
       enumValues: ['GDPR', 'CCPA'],
     },
     declaredBy: { id: 'c', name: 'Customer', type: 'glossaryTerm' },
-    values: ['GDPR'],
+  },
+  {
+    property: {
+      name: 'steward',
+      displayName: 'Steward',
+      datatype: 'string',
+      required: true,
+    },
+    declaredBy: { id: 'g', name: 'Sales', type: 'glossary' },
   },
 ] as unknown as InheritedPropertyEntry[];
 
@@ -43,7 +51,7 @@ const Harness = () => {
   });
 
   return (
-    <form onSubmit={form.handleSubmit(onSubmit)}>
+    <form noValidate onSubmit={form.handleSubmit(onSubmit)}>
       <GlossaryTermPropertiesFormSection
         form={form}
         inheritedProperties={inherited}
@@ -60,23 +68,24 @@ describe('GlossaryTermPropertiesFormSection', () => {
 
   beforeEach(() => onSubmit.mockClear());
 
-  it('lists what the term inherits with its source and value', () => {
+  it('lists what the term gets with its source and an empty value field', () => {
     render(<Harness />);
 
     const row = screen.getByTestId('inherited-property-regulatoryScope');
+    const fromGlossary = screen.getByTestId('inherited-property-steward');
 
     expect(row).toHaveTextContent('Regulatory scope');
-    expect(row).toHaveTextContent('GDPR');
     expect(row).toHaveTextContent('Customer');
+    expect(fromGlossary).toHaveTextContent('label.from-glossary');
     expect(
       screen.getByText('message.glossary-term-properties-create-note')
     ).toBeInTheDocument();
   });
 
-  it('overrides an inherited value inline and sends it as a property value', async () => {
+  it('sends a value typed for a property from above, with no definition', async () => {
     render(<Harness />);
 
-    await user.click(screen.getByTestId('override-inherited-regulatoryScope'));
+    await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(
       screen.getByRole('button', { name: /label.value-for-this-term/ })
     );
@@ -95,48 +104,33 @@ describe('GlossaryTermPropertiesFormSection', () => {
       inheritedProperties: inherited,
     });
 
-    expect(payload.propertyValues).toEqual({ regulatoryScope: ['CCPA'] });
+    expect(payload.propertyValues).toEqual({
+      steward: ['Ana'],
+      regulatoryScope: ['CCPA'],
+    });
     expect(payload).not.toHaveProperty('propertyDefinitions');
   });
 
-  it('reverts an override back to the inherited value', async () => {
+  it('blocks submit until a required property from above has a value', async () => {
     render(<Harness />);
 
-    await user.click(screen.getByTestId('override-inherited-regulatoryScope'));
-    await user.click(
-      screen.getByRole('button', { name: /label.value-for-this-term/ })
-    );
-    await user.click(await screen.findByRole('option', { name: 'CCPA' }));
-
-    expect(
-      within(
-        screen.getByTestId('inherited-property-regulatoryScope')
-      ).getByText('label.overridden-here')
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('revert-inherited-regulatoryScope'));
-
-    expect(screen.queryByText('label.overridden-here')).not.toBeInTheDocument();
-
     await user.click(screen.getByTestId('submit'));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
 
     expect(
-      buildGlossaryTermSavePayload({
-        values: {
-          ...(onSubmit.mock.calls[0][0] as GlossaryTermFormValues),
-          name: 'Phone',
-          description: 'd',
-        },
-        editMode: false,
-        inheritedProperties: inherited,
-      })
-    ).not.toHaveProperty('propertyValues');
+      await screen.findByText('message.glossary-term-property-value-required')
+    ).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
+    await user.click(screen.getByTestId('submit'));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   });
 
   it('submits the declared properties and values as create fields', async () => {
     render(<Harness />);
 
+    await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(screen.getByTestId('add-property-row'));
     await user.type(screen.getByTestId('property-name-0'), 'Owner team');
     await user.type(screen.getByTestId('property-value-0'), 'Payments');
@@ -150,13 +144,14 @@ describe('GlossaryTermPropertiesFormSection', () => {
       buildGlossaryTermSavePayload({
         values: { ...values, name: 'Phone', description: 'd' },
         editMode: false,
+        inheritedProperties: inherited,
       })
     ).toEqual(
       expect.objectContaining({
         propertyDefinitions: [
           { name: 'Owner team', displayName: 'Owner team', datatype: 'string' },
         ],
-        propertyValues: { 'Owner team': ['Payments'] },
+        propertyValues: { steward: ['Ana'], 'Owner team': ['Payments'] },
       })
     );
   });
@@ -164,6 +159,7 @@ describe('GlossaryTermPropertiesFormSection', () => {
   it('blocks submit when a row repeats an inherited name', async () => {
     render(<Harness />);
 
+    await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(screen.getByTestId('add-property-row'));
     await user.type(screen.getByTestId('property-name-0'), 'regulatoryscope');
     await user.click(screen.getByTestId('submit'));
@@ -177,6 +173,7 @@ describe('GlossaryTermPropertiesFormSection', () => {
   it('ignores a row left blank', async () => {
     render(<Harness />);
 
+    await user.type(screen.getByTestId('inherited-value-steward'), 'Ana');
     await user.click(screen.getByTestId('add-property-row'));
     await user.click(screen.getByTestId('submit'));
 

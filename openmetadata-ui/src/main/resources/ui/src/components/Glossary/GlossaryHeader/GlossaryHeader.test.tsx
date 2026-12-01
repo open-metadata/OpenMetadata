@@ -579,17 +579,18 @@ describe('GlossaryHeader component', () => {
   });
 
   it.each([
-    [false, true],
-    [true, false],
+    [EntityType.GLOSSARY_TERM, false, Operation.CreateProperty, true],
+    [EntityType.GLOSSARY_TERM, true, Operation.CreateProperty, false],
+    [EntityType.GLOSSARY_TERM, false, Operation.EditPropertyValues, false],
   ])(
-    'offers Add > Property on a term only when it is not deleted (deleted: %s)',
-    async (deleted, offered) => {
+    'offers Add > Property on a %s only with CreateProperty and not deleted (deleted: %s, granted: %s)',
+    async (type, deleted, granted, offered) => {
       const originalData = mockContext.data;
-      mockContext.type = EntityType.GLOSSARY_TERM;
+      mockContext.type = type;
       mockContext.permissions = {
         ...DEFAULT_ENTITY_PERMISSION,
         Create: true,
-        [Operation.EditGlossaryTermProperties]: true,
+        [granted]: true,
       };
       mockContext.data = {
         ...originalData,

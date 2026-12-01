@@ -444,6 +444,7 @@ class CustomizeGlossaryTermPageClassBase {
   public getCommonWidgetList(isGlossary: boolean): CommonWidgetType[] {
     const commonWidgetList = [
       DESCRIPTION_WIDGET,
+      PROPERTIES_WIDGET,
       TERMS_TABLE_WIDGET,
       DOMAIN_WIDGET,
       REFERENCES_WIDGET,
@@ -458,7 +459,6 @@ class CustomizeGlossaryTermPageClassBase {
       : [
           ...commonWidgetList,
           OWNER_WIDGET,
-          PROPERTIES_WIDGET,
           SYNONYMS_WIDGET,
           RELATED_TERMS_WIDGET,
         ];

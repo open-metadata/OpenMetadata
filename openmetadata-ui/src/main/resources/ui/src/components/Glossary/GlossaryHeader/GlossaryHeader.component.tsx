@@ -619,7 +619,7 @@ const GlossaryHeader = ({
     () => getDerivedPermissionFlags(permissions),
     [permissions]
   );
-  const { canEditGlossaryTermProperties } = useMemo(
+  const { canCreateProperty, canEditPropertyValues } = useMemo(
     () => getDerivedPermissionFlags(permissions, selectedData.deleted),
     [permissions, selectedData.deleted]
   );
@@ -728,7 +728,7 @@ const GlossaryHeader = ({
       key: '1',
       onClick: handleAddGlossaryTermClick,
     },
-    ...(canEditGlossaryTermProperties
+    ...(canCreateProperty
       ? [
           {
             label: (
@@ -903,8 +903,10 @@ const GlossaryHeader = ({
       {!isAiMode && <div className="tw:mb-3">{breadcrumbEl}</div>}
       {isAddPropertyOpen && (
         <GlossaryTermPropertyModal
+          canEditValues={canEditPropertyValues}
           mode="new"
-          term={selectedData}
+          owner={selectedData}
+          ownerType={isGlossary ? 'glossary' : 'glossaryTerm'}
           onClose={() => setIsAddPropertyOpen(false)}
         />
       )}

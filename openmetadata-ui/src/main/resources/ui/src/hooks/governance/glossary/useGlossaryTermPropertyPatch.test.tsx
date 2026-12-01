@@ -15,7 +15,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { ReactNode } from 'react';
 import {
+  getGlossariesById,
   getGlossaryTermsById,
+  patchGlossaries,
   patchGlossaryTerm,
 } from '../../../rest/glossaryAPI';
 import { GlossaryTermWithProperties } from '../../../utils/governance/glossary/GlossaryTermProperties.types';
@@ -23,6 +25,8 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import { useGlossaryTermPropertyPatch } from './useGlossaryTermPropertyPatch';
 
 jest.mock('../../../rest/glossaryAPI', () => ({
+  getGlossariesById: jest.fn(),
+  patchGlossaries: jest.fn(),
   getGlossaryTermsById: jest.fn(),
   patchGlossaryTerm: jest.fn(),
 }));
@@ -169,5 +173,34 @@ describe('useGlossaryTermPropertyPatch', () => {
     });
 
     expect(patchGlossaryTerm).toHaveBeenCalledTimes(4);
+  });
+
+  it('patches a glossary, re-reads its definitions and hands them to the page', async () => {
+    const onGlossarySaved = jest.fn();
+    const definitions = [{ name: 'steward', datatype: 'string' }];
+    (patchGlossaries as jest.Mock).mockResolvedValue({});
+    (getGlossariesById as jest.Mock).mockResolvedValue({
+      propertyDefinitions: definitions,
+    });
+    const { result } = renderHook(
+      () => useGlossaryTermPropertyPatch(stale, 'glossary', onGlossarySaved),
+      { wrapper }
+    );
+    const patch = [{ op: 'remove' as const, path: '/propertyDefinitions/1' }];
+
+    let saved = false;
+    await act(async () => {
+      saved = await result.current.applyPatch(() => patch);
+    });
+
+    expect(saved).toBe(true);
+    expect(patchGlossaries).toHaveBeenCalledWith('t1', patch);
+    expect(patchGlossaryTerm).not.toHaveBeenCalled();
+    expect(getGlossariesById).toHaveBeenCalledWith('t1', {
+      fields: 'propertyDefinitions',
+    });
+    expect(onGlossarySaved).toHaveBeenCalledWith({
+      propertyDefinitions: definitions,
+    });
   });
 });

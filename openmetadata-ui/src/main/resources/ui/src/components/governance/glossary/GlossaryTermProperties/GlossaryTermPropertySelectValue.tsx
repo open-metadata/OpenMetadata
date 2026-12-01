@@ -23,6 +23,7 @@ const GlossaryTermPropertySelectValue = ({
   property,
   value,
   label,
+  isRequired,
   error,
   errorMessage,
   onChange,
@@ -50,6 +51,7 @@ const GlossaryTermPropertySelectValue = ({
     <Select
       hint={errorMessage}
       isInvalid={Boolean(error)}
+      isRequired={isRequired}
       items={items}
       label={label}
       placeholder={t('label.no-value')}

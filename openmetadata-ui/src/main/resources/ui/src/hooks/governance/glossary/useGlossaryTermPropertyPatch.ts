@@ -17,13 +17,19 @@ import { Operation } from 'fast-json-patch';
 import { isEqual } from 'lodash';
 import { useCallback, useState } from 'react';
 import { ClientErrors } from '../../../enums/Axios.enum';
+import { Glossary } from '../../../generated/entity/data/glossary';
 import { TabSpecificField } from '../../../enums/entity.enum';
 import {
+  getGlossariesById,
   getGlossaryTermsById,
+  patchGlossaries,
   patchGlossaryTerm,
 } from '../../../rest/glossaryAPI';
 import { PROPERTY_PATCH_MAX_RETRIES } from '../../../utils/governance/glossary/GlossaryTermProperties.constants';
-import { GlossaryTermWithProperties } from '../../../utils/governance/glossary/GlossaryTermProperties.types';
+import {
+  GlossaryPropertyOwnerType,
+  GlossaryTermWithProperties,
+} from '../../../utils/governance/glossary/GlossaryTermProperties.types';
 import { patchGuardsDefinitions } from '../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 
@@ -36,16 +42,48 @@ export type PropertyPatchBuilder = (
   term: GlossaryTermWithProperties
 ) => Operation[];
 
+const fetchFreshCopy = (
+  ownerType: GlossaryPropertyOwnerType,
+  id: string
+): Promise<GlossaryTermWithProperties> =>
+  ownerType === 'glossary'
+    ? getGlossariesById(id, {
+        fields: TabSpecificField.PROPERTY_DEFINITIONS,
+      }).then((glossary) => ({ ...glossary }))
+    : getGlossaryTermsById(id, { fields: FRESH_COPY_FIELDS });
+
 /**
- * Patches a term's property definitions and values. A definition is addressed by index and
- * guarded by a `test` on its name, so when the list moved since the page read it the server
- * answers 400; the patch is then rebuilt from a fresh copy, a bounded number of times.
+ * Patches the property definitions and values of a glossary or term. A definition is addressed
+ * by index and guarded by a `test` on its name, so when the list moved since the page read it
+ * the server answers 400; the patch is then rebuilt from a fresh copy, a bounded number of times.
  */
 export const useGlossaryTermPropertyPatch = (
-  term: GlossaryTermWithProperties
+  term: GlossaryTermWithProperties,
+  ownerType: GlossaryPropertyOwnerType = 'glossaryTerm',
+  /** The glossary page keeps its glossary in a store, so its owner refreshes it from here. */
+  onGlossarySaved?: (saved: Pick<Glossary, 'propertyDefinitions'>) => void
 ) => {
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
+
+  const submit = useCallback(
+    async (patch: Operation[]) => {
+      if (ownerType === 'glossary') {
+        await patchGlossaries(term.id, patch);
+        // The patch response leaves out fields the request did not name.
+        const saved = await getGlossariesById(term.id, {
+          fields: TabSpecificField.PROPERTY_DEFINITIONS,
+        });
+        onGlossarySaved?.({ propertyDefinitions: saved.propertyDefinitions });
+        await queryClient.invalidateQueries({ queryKey: ['glossary'] });
+      } else {
+        await patchGlossaryTerm(term.id, patch);
+      }
+      // Every term below the owner has the definitions, so every cached term is stale.
+      await queryClient.invalidateQueries({ queryKey: ['glossaryTerm'] });
+    },
+    [term.id, ownerType, queryClient, onGlossarySaved]
+  );
 
   const applyPatch = useCallback(
     async (buildPatch: PropertyPatchBuilder): Promise<boolean> => {
@@ -58,9 +96,7 @@ export const useGlossaryTermPropertyPatch = (
             return true;
           }
           try {
-            await patchGlossaryTerm(term.id, patch);
-            // Descendants inherit from this term, so every cached term is stale.
-            await queryClient.invalidateQueries({ queryKey: ['glossaryTerm'] });
+            await submit(patch);
 
             return true;
           } catch (error) {
@@ -72,9 +108,7 @@ export const useGlossaryTermPropertyPatch = (
             if (!isStale) {
               throw error;
             }
-            const fresh = await getGlossaryTermsById(term.id, {
-              fields: FRESH_COPY_FIELDS,
-            });
+            const fresh = await fetchFreshCopy(ownerType, term.id);
             // The same list means the 400 was a real validation failure, not a moved index.
             if (
               isEqual(fresh.propertyDefinitions, current.propertyDefinitions)
@@ -97,7 +131,7 @@ export const useGlossaryTermPropertyPatch = (
         setIsSaving(false);
       }
     },
-    [term, queryClient]
+    [term, ownerType, submit]
   );
 
   return { applyPatch, isSaving };

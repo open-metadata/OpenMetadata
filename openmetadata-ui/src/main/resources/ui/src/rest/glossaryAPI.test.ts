@@ -15,7 +15,7 @@ import { Provenance, Status } from '../generated/api/data/updateTermRelation';
 import APIClient from './axiosClient';
 import {
   getGlossaryTermAssets,
-  getGlossaryTermPropertyImpact,
+  getGlossaryPropertyImpact,
   getOntologyDataGraph,
   getOntologySummary,
   removeTermRelationById,
@@ -128,12 +128,19 @@ describe('glossaryAPI stable relationship operations', () => {
   });
 });
 
-describe('glossaryAPI term property impact', () => {
-  it('reads the impact of removing a property, escaping its name in the path', async () => {
-    const impact = { termsWithEntries: 2, sample: [] };
+describe('glossaryAPI property impact', () => {
+  const impact = {
+    termsWithValues: 2,
+    termsWithValuesSample: [],
+    termsMissingValue: 3,
+    termsMissingValueSample: [],
+  };
+
+  it('reads the impact on a term, escaping the property name in the path', async () => {
     mockedApiClient.get.mockResolvedValue({ data: impact });
 
-    const result = await getGlossaryTermPropertyImpact(
+    const result = await getGlossaryPropertyImpact(
+      'glossaryTerm',
       'term-id',
       'Sla tier #1?'
     );
@@ -142,5 +149,15 @@ describe('glossaryAPI term property impact', () => {
       '/glossaryTerms/term-id/propertyDefinitions/Sla%20tier%20%231%3F/impact'
     );
     expect(result).toEqual(impact);
+  });
+
+  it('reads the impact on a glossary from the glossary path', async () => {
+    mockedApiClient.get.mockResolvedValue({ data: impact });
+
+    await getGlossaryPropertyImpact('glossary', 'glossary-id', 'Owner');
+
+    expect(mockedApiClient.get).toHaveBeenCalledWith(
+      '/glossaries/glossary-id/propertyDefinitions/Owner/impact'
+    );
   });
 });
