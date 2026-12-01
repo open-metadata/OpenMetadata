@@ -181,7 +181,12 @@ meaning of the English word instead of its meaning in the product.
 - "stage" (lifecycle, workflow, search ranking) is "Phase". "Stufe" stays reserved for "tier" (v6).
   Snowflake's "stage" is a product name and stays "Stage".
 - These stay English, as German software uses them: "Port", "Boost" ("Begriffs-Boost"),
-  "Messaging" ("Messaging-Dienst"), "Drive" ("Drive-Dienst"), "Thread", "Tab", "Limit". "ML model"
-  is "ML-Modell", not "KI-Modell".
+  "Messaging" ("Messaging-Dienst"), "Drive" ("Drive-Dienst"), "Thread", "Tab", "Limit",
+  "Details" (not "Einzelheiten"), "Standard" (not "Norm") and "Operation" (not "Betrieb").
+  "ML model" is "ML-Modell", not "KI-Modell".
+- "layer" is "Schicht" ("Lineage-Schicht", "Knoten pro Schicht", "Datenschicht", "API-Schicht"),
+  so that it stays distinct from "level", which is "Ebene" (v6). In the lineage map, "Dienst" is a
+  layer and "Dienst-Ebene" a level. The Shift and Return keys are "Umschalt" and "Eingabe", not
+  "Schicht" and "Zurück".
 - SKOS "broader" and "narrower" are "Oberbegriff" and "Unterbegriff", the terms of German thesaurus
   practice (DIN 1463).
