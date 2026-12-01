@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -87,6 +88,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -609,6 +611,106 @@ class K8sPipelineClientTest {
     verify(batchApi).deleteNamespacedCronJob(eq("om-cronjob-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  @Test
+  void testDeletePipelineWithOMJobOperatorDeletesItsOMJobsAfterTheCronOMJob() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    stubPipelineOMJobs(
+        Map.of(
+            "items",
+            List.of(
+                Map.of("metadata", Map.of("name", "om-job-test-pipeline-1")),
+                Map.of("metadata", Map.of("name", "om-cronomjob-test-pipeline-2")))));
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+
+    assertEquals(200, response.getCode());
+    InOrder order = inOrder(customObjectsApi);
+    order
+        .verify(customObjectsApi)
+        .deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"));
+    order
+        .verify(customObjectsApi)
+        .listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"));
+    for (String omJobName : List.of("om-job-test-pipeline-1", "om-cronomjob-test-pipeline-2")) {
+      verify(customObjectsApi)
+          .deleteNamespacedCustomObject(
+              eq("pipelines.openmetadata.org"),
+              eq("v1"),
+              eq(NAMESPACE),
+              eq("omjobs"),
+              eq(omJobName));
+    }
+  }
+
+  @Test
+  void testDeletePipelineWithOMJobOperatorReportsOMJobDeletionFailure() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(500, "list failure"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+
+    assertEquals(500, response.getCode());
+    assertTrue(response.getReason().contains("Failed to delete omjobs"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  private void stubPipelineJobSecretAndConfigMapDeletion() throws ApiException {
+    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
+    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
+    when(listJobRequest.execute()).thenReturn(new V1JobList().items(List.of()));
+    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
+    when(deleteSecretRequest.execute()).thenReturn(new V1Status());
+    when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
+        .thenReturn(deleteConfigMapRequest);
+    when(deleteConfigMapRequest.execute()).thenReturn(new V1Status());
+  }
+
+  private void stubPipelineOMJobs(Map<String, Object> omJobs) throws ApiException {
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenReturn(omJobs);
   }
 
   @Test
