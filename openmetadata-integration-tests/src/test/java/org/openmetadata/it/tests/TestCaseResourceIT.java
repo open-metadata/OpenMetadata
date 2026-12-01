@@ -5669,6 +5669,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             });
   }
 
+  /** The Explore panel's incidents tab lists a table's latest incidents by origin. */
+  @Test
+  void test_failedResultOpensANewIncidentListedForItsTable(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final TestCase testCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("incident_by_origin"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "10")
+            .create();
+    client
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            new CreateTestCaseResult()
+                .withTimestamp(System.currentTimeMillis())
+                .withTestCaseStatus(TestCaseStatus.Failed)
+                .withResult("Row count 15 exceeded maximum 10"));
+
+    Awaitility.await("the table's latest incidents list the failure as New")
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(TestCaseResolutionStatusTypes.New),
+                    latestIncidentTypesOf(client, table, testCase)));
+  }
+
+  private List<TestCaseResolutionStatusTypes> latestIncidentTypesOf(
+      OpenMetadataClient client, Table table, TestCase testCase) {
+    final ListParams params =
+        new ListParams()
+            .withLatest(true)
+            .withLimit(100)
+            .addFilter("originEntityFQN", table.getFullyQualifiedName());
+    return client.testCaseResolutionStatuses().list(params).getData().stream()
+        .filter(status -> testCase.getId().equals(status.getTestCaseReference().getId()))
+        .map(TestCaseResolutionStatus::getTestCaseResolutionStatusType)
+        .toList();
+  }
+
   @Test
   void test_incidentReopensAsNewAfterResolveAndNewFailure(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
