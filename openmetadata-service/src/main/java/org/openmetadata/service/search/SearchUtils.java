@@ -72,6 +72,7 @@ public final class SearchUtils {
   private static final String PREFIX_AGG_SUFFIX = "__prefix";
   private static final String CONTAINS_AGG_SUFFIX = "__contains";
   private static final String STERMS_PREFIX = "sterms#";
+  private static final String KNOWLEDGE_PAGE_SEARCH_INDEX = "knowledge_page_search_index";
 
   private SearchUtils() {}
 
@@ -710,6 +711,8 @@ public final class SearchUtils {
           Entity.FILE,
           "context_file_search_index",
           Entity.CONTEXT_FILE,
+          KNOWLEDGE_PAGE_SEARCH_INDEX,
+          Entity.PAGE,
           "metric_search_index",
           Entity.METRIC -> true;
       default -> false;
@@ -780,6 +783,11 @@ public final class SearchUtils {
     };
   }
 
+  public static boolean isOntologyIndex(String indexName) {
+    String mapped = mapEntityTypesToIndexNames(indexName);
+    return OntologyTermSearch.ALIAS.equals(mapped) || OntologyTermSearch.isTerm(mapped);
+  }
+
   public static String mapEntityTypesToIndexNames(String indexName) {
     return switch (indexName) {
       case "topic_search_index", Entity.TOPIC -> Entity.TOPIC;
@@ -801,6 +809,9 @@ public final class SearchUtils {
       case "search_entity_search_index", Entity.SEARCH_INDEX -> Entity.SEARCH_INDEX;
       case "tag_search_index", Entity.TAG -> Entity.TAG;
       case "glossary_term_search_index", Entity.GLOSSARY_TERM -> Entity.GLOSSARY_TERM;
+      case OntologyTermSearch.ALIAS -> OntologyTermSearch.ALIAS;
+      case "ontology_concept_search_index", Entity.ONTOLOGY_CONCEPT -> Entity.ONTOLOGY_CONCEPT;
+      case "ontology_property_search_index", Entity.ONTOLOGY_PROPERTY -> Entity.ONTOLOGY_PROPERTY;
       case SearchClient.RELATIONSHIP_TYPE_SEARCH_INDEX, Entity.RELATIONSHIP_TYPE -> Entity
           .RELATIONSHIP_TYPE;
       case "glossary_search_index", Entity.GLOSSARY -> Entity.GLOSSARY;
@@ -813,6 +824,7 @@ public final class SearchUtils {
       case "worksheet_search_index", Entity.WORKSHEET -> Entity.WORKSHEET;
       case "spreadsheet_search_index", Entity.SPREADSHEET -> Entity.SPREADSHEET;
       case "context_file_search_index", Entity.CONTEXT_FILE -> Entity.CONTEXT_FILE;
+      case KNOWLEDGE_PAGE_SEARCH_INDEX, Entity.PAGE -> Entity.PAGE;
       case "column_search_index", Entity.TABLE_COLUMN -> Entity.TABLE_COLUMN;
       case "dataAsset" -> "dataAsset";
       default -> "dataAsset";

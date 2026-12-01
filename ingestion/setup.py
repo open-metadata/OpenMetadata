@@ -227,7 +227,7 @@ base_requirements = {
     # private in SQLAlchemy 2.1 — importing the Snowflake dialect raises AttributeError there.
     # Raise the ceiling once a snowflake-sqlalchemy release supports 2.1.
     "sqlalchemy>=2.0.0,<2.1",
-    "collate-sqllineage==2.1.10",  # imports collate_sqlfluff, which coexists with upstream sqlfluff
+    "collate-sqllineage==2.1.11",  # imports collate_sqlfluff, which coexists with upstream sqlfluff
     "tabulate==0.9.0",
     "tenacity>=8.0,<10",
     "typing-inspect",
@@ -406,6 +406,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["giturlparse"],
         "python-liquid~=2.3",  # 3.x removed Template(source); Looker renders sql_table_name with it
     },
+    "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
     "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
@@ -537,6 +538,7 @@ test_unit = {
     "testcontainers",
     VERSIONS["factory-boy"],
     *plugins["exasol"],
+    *plugins["mcp"],
     *plugins["teradata"],
 }
 

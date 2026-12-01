@@ -29,6 +29,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.search.Aggregation;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
@@ -174,6 +176,16 @@ public class SearchSourceBuilderFactoryTest {
       fieldBoost.setMatchType(FieldBoost.MatchType.fromValue(matchType));
     }
     return fieldBoost;
+  }
+
+  @Test
+  public void testAssetTypeConfigurationMatchesTheAssetTypeOrFallsBackToTheDefault() {
+    assertSame(
+        tableConfig,
+        SearchSourceBuilderFactory.assetTypeConfiguration("table_search_index", searchSettings));
+    assertSame(
+        defaultConfig,
+        SearchSourceBuilderFactory.assetTypeConfiguration("dataAsset", searchSettings));
   }
 
   @Test
@@ -483,6 +495,47 @@ public class SearchSourceBuilderFactoryTest {
     assertTrue(esQuery.contains("\"operator\":\"and\""), esQuery);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.PAGE, "knowledge_page_search_index"})
+  void testPageSearchUsesPageConfiguration(String index) {
+    OpenSearchSourceBuilderFactory osFactory =
+        new OpenSearchSourceBuilderFactory(shippedSearchSettings);
+    ElasticSearchSourceBuilderFactory esFactory =
+        new ElasticSearchSourceBuilderFactory(shippedSearchSettings);
+
+    assertEquals(
+        Entity.PAGE, osFactory.findAssetTypeConfig(index, shippedSearchSettings).getAssetType());
+    assertEquals(
+        Entity.PAGE, esFactory.findAssetTypeConfig(index, shippedSearchSettings).getAssetType());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.PAGE, "knowledge_page_search_index"})
+  void testPageSearchUsesDataAssetQuery(String index) {
+    OpenSearchSourceBuilderFactory osFactory =
+        new OpenSearchSourceBuilderFactory(shippedSearchSettings);
+    ElasticSearchSourceBuilderFactory esFactory =
+        new ElasticSearchSourceBuilderFactory(shippedSearchSettings);
+    for (String query :
+        List.of(
+            "What are the vacation options?",
+            "What is onboarding about?",
+            "displayName:vacation*")) {
+      String osQuery =
+          serializeOpenSearchRequest(osFactory.getSearchSourceBuilderV2(index, query, 0, 10));
+      String esQuery = esFactory.getSearchSourceBuilderV2(index, query, 0, 10).query().toString();
+      assertEquals(
+          serializeOpenSearchRequest(osFactory.buildDataAssetSearchBuilderV2(index, query, 0, 10)),
+          osQuery);
+      assertEquals(
+          esFactory.buildDataAssetSearchBuilderV2(index, query, 0, 10).query().toString(), esQuery);
+      assertTrue(osQuery.contains("\"multi_match\""), osQuery);
+      assertTrue(esQuery.contains("\"multi_match\""), esQuery);
+      assertTrue(osQuery.contains(query), osQuery);
+      assertTrue(esQuery.contains(query), esQuery);
+    }
+  }
+
   @Test
   public void testIdentifierQueryStillBuildsTheFuzzyStage() {
     // Recall is not narrowed at query-build time. Dropping the stage here is what cost mid-type
@@ -728,6 +781,24 @@ public class SearchSourceBuilderFactoryTest {
     ElasticSearchSourceBuilderFactory factory =
         new ElasticSearchSourceBuilderFactory(shippedSearchSettings);
     return factory.getSearchSourceBuilderV2(Entity.TABLE_COLUMN, query, 0, 15).query().toString();
+  }
+
+  @Test
+  void ontologyPropertyLabelsAreSearchedThroughAliasAndIndex() {
+    var openSearch = new OpenSearchSourceBuilderFactory(shippedSearchSettings);
+    var elasticSearch = new ElasticSearchSourceBuilderFactory(shippedSearchSettings);
+    for (String index :
+        List.of(
+            OntologyTermSearch.ALIAS, Entity.ONTOLOGY_PROPERTY, "ontology_property_search_index")) {
+      String os =
+          serializeOpenSearchRequest(openSearch.getSearchSourceBuilderV2(index, "purchase", 0, 10));
+      String es =
+          elasticSearch.getSearchSourceBuilderV2(index, "purchase", 0, 10).query().toString();
+      for (String field : List.of("domainLabels", "rangeLabels")) {
+        assertTrue(os.contains(field), () -> index + " OpenSearch query omitted " + field);
+        assertTrue(es.contains(field), () -> index + " Elasticsearch query omitted " + field);
+      }
+    }
   }
 
   private static String serializeOpenSearchRequest(OpenSearchRequestBuilder requestBuilder) {
