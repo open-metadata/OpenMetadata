@@ -201,14 +201,9 @@ const deriveStructuralFields = (
   return withFallbackFields(fields, fallbackFields);
 };
 
-type StageFieldDeriver = (
-  configuredFields: string[],
-  fallbackFields: string[]
-) => string[];
-
 // Order matters and mirrors SearchRankingHelper.deriveFieldsForStage: "prefixName" must hit
 // the prefix deriver before the generic "name" match.
-const STAGE_FIELD_DERIVERS: [string[], StageFieldDeriver][] = [
+const STAGE_FIELD_DERIVERS: [string[], typeof deriveStructuralFields][] = [
   [['exact'], deriveExactNameFields],
   [['partial', 'ngram'], deriveNgramNameFields],
   [['prefix'], derivePrefixNameFields],

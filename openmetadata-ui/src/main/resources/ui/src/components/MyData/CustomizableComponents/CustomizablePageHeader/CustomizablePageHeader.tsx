@@ -139,7 +139,6 @@ export const CustomizablePageHeader = ({
       handleDiscardExit();
     } catch {
       // onSave already surfaced the error; stay on the page.
-      setSaving(false);
       setPendingExit(undefined);
     }
   }, [handleSave, handleDiscardExit]);
