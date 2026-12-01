@@ -127,13 +127,13 @@ import {
 import { updateNodeType } from '../../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
-import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
-import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
 import {
   updateCanvasEdgesOfStoredEdge,
   updateLineageEdgesOfStoredEdge,
   withSavedEdgeDetails,
 } from '../../../utils/Lineage/edgeDetailsUpdate.utils';
+import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
+import { addBaseNodeDepthToNodes } from '../../../utils/Lineage/LineageUtils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
