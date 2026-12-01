@@ -34,10 +34,12 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
   return (
     <Modal
       centered
-      closable
+      closable={!loading}
       className="unsaved-changes-modal-container"
       data-testid="unsaved-changes-modal"
       footer={null}
+      keyboard={!loading}
+      maskClosable={!loading}
       open={open}
       width={400}
       onCancel={onCancel}>
@@ -66,6 +68,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
           <Button
             className="unsaved-changes-modal-discard"
             data-testid="unsaved-changes-modal-discard"
+            disabled={loading}
             onClick={onDiscard}>
             {discardText || t('message.unsaved-changes-discard')}
           </Button>

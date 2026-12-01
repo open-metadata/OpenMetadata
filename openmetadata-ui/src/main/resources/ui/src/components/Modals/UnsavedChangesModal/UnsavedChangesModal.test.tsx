@@ -94,6 +94,35 @@ describe('UnsavedChangesModal', () => {
     expect(saveButton.closest('.ant-btn')).toHaveClass('ant-btn-loading');
   });
 
+  it('should call onCancel when Escape is pressed', () => {
+    render(<UnsavedChangesModal {...mockProps} />);
+
+    fireEvent.keyDown(screen.getByTestId('unsaved-changes-modal'), {
+      key: 'Escape',
+    });
+
+    expect(mockProps.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('should block discard and dismissal while the save is in flight', () => {
+    render(<UnsavedChangesModal {...mockProps} loading />);
+
+    const discardButton = screen.getByTestId('unsaved-changes-modal-discard');
+
+    expect(discardButton).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: /close/i })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(discardButton);
+    fireEvent.keyDown(screen.getByTestId('unsaved-changes-modal'), {
+      key: 'Escape',
+    });
+
+    expect(mockProps.onDiscard).not.toHaveBeenCalled();
+    expect(mockProps.onCancel).not.toHaveBeenCalled();
+  });
+
   it('should not render when open is false', () => {
     render(<UnsavedChangesModal {...mockProps} open={false} />);
 

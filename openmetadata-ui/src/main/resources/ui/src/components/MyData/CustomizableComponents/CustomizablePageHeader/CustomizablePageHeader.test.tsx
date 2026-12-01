@@ -135,6 +135,23 @@ describe('CustomizablePageHeader', () => {
     });
   });
 
+  it('should leave the saving state when the save fails', async () => {
+    const onSave = jest.fn().mockRejectedValue(new Error('save failed'));
+    render(
+      <MemoryRouter>
+        <CustomizablePageHeader {...mockProps} onSave={onSave} />
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('save-button'));
+    });
+
+    expect(onSave).toHaveBeenCalled();
+    expect(screen.getByTestId('cancel-button')).toBeEnabled();
+    expect(screen.getByTestId('reset-button')).toBeEnabled();
+  });
+
   it('should show reset confirmation modal when reset button is clicked', () => {
     render(
       <MemoryRouter>
