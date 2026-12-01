@@ -13,6 +13,7 @@
 package org.openmetadata.service.search.indexes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -24,10 +25,22 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Query;
+import org.openmetadata.schema.entity.data.QueryCostRecord;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.service.exception.EntityNotFoundException;
 
 class QueryCostRecordIndexTest {
+  @Test
+  void aCostRecordWithoutAQueryIsRefusedAsNotFound() {
+    QueryCostRecord withoutQuery =
+        new QueryCostRecord().withId(UUID.randomUUID()).withTimestamp(1L).withCost(2.5);
+    QueryCostRecordIndex index = new QueryCostRecordIndex(withoutQuery);
+
+    assertThrows(
+        EntityNotFoundException.class, () -> index.buildSearchIndexDocInternal(new HashMap<>()));
+  }
+
   @Test
   void everyLanguageMapsTheFieldsUsedBySearchAuthorization() throws Exception {
     for (String language : List.of("en", "jp", "ru", "zh")) {

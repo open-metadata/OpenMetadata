@@ -1,11 +1,14 @@
 package org.openmetadata.it.tests.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,6 +40,7 @@ import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.data.CreateQueryCostRecord;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Query;
+import org.openmetadata.schema.entity.data.QueryCostRecord;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -44,16 +48,21 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.QueryCostIndexRebuild;
+import org.openmetadata.service.search.SearchIndexFactory;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.indexes.SearchIndex;
 
 /**
  * With access control on, a query cost record, which holds its query's SQL, is found only where its
@@ -171,11 +180,54 @@ public class QueryCostSearchAccessIT {
     }
   }
 
+  /** A query updated through the bulk API gets its cost records refreshed with it. */
+  @Test
+  void aBulkUpdateOfAQueryReachesItsCostRecords(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain own = createDomain(admin, p + "_bulk_own", cleanup);
+      Domain other = createDomain(admin, p + "_bulk_other", cleanup);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      CreateQuery create =
+          new CreateQuery()
+              .withQuery("SELECT amount FROM " + p + "_bulk")
+              .withService(schema.getService().getFullyQualifiedName())
+              .withQueryDate(System.currentTimeMillis())
+              .withDomains(List.of(own.getFullyQualifiedName()));
+      Query query = admin.queries().create(create);
+      reportCost(admin, query);
+      OpenMetadataClient restricted = domainOnlyUser(admin, p + "_bulk", own, cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the cost record of a query in the caller's domain", restricted, ids, ids);
+
+      admin
+          .queries()
+          .bulkCreateOrUpdate(List.of(create.withDomains(List.of(other.getFullyQualifiedName()))));
+      assertEquals(
+          List.of(other.getId()),
+          admin.queries().get(id(query), "domains").getDomains().stream()
+              .map(EntityReference::getId)
+              .toList(),
+          "the bulk write moved the query");
+      awaitCostRecords(
+          "the cost record follows its query moved in a bulk write", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   /**
    * An index built before cost records copied their query's access fields: its documents have none,
    * and one of them made {@code owners} a plain object, which no in-place mapping update turns into
    * the nested field the owner filter reads. The upgrade's rebuild must leave the same access
-   * results as a fresh install.
+   * results as a fresh install. A stored cost record with no query, which only a direct database
+   * write leaves, is left out instead of stopping the rebuild.
    */
   @Test
   void theUpgradeRebuildsACostIndexBuiltBeforeTheAccessFields(TestNamespace ns) throws Exception {
@@ -197,6 +249,8 @@ public class QueryCostSearchAccessIT {
       awaitCostRecords("both cost records are indexed", admin, both, both);
 
       cleanup.push(() -> QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO()));
+      UUID withoutQuery = insertCostRecordWithoutQuery();
+      cleanup.push(() -> costRecordRows().deleteById(withoutQuery));
       replaceWithAnIndexBuiltBeforeTheAccessFields(
           search, Map.of(ownRecord, ownQuery, otherRecord, otherQuery));
 
@@ -208,11 +262,46 @@ public class QueryCostSearchAccessIT {
           restricted,
           both,
           Set.of(id(ownQuery)));
-      assertTrue(
-          IndexMappingVersionTracker.create(Entity.getCollectionDAO())
-              .isCurrent(Entity.QUERY_COST_RECORD),
-          "the rebuild is recorded, so the next migrate leaves the index alone");
+      assertTrue(isCostIndexCurrent(), "the rebuild is recorded, so the next migrate skips it");
     } finally {
+      drain(cleanup);
+    }
+  }
+
+  /**
+   * A rebuild that fails after writing part of its new index must not replace the live one: the
+   * live index keeps serving, nothing is recorded, and the next migrate runs the rebuild again. The
+   * failing cost record comes after a full page, so part of the new index is written before it.
+   */
+  @Test
+  void aRebuildThatFailsPartwayLeavesTheLiveIndexAndRunsAgain(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    SearchRepository search = Entity.getSearchRepository();
+    SearchIndexFactory serverFactory = search.getSearchIndexFactory();
+    try {
+      Query query = createQuery(admin, ns, ns.shortPrefix() + "_partway", null);
+      List<UUID> rows = insertCostRecords(query, QueryCostIndexRebuild.BATCH_SIZE + 1);
+      cleanup.push(() -> rebuildFromTheDatabase(search));
+      cleanup.push(() -> rows.forEach(row -> costRecordRows().deleteById(row)));
+      replaceWithAnIndexBuiltBeforeTheAccessFields(
+          search, Map.of(rows.getFirst().toString(), query));
+      String liveIndex = costIndexName(search);
+
+      search.setSearchIndexFactory(failingOn(rows.getLast(), serverFactory));
+      QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO());
+      search.setSearchIndexFactory(serverFactory);
+
+      assertFalse(isCostIndexCurrent(), "a rebuild that failed is not recorded");
+      assertEquals(
+          Set.of(liveIndex),
+          search.getSearchClient().listIndicesByPrefix(liveIndex),
+          "the live index keeps serving and the partly written one is removed");
+      QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO());
+      assertTrue(isCostIndexCurrent(), "the next run rebuilds the index and records it");
+    } finally {
+      search.setSearchIndexFactory(serverFactory);
       drain(cleanup);
     }
   }
@@ -308,6 +397,10 @@ public class QueryCostSearchAccessIT {
           .getSearchClient()
           .createEntity(indexName, record.getKey(), MAPPER.writeValueAsString(document));
     }
+    recordAsBuiltFromAnOlderMapping();
+  }
+
+  private static void recordAsBuiltFromAnOlderMapping() {
     Entity.getCollectionDAO()
         .indexMappingVersionDAO()
         .upsertIndexMappingVersion(
@@ -317,6 +410,77 @@ public class QueryCostSearchAccessIT {
             "2.0.9",
             System.currentTimeMillis(),
             "QueryCostSearchAccessIT");
+  }
+
+  /** Leaves the cost index as the database has it, for the tests that run after. */
+  private static void rebuildFromTheDatabase(SearchRepository search) {
+    recordAsBuiltFromAnOlderMapping();
+    QueryCostIndexRebuild.rebuildIfStale(search, Entity.getCollectionDAO());
+  }
+
+  private static boolean isCostIndexCurrent() throws IOException {
+    return IndexMappingVersionTracker.create(Entity.getCollectionDAO())
+        .isCurrent(Entity.QUERY_COST_RECORD);
+  }
+
+  private static String costIndexName(SearchRepository search) {
+    return search.getIndexMapping(Entity.QUERY_COST_RECORD).getIndexName(search.getClusterAlias());
+  }
+
+  private static EntityTimeSeriesDAO costRecordRows() {
+    return Entity.getCollectionDAO().queryCostRecordTimeSeriesDAO();
+  }
+
+  /** Cost records written straight to their table as the API stores them, oldest first. */
+  private static List<UUID> insertCostRecords(Query query, int count) {
+    long first = System.currentTimeMillis();
+    List<UUID> rows = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      UUID row = UUID.randomUUID();
+      costRecordRows()
+          .insert(
+              query.getFullyQualifiedName(),
+              Entity.QUERY_COST_RECORD,
+              JsonUtils.pojoToJson(
+                  new QueryCostRecord()
+                      .withId(row)
+                      .withTimestamp(first + i)
+                      .withQueryReference(query.getEntityReference())
+                      .withCost(1.5)
+                      .withCount(1.0)));
+      rows.add(row);
+    }
+    return rows;
+  }
+
+  /** A stored cost record with no query, which only a direct database write leaves behind. */
+  private static UUID insertCostRecordWithoutQuery() {
+    UUID row = UUID.randomUUID();
+    costRecordRows()
+        .insert(
+            "costRecordWithoutQuery_" + row,
+            Entity.QUERY_COST_RECORD,
+            JsonUtils.pojoToJson(
+                new QueryCostRecord()
+                    .withId(row)
+                    .withTimestamp(System.currentTimeMillis())
+                    .withCost(2.5)
+                    .withCount(1.0)));
+    return row;
+  }
+
+  /** Builds every document as the server does, except the given cost record's, which fails. */
+  private static SearchIndexFactory failingOn(UUID costRecordId, SearchIndexFactory serverFactory) {
+    return new SearchIndexFactory() {
+      @Override
+      public SearchIndex buildIndex(String entityType, Object entity) {
+        if (entity instanceof QueryCostRecord costRecord
+            && costRecordId.equals(costRecord.getId())) {
+          throw new IllegalStateException("Cost record " + costRecordId + " cannot be built");
+        }
+        return serverFactory.buildIndex(entityType, entity);
+      }
+    };
   }
 
   private static String id(Query query) {
