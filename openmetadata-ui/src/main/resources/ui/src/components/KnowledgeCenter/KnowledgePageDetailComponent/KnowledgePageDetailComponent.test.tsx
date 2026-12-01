@@ -21,6 +21,7 @@ import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import {
   getKnowledgePageByFqn,
   patchKnowledgePage,
+  updateKnowledgePageVote,
 } from '../../../rest/knowledgeCenterAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -637,7 +638,7 @@ describe('KnowledgePageDetailComponent body saves', () => {
     );
   });
 
-  // A page change (here Delete) between keystrokes must not leave an older
+  // A page change (here a vote) between keystrokes must not leave an older
   // pending body save to fire after the newer one.
   it('saves only the latest body when the page changes between keystrokes', async () => {
     (patchKnowledgePage as jest.Mock).mockImplementation(
@@ -649,7 +650,16 @@ describe('KnowledgePageDetailComponent body saves', () => {
     await screen.findByTestId('title');
 
     act(() => lastProps(BlockEditor).onChange('<p>a</p>'));
-    act(() => onPageChange.mock.calls.at(-1)?.[0].handlers.onToggleDelete());
+    (updateKnowledgePageVote as jest.Mock).mockResolvedValue({
+      entity: {
+        votes: { upVotes: 1, downVotes: 0, upVoters: [], downVoters: [] },
+      },
+    });
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onVoteChange({
+        updatedVoteType: 'votedUp',
+      });
+    });
     act(() => lastProps(BlockEditor).onChange('<p>ab</p>'));
     await act(async () => {
       onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
@@ -735,6 +745,31 @@ describe('KnowledgePageDetailComponent body saves', () => {
         },
       ],
     ]);
+  });
+
+  // Leaving the Content tab unmounts the editor; it must come back with what was
+  // typed, not the text from page load.
+  it('restores the typed body when the Content tab is shown again', async () => {
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      (_id: string, ops: { value: string }[]) =>
+        Promise.resolve({ ...MOCK_KNOWLEDGE_PAGE, description: ops[0].value })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>typed</p>'));
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
+    });
+    act(() =>
+      onPageChange.mock.calls.at(-1)?.[0].onTabChange(EntityTabs.ACTIVITY_FEED)
+    );
+    act(() =>
+      onPageChange.mock.calls.at(-1)?.[0].onTabChange(EntityTabs.OVERVIEW)
+    );
+
+    expect(lastProps(BlockEditor).content).toBe('<p>typed</p>');
   });
 
   it('sends a pending body save when the page unmounts', async () => {

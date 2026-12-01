@@ -190,10 +190,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   // never ran; that responsibility now belongs to isPermissionsLoading.
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [knowledgePage, setKnowledgePage] = useState<KnowledgePage>();
-  // The editor resets to its content prop whenever they differ, so it is seeded
-  // only when an article loads. Save responses update knowledgePage (the server's
-  // copy, used to detect unsaved changes) and never reach the editor.
+  // BlockEditor resets to its content prop whenever they differ, so save responses
+  // (which update knowledgePage, the server's copy) must never reach it. It is
+  // seeded on load and, since leaving the Content tab unmounts it, with the last
+  // text it emitted when a tab change brings it back.
   const [editorSeed, setEditorSeed] = useState('');
+  const editorTextRef = useRef('');
   const [activeTab, setActiveTab] = useState<string>(
     tab ?? EntityTabs.OVERVIEW
   );
@@ -311,11 +313,13 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
       if (pageWithDraft) {
         setKnowledgePage(pageWithDraft);
-        setEditorSeed(pageWithDraft.description ?? '');
+        editorTextRef.current = pageWithDraft.description ?? '';
+        setEditorSeed(editorTextRef.current);
         await syncDraftedKnowledgePage(response, pageWithDraft);
       } else {
         setKnowledgePage(response);
-        setEditorSeed(response.description ?? '');
+        editorTextRef.current = response.description ?? '';
+        setEditorSeed(editorTextRef.current);
         removeDraft(response.id);
       }
 
@@ -551,11 +555,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  // One debouncer per delay, calling the latest committed handler: a debouncer
-  // recreated on each knowledgePage change would keep its pending call and later
-  // save older text. The ref moves in an effect, not during render, so the flush
-  // cleanup below still runs the previous article's handler on a switch, before the
-  // new article's not-yet-loaded permissions (all false) replace it.
+  // One debouncer per delay, so no orphaned instance saves older text later. The
+  // ref moves in an effect so the switch-time flush below still runs the previous
+  // article's handler, not one built on the next article's unloaded permissions.
   const updatedPageContentRef = useRef(updatedPageContent);
   useEffect(() => {
     updatedPageContentRef.current = updatedPageContent;
@@ -582,6 +584,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
   const handleContentOnChange = useCallback(
     (content: string) => {
+      editorTextRef.current = content;
       const persistableContent = stripPendingUploadNodes(content);
       const isChanged = !isEqual(
         knowledgePage?.description ?? '',
@@ -744,8 +747,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     [updateDelay]
   );
 
-  // Send pending text before the delay changes, the article switches (the next
-  // fire would read the new article) or the page unmounts.
+  // Pending text belongs to the article and delay it was typed under.
   useEffect(
     () => () => {
       handleContentSave.flush();
@@ -869,6 +871,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     if (activeKey !== activeTab) {
       navigate(contextCenterClassBase.getArticlePath(fqn, activeKey));
       setActiveTab(activeKey);
+      setEditorSeed(editorTextRef.current);
     }
   };
 
@@ -990,6 +993,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   useEffect(() => {
     if (tab) {
       setActiveTab(tab);
+      setEditorSeed(editorTextRef.current);
     }
   }, [tab]);
 
