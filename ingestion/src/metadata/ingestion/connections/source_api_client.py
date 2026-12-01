@@ -183,11 +183,13 @@ class TrackedREST(REST):
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("PATCH", path, duration_ms)
 
-    def delete(self, path, data=None, json=None, headers=None):
+    def delete(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """DELETE method with tracking."""
         start = perf_counter()
         try:
-            return super().delete(path, data, json, headers)
+            if retries is None:
+                return super().delete(path, data, json, headers)
+            return super().delete(path, data, json, headers, retries=retries)
         finally:
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("DELETE", path, duration_ms)
