@@ -1,7 +1,7 @@
 # A CSV import authorizes each row as its own write
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-03 (column rows as their PATCH, admin imports, parents)
+- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-03 (column rows as their PATCH, admin imports, parents); v3 2026-12-01 (user rows)
 - **Deciders:** Sonika Shah
 - **Guard:** `DatabaseServiceResourceIT` (`test_recursiveImportCannotEditEntitiesOutsideCallerPermissions`,
   `test_recursiveImportByServiceOwnerCreatesAndUpdatesOwnHierarchy`,
@@ -9,7 +9,8 @@
   `test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions`,
   `test_recursiveImportChecksChildOfNewDatabaseAgainstTheDatabaseOwners`,
   `test_recursiveImportChecksColumnRowsOfTableSharingStoredProcedureFqn`), `GlossaryResourceIT`,
-  `TeamResourceIT`, `TestCaseCsvDomainIsolationIT` (`test_importCsv_rowIsCheckedAgainstItsOwnTable`,
+  `TeamResourceIT`, `UserResourceIT` (`test_usersImportCannotEditUsersOutsideCallerPermissions`),
+  `TestCaseCsvDomainIsolationIT` (`test_importCsv_rowIsCheckedAgainstItsOwnTable`,
   `test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`)
 - **Related:** ADR:2026-10-09-bulk-edits-authorize-each-entity-as-its-patch,
   ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update
@@ -36,8 +37,10 @@ its FQN, so an import could create or overwrite entities the importer may not wr
 - Test case rows use the REST test-case write checks (`TestCaseWriteAuthRequests`).
 - Those checks follow `AuthorizationLogic.ANY` as REST does: every request is checked, one must be
   allowed, and an explicit deny on any of them refuses the row.
-- A refused row fails on its own and the rest of the import continues, in dry runs as well. User
-  import keeps its own privileged-field checks.
+- A refused row fails on its own and the rest of the import continues, in dry runs as well.
+- User rows are checked the same way, as the PUT of the user each row names: the users endpoint
+  checks `EDIT_ALL` on users as a type, which a conditional grant such as `hasDomain()` passes
+  with no user to evaluate. The privileged-field and closed-team checks stay on top.
 
 ## Consequences
 An import can no longer write what the importer could not write over REST, including a child type

@@ -3600,6 +3600,107 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertTrue(Boolean.TRUE.equals(Users.get(teamAdmin.getId().toString()).getIsAdmin()));
   }
 
+  /** Each row is authorized as the PUT of the user it names, not by the type-level import check. */
+  @Test
+  void test_usersImportCannotEditUsersOutsideCallerPermissions(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Domain held = createAggregateDomain(ns.prefix("csvHeld"));
+    Domain other = createAggregateDomain(ns.prefix("csvOther"));
+    String prefix = ns.prefix("domainUserEditor");
+    Rule editInDomain =
+        userRule(prefix + "_edit", MetadataOperation.EDIT_ALL).withCondition("hasDomain()");
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(prefix + "_policy")
+                    .withRules(
+                        List.of(
+                            userRule(prefix + "_view", MetadataOperation.VIEW_ALL), editInDomain)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String editorName = "csvdomeditor" + ns.shortPrefix();
+    User editor =
+        createEntity(
+            new CreateUser()
+                .withName(editorName)
+                .withEmail(editorName + "@test.com")
+                .withRoles(List.of(role.getId()))
+                .withDomains(List.of(held.getFullyQualifiedName())));
+    String teamName = "csvdomteam" + ns.shortPrefix();
+    Team team = createGroupTeam(teamName);
+    User inHeld = createTeamUserInDomain("csvinheld" + ns.shortPrefix(), team, held);
+    User inOther = createTeamUserInDomain("csvinother" + ns.shortPrefix(), team, other);
+    OpenMetadataClient asEditor = clientFor(editor);
+    ArrayNode patch = PATCH_MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/description").put("value", "patched");
+    OpenMetadataException patchDenied =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                asEditor
+                    .getHttpClient()
+                    .executeForString(HttpMethod.PATCH, "/v1/users/" + inOther.getId(), patch));
+    assertEquals(403, patchDenied.getStatusCode(), patchDenied.getMessage());
+    String header =
+        admin
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/users/export?team=" + teamName, null)
+            .lines()
+            .findFirst()
+            .orElseThrow();
+    String csv =
+        String.join(
+                "\n",
+                header,
+                String.join(
+                    ",",
+                    inHeld.getName(),
+                    "",
+                    "imported",
+                    inHeld.getEmail(),
+                    "",
+                    "false",
+                    teamName,
+                    ""),
+                String.join(
+                    ",",
+                    inOther.getName(),
+                    "",
+                    "imported",
+                    inOther.getEmail(),
+                    "",
+                    "false",
+                    teamName,
+                    ""))
+            + "\n";
+
+    for (boolean dryRun : List.of(true, false)) {
+      JsonNode result = PATCH_MAPPER.readTree(usersImport(asEditor, teamName, csv, dryRun));
+      assertEquals("partialSuccess", result.path("status").asText(), result.toString());
+      assertEquals(1, result.path("numberOfRowsFailed").asInt(), result.toString());
+    }
+    assertEquals("imported", Users.get(inHeld.getId().toString()).getDescription());
+    assertNotEquals("imported", Users.get(inOther.getId().toString()).getDescription());
+  }
+
+  private static User createTeamUserInDomain(String name, Team team, Domain domain) {
+    return SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.com")
+                .withTeams(List.of(team.getId()))
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
   /**
    * A users CSV carries every member's email in the clear, which a user read masks for anyone but
    * an admin or a bot. ViewAll on users, which the default policies give every user, is not enough

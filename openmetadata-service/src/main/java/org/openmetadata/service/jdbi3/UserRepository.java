@@ -100,6 +100,7 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.security.AuthServeletHandlerRegistry;
 import org.openmetadata.service.security.AuthenticationException;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
@@ -1614,11 +1615,32 @@ public class UserRepository extends EntityRepository<User> {
                       .withIsAdmin(getBoolean(printer, csvRecord, 5)))
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
+      rejectUserTheImporterMayNotWrite(printer, csvRecord, user);
       rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user);
       rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user);
       rejectEmailOutsideSignInDomains(printer, csvRecord, user);
       if (processRecord) {
         createUserEntity(printer, csvRecord, user);
+      }
+    }
+
+    /**
+     * A row can name any user, so it is authorized as the PUT of that user: the importer's own row
+     * as a self-update, any other row as an edit or create of that user.
+     * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
+     */
+    private void rejectUserTheImporterMayNotWrite(
+        CSVPrinter printer, CSVRecord csvRecord, User user) throws IOException {
+      if (processRecord && !SecurityUtil.sameIdentifier(importedBy, user.getName())) {
+        try {
+          authorizeRow(
+              USER,
+              ((UserRepository) Entity.getEntityRepository(USER)).findMatchForImport(user),
+              user);
+        } catch (AuthorizationException e) {
+          importFailure(printer, e.getMessage(), csvRecord);
+          processRecord = false;
+        }
       }
     }
 
