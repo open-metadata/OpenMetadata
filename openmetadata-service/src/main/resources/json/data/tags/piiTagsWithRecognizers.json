@@ -26,7 +26,7 @@
       "autoClassificationPriority": 50,
       "recognizers": [
         {
-          "name": "PersonalDateRecognizer",
+          "name": "DateRecognizer",
           "displayName": "Personal Date Recognizer",
           "description": "Recognize actual dates with personal-date context.",
           "enabled": true,

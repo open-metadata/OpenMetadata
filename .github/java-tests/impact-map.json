@@ -691,7 +691,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/util/MoveGlossaryTerm*",
         "openmetadata-service/src/main/resources/json/data/glossary/**",
         "openmetadata-service/src/main/resources/json/data/tags/**",
-        "openmetadata-service/src/main/resources/json/recognizer-upgrades/**",
         "openmetadata-service/src/main/resources/json/data/classification/**",
         "openmetadata-spec/src/main/resources/json/schema/entity/data/glossary*.json",
         "openmetadata-spec/src/main/resources/json/schema/entity/classification/**",

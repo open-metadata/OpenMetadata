@@ -1337,7 +1337,7 @@ def test_shipped_recognizers_tag_only_personal_dates(shipped_pii, column_name, v
 )
 def test_default_personal_date_processor_isolates_each_leaf(shipped_pii, samples, expected):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     assert tag.recognizers and tag.recognizers[0].recognizerConfig.root.name == Name.PersonalDateRecognizer
     column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON, tags=[])
     labels = _processor(classification, [tag]).create_column_tag_labels(column, samples)
@@ -1375,7 +1375,7 @@ def test_explicit_generic_date_configuration_still_tags_operational_date(classif
 @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any, ClassificationLanguage.de])
 def test_configured_personal_date_language_reuses_nlp_parse_across_keyed_leaves(shipped_pii, language, monkeypatch):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     config = tag.recognizers[0].recognizerConfig.root
     config.supportedLanguage = language
     config.context = ["geburtsdatum"]
@@ -1401,7 +1401,7 @@ def test_configured_personal_date_language_reuses_nlp_parse_across_keyed_leaves(
 @pytest.mark.parametrize("first_key", ["dob", "created_at"])
 def test_shared_nlp_memo_preserves_each_leaf_personal_context(shipped_pii, language, first_key, monkeypatch):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     tag.recognizers[0].recognizerConfig.root.supportedLanguage = language
     column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
     engine = load_nlp_engine(classification_language=ClassificationLanguage.en)
@@ -1443,7 +1443,7 @@ def test_shared_nlp_memo_preserves_each_leaf_personal_context(shipped_pii, langu
 )
 def test_default_processor_accepts_actual_personal_date_formats(shipped_pii, value):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     column = Column(name="dob", fullyQualifiedName="db.schema.table.dob", dataType=DataType.STRING)
     labels = _processor(classification, [tag]).create_column_tag_labels(column, [value])
     assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
@@ -1520,7 +1520,7 @@ def test_mapping_keys_do_not_enter_other_recognizers_flat_context(column_name, e
 
 def test_personal_date_keeps_relative_cardinality_projection(shipped_pii):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     column = Column(name="dob", fullyQualifiedName="db.schema.table.dob", dataType=DataType.JSON)
     processor = _processor(classification, [tag])
     assert processor.create_column_tag_labels(column, [{"dob": "1990-04-12"}] * 101) == []
@@ -1530,7 +1530,7 @@ def test_personal_date_keeps_relative_cardinality_projection(shipped_pii):
 @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
 def test_keyed_dates_preserve_original_spans_and_runtime_identity(shipped_pii, language):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     tag.recognizers[0].recognizerConfig.root.supportedLanguage = language
     column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
     analyzer = TagAnalyzer(tag, column, load_nlp_engine(), language)
@@ -1584,7 +1584,7 @@ def test_invalid_personal_date_entity_configuration_does_not_abort_other_rules()
 @pytest.mark.parametrize("evidence_source", ["label", "column", "mapping"])
 def test_default_personal_date_processor_rejects_malformed_timestamp_tokens(shipped_pii, timestamp, evidence_source):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     column_name = "dob" if evidence_source == "column" else "notes"
     sample = (
         {"dob": timestamp}
@@ -1608,7 +1608,7 @@ def test_default_personal_date_processor_rejects_malformed_timestamp_tokens(ship
 )
 def test_default_personal_date_processor_accepts_unspaced_label_separators(shipped_pii, text):
     classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"PersonalDateRecognizer"})
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     column = Column(name="notes", fullyQualifiedName="db.schema.table.notes", dataType=DataType.STRING)
     labels = _processor(classification, [tag]).create_column_tag_labels(column, [text])
     assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
