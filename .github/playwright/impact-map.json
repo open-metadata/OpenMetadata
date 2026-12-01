@@ -1740,6 +1740,22 @@
       ]
     },
     {
+      "_comment": "The asset health widget's data hook on the table page; its spec reads the widget's rows.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/DataAssets/AssetHealthWidget/**"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Pages/AssetHealthWidget.spec.ts"]
+    },
+    {
+      "_comment": "Data contract browser tests run under vitest.browser.config.ts with the network mocked and ship in neither the server nor the UI bundle, so no change to them can alter a spec outcome.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/test/browser/data-contracts/**"
+      ],
+      "projects": [],
+      "specs": []
+    },
+    {
       "_comment": "The header info builders and ExtraInfoLabel render the metadata row on every entity page header. Entity.spec.ts checks that row per entity type; the two life cycle specs read its Created Time and Updated at source fields.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/utils/DataAssetsHeader.utils.tsx",
