@@ -1572,6 +1572,7 @@ public class AuditLogResourceIT {
     waitForAuditLogEntry(client, glossaryFqn, "glossary", "entityCreated");
 
     // Hard delete the glossary
+    long deleteRequestedAt = System.currentTimeMillis();
     client
         .getHttpClient()
         .executeForString(
@@ -1586,6 +1587,7 @@ public class AuditLogResourceIT {
     assertNotNull(auditEntry, "entityDeleted audit log entry should exist for: " + glossaryFqn);
     verifyAuditEntryHasValidUUIDs(auditEntry, glossaryId);
     assertEquals("entityDeleted", auditEntry.get("eventType"));
+    assertDatedAtDelete(auditEntry, deleteRequestedAt);
   }
 
   @Test
@@ -1696,6 +1698,7 @@ public class AuditLogResourceIT {
 
     waitForAuditLogEntry(client, glossaryFqn, "glossary", "entityCreated");
 
+    long deleteRequestedAt = System.currentTimeMillis();
     client
         .getHttpClient()
         .executeForString(
@@ -1711,6 +1714,18 @@ public class AuditLogResourceIT {
         "async hard delete should produce an entityDeleted audit log for " + glossaryFqn);
     verifyAuditEntryHasValidUUIDs(auditEntry, glossaryId);
     assertEquals("entityDeleted", auditEntry.get("eventType"));
+    assertDatedAtDelete(auditEntry, deleteRequestedAt);
+  }
+
+  private void assertDatedAtDelete(Map<String, Object> auditEntry, long deleteRequestedAt) {
+    long eventTs = ((Number) auditEntry.get("eventTs")).longValue();
+    assertTrue(
+        eventTs >= deleteRequestedAt,
+        "delete entry is dated "
+            + eventTs
+            + ", before the delete request at "
+            + deleteRequestedAt
+            + " (the entity's last edit time)");
   }
 
   @Test

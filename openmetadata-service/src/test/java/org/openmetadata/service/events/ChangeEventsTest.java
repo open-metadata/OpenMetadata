@@ -35,6 +35,7 @@ import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -80,6 +81,28 @@ class ChangeEventsTest {
         PasswordEntityMasker.PASSWORD_MASK,
         event.getChangeDescription().getFieldsUpdated().getFirst().getNewValue());
     assertEquals(original, JsonUtils.pojoToJson(server));
+  }
+
+  @Test
+  void deleteEventsAreDatedAtTheDeleteNotTheLastEdit() {
+    long lastEditedAt = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withUpdatedAt(lastEditedAt);
+
+    long before = System.currentTimeMillis();
+    ChangeEvent deleted =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary);
+    ChangeEvent updated =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_UPDATED, glossary);
+
+    assertTrue(deleted.getTimestamp() >= before, "delete dated " + deleted.getTimestamp());
+    assertEquals(lastEditedAt, updated.getTimestamp());
+    assertEquals(lastEditedAt, glossary.getUpdatedAt());
   }
 
   @Test

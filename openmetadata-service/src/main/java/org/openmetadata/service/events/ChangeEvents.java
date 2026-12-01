@@ -168,9 +168,17 @@ public class ChangeEvents {
                 : entityInterface.getDomains().stream().map(EntityReference::getId).toList())
         .withUserName(updateBy)
         .withImpersonatedBy(entityInterface.getImpersonatedBy())
-        .withTimestamp(entityInterface.getUpdatedAt())
+        .withTimestamp(eventTimestamp(eventType, entityInterface))
         .withChangeDescription(entityInterface.getChangeDescription())
         .withCurrentVersion(entityInterface.getVersion());
+  }
+
+  // A hard-deleted entity keeps its last updatedAt (nothing is written for it), so the event takes
+  // the delete time instead; otherwise the delete is dated at the entity's last edit.
+  private static Long eventTimestamp(EventType eventType, EntityInterface<?> entityInterface) {
+    return eventType == EventType.ENTITY_DELETED
+        ? Long.valueOf(System.currentTimeMillis())
+        : entityInterface.getUpdatedAt();
   }
 
   private static ChangeEvent getChangeEventForEntityTimeSeries(
