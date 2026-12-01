@@ -596,6 +596,7 @@ export const ContextRuleEditor = ({
               color="link-color"
               href={getRuleExplorePath(entityType, filterJsonTree, queryFilter)}
               iconTrailing={LinkExternal01}
+              rel="noopener noreferrer"
               size="sm"
               target="_blank">
               {t('label.view-in-explore')}

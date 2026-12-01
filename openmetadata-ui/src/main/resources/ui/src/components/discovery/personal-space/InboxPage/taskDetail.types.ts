@@ -43,6 +43,7 @@ export type TaskDetailRowIcon =
 
 export type TaskDetailRowValue =
   | { kind: 'text'; text: string }
+  | { kind: 'richText'; text: string }
   | { kind: 'date'; timestamp?: number }
   // `title` heads the "+N" overflow, plural where the row's label is not.
   | { kind: 'users'; refs: EntityReference[]; title?: string }
@@ -110,6 +111,11 @@ export interface TaskDetailDescriptor {
   rows: TaskDetailRow[];
   /** What approving changes, drawn as the activity cards draw a change. */
   change?: ActivityChange;
+  /**
+   * An approval's field-by-field edits. They are already applied to the asset,
+   * so they are drawn as recorded, never filled in from it.
+   */
+  proposedChanges?: ActivityChange[];
   callout?: TaskDetailCallout;
   /**
    * The timeline's "created" event in the type's own words, e.g. "created this
@@ -128,6 +134,8 @@ export interface TaskAboutEntity {
   tier?: TagLabel;
   columnCount?: number;
   piiColumnCount?: number;
+  /** PII.Sensitive on the entity itself or on any of its columns. */
+  isPii?: boolean;
   downstreamCount?: number;
   /** Rolling seven-day usage count as of the last usage ingestion. */
   weeklyQueryCount?: number;

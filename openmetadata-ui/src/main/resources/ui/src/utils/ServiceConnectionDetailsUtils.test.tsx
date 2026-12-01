@@ -88,6 +88,20 @@ describe('getSchemaProperties', () => {
     ).toHaveProperty('password.format', 'password');
   });
 
+  it('matches a branch by its nested keys when branches share a top-level key', () => {
+    // Azure, GCS and S3 all declare `securityConfig`; only S3's declares the AWS keys.
+    const resolved = getSchemaProperties(
+      datalakeSchema.properties.configSource,
+      { securityConfig: { awsSecretAccessKey: '*********' } },
+      datalakeSchema
+    );
+
+    expect(resolved.securityConfig).toHaveProperty(
+      'properties.awsSecretAccessKey.format',
+      'password'
+    );
+  });
+
   it('returns an empty object for a property with neither properties nor branches', () => {
     expect(getSchemaProperties({ type: 'string' }, {}, SFTP_SCHEMA)).toEqual(
       {}
@@ -178,6 +192,35 @@ describe('getKeyValues', () => {
     );
 
     expect(password).toHaveAttribute('type', 'password');
+  });
+
+  it('masks a Datalake S3 secret while keeping the access key id readable', () => {
+    render(
+      <div>
+        {getKeyValues({
+          obj: {
+            configSource: {
+              securityConfig: {
+                awsAccessKeyId: 'AKIA-EXAMPLE',
+                awsSecretAccessKey: '*********',
+                awsRegion: 'us-east-1',
+              },
+            },
+          },
+          schemaPropertyObject: datalakeSchema.properties,
+          schema: datalakeSchema,
+          serviceCategory: 'databaseServices',
+        })}
+      </div>
+    );
+
+    expect(screen.getByRole('textbox', { name: 'awsAccessKeyId' })).toHaveValue(
+      'AKIA-EXAMPLE'
+    );
+    expect(screen.getByLabelText('awsSecretAccessKey')).toHaveAttribute(
+      'type',
+      'password'
+    );
   });
 
   it('leaves non-secret fields readable', () => {
