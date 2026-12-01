@@ -41,7 +41,10 @@ import RowSkeleton from './components/RowSkeleton';
 import SettingsSection, { ReadOnlyRow } from './components/SettingsSection';
 import UserDescriptionRow from './components/UserDescriptionRow';
 import UserCustomPropertiesSection from './customProperties/UserCustomPropertiesSection';
-import { canUserChangePassword } from './ProfileDetailsPanel.utils';
+import {
+  canUserChangePassword,
+  getApplicableSecurityRows,
+} from './ProfileDetailsPanel.utils';
 
 interface ProfileDetailsPanelProps {
   userData: User;
@@ -86,6 +89,42 @@ const VerifiedEmailBadge = ({
 };
 
 /**
+ * The SECURITY section: Change Password when the credential is OpenMetadata's,
+ * then any rows a downstream build contributes. Hidden when neither applies.
+ */
+const SecuritySection = ({
+  canChangePassword,
+  rows,
+  rowProps,
+}: {
+  canChangePassword: boolean;
+  rows: ProfileSecurityRowContribution[];
+  rowProps: ProfileSecurityRowProps;
+}) => {
+  const { t } = useTranslation();
+
+  if (!canChangePassword && rows.length === 0) {
+    return null;
+  }
+
+  return (
+    <SettingsSection
+      testId="profile-section-security"
+      title={t('label.security')}>
+      {canChangePassword && (
+        <ChangePasswordRow
+          isSelf={rowProps.isSelf}
+          username={rowProps.user.name}
+        />
+      )}
+      {rows.map(({ key, component: SecurityRow }) => (
+        <SecurityRow key={key} {...rowProps} />
+      ))}
+    </SettingsSection>
+  );
+};
+
+/**
  * Content for the `profile` nav item: a PROFILE section (photo, preferred name,
  * email) and an IDENTITY & ACCESS section (persona, default persona, domains,
  * teams, roles, inherited roles). Editing is permission-guarded per row.
@@ -121,10 +160,11 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
   );
   const securityRows = useMemo(
     () =>
-      getContributions<ProfileSecurityRowContribution>(
-        EXTENSION_POINTS.PROFILE_SECURITY_ROWS
-      ).filter(
-        (contribution) => contribution.condition?.(securityRowProps) ?? true
+      getApplicableSecurityRows(
+        getContributions<ProfileSecurityRowContribution>(
+          EXTENSION_POINTS.PROFILE_SECURITY_ROWS
+        ),
+        securityRowProps
       ),
     [getContributions, securityRowProps]
   );
@@ -181,18 +221,11 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
         </ReadOnlyRow>
       </SettingsSection>
 
-      {(canChangePassword || securityRows.length > 0) && (
-        <SettingsSection
-          testId="profile-section-security"
-          title={t('label.security')}>
-          {canChangePassword && (
-            <ChangePasswordRow isSelf={isSelf} username={userData.name} />
-          )}
-          {securityRows.map(({ key, component: SecurityRow }) => (
-            <SecurityRow key={key} {...securityRowProps} />
-          ))}
-        </SettingsSection>
-      )}
+      <SecuritySection
+        canChangePassword={canChangePassword}
+        rowProps={securityRowProps}
+        rows={securityRows}
+      />
 
       <SettingsSection
         testId="profile-section-identity"

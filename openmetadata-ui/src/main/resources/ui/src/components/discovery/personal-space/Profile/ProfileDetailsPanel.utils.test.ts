@@ -12,7 +12,12 @@
  */
 
 import { AuthProvider } from '../../../../generated/settings/settings';
-import { canUserChangePassword } from './ProfileDetailsPanel.utils';
+import { User } from '../../../../generated/entity/teams/user';
+import type { ProfileSecurityRowContribution } from '../../../../utils/ExtensionPointTypes';
+import {
+  canUserChangePassword,
+  getApplicableSecurityRows,
+} from './ProfileDetailsPanel.utils';
 
 describe('canUserChangePassword', () => {
   it('should allow the signed-in user on the Basic provider', () => {
@@ -81,5 +86,37 @@ describe('canUserChangePassword', () => {
         isBot: true,
       })
     ).toBe(false);
+  });
+});
+
+describe('getApplicableSecurityRows', () => {
+  const props = { user: { id: 'u1', name: 'harsh' } as User, isSelf: true };
+  const row = (
+    key: string,
+    condition?: ProfileSecurityRowContribution['condition']
+  ): ProfileSecurityRowContribution => ({
+    key,
+    component: () => null,
+    condition,
+  });
+
+  it('keeps rows without a condition and rows whose condition holds', () => {
+    const rows = getApplicableSecurityRows(
+      [
+        row('always'),
+        row('self-only', ({ isSelf }) => isSelf),
+        row('never', () => false),
+      ],
+      props
+    );
+
+    expect(rows.map(({ key }) => key)).toEqual(['always', 'self-only']);
+  });
+
+  it('passes the profile context to each condition', () => {
+    const condition = jest.fn(() => true);
+    getApplicableSecurityRows([row('sessions', condition)], props);
+
+    expect(condition).toHaveBeenCalledWith(props);
   });
 });
