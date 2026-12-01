@@ -12,6 +12,7 @@
  */
 
 import {
+  Box,
   ButtonUtility,
   Toggle,
   Tooltip as UTTooltip,
@@ -29,6 +30,7 @@ import { OperationPermission } from '../context/PermissionProvider/PermissionPro
 import { Tag } from '../generated/entity/classification/tag';
 import { DeleteTagsType } from '../pages/TagsPage/TagsPage.interface';
 import { getDeleteButtonData } from './ClassificationPureUtils';
+import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
 import { getClassificationTagPath } from './RouterUtils';
 import { descriptionTableObject } from './TableColumn.util';
@@ -93,13 +95,29 @@ export const getCommonColumns = (options?: {
             iconValue={record.style?.iconURL}
             size={18}
           />
-          <Link
-            className="m-b-0"
-            data-testid={record.name}
-            style={{ color: record.style?.color }}
-            to={getClassificationTagPath(record.fullyQualifiedName ?? '')}>
-            {record.name}
-          </Link>
+          <Box direction="col">
+            <Link
+              className="m-b-0"
+              data-testid={record.name}
+              style={{ color: record.style?.color }}
+              to={getClassificationTagPath(record.fullyQualifiedName ?? '')}>
+              {record.name}
+            </Link>
+            {record.parent && (
+              <Typography
+                color="secondary"
+                data-testid={`${record.name}-parent`}
+                size="text-xs">
+                {t('label.parent')}:{' '}
+                <Link
+                  to={getClassificationTagPath(
+                    record.parent.fullyQualifiedName ?? ''
+                  )}>
+                  {getEntityName(record.parent)}
+                </Link>
+              </Typography>
+            )}
+          </Box>
         </div>
       ),
     },

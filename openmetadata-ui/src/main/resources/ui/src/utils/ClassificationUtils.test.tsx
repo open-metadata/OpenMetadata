@@ -11,10 +11,14 @@
  *  limitations under the License.
  */
 
+import { render, screen } from '@testing-library/react';
+import { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { EntityField } from '../constants/Feeds.constants';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { ProviderType } from '../generated/entity/bot';
 import { Classification } from '../generated/entity/classification/classification';
+import { Tag } from '../generated/entity/classification/tag';
 import { ChangeDescription } from '../generated/entity/type';
 import { getClassificationInfo } from './ClassificationPureUtils';
 import { getTagsTableColumn } from './ClassificationUtils';
@@ -406,5 +410,54 @@ describe('getTagsTableColumn', () => {
     );
 
     expect(keys).not.toContain('usageCount');
+  });
+
+  describe('tag name column', () => {
+    const renderNameCell = (tag: Tag) => {
+      const nameColumn = getTagsTableColumn(baseArgs).find(
+        ({ key }) => key === 'name'
+      );
+
+      render(
+        <MemoryRouter>
+          {nameColumn?.render?.(tag.name, tag, 0) as ReactNode}
+        </MemoryRouter>
+      );
+    };
+
+    it('should link a child tag to its parent tag', () => {
+      renderNameCell({
+        id: 'email-id',
+        name: 'Email',
+        description: '',
+        fullyQualifiedName: 'PII.Sensitive.Email',
+        parent: {
+          id: 'sensitive-id',
+          type: 'tag',
+          name: 'Sensitive',
+          fullyQualifiedName: 'PII.Sensitive',
+        },
+      });
+
+      expect(screen.getByTestId('Email-parent')).toHaveTextContent(
+        'label.parent: Sensitive'
+      );
+      expect(screen.getByRole('link', { name: 'Sensitive' })).toHaveAttribute(
+        'href',
+        '/tag/PII.Sensitive'
+      );
+    });
+
+    it('should not show a parent for a top-level tag', () => {
+      renderNameCell({
+        id: 'sensitive-id',
+        name: 'Sensitive',
+        description: '',
+        fullyQualifiedName: 'PII.Sensitive',
+      });
+
+      expect(screen.getByTestId('Sensitive')).toBeInTheDocument();
+      expect(screen.queryByTestId('Sensitive-parent')).not.toBeInTheDocument();
+    });
   });
 });
