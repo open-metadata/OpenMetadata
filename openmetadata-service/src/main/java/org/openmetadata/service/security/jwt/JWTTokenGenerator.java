@@ -501,6 +501,11 @@ public class JWTTokenGenerator {
     return jwksResponse;
   }
 
+  /** The session a verified token is bound to, or null for a token minted without one. */
+  public static String sessionIdOf(String verifiedToken) {
+    return JWT.decode(verifiedToken).getClaim(SESSION_ID_CLAIM).asString();
+  }
+
   public Date getTokenExpiryFromJWT(String token) {
     DecodedJWT jwt;
     try {

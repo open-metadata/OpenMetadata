@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Check } from '@openmetadata/ui-core-components/icons';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import ProfilePicture from '../../../../components/common/ProfilePicture/ProfilePicture';
 import { User } from '../../../../generated/entity/teams/user';
@@ -25,7 +25,13 @@ import { useAuth } from '../../../../hooks/authHooks';
 import { useProfileCopy } from '../../../../hooks/discovery/personal-space/useUserProfile';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { EXTENSION_POINTS } from '../../../../utils/extensionPoints';
+import type {
+  ProfileSecurityRowContribution,
+  ProfileSecurityRowProps,
+} from '../../../../utils/ExtensionPointTypes';
 import { getVisibleEmail } from '../../../../utils/UsersPureUtils';
+import { useApplicationsProvider } from '../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import ChangePasswordRow from './components/ChangePasswordRow';
 import DefaultPersonaRow from './components/DefaultPersonaRow';
 import DomainsRow from './components/DomainsRow';
@@ -108,6 +114,21 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
     isBot: userData.isBot,
   });
   const visibleEmail = getVisibleEmail(userData.email);
+  const { getContributions } = useApplicationsProvider();
+  const securityRowProps = useMemo<ProfileSecurityRowProps>(
+    () => ({ user: userData, isSelf, authConfig }),
+    [userData, isSelf, authConfig]
+  );
+  // Downstream builds (e.g. Collate) contribute extra SECURITY rows.
+  const securityRows = useMemo(
+    () =>
+      getContributions<ProfileSecurityRowContribution>(
+        EXTENSION_POINTS.PROFILE_SECURITY_ROWS
+      ).filter(
+        (contribution) => contribution.condition?.(securityRowProps) ?? true
+      ),
+    [getContributions, securityRowProps]
+  );
 
   return (
     <Box data-testid="profile-details-panel" direction="col" gap={6}>
@@ -161,11 +182,16 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
         </ReadOnlyRow>
       </SettingsSection>
 
-      {canChangePassword && (
+      {(canChangePassword || securityRows.length > 0) && (
         <SettingsSection
           testId="profile-section-security"
           title={t('label.security')}>
-          <ChangePasswordRow isSelf={isSelf} username={userData.name} />
+          {canChangePassword && (
+            <ChangePasswordRow isSelf={isSelf} username={userData.name} />
+          )}
+          {securityRows.map(({ key, component: SecurityRow }) => (
+            <SecurityRow key={key} {...securityRowProps} />
+          ))}
         </SettingsSection>
       )}
 

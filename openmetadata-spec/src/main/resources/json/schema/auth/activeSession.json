@@ -1,0 +1,45 @@
+{
+  "$id": "https://open-metadata.org/schema/auth/activeSession.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActiveSession",
+  "description": "A signed-in session of the current user, shown so the user can recognise and revoke it.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.auth.ActiveSession",
+  "properties": {
+    "id": {
+      "description": "Session id.",
+      "type": "string"
+    },
+    "provider": {
+      "description": "Authentication provider the session signed in with.",
+      "type": "string"
+    },
+    "createdAt": {
+      "description": "When the session signed in.",
+      "$ref": "../type/basic.json#/definitions/timestamp"
+    },
+    "lastAccessedAt": {
+      "description": "When the session was last used. Updated at most every few minutes.",
+      "$ref": "../type/basic.json#/definitions/timestamp"
+    },
+    "expiresAt": {
+      "description": "When the session expires.",
+      "$ref": "../type/basic.json#/definitions/timestamp"
+    },
+    "userAgent": {
+      "description": "User-Agent of the browser or client that signed in.",
+      "type": "string"
+    },
+    "location": {
+      "description": "Approximate location of the sign-in.",
+      "$ref": "./sessionLocation.json"
+    },
+    "current": {
+      "description": "True for the session that made this request.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": ["id"],
+  "additionalProperties": false
+}

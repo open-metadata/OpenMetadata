@@ -1,11 +1,16 @@
 package org.openmetadata.service.security.session;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.openmetadata.schema.auth.ActiveSession;
+import org.openmetadata.schema.auth.SessionLocation;
 
+// Sessions are shared by every server; a server must still read a row written by a newer one.
+@JsonIgnoreProperties(ignoreUnknown = true)
 @Getter
 @NoArgsConstructor
 @AllArgsConstructor
@@ -32,6 +37,8 @@ public class UserSession {
   private Long lastAccessedAt;
   private Long expiresAt;
   private Long idleExpiresAt;
+  private String userAgent;
+  private SessionLocation location;
 
   @JsonIgnore
   public boolean isExpired(long now) {
@@ -39,6 +46,19 @@ public class UserSession {
         || status == SessionStatus.REVOKED
         || (expiresAt != null && expiresAt <= now)
         || (idleExpiresAt != null && idleExpiresAt <= now);
+  }
+
+  /** The view a user sees of their own session: device details only, never tokens or state. */
+  public ActiveSession toActiveSession(String currentSessionId) {
+    return new ActiveSession()
+        .withId(id)
+        .withProvider(provider)
+        .withCreatedAt(createdAt)
+        .withLastAccessedAt(lastAccessedAt)
+        .withExpiresAt(expiresAt)
+        .withUserAgent(userAgent)
+        .withLocation(location)
+        .withCurrent(id.equals(currentSessionId));
   }
 
   @JsonIgnore
