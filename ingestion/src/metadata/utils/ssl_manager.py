@@ -455,8 +455,7 @@ def _(connection) -> SSLManager | None:
     if service_connection.connection and hasattr(service_connection.connection, "sslConfig"):
         ssl: verifySSLConfig.SslConfig | None = service_connection.connection.sslConfig
         if ssl and isinstance(ssl.root.caCertificate, SecretStr):
-            ssl_dict: dict[str, CustomSecretStr | None] = {"ca": ssl.root.caCertificate}
-            return SSLManager(**ssl_dict)
+            return SSLManager(ca=ssl.root.caCertificate)
     return None
 
 
@@ -614,7 +613,8 @@ def get_ssl_connection(service_config):
     ssl_manager = None
     try:
         # To be cleaned up as part of https://github.com/open-metadata/OpenMetadata/issues/15913
-        ssl_manager: SSLManager = check_ssl_and_init(service_config)
+        manager = check_ssl_and_init(service_config)
+        ssl_manager = manager if isinstance(manager, SSLManager) else None
         if ssl_manager:
             service_config = ssl_manager.setup_ssl(service_config)
     except Exception:

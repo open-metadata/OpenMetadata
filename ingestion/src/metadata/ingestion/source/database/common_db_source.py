@@ -189,12 +189,16 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                 logger.debug("Session cleanup failed", exc_info=True)
             self.session = None
         try:
-            self.engine.dispose()
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.error(f"Failed to dispose engine: {exc}")
-        self.connection_obj = None
-        if self._connection is not None:
-            self._connection.close()
+            if self._connection is not None:
+                self._connection.close()
+            else:
+                try:
+                    self.engine.dispose()
+                except Exception as exc:  # pylint: disable=broad-except
+                    logger.error(f"Failed to dispose engine: {exc}")
+        finally:
+            self.engine = None
+            self.connection_obj = None
             self._connection = None
 
     def get_database_names(self) -> Iterable[str]:

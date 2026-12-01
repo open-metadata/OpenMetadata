@@ -164,9 +164,13 @@ class IsolatedConnection(BaseConnection[S, C]):
         """A defensive view; changing configured settings requires a new owner."""
         return copy_connection_settings(self._service_connection)
 
+    @service_connection.setter
+    def service_connection(self, value: S) -> None:
+        raise AttributeError("Changing configured settings requires a new connection owner")
+
     def _get_client(self) -> C:
         return self._get_client_from_settings(copy_connection_settings(self._service_connection))
 
     @abstractmethod
-    def _get_client_from_settings(self, settings: S) -> C:
+    def _get_client_from_settings(self, settings: S, /) -> C:
         """Build using this attempt's settings; retained clients may keep them."""

@@ -71,5 +71,6 @@ class AzureAdStrategy(ClientStrategy[ConnectionConfig, "Engine"]):
         # service_connection keeps its Azure authType (and the short-lived token
         # never leaks back into it).
         connection = copy_connection_settings(self._connection)
-        connection.authType = BasicAuth.model_validate({"password": access_token})
+        # Concrete database configs carry authType; the generic BaseModel bound cannot express it.
+        connection.authType = BasicAuth.model_validate({"password": access_token})  # pyright: ignore[reportAttributeAccessIssue]
         return BasicAuthStrategy(connection).build()

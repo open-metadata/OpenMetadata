@@ -14,7 +14,7 @@ Connection secrets utils
 """
 
 from functools import wraps
-from typing import TypeVar
+from typing import Any, TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -32,38 +32,39 @@ def copy_connection_settings(settings: S, memo: dict[int, object] | None = None)
     memo = {} if memo is None else memo
     identity = id(settings)
     if identity in memo:
-        return memo[identity]
+        return cast("S", memo[identity])
     if isinstance(settings, BaseModel):
-        copied = object.__new__(type(settings))
+        copied: Any = object.__new__(type(settings))
         memo[identity] = copied
         for storage in ("__dict__", "__pydantic_extra__", "__pydantic_private__", "__pydantic_fields_set__"):
             if hasattr(settings, storage):
                 object.__setattr__(copied, storage, copy_connection_settings(getattr(settings, storage), memo))
-        return copied
+        return cast("S", copied)
     if type(settings) is dict:
         copied = {}
         memo[identity] = copied
         for key, value in settings.items():
             copied[copy_connection_settings(key, memo)] = copy_connection_settings(value, memo)
-        return copied
+        return cast("S", copied)
     if type(settings) is list:
         copied = []
         memo[identity] = copied
         copied.extend(copy_connection_settings(value, memo) for value in settings)
-        return copied
+        return cast("S", copied)
     if type(settings) is set:
         copied = set()
         memo[identity] = copied
         copied.update(copy_connection_settings(value, memo) for value in settings)
-        return copied
+        return cast("S", copied)
     if type(settings) in (tuple, frozenset):
-        values = [copy_connection_settings(value, memo) for value in settings]
+        container_type = cast("type[tuple] | type[frozenset]", type(settings))
+        values = [copy_connection_settings(value, memo) for value in cast("tuple | frozenset", settings)]
         # A tuple can recur through a mutable container while its items are copied.
         if identity in memo:
-            return memo[identity]
-        copied = type(settings)(values)
+            return cast("S", memo[identity])
+        copied = container_type(values)
         memo[identity] = copied
-        return copied
+        return cast("S", copied)
     return settings
 
 
