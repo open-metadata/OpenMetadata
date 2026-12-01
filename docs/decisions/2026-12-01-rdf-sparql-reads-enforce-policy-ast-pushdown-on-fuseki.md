@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** OpenMetadata backend maintainers
-- **Guard:** `FusekiPolicyAstClientTest`, `RdfResourcePolicyPushdownTest`, `AgentSparqlServiceTest`, `RdfProjectionStateResolverTest`, `SparqlQueryToolAgentProfileTest`, `SparqlQueryToolPolicyPushdownTest`, and `./scripts/run_tla_check.sh` (`specs/tla/rbac/FusekiAuthIndexMvcc.tla`)
+- **Guard:** `FusekiPolicyAstClientTest`, `RdfResourcePolicyPushdownTest`, `AgentSparqlServiceTest`, `RdfProjectionStateResolverTest`, `SparqlQueryToolAgentProfileTest`, `SparqlQueryToolPolicyPushdownTest`, and `./scripts/run_tla_check.sh` (`specs/tla/rbac/FusekiAuthIndexMvcc.tla`, `specs/tla/rbac/RdfProjectionAndGuard.tla`)
 - **Related:** PR #39493, open-metadata/jena#25, ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast, ADR:2026-12-01-search-and-rdf-reads-enforce-explicit-access-scope
 
 ## Context
