@@ -40,6 +40,7 @@ import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.domains.DataProductPortsView;
+import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -64,9 +65,11 @@ import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
@@ -878,6 +881,60 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         "A subdomain asset must leave the old domain's subtree, not gain a second domain");
     moved.setDescription("edited after its data product moved domain");
     SdkClients.adminClient().tables().update(moved.getId().toString(), moved);
+  }
+
+  @Test
+  void test_domainMoveKeepsParentDomainLineageOfOtherAssets(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_lineage");
+    Domain emea = createSubDomain(ns, "emea_lineage", sales);
+    Domain finance = createTestDomain(ns, "finance_lineage");
+    Domain marketing = createTestDomain(ns, "marketing_lineage");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_lineage"))
+                .withDescription("Data product whose domain will move")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table salesTable = createTestTable(ns, "sales_lineage_table", sales);
+    Table emeaTable = createTestTable(ns, "emea_lineage_table", emea);
+    Table financeTable = createTestTable(ns, "finance_lineage_table", finance);
+    addLineageEdge(salesTable, financeTable);
+    addLineageEdge(emeaTable, financeTable);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    moveDataProductDomain(product, marketing);
+
+    assertEquals(
+        1,
+        lineageEdgeAssetEdges(sales, finance),
+        "The subdomain asset never counted toward its parent domain's lineage edge");
+    assertEquals(1, lineageEdgeAssetEdges(marketing, finance));
+  }
+
+  private void addLineageEdge(Table from, Table to) {
+    SdkClients.adminClient()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(from.getEntityReference())
+                        .withToEntity(to.getEntityReference())));
+  }
+
+  private Integer lineageEdgeAssetEdges(Domain from, Domain to) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/lineage/getLineageEdge/" + from.getId() + "/" + to.getId(),
+                null);
+    return JsonUtils.readValue(
+            new ObjectMapper().readTree(response).get("edge").toString(), LineageDetails.class)
+        .getAssetEdges();
   }
 
   @Test
