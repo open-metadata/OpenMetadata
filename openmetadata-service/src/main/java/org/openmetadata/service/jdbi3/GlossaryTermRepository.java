@@ -132,6 +132,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard.PropertyWrite;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
@@ -1275,9 +1276,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   public GlossaryTermPropertyImpact getPropertyImpact(UUID termId, String propertyName) {
-    GlossaryTerm term = Entity.getEntity(GLOSSARY_TERM, termId, "propertyDefinitions", Include.ALL);
-    return propertyImpacts.impact(
-        term.getFullyQualifiedName(), propertyName, term.getPropertyDefinitions());
+    GlossaryTerm term = Entity.getEntity(GLOSSARY_TERM, termId, PROPERTY_FIELDS, Include.ALL);
+    return propertyImpacts.impactOnTerm(term, propertyName);
   }
 
   @Override
@@ -2827,6 +2827,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   /** Handles entity updated from PUT and POST operation. */
   public class GlossaryTermUpdater extends EntityUpdater {
     private boolean renameProcessed = false;
+    private boolean entriesPurged = false;
 
     public GlossaryTermUpdater(GlossaryTerm original, GlossaryTerm updated, Operation operation) {
       super(original, updated, operation);
@@ -2844,6 +2845,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     @Override
     protected void resetForRetryAttempt() {
       renameProcessed = false;
+      entriesPurged = false;
     }
 
     @Transaction
@@ -2862,7 +2864,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             updateConceptMappings(original, updated);
           });
       compareAndUpdate("relatedTerms", () -> updateRelatedTerms(original, updated));
-      updateTermProperties();
+      updateTermProperties(GlossaryTermPropertyPass.of(consolidatingChanges, entriesPurged));
       compareAndUpdateAny(() -> updateNameAndParent(updated), "name", "parent", "glossary");
       // Mutually exclusive cannot be updated
       updated.setMutuallyExclusive(original.getMutuallyExclusive());
@@ -2973,7 +2975,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       recordListChange("synonyms", origSynonyms, updatedSynonyms, added, deleted, stringMatch);
     }
 
-    private void updateTermProperties() {
+    private void updateTermProperties(GlossaryTermPropertyPass pass) {
+      if (!pass.checks()) {
+        return;
+      }
       applyPutProtocolToProperties();
       PropertyWrite write = propertyGuard.checkEdit(original, updated);
       updated.setEffectiveProperties(null);
@@ -2981,7 +2986,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       normalizeEmptyProperties(updated);
       recordPropertyDefinitionChanges();
       recordPropertyValueChanges();
-      propertyGuard.purgeEntriesBelow(original, updated);
+      if (pass.purges()) {
+        propertyGuard.purgeEntriesBelow(original, updated);
+        entriesPurged = true;
+      }
     }
 
     // The protocol of extension and style: a PUT that omits a field keeps the stored one, a PUT

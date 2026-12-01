@@ -471,8 +471,10 @@ copy, at most three times. `patchCustomPropertyByName` does the same for custom 
 `GET /api/v1/glossaryTerms/{id}/propertyDefinitions/{name}/impact` and
 `GET /api/v1/glossaries/{id}/propertyDefinitions/{name}/impact` count the terms in the property's
 scope that store a value and the live terms in it that store none, with up to 20 of each. A
-glossary's scope is every term in it. A term's scope is the term, plus its subtree when the property
-is inheritable. For a name the glossary or term does not declare yet, the scope is the one an
+glossary's scope is every term in it. A term's scope is the term itself, which counts as one of the
+affected terms because a required value or a deletion reaches its own entry too, plus its subtree
+when the property is inheritable. A property that is not inheritable therefore still counts the
+owner. For a name the glossary or term does not declare yet, the scope is the one an
 inheritable property would have, so the UI can preview a new required property. The UI calls the
 endpoint before it confirms a delete, turning inheritance off or on, a change of enumeration, entity
 types or multiplicity, and saving `required: true`. It needs the permission to read the declaring
@@ -605,7 +607,7 @@ Strict enforcement has consequences that the owner of a required property must a
   value, so its next write returns 400 until someone picks a new target.
 
 Two mitigations keep this visible before it bites.
-- The impact endpoint counts the live terms in scope that store no value. It serves glossaries and
+- The impact endpoint counts the live terms in scope, the owning term included, that store no value. It serves glossaries and
   terms, and it previews a property that is not declared yet.
 - The UI shows that count, and up to 20 of the terms, in a confirmation before it saves
   `required: true`, before it turns `inheritable` on for a required property, and before it declares
@@ -1279,8 +1281,8 @@ stores `["GDPR", "CCPA"]`.
 - `Customer` changing `enumValues` to `[GDPR, HIPAA]` gets 409 that names `Customer.Phone`. Setting
   `multiValued` to false while a term stores two values gets 409. Removing `team` from
   `dataSteward`'s `entityTypes` while a term references a team gets 409.
-- The impact endpoint for `regulatoryScope` on `Customer` returns 2 terms with values,
-  `Customer.Phone` and `Customer.Phone.Mobile`, and 2 missing, `Customer.Email` and
+- The impact endpoint for `regulatoryScope` on `Customer` returns 3 terms with values,
+  `Customer`, `Customer.Phone` and `Customer.Phone.Mobile`, and 2 missing, `Customer.Email` and
   `Customer.Email.Work`. The glossary's impact endpoint for `dataSteward` counts every term.
 - `Data Glossary` making `dataSteward` required succeeds. A PATCH of `description` on a term with no
   `dataSteward` then gets 400 that names `dataSteward`. A PUT from the ingestion bot gets the same
