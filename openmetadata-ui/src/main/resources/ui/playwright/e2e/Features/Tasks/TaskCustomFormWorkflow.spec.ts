@@ -24,7 +24,7 @@
  *  limitations under the License.
  */
 
-import { APIRequestContext } from '@playwright/test';
+import { APIRequestContext, Page } from '@playwright/test';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { authenticateAdminPage, performAdminLogin } from '../../../utils/admin';
@@ -454,6 +454,23 @@ const createCustomTask = (
     payload,
   });
 
+// The table's classic Activity Feeds & Tasks tab, on its first task.
+const openTableTaskTab = async (page: Page, table: TableClass) => {
+  await table.visitEntityPage(page);
+  await page.getByTestId('activity_feed').click();
+  await waitForAllLoadersToDisappear(page);
+  await page
+    .getByTestId('global-setting-left-panel')
+    .getByRole('button', { name: /tasks/i })
+    .click();
+  await waitForAllLoadersToDisappear(page);
+  // The table's only task.
+  const taskCard = page.getByTestId('task-feed-card').filter({ visible: true });
+  await expect(taskCard).toHaveCount(1);
+  await taskCard.click();
+  await expect(page.getByTestId('task-tab')).toBeVisible();
+};
+
 test.describe.serial(
   'Task Custom Form Workflow',
   { tag: ['@workflow'] },
@@ -507,21 +524,7 @@ test.describe.serial(
           })
         ).id;
 
-        await table.visitEntityPage(page);
-        await page.getByTestId('activity_feed').click();
-        await waitForAllLoadersToDisappear(page);
-        await page
-          .getByTestId('global-setting-left-panel')
-          .getByRole('button', { name: /tasks/i })
-          .click();
-        await waitForAllLoadersToDisappear(page);
-        await expect(
-          page
-            .locator('[data-testid="task-feed-card"]')
-            .filter({ visible: true })
-        ).not.toHaveCount(0);
-        await page.locator('[data-testid="task-feed-card"]').first().click();
-        await expect(page.getByTestId('task-tab')).toBeVisible();
+        await openTableTaskTab(page, table);
         await expect(page.getByTestId('task-payload-details')).toContainText(
           proposedDescription
         );
@@ -534,19 +537,17 @@ test.describe.serial(
         );
 
         if (await editAcceptDropdown.isVisible().catch(() => false)) {
-          await editAcceptDropdown.locator('button').last().click();
+          await page.getByTestId('edit-accept-task-trigger').click();
           await page.getByTestId('task-action-menu-item-edit').click();
         } else {
-          const workflowActionButton = page
-            .locator(
-              '[data-testid="workflow-task-action-primary"], [data-testid="workflow-task-action-dropdown"]'
-            )
-            .first();
+          const workflowActionButton = page.getByTestId(
+            'workflow-task-action-primary'
+          );
           await expect(workflowActionButton).toBeVisible();
           await workflowActionButton.click();
         }
 
-        const visibleModal = page.getByRole('dialog').first();
+        const visibleModal = page.getByRole('dialog');
         await expect(visibleModal).toBeVisible();
         const proposedTextField = visibleModal.getByRole('textbox', {
           name: /Proposed Text/,
@@ -600,6 +601,84 @@ test.describe.serial(
         const resolvedTask = await resolvedTaskResponse.json();
 
         expect(resolvedTask.status).not.toBe('Open');
+      } finally {
+        if (taskId) {
+          await apiContext
+            .delete(`/api/v1/tasks/${taskId}?hardDelete=true`)
+            .catch(() => null);
+        }
+
+        if (table.entityResponseData?.id) {
+          await table.delete(apiContext).catch(() => null);
+        }
+
+        await afterAction();
+      }
+    });
+
+    // The reject transition requires a comment. The Task tab's modal Reject
+    // used to resolve at once, with none.
+    test("asks for the reject's comment before the Task tab rejects", async ({
+      page,
+    }) => {
+      test.setTimeout(90000);
+
+      const rejectComment = `Playwright reject reason ${uuid()}`;
+      const table = new TableClass();
+      let taskId: string | undefined;
+
+      await authenticateAdminPage(page);
+
+      const { apiContext, afterAction } = await getApiContext(page);
+
+      try {
+        await table.create(apiContext);
+        taskId = (
+          await createCustomTask(apiContext, table, {
+            targetField: 'description',
+            proposedText: `Playwright proposed description ${uuid()}`,
+          })
+        ).id;
+        const resolveRequests: string[] = [];
+        page.on('request', (request) => {
+          if (request.url().includes(`/api/v1/tasks/${taskId}/resolve`)) {
+            resolveRequests.push(request.url());
+          }
+        });
+
+        await openTableTaskTab(page, table);
+        await page.getByTestId('workflow-task-action-primary').click();
+
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole('button', { name: /^reject$/i }).click();
+
+        const commentField = dialog.getByRole('textbox', { name: /Comment/ });
+        await expect(commentField).toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: /^reject$/i })
+        ).toHaveCount(0);
+
+        await dialog.getByRole('button', { name: /^ok$/i }).click();
+
+        await expect(dialog).toBeVisible();
+        expect(resolveRequests).toHaveLength(0);
+
+        await commentField.fill(rejectComment);
+        const resolveTaskResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.url().includes(`/api/v1/tasks/${taskId}/resolve`) &&
+            response.request().method() === 'POST',
+          'ok'
+        );
+        await dialog.getByRole('button', { name: /^ok$/i }).click();
+        const resolveResponse = await resolveTaskResponse;
+
+        expect(resolveResponse.request().postDataJSON()).toMatchObject({
+          transitionId: 'reject',
+          comment: rejectComment,
+        });
       } finally {
         if (taskId) {
           await apiContext
