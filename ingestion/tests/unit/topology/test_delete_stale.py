@@ -29,7 +29,7 @@ from metadata.generated.schema.type.bulkOperationResult import BulkOperationResu
 from metadata.ingestion.api.delete import SourceListing, delete_entity_by_name, delete_entity_from_source
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.delete_entity import DeleteEntity
-from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
+from metadata.ingestion.ometa.client import REST, APIError, ClientConfig, RestTransportError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
 
@@ -446,6 +446,11 @@ def _keep_deleting_past_the_read_timeout(_handler):
     time.sleep(_READ_TIMEOUT_SECONDS + 2)
 
 
+def _drop_the_connection_while_deleting(handler):
+    """Like a proxy that cuts a long call: the connection closes unanswered, after the server got the request."""
+    handler.close_connection = True
+
+
 def _answer_like_a_gateway_that_stopped_waiting(handler):
     body = b"<html><body><h1>504 Gateway Time-out</h1></body></html>"
     handler.send_response(504)
@@ -498,6 +503,17 @@ class TestStaleDeleteIsSentOnce:
 
     def test_stale_delete_is_sent_once_when_a_gateway_times_out(self):
         with _om_server(_answer_like_a_gateway_that_stopped_waiting) as (base_url, paths), pytest.raises(HTTPError):
+            OpenMetadata.delete_stale_entities(
+                _metadata_over_http(base_url),
+                entity=Table,
+                scope_params={"databaseSchema": "svc.db.sch"},
+                live_fqns={"svc.db.sch.t1"},
+            )
+
+        assert paths == ["/v1/tables/deleteStale"]
+
+    def test_stale_delete_is_sent_once_when_its_connection_drops(self):
+        with _om_server(_drop_the_connection_while_deleting) as (base_url, paths), pytest.raises(RestTransportError):
             OpenMetadata.delete_stale_entities(
                 _metadata_over_http(base_url),
                 entity=Table,
