@@ -46,7 +46,7 @@ const AppLogo = ({
   }, [appName]);
 
   if (ColoredIcon) {
-    return <ColoredIcon className="tw:size-22.5 tw:shrink-0" />;
+    return <ColoredIcon className="tw:size-16 tw:shrink-0" />;
   }
 
   return (

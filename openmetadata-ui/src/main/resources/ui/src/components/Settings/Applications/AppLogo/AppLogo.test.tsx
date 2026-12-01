@@ -31,7 +31,7 @@ describe('AppLogo', () => {
       <AppLogo appName="SearchIndexingApplication" />
     );
 
-    expect(screen.getByTestId('colored-icon')).toHaveClass('tw:size-22.5');
+    expect(screen.getByTestId('colored-icon')).toHaveClass('tw:size-16');
     expect(container.querySelector('.bg-grey-1')).toBeNull();
     expect(importSpy).not.toHaveBeenCalled();
   });
