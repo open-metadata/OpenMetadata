@@ -372,6 +372,18 @@
       ]
     },
     {
+      "_comment": "The AI-mode service page's Agents tab: which fetch of the agent list blanks it for the loading state, and which only marks a refresh. The spec stubs the status and progress endpoints, so chromium alone is enough.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/ConnectionServiceDetailsPage/ServiceAgentsTab*",
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/ConnectionServiceDetailsPage/useServiceAgents*",
+        "openmetadata-ui/src/main/resources/ui/src/components/ServiceAgents/**"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/AIMode/ServiceAgentsTabRefetch.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Glossary/**",
         "openmetadata-ui/src/main/resources/ui/src/components/governance/glossary/**",
