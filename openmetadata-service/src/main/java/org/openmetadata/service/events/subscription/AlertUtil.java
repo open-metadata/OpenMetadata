@@ -19,6 +19,7 @@ import static org.openmetadata.service.Entity.TEST_SUITE;
 import static org.openmetadata.service.Entity.THREAD;
 import static org.openmetadata.service.apps.bundles.changeEvent.AbstractEventConsumer.OFFSET_EXTENSION;
 import static org.openmetadata.service.security.policyevaluator.CompiledRule.parseExpression;
+import static org.openmetadata.service.util.PipelineStatusUtils.effectiveExecutionTime;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -29,12 +30,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
@@ -53,7 +52,6 @@ import org.openmetadata.schema.entity.events.TestDestinationStatus;
 import org.openmetadata.schema.entity.feed.Thread;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -432,27 +430,6 @@ public final class AlertUtil {
       return executedAt.isPresent() && executedAt.getAsLong() < startingTimestamp;
     }
     return false;
-  }
-
-  /**
-   * Wall-clock time the execution finished. {@code PipelineStatus.timestamp} is deliberately not a
-   * fallback: it is the per-execution unique key, and connectors fill it with anything stable, from
-   * Airflow's logical date to the ingestion clock.
-   */
-  static OptionalLong effectiveExecutionTime(PipelineStatus status) {
-    if (status.getEndTime() != null) {
-      return OptionalLong.of(status.getEndTime());
-    }
-    OptionalLong taskEnd = maxTaskTime(status, Status::getEndTime);
-    return taskEnd.isPresent() ? taskEnd : maxTaskTime(status, Status::getStartTime);
-  }
-
-  private static OptionalLong maxTaskTime(PipelineStatus status, Function<Status, Long> extractor) {
-    return listOrEmpty(status.getTaskStatus()).stream()
-        .map(extractor)
-        .filter(Objects::nonNull)
-        .mapToLong(Long::longValue)
-        .max();
   }
 
   public static FilteringRules validateAndBuildFilteringConditions(

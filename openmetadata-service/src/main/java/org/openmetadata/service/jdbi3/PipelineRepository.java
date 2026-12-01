@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -96,6 +97,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.JsonStorageUtils;
+import org.openmetadata.service.util.PipelineStatusUtils;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -1946,7 +1948,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     }
 
     if (pipeline.getPipelineStatus() != null) {
-      summary.setLastRunTime(pipeline.getPipelineStatus().getTimestamp());
+      summary.setLastRunTime(lastRunTime(pipeline.getPipelineStatus()));
       if (pipeline.getPipelineStatus().getExecutionStatus() != null) {
         String statusString = pipeline.getPipelineStatus().getExecutionStatus().toString();
         summary.setLastRunStatus(PipelineSummary.LastRunStatus.fromValue(statusString));
@@ -1960,6 +1962,11 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     summary.setImpactedAssets(impactedAssetsFqns);
 
     return summary;
+  }
+
+  static Long lastRunTime(PipelineStatus status) {
+    final OptionalLong executionTime = PipelineStatusUtils.effectiveExecutionTime(status);
+    return executionTime.isPresent() ? executionTime.getAsLong() : status.getTimestamp();
   }
 
   private PipelineSummary buildFallbackSummary(Pipeline pipeline) {
