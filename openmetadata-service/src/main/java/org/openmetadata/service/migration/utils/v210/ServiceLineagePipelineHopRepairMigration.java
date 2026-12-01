@@ -170,12 +170,9 @@ public class ServiceLineagePipelineHopRepairMigration {
       for (CollectionDAO.EntityRelationshipObject record : batch) {
         try {
           tally(record, serviceCache, hopCounts, plainDirectCounts);
-        } catch (Exception e) {
-          // A stale/orphaned edge (e.g. one whose from/to entity was hard-deleted) throws out of
-          // tally/serviceOf. Skip the poisoned record so a single bad row cannot abort the whole
-          // upgrade, matching the v1126/v1131 sibling migrations and this file's own
-          // "unreadable edge"/deleted-pipeline skip policies. An uncounted row is left to the
-          // runtime's existing delete-time cleanup, and the migration is idempotent on re-run.
+        } catch (EntityNotFoundException e) {
+          // Skip only orphaned edges (e.g. a hard-deleted endpoint or an unknown entity type);
+          // any other error propagates so the step aborts and is retried on the next run.
           LOG.warn(
               "Cannot classify lineage edge {} -> {}, skipping its hop contribution: {}",
               record.getFromId(),

@@ -277,6 +277,29 @@ class ServiceLineagePipelineHopRepairMigrationTest {
         "the dangling edge must be skipped, so the second hop also counts only the 2 valid edges");
   }
 
+  /**
+   * A non-orphan failure while classifying an edge (e.g. a transient DB error) must abort the step
+   * rather than skip the edge, so no lowered refcount is written and runOnce retries the step.
+   */
+  @Test
+  void repairPropagatesNonOrphanFailureWithoutWritingHops() {
+    UUID fromServiceId = UUID.randomUUID();
+    UUID toServiceId = UUID.randomUUID();
+    UUID pipelineServiceId = UUID.randomUUID();
+
+    TestTopology topo =
+        new TestTopology()
+            .withServices(fromServiceId, toServiceId, pipelineServiceId)
+            .withChildEdges(2)
+            .withTransientFailureChildEdge()
+            .withExistingHops(fromServiceId, pipelineServiceId, toServiceId, 1);
+
+    RuntimeException ex = assertThrows(RuntimeException.class, topo::runRepair);
+    assertEquals("simulated transient read failure", ex.getMessage());
+    assertEquals(0, topo.upserts(), "no hop may be rewritten from a partial scan");
+    assertEquals(1, topo.assetEdgesOf(fromServiceId, pipelineServiceId));
+  }
+
   /** Same as above, but the to endpoint is the dangling one (the second serviceOf throw path). */
   @Test
   void repairSkipsDanglingToEndpointAndContinues() {
@@ -465,6 +488,8 @@ class ServiceLineagePipelineHopRepairMigrationTest {
     // Entity ids that were hard-deleted: production Entity.getEntity throws EntityNotFoundException
     // for these (the pre-fix scan had no per-record catch, so one such row aborted the upgrade).
     private final Set<UUID> danglingEndpoints = new HashSet<>();
+    // Entity ids whose lookup fails with a non-orphan error (e.g. a transient DB failure).
+    private final Set<UUID> transientFailureEndpoints = new HashSet<>();
     // FQN root (pipeline service name) -> service ref, for resolving a deleted pipeline's service
     // from
     // the FQN carried on the edge reference (resolvePipelineService -> pipelineServiceFromFqn).
@@ -557,6 +582,18 @@ class ServiceLineagePipelineHopRepairMigrationTest {
       entityServices.put(pipeline, serviceRef(pipelineServiceId, Entity.PIPELINE_SERVICE));
       store.add(childEdge(fromTable, danglingTo, pipeline));
       danglingEndpoints.add(danglingTo);
+      return this;
+    }
+
+    /** A pipeline-annotated child edge whose from endpoint lookup fails with a transient error. */
+    TestTopology withTransientFailureChildEdge() {
+      UUID failingFrom = UUID.randomUUID();
+      UUID toTable = UUID.randomUUID();
+      UUID pipeline = UUID.randomUUID();
+      entityServices.put(toTable, serviceRef(toServiceId, Entity.DATABASE_SERVICE));
+      entityServices.put(pipeline, serviceRef(pipelineServiceId, Entity.PIPELINE_SERVICE));
+      store.add(childEdge(failingFrom, toTable, pipeline));
+      transientFailureEndpoints.add(failingFrom);
       return this;
     }
 
@@ -688,6 +725,9 @@ class ServiceLineagePipelineHopRepairMigrationTest {
                   // Production throws for a hard-deleted entity; the pre-fix scan had no catch.
                   if (danglingEndpoints.contains(id)) {
                     throw new EntityNotFoundException(type + " instance for " + id + " not found");
+                  }
+                  if (transientFailureEndpoints.contains(id)) {
+                    throw new RuntimeException("simulated transient read failure");
                   }
                   EntityReference svc = entityServices.get(id);
                   if (svc == null) {
