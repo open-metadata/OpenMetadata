@@ -196,26 +196,6 @@ jobs:
               "ui": "${{ needs.plan.outputs.ui == 'true' && 'success' || 'skipped' }}"
             }
 
-  # TEMPORARY: the merge-rules ruleset still requires these two names. Remove
-  # both once it requires ui-tests-status instead.
-  ui-checkstyle:
-    name: ui-checkstyle
-    needs: ui-tests-status
-    if: ${{ always() && (github.event_name == 'merge_group' || inputs.workload == 'all' || inputs.workload == 'ui') }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.ui-tests-status.result }}" = success
-
-  ui-coverage:
-    name: ui-coverage
-    needs: ui-tests-status
-    if: ${{ always() && (github.event_name == 'merge_group' || inputs.workload == 'all' || inputs.workload == 'ui') }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.ui-tests-status.result }}" = success
-
   backend-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 90
