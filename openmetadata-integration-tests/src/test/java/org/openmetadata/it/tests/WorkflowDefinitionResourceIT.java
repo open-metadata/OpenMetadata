@@ -4207,6 +4207,10 @@ public class WorkflowDefinitionResourceIT {
       }
       """;
 
+  /** {@link #EVENT_TAG_WORKFLOW} with its run's stages recorded as workflowInstanceStates. */
+  private static final String STAGE_RECORDING_EVENT_TAG_WORKFLOW =
+      EVENT_TAG_WORKFLOW.replace("\"storeStageStatus\": false", "\"storeStageStatus\": true");
+
   /** Sends the entity to a per-entity sink, with no failure branch. */
   private static final String EVENT_SINK_NODES =
       """
@@ -6481,8 +6485,69 @@ public class WorkflowDefinitionResourceIT {
     awaitRunFinishedWithTaskApproved(client, workflowName, runId, task);
   }
 
+  /**
+   * The approval stage of a run records the task it opened, so {@code stage.tasks} on
+   * workflowInstanceStates tells a stage waiting on its task apart from one that opened none.
+   */
+  @Test
+  void test_approvalStageRecordsTheTaskItOpened() throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    ensureWorkflowEventConsumerIsActive(client);
+    final Tag tag = createClassificationWithTags(client, "stageTask", 1).getFirst();
+    final String workflowName = "stageRecordingTagApproval_" + UUID.randomUUID();
+    final UUID workflowId =
+        deployTagApprovalWorkflow(client, workflowName, tag, STAGE_RECORDING_EVENT_TAG_WORKFLOW);
+
+    startTagWorkflowWithDescriptionChange(client, tag);
+    final Task task =
+        awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
+
+    await("approval stage to record the task it opened")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(task.getId().toString()),
+                    stageTaskIds(
+                        client, workflowName, task.getWorkflowInstanceId(), "ApproveTag")));
+  }
+
+  private List<String> stageTaskIds(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final UUID runId,
+      final String stageName)
+      throws Exception {
+    final String statesPath =
+        "/v1/governance/workflowInstanceStates/%s/%s?startTs=0&endTs=%d&limit=100"
+            .formatted(workflowName, runId, System.currentTimeMillis());
+    final JsonNode stage =
+        Stream.of(
+                MAPPER.convertValue(
+                    MAPPER
+                        .readTree(executeWorkflowRequest(client, HttpMethod.GET, statesPath, null))
+                        .path("data"),
+                    JsonNode[].class))
+            .map(state -> state.path("stage"))
+            .filter(recorded -> stageName.equals(recorded.path("name").asText()))
+            .findFirst()
+            .orElseThrow();
+    return Stream.of(MAPPER.convertValue(stage.path("tasks"), String[].class)).toList();
+  }
+
   private UUID deployLongNamedTagApprovalWorkflow(
       final OpenMetadataClient client, final String workflowName, final Tag tag) throws Exception {
+    return deployTagApprovalWorkflow(client, workflowName, tag, EVENT_TAG_WORKFLOW);
+  }
+
+  private UUID deployTagApprovalWorkflow(
+      final OpenMetadataClient client,
+      final String workflowName,
+      final Tag tag,
+      final String workflowTemplate)
+      throws Exception {
     final JsonNode created =
         MAPPER.readTree(
             executeWorkflowRequest(
@@ -6490,7 +6555,7 @@ public class WorkflowDefinitionResourceIT {
                 HttpMethod.POST,
                 BASE_PATH,
                 MAPPER.readValue(
-                    EVENT_TAG_WORKFLOW.formatted(
+                    workflowTemplate.formatted(
                         workflowName,
                         filterAdmittingOnly(tag),
                         TAG_APPROVAL_NODES_AND_EDGES.formatted("ApproveTag")),
