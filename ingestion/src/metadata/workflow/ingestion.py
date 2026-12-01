@@ -185,7 +185,7 @@ class IngestionWorkflow(BaseWorkflow, ABC):
     def workflow_steps(self) -> list[Step]:
         return [self.source] + list(self.steps)
 
-    def _raise_if_connection_masked(self, service_name: str, connection: dict) -> None:
+    def _raise_if_connection_masked(self, service_name: str | None, connection: dict) -> None:
         if not isinstance(self.config.source.sourceConfig.config, DbtPipeline):
             masked_fields = find_masked_fields(connection)
             if masked_fields:
