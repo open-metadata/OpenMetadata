@@ -21,15 +21,17 @@ import {
   DQ_CHART_FAILED_COLOR,
   DQ_CHART_SUCCESS_COLOR,
 } from '../../../../constants/Color.constants';
-import { ROUTES } from '../../../../constants/constants';
 import { INITIAL_DATA_ASSETS_COVERAGE_STATES } from '../../../../constants/profiler.constant';
+import { ExplorePageTabs } from '../../../../enums/Explore.enum';
 import { DataQualityPageTabs } from '../../../../pages/DataQuality/DataQualityPage.interface';
 import {
   fetchEntityCoveredWithDQ,
   fetchTotalEntityCount,
 } from '../../../../rest/dataQualityDashboardAPI';
+import { getNotCoveredTablesQueryFilter } from '../../../../utils/DataQuality/DataQualityPureUtils';
 import { getPieChartLabel } from '../../../../utils/DataQuality/DataQualityUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
+import { getExplorePath } from '../../../../utils/RouterUtils';
 import type { CustomPieChartData } from '../../../Visualisations/Chart/Chart.interface';
 import CustomPieChart from '../../../Visualisations/Chart/CustomPieChart.component';
 import { PieChartWidgetCommonProps } from '../../DataQuality.interface';
@@ -78,10 +80,20 @@ const DataAssetsCoveragePieChartWidget = ({
           );
         navigate(redirectPath ?? testSuitesPath);
       } else if (index === 1) {
-        navigate(ROUTES.EXPLORE);
+        navigate(
+          getExplorePath({
+            tab: ExplorePageTabs.TABLES,
+            extraParameters: {
+              quickFilter: JSON.stringify(
+                getNotCoveredTablesQueryFilter(chartFilter)
+              ),
+            },
+            isPersistFilters: false,
+          })
+        );
       }
     },
-    [navigate, redirectPath]
+    [chartFilter, navigate, redirectPath]
   );
 
   const { data, chartLabel } = useMemo(
