@@ -139,6 +139,10 @@ export const FileUploadDropZone = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [isInternalInvalid, setIsInternalInvalid] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  // The icon and label inside the zone fire their own dragenter/dragleave, so a dragleave only means
+  // the file left the zone once it balances every dragenter. `relatedTarget` can't tell them apart:
+  // Safari leaves it null on dragleave.
+  const dragDepthRef = useRef(0);
   const isInvalid = isInvalidProp ?? isInternalInvalid;
 
   const handleDragIn = (event: DragEvent<HTMLDivElement>) => {
@@ -148,6 +152,9 @@ export const FileUploadDropZone = ({
 
     event.preventDefault();
     event.stopPropagation();
+    if (event.type === 'dragenter') {
+      dragDepthRef.current += 1;
+    }
     setIsDraggingOver(true);
   };
 
@@ -158,7 +165,9 @@ export const FileUploadDropZone = ({
 
     event.preventDefault();
     event.stopPropagation();
-    setIsDraggingOver(false);
+    dragDepthRef.current =
+      event.type === 'dragleave' ? dragDepthRef.current - 1 : 0;
+    setIsDraggingOver(dragDepthRef.current > 0);
   };
 
   const processFiles = (files: File[]): void => {
