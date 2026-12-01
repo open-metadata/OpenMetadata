@@ -19,7 +19,7 @@ import {
   getGlossaryTermsById,
   moveGlossaryTerm,
 } from '../../../rest/glossaryAPI';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { showInfoToast } from '../../../utils/ToastUtils';
 import ChangeParent, {
   MOVE_POLL_INTERVAL_MS,
   MOVE_POLL_MAX_ATTEMPTS,
@@ -106,6 +106,7 @@ jest.mock('../../../utils/EntityNameUtils', () => ({
 
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showInfoToast: jest.fn(),
   showSuccessToast: jest.fn(),
 }));
 
@@ -278,7 +279,7 @@ describe('Test ChangeParentHierarchy modal component', () => {
       );
     });
 
-    it('should re-enable save when the move outcome cannot be confirmed', async () => {
+    it('should close with a refresh hint when the move outcome cannot be confirmed', async () => {
       await submitMove();
 
       expect(screen.getByTestId('save-button')).toHaveAttribute(
@@ -291,14 +292,57 @@ describe('Test ChangeParentHierarchy modal component', () => {
       expect(getGlossaryTermsById).toHaveBeenCalledTimes(
         MOVE_POLL_MAX_ATTEMPTS
       );
-      expect(showErrorToast).toHaveBeenCalledWith(
+      // The move may still be running, so the modal must not offer a second Save.
+      expect(showInfoToast).toHaveBeenCalledWith(
         'message.please-refresh-the-page'
       );
-      expect(screen.getByTestId('save-button')).not.toHaveAttribute(
-        'data-loading'
-      );
-      expect(screen.getByTestId('save-button')).toBeEnabled();
+      expect(mockOnCancel).toHaveBeenCalled();
       expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('should ignore a poll that resolves after the move was settled and resubmitted', async () => {
+      let resolveStalePoll: (term: unknown) => void = jest.fn();
+      (getGlossaryTermsById as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStalePoll = resolve;
+          })
+      );
+      await submitMove();
+      await advancePolls(1);
+
+      const [, onMoveUpdate] = mockSocket.on.mock.calls.find(
+        ([channel]) => channel === 'moveGlossaryTermChannel'
+      ) as [string, (message: string) => void];
+      await act(async () => {
+        onMoveUpdate(
+          JSON.stringify({
+            jobId: 'test-job-id',
+            status: 'FAILED',
+            message: '',
+            error: 'move failed',
+          })
+        );
+      });
+      (moveGlossaryTerm as jest.Mock).mockResolvedValueOnce({
+        jobId: 'second-job-id',
+        message: 'Move operation started',
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-button'));
+      });
+
+      // The first run's fetch lands after the resubmit; it must not settle the second move.
+      await act(async () => {
+        resolveStalePoll({
+          fullyQualifiedName: 'Glossary.Parent.term',
+          parent: { id: 'parent-id', type: 'glossaryTerm' },
+          glossary: { id: 'glossary-id', type: 'glossary' },
+        });
+      });
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(moveGlossaryTerm).toHaveBeenCalledTimes(2);
     });
 
     it('should stop polling once the websocket event arrives', async () => {

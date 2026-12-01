@@ -1365,8 +1365,6 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     GlossaryTerm glossaryTerm =
         repository.get(uriInfo, id, repository.getFields("name"), Include.ALL, false);
     String userName = securityContext.getUserPrincipal().getName();
-    // Resolved on the request thread: the SecurityContext is request-scoped and may be invalid
-    // by the time the async task runs, which would silently drop the completion event.
     UUID notifyUserId = WebsocketNotificationHandler.resolveUserId(securityContext);
 
     AsyncService.getInstance()

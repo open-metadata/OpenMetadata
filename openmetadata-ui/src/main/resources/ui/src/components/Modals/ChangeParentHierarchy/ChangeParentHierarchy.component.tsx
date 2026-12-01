@@ -40,13 +40,14 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { EntityStatusClass } from '../../../utils/EntityStatusUtils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import { getGlossaryPath } from '../../../utils/RouterUtils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
 import { GlossaryPickerValue } from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
 import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
 import { ChangeParentHierarchyProps } from './ChangeParentHierarchy.interface';
 
 const MAX_BUFFERED_EVENTS = 100;
+
 // The websocket completion event is best-effort (dropped on a socket reconnect or a pod
 // without a relay), so the modal also polls the term and gives up after about a minute.
 export const MOVE_POLL_INTERVAL_MS = 3000;
@@ -88,10 +89,12 @@ const ChangeParentHierarchy = ({
     new Map<string, MoveGlossaryTermWebsocketResponse>()
   );
   const pollTimer = useRef<ReturnType<typeof setTimeout>>();
+  // Bumped on every stop, so a poll whose fetch resolves after its run ended is ignored.
+  const pollRun = useRef(0);
 
   const stopPolling = () => {
     clearTimeout(pollTimer.current);
-    pollTimer.current = undefined;
+    pollRun.current += 1;
   };
 
   useEffect(() => stopPolling, []);
@@ -132,20 +135,21 @@ const ChangeParentHierarchy = ({
         setLoadingState((prev) => ({ ...prev, isSaving: false }));
       }
     },
-    [handleMoveSuccess]
+    [handleMoveSuccess, t]
   );
 
   const pollMoveOutcome = (
     jobId: string,
     targetParentId: string,
+    run = pollRun.current,
     attempt = 1
   ) => {
     pollTimer.current = setTimeout(async () => {
       const term = await getGlossaryTermsById(selectedData.id).catch(
         () => undefined
       );
-      // The websocket event or an unmount may have settled the move during the fetch.
-      if (pollTimer.current === undefined) {
+      // The websocket event, an unmount or a resubmit may have ended this run during the fetch.
+      if (run !== pollRun.current) {
         return;
       }
       if (term && (term.parent?.id ?? term.glossary?.id) === targetParentId) {
@@ -156,14 +160,13 @@ const ChangeParentHierarchy = ({
           fullyQualifiedName: term.fullyQualifiedName,
         });
       } else if (attempt < MOVE_POLL_MAX_ATTEMPTS) {
-        pollMoveOutcome(jobId, targetParentId, attempt + 1);
+        pollMoveOutcome(jobId, targetParentId, run, attempt + 1);
       } else {
-        handleMoveJobUpdate({
-          jobId,
-          status: 'FAILED',
-          message: '',
-          error: t('message.please-refresh-the-page'),
-        });
+        // The move may still be running: closing avoids a second Save starting another move.
+        stopPolling();
+        setLoadingState((prev) => ({ ...prev, isSaving: false }));
+        showInfoToast(t('message.please-refresh-the-page'));
+        onCancel();
       }
     }, MOVE_POLL_INTERVAL_MS);
   };
