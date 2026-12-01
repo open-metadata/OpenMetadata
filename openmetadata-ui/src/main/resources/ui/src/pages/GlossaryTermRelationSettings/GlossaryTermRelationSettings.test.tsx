@@ -236,4 +236,65 @@ describe('GlossaryTermRelationSettingsPage', () => {
       screen.queryByText(relationshipTypes[0].name)
     ).not.toBeInTheDocument();
   });
+
+  it('filters relationship types by name or display name', async () => {
+    const relationshipTypes = [
+      createRelationshipTypeMock({
+        id: 'governed-id',
+        name: 'governedBy',
+        displayName: 'Governed By',
+      }),
+      createRelationshipTypeMock({
+        id: 'synonym-id',
+        name: 'synonymOf',
+        displayName: 'Synonym Of',
+      }),
+    ];
+    mockListRelationshipTypes.mockResolvedValue({
+      data: relationshipTypes,
+      paging: { total: relationshipTypes.length },
+    });
+
+    render(<GlossaryTermRelationSettingsPage />);
+
+    await screen.findByTestId('mock-edit-synonymOf');
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'GOVERNED' },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('mock-edit-synonymOf')
+      ).not.toBeInTheDocument()
+    );
+
+    expect(screen.getByTestId('mock-edit-governedBy')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'synonym of' },
+    });
+
+    expect(
+      await screen.findByTestId('mock-edit-synonymOf')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('mock-edit-governedBy')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the no-results placeholder when nothing matches the search', async () => {
+    render(<GlossaryTermRelationSettingsPage />);
+
+    await screen.findByTestId('mock-edit-governedBy');
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'does-not-exist' },
+    });
+
+    expect(
+      await screen.findByText('label.no-matching-result-plural')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('relationship-type-table')
+    ).not.toBeInTheDocument();
+  });
 });

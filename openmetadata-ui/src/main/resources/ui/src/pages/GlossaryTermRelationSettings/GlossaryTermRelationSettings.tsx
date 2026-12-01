@@ -25,6 +25,8 @@ import {
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import Searchbar from '../../components/common/SearchBarComponent/SearchBar.component';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
@@ -45,6 +47,7 @@ import {
 } from '../../rest/ontologyAPI';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import { filterRelationshipTypes } from './RelationshipType.utils';
 import RelationshipTypeForm from './RelationshipTypeForm';
 import {
   DEFAULT_RELATIONSHIP_TYPE_FORM,
@@ -130,6 +133,7 @@ const GlossaryTermRelationSettingsPage = () => {
   );
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchText, setSearchText] = useState('');
   const [pageSize, setPageSize] = usePageSizeState();
 
   const breadcrumbs: TitleBreadcrumbProps['titleLinks'] = useMemo(
@@ -140,15 +144,27 @@ const GlossaryTermRelationSettingsPage = () => {
       ),
     [t]
   );
+  const filteredRelationshipTypes = useMemo(
+    () => filterRelationshipTypes(relationshipTypes, searchText),
+    [relationshipTypes, searchText]
+  );
   const visibleRelationshipTypes = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return relationshipTypes.slice(start, start + pageSize);
-  }, [currentPage, pageSize, relationshipTypes]);
+    return filteredRelationshipTypes.slice(start, start + pageSize);
+  }, [currentPage, filteredRelationshipTypes, pageSize]);
   const totalPages = Math.max(
-    Math.ceil(relationshipTypes.length / pageSize),
+    Math.ceil(filteredRelationshipTypes.length / pageSize),
     1
   );
+
+  const hasNoSearchResults =
+    Boolean(searchText) && filteredRelationshipTypes.length === 0;
+
+  const handleSearch = useCallback((text: string) => {
+    setSearchText(text);
+    setCurrentPage(1);
+  }, []);
 
   const fetchRelationshipTypes = useCallback(async () => {
     setIsLoading(true);
@@ -224,7 +240,11 @@ const GlossaryTermRelationSettingsPage = () => {
       );
       setRelationshipTypes(updatedRelationshipTypes);
       setCurrentPage(
-        getRelationshipTypePage(updatedRelationshipTypes, saved.id, pageSize)
+        getRelationshipTypePage(
+          filterRelationshipTypes(updatedRelationshipTypes, searchText),
+          saved.id,
+          pageSize
+        )
       );
       closeForm();
       showSuccessToast(
@@ -251,6 +271,7 @@ const GlossaryTermRelationSettingsPage = () => {
     formValues,
     pageSize,
     relationshipTypes,
+    searchText,
     t,
   ]);
 
@@ -272,7 +293,12 @@ const GlossaryTermRelationSettingsPage = () => {
         );
         setRelationshipTypes(updatedRelationshipTypes);
         setCurrentPage((page) =>
-          clampPage(page, updatedRelationshipTypes.length, pageSize)
+          clampPage(
+            page,
+            filterRelationshipTypes(updatedRelationshipTypes, searchText)
+              .length,
+            pageSize
+          )
         );
         setDeleteTarget(undefined);
         showSuccessToast(
@@ -291,7 +317,7 @@ const GlossaryTermRelationSettingsPage = () => {
         setIsSaving(false);
       }
     },
-    [pageSize, relationshipTypes, t]
+    [pageSize, relationshipTypes, searchText, t]
   );
 
   const confirmDelete = useCallback(async () => {
@@ -324,11 +350,30 @@ const GlossaryTermRelationSettingsPage = () => {
           ) : null}
         </Card>
 
+        <Searchbar
+          removeMargin
+          showClearSearch
+          containerClassName="tw:w-full tw:max-w-86"
+          placeholder={t('label.search-entity', {
+            entity: t('label.glossary-term-relation-plural'),
+          })}
+          searchBarDataTestId="relation-type-search"
+          searchValue={searchText}
+          typingInterval={300}
+          onSearch={handleSearch}
+        />
+
         {isLoading ? (
           <div className="tw:py-8 tw:text-center tw:text-sm tw:text-tertiary">
             {t('label.loading')}
           </div>
-        ) : (
+        ) : null}
+        {!isLoading && hasNoSearchResults ? (
+          <div className="tw:relative tw:min-h-60 tw:w-full tw:rounded-xl tw:bg-surface">
+            <NoSearchResultsPlaceholder />
+          </div>
+        ) : null}
+        {isLoading || hasNoSearchResults ? null : (
           // A block, not a fragment: the parent's flex gap would split the
           // pager (a footer with no top edge) from the table card above it.
           <div>
@@ -339,7 +384,7 @@ const GlossaryTermRelationSettingsPage = () => {
               onDelete={setDeleteTarget}
               onEdit={openEditForm}
             />
-            {relationshipTypes.length > PAGE_SIZE_BASE ? (
+            {filteredRelationshipTypes.length > PAGE_SIZE_BASE ? (
               <PaginationCardWithControls
                 page={currentPage}
                 pageSize={pageSize}
