@@ -187,6 +187,8 @@ class PersonalDateRecognizer(EntityRecognizer):
     @staticmethod
     def _adjacent(result: RecognizerResult, label: tuple[int, int], text: str) -> bool:
         start, end = label
+        if result.end <= start and re.match(r"[ \t\"']*[:=]", text[end:]):
+            return False
         gap = (
             text[end : result.start]
             if end <= result.start

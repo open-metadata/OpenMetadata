@@ -76,6 +76,25 @@ def test_each_date_has_its_own_clause(artifacts):
 
 
 @pytest.mark.parametrize(
+    "text,expected_dates",
+    [
+        ("created_at=2025-01-01 DOB=unavailable", []),
+        ("created_at=2025-01-01 DOB=1990-04-12", ["1990-04-12"]),
+        ('created_at=2025-01-01 "DOB" = unavailable', []),
+        ('created_at=2025-01-01 "DOB" = "1990-04-12"', ["1990-04-12"]),
+        ("created_at=2025-01-01 'DOB' : '1990-04-12'", ["1990-04-12"]),
+        ("1990-04-12 (DOB)", ["1990-04-12"]),
+        ("1990-04-12:DOB", ["1990-04-12"]),
+        ("DOB=1990-04-12", ["1990-04-12"]),
+    ],
+)
+def test_following_field_label_qualifies_only_its_own_date(text, expected_dates, artifacts):
+    results = recognize(PersonalDateRecognizer(), text, artifacts)
+    expected_spans = {(text.index(date), text.index(date) + len(date)) for date in expected_dates}
+    assert {(result.start, result.end) for result in results} == expected_spans
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "123",
