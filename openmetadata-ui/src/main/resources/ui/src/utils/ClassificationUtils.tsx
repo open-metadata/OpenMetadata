@@ -12,7 +12,6 @@
  */
 
 import {
-  Box,
   ButtonUtility,
   Toggle,
   Tooltip as UTTooltip,
@@ -94,30 +93,13 @@ export const getCommonColumns = (options?: {
             iconValue={record.style?.iconURL}
             size={18}
           />
-          <Box direction="col">
-            <Link
-              className="m-b-0"
-              data-testid={record.name}
-              style={{ color: record.style?.color }} // style-guard-allow: user-picked tag colour
-              to={getClassificationTagPath(record.fullyQualifiedName ?? '')}>
-              {record.name}
-            </Link>
-            {record.parent && (
-              <Typography
-                color="secondary"
-                data-testid={`${record.name}-parent`}
-                size="text-xs">
-                {t('label.-with-colon', { text: t('label.parent') })}{' '}
-                <Link
-                  data-testid={`${record.name}-parent-link`}
-                  to={getClassificationTagPath(
-                    record.parent.fullyQualifiedName ?? ''
-                  )}>
-                  {record.parent.name}
-                </Link>
-              </Typography>
-            )}
-          </Box>
+          <Link
+            className="m-b-0"
+            data-testid={record.name}
+            style={{ color: record.style?.color }} // style-guard-allow: user-picked tag colour
+            to={getClassificationTagPath(record.fullyQualifiedName ?? '')}>
+            {record.name}
+          </Link>
         </div>
       ),
     },
