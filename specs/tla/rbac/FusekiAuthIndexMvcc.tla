@@ -112,11 +112,13 @@ ResolveBuild(r) ==
   /\ ~(cached.present /\ cached.inst = readerTxn[r].inst /\ cached.ver = readerTxn[r].ver)
   /\ LET snap == readerTxn[r]
          shouldCache ==
-           IF cached.present /\ cached.inst = snap.inst THEN
+           IF snap.inst # tdbInst THEN
+             (* Retired pre-compaction instance (currentTdb != tdb in AuthIndexRegistry) *)
+             FALSE
+           ELSE IF cached.present /\ cached.inst = snap.inst THEN
              snap.ver >= cached.ver
            ELSE
-             (* Never let an old-instance reader overwrite a newer compacted instance's cache *)
-             snap.inst >= cached.inst
+             TRUE
      IN
        /\ readerState' = [readerState EXCEPT ![r] = "served"]
        /\ readerUsed' = [readerUsed EXCEPT ![r] = snap]

@@ -71,20 +71,42 @@ class RdfProjectionStateResolverTest {
 
   @Test
   void reportsReadyOnceTheFirstRunSucceedsOnAnEmptyCatalog() {
-    final AppRunRecord run = new AppRunRecord().withStatus(AppRunRecord.Status.SUCCESS);
     when(runStore.listAppExtensionByName("RdfIndexApp", PAGE, 0, "status"))
-        .thenReturn(List.of(JsonUtils.pojoToJson(run)));
+        .thenReturn(List.of(run(AppRunRecord.Status.SUCCESS)));
 
     assertEquals(RdfProjectionState.READY, resolver.resolve());
+  }
+
+  @Test
+  void preUpgradeSuccessfulRunWithoutAuthProjectionVersionReportsDegraded() {
+    final AppRunRecord preUpgrade =
+        new AppRunRecord()
+            .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(new SuccessContext().withStats(new Stats()));
+    givenRuns(JsonUtils.pojoToJson(preUpgrade));
+
+    assertEquals(RdfProjectionState.DEGRADED, resolver.resolve());
+  }
+
+  @Test
+  void olderAuthProjectionVersionReportsDegradedUntilFullRebuildCompletes() {
+    final AppRunRecord older =
+        new AppRunRecord()
+            .withStatus(AppRunRecord.Status.COMPLETED)
+            .withSuccessContext(
+                new SuccessContext()
+                    .withAdditionalProperty(RdfProjectionStateResolver.AUTH_PROJECTION_VERSION, 0));
+    givenRuns(JsonUtils.pojoToJson(older));
+
+    assertEquals(RdfProjectionState.DEGRADED, resolver.resolve());
   }
 
   @ParameterizedTest
   @MethodSource("projectionStates")
   void mapsLatestApplicationRunState(
       final AppRunRecord.Status runStatus, final RdfProjectionState expectedState) {
-    final AppRunRecord run = new AppRunRecord().withStatus(runStatus);
     when(runStore.listAppExtensionByName("RdfIndexApp", PAGE, 0, "status"))
-        .thenReturn(List.of(JsonUtils.pojoToJson(run)));
+        .thenReturn(List.of(run(runStatus)));
 
     assertEquals(expectedState, resolver.resolve());
   }
@@ -92,9 +114,8 @@ class RdfProjectionStateResolverTest {
   @Test
   void resolveConfiguredReadsTheRunStoreOfTheRunningServer() {
     RdfProjectionHealth.markReady();
-    final AppRunRecord run = new AppRunRecord().withStatus(AppRunRecord.Status.SUCCESS);
     when(runStore.listAppExtensionByName("RdfIndexApp", PAGE, 0, "status"))
-        .thenReturn(List.of(JsonUtils.pojoToJson(run)));
+        .thenReturn(List.of(run(AppRunRecord.Status.SUCCESS)));
     final CollectionDAO dao = mock(CollectionDAO.class);
     when(dao.appExtensionTimeSeriesDao()).thenReturn(runStore);
 
@@ -115,9 +136,8 @@ class RdfProjectionStateResolverTest {
 
   @Test
   void reportsDegradedWhenAnIncrementalWriteFailsAfterACompletedRebuild() {
-    final AppRunRecord run = new AppRunRecord().withStatus(AppRunRecord.Status.COMPLETED);
     when(runStore.listAppExtensionByName("RdfIndexApp", PAGE, 0, "status"))
-        .thenReturn(List.of(JsonUtils.pojoToJson(run)));
+        .thenReturn(List.of(run(AppRunRecord.Status.COMPLETED)));
     degraded.set(true);
 
     assertEquals(RdfProjectionState.DEGRADED, resolver.resolve());
@@ -186,7 +206,8 @@ class RdfProjectionStateResolverTest {
     final AppRunRecord indexed =
         new AppRunRecord()
             .withStatus(AppRunRecord.Status.SUCCESS)
-            .withSuccessContext(new SuccessContext().withStats(new Stats()));
+            .withSuccessContext(
+                RdfProjectionStateResolver.successContextForProjection(new Stats(), true));
     givenRuns(JsonUtils.pojoToJson(indexed));
 
     assertEquals(RdfProjectionState.READY, resolver.resolve());
@@ -200,7 +221,11 @@ class RdfProjectionStateResolverTest {
   }
 
   private static String run(final AppRunRecord.Status status) {
-    return JsonUtils.pojoToJson(new AppRunRecord().withStatus(status));
+    final AppRunRecord record = new AppRunRecord().withStatus(status);
+    if (status == AppRunRecord.Status.SUCCESS || status == AppRunRecord.Status.COMPLETED) {
+      record.setSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
+    }
+    return JsonUtils.pojoToJson(record);
   }
 
   private static String skippedRun() {

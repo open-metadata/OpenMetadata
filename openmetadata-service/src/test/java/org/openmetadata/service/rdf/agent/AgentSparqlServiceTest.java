@@ -36,6 +36,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -53,6 +55,7 @@ import org.openmetadata.schema.api.rdf.AgentSparqlRdfTermType;
 import org.openmetadata.schema.api.rdf.AgentSparqlResponse;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -65,6 +68,9 @@ import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.SparqlQueryLimits;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
 import org.openmetadata.service.rdf.storage.RdfStorageCircuitOpenException;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class AgentSparqlServiceTest {
   private static final String SPARQL_JSON = "application/sparql-results+json";
@@ -169,7 +175,10 @@ class AgentSparqlServiceTest {
     returnRows(1);
     when(repository.getConfig()).thenReturn(new RdfConfiguration());
     final AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
-    final AppRunRecord run = new AppRunRecord().withStatus(AppRunRecord.Status.SUCCESS);
+    final AppRunRecord run =
+        new AppRunRecord()
+            .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
     when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
         .thenReturn(List.of(JsonUtils.pojoToJson(run)));
     final CollectionDAO dao = mock(CollectionDAO.class);
@@ -185,6 +194,38 @@ class AgentSparqlServiceTest {
               .execute("user", SELECT_ALL + " LIMIT 5");
 
       assertEquals(1, result.rowCount());
+    }
+  }
+
+  @Test
+  void preUpgradeGraphWithoutAuthProjectionVersionRejectsNonAdminQueriesUntilRebuilt() {
+    when(repository.getConfig()).thenReturn(new RdfConfiguration());
+    final AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
+    final AppRunRecord preUpgradeRun = new AppRunRecord().withStatus(AppRunRecord.Status.SUCCESS);
+    when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+        .thenReturn(List.of(JsonUtils.pojoToJson(preUpgradeRun)));
+    final CollectionDAO dao = mock(CollectionDAO.class);
+    when(dao.appExtensionTimeSeriesDao()).thenReturn(runStore);
+    RdfProjectionHealth.markReady();
+    SubjectContext nonAdmin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("analyst").withIsAdmin(false), null);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(dao);
+
+      AgentSparqlException rejected =
+          assertThrows(
+              AgentSparqlException.class,
+              () ->
+                  AgentSparqlService.forRepository(
+                          () -> repository, RdfProjectionStateResolver::resolveConfigured)
+                      .execute("analyst", SELECT_ALL + " LIMIT 5", AccessScope.forUser(nonAdmin)));
+
+      assertEquals(AgentSparqlErrorCode.PROJECTION_NOT_READY, rejected.getCode());
+      assertEquals(RdfProjectionState.DEGRADED, rejected.getProjectionState());
+      verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+      verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
     }
   }
 
@@ -409,6 +450,41 @@ class AgentSparqlServiceTest {
     ArgumentCaptor<String> principal = ArgumentCaptor.forClass(String.class);
     verify(guard).execute(principal.capture(), any());
     assertEquals("alice", principal.getValue());
+  }
+
+  @Test
+  void propagatesImpersonationContextToExecutionGuardWorkerThreadAndClearsIt() {
+    AtomicReference<String> seenOnWorker = new AtomicReference<>();
+    AtomicReference<Thread> workerThread = new AtomicReference<>();
+    when(repository.executeAssertedSparqlQuery(
+            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+        .thenAnswer(
+            invocation -> {
+              workerThread.set(Thread.currentThread());
+              seenOnWorker.set(ImpersonationContext.getImpersonatedBy());
+              return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+            });
+    SubjectContext nonAdmin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);
+
+    ImpersonationContext.setImpersonatedBy("mcp-bot");
+    try {
+      readyService().execute("alice", SELECT_ALL + " LIMIT 5", AccessScope.forUser(nonAdmin));
+    } finally {
+      ImpersonationContext.clear();
+    }
+
+    assertEquals("mcp-bot", seenOnWorker.get());
+    assertTrue(
+        workerThread.get() != Thread.currentThread(),
+        "Expected real SparqlQueryExecutionGuard to execute on a worker thread");
+    assertNull(ImpersonationContext.getImpersonatedBy());
+
+    // A subsequent non-impersonated query on the same guard pool must not see stale attribution
+    seenOnWorker.set("stale");
+    readyService().execute("alice", SELECT_ALL + " LIMIT 5", AccessScope.forUser(nonAdmin));
+    assertNull(seenOnWorker.get());
   }
 
   @Test

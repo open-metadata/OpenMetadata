@@ -126,7 +126,10 @@ class RdfIndexAppTest {
             List.of(
                 JsonUtils.pojoToJson(pushed),
                 JsonUtils.pojoToJson(
-                    new AppRunRecord().withStatus(AppRunRecord.Status.COMPLETED))));
+                    new AppRunRecord()
+                        .withStatus(AppRunRecord.Status.COMPLETED)
+                        .withSuccessContext(
+                            RdfProjectionStateResolver.successContextForProjection(null, true)))));
     return new RdfProjectionStateResolver(runStore, () -> false).resolve();
   }
 

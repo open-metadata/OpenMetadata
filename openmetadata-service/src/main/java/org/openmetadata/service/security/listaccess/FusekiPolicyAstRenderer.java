@@ -1,7 +1,9 @@
 package org.openmetadata.service.security.listaccess;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Collection;
@@ -43,7 +45,8 @@ import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
  * Fuseki's in-memory {@code AuthIndex} (inverted attribute bitsets + TDB2 NodeId filter).
  */
 public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
-  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final ObjectMapper MAPPER =
+      JsonMapper.builder().enable(JsonWriteFeature.ESCAPE_NON_ASCII).build();
   private static final String OP_FIELD = "op";
   private static final String CHILDREN_FIELD = "children";
   private static final String CHILD_FIELD = "child";

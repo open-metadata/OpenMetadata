@@ -25,6 +25,7 @@ import org.openmetadata.service.rdf.RdfSparqlService;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.SparqlQueryLimits;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
@@ -98,7 +99,8 @@ public final class AgentSparqlService {
     final String sparqlJson =
         executionGuard.execute(
             effectiveUser,
-            () -> sparqlService.selectJsonWithoutInference(plan.executableSparql(), scope));
+            ImpersonationContext.propagateResult(
+                () -> sparqlService.selectJsonWithoutInference(plan.executableSparql(), scope)));
     final AgentSparqlResponse response = resultMapper.toResponse(sparqlJson, plan);
     requireReadyProjection();
     return new AgentSparqlResult(

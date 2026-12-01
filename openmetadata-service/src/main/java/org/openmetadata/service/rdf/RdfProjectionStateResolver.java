@@ -35,6 +35,16 @@ public final class RdfProjectionStateResolver {
   // Every status read pages back through skipped runs; past this many it reports REBUILDING.
   static final int MAX_RUN_PAGES = 5;
   private static final String PROJECTION_UNCHANGED = "projectionUnchanged";
+
+  /**
+   * Persisted authorization-projection schema version stamped on full {@code RdfIndexApp} runs
+   * (version 1 guarantees flattened {@code om:policyTagFQN} triples, including nested column and
+   * ML-feature tags, are materialized for Fuseki Policy AST pushdown).
+   */
+  public static final String AUTH_PROJECTION_VERSION = "authProjectionVersion";
+
+  public static final int CURRENT_AUTH_PROJECTION_VERSION = 1;
+
   private final AppExtensionTimeSeries runStore;
   private final BooleanSupplier isDegraded;
 
@@ -98,6 +108,23 @@ public final class RdfProjectionStateResolver {
     return new SuccessContext().withAdditionalProperty(PROJECTION_UNCHANGED, true);
   }
 
+  /**
+   * Builds the success context for a projecting run, stamping {@link
+   * #CURRENT_AUTH_PROJECTION_VERSION} only when the run covers every entity type so a partial
+   * reindex cannot mark a pre-upgrade graph ready for Policy AST enforcement.
+   */
+  public static SuccessContext successContextForProjection(
+      final Object stats, final boolean coversAllEntities) {
+    final SuccessContext context = new SuccessContext();
+    if (stats != null) {
+      context.withAdditionalProperty("stats", stats);
+    }
+    if (coversAllEntities) {
+      context.withAdditionalProperty(AUTH_PROJECTION_VERSION, CURRENT_AUTH_PROJECTION_VERSION);
+    }
+    return context;
+  }
+
   private RdfProjectionState applyRuntimeHealth(final RdfProjectionState persistedState) {
     return persistedState == RdfProjectionState.READY && isDegraded.getAsBoolean()
         ? RdfProjectionState.DEGRADED
@@ -109,15 +136,32 @@ public final class RdfProjectionStateResolver {
     Optional<RdfProjectionState> state;
     try {
       final AppRunRecord run = JsonUtils.readValue(runJson, AppRunRecord.class);
-      state =
-          leftProjectionUnchanged(run)
-              ? Optional.empty()
-              : Optional.of(fromStatus(run == null ? null : run.getStatus()));
+      state = leftProjectionUnchanged(run) ? Optional.empty() : Optional.of(fromRun(run));
     } catch (JsonParsingException exception) {
       LOG.warn("RDF projection run state is malformed", exception);
       state = Optional.of(RdfProjectionState.DEGRADED);
     }
     return state;
+  }
+
+  private static RdfProjectionState fromRun(final AppRunRecord run) {
+    final RdfProjectionState statusState = fromStatus(run == null ? null : run.getStatus());
+    return statusState == RdfProjectionState.READY && !hasCurrentAuthProjectionVersion(run)
+        ? RdfProjectionState.DEGRADED
+        : statusState;
+  }
+
+  private static boolean hasCurrentAuthProjectionVersion(final AppRunRecord run) {
+    boolean current = false;
+    if (run != null
+        && run.getSuccessContext() != null
+        && run.getSuccessContext().getAdditionalProperties() != null) {
+      Object raw = run.getSuccessContext().getAdditionalProperties().get(AUTH_PROJECTION_VERSION);
+      if (raw instanceof Number version) {
+        current = version.intValue() >= CURRENT_AUTH_PROJECTION_VERSION;
+      }
+    }
+    return current;
   }
 
   private static boolean leftProjectionUnchanged(final AppRunRecord run) {

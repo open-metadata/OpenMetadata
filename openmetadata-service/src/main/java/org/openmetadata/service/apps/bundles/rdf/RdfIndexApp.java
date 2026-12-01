@@ -25,7 +25,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
-import org.openmetadata.schema.entity.app.SuccessContext;
 import org.openmetadata.schema.system.EntityStats;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.system.IndexingError;
@@ -1036,9 +1035,18 @@ public class RdfIndexApp extends AbstractNativeApplication {
       appRecord.setFailureContext(
           RdfProjectionStateResolver.failureContext(jobData.getFailure(), projectionUnchanged));
     }
+    boolean coversAllEntities =
+        !projectionUnchanged
+            && jobData.getFailure() == null
+            && jobData.getEntities() != null
+            && jobData.getEntities().containsAll(getAll());
     if (jobData.getStats() != null) {
       appRecord.setSuccessContext(
-          new SuccessContext().withAdditionalProperty("stats", jobData.getStats()));
+          RdfProjectionStateResolver.successContextForProjection(
+              jobData.getStats(), coversAllEntities));
+    } else if (coversAllEntities && jobData.getStatus() == EventPublisherJob.Status.COMPLETED) {
+      appRecord.setSuccessContext(
+          RdfProjectionStateResolver.successContextForProjection(null, true));
     }
     if (projectionUnchanged && jobData.getFailure() == null) {
       appRecord.setSuccessContext(RdfProjectionStateResolver.successContextOfUnchangedProjection());
