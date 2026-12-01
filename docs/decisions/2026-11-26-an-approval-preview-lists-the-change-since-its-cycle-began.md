@@ -2,9 +2,9 @@
 
 - **Status:** Superseded by ADR:2026-11-27-approval-rejection-restores-the-reviewed-edit
 - **Revisions:** v1 2026-11-26 (initial)
-- **Deciders:** Vamsi-klu; pending agreement from yan-3005, who decided the record this supersedes
+- **Deciders:** Vamsi-klu
 - **Guard:** `ApprovalTaskPreviewIT`, `ApprovalCycleHistoryTest`, `ApprovalCycleTest`,
-  `ChangePreviewUtilsTest`, `TriggeringChangeTest`, `VersionDiffTest`,
+  `ChangePreviewUtilsTest`, `TriggeringChangeTest`,
   `CreateTaskTest#testAnApprovalWithNoCarriedPreviewMarksAFailedReadIncomplete`,
   `TaskEntityCreatedTemplateTest`
 - **Related:** #35456, #29627, `ChangePreviewUtils`, `ApprovalCycleHistory`, `ApprovalCycle`,

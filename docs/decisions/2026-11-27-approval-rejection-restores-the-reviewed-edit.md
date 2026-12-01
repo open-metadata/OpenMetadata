@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-27 (initial)
-- **Deciders:** Vamsi-klu, based on yan-3005's review of #38857
+- **Deciders:** Vamsi-klu, yan-3005
 - **Guard:** `ApprovalTaskPreviewIT`, `ApprovalCycleHistoryTest`
 - **Related:** #35456, #38857, ADR:2026-11-26-an-approval-preview-lists-the-change-since-its-cycle-began
 
@@ -23,9 +23,10 @@ automation did outside review.
    find its start.
 2. Rebuild the preview from stored changes at every approval task write. Follow recorded
    predecessor versions for up to 200 changes and check the oldest change's predecessor. Use the
-   workflow's bot bypass rule to skip changes
-   written outside review by bots or workflow automation. Preserve edits consolidated in one
-   version, and cancel changes taken back within the cycle.
+   workflow's bot bypass rule to skip changes written outside review by bots or workflow
+   automation. Edits by bots listed in the workflow's `triggeringBots` count as reviewed
+   (ADR:2026-11-26-a-workflow-lists-the-bots-whose-changes-start-it). Preserve edits
+   consolidated in one version, and cancel changes taken back within the cycle.
 3. The reject step uses the interval the task previewed. Undo reviewed changes newest first,
    leaving later writes in place. On a shared field, a later bot write survives, and a later user
    edit restores the bot's value when rejected. Independent properties and named list elements
@@ -37,7 +38,9 @@ automation did outside review.
 4. A partial history keeps the changes that can still be attributed and reversed, and sets
    `proposedChangesIncomplete`. The task card and task-created notification show the warning. A
    rollback requires a readable predecessor to undo a version. Two snapshots across a missing
-   version cannot show which changes came from automation.
+   version cannot show which changes came from automation. If a prior task's recorded interval
+   cannot be read, open the task with any carried preview and mark it incomplete without
+   recording a new interval.
 
 ## Consequences
 

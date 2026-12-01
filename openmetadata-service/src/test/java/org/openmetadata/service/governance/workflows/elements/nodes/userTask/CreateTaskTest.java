@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.flowable.common.engine.api.FlowableException;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.junit.jupiter.api.Test;
@@ -60,6 +61,7 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -1288,6 +1290,70 @@ class CreateTaskTest {
     assertEquals(
         Map.of("feedback", "keep me", ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY, true),
         result);
+  }
+
+  @Test
+  void testUnreadablePriorApprovalRangeKeepsTheCarriedPreviewIncomplete() {
+    UUID termId = UUID.randomUUID();
+    GlossaryTerm term =
+        new GlossaryTerm().withId(termId).withFullyQualifiedName("glossary.term").withVersion(0.3);
+    Task prior = openApproval(UUID.randomUUID(), 1_000L);
+    Map<String, Object> payload =
+        Map.of(
+            ChangePreviewUtils.PROPOSED_CHANGES_KEY,
+            Map.of("description", new ChangePreviewUtils.FieldDiff(List.of("Proposed"), List.of())),
+            ChangePreviewUtils.PROPOSED_CHANGES_BASE_VERSION_KEY,
+            0.1);
+    Map<String, Object> expected = new HashMap<>(payload);
+    expected.put(ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY, true);
+
+    Map<String, Object> store = new HashMap<>();
+    DelegateExecution execution = Mockito.mock(DelegateExecution.class);
+    when(execution.getCurrentActivityId()).thenReturn("review.task");
+    when(execution.getVariable(Mockito.anyString()))
+        .thenAnswer(invocation -> store.get(invocation.getArgument(0)));
+    Mockito.doAnswer(invocation -> store.put(invocation.getArgument(0), invocation.getArgument(1)))
+        .when(execution)
+        .setVariable(Mockito.anyString(), Mockito.any());
+    WorkflowVariableHandler variables = new WorkflowVariableHandler(execution);
+    ApprovalCycle.recordReviewedRange(variables, new ReviewedRange(termId, 0.1, 0.2, 100L));
+
+    EntityRepository<?> repository = Mockito.mock(EntityRepository.class);
+    Mockito.doReturn(term).when(repository).find(termId, Include.ALL, false);
+    Mockito.doReturn(term).when(repository).getVersion(termId, "0.3");
+    WorkflowHandler workflowHandler = Mockito.mock(WorkflowHandler.class);
+    when(workflowHandler.reviewedApprovalRange(prior.getId(), termId))
+        .thenThrow(new FlowableException("Prior task completed before its range could be read"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<WorkflowHandler> workflows = mockStatic(WorkflowHandler.class)) {
+      entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
+      entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
+      workflows.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+
+      Object result =
+          CreateTask.approvalPayload(
+              TaskEntityType.GlossaryApproval,
+              term,
+              payload,
+              null,
+              () ->
+                  new CreateTask.PreviewChanges(
+                      null,
+                      () ->
+                          CreateTask.cyclePreview(
+                              variables,
+                              "GlossaryTermApprovalWorkflow",
+                              term,
+                              List.of(prior),
+                              false)));
+
+      assertEquals(expected, result);
+    }
+
+    assertTrue(ApprovalCycle.reviewedRange(variables, "review", termId).isEmpty());
+    assertNull(store.get("review_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+    assertNull(store.get("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
   }
 
   @Test

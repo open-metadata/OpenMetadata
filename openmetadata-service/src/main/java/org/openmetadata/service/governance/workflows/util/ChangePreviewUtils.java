@@ -28,6 +28,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.common.engine.api.FlowableException;
 import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.McpServer;
@@ -317,7 +318,8 @@ public final class ChangePreviewUtils {
 
   // A preview the task cannot show must not keep the approval task from being created. Reading the
   // history behind it can fail on an entity deleted meanwhile, an entity type the status adapter
-  // cannot read, an unreadable stored version, or the database itself.
+  // cannot read, an unreadable stored version, the database, or a prior workflow task that
+  // completed meanwhile.
   private static Object previewOrFallback(
       EntityInterface<?> entity, Supplier<Object> build, Supplier<Object> fallback) {
     Object payload;
@@ -325,6 +327,7 @@ public final class ChangePreviewUtils {
       payload = build.get();
     } catch (JsonParsingException
         | EntityNotFoundException
+        | FlowableException
         | IllegalArgumentException
         | JdbiException unreadable) {
       LOG.warn(
