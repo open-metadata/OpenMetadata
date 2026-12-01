@@ -187,6 +187,58 @@ describe('ingestionPipelines API', () => {
     expect(pipeline.sourceConfig?.config?.testCases).toEqual(['row_count']);
   });
 
+  it('passes through official type-specific sourceConfig keys on GET (t541)', async () => {
+    const officialMetadataConfig = {
+      type: 'DatabaseMetadata',
+      includeTables: true,
+      includeViews: true,
+      queryLogDuration: 10,
+      markDeletedTables: true,
+      incremental: { enabled: false, lookbackDays: 7, safetyMarginDays: 1 },
+      ownerConfig: { enableInheritance: true },
+      databaseFilterPattern: { includes: ['^sales$'], excludes: [] },
+      schemaFilterPattern: { excludes: ['^information_schema$'] },
+    };
+    const officialLineageConfig = {
+      type: 'DatabaseLineage',
+      queryLogDuration: 1,
+      resultLimit: 1000,
+      processViewLineage: true,
+      processQueryLineage: true,
+      databaseFilterPattern: { includes: ['^sales$'] },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const isLineage = url.includes('lineage-agent');
+        return new Response(
+          JSON.stringify({
+            id: isLineage ? 'lin1' : 'meta1',
+            name: isLineage ? 'lineage-agent' : 'metadata-agent',
+            fullyQualifiedName: isLineage ? 'svc.lineage-agent' : 'svc.metadata-agent',
+            pipelineType: isLineage ? 'lineage' : 'metadata',
+            sourceConfig: {
+              config: isLineage ? officialLineageConfig : officialMetadataConfig,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+    const metadata = await getIngestionPipelineByFqn('svc.metadata-agent');
+    expect(metadata.sourceConfig?.config).toEqual(officialMetadataConfig);
+    const lineage = await getIngestionPipelineByFqn('svc.lineage-agent');
+    expect(lineage.sourceConfig?.config).toEqual(officialLineageConfig);
+    // A pattern that only has includes must not grow a manufactured excludes key.
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        lineage.sourceConfig?.config?.databaseFilterPattern as object,
+        'excludes',
+      ),
+    ).toBe(false);
+  });
+
   it('loads owners, raiseOnError and retries on the single-pipeline GET (P-07)', async () => {
     vi.stubGlobal(
       'fetch',

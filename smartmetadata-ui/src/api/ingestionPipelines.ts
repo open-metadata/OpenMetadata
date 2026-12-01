@@ -90,49 +90,20 @@ function mapSourceConfig(value: unknown): PipelineSourceConfig | undefined {
   if (!config) {
     return { config: undefined };
   }
-  const schema = asRecord(config.schemaFilterPattern);
-  const topic = asRecord(config.topicFilterPattern);
-  const stringList = (raw: unknown): string[] | undefined =>
-    Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : undefined;
-  // Only keys the server actually sent are kept: a key set to
-  // `undefined` still counts as present for `additionalProperties`
-  // validation and for JSON Patch `compare`, so the mapper must not
-  // manufacture undefined-valued keys (the schema-driven edit form
-  // feeds this config straight into AJV).
+  // Official EditIngestion hydrates the raw sourceConfig.config. A
+  // field whitelist here dropped official type-specific keys
+  // (databaseFilterPattern, queryLogDuration, markDeleted*,
+  // processViewLineage, incremental, profileSampleConfig, ...). The
+  // edit form then seeded schema defaults under the stripped object,
+  // and compare()+PATCH overwrote saved values (t541/t542).
+  // Pass through every key the server actually sent. Do not add keys
+  // with an undefined value — those still count as present for AJV
+  // additionalProperties and for JSON Patch compare.
   const mapped: Record<string, unknown> = {};
-  const type = asString(config.type);
-  if (type) {
-    mapped.type = type;
-  }
-  const includeViews = asBoolean(config.includeViews);
-  if (includeViews !== undefined) {
-    mapped.includeViews = includeViews;
-  }
-  const includeTables = asBoolean(config.includeTables);
-  if (includeTables !== undefined) {
-    mapped.includeTables = includeTables;
-  }
-  if (schema) {
-    mapped.schemaFilterPattern = {
-      includes: stringList(schema.includes),
-      excludes: stringList(schema.excludes),
-    };
-  }
-  if (topic) {
-    mapped.topicFilterPattern = {
-      includes: stringList(topic.includes),
-      excludes: stringList(topic.excludes),
-    };
-  }
-  // TestSuite pipelines carry the table under test and the selected
-  // test case names here; the edit form reads them back verbatim.
-  const entityFullyQualifiedName = asString(config.entityFullyQualifiedName);
-  if (entityFullyQualifiedName) {
-    mapped.entityFullyQualifiedName = entityFullyQualifiedName;
-  }
-  const testCases = stringList(config.testCases);
-  if (testCases !== undefined) {
-    mapped.testCases = testCases;
+  for (const [key, entry] of Object.entries(config)) {
+    if (entry !== undefined) {
+      mapped[key] = entry;
+    }
   }
   return { config: mapped as PipelineSourceConfig['config'] };
 }
