@@ -60,7 +60,6 @@ public class GetEntityTool implements McpTool {
           "votes",
           "totalVotes",
           "usageSummary",
-          "lifeCycle",
           "sourceHash",
           "fqnParts",
           "fqnHash",
@@ -103,6 +102,7 @@ public class GetEntityTool implements McpTool {
   private static final int MAX_PASSAGES = 10;
   private static final String TEST_SUITE_KEY = "testSuite";
   private static final String CERTIFICATION_KEY = "certification";
+  private static final String LIFE_CYCLE_KEY = "lifeCycle";
 
   /** Two hops. The second one is what tells a caller whether a lone neighbour starts a chain. */
   private static final int REACH_DEPTH = 2;
@@ -851,6 +851,8 @@ public class GetEntityTool implements McpTool {
       cleaned = new HashMap<>(entityData);
       EXCLUDE_FIELDS.forEach(cleaned::remove);
       McpResponseTrim.VECTOR_NOISE_FIELDS.forEach(cleaned::remove);
+      cleaned.computeIfPresent(
+          LIFE_CYCLE_KEY, (key, value) -> McpResponseTrim.slimLifeCycle(value));
       trimEntityText(cleaned);
     }
     return cleaned;

@@ -96,6 +96,33 @@
   },
   "mappings": {
     "properties": {
+      "lifeCycle": {
+        "type": "object",
+        "dynamic": false,
+        "properties": {
+          "created": {
+            "properties": {
+              "timestamp": {
+                "type": "date"
+              }
+            }
+          },
+          "updated": {
+            "properties": {
+              "timestamp": {
+                "type": "date"
+              }
+            }
+          },
+          "accessed": {
+            "properties": {
+              "timestamp": {
+                "type": "date"
+              }
+            }
+          }
+        }
+      },
       "changeDescription": {
         "enabled": false
       },
