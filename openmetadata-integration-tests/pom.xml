@@ -22,7 +22,7 @@
     <integrationTests.skipParallel>false</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
     <integrationTests.globalStateTests>TagRecognizerFeedbackIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT</integrationTests.globalStateTests>
-    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,CsvExportMultiNodeIT</integrationTests.multiNodeTests>
+    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,CsvExportMultiNodeIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
          openmetadata/fuseki image pinned in FusekiTestImage (override with -DrdfContainerImage);
@@ -475,6 +475,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -541,6 +542,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -637,6 +639,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -702,6 +705,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -799,6 +803,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -865,6 +870,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -962,6 +968,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -1027,6 +1034,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -1123,6 +1131,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -1188,6 +1197,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -1283,6 +1293,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -1349,6 +1360,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -1461,6 +1473,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -1528,6 +1541,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>
@@ -1631,6 +1645,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/OpsRegenerateBotTokensIT.java</include>
@@ -1697,6 +1712,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/OpsRegenerateBotTokensIT.java</exclude>

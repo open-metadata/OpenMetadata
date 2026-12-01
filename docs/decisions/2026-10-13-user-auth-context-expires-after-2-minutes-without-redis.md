@@ -1,10 +1,11 @@
 # Without Redis, a cached user authorization context expires after 2 minutes instead of 15
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-13 (initial) · v2 2026-11-06 (a domain delete drops user contexts too)
+- **Revisions:** v1 2026-10-13 (initial) · v2 2026-11-06 (a domain delete drops user contexts too) · v3 2026-12-01 (peers are told once, after commit)
 - **Deciders:** Sonika Shah
 - **Guard:** `SubjectCacheTest.testUserContextExpiresSoonerUnlessRedisPubSubIsRunning`,
-  `DomainIsolationIT.test_domainDeleteAndRecreate_formerMemberDenied`
+  `DomainIsolationIT.test_domainDeleteAndRecreate_formerMemberDenied`,
+  `DomainAuthContextTwoProcessIT`
 - **Related:** #35033, #35228, #35229, #35213
 
 ## Context
@@ -21,9 +22,9 @@ thread and a fixed query load for changes that are rare admin actions.
 - When `CacheBundle.getCacheInvalidationPubSub()` is null or not running, user contexts expire after
   **2 minutes**, the TTL compiled policies already use. With working Redis pub/sub they keep 15.
 - The choice is made once, in `SubjectCache.initCaches`, after the cache bundle has started.
-- A domain rename or delete drops every user context locally, now and again after commit, and
-  publishes `CacheInvalidationPubSub.TYPE_USER_CONTEXTS`; peers without Redis converge through the
-  2-minute TTL. Cached domains are matched by FQN, so after a delete a same-named new domain would
+- A domain rename or delete drops every user context on the serving pod at once. After commit it
+  drops them again and publishes `CacheInvalidationPubSub.TYPE_USER_CONTEXTS` once, so peers do not
+  reload the old rows; peers without Redis converge through the 2-minute TTL. Cached domains are matched by FQN, so after a delete a same-named new domain would
   otherwise match a former member's cached context.
 
 ## Consequences
