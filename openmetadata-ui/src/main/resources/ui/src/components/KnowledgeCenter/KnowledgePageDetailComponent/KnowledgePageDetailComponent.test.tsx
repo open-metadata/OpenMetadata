@@ -759,9 +759,6 @@ describe('KnowledgePageDetailComponent body saves', () => {
     await screen.findByTestId('title');
 
     act(() => lastProps(BlockEditor).onChange('<p>typed</p>'));
-    await act(async () => {
-      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
-    });
     act(() =>
       onPageChange.mock.calls.at(-1)?.[0].onTabChange(EntityTabs.ACTIVITY_FEED)
     );
