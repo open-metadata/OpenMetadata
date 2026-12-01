@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -30,10 +31,12 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFParser;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -296,16 +299,22 @@ public class OntologyGovernanceIT {
     final String path = "/v1/glossaries/" + glossary.getId() + "/sparql";
     final String body = OBJECT_MAPPER.writeValueAsString(new SparqlQuery().withQuery("ASK {}"));
     // One worker serves at a time; a waiter queues for at most 5s and is then refused with 429 and
-    // Retry-After (ADR:2026-11-04-ontology-sparql-runs-in-a-bounded-worker). A client retries.
-    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25);
-    HttpResponse<String> response = send("POST", path, body, "application/json", token);
-    while (response.statusCode() == 429 && System.nanoTime() < deadline) {
-      final long retryAfterSeconds =
-          response.headers().firstValue("Retry-After").map(Long::parseLong).orElse(1L);
-      Thread.sleep(TimeUnit.SECONDS.toMillis(retryAfterSeconds));
-      response = send("POST", path, body, "application/json", token);
+    // Retry-After: 1 (ADR:2026-11-04-ontology-sparql-runs-in-a-bounded-worker). A client retries.
+    final AtomicReference<HttpResponse<String>> response = new AtomicReference<>();
+    try {
+      await()
+          .atMost(Duration.ofSeconds(25))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofSeconds(1))
+          .until(
+              () -> {
+                response.set(send("POST", path, body, "application/json", token));
+                return response.get().statusCode() != 429;
+              });
+    } catch (ConditionTimeoutException stillRefused) {
+      // Return the last refusal so the caller's assertion reports its status and body.
     }
-    return response;
+    return response.get();
   }
 
   private static OntologyImportResult importTurtle(Glossary glossary, String body)

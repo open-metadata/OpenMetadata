@@ -218,13 +218,7 @@ class UpdatePruneBaselineTest {
     stubDefaultGet(stored);
     ArgumentCaptor<JsonNode> patchCaptor = stubPatch(stored);
 
-    when(httpClient.execute(
-            eq(HttpMethod.GET),
-            eq(BASE_PATH + "/" + ID),
-            isNull(),
-            eq(Spreadsheet.class),
-            any(RequestOptions.class)))
-        .thenReturn(stored);
+    stubFieldsGet(stored);
 
     // An entity returned by create() carries no snapshot, but it is a full server representation.
     Spreadsheet created = serverProjection();
@@ -238,9 +232,38 @@ class UpdatePruneBaselineTest {
         "clearing a field on a server-returned entity must remove it, and nothing else");
   }
 
+  @Test
+  void updateWithoutSnapshotKeepsUntouchedFieldsOfAServerReturnedEntity() {
+    Spreadsheet stored = serverProjection();
+    stubDefaultGet(stored);
+    stubFieldsGet(stored);
+    ArgumentCaptor<JsonNode> patchCaptor = stubPatch(stored);
+
+    Spreadsheet created = serverProjection();
+    created.setDescription("changed");
+    spreadsheets.update(ID, created);
+
+    JsonNode patch = patchCaptor.getValue();
+    assertTrue(
+        collectOps(patch, "remove").isEmpty(),
+        "a server-returned entity removes only what the caller cleared, got: " + patch);
+    assertTrue(hasOp(patch, "replace", "/description"));
+  }
+
   private void stubDefaultGet(Spreadsheet stored) {
     when(httpClient.execute(
             eq(HttpMethod.GET), eq(BASE_PATH + "/" + ID), isNull(), eq(Spreadsheet.class)))
+        .thenReturn(stored);
+  }
+
+  /** The fallback baseline asks for the reference fields the submitted entity carries. */
+  private void stubFieldsGet(Spreadsheet stored) {
+    when(httpClient.execute(
+            eq(HttpMethod.GET),
+            eq(BASE_PATH + "/" + ID),
+            isNull(),
+            eq(Spreadsheet.class),
+            any(RequestOptions.class)))
         .thenReturn(stored);
   }
 
