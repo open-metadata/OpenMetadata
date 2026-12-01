@@ -31,7 +31,8 @@ export interface PipelineSummary {
      */
     lastRunStatus?: LastRunStatus | null;
     /**
-     * Timestamp of last pipeline execution
+     * When the last pipeline execution ran: its `endTime`, else the latest task `endTime`, else
+     * the latest task `startTime`, else the execution's `timestamp` key.
      */
     lastRunTime?: number;
     /**

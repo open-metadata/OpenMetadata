@@ -114,7 +114,8 @@ openmetadata:
 
 1. **Deploy CRD**:
 ```bash
-kubectl apply -f charts/openmetadata/templates/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/cronomjob-crd.yaml
 ```
 
 2. **Deploy RBAC**:

@@ -14,6 +14,7 @@
 package org.openmetadata.service.secrets.converter;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -49,24 +50,45 @@ public abstract class ClassConverter {
     }
   }
 
-  // method called when we expect only specific class
+  /**
+   * Converts to the first candidate that accepts the value. When none does and a nested value was
+   * refused by {@link UnmatchedOptions}, that refusal is the error, so it names what did not match.
+   */
   protected Optional<Object> tryToConvertOrFail(Object object, List<Class<?>> candidateClasses) {
     if (object != null) {
+      List<UnmatchedOptions.Refused> refusals = new ArrayList<>();
       Object converted =
           candidateClasses.stream()
-              .map(candidateClazz -> convert(object, candidateClazz))
+              .map(candidateClazz -> convertNotingRefusal(object, candidateClazz, refusals))
               .filter(Objects::nonNull)
               .findFirst()
-              .orElseThrow(
-                  () ->
-                      new IllegalArgumentException(
-                          String.format(
-                              "Cannot convert [%s] due to missing converter implementation.",
-                              object.getClass().getSimpleName())));
+              .orElseThrow(() -> conversionFailure(object, refusals));
       return Optional.of(
           ClassConverterFactory.getConverter(converted.getClass()).convert(converted));
     }
     return Optional.empty();
+  }
+
+  private static Object convertNotingRefusal(
+      Object object, Class<?> clazz, List<UnmatchedOptions.Refused> refusals) {
+    try {
+      return ClassConverterFactory.getConverter(clazz).convert(object);
+    } catch (UnmatchedOptions.Refused refused) {
+      refusals.add(refused);
+      return null;
+    } catch (Exception ignore) {
+      return null;
+    }
+  }
+
+  private static IllegalArgumentException conversionFailure(
+      Object object, List<UnmatchedOptions.Refused> refusals) {
+    return refusals.isEmpty()
+        ? new IllegalArgumentException(
+            String.format(
+                "Cannot convert [%s] due to missing converter implementation.",
+                object.getClass().getSimpleName()))
+        : refusals.getFirst();
   }
 
   // method called when and Object field can expect a HashMap or a specific class
@@ -92,7 +114,7 @@ public abstract class ClassConverter {
       Method getter = target.getClass().getMethod("get" + accessorSuffix);
       Object value = getter.invoke(target);
       Optional<Object> converted =
-          isEmptyMap(value) ? Optional.empty() : tryToConvert(value, candidates);
+          isEmptyMap(value) ? Optional.empty() : tryToConvert(property, value, candidates);
       converted.ifPresent(
           typed -> {
             try {
@@ -122,9 +144,20 @@ public abstract class ClassConverter {
   }
 
   protected Optional<Object> tryToConvert(Object object, List<Class<?>> candidateClasses) {
+    return tryToConvert(null, object, candidateClasses);
+  }
+
+  /**
+   * A value no candidate accepts is handed to {@link UnmatchedOptions}, which may refuse it and
+   * names {@code property} when it does. An enum candidate stands for a string option and is never
+   * a conversion target.
+   */
+  protected Optional<Object> tryToConvert(
+      String property, Object object, List<Class<?>> candidateClasses) {
     if (object != null) {
       Optional<Object> converted =
           candidateClasses.stream()
+              .filter(candidateClazz -> !candidateClazz.isEnum())
               .map(candidateClazz -> convert(object, candidateClazz))
               .filter(Objects::nonNull)
               .findFirst();
@@ -134,6 +167,8 @@ public abstract class ClassConverter {
                 .convert(converted.get()));
       }
     }
-    return object == null ? Optional.empty() : Optional.of(object);
+    return object == null
+        ? Optional.empty()
+        : Optional.of(UnmatchedOptions.resolve(property, object, candidateClasses));
   }
 }
