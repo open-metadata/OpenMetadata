@@ -66,11 +66,8 @@ mvn package -Pdocker
 ### Local Development
 
 ```bash
-# Run operator locally (requires kubeconfig)
-mvn spring-boot:run
-
-# Or run the built JAR
-java -jar target/openmetadata-k8s-operator-1.12.0-SNAPSHOT-boot.jar
+# Run the built JAR locally (requires kubeconfig)
+java -jar target/openmetadata-k8s-operator-<version>-boot.jar
 ```
 
 ### Configuration
@@ -193,8 +190,6 @@ status:
   completionTime: "2025-01-09T15:45:00Z"
   message: "Exit handler running"
   mainPodExitCode: 0
-  lastTransitionTime: "2025-01-09T15:32:00Z"
-  observedGeneration: 1
 ```
 
 ## Monitoring and Observability
