@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen")
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -146,3 +146,23 @@ out of the tag rule; this amendment settles it.
   not "markieren" or "kennzeichnen". "Markieren" stays reserved for "mark" and "check".
 - The trigger characters stay as they are, without a word after them: "mit @", "mit #". "#" links a
   data asset and is "verweisen auf", not "erwähnen".
+
+## Amendment — 2026-11-30: alert, topic, edge, conversation, health, insight and application
+
+Second round of terms after #38630, tracked in #39383. Each was rendered with two to four German
+words, some with a different meaning.
+
+- "alert" is "Alarm", masculine ("der Alarm", plural "Alarme"), not "Warnung", "Benachrichtigung"
+  or "Alert". Compounds are closed: "Alarmtyp", "Alarmdetails", "Benachrichtigungsalarm"; with an
+  English word hyphenated: "Observability-Alarm". "Warnung" stays reserved for "warning",
+  "Benachrichtigung" for "notification".
+- "topic" in the messaging sense (Kafka, Pulsar, Kinesis) is "Topic", neuter ("das Topic"), not
+  "Thema". "Thema" stays for a subject ("Themen zum Nachholen", "nach Thema gruppieren").
+- "edge" is "Verbindung", as in "Lineage-Verbindung" (v7), not "Kante".
+- "conversation" is "Unterhaltung", not "Konversation" or "Gespräch".
+- "health" is "Zustand" ("Datenzustand", "Clusterzustand"), not "Gesundheit". "Datenqualität"
+  stays reserved for "data quality". Not affected: "Systemprüfung" for "Health Check" and "Status"
+  where a value already says so.
+- "Data Insight(s)" is the name of a feature and stays English; compounds are hyphenated
+  ("Data-Insight-Bericht"). Otherwise "insight" is "Erkenntnis", not "Einblick" or "Datenüberblick".
+- "application" is "Anwendung", not "Applikation". "app" stays "App".
