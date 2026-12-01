@@ -52,7 +52,7 @@ const EntityHeaderProperties = ({
         <Box
           align="start"
           className="tw:min-w-0 tw:flex-1"
-          colGap={6}
+          colGap={8}
           rowGap={2}
           wrap="wrap">
           {cells}

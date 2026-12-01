@@ -43,3 +43,7 @@ properties in and out of view on every entity page, so revisit it only with the 
   20px and every value row 28px, so all cells line up.
 - Add is the core `Button` in its `link-color` style with a plus icon. The design system has no
   smaller boxed button than the 28px `xs`, and design chose a link over adding a new size.
+
+**v3, 2026-12-01.** The collapsed row spaces cells 32px apart, not 24px, so six short values do not
+read as one cramped line. The expanded grid keeps 24px between its columns, which are already at
+least 200px wide.
