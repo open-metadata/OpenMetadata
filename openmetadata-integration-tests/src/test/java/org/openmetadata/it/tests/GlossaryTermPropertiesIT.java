@@ -504,6 +504,169 @@ class GlossaryTermPropertiesIT {
   }
 
   @Test
+  void editingADefinitionKeepsTheValuesStoredBelow(TestNamespace ns) {
+    Tree tree = tree(ns);
+
+    patch(
+        admin,
+        tree.customer(),
+        op("add", "/propertyDefinitions/0/description", "\"Applicable regulations\""));
+
+    assertEquals(
+        List.of("CCPA"), stored(tree.phone().getId()).getPropertyValues().get("regulatoryScope"));
+  }
+
+  @Test
+  void declaringOtherPropertiesKeepsTheValuesStoredBelow(TestNamespace ns) {
+    Tree tree = tree(ns);
+
+    patch(
+        admin,
+        tree.customer(),
+        op(
+            "add",
+            "/propertyDefinitions/-",
+            "{\"name\":\"slaTier\",\"datatype\":\"string\",\"inheritable\":true}"),
+        op("add", "/propertyDefinitions/-", "{\"name\":\"note\",\"datatype\":\"string\"}"));
+
+    assertEquals(
+        List.of("CCPA"), stored(tree.phone().getId()).getPropertyValues().get("regulatoryScope"));
+  }
+
+  @Test
+  void deletingOnePropertyKeepsTheOtherValuesStoredBelow(TestNamespace ns) {
+    Tree tree = tree(ns);
+    patch(
+        admin,
+        tree.customer(),
+        op("add", "/propertyDefinitions/-", "{\"name\":\"slaTier\",\"datatype\":\"string\"}"));
+    patch(admin, tree.phone(), op("add", "/propertyValues/slaTier", "[\"Gold\"]"));
+
+    patch(
+        admin,
+        tree.customer(),
+        op("test", "/propertyDefinitions/2/name", "\"slaTier\""),
+        removeOp("/propertyDefinitions/2"));
+
+    Map<String, List<String>> phoneValues = stored(tree.phone().getId()).getPropertyValues();
+    assertEquals(Map.of("regulatoryScope", List.of("CCPA")), phoneValues);
+  }
+
+  @Test
+  void growingTheAllowedValuesKeepsTheValuesStoredBelow(TestNamespace ns) {
+    Tree tree = tree(ns);
+
+    patch(admin, tree.customer(), op("add", "/propertyDefinitions/0/enumValues/-", "\"PCI\""));
+
+    assertEquals(
+        List.of("CCPA"), stored(tree.phone().getId()).getPropertyValues().get("regulatoryScope"));
+  }
+
+  @Test
+  void makingAPropertyRequiredKeepsTheValuesStoredBelow(TestNamespace ns) {
+    Tree tree = tree(ns);
+
+    patch(admin, tree.customer(), op("add", "/propertyDefinitions/0/required", "true"));
+
+    assertEquals(
+        List.of("CCPA"), stored(tree.phone().getId()).getPropertyValues().get("regulatoryScope"));
+  }
+
+  @Test
+  void aDefinitionWithoutAnInheritableFlagKeepsValuesBelowWhenEdited(TestNamespace ns) {
+    Glossary glossary = glossary(ns, "implicit", null);
+    GlossaryTerm parent =
+        term(
+            glossary,
+            null,
+            "Parent",
+            List.of(property("tier", GlossaryTermPropertyDatatype.STRING)),
+            null);
+    GlossaryTerm child = term(glossary, parent, "Child", null, Map.of("tier", List.of("Gold")));
+
+    patch(admin, parent, op("add", "/propertyDefinitions/0/description", "\"Service tier\""));
+
+    assertEquals(List.of("Gold"), stored(child.getId()).getPropertyValues().get("tier"));
+  }
+
+  @Test
+  void editingADefinitionThePreviousPatchAddedKeepsTheChildValue(TestNamespace ns) {
+    Glossary glossary = glossary(ns, "viapatch", null);
+    GlossaryTerm parent = term(glossary, null, "Parent", null, null);
+    GlossaryTerm child = term(glossary, parent, "Child", null, null);
+    patch(
+        admin,
+        parent,
+        op(
+            "add",
+            "/propertyDefinitions",
+            "[{\"name\":\"tier\",\"displayName\":\"tier\",\"datatype\":\"string\"}]"),
+        op("add", "/propertyValues", "{\"tier\":[\"Gold\"]}"));
+    patch(admin, child, op("add", "/propertyValues", "{\"tier\":[\"Silver\"]}"));
+
+    assertEquals(List.of("Silver"), stored(child.getId()).getPropertyValues().get("tier"));
+
+    patch(
+        admin,
+        parent,
+        op("test", "/propertyDefinitions/0/name", "\"tier\""),
+        op("add", "/propertyDefinitions/0/required", "true"));
+
+    assertEquals(List.of("Silver"), stored(child.getId()).getPropertyValues().get("tier"));
+    GlossaryTerm refreshed = patch(admin, child, op("add", "/propertyValues/tier", "[\"Bronze\"]"));
+    assertEquals(List.of("Bronze"), withStored(refreshed).getPropertyValues().get("tier"));
+  }
+
+  @Test
+  void aChildEditedTwiceInOneSessionCanSupplyARequiredValueDeclaredBetweenTheEdits(
+      TestNamespace ns) {
+    Glossary glossary = glossary(ns, "session", null);
+    GlossaryTerm parent =
+        term(
+            glossary,
+            null,
+            "Parent",
+            List.of(property("note", GlossaryTermPropertyDatatype.STRING).withInheritable(true)),
+            null);
+    GlossaryTerm child = term(glossary, parent, "Child", null, null);
+    patch(admin, child, op("add", "/propertyValues", "{\"note\":[\"first\"]}"));
+    patch(
+        admin,
+        parent,
+        op(
+            "add",
+            "/propertyDefinitions/-",
+            "{\"name\":\"tier\",\"datatype\":\"string\",\"required\":true}"),
+        op("add", "/propertyValues", "{\"tier\":[\"Gold\"]}"));
+
+    GlossaryTerm updated = patch(admin, child, op("add", "/propertyValues/tier", "[\"Silver\"]"));
+
+    assertEquals(
+        Map.of("note", List.of("first"), "tier", List.of("Silver")),
+        withStored(updated).getPropertyValues());
+  }
+
+  @Test
+  void aChildWithAnOlderValueCanBePatchedToSupplyANewRequiredValue(TestNamespace ns) {
+    Tree tree = tree(ns);
+    patch(
+        admin,
+        tree.customer(),
+        op(
+            "add",
+            "/propertyDefinitions/-",
+            "{\"name\":\"slaTier\",\"datatype\":\"string\",\"required\":true}"),
+        op("add", "/propertyValues/slaTier", "[\"Gold\"]"));
+
+    GlossaryTerm phone =
+        patch(admin, tree.phone(), op("add", "/propertyValues/slaTier", "[\"Silver\"]"));
+
+    assertEquals(
+        Map.of("regulatoryScope", List.of("CCPA"), "slaTier", List.of("Silver")),
+        withStored(phone).getPropertyValues());
+  }
+
+  @Test
   void movingATermUnderAnAncestorThatDoesNotCoverItsValuesIsAConflict(TestNamespace ns) {
     Tree tree = tree(ns);
     GlossaryTerm bare = term(tree.glossary(), null, "Bare", null, null);
