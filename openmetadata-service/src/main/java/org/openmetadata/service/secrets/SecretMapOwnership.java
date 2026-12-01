@@ -123,11 +123,37 @@ public final class SecretMapOwnership {
     }
     Set<String> canonicalNames = new HashSet<>();
     owned.forEach(name -> canonicalNames.add(manager.canonicalSecretName(name)));
+    OwnershipScope scope =
+        new OwnershipScope(true, canonicalNames, collectExternallyHeld(state, owner));
     return new WriteContext<>(
         original,
-        canonicalNames,
+        scope,
         name -> collection.useHandle(handle -> inputsFor(handle).trackFreshSecret(manager, name)),
         new WrittenNames());
+  }
+
+  private Set<String> collectExternallyHeld(State state, UUID owner) {
+    final Set<String> held = new HashSet<>();
+    state
+        .owners()
+        .forEach(
+            (otherOwner, entry) -> {
+              if (!otherOwner.equals(owner)) {
+                entry.references().forEach(ref -> held.add(manager.canonicalSecretName(ref)));
+              }
+            });
+    for (String name : state.owned()) {
+      final String canonical = manager.canonicalSecretName(name);
+      if (references.isDeferred(canonical)) {
+        held.add(canonical);
+      }
+    }
+    return held;
+  }
+
+  private record OwnershipScope(
+      boolean tracked, Set<String> ownedNames, Set<String> externallyHeld) {
+    private static final OwnershipScope UNTRACKED = new OwnershipScope(false, Set.of(), Set.of());
   }
 
   private record WrittenNames(
@@ -139,32 +165,40 @@ public final class SecretMapOwnership {
 
   public static final class WriteContext<T> {
     private final T original;
-    private final Set<String> ownedNames;
+    private final OwnershipScope scope;
     private final Consumer<String> onFreshCreate;
     private final WrittenNames written;
 
     private WriteContext(
-        T original, Set<String> ownedNames, Consumer<String> onFreshCreate, WrittenNames written) {
+        T original, OwnershipScope scope, Consumer<String> onFreshCreate, WrittenNames written) {
       this.original = original;
-      this.ownedNames = ownedNames;
+      this.scope = scope;
       this.onFreshCreate = onFreshCreate;
       this.written = written;
     }
 
     static <T> WriteContext<T> untracked(T original) {
-      return new WriteContext<>(original, Set.of(), name -> {}, new WrittenNames());
+      return new WriteContext<>(original, OwnershipScope.UNTRACKED, name -> {}, new WrittenNames());
     }
 
     public T original() {
       return original;
     }
 
+    boolean isTracked() {
+      return scope.tracked();
+    }
+
     public <U> WriteContext<U> withOriginal(U convertedOriginal) {
-      return new WriteContext<>(convertedOriginal, ownedNames, onFreshCreate, written);
+      return new WriteContext<>(convertedOriginal, scope, onFreshCreate, written);
     }
 
     boolean owns(String canonicalName) {
-      return ownedNames.contains(canonicalName);
+      return scope.ownedNames().contains(canonicalName);
+    }
+
+    boolean isExternallyHeld(String canonicalName) {
+      return scope.externallyHeld().contains(canonicalName);
     }
 
     void recordStoredName(String name, boolean mapEntry) {
@@ -241,6 +275,7 @@ public final class SecretMapOwnership {
     writtenScalars.stream()
         .map(manager::canonicalSecretName)
         .filter(canonical -> !trackedOwnedNames.contains(canonical))
+        .filter(canonical -> !references.isDeferred(canonical))
         .forEach(rewritten::add);
     if (!rewritten.isEmpty()) {
       owned.removeIf(name -> rewritten.contains(manager.canonicalSecretName(name)));

@@ -1134,7 +1134,22 @@ class ListSecretReferenceAllocationTest {
         k8sStore.get(sharedSlot),
         "Cross-service reference must protect the retired Kubernetes key until released");
 
-    // Once the other service releases the last reference, post-commit cleanup retires sharedSlot.
+    // Re-adding a plaintext secret on alphaServer while readerId still holds the deferred
+    // sharedSlot must stage a fresh key instead of overwriting readerId's live secret.
+    repository.storeEntity(
+        mcpService(ownerId, SERVICE, List.of(server(alphaServer, "alpha-readded-value"))), true);
+    final McpConnection ownerAfterReadd =
+        configOf(JsonUtils.readValue(committedById.get(ownerId), McpService.class));
+    final String readdedRef = referenceOf(ownerAfterReadd, alphaServer);
+    assertNotEquals(SecretsManager.SECRET_FIELD_PREFIX + sharedSlot, readdedRef);
+    assertEquals("alpha-readded-value", resolveKey(k8s, ownerAfterReadd, alphaServer));
+    assertEquals(
+        "shared-cross-service-value",
+        k8sStore.get(sharedSlot),
+        "Writing a new value to a cleared slot must not overwrite a deferred key held by another service");
+
+    // Once the other service releases the last reference, post-commit cleanup retires sharedSlot
+    // while keeping alphaServer's fresh secret intact.
     repository.storeEntity(mcpService(readerId, "mcp-reader", List.of(server("reader", ""))), true);
     final McpConnection readerAfterClear =
         configOf(JsonUtils.readValue(committedById.get(readerId), McpService.class));
@@ -1142,6 +1157,7 @@ class ListSecretReferenceAllocationTest {
     assertFalse(
         k8sStore.containsKey(sharedSlot),
         "Releasing the last cross-service reference must retire the old Kubernetes key");
+    assertEquals("alpha-readded-value", resolveKey(k8s, ownerAfterReadd, alphaServer));
 
     // A user-supplied secret at a cleared colliding slot must never be deleted.
     repository.storeEntity(
@@ -1158,6 +1174,90 @@ class ListSecretReferenceAllocationTest {
         "user-owned-value",
         k8sStore.get(userExternal),
         "Clearing a colliding entry holding a user-supplied secret must leave it untouched");
+  }
+
+  @Test
+  void kubernetesTrackedEmptyClearDefersDeletionForRollbackUnownedAndCrossServiceRefs()
+      throws Exception {
+    final Map<String, String> k8sStore = new HashMap<>();
+    final KubernetesSecretsManager k8s = mockKubernetesSecretsManager(k8sStore);
+    SecretsManagerFactory.setSecretsManager(k8s);
+
+    final Map<UUID, String> committedById = new HashMap<>();
+    final CollectionDAO.McpServiceDAO dao = mockScanningMcpDao(committedById);
+    final McpTestRepository repository = new McpTestRepository(dao);
+    registerEmptyRepositoriesForReferenceScan();
+
+    // 1. Tracked empty clear on a non-colliding field must keep the committed secret on rollback.
+    final UUID rollbackId = UUID.randomUUID();
+    repository.storeEntity(
+        mcpService(rollbackId, "mcp-rollback-solo", List.of(server("solo", "solo-initial"))),
+        false);
+    final String rollbackRef =
+        referenceOf(
+            configOf(JsonUtils.readValue(committedById.get(rollbackId), McpService.class)), "solo");
+    final String rollbackKey = rollbackRef.substring(SecretsManager.SECRET_FIELD_PREFIX.length());
+    assertEquals("solo-initial", k8sStore.get(rollbackKey));
+
+    doThrow(new IllegalStateException("DB write failed"))
+        .when(dao)
+        .update(eq(rollbackId), anyString(), anyString());
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            repository.storeEntity(
+                mcpService(rollbackId, "mcp-rollback-solo", List.of(server("solo", ""))), true));
+    assertEquals(
+        "solo-initial",
+        k8sStore.get(rollbackKey),
+        "Rolled-back empty clear on a non-colliding list field must keep the committed secret");
+
+    // 2. Tracked empty clear must never delete a user-supplied secret sitting at the default id.
+    final UUID userDefaultId = UUID.randomUUID();
+    final String userService = "mcp-user-default";
+    final String userRoot = k8s.buildSecretId(true, ServiceType.MCP.value(), userService);
+    final String userDefaultKey =
+        k8s.buildSecretId(false, k8s.buildSecretId(false, userRoot, "servers", "solo"), "apikey");
+    k8sStore.put(userDefaultKey, "user-supplied-at-default");
+    repository.storeEntity(
+        mcpService(
+            userDefaultId,
+            userService,
+            List.of(server("solo", SecretsManager.SECRET_FIELD_PREFIX + userDefaultKey))),
+        false);
+    repository.storeEntity(
+        mcpService(userDefaultId, userService, List.of(server("solo", ""))), true);
+    assertEquals(
+        "user-supplied-at-default",
+        k8sStore.get(userDefaultKey),
+        "Empty clear must not delete an unowned user-supplied secret at the default list id");
+
+    // 3. Tracked empty clear on a non-colliding owned secret referenced by another service must
+    // defer deletion until the other service releases it.
+    final UUID ownerId = UUID.randomUUID();
+    final UUID readerId = UUID.randomUUID();
+    repository.storeEntity(
+        mcpService(ownerId, "mcp-shared-solo", List.of(server("solo", "shared-solo-value"))),
+        false);
+    final String sharedRef =
+        referenceOf(
+            configOf(JsonUtils.readValue(committedById.get(ownerId), McpService.class)), "solo");
+    final String sharedKey = sharedRef.substring(SecretsManager.SECRET_FIELD_PREFIX.length());
+    repository.storeEntity(
+        mcpService(readerId, "mcp-shared-reader", List.of(server("reader", sharedRef))), false);
+
+    repository.storeEntity(
+        mcpService(ownerId, "mcp-shared-solo", List.of(server("solo", ""))), true);
+    assertEquals(
+        "shared-solo-value",
+        k8sStore.get(sharedKey),
+        "Non-colliding empty clear must retain a secret still referenced by another service");
+
+    repository.storeEntity(
+        mcpService(readerId, "mcp-shared-reader", List.of(server("reader", ""))), true);
+    assertFalse(
+        k8sStore.containsKey(sharedKey),
+        "Releasing the last cross-service reference must retire the deferred non-colliding secret");
   }
 
   @Test
@@ -1259,6 +1359,7 @@ class ListSecretReferenceAllocationTest {
   private static EntityExtensionDAO mockExtensionDao() {
     EntityExtensionDAO dao = mock(EntityExtensionDAO.class);
     Map<UUID, String> rows = new HashMap<>();
+    when(dao.getExtension(any(), anyString())).thenAnswer(call -> rows.get(call.getArgument(0)));
     when(dao.getExtensionForUpdate(any(), anyString()))
         .thenAnswer(call -> rows.get(call.getArgument(0)));
     doAnswer(

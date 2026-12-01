@@ -110,6 +110,10 @@ final class SharedSecretReferences {
     } while (!missing.isEmpty() && page.size() == PAGE_SIZE);
   }
 
+  boolean isDeferred(String canonical) {
+    return dao.getExtension(idFor(canonical), EXTENSION) != null;
+  }
+
   void defer(String canonical, String owner) {
     dao.insert(idFor(canonical), EXTENSION, EXTENSION, JsonUtils.pojoToJson(owner));
   }

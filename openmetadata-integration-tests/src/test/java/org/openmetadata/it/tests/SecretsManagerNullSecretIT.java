@@ -1240,6 +1240,107 @@ public class SecretsManagerNullSecretIT {
   }
 
   @Test
+  void clearingOrReaddingASharedListCredentialRetainsTheVaultKeyUntilReleased(TestNamespace ns) {
+    final String ownerName = ns.prefix("mcp_shared_clear_owner");
+    final McpService owner =
+        SdkClients.adminClient()
+            .mcpServices()
+            .create(
+                new CreateMcpService()
+                    .withName(ownerName)
+                    .withServiceType(McpServiceType.Mcp)
+                    .withConnection(mcpDirectConnection(mcpServer("solo", "shared-solo-value"))));
+    ns.trackRoot(Entity.MCP_SERVICE, owner);
+    final String sharedRef = mcpBotReferences(owner.getId().toString()).get("solo");
+    final String sharedKey = sharedRef.substring(SecretsManager.SECRET_FIELD_PREFIX.length());
+    final McpServiceRepository repository =
+        (McpServiceRepository) Entity.getEntityRepository(Entity.MCP_SERVICE);
+
+    // 1. A rolled-back empty-string clear on a non-colliding list field keeps the committed secret.
+    final McpService storedOwner =
+        Entity.getCollectionDAO().mcpServiceDAO().findEntityById(owner.getId(), Include.ALL);
+    final McpService cleared =
+        JsonUtils.deepCopy(storedOwner, McpService.class)
+            .withConnection(mcpDirectConnection(mcpServer("solo", "")));
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            repository.executeInTransaction(
+                () -> {
+                  repository.storeEntity(cleared, true);
+                  throw new IllegalStateException("Roll back empty list clear");
+                }));
+    RequestEntityCache.clear();
+    assertEquals("shared-solo-value", vault.getSecretsMap().get(sharedKey));
+
+    // 2. A committed clear keeps the secret while another service references it, and re-adding a
+    // plaintext key stages a fresh secret instead of overwriting the other service's live secret.
+    final McpService reader = createCredentialReader(ns, "mcp_shared_clear_reader", sharedRef);
+    repository.storeEntity(JsonUtils.deepCopy(cleared, McpService.class), true);
+    RequestEntityCache.clear();
+    assertNull(mcpBotReferences(owner.getId().toString()).get("solo"));
+    assertEquals("shared-solo-value", vault.getSecretsMap().get(sharedKey));
+
+    final McpService readded =
+        JsonUtils.deepCopy(storedOwner, McpService.class)
+            .withConnection(mcpDirectConnection(mcpServer("solo", "solo-readded")));
+    repository.storeEntity(readded, true);
+    RequestEntityCache.clear();
+    final String readdedRef = mcpBotReferences(owner.getId().toString()).get("solo");
+    assertNotEquals(sharedRef, readdedRef);
+    assertEquals("solo-readded", vault.getSecretValue(readdedRef));
+    assertEquals("shared-solo-value", vault.getSecretsMap().get(sharedKey));
+
+    // 3. Removing the reader's list entry retires the deferred secret while keeping the fresh key.
+    final McpService storedReader =
+        Entity.getCollectionDAO().mcpServiceDAO().findEntityById(reader.getId(), Include.ALL);
+    storedReader.setConnection(mcpDirectConnection());
+    repository.storeEntity(storedReader, true);
+    RequestEntityCache.clear();
+    assertFalse(vault.getSecretsMap().containsKey(sharedKey));
+    assertEquals("solo-readded", vault.getSecretValue(readdedRef));
+
+    // 4. Hard-deleting a service and recreating one with the same name while another service still
+    // holds the deferred default key stages a fresh key instead of overwriting the live secret.
+    final String recreatedName = ns.prefix("mcp_recreated_shared");
+    final McpService originalSvc =
+        SdkClients.adminClient()
+            .mcpServices()
+            .create(
+                new CreateMcpService()
+                    .withName(recreatedName)
+                    .withServiceType(McpServiceType.Mcp)
+                    .withConnection(mcpDirectConnection(mcpServer("solo", "original-shared"))));
+    final String originalRef = mcpBotReferences(originalSvc.getId().toString()).get("solo");
+    final String originalKey = originalRef.substring(SecretsManager.SECRET_FIELD_PREFIX.length());
+    final McpService holder = createCredentialReader(ns, "mcp_recreated_holder", originalRef);
+    SdkClients.adminClient()
+        .mcpServices()
+        .delete(originalSvc.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    assertEquals("original-shared", vault.getSecretsMap().get(originalKey));
+
+    final McpService recreatedSvc =
+        SdkClients.adminClient()
+            .mcpServices()
+            .create(
+                new CreateMcpService()
+                    .withName(recreatedName)
+                    .withServiceType(McpServiceType.Mcp)
+                    .withConnection(mcpDirectConnection(mcpServer("solo", "recreated-value"))));
+    ns.trackRoot(Entity.MCP_SERVICE, recreatedSvc);
+    final String recreatedRef = mcpBotReferences(recreatedSvc.getId().toString()).get("solo");
+    assertNotEquals(originalRef, recreatedRef);
+    assertEquals("recreated-value", vault.getSecretValue(recreatedRef));
+    assertEquals("original-shared", vault.getSecretsMap().get(originalKey));
+
+    SdkClients.adminClient()
+        .mcpServices()
+        .delete(holder.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    assertFalse(vault.getSecretsMap().containsKey(originalKey));
+    assertEquals("recreated-value", vault.getSecretValue(recreatedRef));
+  }
+
+  @Test
   void anExistingPipelineReferenceProtectsADeletedServicesCredential(TestNamespace ns) {
     McpService owner = createMcpWithFreshReference(ns);
     String shared = mcpBotReferences(owner.getId().toString()).get("alpha");

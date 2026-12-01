@@ -62,6 +62,7 @@ class SecretMapEntriesExternalStoreTest {
     secretsManager.setFernet(Fernet.getInstance());
     EntityExtensionDAO dao = mock(EntityExtensionDAO.class);
     Map<UUID, String> rows = new HashMap<>();
+    when(dao.getExtension(any(), anyString())).thenAnswer(call -> rows.get(call.getArgument(0)));
     when(dao.getExtensionForUpdate(any(), anyString()))
         .thenAnswer(call -> rows.get(call.getArgument(0)));
     doAnswer(
