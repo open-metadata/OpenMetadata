@@ -462,6 +462,85 @@ describe('withDomainFilter', () => {
     });
   });
 
+  describe('natural-language search requests', () => {
+    const financeClause = {
+      bool: {
+        should: [
+          { term: { 'domains.fullyQualifiedName': 'Finance' } },
+          { prefix: { 'domains.fullyQualifiedName': 'Finance.' } },
+        ],
+      },
+    };
+
+    beforeEach(() => {
+      (getPathNameFromWindowLocation as jest.Mock).mockReturnValue('/explore');
+      mockGetState.mockReturnValue({ activeDomain: 'Finance' });
+    });
+
+    it('should scope a natural-language search with no filter of its own', () => {
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search', {
+          q: 'tables with customer data',
+          index: SearchIndex.TABLE,
+        })
+      );
+
+      expect(result.params).not.toHaveProperty('domain');
+      expect(JSON.parse(result.params?.query_filter as string)).toEqual({
+        query: { bool: { must: [financeClause] } },
+      });
+    });
+
+    it('should scope a natural-language search while keeping its own filter', () => {
+      const ownFilter = { term: { 'tier.tagFQN': 'Tier.Tier1' } };
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search', {
+          q: 'tables with customer data',
+          index: SearchIndex.TABLE,
+          query_filter: JSON.stringify({
+            query: { bool: { must: [ownFilter] } },
+          }),
+        })
+      );
+
+      expect(result.params).not.toHaveProperty('domain');
+      expect(JSON.parse(result.params?.query_filter as string)).toEqual({
+        query: { bool: { must: [ownFilter, financeClause] } },
+      });
+    });
+
+    it('should leave a natural-language search unscoped under All Domains', () => {
+      mockGetState.mockReturnValue({ activeDomain: DEFAULT_DOMAIN_VALUE });
+
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search', {
+          q: 'tables with customer data',
+          index: SearchIndex.TABLE,
+        })
+      );
+
+      expect(result.params).toEqual({
+        q: 'tables with customer data',
+        index: SearchIndex.TABLE,
+      });
+    });
+
+    it('should keep passing the domain param to the natural-language aggregate', () => {
+      const result = withDomainFilter(
+        createMockConfig('get', '/hybrid/nlq/search/aggregate', {
+          index: SearchIndex.TABLE,
+          field: 'owners.displayName.keyword',
+        })
+      );
+
+      expect(result.params).toEqual({
+        index: SearchIndex.TABLE,
+        field: 'owners.displayName.keyword',
+        domain: 'Finance',
+      });
+    });
+  });
+
   describe('nested domain paths', () => {
     it('should handle nested domain paths correctly', () => {
       (getPathNameFromWindowLocation as jest.Mock).mockReturnValueOnce(
