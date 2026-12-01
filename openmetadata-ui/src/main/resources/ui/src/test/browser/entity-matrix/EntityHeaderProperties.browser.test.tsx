@@ -69,6 +69,19 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
       await expect.element(cell('usage')).not.toBeInTheDocument();
     });
 
+    test('lines up every Add on one line', async () => {
+      await expect
+        .element(cell('owners').getByRole('button', { name: /Add/ }))
+        .toBeVisible();
+
+      const addTops = [...metadata().element().querySelectorAll('button')]
+        .filter((button) => button.textContent === 'Add')
+        .map((button) => button.getBoundingClientRect().top);
+
+      expect(addTops.length).toBeGreaterThan(1);
+      expect(new Set(addTops).size).toBe(1);
+    });
+
     test('sets an empty property from Add and edits it from its pencil', async () => {
       const trigger = cell('retentionPeriod').getByTestId(
         'edit-retention-period-button'

@@ -1002,6 +1002,7 @@ export const DataAssetsHeader = ({
               team: entityRules.canAddMultipleTeamOwner,
             }}
             owner={dataAsset.owners}
+            triggerClassName="tw:flex"
             onUpdate={onOwnerUpdate}>
             {trigger}
           </UserTeamSelectableList>
