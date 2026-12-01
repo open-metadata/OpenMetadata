@@ -238,10 +238,15 @@ const GlossaryTermRelationSettingsPage = () => {
         relationshipTypes,
         saved
       );
+      // Drop a search the saved type no longer matches, so the row stays visible.
+      const nextSearchText = filterRelationshipTypes([saved], searchText).length
+        ? searchText
+        : '';
       setRelationshipTypes(updatedRelationshipTypes);
+      setSearchText(nextSearchText);
       setCurrentPage(
         getRelationshipTypePage(
-          filterRelationshipTypes(updatedRelationshipTypes, searchText),
+          filterRelationshipTypes(updatedRelationshipTypes, nextSearchText),
           saved.id,
           pageSize
         )
@@ -369,9 +374,9 @@ const GlossaryTermRelationSettingsPage = () => {
           </div>
         ) : null}
         {!isLoading && hasNoSearchResults ? (
-          <div className="tw:relative tw:min-h-60 tw:w-full tw:rounded-xl tw:bg-surface">
+          <Card className="tw:relative tw:min-h-60 tw:w-full">
             <NoSearchResultsPlaceholder />
-          </div>
+          </Card>
         ) : null}
         {isLoading || hasNoSearchResults ? null : (
           // A block, not a fragment: the parent's flex gap would split the

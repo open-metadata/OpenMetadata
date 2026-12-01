@@ -172,6 +172,43 @@ describe('GlossaryTermRelationSettingsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('clears a search the saved relationship type does not match', async () => {
+    const created = createRelationshipTypeMock({
+      id: 'created-id',
+      name: 'supersedes',
+      systemDefined: false,
+    });
+    const other = createRelationshipTypeMock({
+      id: 'other-id',
+      name: 'synonymOf',
+      systemDefined: false,
+    });
+    mockListRelationshipTypes.mockResolvedValue({
+      data: [EXISTING_TYPE, other],
+      paging: { total: 2 },
+    });
+    mockCreateRelationshipType.mockResolvedValue(created);
+    render(<GlossaryTermRelationSettingsPage />);
+
+    await screen.findByTestId('mock-edit-synonymOf');
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'governed' },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('mock-edit-synonymOf')
+      ).not.toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByTestId('add-relation-type-btn'));
+    fireEvent.click(screen.getByTestId('fill-valid-form'));
+    fireEvent.click(screen.getByTestId('save-btn'));
+
+    expect(
+      await screen.findByTestId(`mock-edit-${created.name}`)
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('relation-type-search')).toHaveValue('');
+  });
+
   it('updates an existing first-class relationship type', async () => {
     const updated = createRelationshipTypeMock({
       ...EXISTING_TYPE,
