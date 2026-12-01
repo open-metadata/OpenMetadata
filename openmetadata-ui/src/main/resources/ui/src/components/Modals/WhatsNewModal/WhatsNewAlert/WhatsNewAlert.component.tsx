@@ -171,7 +171,7 @@ const WhatsNewAlert = () => {
                   )}
                 </div>
               </Box>
-              <Box className="layout-column tw:block tw:flex-none tw:pt-3 tw:pr-3">
+              <Box className="layout-column tw:block tw:flex-none tw:mt-3 tw:mr-3">
                 <ButtonUtility
                   className="whats-new-alert-close"
                   icon={XClose}
