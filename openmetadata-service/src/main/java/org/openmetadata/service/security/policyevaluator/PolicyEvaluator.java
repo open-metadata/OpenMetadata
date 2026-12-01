@@ -76,6 +76,14 @@ public class PolicyEvaluator {
     }
   }
 
+  /** Refuses the operation when a Deny rule matches; it allows nothing by itself. */
+  public static void checkNotDenied(
+      @NonNull SubjectContext subjectContext,
+      @NonNull ResourceContextInterface resourceContext,
+      @NonNull OperationContext operationContext) {
+    evaluateDenySubjectPolicies(subjectContext, resourceContext, operationContext);
+  }
+
   private static void evaluateDenySubjectPolicies(
       SubjectContext subjectContext,
       ResourceContextInterface resourceContext,

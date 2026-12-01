@@ -184,17 +184,12 @@ class DefaultAuthorizerTest {
   }
 
   @Test
-  void authorizeSkipsPolicyEvaluationForReviewers() {
+  void aReviewerSkipsAllowRulesButIsCheckedAgainstDenyRules() {
     SecurityContext securityContext = securityContext("reviewer");
     SubjectContext reviewerContext = subjectContext("reviewer", false, false, null);
     reviewerContext.user().setId(UUID.randomUUID());
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    when(entity.getReviewers())
-        .thenReturn(
-            List.of(
-                entityReference(Entity.USER, "reviewer").withId(reviewerContext.user().getId())));
-    ResourceContextInterface resourceContext = mock(ResourceContextInterface.class);
-    Mockito.<EntityInterface<?>>when(resourceContext.getEntity()).thenReturn(entity);
+    ResourceContextInterface resourceContext =
+        reviewedResource(Entity.TABLE, reviewerContext.user().getId());
     OperationContext operationContext =
         new OperationContext(Entity.TABLE, MetadataOperation.EDIT_ALL);
 
@@ -207,8 +202,49 @@ class DefaultAuthorizerTest {
       assertDoesNotThrow(
           () -> authorizer.authorize(securityContext, operationContext, resourceContext));
 
-      mockedPolicyEvaluator.verifyNoInteractions();
+      mockedPolicyEvaluator.verify(
+          () -> PolicyEvaluator.checkNotDenied(reviewerContext, resourceContext, operationContext));
+      mockedPolicyEvaluator.verify(
+          () -> PolicyEvaluator.hasPermission(any(), any(), any()), Mockito.never());
     }
+  }
+
+  @Test
+  void aReviewerIsRefusedByAnExplicitDenyRule() {
+    SecurityContext securityContext = securityContext("reviewer");
+    SubjectContext reviewerContext = subjectContext("reviewer", false, false, null);
+    reviewerContext.user().setId(UUID.randomUUID());
+    ResourceContextInterface resourceContext =
+        reviewedResource(Entity.DATA_PRODUCT, reviewerContext.user().getId());
+    OperationContext operationContext =
+        new OperationContext(Entity.DATA_PRODUCT, MetadataOperation.EDIT_DOMAINS);
+
+    try (MockedStatic<DefaultAuthorizer> mockedAuthorizer = mockStatic(DefaultAuthorizer.class);
+        MockedStatic<PolicyEvaluator> mockedPolicyEvaluator = mockStatic(PolicyEvaluator.class)) {
+      mockedAuthorizer
+          .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
+          .thenReturn(reviewerContext);
+      mockedPolicyEvaluator
+          .when(
+              () ->
+                  PolicyEvaluator.checkNotDenied(
+                      reviewerContext, resourceContext, operationContext))
+          .thenThrow(new PolicyDeniedException("denied by rule"));
+
+      assertThrows(
+          PolicyDeniedException.class,
+          () -> authorizer.authorize(securityContext, operationContext, resourceContext));
+    }
+  }
+
+  private static ResourceContextInterface reviewedResource(String resource, UUID reviewerId) {
+    EntityInterface<?> entity = mock(EntityInterface.class);
+    when(entity.getReviewers())
+        .thenReturn(List.of(entityReference(Entity.USER, "reviewer").withId(reviewerId)));
+    ResourceContextInterface resourceContext = mock(ResourceContextInterface.class);
+    when(resourceContext.getResource()).thenReturn(resource);
+    Mockito.<EntityInterface<?>>when(resourceContext.getEntity()).thenReturn(entity);
+    return resourceContext;
   }
 
   @Test
@@ -256,7 +292,7 @@ class DefaultAuthorizerTest {
   }
 
   @Test
-  void glossaryTermReviewerStillSkipsPolicyEvaluation() {
+  void glossaryTermReviewerStillSkipsAllowRules() {
     SecurityContext securityContext = securityContext("reviewer");
     SubjectContext reviewerContext = subjectContext("reviewer", false, false, null);
     reviewerContext.user().setId(UUID.randomUUID());
