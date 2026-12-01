@@ -130,9 +130,10 @@ public final class SecretMapOwnership {
         new WrittenNames());
   }
 
-  private record WrittenNames(Set<String> maps, Set<String> scalars, Set<String> fresh) {
+  private record WrittenNames(
+      Set<String> maps, Set<String> scalars, Set<String> fresh, Set<String> retired) {
     private WrittenNames() {
-      this(new HashSet<>(), new HashSet<>(), new HashSet<>());
+      this(new HashSet<>(), new HashSet<>(), new HashSet<>(), new HashSet<>());
     }
   }
 
@@ -174,6 +175,10 @@ public final class SecretMapOwnership {
       onFreshCreate.accept(name);
       written.fresh().add(name);
     }
+
+    void retireOnCommit(String name) {
+      written.retired().add(name);
+    }
   }
 
   /** Compatibility for callers without write tracking; an ambiguous slot cannot establish ownership. */
@@ -199,10 +204,24 @@ public final class SecretMapOwnership {
     }
     state.owned().addAll(context.written.maps());
     scalars.addAll(context.written.scalars());
-    // Generated scalar keys use the same post-commit reference cleanup as map entries. Older
-    // ledgers kept them among the owner's deterministic scalars until hard deletion.
-    Set<String> generatedNames = new HashSet<>();
-    context.written.fresh().forEach(name -> generatedNames.add(manager.canonicalSecretName(name)));
+    Set<String> trackedOwnedNames = collectTrackedOwnedNames(original, context);
+    removeRewrittenScalarsFromOwned(state.owned(), context.written.scalars(), trackedOwnedNames);
+    promoteTrackedScalars(scalars, state.owned(), trackedOwnedNames);
+    state.owners().put(owner, new Owner(stored.references(), scalars));
+    state
+        .cleanupRoots()
+        .addAll(
+            references.rootsReleasedBy(
+                stored.root(), priorReferences(previous, original), stored.references()));
+    save(stored.root(), state);
+  }
+
+  private Set<String> collectTrackedOwnedNames(SecretInventory original, WriteContext<?> context) {
+    // Generated keys and cleared/replaced owned scalar keys use the same post-commit reference
+    // cleanup as map entries. Older ledgers kept generated keys among deterministic scalars.
+    final Set<String> trackedNames = new HashSet<>();
+    context.written.fresh().forEach(name -> trackedNames.add(manager.canonicalSecretName(name)));
+    context.written.retired().forEach(name -> trackedNames.add(manager.canonicalSecretName(name)));
     if (original != null) {
       original
           .referenceTargetsBySlot()
@@ -211,22 +230,32 @@ public final class SecretMapOwnership {
                   targets.stream()
                       .filter(ref -> manager.isGeneratedListReference(original.root(), slot, ref))
                       .map(manager::canonicalSecretName)
-                      .forEach(generatedNames::add));
+                      .forEach(trackedNames::add));
     }
+    return trackedNames;
+  }
+
+  private void removeRewrittenScalarsFromOwned(
+      Set<String> owned, Set<String> writtenScalars, Set<String> trackedOwnedNames) {
+    final Set<String> rewritten = new HashSet<>();
+    writtenScalars.stream()
+        .map(manager::canonicalSecretName)
+        .filter(canonical -> !trackedOwnedNames.contains(canonical))
+        .forEach(rewritten::add);
+    if (!rewritten.isEmpty()) {
+      owned.removeIf(name -> rewritten.contains(manager.canonicalSecretName(name)));
+    }
+  }
+
+  private void promoteTrackedScalars(
+      Set<String> scalars, Set<String> owned, Set<String> trackedOwnedNames) {
     for (var iterator = scalars.iterator(); iterator.hasNext(); ) {
-      String name = iterator.next();
-      if (generatedNames.contains(manager.canonicalSecretName(name))) {
-        state.owned().add(name);
+      final String name = iterator.next();
+      if (trackedOwnedNames.contains(manager.canonicalSecretName(name))) {
+        owned.add(name);
         iterator.remove();
       }
     }
-    state.owners().put(owner, new Owner(stored.references(), scalars));
-    state
-        .cleanupRoots()
-        .addAll(
-            references.rootsReleasedBy(
-                stored.root(), priorReferences(previous, original), stored.references()));
-    save(stored.root(), state);
   }
 
   public void removeOwner(UUID owner, SecretInventory deleted) {

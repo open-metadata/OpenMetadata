@@ -14,13 +14,16 @@
 package org.openmetadata.service.secrets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -35,11 +38,14 @@ import com.azure.core.util.polling.SyncPoller;
 import com.azure.security.keyvault.secrets.SecretClient;
 import com.azure.security.keyvault.secrets.models.KeyVaultSecret;
 import com.macasaet.fernet.Key;
+import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
 import io.kubernetes.client.openapi.models.V1Secret;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -52,6 +58,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.HandleConsumer;
+import org.jdbi.v3.core.result.ResultIterable;
+import org.jdbi.v3.core.statement.Query;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +69,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.CreateMcpService.McpServiceType;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.entity.services.ServiceType;
@@ -74,6 +83,8 @@ import org.openmetadata.service.exception.SecretsManagerException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityExtensionDAO;
+import org.openmetadata.service.jdbi3.EntityDAO;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
 import org.openmetadata.service.secrets.masker.EntityMasker;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
@@ -853,82 +864,8 @@ class ListSecretReferenceAllocationTest {
   @Test
   void kubernetesRollbackPreservesLegacyCollidingCredentialsWhenOneMemberIsRemoved()
       throws Exception {
-    Parameters params = new Parameters();
-    params.setAdditionalProperty("skipInit", "true");
-    KubernetesSecretsManager k8s =
-        KubernetesSecretsManager.getInstance(
-            new SecretsManager.SecretsConfig(CLUSTER, "prefix", List.of(), params));
     Map<String, String> k8sStore = new HashMap<>();
-    CoreV1Api api = mock(CoreV1Api.class);
-    k8s.setApiClient(api);
-    k8s.setNamespace("default");
-
-    when(api.readNamespacedSecret(anyString(), anyString()))
-        .thenAnswer(
-            call -> {
-              String name = call.getArgument(0);
-              CoreV1Api.APIreadNamespacedSecretRequest req =
-                  mock(CoreV1Api.APIreadNamespacedSecretRequest.class);
-              when(req.execute())
-                  .thenAnswer(
-                      unused -> {
-                        String val = k8sStore.get(name);
-                        if (val == null) {
-                          throw new io.kubernetes.client.openapi.ApiException(404, "not found");
-                        }
-                        return new V1Secret()
-                            .metadata(new V1ObjectMeta().name(name))
-                            .data(Map.of("value", val.getBytes(StandardCharsets.UTF_8)));
-                      });
-              return req;
-            });
-    when(api.createNamespacedSecret(anyString(), any(V1Secret.class)))
-        .thenAnswer(
-            call -> {
-              V1Secret secret = call.getArgument(1);
-              CoreV1Api.APIcreateNamespacedSecretRequest req =
-                  mock(CoreV1Api.APIcreateNamespacedSecretRequest.class);
-              when(req.execute())
-                  .thenAnswer(
-                      unused -> {
-                        k8sStore.put(
-                            secret.getMetadata().getName(),
-                            new String(secret.getData().get("value"), StandardCharsets.UTF_8));
-                        return secret;
-                      });
-              return req;
-            });
-    when(api.replaceNamespacedSecret(anyString(), anyString(), any(V1Secret.class)))
-        .thenAnswer(
-            call -> {
-              String name = call.getArgument(0);
-              V1Secret secret = call.getArgument(2);
-              CoreV1Api.APIreplaceNamespacedSecretRequest req =
-                  mock(CoreV1Api.APIreplaceNamespacedSecretRequest.class);
-              when(req.execute())
-                  .thenAnswer(
-                      unused -> {
-                        k8sStore.put(
-                            name,
-                            new String(secret.getData().get("value"), StandardCharsets.UTF_8));
-                        return secret;
-                      });
-              return req;
-            });
-    when(api.deleteNamespacedSecret(anyString(), anyString()))
-        .thenAnswer(
-            call -> {
-              String name = call.getArgument(0);
-              CoreV1Api.APIdeleteNamespacedSecretRequest req =
-                  mock(CoreV1Api.APIdeleteNamespacedSecretRequest.class);
-              when(req.execute())
-                  .thenAnswer(
-                      unused -> {
-                        k8sStore.remove(name);
-                        return null;
-                      });
-              return req;
-            });
+    KubernetesSecretsManager k8s = mockKubernetesSecretsManager(k8sStore);
 
     SecretsManagerFactory.setSecretsManager(k8s);
     // Two distinct server names whose long prefixes truncate to the same 253-char Kubernetes name
@@ -1069,7 +1006,8 @@ class ListSecretReferenceAllocationTest {
         k8sStore,
         "Reverse-order clear rollback must preserve both legacy Kubernetes secrets");
 
-    // Case 4: when the save succeeds, the surviving member points to its new staged secret.
+    // Case 4: when the save succeeds, the surviving member points to its new staged secret and
+    // post-commit cleanup retires the unreferenced legacy deterministic key.
     CollectionDAO.McpServiceDAO succeedingDao = mockMcpDao(committedJson);
     McpTestRepository succeedingRepo = new McpTestRepository(succeedingDao);
     McpService committedUpdate =
@@ -1081,6 +1019,145 @@ class ListSecretReferenceAllocationTest {
     assertEquals("alpha-committed-replacement", resolveKey(k8s, afterCommit, alphaServer));
     assertNotEquals(
         SecretsManager.SECRET_FIELD_PREFIX + sharedSlot, referenceOf(afterCommit, alphaServer));
+    assertFalse(
+        k8sStore.containsKey(sharedSlot),
+        "Committed staged replacement must retire the old unreferenced Kubernetes secret");
+
+    // Case 5: successful clear of two colliding entries retains the shared secret while another
+    // server still references it, and removes the old Kubernetes key once that last reference goes.
+    k8sStore.clear();
+    k8sStore.put(sharedSlot, "shared-legacy-value");
+    McpService sharedWithAlias =
+        mcpService(
+            id,
+            List.of(
+                server(alphaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot),
+                server(betaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot),
+                server("gamma", SecretsManager.SECRET_FIELD_PREFIX + sharedSlot)));
+    committedJson.set(JsonUtils.pojoToJson(sharedWithAlias));
+    CollectionDAO.McpServiceDAO clearAliasDao = mockMcpDao(committedJson);
+    McpTestRepository clearAliasRepo = new McpTestRepository(clearAliasDao);
+
+    clearAliasRepo.storeEntity(
+        mcpService(
+            id,
+            List.of(
+                server(alphaServer, ""),
+                server("gamma", SecretsManager.SECRET_FIELD_PREFIX + sharedSlot))),
+        true);
+    McpConnection afterFirstClear =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertNull(referenceOf(afterFirstClear, alphaServer));
+    assertEquals("shared-legacy-value", resolveKey(k8s, afterFirstClear, "gamma"));
+    assertEquals(
+        Map.of(sharedSlot, "shared-legacy-value"),
+        k8sStore,
+        "Clearing one colliding survivor must keep the shared Kubernetes key while gamma references it");
+
+    clearAliasRepo.storeEntity(
+        mcpService(id, List.of(server(alphaServer, null), server("gamma", ""))), true);
+    McpConnection afterLastClear =
+        configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+    assertNull(referenceOf(afterLastClear, "gamma"));
+    assertFalse(
+        k8sStore.containsKey(sharedSlot),
+        "Removing the last reference must retire the old shared Kubernetes secret");
+
+    // Case 6: direct successful clear (both empty string and unset null) when removing one
+    // colliding entry and clearing the survivor removes the old Kubernetes key after commit.
+    for (String clearValue : Arrays.asList("", null)) {
+      k8sStore.clear();
+      k8sStore.put(sharedSlot, "shared-legacy-value");
+      committedJson.set(JsonUtils.pojoToJson(sharedLegacy));
+      CollectionDAO.McpServiceDAO directClearDao = mockMcpDao(committedJson);
+      McpTestRepository directClearRepo = new McpTestRepository(directClearDao);
+
+      directClearRepo.storeEntity(mcpService(id, List.of(server(alphaServer, clearValue))), true);
+      McpConnection afterDirectClear =
+          configOf(JsonUtils.readValue(committedJson.get(), McpService.class));
+      assertEquals(1, afterDirectClear.getServers().size());
+      assertNull(referenceOf(afterDirectClear, alphaServer));
+      assertFalse(
+          k8sStore.containsKey(sharedSlot),
+          "Committed clear must retire the old shared Kubernetes key once no reference remains");
+    }
+  }
+
+  @Test
+  void kubernetesDeferredClearChecksCrossServiceReferencesBeforeDeleting() throws Exception {
+    final Map<String, String> k8sStore = new HashMap<>();
+    final KubernetesSecretsManager k8s = mockKubernetesSecretsManager(k8sStore);
+    SecretsManagerFactory.setSecretsManager(k8s);
+
+    final String alphaServer = "s".repeat(220) + "alpha";
+    final String betaServer = "s".repeat(220) + "beta";
+    final String ownerRoot = k8s.buildSecretId(true, ServiceType.MCP.value(), SERVICE);
+    final String sharedSlot =
+        k8s.buildSecretId(
+            false, k8s.buildSecretId(false, ownerRoot, "servers", alphaServer), "apikey");
+    final String userExternal = "user-managed-k8s-secret";
+    k8sStore.put(sharedSlot, "shared-cross-service-value");
+    k8sStore.put(userExternal, "user-owned-value");
+
+    final UUID ownerId = UUID.randomUUID();
+    final UUID readerId = UUID.randomUUID();
+    final UUID userOwnerId = UUID.randomUUID();
+    final Map<UUID, String> committedById = new HashMap<>();
+    committedById.put(
+        ownerId,
+        JsonUtils.pojoToJson(
+            mcpService(
+                ownerId,
+                SERVICE,
+                List.of(
+                    server(alphaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot),
+                    server(betaServer, SecretsManager.SECRET_FIELD_PREFIX + sharedSlot)))));
+    committedById.put(
+        readerId,
+        JsonUtils.pojoToJson(
+            mcpService(
+                readerId,
+                "mcp-reader",
+                List.of(server("reader", SecretsManager.SECRET_FIELD_PREFIX + sharedSlot)))));
+
+    final CollectionDAO.McpServiceDAO dao = mockScanningMcpDao(committedById);
+    final McpTestRepository repository = new McpTestRepository(dao);
+    registerEmptyRepositoriesForReferenceScan();
+
+    // Clearing the colliding survivor while another service references sharedSlot must keep it.
+    repository.storeEntity(mcpService(ownerId, SERVICE, List.of(server(alphaServer, ""))), true);
+    final McpConnection ownerAfterClear =
+        configOf(JsonUtils.readValue(committedById.get(ownerId), McpService.class));
+    assertNull(referenceOf(ownerAfterClear, alphaServer));
+    assertEquals(
+        "shared-cross-service-value",
+        k8sStore.get(sharedSlot),
+        "Cross-service reference must protect the retired Kubernetes key until released");
+
+    // Once the other service releases the last reference, post-commit cleanup retires sharedSlot.
+    repository.storeEntity(mcpService(readerId, "mcp-reader", List.of(server("reader", ""))), true);
+    final McpConnection readerAfterClear =
+        configOf(JsonUtils.readValue(committedById.get(readerId), McpService.class));
+    assertNull(referenceOf(readerAfterClear, "reader"));
+    assertFalse(
+        k8sStore.containsKey(sharedSlot),
+        "Releasing the last cross-service reference must retire the old Kubernetes key");
+
+    // A user-supplied secret at a cleared colliding slot must never be deleted.
+    repository.storeEntity(
+        mcpService(
+            userOwnerId,
+            "mcp-user",
+            List.of(
+                server(alphaServer, SecretsManager.SECRET_FIELD_PREFIX + userExternal),
+                server(betaServer, SecretsManager.SECRET_FIELD_PREFIX + userExternal))),
+        false);
+    repository.storeEntity(
+        mcpService(userOwnerId, "mcp-user", List.of(server(alphaServer, ""))), true);
+    assertEquals(
+        "user-owned-value",
+        k8sStore.get(userExternal),
+        "Clearing a colliding entry holding a user-supplied secret must leave it untouched");
   }
 
   @Test
@@ -1226,9 +1303,155 @@ class ListSecretReferenceAllocationTest {
     return dao;
   }
 
-  private static CollectionDAO.McpServiceDAO mockBatchMcpDao(Map<UUID, String> committedById) {
-    CollectionDAO collection = mockCollectionDao();
-    CollectionDAO.McpServiceDAO dao = mock(CollectionDAO.McpServiceDAO.class);
+  private static KubernetesSecretsManager mockKubernetesSecretsManager(Map<String, String> k8sStore)
+      throws Exception {
+    final Parameters params = new Parameters();
+    params.setAdditionalProperty("skipInit", "true");
+    final KubernetesSecretsManager k8s =
+        KubernetesSecretsManager.getInstance(
+            new SecretsManager.SecretsConfig(CLUSTER, "prefix", List.of(), params));
+    final CoreV1Api api = mock(CoreV1Api.class);
+    k8s.setApiClient(api);
+    k8s.setNamespace("default");
+    when(api.readNamespacedSecret(anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              String name = call.getArgument(0);
+              CoreV1Api.APIreadNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIreadNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        String val = k8sStore.get(name);
+                        if (val == null) {
+                          throw new ApiException(404, "not found");
+                        }
+                        return new V1Secret()
+                            .metadata(new V1ObjectMeta().name(name))
+                            .data(Map.of("value", val.getBytes(StandardCharsets.UTF_8)));
+                      });
+              return req;
+            });
+    when(api.createNamespacedSecret(anyString(), any(V1Secret.class)))
+        .thenAnswer(
+            call -> {
+              V1Secret secret = call.getArgument(1);
+              CoreV1Api.APIcreateNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIcreateNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        k8sStore.put(
+                            secret.getMetadata().getName(),
+                            new String(secret.getData().get("value"), StandardCharsets.UTF_8));
+                        return secret;
+                      });
+              return req;
+            });
+    when(api.replaceNamespacedSecret(anyString(), anyString(), any(V1Secret.class)))
+        .thenAnswer(
+            call -> {
+              String name = call.getArgument(0);
+              V1Secret secret = call.getArgument(2);
+              CoreV1Api.APIreplaceNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIreplaceNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        k8sStore.put(
+                            name,
+                            new String(secret.getData().get("value"), StandardCharsets.UTF_8));
+                        return secret;
+                      });
+              return req;
+            });
+    when(api.deleteNamespacedSecret(anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              String name = call.getArgument(0);
+              CoreV1Api.APIdeleteNamespacedSecretRequest req =
+                  mock(CoreV1Api.APIdeleteNamespacedSecretRequest.class);
+              when(req.execute())
+                  .thenAnswer(
+                      unused -> {
+                        k8sStore.remove(name);
+                        return null;
+                      });
+              return req;
+            });
+    return k8s;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static CollectionDAO.McpServiceDAO mockScanningMcpDao(Map<UUID, String> committedById) {
+    final EntityExtensionDAO extensionDao = mockExtensionDao();
+    final Handle scanHandle = mock(Handle.class);
+    when(scanHandle.createQuery(anyString()))
+        .thenAnswer(
+            ignored -> {
+              AtomicReference<String> table = new AtomicReference<>("");
+              AtomicReference<String> after = new AtomicReference<>("");
+              Query query = mock(Query.class);
+              ResultIterable<String> iterable = mock(ResultIterable.class);
+              when(query.define(eq("table"), anyString()))
+                  .thenAnswer(
+                      call -> {
+                        table.set(call.getArgument(1));
+                        return query;
+                      });
+              when(query.bind(eq("after"), anyString()))
+                  .thenAnswer(
+                      call -> {
+                        after.set(call.getArgument(1));
+                        return query;
+                      });
+              when(query.bind(eq("limit"), anyInt())).thenReturn(query);
+              when(query.mapTo(String.class)).thenReturn(iterable);
+              when(iterable.list())
+                  .thenAnswer(
+                      listCall -> {
+                        if (!"mcp_service_entity".equals(table.get())) {
+                          return List.of();
+                        }
+                        return committedById.entrySet().stream()
+                            .filter(entry -> entry.getKey().toString().compareTo(after.get()) > 0)
+                            .sorted(Map.Entry.comparingByKey(Comparator.comparing(UUID::toString)))
+                            .map(Map.Entry::getValue)
+                            .toList();
+                      });
+              return query;
+            });
+    doAnswer(
+            invocation -> {
+              invocation.<HandleConsumer<RuntimeException>>getArgument(0).useHandle(scanHandle);
+              return null;
+            })
+        .when(extensionDao)
+        .useHandle(any());
+    final CollectionDAO collection = mockCollectionDao(extensionDao);
+    final CollectionDAO.McpServiceDAO dao = mockMcpServiceDao(committedById);
+    Entity.setCollectionDAO(collection);
+    return dao;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void registerEmptyRepositoriesForReferenceScan() {
+    final List<String> emptyTypes = new ArrayList<>(Entity.getServiceEntityTypes());
+    emptyTypes.remove(Entity.MCP_SERVICE);
+    emptyTypes.add(Entity.INGESTION_PIPELINE);
+    emptyTypes.add(Entity.WORKFLOW);
+    for (String entityType : emptyTypes) {
+      EntityRepository<EntityInterface<?>> emptyRepo = mock(EntityRepository.class);
+      EntityDAO<EntityInterface<?>> emptyDao = mock(EntityDAO.class);
+      when(emptyDao.getTableName()).thenReturn(entityType + "_entity");
+      when(emptyRepo.getDao()).thenReturn(emptyDao);
+      Entity.registerEntity(
+          (Class<EntityInterface<?>>) (Class<?>) EntityInterface.class, entityType, emptyRepo);
+    }
+  }
+
+  private static CollectionDAO.McpServiceDAO mockMcpServiceDao(Map<UUID, String> committedById) {
+    final CollectionDAO.McpServiceDAO dao = mock(CollectionDAO.McpServiceDAO.class);
     when(dao.getEntityClass()).thenReturn(McpService.class);
     when(dao.getTableName()).thenReturn("mcp_service_entity");
     when(dao.getNameHashColumn()).thenReturn("nameHash");
@@ -1261,12 +1484,21 @@ class ListSecretReferenceAllocationTest {
             })
         .when(dao)
         .updateMany(anyString(), anyString(), anyList(), anyList(), anyList());
+    return dao;
+  }
+
+  private static CollectionDAO.McpServiceDAO mockBatchMcpDao(Map<UUID, String> committedById) {
+    CollectionDAO collection = mockCollectionDao();
+    CollectionDAO.McpServiceDAO dao = mockMcpServiceDao(committedById);
     Entity.setCollectionDAO(collection);
     return dao;
   }
 
   private static CollectionDAO mockCollectionDao() {
-    EntityExtensionDAO extensionDao = mockExtensionDao();
+    return mockCollectionDao(mockExtensionDao());
+  }
+
+  private static CollectionDAO mockCollectionDao(EntityExtensionDAO extensionDao) {
     CollectionDAO collection = mock(CollectionDAO.class);
     AtomicReference<Handle> activeHandle = new AtomicReference<>();
     when(collection.entityExtensionDAO()).thenReturn(extensionDao);

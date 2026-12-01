@@ -672,6 +672,12 @@ public abstract class SecretsManager {
                               : store ? fernet.encrypt(newFieldValue) : newFieldValue,
                           toSet);
                     }
+                  } else if (obj == null
+                      && inCollection
+                      && scope != null
+                      && method.getAnnotation(PasswordField.class) != null
+                      && method.getReturnType() == String.class) {
+                    scope.retireSavedReferenceIfReplaced(appendPath(logicalPath, fieldName), null);
                   } else if (obj instanceof Collection<?> collection) {
                     List<String> identities =
                         logicalPath == null
@@ -775,17 +781,31 @@ public abstract class SecretsManager {
       String secretId,
       ReferenceScope scope,
       List<String> logicalPath) {
-    String defaultSecretId = buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
+    final String defaultSecretId =
+        buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
+    final String storedValue;
     if (value == null || value.isEmpty()) {
-      scope
-          .secretIdToDeleteOnClear(defaultSecretId, logicalPath)
-          .ifPresent(this::deleteStoredSecret);
-      return null;
+      clearListFieldSecret(defaultSecretId, scope, logicalPath);
+      storedValue = null;
+    } else if (Boolean.TRUE.equals(isSecret(value))) {
+      scope.retireSavedReferenceIfReplaced(logicalPath, value);
+      storedValue = value;
+    } else {
+      storedValue = storeWithFreshFallback(fieldName, defaultSecretId, value, scope, logicalPath);
+      scope.retireSavedReferenceIfReplaced(logicalPath, storedValue);
     }
-    if (Boolean.TRUE.equals(isSecret(value))) {
-      return value;
+    return storedValue;
+  }
+
+  private void clearListFieldSecret(
+      String defaultSecretId, ReferenceScope scope, List<String> logicalPath) {
+    final Optional<String> immediateDelete =
+        scope.secretIdToDeleteOnClear(defaultSecretId, logicalPath);
+    if (immediateDelete.isPresent()) {
+      deleteStoredSecret(immediateDelete.get());
+    } else {
+      scope.retireSavedReferenceIfReplaced(logicalPath, null);
     }
-    return storeWithFreshFallback(fieldName, defaultSecretId, value, scope, logicalPath);
   }
 
   private String storeWithFreshFallback(
@@ -1483,7 +1503,7 @@ public abstract class SecretsManager {
         || COMPACT_FIELD_TAG.matcher(base.substring(namespace.length())).matches();
   }
 
-  private Optional<String> referencedSecretName(String fieldValue) {
+  final Optional<String> referencedSecretName(String fieldValue) {
     String value = Fernet.isTokenized(fieldValue) ? fernet.decrypt(fieldValue) : fieldValue;
     return value != null && Boolean.TRUE.equals(isSecret(value))
         ? Optional.of(value.substring(SECRET_FIELD_PREFIX.length()))
@@ -1621,6 +1641,20 @@ public abstract class SecretsManager {
         return Optional.empty();
       }
       return availableDefaultId(defaultSecretId, logicalPath);
+    }
+
+    private void retireSavedReferenceIfReplaced(List<String> logicalPath, String storedValue) {
+      final String savedRef = savedRefByPath.get(logicalPath);
+      if (savedRef != null && isDifferentReference(savedRef, storedValue)) {
+        context.retireOnCommit(savedRef);
+      }
+    }
+
+    private boolean isDifferentReference(String savedRef, String storedValue) {
+      final String keptName =
+          storedValue == null ? null : manager.referencedSecretName(storedValue).orElse(null);
+      return keptName == null
+          || !manager.canonicalSecretName(savedRef).equals(manager.canonicalSecretName(keptName));
     }
 
     /** A renamed slot can still hold a reference allocated under its old name. */

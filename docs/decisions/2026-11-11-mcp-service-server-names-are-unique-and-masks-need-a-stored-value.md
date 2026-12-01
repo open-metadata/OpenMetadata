@@ -1,7 +1,7 @@
 # MCP service server names are unique, and a masked value is kept only where a stored value exists
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-14 (checked on any server change, order included); v3 2026-11-19 (secret ids of list elements stay distinct once cleaned); v4 2026-11-23 (allocate a fresh id when another element still references a list element's default id); v5 2026-11-27 (stage replacements for committed fresh ids and retire them after commit); v6 2026-11-27 (retain references shared between configurations); v7 2026-11-29 (reject ambiguous list credential changes before provider access); v8 2026-11-30 (preserve saved logical identities and stage writes when legacy list members share a provider slot)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-14 (checked on any server change, order included); v3 2026-11-19 (secret ids of list elements stay distinct once cleaned); v4 2026-11-23 (allocate a fresh id when another element still references a list element's default id); v5 2026-11-27 (stage replacements for committed fresh ids and retire them after commit); v6 2026-11-27 (retain references shared between configurations); v7 2026-11-29 (reject ambiguous list credential changes before provider access); v8 2026-11-30 (preserve saved logical identities and stage writes when legacy list members share a provider slot); v9 2026-12-01 (promote cleared or replaced owned scalar keys for post-commit reference-checked retirement)
 - **Deciders:** backend
 - **Guard:** `PasswordEntityMaskerTest.testMaskedSecretWithNoStoredValueIsRejected`, `PasswordEntityMaskerTest.testNamesSharingASecretIdKeepTheirOwnKeysWhenReordered`; `ReflectionUtilCollectionKeysTest`, `SecretMapEntriesExternalStoreTest.reorderingServersThatShareACleanedNameThenReplacingOneKeyKeepsTheOther`, `SecretMapEntriesExternalStoreTest.renamingAServerThenReusingItsOldNameInALaterSaveKeepsBothKeys`, `ListSecretReferenceAllocationTest`, `SecretsManagerNullSecretIT.renamedMcpServerKeepsItsApiKeyWhenOldNameIsReusedAndSwapped`, `SecretsManagerNullSecretIT.replacingACommittedFreshReferenceStagesItsValueUntilCommit`, `SecretsManagerNullSecretIT.clearingARenamedFreshReferenceRetainsItUntilItsLastAliasCommits`, `SecretsManagerNullSecretIT.anotherServiceCanResolveTheCredentialAfterItsOwnerChanges`, `SecretsManagerNullSecretIT.anExistingPipelineReferenceProtectsADeletedServicesCredential`, `SecretsManagerNullSecretIT.aStoredTestConnectionWorkflowKeepsItsCredentialUntilHardDeletion`; `McpServiceResourceIT.post_mcpServiceWithDuplicateServerNames_400`, `McpServiceResourceIT.put_renamedServerWithMaskedApiKey_400_keepsStoredKey`, `McpServiceResourceIT.put_reorderedStoredServersWithSameName_400_otherEditsStillSave`
 - **Related:** open-metadata/openmetadata-collate#7962, ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
@@ -151,3 +151,18 @@ rolled-back save preserves every committed reference and credential value.
 Regression guard in `ListSecretReferenceAllocationTest`
 
 - `kubernetesRollbackPreservesLegacyCollidingCredentialsWhenOneMemberIsRemoved`
+
+## Amendment (v9, 2026-12-01)
+
+When a list credential edit stages a new secret id, replaces a saved reference with another
+reference, or defers deletion on clear (including empty string and unset null clears on colliding
+or displaced slots), `WriteContext` records the saved reference for post-commit retirement. On
+commit, `SecretMapOwnership.recordWrite` promotes matching owned scalar keys from `Owner.scalars`
+into `State.owned`, so post-commit cleanup checks all remaining same-namespace and cross-entity
+references (`SharedSecretReferences`) before deleting the provider secret. Unowned user-supplied
+references remain untouched, and rolled-back transactions keep all committed secrets intact.
+
+Regression guards in `ListSecretReferenceAllocationTest`
+
+- `kubernetesRollbackPreservesLegacyCollidingCredentialsWhenOneMemberIsRemoved`
+- `kubernetesDeferredClearChecksCrossServiceReferencesBeforeDeleting`
