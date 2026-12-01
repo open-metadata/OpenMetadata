@@ -15,6 +15,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -50,6 +52,8 @@ class SecretsManagerUpdateUnmatchedOptionIT {
   private static final String EXTRA = "legacy-unmatched-option-extra";
   private static final String AUTH_TYPE = "/connection/config/authType";
   private static final String SERVICES = "/v1/services/pipelineServices/";
+  private static final Pattern SUMMARY =
+      Pattern.compile("^Secrets update finished: (\\d+) repaired .*, (\\d+) could not be updated");
 
   @Test
   void migrateRepairsAStoredValueWithAKeyNoOptionDeclares(TestNamespace ns) {
@@ -75,6 +79,7 @@ class SecretsManagerUpdateUnmatchedOptionIT {
                                     + name
                                     + "]")),
         "one WARN line names the removed key");
+    assertTrue(Integer.parseInt(summary(logged).group(1)) >= 1, "the summary counts the repair");
     assertNoValueLogged(logged);
 
     final JsonNode authType = JsonUtils.readTree(stored(id)).at(AUTH_TYPE);
@@ -106,6 +111,8 @@ class SecretsManagerUpdateUnmatchedOptionIT {
             .map(ILoggingEvent::getFormattedMessage)
             .anyMatch(line -> line.contains("[" + name + "]") && line.contains("[authType]")),
         "the row it cannot repair is logged with its entity and property");
+    assertTrue(
+        Integer.parseInt(summary(logged).group(2)) >= 1, "the summary counts the row left as is");
     assertNoValueLogged(logged);
     final String masked =
         SdkClients.adminClient()
@@ -127,6 +134,15 @@ class SecretsManagerUpdateUnmatchedOptionIT {
       logger.detachAppender(appender);
     }
     return List.copyOf(appender.list);
+  }
+
+  private static Matcher summary(List<ILoggingEvent> logged) {
+    return logged.stream()
+        .map(ILoggingEvent::getFormattedMessage)
+        .map(SUMMARY::matcher)
+        .filter(Matcher::find)
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("the secrets update ends with a summary line"));
   }
 
   private static void assertNoValueLogged(List<ILoggingEvent> logged) {

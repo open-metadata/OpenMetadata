@@ -69,6 +69,8 @@ public class SecretsManagerUpdateService {
   private final UserRepository userRepository;
   private final IngestionPipelineRepository ingestionPipelineRepository;
   private final WorkflowRepository workflowRepository;
+  private int repairedEntities;
+  private int failedEntities;
 
   private final Map<
           Class<? extends ServiceConnectionEntityInterface>, ServiceEntityRepository<?, ?>>
@@ -87,10 +89,14 @@ public class SecretsManagerUpdateService {
   }
 
   public void updateEntities() {
-    updateServices();
-    updateBotUsers();
-    updateIngestionPipelines();
-    updateWorkflows();
+    try {
+      updateServices();
+      updateBotUsers();
+      updateIngestionPipelines();
+      updateWorkflows();
+    } finally {
+      logSummary();
+    }
     runExtensions(ServiceLoader.load(SecretsManagerUpdateExtension.class).iterator());
   }
 
@@ -145,6 +151,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateService(service);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update service [{}] with id [{}]: {}",
                     service.getName(),
@@ -165,6 +172,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateBotUser(botUser);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update bot user [{}] with id [{}]: {}",
                     botUser.getName(),
@@ -185,6 +193,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateIngestionPipeline(ingestionPipeline);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update ingestion pipeline [{}] with id [{}]: {}",
                     ingestionPipeline.getName(),
@@ -209,6 +218,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateWorkflow(workflow);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update workflow [{}] with id [{}]: {}",
                     workflow.getName(),
@@ -496,15 +506,33 @@ public class SecretsManagerUpdateService {
    * it is and is logged by the caller.
    * ADR:2026-11-19-a-secret-bearing-oneof-value-must-match-one-option
    */
-  private static void logRepairs(
+  private void logRepairs(
       String entityType, EntityInterface<?> entity, Set<UnmatchedOptions.Repair> repairs) {
     String name = entity.getName() == null ? entity.getId().toString() : entity.getName();
     repairs.forEach(repair -> LOG.warn(removalLine(entityType, name, repair)));
+    repairedEntities += repairs.isEmpty() ? 0 : 1;
   }
 
   static String removalLine(String entityType, String entityName, UnmatchedOptions.Repair repair) {
     return String.format(
         "Upgrade removed keys %s that no option of %s declares from %s [%s]",
         repair.removedKeys(), repair.subject(), entityType, entityName);
+  }
+
+  /** One line after the update, so an admin learns from the end of the log what to look for. */
+  private void logSummary() {
+    String summary = summaryLine(repairedEntities, failedEntities);
+    if (repairedEntities + failedEntities > 0) {
+      LOG.warn(summary);
+    } else {
+      LOG.info(summary);
+    }
+  }
+
+  static String summaryLine(int repaired, int failed) {
+    return String.format(
+        "Secrets update finished: %d repaired (each logged as \"Upgrade removed keys\"), %d could"
+            + " not be updated and keep their stored values (each logged as \"Failed to update\").",
+        repaired, failed);
   }
 }

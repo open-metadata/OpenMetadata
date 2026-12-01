@@ -139,6 +139,14 @@ class UnmatchedOptionRepairTest {
   }
 
   @Test
+  void theUpdateEndsWithTheCountsOfRepairedRowsAndRowsLeftAsTheyWere() {
+    assertEquals(
+        "Secrets update finished: 2 repaired (each logged as \"Upgrade removed keys\"), 1 could"
+            + " not be updated and keep their stored values (each logged as \"Failed to update\").",
+        SecretsManagerUpdateService.summaryLine(2, 1));
+  }
+
+  @Test
   void refusesAListWhereAnOptionIsExpected() {
     InvalidServiceConnectionException e =
         assertThrows(
