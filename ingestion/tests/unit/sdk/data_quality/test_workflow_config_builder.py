@@ -45,10 +45,9 @@ from metadata.generated.schema.type.basic import (
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.models.custom_pydantic import CustomSecretStr
 from metadata.sdk.data_quality.workflow_config_builder import (
-    SERVER_PASSWORD_MASK,
     WorkflowConfigBuilder,
-    _find_masked_fields,
 )
+from metadata.utils.service_connection import SERVER_PASSWORD_MASK, find_masked_fields
 
 
 @pytest.fixture
@@ -600,6 +599,8 @@ def test_with_table_raises_when_no_connection_comes_back(mock_ometa_client, mock
         builder.with_table("MySQL.default.test_db.test_table")
 
     assert "ingestion-bot" in str(exc_info.value)
+    assert "stored connection" in str(exc_info.value)
+    assert "storeServiceConnection: false" in str(exc_info.value)
 
 
 def test_with_table_allows_secret_manager_reference(mock_ometa_client, secret_ref_service):
@@ -634,7 +635,7 @@ def test_find_masked_fields_reports_every_masked_path():
         }
     }
 
-    assert _find_masked_fields(payload) == [
+    assert find_masked_fields(payload) == [
         "config.authType.password",
         "config.extras[0].token",
     ]

@@ -856,3 +856,54 @@ def test_ingest_dbt_cli_status_file_contract(tmp_path, workflow_class, success, 
         assert payload["success"] is success
         failures = [failure for step in payload["steps"] for failure in step["failures"] or []]
         assert [failure["name"] for failure in failures] == ([] if success else ["bum"])
+
+
+@pytest.mark.parametrize("password", ["*********", "secret:/my/service/password", "real-password"])
+def test_workflow_rejects_masked_connection_before_source_authentication(password):
+    from metadata.generated.schema.entity.services.connections.database.mysqlConnection import MysqlConnection
+    from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
+
+    workflow = _workflow_resolving_a_service_without_connection(DatabaseServiceMetadataPipeline())
+    connection = DatabaseConnection(
+        config=MysqlConnection(hostPort="db:3306", username="etl", authType={"password": password})
+    )
+    workflow.metadata.get_by_name.return_value = SimpleNamespace(connection=connection)
+
+    if password == "*********":
+        with pytest.raises(InvalidWorkflowJSONException, match=r"came back masked.*ingestion-bot"):
+            workflow._retrieve_service_connection_if_needed(ServiceType.Database)
+        assert workflow.config.source.serviceConnection is None
+    else:
+        workflow._retrieve_service_connection_if_needed(ServiceType.Database)
+        assert workflow.config.source.serviceConnection.root == connection
+
+
+def test_dbt_accepts_a_masked_connection_for_its_type():
+    from metadata.generated.schema.entity.services.connections.database.mysqlConnection import MysqlConnection
+    from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
+
+    workflow = _workflow_resolving_a_service_without_connection(
+        DbtPipeline.model_validate(
+            {"dbtConfigSource": {"dbtConfigType": "local", "dbtManifestFilePath": "/dbt/manifest.json"}}
+        )
+    )
+    connection = DatabaseConnection(
+        config=MysqlConnection(hostPort="db:3306", username="etl", authType={"password": "*********"})
+    )
+    workflow.metadata.get_by_name.return_value = SimpleNamespace(connection=connection)
+
+    workflow._retrieve_service_connection_if_needed(ServiceType.Database)
+
+    assert workflow.config.source.serviceConnection.root.config.type.value == "Mysql"
+
+
+def test_dbt_missing_service_at_workflow_initialization_is_an_error():
+    workflow = _workflow_resolving_a_service_without_connection(
+        DbtPipeline.model_validate(
+            {"dbtConfigSource": {"dbtConfigType": "local", "dbtManifestFilePath": "/dbt/manifest.json"}}
+        )
+    )
+    workflow.metadata.get_by_name.return_value = None
+
+    with pytest.raises(InvalidWorkflowJSONException, match="Error getting the service"):
+        workflow._retrieve_service_connection_if_needed(ServiceType.Database)

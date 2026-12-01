@@ -26,7 +26,7 @@ from typing import Any
 from metadata.data_quality.processor.test_case_runner import resolve_column_path
 from metadata.domain.table_reference import TableReference
 from metadata.entity_resolution.table_binding import TableLookup
-from metadata.entity_resolution.table_search import get_table_binding_resolution
+from metadata.entity_resolution.table_search import get_database_service_type, get_table_binding_resolution
 from metadata.generated.schema.api.data.createMetric import CreateMetricRequest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
@@ -52,7 +52,7 @@ from metadata.generated.schema.entity.data.table import (
     Table,
 )
 from metadata.generated.schema.entity.domains.dataProduct import DataProduct
-from metadata.generated.schema.entity.services.databaseService import DatabaseService
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -216,13 +216,12 @@ class DbtSource(DbtServiceSource):
         service_name = self.config.serviceName
         if not service_name:
             return ""
-        try:
-            service = self.metadata.get_by_name(entity=DatabaseService, fqn=service_name)
-        except APIError as exc:
-            # Cached as well, so one failed read does not repeat for every model
-            logger.warning("Parsing dbt lineage as ANSI SQL: could not read service [%s]: %s", service_name, exc)
-            return ""
-        return str(service.serviceType.value) if service else ""
+        # Table binding may already have resolved this service. Its cached names are lowercase,
+        # whereas the dialect mapper expects the canonical enum spelling (for example BigQuery).
+        # The shared lookup handles API and transport failures; cache its miss for this dbt source
+        # too, so a failed lookup does not repeat for every model's SQL lineage.
+        service_type = get_database_service_type(self.metadata, service_name)
+        return next((item.value for item in DatabaseServiceType if item.value.lower() == service_type), "")
 
     def _map_catalogs_in_sql(self, sql: str) -> str:
         """

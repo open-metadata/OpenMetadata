@@ -53,9 +53,13 @@ application config.
 - MCP entity details use the same `EDIT_ALL` permission check as REST to decide whether to return
   a service connection. Password fields remain masked for every MCP caller, including bots.
 - Workflows that need a source connection fail with an actionable bot-token error when the server
-  returns none. dbt can proceed because it reads artifacts without connecting to the source.
+  returns none or masked credentials. The error also points out that a service created with
+  `storeServiceConnection: false` has no stored connection to retrieve. dbt can proceed
+  because it reads artifacts without connecting to the source.
 - dbt query lineage uses an explicit connection's dialect when available; otherwise it reads the
-  database service's public `serviceType` once per source instance. An unavailable service falls
-  back to the parser's ANSI dialect.
+  database service's public `serviceType`, reusing table binding's cached lookup where available.
+  After workflow initialization, an unavailable service in this dialect lookup falls
+  back to the parser's ANSI dialect, including transport failures. This does not bypass the
+  workflow startup requirement that the service exists.
 - The data-quality SDK reports the missing connection when the table is selected, before building
   a workflow, rather than failing later with an unrelated `add_table()` assertion.

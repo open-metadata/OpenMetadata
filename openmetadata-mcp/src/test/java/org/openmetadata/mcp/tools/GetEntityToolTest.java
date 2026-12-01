@@ -22,6 +22,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -65,6 +67,7 @@ import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityMaskException;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -1326,11 +1329,40 @@ class GetEntityToolTest {
     assertEquals("localhost:3306", config.at("/hostPort").asText());
   }
 
+  @Test
+  void viewerCanReadDetailsWhenALegacyConnectionCannotBeMasked() throws Exception {
+    final DatabaseService service = McpResponseUtilsTest.mysqlService();
+    service
+        .getConnection()
+        .setConfig(Map.of("hostPort", Map.of("legacy", "localhost:3306"), "username", "etl"));
+    EntityMaskerFactory.createEntityMasker();
+    Map<String, Object> result;
+    try (MockedStatic<Entity> entities =
+        McpResponseUtilsTest.mockServiceLookups(McpResponseUtilsTest.databaseServiceRepository())) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      eq(Entity.DATABASE_SERVICE), eq("mysqlService"), anyString(), any()))
+          .thenReturn(service);
+      assertThrows(EntityMaskException.class, () -> McpResponseUtils.maskSecrets(service));
+      result =
+          new GetEntityTool()
+              .execute(
+                  McpResponseUtilsTest.authorizerWithEditAll(Access.NOT_ALLOW),
+                  securityContextFor("alice"),
+                  Map.of("entityType", Entity.DATABASE_SERVICE, "fqn", "mysqlService"));
+    }
+    assertThat(result).containsEntry("name", "mysqlService").doesNotContainKey("connection");
+    assertThat(service.getConnection()).isNotNull();
+  }
+
   private static Map<String, Object> readMysqlServiceAs(Access editAll) throws Exception {
     String fqn = "mysqlService";
     DatabaseService service = McpResponseUtilsTest.mysqlService();
     EntityMaskerFactory.createEntityMasker();
     Map<String, Object> result;
+    final Authorizer authorizer = McpResponseUtilsTest.authorizerWithEditAll(editAll);
 
     try (MockedStatic<Entity> entities =
         McpResponseUtilsTest.mockServiceLookups(McpResponseUtilsTest.databaseServiceRepository())) {
@@ -1342,10 +1374,14 @@ class GetEntityToolTest {
       result =
           new GetEntityTool()
               .execute(
-                  McpResponseUtilsTest.authorizerWithEditAll(editAll),
+                  authorizer,
                   securityContextFor("alice"),
                   Map.of("entityType", Entity.DATABASE_SERVICE, "fqn", fqn));
     }
+    final ArgumentCaptor<ResourceContextInterface> context =
+        ArgumentCaptor.forClass(ResourceContextInterface.class);
+    verify(authorizer).authorize(any(), any(), context.capture());
+    verify(authorizer).getPermission(any(), isNull(), same(context.getValue()));
     assertThat(service.getConnection()).isNotNull();
     return result;
   }

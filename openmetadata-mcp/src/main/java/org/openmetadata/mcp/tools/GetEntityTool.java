@@ -260,10 +260,9 @@ public class GetEntityTool implements McpTool {
     }
     // Authorize by FQN so entity-scoped tag/owner/domain policies are evaluated, not just the
     // resource-type permission.
+    final ResourceContext<?> resourceContext = new ResourceContext<>(entityType, null, fqn);
     authorizer.authorize(
-        securityContext,
-        new OperationContext(entityType, VIEW_ALL),
-        new ResourceContext<>(entityType, null, fqn));
+        securityContext, new OperationContext(entityType, VIEW_ALL), resourceContext);
     LOG.info("Getting details for entity type: {}, FQN: {}", entityType, fqn);
     int columnOffset =
         Math.max(0, McpParams.getInt(params, COLUMN_OFFSET_PARAM, DEFAULT_COLUMN_OFFSET));
@@ -272,7 +271,8 @@ public class GetEntityTool implements McpTool {
     // a second time for that would be the same fetch twice in one request.
     EntityInterface<?> entity =
         CommonUtils.withVisibleEvidence(
-            CommonUtils.readEntityForCaller(entityType, fqn, "*", null, securityContext),
+            CommonUtils.readEntityDetailsForCaller(
+                entityType, fqn, authorizer, securityContext, resourceContext),
             authorizer,
             securityContext);
     if (entity instanceof User user) {
@@ -282,9 +282,7 @@ public class GetEntityTool implements McpTool {
     } else if (entity instanceof TestCase testCase) {
       PIIMasker.getTestCase(testCase, authorizer, securityContext);
     }
-    Map<String, Object> entityData =
-        McpResponseUtils.hideConnectionFromNonEditors(
-            JsonUtils.getMap(entity), entity, authorizer, securityContext);
+    Map<String, Object> entityData = JsonUtils.getMap(entity);
 
     // Clean response to optimize LLM context usage, then bound the columns array so a wide entity
     // stays under the dispatch-level size cap instead of being replaced by an empty stub.

@@ -60,6 +60,7 @@ from metadata.utils.importer import (
     import_from_module,
 )
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.service_connection import find_masked_fields
 from metadata.utils.service_spec.service_spec import import_source_class
 from metadata.workflow.base import BaseWorkflow, InvalidWorkflowJSONException
 
@@ -184,6 +185,17 @@ class IngestionWorkflow(BaseWorkflow, ABC):
     def workflow_steps(self) -> list[Step]:
         return [self.source] + list(self.steps)
 
+    def _raise_if_connection_masked(self, service_name: str, connection: dict) -> None:
+        if not isinstance(self.config.source.sourceConfig.config, DbtPipeline):
+            masked_fields = find_masked_fields(connection)
+            if masked_fields:
+                raise InvalidWorkflowJSONException(
+                    f"Connection credentials for service [{service_name}] came back masked "
+                    f"({', '.join(masked_fields)}). Run the workflow with a bot token such as "
+                    "ingestion-bot rather than a personal access token, or set serviceConnection "
+                    "in the workflow config."
+                )
+
     def _retrieve_service_connection_if_needed(self, service_type: ServiceType) -> None:
         """
         We override the current `serviceConnection` source config object if source workflow service already exists
@@ -205,6 +217,7 @@ class IngestionWorkflow(BaseWorkflow, ABC):
                 )
                 if service:
                     if service.connection is not None:
+                        self._raise_if_connection_masked(service_name, service.connection.model_dump())
                         self.config.source.serviceConnection = ServiceConnection(service.connection)
                     elif not isinstance(self.config.source.sourceConfig.config, DbtPipeline):
                         # dbt reads its artifacts and never connects to the source, so it is the one
@@ -213,7 +226,8 @@ class IngestionWorkflow(BaseWorkflow, ABC):
                             f"The connection of service [{service_name}] was not returned. OpenMetadata"
                             " returns a usable service connection only to bot accounts, so run the workflow"
                             " with a bot token such as the ingestion-bot's, or set serviceConnection in the"
-                            " workflow config."
+                            " workflow config. Also verify that the service has a stored connection;"
+                            " storeServiceConnection: false leaves none to retrieve."
                         )
                 else:
                     raise InvalidWorkflowJSONException(  # noqa: TRY301

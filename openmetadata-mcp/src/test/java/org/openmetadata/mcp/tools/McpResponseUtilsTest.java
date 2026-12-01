@@ -476,7 +476,7 @@ class McpResponseUtilsTest {
   }
 
   @Test
-  void hideConnectionFromNonEditorsDropsTheConnectionForAViewer() {
+  void maskSecretsForCallerDropsTheConnectionForAViewer() {
     Map<String, Object> doc = hideConnectionAs(Access.NOT_ALLOW);
 
     assertFalse(doc.containsKey("connection"));
@@ -484,14 +484,14 @@ class McpResponseUtilsTest {
   }
 
   @Test
-  void hideConnectionFromNonEditorsKeepsTheConnectionForAnEditor() {
+  void maskSecretsForCallerKeepsTheConnectionForAnEditor() {
     Map<String, Object> doc = hideConnectionAs(Access.ALLOW);
 
     assertTrue(doc.containsKey("connection"));
   }
 
   @Test
-  void hideConnectionFromNonEditorsLeavesATestSuitePlaceholderAlone() {
+  void maskSecretsForCallerLeavesATestSuitePlaceholderAlone() {
     TestSuite suite = new TestSuite().withName("suite").withConnection(new TestSuiteConnection());
     Authorizer authorizer = mock(Authorizer.class);
     Map<String, Object> doc = JsonUtils.getMap(suite);
@@ -501,24 +501,44 @@ class McpResponseUtilsTest {
       entities
           .when(() -> Entity.getEntityRepository(Entity.TEST_SUITE))
           .thenReturn(mock(TestSuiteRepository.class));
-      McpResponseUtils.hideConnectionFromNonEditors(
-          doc, suite, authorizer, mock(SecurityContext.class));
+      doc =
+          JsonUtils.getMap(
+              McpResponseUtils.maskSecretsForCaller(
+                  suite,
+                  authorizer,
+                  mock(SecurityContext.class),
+                  mock(ResourceContextInterface.class)));
     }
 
     assertEquals(JsonUtils.getMap(suite), doc);
     verifyNoInteractions(authorizer);
   }
 
+  @Test
+  void connectionlessServiceDoesNotEvaluateEditPermission() {
+    final DatabaseService service = mysqlService().withConnection(null);
+    final Authorizer authorizer = mock(Authorizer.class);
+    final EntityInterface<?> result =
+        McpResponseUtils.maskSecretsForCaller(
+            service, authorizer, mock(SecurityContext.class), mock(ResourceContextInterface.class));
+
+    assertEquals("mysqlService", result.getName());
+    assertNull(((DatabaseService) result).getConnection());
+    verifyNoInteractions(authorizer);
+  }
+
   private static Map<String, Object> hideConnectionAs(Access editAll) {
     DatabaseService service = mysqlService();
+    EntityMaskerFactory.createEntityMasker();
     Map<String, Object> result;
     try (MockedStatic<Entity> entities = mockServiceLookups(databaseServiceRepository())) {
       result =
-          McpResponseUtils.hideConnectionFromNonEditors(
-              JsonUtils.getMap(service),
-              service,
-              authorizerWithEditAll(editAll),
-              mock(SecurityContext.class));
+          JsonUtils.getMap(
+              McpResponseUtils.maskSecretsForCaller(
+                  service,
+                  authorizerWithEditAll(editAll),
+                  mock(SecurityContext.class),
+                  mock(ResourceContextInterface.class)));
     }
     return result;
   }
@@ -544,7 +564,7 @@ class McpResponseUtilsTest {
     return repository;
   }
 
-  /** The lookups maskSecrets and hideConnectionFromNonEditors make for a database service. */
+  /** The lookups maskSecrets and maskSecretsForCaller make for a database service. */
   static MockedStatic<Entity> mockServiceLookups(DatabaseServiceRepository repository) {
     MockedStatic<Entity> entities = mockStatic(Entity.class);
     entities.when(() -> Entity.getEntityTypeFromObject(any())).thenReturn(Entity.DATABASE_SERVICE);

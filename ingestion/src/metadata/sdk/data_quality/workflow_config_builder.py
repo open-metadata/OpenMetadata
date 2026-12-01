@@ -52,34 +52,9 @@ from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata as OMeta
 from metadata.ingestion.ometa.utils import model_str
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.service_connection import find_masked_fields
 
 T = TypeVar("T", bound=BaseModel)
-
-# PasswordEntityMasker.PASSWORD_MASK. The API substitutes this for every secret field
-# when the caller is not a bot (Authorizer.shouldMaskPasswords == !subjectContext.isBot()).
-SERVER_PASSWORD_MASK = "*" * 9
-
-
-def _find_masked_fields(value: Any, path: str = "") -> list[str]:
-    """Collect dotted paths of connection fields holding the server's password mask.
-
-    Walks the dumped connection rather than the model so that `secret:` references are
-    left untouched: resolving one would mean a live call to the secrets manager, which
-    a validation pass has no business making.
-    """
-    if isinstance(value, str):
-        return [path] if value == SERVER_PASSWORD_MASK else []
-    if isinstance(value, dict):
-        return [
-            masked
-            for key, child in value.items()
-            for masked in _find_masked_fields(child, f"{path}.{key}" if path else str(key))
-        ]
-    if isinstance(value, list):
-        return [
-            masked for index, child in enumerate(value) for masked in _find_masked_fields(child, f"{path}[{index}]")
-        ]
-    return []
 
 
 class WorkflowConfigBuilder:
@@ -171,10 +146,11 @@ class WorkflowConfigBuilder:
             raise ValueError(
                 f"No connection came back for service '{service_name}'. OpenMetadata returns a "
                 "service connection only to bot accounts and to users who can edit the service, so "
-                "authenticate with a bot token (for example ingestion-bot)."
+                "authenticate with a bot token (for example ingestion-bot). Also verify that the service "
+                "has a stored connection; storeServiceConnection: false leaves none to retrieve."
             )
 
-        masked_fields = _find_masked_fields(self.service_connection.model_dump())
+        masked_fields = find_masked_fields(self.service_connection.model_dump())
         if not masked_fields:
             return
 
