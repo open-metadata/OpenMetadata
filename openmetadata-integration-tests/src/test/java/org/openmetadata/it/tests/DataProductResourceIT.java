@@ -81,6 +81,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -1117,10 +1118,11 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 .withFullyQualifiedName(sales.getFullyQualifiedName() + ".forged")));
     forged.setDataProducts(List.of(product.getEntityReference()));
 
-    // The rule must judge the asset's domain by its stored FQN, not the one in the request.
-    InvalidRequestException rejected =
+    // The rule must judge the asset's domain by its stored FQN, not the one in the request. The
+    // SDK's update() wraps the 400 in a plain OpenMetadataException.
+    OpenMetadataException rejected =
         assertThrows(
-            InvalidRequestException.class,
+            OpenMetadataException.class,
             () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
     assertTrue(
         rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
