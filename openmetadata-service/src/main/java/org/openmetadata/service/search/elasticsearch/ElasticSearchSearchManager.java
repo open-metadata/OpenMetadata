@@ -105,6 +105,7 @@ import org.openmetadata.service.search.security.ContextMemoryAnchorPins;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -254,6 +255,33 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       String requiredExistsField,
       boolean trackTotalHits)
       throws IOException {
+    return searchByFieldWithOptions(
+        fieldName,
+        fieldValue,
+        index,
+        deleted,
+        from,
+        size,
+        sourceIncludes,
+        requiredExistsField,
+        trackTotalHits,
+        AccessScope.system("legacy-subjectless-searchByFieldWithOptions"));
+  }
+
+  @Override
+  public Response searchByFieldWithOptions(
+      String fieldName,
+      String fieldValue,
+      String index,
+      Boolean deleted,
+      int from,
+      int size,
+      List<String> sourceIncludes,
+      String requiredExistsField,
+      boolean trackTotalHits,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
     if (!isClientAvailable) {
       throw new IOException("Elasticsearch client is not available");
     }
@@ -272,7 +300,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
                         b.must(mustQueries)
                             .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
 
-    return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits);
+    return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits, scope);
   }
 
   @Override
@@ -286,6 +314,31 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       List<String> sourceIncludes,
       boolean trackTotalHits)
       throws IOException {
+    return searchByTerms(
+        fieldName,
+        fieldValues,
+        index,
+        deleted,
+        from,
+        size,
+        sourceIncludes,
+        trackTotalHits,
+        AccessScope.system("legacy-subjectless-searchByTerms"));
+  }
+
+  @Override
+  public Response searchByTerms(
+      String fieldName,
+      List<String> fieldValues,
+      String index,
+      Boolean deleted,
+      int from,
+      int size,
+      List<String> sourceIncludes,
+      boolean trackTotalHits,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
     if (!isClientAvailable) {
       throw new IOException("Elasticsearch client is not available");
     }
@@ -303,7 +356,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
                                             t.field(fieldName).terms(terms -> terms.value(values))))
                             .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
 
-    return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits);
+    return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits, scope);
   }
 
   private Response executeSceneSearch(
@@ -312,17 +365,29 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       int from,
       int size,
       List<String> sourceIncludes,
-      boolean trackTotalHits)
+      boolean trackTotalHits,
+      AccessScope scope)
       throws IOException {
+    SubjectContext subject = scope.subjectOrNull();
+    Query effectiveQuery =
+        subject == null
+            ? restrictToOrgWideMemories(query)
+            : restrictToOrgWideMemories(
+                ElasticRbacQueries.withAccessPolicies(query, scope, rbacConditionEvaluator),
+                subject);
     ElasticSearchRequestBuilder requestBuilder =
         new ElasticSearchRequestBuilder()
-            .query(restrictToOrgWideMemories(query))
+            .query(effectiveQuery)
             .from(from)
             .size(size)
             .sort(SORT_FIELD_NAME_KEYWORD, SortOrder.Asc, SORT_TYPE_KEYWORD)
             .trackTotalHits(trackTotalHits);
-    if (!nullOrEmpty(sourceIncludes)) {
-      requestBuilder.fetchSource(sourceIncludes.toArray(String[]::new), new String[0]);
+    List<String> sourceExcludes =
+        subject == null ? List.of() : PrivateSearchFields.sourceExcludes(subject, index, null);
+    if (!nullOrEmpty(sourceIncludes) || !sourceExcludes.isEmpty()) {
+      requestBuilder.fetchSource(
+          nullOrEmpty(sourceIncludes) ? new String[0] : sourceIncludes.toArray(String[]::new),
+          sourceExcludes.toArray(String[]::new));
     }
     SearchRequest searchRequest =
         requestBuilder.build(Entity.getSearchRepository().getIndexOrAliasName(index));

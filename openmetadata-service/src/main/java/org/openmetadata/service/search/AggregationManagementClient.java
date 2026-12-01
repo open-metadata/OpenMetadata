@@ -15,13 +15,9 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 public interface AggregationManagementClient {
 
   /**
-   * Execute an aggregation query based on the provided request.
-   *
-   * @param request the aggregation request containing query parameters, field names, and other
-   *     aggregation settings
-   * @return the response containing aggregation results
-   * @throws IOException if the aggregation operation fails
+   * @deprecated Prefer {@link SearchClient#forScope} so caller access scope is always explicit.
    */
+  @Deprecated
   Response aggregate(AggregationRequest request) throws IOException;
 
   /**
@@ -41,15 +37,8 @@ public interface AggregationManagementClient {
     return aggregate(request);
   }
 
-  /**
-   * Execute a generic aggregation for data quality reporting.
-   *
-   * @param query the search query
-   * @param index the index to search
-   * @param aggregationMetadata the aggregation metadata
-   * @return the data quality report
-   * @throws IOException if the aggregation operation fails
-   */
+  /** @deprecated Prefer {@link SearchClient#forScope}. */
+  @Deprecated
   DataQualityReport genericAggregation(
       String query, String index, SearchAggregation aggregationMetadata) throws IOException;
 
@@ -70,16 +59,8 @@ public interface AggregationManagementClient {
       SubjectContext subjectContext)
       throws IOException;
 
-  /**
-   * Execute an aggregation query and return aggregation results.
-   *
-   * @param query the search query
-   * @param index the index to search
-   * @param searchAggregation the search aggregation configuration
-   * @param filter additional filter query
-   * @return the aggregation results as JsonObject
-   * @throws IOException if the aggregation operation fails
-   */
+  /** @deprecated Prefer {@link SearchClient#forScope}. */
+  @Deprecated
   JsonObject aggregate(
       String query, String index, SearchAggregation searchAggregation, String filter)
       throws IOException;
@@ -101,15 +82,8 @@ public interface AggregationManagementClient {
     return aggregate(query, index, searchAggregation, filter);
   }
 
-  /**
-   * Get entity type counts with aggregation.
-   * Returns count of entities grouped by entity type.
-   *
-   * @param request the search request containing query and filter parameters
-   * @param index the index to search (or "all" for all indexes)
-   * @return the response containing entity type counts in aggregations
-   * @throws IOException if the aggregation operation fails
-   */
+  /** @deprecated Prefer {@link SearchClient#forScope}. */
+  @Deprecated
   Response getEntityTypeCounts(SearchRequest request, String index) throws IOException;
 
   /**

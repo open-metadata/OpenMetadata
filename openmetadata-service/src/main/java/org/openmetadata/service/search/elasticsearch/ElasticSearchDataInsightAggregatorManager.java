@@ -77,7 +77,7 @@ public class ElasticSearchDataInsightAggregatorManager implements DataInsightAgg
   public DataInsightCustomChartResultList buildDIChart(
       @NotNull DataInsightCustomChart diChart, long start, long end, boolean live)
       throws IOException {
-    return buildDIChart(diChart, start, end, live, null);
+    return buildDIChart(diChart, start, end, live, (SubjectContext) null);
   }
 
   @Override

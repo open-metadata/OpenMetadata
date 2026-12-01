@@ -193,6 +193,7 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
 import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
 import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.seeding.SeedDataGate;
 import org.openmetadata.service.util.EntityUtil;
@@ -5004,6 +5005,11 @@ public class SearchRepository {
     return changedFields;
   }
 
+  /** Returns a scope-bound read view enforcing {@code scope} on every search/aggregation read. */
+  public ScopedSearchClient forScope(AccessScope scope) {
+    return searchClient.forScope(scope);
+  }
+
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
     PrivateSearchFields.refuseReferences(subjectContext, request);
     if (targetsDisabledColumnIndex(request.getIndex())) {
@@ -5591,7 +5597,8 @@ public class SearchRepository {
               .withIncludeSourceFields(new ArrayList<>());
 
       // Execute the search and parse the response
-      Response response = search(searchRequest, null);
+      Response response =
+          forScope(AccessScope.system("internal-entity-lookup")).search(searchRequest);
       String json = (String) response.getEntity();
       Set<EntityReference> fqns = new TreeSet<>(compareEntityReferenceById);
 

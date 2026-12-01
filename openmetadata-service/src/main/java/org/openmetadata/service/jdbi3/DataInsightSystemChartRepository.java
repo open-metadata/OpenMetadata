@@ -48,6 +48,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.datainsight.system.DataInsightSystemChartResource;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchUtils;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.socket.messages.ChartDataStreamMessage;
@@ -349,14 +350,15 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
           // Search for ingestion pipelines with the service name, paging through all results.
           for (int from = 0; from < maxResults; from += pageSize) {
             var response =
-                searchClient.searchByField(
-                    "service.name.keyword",
-                    serviceName,
-                    INGESTION_PIPELINE,
-                    false,
-                    from,
-                    pageSize,
-                    null);
+                searchClient
+                    .forScope(AccessScope.system("data-insights-service-pipeline-status"))
+                    .searchByField(
+                        "service.name.keyword",
+                        serviceName,
+                        INGESTION_PIPELINE,
+                        false,
+                        from,
+                        pageSize);
 
             if (response == null || response.getStatus() != 200) {
               break;

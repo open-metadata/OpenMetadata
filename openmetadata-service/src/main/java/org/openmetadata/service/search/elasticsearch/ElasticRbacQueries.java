@@ -1,12 +1,14 @@
 package org.openmetadata.service.search.elasticsearch;
 
 import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import java.util.Objects;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -16,6 +18,15 @@ final class ElasticRbacQueries {
       new AuditReportSearchVisibility(new ElasticQueryBuilderFactory());
 
   private ElasticRbacQueries() {}
+
+  /** Enforces {@link AccessScope} at the Elasticsearch query boundary (fails closed on null). */
+  static Query withAccessPolicies(
+      Query query, AccessScope scope, RBACConditionEvaluator rbacConditionEvaluator) {
+    Objects.requireNonNull(scope, "scope");
+    return scope instanceof AccessScope.System
+        ? query
+        : withAccessPolicies(query, scope.subjectOrNull(), rbacConditionEvaluator);
+  }
 
   /**
    * ANDs the caller's policy conditions into {@code query}. Queries built outside the request

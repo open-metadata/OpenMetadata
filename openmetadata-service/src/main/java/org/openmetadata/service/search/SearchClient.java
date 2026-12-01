@@ -19,6 +19,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 public interface SearchClient
@@ -967,6 +968,11 @@ public interface SearchClient
           "chunkCount");
 
   String FIELDS_TO_REMOVE = "fieldsToRemove";
+
+  /** Returns a scope-bound read view enforcing {@code scope} on every search/aggregation read. */
+  default ScopedSearchClient forScope(AccessScope scope) {
+    return new ScopedSearchClient(this, scope);
+  }
 
   boolean isClientAvailable();
 

@@ -12,11 +12,15 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 public interface DataInsightAggregatorClient {
 
+  /** @deprecated Prefer {@link SearchClient#forScope}. */
+  @Deprecated
   default DataInsightCustomChartResultList buildDIChart(
       DataInsightCustomChart diChart, long start, long end, boolean live) throws IOException {
     return null;
   }
 
+  /** @deprecated Prefer {@link SearchClient#forScope}. */
+  @Deprecated
   default DataInsightCustomChartResultList buildDIChart(
       DataInsightCustomChart diChart, long start, long end) throws IOException {
     return buildDIChart(diChart, start, end, false);

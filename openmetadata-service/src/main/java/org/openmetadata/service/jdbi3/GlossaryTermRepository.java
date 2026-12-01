@@ -151,6 +151,7 @@ import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -2104,7 +2105,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .withDeleted(softDeleted)
               .withSortOrder("desc")
               .withIncludeSourceFields(new ArrayList<>());
-      Response response = searchRepository.search(searchRequest, null);
+      Response response =
+          searchRepository
+              .forScope(AccessScope.system("glossary-term-asset-sync"))
+              .search(searchRequest);
       String json = (String) response.getEntity();
       Set<EntityReference> fqns = new TreeSet<>(compareEntityReferenceById);
       for (Iterator<JsonNode> it =

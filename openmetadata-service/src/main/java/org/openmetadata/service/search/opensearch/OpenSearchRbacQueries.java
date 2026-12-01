@@ -1,11 +1,13 @@
 package org.openmetadata.service.search.opensearch;
 
+import java.util.Objects;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import os.org.opensearch.client.opensearch._types.query_dsl.Query;
@@ -16,6 +18,15 @@ final class OpenSearchRbacQueries {
       new AuditReportSearchVisibility(new OpenSearchQueryBuilderFactory());
 
   private OpenSearchRbacQueries() {}
+
+  /** Enforces {@link AccessScope} at the OpenSearch query boundary (fails closed on null). */
+  static Query withAccessPolicies(
+      Query query, AccessScope scope, RBACConditionEvaluator rbacConditionEvaluator) {
+    Objects.requireNonNull(scope, "scope");
+    return scope instanceof AccessScope.System
+        ? query
+        : withAccessPolicies(query, scope.subjectOrNull(), rbacConditionEvaluator);
+  }
 
   /**
    * ANDs the caller's policy conditions into {@code query}. Queries built outside the request

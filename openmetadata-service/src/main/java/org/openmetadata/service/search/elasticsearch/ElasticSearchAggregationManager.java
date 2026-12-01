@@ -181,7 +181,7 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
 
   @Override
   public Response aggregate(AggregationRequest request) throws IOException {
-    return aggregate(request, null);
+    return aggregate(request, (SubjectContext) null);
   }
 
   @Override
@@ -516,7 +516,7 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
   public JsonObject aggregate(
       String query, String index, SearchAggregation searchAggregation, String filter)
       throws IOException {
-    return aggregate(query, index, searchAggregation, filter, null);
+    return aggregate(query, index, searchAggregation, filter, (SubjectContext) null);
   }
 
   @Override
@@ -676,7 +676,7 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
   @Override
   public Response getEntityTypeCounts(
       org.openmetadata.schema.search.SearchRequest request, String index) throws IOException {
-    return getEntityTypeCounts(request, index, null);
+    return getEntityTypeCounts(request, index, (SubjectContext) null);
   }
 
   @Override

@@ -3,10 +3,12 @@ package org.openmetadata.service.search;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -95,6 +97,43 @@ public interface SearchManagementClient {
       SubjectContext subjectContext)
       throws IOException;
 
+  /**
+   * Field search with projection/exists options scoped by an explicit {@link AccessScope}.
+   * Implementations MUST enforce Policy AST pushdown for {@link AccessScope.User}; the default
+   * fails closed for non-system scopes so custom clients cannot silently bypass RBAC.
+   */
+  default Response searchByFieldWithOptions(
+      String fieldName,
+      String fieldValue,
+      String index,
+      Boolean deleted,
+      int from,
+      int size,
+      List<String> sourceIncludes,
+      String requiredExistsField,
+      boolean trackTotalHits,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    if (scope.requiresUserPolicyPushdown()) {
+      throw new UnsupportedOperationException(
+          getClass().getSimpleName()
+              + " does not support user-scoped searchByFieldWithOptions; refuse fail-closed");
+    }
+    return searchByFieldWithOptions(
+        fieldName,
+        fieldValue,
+        index,
+        deleted,
+        from,
+        size,
+        sourceIncludes,
+        requiredExistsField,
+        trackTotalHits);
+  }
+
+  /** @deprecated Prefer {@link #searchByFieldWithOptions(String, String, String, Boolean, int, int, List, String, boolean, AccessScope)}. */
+  @Deprecated
   Response searchByFieldWithOptions(
       String fieldName,
       String fieldValue,
@@ -107,6 +146,33 @@ public interface SearchManagementClient {
       boolean trackTotalHits)
       throws IOException;
 
+  /**
+   * Terms search scoped by an explicit {@link AccessScope}. Implementations MUST enforce Policy AST
+   * pushdown for {@link AccessScope.User}; the default fails closed for non-system scopes.
+   */
+  default Response searchByTerms(
+      String fieldName,
+      List<String> fieldValues,
+      String index,
+      Boolean deleted,
+      int from,
+      int size,
+      List<String> sourceIncludes,
+      boolean trackTotalHits,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    if (scope.requiresUserPolicyPushdown()) {
+      throw new UnsupportedOperationException(
+          getClass().getSimpleName()
+              + " does not support user-scoped searchByTerms; refuse fail-closed");
+    }
+    return searchByTerms(
+        fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits);
+  }
+
+  /** @deprecated Prefer {@link #searchByTerms(String, List, String, Boolean, int, int, List, boolean, AccessScope)}. */
+  @Deprecated
   Response searchByTerms(
       String fieldName,
       List<String> fieldValues,
