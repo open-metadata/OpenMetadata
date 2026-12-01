@@ -100,7 +100,7 @@ def test_dotted_singular_definition_and_case_survive_repeat_ingestion(metadata, 
         assert list(source.create_dbt_test_case(dbt_test)) == []
 
         repeated_definition = metadata.get_by_name(entity=TestDefinition, fqn=definition_fqn)
-        repeated_case = metadata.get_by_name(entity=TestCase, fqn=case_fqn, fields=["testDefinition"])
+        repeated_case = metadata.get_by_name(entity=TestCase, fqn=case_fqn, fields=["testDefinition", "testSuite"])
         assert repeated_definition.id == definition.id
         assert repeated_definition.version == stored_definition.version
         assert repeated_case.id == stored_case.id == case.id
