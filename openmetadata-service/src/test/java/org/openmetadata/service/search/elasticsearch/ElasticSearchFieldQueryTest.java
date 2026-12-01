@@ -3,6 +3,7 @@ package org.openmetadata.service.search.elasticsearch;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,6 +21,7 @@ import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import es.co.elastic.clients.transport.ElasticsearchTransport;
 import java.io.StringWriter;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,13 +29,16 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.search.GlobalSettings;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class ElasticSearchFieldQueryTest {
@@ -152,6 +157,124 @@ class ElasticSearchFieldQueryTest {
     }
 
     assertTrue(requestJson().toString().contains("caller-policy"));
+  }
+
+  @Test
+  void scopedSceneFieldAndTermsQueriesEnforceRbacPrivateFieldsMemoryAndAuditReportVisibility()
+      throws Exception {
+    SearchRepository repository = Entity.getSearchRepository();
+    when(repository.getIndexOrAliasName(Entity.USER)).thenReturn("user_search_index");
+    when(repository.getIndexOrAliasName("user_search_index")).thenReturn("user_search_index");
+    when(repository.getIndexMapping(Entity.USER))
+        .thenReturn(IndexMapping.builder().indexName("user_search_index").alias("user").build());
+
+    UUID callerId = UUID.randomUUID();
+    SubjectContext nonAdmin =
+        new SubjectContext(new User().withId(callerId).withName("alice").withIsAdmin(false), null);
+    SubjectContext admin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("admin").withIsAdmin(true), null);
+
+    ElasticQueryBuilder policies = mock(ElasticQueryBuilder.class);
+    when(policies.buildV2())
+        .thenReturn(Query.of(q -> q.term(t -> t.field("owners.id").value("scoped-policy"))));
+    RBACConditionEvaluator evaluator = mock(RBACConditionEvaluator.class);
+    when(evaluator.evaluateConditions(nonAdmin)).thenReturn(policies);
+    ElasticSearchSearchManager policyAware =
+        new ElasticSearchSearchManager(client, evaluator, "", null);
+
+    try (MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class)) {
+      settings
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(
+              new SearchSettings()
+                  .withGlobalSettings(new GlobalSettings().withEnableAccessControl(true)));
+
+      // 1. Null scope fails closed
+      assertThrows(
+          NullPointerException.class,
+          () ->
+              policyAware.searchByFieldWithOptions(
+                  "name", "alice*", Entity.USER, false, 0, 5, List.of("id"), null, true, null));
+      assertThrows(
+          NullPointerException.class,
+          () ->
+              policyAware.searchByTerms(
+                  "id", List.of("u1"), Entity.USER, false, 0, 5, List.of(), true, null));
+
+      // 2. Non-admin searchByFieldWithOptions: policy injected, email excluded, requester
+      // audit-report visibility preserved (not overwritten by anonymous exclusion)
+      policyAware
+          .searchByFieldWithOptions(
+              "name",
+              "alice*",
+              Entity.USER,
+              false,
+              0,
+              5,
+              List.of("id"),
+              null,
+              true,
+              AccessScope.forUser(nonAdmin))
+          .close();
+      String nonAdminFieldJson = requestJson().toString();
+      assertTrue(nonAdminFieldJson.contains("scoped-policy"));
+      assertTrue(nonAdminFieldJson.contains(Entity.CONTEXT_MEMORY));
+      assertTrue(nonAdminFieldJson.contains(callerId.toString()));
+      assertEquals(List.of("email"), request.get().source().filter().excludes());
+
+      // 3. Non-admin searchByTerms: policy injected and email excluded
+      policyAware
+          .searchByTerms(
+              "id",
+              List.of("u1"),
+              Entity.USER,
+              false,
+              0,
+              5,
+              List.of(),
+              true,
+              AccessScope.forUser(nonAdmin))
+          .close();
+      String nonAdminTermsJson = requestJson().toString();
+      assertTrue(nonAdminTermsJson.contains("scoped-policy"));
+      assertTrue(nonAdminTermsJson.contains(callerId.toString()));
+      assertEquals(List.of("email"), request.get().source().filter().excludes());
+
+      // 4. Admin searchByTerms: no policy clause, no email exclusion, audit reports NOT hidden
+      policyAware
+          .searchByTerms(
+              "id",
+              List.of("r1"),
+              Entity.TABLE,
+              false,
+              0,
+              5,
+              List.of(),
+              true,
+              AccessScope.forUser(admin))
+          .close();
+      String adminJson = requestJson().toString();
+      assertFalse(adminJson.contains("scoped-policy"));
+      assertFalse(
+          adminJson.contains(Entity.AUDIT_REPORT),
+          "Admin scoped lookup must not inherit anonymous audit-report exclusion: " + adminJson);
+
+      // 5. System scope omits user RBAC policy clause
+      policyAware
+          .searchByTerms(
+              "id",
+              List.of("t1"),
+              Entity.TABLE,
+              false,
+              0,
+              5,
+              List.of(),
+              true,
+              AccessScope.system("unit-test"))
+          .close();
+      assertFalse(requestJson().toString().contains("scoped-policy"));
+    }
   }
 
   private JsonNode requestJson() throws Exception {

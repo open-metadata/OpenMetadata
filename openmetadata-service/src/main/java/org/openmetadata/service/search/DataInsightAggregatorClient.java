@@ -29,10 +29,17 @@ public interface DataInsightAggregatorClient {
   /**
    * The chart as {@code caller} may see it: a live chart aggregates the search documents the
    * caller's search access policies allow (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
+   * Defaults to failing closed for non-admin callers so custom backends cannot silently discard the
+   * subject.
    */
   default DataInsightCustomChartResultList buildDIChart(
       DataInsightCustomChart diChart, long start, long end, boolean live, SubjectContext caller)
       throws IOException {
+    if (caller != null && !caller.isAdmin()) {
+      throw new UnsupportedOperationException(
+          getClass().getSimpleName()
+              + " does not support user-scoped buildDIChart; refuse fail-closed");
+    }
     return buildDIChart(diChart, start, end, live);
   }
 

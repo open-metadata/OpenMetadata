@@ -401,6 +401,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
             .size(size)
             .sort(SORT_FIELD_NAME_KEYWORD, SortOrder.Asc, SORT_TYPE_KEYWORD)
             .trackTotalHits(trackTotalHits);
+    if (subject != null) {
+      requestBuilder.auditReportVisibilityResolved();
+    }
     List<String> sourceExcludes =
         subject == null ? List.of() : PrivateSearchFields.sourceExcludes(subject, index, null);
     if (!nullOrEmpty(sourceIncludes) || !sourceExcludes.isEmpty()) {

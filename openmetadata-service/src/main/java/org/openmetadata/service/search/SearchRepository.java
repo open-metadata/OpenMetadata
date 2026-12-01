@@ -5005,9 +5005,16 @@ public class SearchRepository {
     return changedFields;
   }
 
-  /** Returns a scope-bound read view enforcing {@code scope} on every search/aggregation read. */
+  /**
+   * Returns a scope-bound read view enforcing {@code scope}, private-field refusal, and the
+   * disabled column-index guard on every search/aggregation read.
+   */
   public ScopedSearchClient forScope(AccessScope scope) {
-    return searchClient.forScope(scope);
+    return new ScopedSearchClient(
+        searchClient,
+        scope,
+        this::targetsDisabledColumnIndex,
+        SearchRepository::emptySearchResponse);
   }
 
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {

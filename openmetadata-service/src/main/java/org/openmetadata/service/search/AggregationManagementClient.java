@@ -23,7 +23,7 @@ public interface AggregationManagementClient {
   /**
    * Same as {@link #aggregate(AggregationRequest)} but evaluates the caller's policies against the
    * aggregation query, so an aggregation cannot surface documents the caller may not read. Defaults
-   * to the subject-less overload, which applies no policy filtering.
+   * to failing closed for non-admin callers so custom backends cannot silently discard the subject.
    *
    * @param request the aggregation request containing query parameters, field names, and other
    *     aggregation settings
@@ -34,6 +34,12 @@ public interface AggregationManagementClient {
    */
   default Response aggregate(AggregationRequest request, SubjectContext subjectContext)
       throws IOException {
+    if (subjectContext != null && !subjectContext.isAdmin()) {
+      throw new UnsupportedOperationException(
+          getClass().getSimpleName()
+              + " does not support user-scoped aggregate(AggregationRequest, SubjectContext);"
+              + " refuse fail-closed");
+    }
     return aggregate(request);
   }
 
@@ -68,7 +74,7 @@ public interface AggregationManagementClient {
   /**
    * Same as {@link #aggregate(String, String, SearchAggregation, String)} but evaluates the caller's
    * policies against the aggregation query, so an aggregation cannot surface documents the caller may
-   * not read. Defaults to the subject-less overload, which applies no policy filtering.
+   * not read. Defaults to failing closed for non-admin callers.
    *
    * @param subjectContext the caller, used to build the RBAC query
    */
@@ -79,6 +85,12 @@ public interface AggregationManagementClient {
       String filter,
       SubjectContext subjectContext)
       throws IOException {
+    if (subjectContext != null && !subjectContext.isAdmin()) {
+      throw new UnsupportedOperationException(
+          getClass().getSimpleName()
+              + " does not support user-scoped aggregate(query, index, agg, filter,"
+              + " SubjectContext); refuse fail-closed");
+    }
     return aggregate(query, index, searchAggregation, filter);
   }
 
@@ -90,12 +102,18 @@ public interface AggregationManagementClient {
    * Same as {@link #getEntityTypeCounts(SearchRequest, String)} but resolves per-subject
    * visibility, so a ContextMemory count matches what the same caller sees in the
    * {@code /contextCenter/memories} listing instead of being capped at the org-wide memories.
-   * Defaults to the subject-less overload, which fails closed.
+   * Defaults to failing closed for non-admin callers.
    *
    * @param subjectContext the caller, used to evaluate per-document visibility rules
    */
   default Response getEntityTypeCounts(
       SearchRequest request, String index, SubjectContext subjectContext) throws IOException {
+    if (subjectContext != null && !subjectContext.isAdmin()) {
+      throw new UnsupportedOperationException(
+          getClass().getSimpleName()
+              + " does not support user-scoped getEntityTypeCounts(SearchRequest, String,"
+              + " SubjectContext); refuse fail-closed");
+    }
     return getEntityTypeCounts(request, index);
   }
 }

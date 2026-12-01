@@ -98,6 +98,19 @@ public final class PrivateSearchFields {
     }
   }
 
+  /** Refuses a raw query/filter string on {@code index} that references a private field. */
+  public static void refuseQueryReference(SubjectContext subject, String index, String query) {
+    if (!matchesPrivateFields(subject, index) && !nullOrEmpty(query)) {
+      boolean referencesPrivate =
+          query.trim().startsWith("{")
+              ? PrivateFieldReferences.inQueryDsl(query)
+              : PrivateFieldReferences.inLuceneQuery(query);
+      if (referencesPrivate) {
+        throw refused();
+      }
+    }
+  }
+
   /** Whether query DSL the server wrote for {@code subject}, an NLQ translation, names one. */
   public static boolean namesPrivateField(SubjectContext subject, String index, String queryDsl) {
     return !matchesPrivateFields(subject, index) && PrivateFieldReferences.inQueryDsl(queryDsl);
