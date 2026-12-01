@@ -29,9 +29,39 @@ jest.mock('../../../rest/dataProductAPI', () => ({
   getDataProductOutputPorts: jest.fn(),
 }));
 
+const mockLineagePort = {
+  id: 'uuid-input-1',
+  name: 'consumerTable',
+  fullyQualifiedName: 'domain.myDataProduct.consumerTable',
+  entityType: 'table',
+};
+
 jest.mock('./PortsLineageView/PortsLineageView.component', () => ({
   __esModule: true,
-  default: () => <div data-testid="ports-lineage-view" />,
+  default: ({
+    isFullScreen,
+    onPortClick,
+    onToggleFullScreen,
+  }: {
+    isFullScreen?: boolean;
+    onPortClick?: (port: typeof mockLineagePort) => void;
+    onToggleFullScreen?: () => void;
+  }) => (
+    <div
+      data-full-screen={String(isFullScreen)}
+      data-testid="ports-lineage-view">
+      <button
+        data-testid="mock-toggle-full-screen"
+        onClick={onToggleFullScreen}>
+        toggle
+      </button>
+      <button
+        data-testid="mock-port-click"
+        onClick={() => onPortClick?.(mockLineagePort)}>
+        port
+      </button>
+    </div>
+  ),
 }));
 
 jest.mock('./PortsListView/PortsListView.component', () => ({
@@ -177,5 +207,33 @@ describe('InputOutputPortsTab — port pickers', () => {
         },
       },
     });
+  });
+});
+
+describe('InputOutputPortsTab — lineage port click', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('leaves fullscreen when a lineage port is clicked so the preview is visible', async () => {
+    setPortCounts(1, 0);
+    const onPortClick = jest.fn();
+    render(<InputOutputPortsTab {...defaultProps} onPortClick={onPortClick} />);
+
+    fireEvent.click(await screen.findByTestId('toggle-lineage-collapse'));
+    fireEvent.click(await screen.findByTestId('mock-toggle-full-screen'));
+
+    expect(screen.getByTestId('ports-lineage-view')).toHaveAttribute(
+      'data-full-screen',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('mock-port-click'));
+
+    expect(screen.getByTestId('ports-lineage-view')).toHaveAttribute(
+      'data-full-screen',
+      'false'
+    );
+    expect(onPortClick).toHaveBeenCalledWith({ details: mockLineagePort });
   });
 });
