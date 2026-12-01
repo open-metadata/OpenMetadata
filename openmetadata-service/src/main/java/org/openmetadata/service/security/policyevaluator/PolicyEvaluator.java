@@ -61,12 +61,32 @@ public class PolicyEvaluator {
       @NonNull SubjectContext subjectContext,
       @NonNull ResourceContextInterface resourceContext,
       @NonNull OperationContext operationContext) {
+    hasPermission(subjectContext, resourceContext, operationContext, false);
+  }
+
+  /**
+   * Deny rules always apply; Allow rules are not needed when the caller is already allowed without
+   * them (e.g. a reviewer of the entity).
+   */
+  public static void hasPermission(
+      @NonNull SubjectContext subjectContext,
+      @NonNull ResourceContextInterface resourceContext,
+      @NonNull OperationContext operationContext,
+      boolean allowedWithoutRules) {
     // First run through all the DENY policies
     evaluateDenySubjectPolicies(subjectContext, resourceContext, operationContext);
 
-    // Next run through all the ALLOW policies based on the user
-    evaluateAllowSubjectPolicies(subjectContext, resourceContext, operationContext);
+    if (!allowedWithoutRules) {
+      // Next run through all the ALLOW policies based on the user
+      evaluateAllowSubjectPolicies(subjectContext, resourceContext, operationContext);
+      checkAllOperationsAllowed(subjectContext, resourceContext, operationContext);
+    }
+  }
 
+  private static void checkAllOperationsAllowed(
+      SubjectContext subjectContext,
+      ResourceContextInterface resourceContext,
+      OperationContext operationContext) {
     if (!operationContext
         .getOperations(resourceContext)
         .isEmpty()) { // Some operations have not been allowed
@@ -74,14 +94,6 @@ public class PolicyEvaluator {
           CatalogExceptionMessage.permissionNotAllowed(
               subjectContext.user().getName(), operationContext.getOperations(resourceContext)));
     }
-  }
-
-  /** Refuses the operation when a Deny rule matches; it allows nothing by itself. */
-  public static void checkNotDenied(
-      @NonNull SubjectContext subjectContext,
-      @NonNull ResourceContextInterface resourceContext,
-      @NonNull OperationContext operationContext) {
-    evaluateDenySubjectPolicies(subjectContext, resourceContext, operationContext);
   }
 
   private static void evaluateDenySubjectPolicies(

@@ -1,9 +1,10 @@
 # An explicit Deny applies to a reviewer
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial); v2 2026-12-01 (`PolicyEvaluator.hasPermission` owns the
+  Deny-then-Allow order)
 - **Deciders:** backend security
-- **Guard:** `DefaultAuthorizerTest.aReviewerIsRefusedByAnExplicitDenyRule`,
+- **Guard:** `PolicyEvaluatorTest.aCallerAllowedWithoutRulesIsStillRefusedByADenyRule`,
   `DefaultAuthorizerTest.aReviewerSkipsAllowRulesButIsCheckedAgainstDenyRules`,
   `DomainReassignmentAuthorizationIT.test_aNamedReviewerCannotMoveADataProductIntoAnUnheldDomain`
 - **Related:** ADR:2026-11-03-a-reviewer-is-matched-by-user-id,
@@ -21,8 +22,10 @@ writes did not.
 
 ## Decision
 - A reviewer still needs no Allow rule on the entity it reviews.
-- Deny rules are evaluated for a reviewer like for anyone else (`PolicyEvaluator.checkNotDenied`);
-  a matching Deny refuses the request.
+- Deny rules are evaluated for a reviewer like for anyone else; a matching Deny refuses the request.
+- `PolicyEvaluator.hasPermission` owns the order: Deny rules always run first, and a caller allowed
+  without rules (a reviewer) only skips the Allow rules. Callers never run Deny or Allow rules
+  themselves, so a new shortcut cannot bypass Deny.
 - Admins are unchanged: no policy is evaluated for them.
 - The exclusions of ADR:2026-11-02-ontology-reviewers-vote-without-edit-rights and the matching of
   ADR:2026-11-03-a-reviewer-is-matched-by-user-id are unchanged.
