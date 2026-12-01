@@ -1302,8 +1302,12 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       if (!keepSubdomains) {
         leftDomainIds.addAll(oldSubdomainIds);
       }
+      // With no new domains an inheriting asset keeps its inherited domain, so only the old domains
+      // an asset holds directly leave it.
+      List<Map<UUID, Set<UUID>>> countedDomains =
+          newDomains.isEmpty() ? List.of(ownDomains) : List.of(ownDomains, inheritedDomains);
       Map<UUID, List<EntityReference>> lineageDomains =
-          lineageDomainsByAsset(List.of(ownDomains, inheritedDomains), leftDomainIds);
+          lineageDomainsByAsset(countedDomains, leftDomainIds);
       return keepSubdomains
           ? new DomainMovePlan(assets, Map.of(), List.of(), lineageDomains)
           : planSubdomainMove(
