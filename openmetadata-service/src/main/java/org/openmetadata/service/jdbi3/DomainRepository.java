@@ -821,9 +821,13 @@ public class DomainRepository extends EntityRepository<Domain> {
     }
   }
 
+  /**
+   * The data products an asset must leave when it moves to {@code targetDomainId}: those whose
+   * domains do not cover it, since a data product owns its domains' whole subtrees.
+   */
   private List<EntityReference> filterDataProductsByDomain(
       List<EntityReference> dataProducts, UUID targetDomainId, Relationship relationship) {
-    Map<UUID, UUID> associatedDomains =
+    Map<UUID, Set<UUID>> associatedDomains =
         daoCollection
             .relationshipDAO()
             .findFromBatch(
@@ -832,14 +836,16 @@ public class DomainRepository extends EntityRepository<Domain> {
                 DOMAIN)
             .stream()
             .collect(
-                Collectors.toMap(
+                Collectors.groupingBy(
                     rec -> UUID.fromString(rec.getToId()),
-                    rec -> UUID.fromString(rec.getFromId())));
+                    Collectors.mapping(
+                        rec -> UUID.fromString(rec.getFromId()), Collectors.toSet())));
     return dataProducts.stream()
         .filter(
             dp -> {
-              UUID domainId = associatedDomains.get(dp.getId());
-              return domainId != null && !domainId.equals(targetDomainId);
+              Set<UUID> domainIds = associatedDomains.get(dp.getId());
+              return domainIds != null
+                  && !isWithinAnyDomain(Set.of(targetDomainId), domainIds, Map.of());
             })
         .collect(Collectors.toList());
   }
