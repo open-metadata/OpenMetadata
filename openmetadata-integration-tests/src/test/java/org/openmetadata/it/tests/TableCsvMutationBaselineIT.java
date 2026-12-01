@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,15 +38,20 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.initialization.LockManagerInitializer;
+import org.openmetadata.service.jdbi3.DeletionLock;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.lock.HierarchicalLockManager;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class TableCsvMutationBaselineIT {
+  private static final Logger LOG = LoggerFactory.getLogger(TableCsvMutationBaselineIT.class);
   private static final String SENSITIVE_TAG = "PII.Sensitive";
   private static final String STALE_POLICY_MESSAGE =
       "The table source columns or classification changed. Please refresh and retry.";
@@ -227,14 +234,54 @@ public class TableCsvMutationBaselineIT {
           };
       lockedParent = loadedOriginal.getDatabaseSchema();
       var parent = SdkClients.adminClient().databaseSchemas().get(lockedParent.getId());
-      parentLockManager.acquireDeletionLock(parent, "admin", true);
+      recordSqlMode();
+      final DeletionLock lock = parentLockManager.acquireDeletionLock(parent, "admin", true);
+      assertParentLockLookups(lock);
       EntityRepository.setLockManager(parentLockManager);
+    }
+
+    private void recordSqlMode() {
+      Entity.getJdbi()
+          .useHandle(
+              handle -> {
+                final String database =
+                    assertDoesNotThrow(
+                        () -> handle.getConnection().getMetaData().getDatabaseProductName());
+                if (ConnectionType.MYSQL.name().equalsIgnoreCase(database)) {
+                  LOG.info(
+                      "Deletion lock session sql_mode={}",
+                      handle.createQuery("SELECT @@SESSION.sql_mode").mapTo(String.class).one());
+                }
+              });
+    }
+
+    private void assertParentLockLookups(DeletionLock lock) {
+      final var dao = Entity.getCollectionDAO().deletionLockDAO();
+      final DeletionLock persisted = dao.findByEntity(lockedParent.getId(), Entity.DATABASE_SCHEMA);
+      assertNotNull(persisted);
+      assertEquals(lock.getId(), persisted.getId());
+      assertEquals(lockedParent.getId(), persisted.getEntityId());
+      assertEquals(List.of(lock.getId()), lockIds(dao.findParentLocks(lock.getEntityFqn())));
+      assertEquals(
+          List.of(lock.getId()),
+          lockIds(dao.findParentLocks(loadedOriginal.getFullyQualifiedName())));
+      assertTrue(dao.findParentLocks(lock.getEntityFqn() + "_unrelated").isEmpty());
+      assertEquals(List.of(lock.getId()), lockIds(dao.findByFqnPrefix(lock.getEntityFqn())));
+      assertTrue(dao.findByFqnPrefix(loadedOriginal.getFullyQualifiedName()).isEmpty());
+    }
+
+    private List<UUID> lockIds(List<DeletionLock> locks) {
+      return locks.stream().map(DeletionLock::getId).toList();
     }
 
     private void releaseParentLock() {
       if (parentLockManager != null) {
         try {
           parentLockManager.releaseDeletionLock(lockedParent.getId(), Entity.DATABASE_SCHEMA);
+          final var dao = Entity.getCollectionDAO().deletionLockDAO();
+          assertNull(dao.findByEntity(lockedParent.getId(), Entity.DATABASE_SCHEMA));
+          assertTrue(dao.findParentLocks(loadedOriginal.getFullyQualifiedName()).isEmpty());
+          assertTrue(dao.findByFqnPrefix(lockedParent.getFullyQualifiedName()).isEmpty());
         } finally {
           LockManagerInitializer.forceReinitialize();
         }
