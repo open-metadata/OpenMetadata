@@ -155,7 +155,7 @@ const RetentionPeriod = ({
                 />
               </form>
             </Dialog.Content>
-            <Dialog.Footer>
+            <Dialog.Footer className="tw:mt-3 tw:sm:mt-3">
               <Button
                 color="secondary"
                 data-testid="cancel-button"
