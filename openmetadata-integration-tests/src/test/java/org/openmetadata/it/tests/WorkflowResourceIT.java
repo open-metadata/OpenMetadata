@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -52,6 +53,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,6 +172,53 @@ public class WorkflowResourceIT {
               InvalidRequestException.class, () -> createWorkflow(admin, copy, method, ns));
       assertEquals(400, refused.getStatusCode());
     }
+  }
+
+  @Test
+  void patchAcceptsAnEncryptedPasswordOnlyAsTheWorkflowsStoredValue(TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final DatabaseService service =
+        testConnectionService(ns, UserTestFactory.createUser(ns, "cipherPatchOwner"));
+    final String serviceToken = storedServicePassword(service);
+    final Workflow workflow =
+        createWorkflow(admin, createRequest(ns.shortPrefix() + "cipherPatch"), HttpMethod.POST, ns);
+    final String workflowToken = storedWorkflowPassword(workflow);
+
+    final ArrayNode copyToken = JsonUtils.getObjectMapper().createArrayNode();
+    copyToken
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/request/connection/config/authType/password")
+        .put("value", serviceToken);
+    final InvalidRequestException refused =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> admin.workflows().patch(workflow.getId(), copyToken));
+    assertEquals(400, refused.getStatusCode());
+    assertEquals(workflowToken, storedWorkflowPassword(workflow));
+
+    final ArrayNode status = JsonUtils.getObjectMapper().createArrayNode();
+    status
+        .addObject()
+        .put("op", "add")
+        .put("path", "/status")
+        .put("value", WorkflowStatus.SUCCESSFUL.value());
+    assertEquals(
+        WorkflowStatus.SUCCESSFUL, admin.workflows().patch(workflow.getId(), status).getStatus());
+    assertEquals(SERVICE_PASSWORD, Fernet.getInstance().decrypt(storedWorkflowPassword(workflow)));
+  }
+
+  private static String storedWorkflowPassword(Workflow workflow) {
+    final String json =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery("SELECT json FROM automations_workflow WHERE id = :id")
+                        .bind("id", workflow.getId().toString())
+                        .mapTo(String.class)
+                        .one());
+    return JsonUtils.readTree(json).at("/request/connection/config/authType/password").asText();
   }
 
   private CreateWorkflow encryptedPasswordRequest(String name, String token, String serviceName) {

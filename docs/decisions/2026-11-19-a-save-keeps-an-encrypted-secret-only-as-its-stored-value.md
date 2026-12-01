@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-19 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `StoredEncryptedSecretsTest`, `DatabaseServiceResourceIT#serviceAcceptsAnEncryptedPasswordOnlyAsItsOwnStoredValue`, `IngestionPipelineResourceIT#pipelineAcceptsAnEncryptedSecretOnlyAsItsOwnStoredValue`, `WorkflowResourceIT#testConnectionAcceptsAnEncryptedPasswordOnlyAsItsServicesStoredValue`
+- **Guard:** `StoredEncryptedSecretsTest`, `DatabaseServiceResourceIT#serviceAcceptsAnEncryptedPasswordOnlyAsItsOwnStoredValue`, `DatabaseServiceResourceIT#serviceWithNoStoredConnectionAcceptsOnlySecretsAsTyped`, `IngestionPipelineResourceIT#pipelineAcceptsAnEncryptedSecretOnlyAsItsOwnStoredValue`, `WorkflowResourceIT#testConnectionAcceptsAnEncryptedPasswordOnlyAsItsServicesStoredValue`, `WorkflowResourceIT#patchAcceptsAnEncryptedPasswordOnlyAsTheWorkflowsStoredValue`
 - **Related:** ADR:2026-10-23-alert-destination-secrets-are-encrypted-masked-and-restored; ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
 
 ## Context
@@ -20,12 +20,14 @@ that can carry a connection secret follows it.
   `fernet:` value in a secret field only when it is exactly the value stored for that same field
   of that same entity. Any other encrypted value is refused with a 400 that asks for the secret
   itself.
-- A create has nothing stored, so it refuses every encrypted value. A test connection workflow
-  compares against the stored workflow, with the connection of the service its request names when
-  that service has one.
+- A create has nothing stored, so it refuses every encrypted value. So does an update that adds
+  what was not stored before, such as a connection or connection config on a service that had none.
+  A test connection workflow compares against the stored workflow, with the connection of the
+  service its request names when that service has one.
 - The mask and a typed secret are accepted as before.
-- The check runs where the server restores stored secrets into a write (`PasswordEntityMasker`'s
-  unmask methods, used by PUT and PATCH) and, for creates, in the resources
+- The check runs where the server restores stored secrets into a write: `PasswordEntityMasker`'s
+  unmask methods, which every PUT and PATCH of these entities goes through and which refuse every
+  encrypted value when given nothing stored. Creates also run it in the resources
   (`EntityMasker#requireNoEncryptedSecrets`). Server code that copies a stored value itself does not
   go through these paths.
 - The server's own connection on a pipeline (`openMetadataServerConnection`) is not checked: the
