@@ -8,7 +8,14 @@ import { useI18n } from 'vue-i18n';
 import { GLOSSARY_TERM_TAB_ALIASES, GlossaryTermTabs } from '@/composables/glossaryTabs';
 import { useOfficialGlossaryTab } from '@/composables/useOfficialGlossaryTab';
 import { useRouter } from 'vue-router';
-import { Button, Form, Input, Select, Tag, message } from 'ant-design-vue';
+import { Alert, Button, Checkbox, Dropdown, Empty, Form, Input, Menu, Select, Spin, Tabs, Tooltip, message } from 'ant-design-vue';
+import { AlignRightOutlined, ClockCircleOutlined } from '@ant-design/icons-vue';
+import StatItem from '@/components/shared/StatItem.vue';
+import Voting from '@/components/entity/Voting.vue';
+import { useAuthStore } from '@/stores/auth';
+import { voteAsset, type VoteType } from '@/api/votes';
+import { checkIfExpandViewSupported } from '@/composables/checkIfExpandViewSupported';
+
 import SmRichTextEditor from '@/components/shared/SmRichTextEditor.vue';
 import EntityDescriptionCell from '@/components/shared/EntityDescriptionCell.vue';
 import WidgetCertificationTagCell from '@/components/shared/widgets/WidgetCertificationTagCell.vue';
@@ -22,6 +29,7 @@ import { useEntityPermissions } from '@/composables/useEntityPermissions';
 import { usePermissionStore } from '@/stores/permissions';
 import FormModal from '@/components/shared/FormModal.vue';
 import { lineageLocation, openSearchHit } from '@/catalog/entityRoutes';
+import { splitFqn, unquoteFqnPart } from '@/catalog/fqn';
 import { DetailWidgetKeys } from '@/catalog/detailWidgetDispatch';
 import GenericTab from '@/components/customize/GenericTab.vue';
 import DataQualityDashboard from '@/features/quality/DataQualityDashboard.vue';
@@ -29,7 +37,7 @@ import { resolveWidgetLayout, isLargeWidget } from '@/composables/customizeWidge
 import { findCustomizedTabEntry, getDetailsTabWithNewLabel, useCustomPages } from '@/composables/useCustomPages';
 import { isUnconditionalMountTab, isWidgetLayoutTab } from '@/views/admin/persona/editors/customizePageData';
 import type { WidgetConfig } from '@/views/admin/persona/editors/customizeTypes';
-import { deleteGlossaryTerm, getGlossaryTerm, listGlossaryTerms, patchGlossaryTerm, updateGlossaryTerm } from '@/api/glossaryTerms';
+import { createGlossaryTerm, deleteGlossaryTerm, getGlossaryTerm, listGlossaryTerms, patchGlossaryTerm, updateGlossaryTerm } from '@/api/glossaryTerms';
 import { setFieldPatch } from '@/admin/jsonPatch';
 import GovernanceManageMenu, { type GovernanceManageMenuItem } from '@/components/governance/GovernanceManageMenu.vue';
 import EntityStyleModal from '@/components/governance/EntityStyleModal.vue';
@@ -61,7 +69,13 @@ import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import AssetCustomPropertiesPanel from '@/features/crud/AssetCustomPropertiesPanel.vue';
 import CustomPropertiesEditModal from '@/features/crud/CustomPropertiesEditModal.vue';
 import OntologyTermRelationsGraph from '@/features/ontology/OntologyTermRelationsGraph.vue';
-import EntityDetailShell from '@/features/crud/EntityDetailShell.vue';
+import EntityHeaderTitle from '@/components/shared/EntityHeaderTitle.vue';
+import EntityStatusBadge from '@/components/shared/EntityStatusBadge.vue';
+import EntityStyleIcon from '@/components/shared/EntityStyleIcon.vue';
+import GlossaryTermIcon from '@/components/shared/GlossaryTermIcon.vue';
+import LearningIcon from '@/components/shared/LearningIcon.vue';
+import SmBreadcrumb, { type SmBreadcrumbItem } from '@/components/shared/SmBreadcrumb.vue';
+import DomainMismatchAlert from '@/components/common/DomainMismatchAlert.vue';
 import { confirmDelete } from '@/features/crud/confirmDelete';
 import {
   domainsPatch,
@@ -73,7 +87,7 @@ import {
 import { loadGovernanceCatalog, type GovernanceCatalog } from '@/governance/catalogOptions';
 import { entityLabel } from '@/features/crud/paging';
 import { toEntityLink } from '@/quality/entityLink';
-import type { EntityBreadcrumb, EntityDetailTab } from '@/features/crud/types';
+import type { EntityDetailTab } from '@/features/crud/types';
 import type { DqDashboardChartFilters } from '@/quality/dashboard';
 import type { ActivityEvent, Conversation, CustomPropertyDef } from '@/types/collaboration';
 import type { EntityRef, SearchHit } from '@/types/api';
@@ -93,6 +107,28 @@ const term = ref<GlossaryTerm | null>(null);
 const siblings = ref<GlossaryTerm[]>([]);
 const relationTypes = ref<RelationshipType[]>([]);
 const { activeTab } = useOfficialGlossaryTab(GlossaryTermTabs.OVERVIEW, GLOSSARY_TERM_TAB_ALIASES);
+
+const isTabExpanded = ref(false);
+function toggleTabExpanded(): void {
+  isTabExpanded.value = !isTabExpanded.value;
+}
+const isExpandViewSupported = computed(() =>
+  checkIfExpandViewSupported('GlossaryTerm', activeTab.value, tabs.value[0]?.key),
+);
+const currentUserId = computed(() => useAuthStore().user?.id);
+
+async function onUpdateVote(updatedVoteType: VoteType): Promise<void> {
+  if (!term.value) {
+    return;
+  }
+  try {
+    await voteAsset('glossaryTerm', term.value.id, updatedVoteType);
+    term.value = await getGlossaryTerm(term.value.id);
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
 const activity = ref<ActivityEvent[]>([]);
 const conversations = ref<Conversation[]>([]);
 const collaborationError = ref('');
@@ -196,9 +232,28 @@ const assetsTabRef = ref<{ refreshAssets: () => void } | null>(null);
  * The flags come from the same getDerivedPermissionFlags aperture as
  * the Tag lane (D-G1-1).
  */
+/** Official glossaryTermStatus: selectedData.entityStatus ?? Approved. */
+const termEntityStatus = computed(() => term.value?.status ?? 'Approved');
+
+const glossaryTermCreatePermission = ref(false);
+async function loadGlossaryTermCreatePermission(): Promise<void> {
+  try {
+    const ops = await permissionStore.getResourcePermission('glossaryTerm');
+    glossaryTermCreatePermission.value = ops.Create === true;
+  } catch {
+    glossaryTermCreatePermission.value = false;
+  }
+}
+/** Official createButtons: (permissions.Create || createGlossaryTermPermission) && status Approved. */
+const canAddOnTerm = computed(
+  () =>
+    (termPermissions.canCreate.value || glossaryTermCreatePermission.value) &&
+    termEntityStatus.value === 'Approved',
+);
+
 const assetPermissions = computed(() => ({
-  Create: term.value?.status === 'Approved' && termPermissions.canCreate.value,
-  EditAll: term.value?.status === 'Approved' && termPermissions.canEditAll.value,
+  Create: termEntityStatus.value === 'Approved' && termPermissions.canCreate.value,
+  EditAll: termEntityStatus.value === 'Approved' && termPermissions.canEditAll.value,
 }));
 /**
  * Pin GlossaryTermUtils getAddDisabledMessage (GlossaryTermUtils.tsx:
@@ -252,6 +307,69 @@ async function fetchAssetCount(): Promise<void> {
 
 function handleAssetClick(hit: SearchHit | undefined): void {
   previewAsset.value = hit;
+}
+
+const createTermOpen = ref(false);
+const creatingTerm = ref(false);
+const termForm = reactive({
+  name: '',
+  displayName: '',
+  description: '',
+  parent: undefined as string | undefined,
+  mutuallyExclusive: false,
+});
+
+function resetTermForm(): void {
+  termForm.name = '';
+  termForm.displayName = '';
+  termForm.description = '';
+  termForm.parent = undefined;
+  termForm.mutuallyExclusive = false;
+}
+
+/** Official onAddGlossaryTerm(selectedData): open create with the current term as parent. */
+function openCreateTerm(parent?: { fullyQualifiedName?: string; name?: string } | null): void {
+  resetTermForm();
+  termForm.parent = parent?.fullyQualifiedName || parent?.name;
+  createTermOpen.value = true;
+}
+
+function onTermAddMenu(info: { key: string | number }): void {
+  if (info.key === 'assets') {
+    handleAddAsset();
+    return;
+  }
+  if (info.key === 'term') {
+    openCreateTerm(term.value);
+  }
+}
+
+async function onCreateChildTerm(): Promise<void> {
+  const current = term.value;
+  const glossaryName = current?.glossary?.fullyQualifiedName || current?.glossary?.name;
+  if (!glossaryName) {
+    return;
+  }
+  creatingTerm.value = true;
+  try {
+    const createdName = termForm.name.trim();
+    await createGlossaryTerm({
+      glossary: glossaryName,
+      name: createdName,
+      description: termForm.description.trim(),
+      displayName: termForm.displayName.trim() || undefined,
+      parent: termForm.parent,
+      mutuallyExclusive: termForm.mutuallyExclusive,
+    });
+    createTermOpen.value = false;
+    resetTermForm();
+    message.success(t('governance.glossaries.termCreated', { name: createdName }));
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('governance.glossaries.termCreateFailed'));
+  } finally {
+    creatingTerm.value = false;
+  }
 }
 
 function handleAddAsset(): void {
@@ -323,15 +441,36 @@ const editForm = reactive({
   relatedTermFqns: [] as string[],
 });
 
-const breadcrumbs = computed<EntityBreadcrumb[]>(() => [
-  {
-    label: entityLabel(term.value?.glossary) || t('terms.glossary'),
-    to: term.value?.glossary?.id
-      ? { name: 'governance-glossary', params: { id: term.value.glossary.id } }
-      : { name: 'governance-glossaries' },
-  },
-  { label: entityLabel(term.value) || t('terms.fallback') },
-]);
+const breadcrumbs = computed<SmBreadcrumbItem[]>(() => {
+  const current = term.value;
+  const fqn = current?.fullyQualifiedName || current?.name || '';
+  const parts = fqn ? splitFqn(fqn) : [];
+  const items: SmBreadcrumbItem[] = [
+    {
+      label: t('label.glossary-plural'),
+      routeName: parts[0] ? 'glossary-official' : 'governance-glossaries',
+      routeParams: parts[0] ? { fqn: parts[0] } : undefined,
+    },
+  ];
+  const acc: string[] = [];
+  for (const part of parts.slice(0, -1)) {
+    acc.push(part);
+    items.push({
+      label: unquoteFqnPart(part),
+      routeName: 'glossary-official',
+      routeParams: { fqn: acc.join('.') },
+    });
+  }
+  items.push({ label: entityLabel(current) || t('terms.fallback') });
+  return items;
+});
+
+const currentTab = computed(() => {
+  if (activeTab.value && tabs.value.some((tab) => tab.key === activeTab.value)) {
+    return activeTab.value;
+  }
+  return tabs.value[0]?.key || '';
+});
 
 // B-7 customized tab list: the official rendered seven
 // (GlossaryTermUtils base six + the ClassBase data-observability tab),
@@ -720,6 +859,7 @@ watch(
 );
 
 onMounted(() => {
+  void loadGlossaryTermCreatePermission();
   void load();
   // D-2 batch 5a: owner picker options and relationship types for the
   // widget cells. Failures leave the cells with empty options (the
@@ -822,54 +962,132 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
 </script>
 
 <template>
-  <EntityDetailShell
-    :title="term?.displayName || term?.name || t('terms.fallback')"
-    :name="term?.name"
-    :fqn="term?.fullyQualifiedName"
-    :loading="loading"
-    :error="errorMessage"
-    :empty="!term && !loading && !errorMessage"
-    :breadcrumbs="breadcrumbs"
-    :tabs="term ? tabs : []"
-    v-model:active-tab="activeTab"
-  >
-    <template #meta>
-      <!-- Status renders only when the server returned entityStatus;
-           it is never defaulted to Approved (see GlossaryTerm type). -->
-      <Tag v-if="term?.status" data-testid="term-status" color="purple">
-        {{ term.status }}
-      </Tag>
-    </template>
-    <template #actions>
-      <!-- Stable keys: the back button appears only after load, and
-           without keys the insertion reuses the sibling button
-           instances positionally, leaving stale data-testid
-           attributes on the wrong buttons. -->
-      <Button
-        key="term-back"
-        v-if="term?.glossary?.id"
-        @click="router.push({ name: 'governance-glossary', params: { id: term.glossary.id } })"
+  <div class="glossary-term" data-testid="glossary-term-workspace">
+    <Spin :spinning="loading">
+      <Empty
+        v-if="!loading && !term && !errorMessage"
+        data-testid="entity-detail-empty"
+        :description="t('crud.empty')"
+      />
+      <template v-else-if="term">
+        <div class="glossary-term__header" data-testid="glossary-header">
+          <SmBreadcrumb
+            class="glossary-term__crumb"
+            test-id="glossary-breadcrumb"
+            :items="breadcrumbs"
+          />
+          <DomainMismatchAlert
+            :entity-id="term.id"
+            :domains="term.domains"
+          />
+          <div class="glossary-term__title-row">
+            <EntityHeaderTitle
+              :name="term.name"
+              :display-name="term.displayName"
+              :deleted="term.deleted === true"
+            >
+              <template #icon>
+                <EntityStyleIcon :icon-value="term.style?.iconURL" :size="36">
+                  <GlossaryTermIcon :size="36" data-testid="glossary-term-header-icon" />
+                </EntityStyleIcon>
+              </template>
+              <template #badge>
+                <EntityStatusBadge :status="termEntityStatus" />
+              </template>
+              <template #suffix>
+                <LearningIcon page-id="glossaryTerm" />
+              </template>
+            </EntityHeaderTitle>
+            <div class="glossary-term__header-actions">
+      <Dropdown
+        v-if="canAddOnTerm"
+        key="term-add-menu"
+        :trigger="['click']"
       >
-        {{ t('terms.back') }}
-      </Button>
-      <Button key="term-versions" data-testid="term-versions" :disabled="!term" @click="onOpenVersions">{{ t('governance.versions.openVersions') }}</Button>
-      <Button
-        key="term-add-assets"
-        v-if="term && assetPermissions.Create && !assetsAddDisabledMessage"
-        type="primary"
-        data-testid="term-add-assets"
-        @click="handleAddAsset"
-      >
-        {{ t('label.add-entity', { entity: t('label.asset-plural') }) }}
-      </Button>
+        <Button
+          type="primary"
+          size="small"
+          data-testid="glossary-term-add-button-menu"
+        >
+          {{ t('label.add') }}
+        </Button>
+        <template #overlay>
+          <Menu data-testid="glossary-term-add-menu" @click="onTermAddMenu">
+            <Menu.Item key="term">
+              {{ t('label.glossary-term') }}
+            </Menu.Item>
+            <Menu.Item v-if="assetPermissions.Create && !assetsAddDisabledMessage" key="assets">
+              {{ t('label.asset-plural') }}
+            </Menu.Item>
+          </Menu>
+        </template>
+      </Dropdown>
+      <Voting
+        v-if="term"
+        key="term-voting"
+        :votes="term.votes"
+        :current-user-id="currentUserId"
+        @update-vote="onUpdateVote"
+      />
+      <StatItem
+        key="term-versions"
+        :icon="ClockCircleOutlined"
+        :count="term?.version ?? 0"
+        :tooltip="t('label.version-plural-history')"
+        test-id="version-button"
+        :disabled="!term"
+        @click="onOpenVersions"
+      />
       <GovernanceManageMenu
         key="term-manage"
         :items="manageMenuItems"
         :entity-label="t('label.glossary-term')"
       />
-    </template>
-    <template #overview>
-      <GenericTab v-if="widgetLayoutFor('overview') !== null" :layout="widgetLayoutFor('overview') ?? []" page-type="GlossaryTerm">
+            </div>
+          </div>
+        </div>
+
+        <Alert v-if="errorMessage" type="error" show-icon :message="errorMessage" data-testid="entity-detail-error" />
+
+        <Tabs
+          v-if="tabs.length"
+          data-testid="glossary-term-tabs"
+          :active-key="currentTab"
+          @change="(key: string | number) => (activeTab = String(key))"
+        >
+          <template #rightExtra>
+            <Tooltip
+              v-if="isExpandViewSupported"
+              :title="isTabExpanded ? t('label.collapse') : t('label.expand')"
+            >
+              <Button
+                type="text"
+                size="small"
+                data-testid="expand-tab-button"
+                :aria-label="isTabExpanded ? t('label.collapse') : t('label.expand')"
+                @click="toggleTabExpanded"
+              >
+                <AlignRightOutlined :class="{ 'term__expand-icon--expanded': isTabExpanded }" />
+              </Button>
+            </Tooltip>
+          </template>
+          <Tabs.TabPane v-for="tab in tabs" :key="tab.key" force-render>
+            <template #tab>
+              <span :data-testid="tab.testId" class="glossary-term-tab-label-anchor">
+                <template v-if="tab.count !== undefined">
+                  <span class="glossary-term-tab-label">{{ tab.label }}</span>
+                  <span
+                    class="glossary-term-tab-count"
+                    :data-testid="tab.testId ? `${tab.testId}-count` : undefined"
+                  >
+                    {{ tab.count }}
+                  </span>
+                </template>
+                <template v-else>{{ tab.label }}</template>
+              </span>
+            </template>
+    <template v-if="tab.key === 'overview'">
+      <GenericTab v-if="widgetLayoutFor('overview') !== null" :layout="widgetLayoutFor('overview') ?? []" page-type="GlossaryTerm" :is-tab-expanded="isTabExpanded">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && term" data-testid="widget-description">
             <EntityDescriptionCell
@@ -982,13 +1200,13 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
         </template>
       </GenericTab>
     </template>
-    <template #glossary_terms>
+    <template v-else-if="tab.key === 'glossary_terms'">
       <!-- B-15 G-2: the pin terms tab (GlossaryTermUtils buildTermsTab):
            first-level children paged from the server, with nested
            lazy expansion and load-more (GlossaryTermTab). -->
       <GlossaryTermTab v-if="term" :term="term" />
     </template>
-    <template #assets>
+    <template v-else-if="tab.key === 'assets'">
       <!-- B-15 G-1: the pin ASSETS tab (AssetsTabs + EntitySummaryPanel
            in ResizablePanels). The preview panel is the product's
            ExplorePreview in a fixed split beside the list (D-G1-4). -->
@@ -1018,7 +1236,7 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
         </aside>
       </div>
     </template>
-    <template #activity_feed>
+    <template v-else-if="tab.key === 'activity_feed'">
       <ActivityFeedTab
         :active="activeTab === 'activity_feed' || activeTab === 'activity'"
         :activity="activity"
@@ -1028,7 +1246,7 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
         :fqn="term?.fullyQualifiedName || term?.name || ''"
       />
     </template>
-    <template #relations_graph>
+    <template v-else-if="tab.key === 'relations_graph'">
       <!-- B-15: fixed content — official OntologyExplorer scope="term"
            (GlossaryTermUtils buildRelationsGraphTab); the GenericTab +
            residual Empty are gone. The graph loads on first activation
@@ -1043,7 +1261,7 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
         :active="activeTab === 'relations_graph'"
       />
     </template>
-    <template #custom_properties>
+    <template v-else-if="tab.key === 'custom_properties'">
       <div style="margin-bottom: 12px">
         <Button
           data-testid="edit-term-custom-properties"
@@ -1063,7 +1281,7 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
         :on-property-save="onCustomPropertySave"
       />
     </template>
-    <template #data_observability>
+    <template v-else-if="tab.key === 'data_observability'">
       <GenericTab v-if="widgetLayoutFor('data_observability') !== null" :layout="widgetLayoutFor('data_observability') ?? []" page-type="GlossaryTerm">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && term" data-testid="widget-description">
@@ -1184,7 +1402,11 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
         :initial-filters="termDqInitialFilters"
       />
     </template>
-  </EntityDetailShell>
+          </Tabs.TabPane>
+        </Tabs>
+      </template>
+      <Alert v-else-if="errorMessage" type="error" show-icon :message="errorMessage" data-testid="entity-detail-error" />
+    </Spin>
   <!-- Pin GlossaryTermsV1 renderModals: the asset picker lives at page level. -->
   <AssetSelectionModal
     v-if="term && assetModalVisible"
@@ -1255,4 +1477,105 @@ const manageMenuItems = computed<GovernanceManageMenuItem[]>(() => {
     :term="term"
     @moved="onTermMoved"
   />
+
+  <FormModal
+    :open="createTermOpen"
+    :title="t('governance.glossaries.createTermTitle')"
+    :ok-text="t('crud.create')"
+    :cancel-text="t('crud.cancel')"
+    :confirm-loading="creatingTerm"
+    @ok="onCreateChildTerm" @cancel="createTermOpen = false"
+  >
+    <Form layout="vertical">
+      <Form.Item :label="t('crud.name')" required>
+        <Input v-model:value="termForm.name" data-testid="create-term-name" />
+      </Form.Item>
+      <Form.Item :label="t('crud.description')" required>
+        <Input.TextArea v-model:value="termForm.description" data-testid="create-term-description" :rows="3" />
+      </Form.Item>
+      <Form.Item :label="t('crud.displayName')" :extra="t('crud.displayNameHelp')">
+        <Input v-model:value="termForm.displayName" />
+      </Form.Item>
+      <Form.Item :label="t('governance.glossaries.parentTerm')">
+        <Select v-model:value="termForm.parent" allow-clear>
+          <Select.Option
+            v-if="term"
+            :key="term.id"
+            :value="term.fullyQualifiedName || term.name"
+          >
+            {{ entityLabel(term) }}
+          </Select.Option>
+          <Select.Option
+            v-for="item in siblings.filter((candidate) => candidate.id !== term?.id)"
+            :key="item.id"
+            :value="item.fullyQualifiedName || item.name"
+          >
+            {{ entityLabel(item) }}
+          </Select.Option>
+        </Select>
+      </Form.Item>
+      <Form.Item>
+        <Checkbox v-model:checked="termForm.mutuallyExclusive">
+          {{ t('governance.glossaries.exclusiveHint') }}
+        </Checkbox>
+      </Form.Item>
+    </Form>
+  </FormModal>
+</div>
+
 </template>
+
+<style scoped>
+.glossary-term {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.glossary-term__header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.glossary-term__title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: nowrap;
+}
+.glossary-term__header-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 16px;
+}
+.glossary-term__crumb {
+  margin-bottom: 4px;
+}
+.glossary-term__expand-icon--expanded,
+.term__expand-icon--expanded {
+  transform: rotate(180deg);
+}
+.glossary-term-tab-label-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.term-assets-tab-wrap {
+  display: flex;
+  gap: 16px;
+  min-height: 0;
+}
+.term-assets-tab-list {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.term-assets-tab-preview {
+  flex: 0 0 320px;
+  min-width: 0;
+}
+</style>

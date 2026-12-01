@@ -21,7 +21,7 @@ import { notifyCsvJobsRefresh } from './csvJobs';
 import { mapTags } from './entities';
 
 export const GLOSSARY_TERM_FIELDS =
-  'children,relatedTerms,reviewers,owners,tags,usageCount,domains,childrenCount,entityStatus,extension,style';
+  'children,relatedTerms,reviewers,owners,tags,usageCount,domains,childrenCount,entityStatus,extension,style,votes';
 
 function mapStyle(value: unknown): EntityStyle | undefined {
   const style = asRecord(value);
@@ -137,6 +137,19 @@ function mapTermReferences(value: unknown): TermReference[] {
   });
 }
 
+function mapVotes(value: unknown): import('@/types/api').EntityVotes | undefined {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  return {
+    upVotes: asNumber(rec.upVotes),
+    downVotes: asNumber(rec.downVotes),
+    upVoters: mapEntityRefs(rec.upVoters),
+    downVoters: mapEntityRefs(rec.downVoters),
+  };
+}
+
 function mapTerm(raw: Record<string, unknown>): GlossaryTerm | null {
   const id = asString(raw.id);
   const name = asString(raw.name);
@@ -173,6 +186,8 @@ function mapTerm(raw: Record<string, unknown>): GlossaryTerm | null {
     extension: asRecord(raw.extension) ?? undefined,
     status: asString(raw.entityStatus) || asString(raw.status) || undefined,
     style: mapStyle(raw.style),
+    version: asNumber(raw.version) || asString(raw.version) || undefined,
+    votes: mapVotes(raw.votes),
   };
 }
 

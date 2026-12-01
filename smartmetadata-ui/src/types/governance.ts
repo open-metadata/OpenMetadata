@@ -26,6 +26,11 @@ export interface Glossary {
   reviewers: EntityRef[];
   tags: TagRef[];
   domains: EntityRef[];
+  /** Official Entity.version; used by the glossary header version StatItem. */
+  version?: number | string;
+  votes?: import('@/types/api').EntityVotes;
+  /** Official entityStatus when the catalog returns it; the header badge defaults to Approved. */
+  entityStatus?: string;
 }
 
 export interface CreateGlossaryRequest {
@@ -89,6 +94,9 @@ export interface GlossaryTerm {
   conceptMappings?: EntityRef[];
   /** Present when the catalog returns entityStatus; never invent one. */
   status?: string;
+  /** Official Entity.version; used by the term header version StatItem. */
+  version?: number | string;
+  votes?: import('@/types/api').EntityVotes;
 }
 
 export interface CreateGlossaryTermRequest {

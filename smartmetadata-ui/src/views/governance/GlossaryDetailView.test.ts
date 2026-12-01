@@ -114,6 +114,15 @@ describe('GlossaryDetailView', () => {
             paging: { total: 2 },
           });
         }
+        if (
+          url.includes('/v1/permissions/glossary/name/') ||
+          url.includes('/v1/permissions/glossaryTerm')
+        ) {
+          return jsonResponse({
+            resource: url.includes('glossaryTerm') ? 'glossaryTerm' : 'glossary',
+            permissions: [{ operation: 'Create', access: 'allow' }],
+          });
+        }
         if (url.includes('/api/v1/glossaryTerms')) {
           if (url.includes('directChildrenOf=Business.Customer')) {
             if (url.includes('after=c2')) {
@@ -203,19 +212,69 @@ describe('GlossaryDetailView', () => {
     expect(wrapper.text()).toContain('Customer');
     expect(wrapper.text()).toContain('Approved');
     expect(wrapper.text()).toContain('Relations Graph');
-    expect(wrapper.find('[data-testid="create-term"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="add-new-tag-button-header"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="glossary-breadcrumb"]').exists()).toBe(true);
   });
 
-  it('renders the title through PageHeader, not a hand-written title block', async () => {
-    // A19 convergence: breadcrumb + PageHeader carry the title info;
-    // the old level-3 title element is gone.
+  it('renders the official EntityHeaderTitle and top-right header actions', async () => {
+    // Official GlossaryHeader: breadcrumb above, EntityHeaderTitle +
+    // header actions on the same title row. Copy is the official URL
+    // control on EntityHeaderTitle, not a product FQN line.
     const { wrapper } = await mountView();
-    expect(wrapper.find('[data-testid="glossary-page-header"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="glossary-page-header-heading"]').text()).toContain('Business Glossary');
-    expect(wrapper.find('[data-testid="glossary-fqn"]').text()).toContain('Business');
+    expect(wrapper.find('[data-testid="glossary-header"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Business Glossary');
+    expect(wrapper.find('[data-testid="entity-header-copy-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-fqn"]').exists()).toBe(false);
     expect(wrapper.find('.glossary__title').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="add-new-tag-button-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="version-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="up-vote-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="down-vote-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="entity-status-badge"]').text()).toContain('Approved');
+    expect(wrapper.find('[data-testid="glossary-header-icon"]').exists()).toBe(true);
+    wrapper.unmount();
   });
+
+  it('hides the header Add term button without Create permission', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/v1/permissions/')) {
+          return jsonResponse({ resource: 'glossary', permissions: [] });
+        }
+        if (url.includes('/api/v1/glossaries/') && !url.includes('glossaryTerms')) {
+          return jsonResponse({
+            id: 'g1',
+            name: 'Business',
+            displayName: 'Business Glossary',
+            description: 'Core terms',
+            fullyQualifiedName: 'Business',
+            owners: [],
+            reviewers: [],
+            tags: [],
+            domains: [],
+            termCount: 1,
+          });
+        }
+        if (url.includes('/api/v1/glossaries')) {
+          return jsonResponse({
+            data: [{ id: 'g1', name: 'Business', displayName: 'Business Glossary', description: 'Core terms', termCount: 1 }],
+            paging: { total: 1 },
+          });
+        }
+        if (url.includes('/api/v1/glossaryTerms')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+    const { wrapper } = await mountView();
+    expect(wrapper.find('[data-testid="glossary-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="add-new-tag-button-header"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
 
   async function clickTab(wrapper: Awaited<ReturnType<typeof mountView>>['wrapper'], label: string) {
     const tab = wrapper
@@ -614,7 +673,7 @@ describe('GlossaryDetailView persona tab customization (C-4)', () => {
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[data-testid="glossary-tabs"]').exists()).toBe(false);
     expect(wrapper.find('.ant-tabs-nav').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="glossary-page-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-header"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="glossary-rail"]').exists()).toBe(false);
     wrapper.unmount();
   });

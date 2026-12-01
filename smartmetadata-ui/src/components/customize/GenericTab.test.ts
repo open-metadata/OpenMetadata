@@ -23,10 +23,10 @@ function widget(i: string, overrides: Partial<WidgetConfig> = {}): WidgetConfig 
   return { i, x: 0, y: 0, w: 6, h: 2, ...overrides };
 }
 
-function mountTab(layout: WidgetConfig[], pageType = 'Table') {
+function mountTab(layout: WidgetConfig[], pageType = 'Table', extra: Record<string, unknown> = {}) {
   const calls: SlotCall[] = [];
   const wrapper = mount(GenericTab, {
-    props: { layout, pageType },
+    props: { layout, pageType, ...extra },
     slots: {
       widget: (props: SlotCall): VNode => {
         calls.push({ widget: props.widget, contentKey: props.contentKey });
@@ -257,4 +257,29 @@ describe('GenericTab', () => {
     ]);
     expect(wrapper.find('.generic-tab__panel').attributes('style')).toContain('grid-row: 1 / span 5');
   });
+
+  it('hides the right rail and expands the left panel to width 8 when isTabExpanded', () => {
+    const { wrapper, calls } = mountTab(
+      [
+        widget('KnowledgePanel.LeftPanel', {
+          x: 0,
+          y: 0,
+          w: 6,
+          h: 4,
+          children: [widget('KnowledgePanel.Description', { w: 1, h: 2 })],
+        }),
+        widget('KnowledgePanel.Domain', { x: 6, y: 0, w: 2, h: 2 }),
+        widget('KnowledgePanel.Owners', { x: 6, y: 2, w: 2, h: 2 }),
+      ],
+      'Glossary',
+      { isTabExpanded: true },
+    );
+    expect(wrapper.find('[data-testid="KnowledgePanel.Domain"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="KnowledgePanel.Owners"]').exists()).toBe(false);
+    const panel = wrapper.get('[data-testid="KnowledgePanel.LeftPanel"]');
+    expect(panel.attributes('style')).toContain('grid-column: 1 / span 8');
+    expect(calls.map((call) => call.widget.i)).toEqual(['KnowledgePanel.Description']);
+    wrapper.unmount();
+  });
+
 });

@@ -114,16 +114,29 @@ import {
  *   equivalent rule to write.
  */
 
-const props = defineProps<{
-  layout: WidgetConfig[];
-  pageType: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    layout: WidgetConfig[];
+    pageType: string;
+    /** Official GenericProvider isTabExpanded: left panel w=8, hide right rail. */
+    isTabExpanded?: boolean;
+  }>(),
+  { isTabExpanded: false },
+);
 
 defineSlots<{
   widget(props: { widget: WidgetConfig; contentKey: string | null }): unknown;
 }>();
 
-const hasLeftPanel = computed(() => props.layout.some(isLeftPanelWidget));
+const displayLayout = computed(() => {
+  if (!props.isTabExpanded) {
+    return props.layout;
+  }
+  const left = props.layout.find(isLeftPanelWidget);
+  return left ? [{ ...left, w: 8 }] : props.layout;
+});
+
+const hasLeftPanel = computed(() => displayLayout.value.some(isLeftPanelWidget));
 
 const gridStyle = computed(() => ({
   gridTemplateColumns: `repeat(${TAB_GRID_MAX_COLUMNS}, minmax(0, 1fr))`,
@@ -175,7 +188,7 @@ function contentKeyFor(widget: WidgetConfig): string | null {
     :class="{ 'generic-tab--framed': !hasLeftPanel }"
     :style="gridStyle"
   >
-    <template v-for="widget in layout" :key="widget.i">
+    <template v-for="widget in displayLayout" :key="widget.i">
       <div
         v-if="isLeftPanelWidget(widget)"
         :id="widget.i"

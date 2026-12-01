@@ -6,10 +6,15 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import {Alert, Button, Checkbox, Empty, Form, Input, Select, Space, Spin, Table, Tag, Tabs, Typography, message} from 'ant-design-vue';
-import SmIcon from '@/components/shared/SmIcon.vue';
+import {Alert, Button, Checkbox, Empty, Form, Input, Select, Spin, Table, Tag, Tabs, Tooltip, Typography, message} from 'ant-design-vue';
+import { AlignRightOutlined, ClockCircleOutlined } from '@ant-design/icons-vue';
 import SmBreadcrumb from '@/components/shared/SmBreadcrumb.vue';
-import PageHeader from '@/components/shared/PageHeader.vue';
+import EntityHeaderTitle from '@/components/shared/EntityHeaderTitle.vue';
+import EntityStatusBadge from '@/components/shared/EntityStatusBadge.vue';
+import GlossaryIcon from '@/components/shared/GlossaryIcon.vue';
+import DomainMismatchAlert from '@/components/common/DomainMismatchAlert.vue';
+import StatItem from '@/components/shared/StatItem.vue';
+import Voting from '@/components/entity/Voting.vue';
 import SmRichTextEditor from '@/components/shared/SmRichTextEditor.vue';
 import EntityDescriptionCell from '@/components/shared/EntityDescriptionCell.vue';
 import WidgetCertificationTagCell from '@/components/shared/widgets/WidgetCertificationTagCell.vue';
@@ -20,6 +25,9 @@ import WidgetTagsCell from '@/components/shared/widgets/WidgetTagsCell.vue';
 import WidgetTierCell from '@/components/shared/widgets/WidgetTierCell.vue';
 import { useEntityPermissions } from '@/composables/useEntityPermissions';
 import { usePermissionStore } from '@/stores/permissions';
+import { useAuthStore } from '@/stores/auth';
+import { voteAsset, type VoteType } from '@/api/votes';
+import { checkIfExpandViewSupported } from '@/composables/checkIfExpandViewSupported';
 import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import FormModal from '@/components/shared/FormModal.vue';
 import { deleteGlossary, exportGlossaryInCSVFormat, getGlossary, patchGlossary, updateGlossary } from '@/api/glossaries';
@@ -74,6 +82,28 @@ const residualNotes = ref<string[]>([]);
 const glossary = ref<Glossary | null>(null);
 const terms = ref<GlossaryTerm[]>([]);
 const { activeTab } = useOfficialGlossaryTab(GlossaryTabs.TERMS, GLOSSARY_TAB_ALIASES);
+
+const isTabExpanded = ref(false);
+function toggleTabExpanded(): void {
+  isTabExpanded.value = !isTabExpanded.value;
+}
+const isExpandViewSupported = computed(() =>
+  checkIfExpandViewSupported('Glossary', activeTab.value, glossaryTabs.value[0]?.key),
+);
+const currentUserId = computed(() => useAuthStore().user?.id);
+
+async function onUpdateVote(updatedVoteType: VoteType): Promise<void> {
+  if (!glossary.value) {
+    return;
+  }
+  try {
+    await voteAsset('glossary', glossary.value.id, updatedVoteType);
+    glossary.value = await getGlossary(glossary.value.id);
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
 
 function isActivityTab(key: string): boolean {
   return key === GlossaryTabs.ACTIVITY_FEED || key === 'activity';
@@ -151,6 +181,23 @@ const canExportGlossary = computed(
 const canRenameGlossary = computed(
   () => permissionStore.isAdminUser || glossaryPermissions.canEditDisplayName.value,
 );
+
+/** Official Create on glossaryTerm (GlossaryHeader createGlossaryTermPermission). */
+const glossaryTermCreatePermission = ref(false);
+async function loadGlossaryTermCreatePermission(): Promise<void> {
+  try {
+    const ops = await permissionStore.getResourcePermission('glossaryTerm');
+    glossaryTermCreatePermission.value = ops.Create === true;
+  } catch {
+    glossaryTermCreatePermission.value = false;
+  }
+}
+/** Official createButtons gate: permissions.Create || createGlossaryTermPermission. */
+const canAddGlossaryTerm = computed(
+  () => glossaryPermissions.canCreate.value || glossaryTermCreatePermission.value,
+);
+/** Official EntityStatusBadge: selectedData.entityStatus ?? Approved. */
+const glossaryEntityStatus = computed(() => glossary.value?.entityStatus ?? 'Approved');
 const isExporting = ref(false);
 const isRenameOpen = ref(false);
 const isOntologyImportOpen = ref(false);
@@ -574,19 +621,6 @@ async function ensureSelection(): Promise<void> {
   terms.value = [];
 }
 
-async function copyFqn(): Promise<void> {
-  const fqn = glossary.value?.fullyQualifiedName || glossary.value?.name;
-  if (!fqn || !navigator.clipboard?.writeText) {
-    message.info(t('governance.glossaries.copyUnavailable'));
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(fqn);
-    message.success(t('governance.glossaries.copied'));
-  } catch {
-    message.info(t('governance.glossaries.copyUnavailable'));
-  }
-}
 
 async function onDeleteGlossary(): Promise<void> {
   if (!glossary.value) {
@@ -814,6 +848,7 @@ watch(
 
 onMounted(() => {
   void ensureSelection();
+  void loadGlossaryTermCreatePermission();
   void loadGovernanceCatalog()
     .then((loaded) => {
       catalog.value = loaded;
@@ -832,51 +867,61 @@ onMounted(() => {
           :description="t('governance.glossaries.selectOrCreate')"
         />
         <template v-else-if="glossary">
-          <div class="glossary__header">
-            <div class="glossary__title-block">
-              <!-- A19: the hand-written Breadcrumb + level-3 title block
-                   converges into the single PageHeader (D5:收敛，不豁免),
-                   following the GlossaryTermDetailView precedent. The
-                   breadcrumb keeps its testid via SmBreadcrumb; the FQN
-                   line (with its copy button) moves into PageHeader's
-                   `below` slot, so no title information is lost. -->
-              <SmBreadcrumb
-                class="glossary__crumb"
-                test-id="glossary-breadcrumb"
-                :items="[
-                  { label: t('nav.glossaries'), routeName: 'governance-glossaries' },
-                  { label: entityLabel(glossary) },
-                ]"
-              />
-              <PageHeader :header="entityLabel(glossary)" test-id="glossary-page-header">
-                <template #below>
-                  <div class="glossary__fqn">
-                    <Typography.Text type="secondary" data-testid="glossary-fqn">
-                      {{ glossary.fullyQualifiedName || glossary.name }}
-                    </Typography.Text>
-                    <Button
-                      type="text"
-                      size="small"
-                      data-testid="glossary-copy-fqn"
-                      :aria-label="t('governance.glossaries.copyFqn')"
-                      @click="copyFqn"
-                    >
-                      <SmIcon icon-key="action-copy" />
-                    </Button>
-                  </div>
+          <div class="glossary__header" data-testid="glossary-header">
+            <SmBreadcrumb
+              class="glossary__crumb"
+              test-id="glossary-breadcrumb"
+              :items="[
+                { label: t('nav.glossaries'), routeName: 'governance-glossaries' },
+                { label: entityLabel(glossary) },
+              ]"
+            />
+            <DomainMismatchAlert
+              v-if="glossary.id"
+              :entity-id="glossary.id"
+              :domains="glossary.domains"
+            />
+            <div class="glossary__title-row">
+              <EntityHeaderTitle
+                :name="glossary.name"
+                :display-name="glossary.displayName"
+                :deleted="glossary.deleted === true"
+              >
+                <template #icon>
+                  <GlossaryIcon :size="36" data-testid="glossary-header-icon" />
                 </template>
-              </PageHeader>
+                <template #badge>
+                  <EntityStatusBadge :status="glossaryEntityStatus" />
+                </template>
+              </EntityHeaderTitle>
+              <div class="glossary__header-actions">
+                <Button
+                  v-if="canAddGlossaryTerm"
+                  type="primary"
+                  size="small"
+                  data-testid="add-new-tag-button-header"
+                  @click="openCreateTerm()"
+                >
+                  {{ t('label.add-entity', { entity: t('label.term-lowercase') }) }}
+                </Button>
+                <Voting
+                  :votes="glossary.votes"
+                  :current-user-id="currentUserId"
+                  @update-vote="onUpdateVote"
+                />
+                <StatItem
+                  :icon="ClockCircleOutlined"
+                  :count="glossary.version ?? 0"
+                  :tooltip="t('label.version-plural-history')"
+                  test-id="version-button"
+                  @click="onOpenVersions"
+                />
+                <GovernanceManageMenu
+                  :items="manageMenuItems"
+                  :entity-label="t('label.glossary')"
+                />
+              </div>
             </div>
-            <Space>
-              <Button type="primary" data-testid="create-term" @click="openCreateTerm()">
-                {{ t('governance.glossaries.addTerm') }}
-              </Button>
-              <Button data-testid="glossary-versions" @click="onOpenVersions">{{ t('governance.versions.openVersions') }}</Button>
-              <GovernanceManageMenu
-                :items="manageMenuItems"
-                :entity-label="t('label.glossary')"
-              />
-            </Space>
           </div>
 
           <Alert
@@ -890,13 +935,29 @@ onMounted(() => {
           <Alert v-if="detailError" type="error" show-icon :message="detailError" class="glossary__alert" />
 
           <Tabs v-if="glossaryTabs.length" v-model:active-key="activeTab" data-testid="glossary-tabs">
+            <template #rightExtra>
+              <Tooltip
+                v-if="isExpandViewSupported"
+                :title="isTabExpanded ? t('label.collapse') : t('label.expand')"
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  data-testid="expand-tab-button"
+                  :aria-label="isTabExpanded ? t('label.collapse') : t('label.expand')"
+                  @click="toggleTabExpanded"
+                >
+                  <AlignRightOutlined :class="{ 'glossary__expand-icon--expanded': isTabExpanded }" />
+                </Button>
+              </Tooltip>
+            </template>
             <Tabs.TabPane
               v-for="tab in glossaryTabs"
               :key="tab.key"
               :tab="tab.label"
               :data-testid="`glossary-tab-${tab.key}`"
             >
-              <GenericTab v-if="widgetLayoutFor(tab.key) !== null" :layout="widgetLayoutFor(tab.key) ?? []" page-type="Glossary">
+              <GenericTab v-if="widgetLayoutFor(tab.key) !== null" :layout="widgetLayoutFor(tab.key) ?? []" page-type="Glossary" :is-tab-expanded="isTabExpanded">
                 <template #widget="{ contentKey, widget }">
                   <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && glossary" data-testid="widget-description">
                     <EntityDescriptionCell
@@ -919,7 +980,7 @@ onMounted(() => {
                     />
                   </div>
                   <div v-else-if="contentKey === DetailWidgetKeys.DOMAIN && glossary" data-testid="widget-domain">
-                    <Typography.Text strong>{{ t('governance.glossaries.railDomain') }}</Typography.Text>
+                    <Typography.Text strong>{{ t('label.domain') }}</Typography.Text>
                     <WidgetDomainCell
                       :domains="glossary.domains"
                       :options="catalog.domains"
@@ -928,7 +989,7 @@ onMounted(() => {
                     />
                   </div>
                   <div v-else-if="contentKey === DetailWidgetKeys.OWNERS && glossary" data-testid="widget-owners">
-                    <Typography.Text strong>{{ t('governance.glossaries.railOwners') }}</Typography.Text>
+                    <Typography.Text strong>{{ t('label.owner-plural') }}</Typography.Text>
                     <WidgetOwnersCell
                       :owners="glossary.owners"
                       :options="catalog.owners"
@@ -937,7 +998,7 @@ onMounted(() => {
                     />
                   </div>
                   <div v-else-if="contentKey === DetailWidgetKeys.REVIEWER && glossary" data-testid="widget-reviewer">
-                    <Typography.Text strong>{{ t('governance.glossaries.railReviewers') }}</Typography.Text>
+                    <Typography.Text strong>{{ t('label.reviewer-plural') }}</Typography.Text>
                     <WidgetReviewerCell
                       :reviewers="glossary.reviewers"
                       :options="catalog.owners"
@@ -946,7 +1007,7 @@ onMounted(() => {
                     />
                   </div>
                   <div v-else-if="contentKey === DetailWidgetKeys.TAGS && glossary" data-testid="widget-tags">
-                    <Typography.Text strong>{{ t('governance.glossaries.railTags') }}</Typography.Text>
+                    <Typography.Text strong>{{ t('label.tag-plural') }}</Typography.Text>
                     <WidgetTagsCell
                       tag-type="Classification"
                       :tags="glossary.tags ?? []"
@@ -1166,10 +1227,25 @@ onMounted(() => {
 }
 .glossary__header {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.glossary__title-row {
+  display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: 16px;
+}
+.glossary__header-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 16px;
+}
+.glossary__expand-icon--expanded {
+  transform: rotate(180deg);
 }
 .glossary__crumb {
   margin-bottom: 4px;

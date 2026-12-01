@@ -2,6 +2,9 @@
  * Official DataAssetsVersionHeader: empty tier is the no-tier label,
  * never the string "[object Object]".
  */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
@@ -82,6 +85,24 @@ describe('DataAssetsVersionHeader', () => {
     expect(wrapper.find('.data-assets-version-header__actions').exists()).toBe(true);
     expect(wrapper.findAll('[data-testid="version-extra-info"]').length).toBeGreaterThan(0);
     expect(wrapper.text()).toContain('Partitions');
+    wrapper.unmount();
+  });
+
+  it('keeps the exit-version button in the 12.5% column without a wrapping column gap', () => {
+    const source = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'DataAssetsVersionHeader.vue'),
+      'utf8',
+    );
+    // Official gutter does not add a column gap on top of 87.5% + 12.5%.
+    // Assert the stylesheet contract: jsdom does not apply scoped SFC flex-basis.
+    expect(source).toContain('flex: 0 0 12.5%');
+    expect(source).toContain('column-gap: 0');
+    expect(source).toMatch(/justify-content:\s*flex-end/);
+    const wrapper = mountHeader();
+    const button = wrapper.get('[data-testid="version-button"]');
+    expect(button.text()).toContain('0.2');
+    expect(button.classes()).toContain('data-assets-version-header__exit');
+    expect(button.element.closest('.data-assets-version-header__actions')).not.toBeNull();
     wrapper.unmount();
   });
 });

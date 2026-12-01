@@ -383,12 +383,30 @@ export function resolveVersionsPath(entityType: string, id: string): string | nu
  * collection has a server updateVote (EntityResource generic), so the
  * collection map is the single source — no per-type enumeration here.
  */
+/**
+ * Official glossary / glossaryTerm vote collections (glossaryAPI
+ * updateGlossaryVotes / updateGlossaryTermVotes). These entity types stay
+ * off DETAIL_ENDPOINTS (governance routes), but still have a server
+ * updateVote endpoint.
+ */
+const GOVERNANCE_VOTE_COLLECTIONS: Record<string, string> = {
+  glossary: 'glossaries',
+  glossaryTerm: 'glossaryTerms',
+};
+
 export function resolveVotePath(entityType: string, id: string): string | null {
-  const spec = DETAIL_ENDPOINTS[entityType];
-  if (!spec || !id) {
+  if (!id) {
     return null;
   }
-  return `/v1/${spec.collection}/${encodeURIComponent(id)}/vote`;
+  const spec = DETAIL_ENDPOINTS[entityType];
+  if (spec) {
+    return `/v1/${spec.collection}/${encodeURIComponent(id)}/vote`;
+  }
+  const collection = GOVERNANCE_VOTE_COLLECTIONS[entityType];
+  if (collection) {
+    return `/v1/${collection}/${encodeURIComponent(id)}/vote`;
+  }
+  return null;
 }
 
 /**

@@ -161,6 +161,7 @@ describe('GlossaryTermDetailView tabs + widget grid (B-7)', () => {
         { path: '/governance/glossaries', name: 'governance-glossaries', component: { template: '<div>list</div>' } },
         { path: '/governance/glossaries/:id', name: 'governance-glossary', component: { template: '<div>glossary</div>' } },
         { path: '/governance/terms/:id', name: 'governance-term', component: { template: '<div>term</div>' } },
+        { path: '/glossary/:fqn', name: 'glossary-official', component: { template: '<div>official</div>' } },
       ],
     });
     await router.push('/governance/terms/term1');
@@ -208,10 +209,14 @@ describe('GlossaryTermDetailView tabs + widget grid (B-7)', () => {
       'Custom Properties',
       'Data Observability',
     ]);
-    expect(wrapper.find('[data-testid="term-status"]').text()).toContain('Approved');
+    expect(wrapper.find('[data-testid="entity-status-badge"]').text()).toContain('Approved');
+    expect(wrapper.find('[data-testid="entity-detail-shell"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="glossary-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="entity-header-copy-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-fqn"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="term-children-table"]').text()).toContain('ARR');
     expect(wrapper.find('[data-testid="term-assets-tab"]').text()).toContain('orders');
-    expect(wrapper.find('[data-testid="term-versions"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="version-button"]').exists()).toBe(true);
     const manage = wrapper.find('[data-testid="manage-button"]');
     expect(manage.exists()).toBe(true);
     await manage.trigger('click');
@@ -511,6 +516,8 @@ describe('GlossaryTermDetailView description gate (D-4)', () => {
       routes: [
         { path: '/governance/terms', name: 'governance-terms', component: { template: '<div>list</div>' } },
         { path: '/governance/terms/:id', name: 'governance-term', component: GlossaryTermDetailView, props: true },
+        { path: '/governance/glossaries', name: 'governance-glossaries', component: { template: '<div>list</div>' } },
+        { path: '/glossary/:fqn', name: 'glossary-official', component: { template: '<div>official</div>' } },
       ],
     });
     await router.push('/governance/terms/term1');
@@ -660,6 +667,7 @@ describe('GlossaryTermDetailView custom properties (B-15)', () => {
         { path: '/governance/glossaries', name: 'governance-glossaries', component: { template: '<div>list</div>' } },
         { path: '/governance/glossaries/:id', name: 'governance-glossary', component: { template: '<div>glossary</div>' } },
         { path: '/governance/terms/:id', name: 'governance-term', component: { template: '<div>term</div>' } },
+        { path: '/glossary/:fqn', name: 'glossary-official', component: { template: '<div>official</div>' } },
       ],
     });
     await router.push('/governance/terms/term1');
@@ -921,3 +929,145 @@ describe('GlossaryTermDetailView custom properties (B-15)', () => {
     wrapper.unmount();
   });
 });
+
+describe('GlossaryTermDetailView official header and create-term (M2-M4)', () => {
+  function jsonTerm(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'term1',
+      name: 'revenue',
+      displayName: 'Revenue',
+      description: 'Money in',
+      fullyQualifiedName: 'Business.revenue',
+      glossary: { id: 'g1', name: 'Business', displayName: 'Business', fullyQualifiedName: 'Business' },
+      relatedTerms: [],
+      owners: [],
+      reviewers: [],
+      domains: [],
+      synonyms: [],
+      references: [],
+      tags: [],
+      children: [],
+      entityStatus: 'Approved',
+      ...overrides,
+    };
+  }
+
+  function stubFetch(options: { term?: Record<string, unknown>; operations?: Array<{ operation: string; access: string }> } = {}) {
+    const term = jsonTerm(options.term);
+    const operations = options.operations ?? [
+      { operation: 'Create', access: 'allow' },
+      { operation: 'EditAll', access: 'allow' },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+        if (url.includes('/v1/permissions/')) {
+          return jsonResponse({ resource: 'glossaryTerm', permissions: operations });
+        }
+        if (method === 'POST' && url.includes('/api/v1/glossaryTerms')) {
+          return jsonResponse({
+            id: 'new1',
+            name: 'arr',
+            fullyQualifiedName: 'Business.revenue.arr',
+            entityStatus: 'Approved',
+          });
+        }
+        if (url.includes('/api/v1/glossaryTerms/term1')) {
+          return jsonResponse(term);
+        }
+        if (url.includes('/api/v1/glossaryTerms')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        if (url.includes('/v1/search/query')) {
+          return jsonResponse({ hits: { total: { value: 0 }, hits: [] }, aggregations: {} });
+        }
+        if (url.includes('/api/v1/activity/entity/glossaryTerm/') || url.includes('/api/v1/conversations')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+  }
+
+  async function mountTerm() {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/governance/glossaries', name: 'governance-glossaries', component: { template: '<div>list</div>' } },
+        { path: '/governance/glossaries/:id', name: 'governance-glossary', component: { template: '<div>glossary</div>' } },
+        { path: '/governance/terms/:id', name: 'governance-term', component: { template: '<div>term</div>' } },
+        { path: '/glossary/:fqn', name: 'glossary-official', component: { template: '<div>official</div>' } },
+      ],
+    });
+    await router.push('/governance/terms/term1');
+    await router.isReady();
+    const wrapper = mount(GlossaryTermDetailView, {
+      props: { id: 'term1' },
+      attachTo: document.body,
+      global: { plugins: [pinia, router, Antd, createTestI18n()] },
+    });
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+    return { wrapper };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    document.body.innerHTML = '';
+  });
+
+  it('renders the official title row without EntityDetailShell or an FQN subtitle', async () => {
+    stubFetch();
+    const { wrapper } = await mountTerm();
+    expect(wrapper.find('[data-testid="entity-detail-shell"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="glossary-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="entity-header-display-name"]').text()).toContain('Revenue');
+    expect(wrapper.find('[data-testid="entity-header-copy-button"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="entity-status-badge"]').text()).toContain('Approved');
+    expect(wrapper.find('[data-testid="glossary-fqn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="glossary-term-add-button-menu"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('defaults a missing entityStatus to Approved so the Add menu still renders', async () => {
+    stubFetch({ term: { entityStatus: undefined, status: undefined } });
+    const { wrapper } = await mountTerm();
+    expect(wrapper.find('[data-testid="entity-status-badge"]').text()).toContain('Approved');
+    expect(wrapper.find('[data-testid="glossary-term-add-button-menu"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('opens the create-term flow from the official glossary-term Add menu item', async () => {
+    stubFetch();
+    const { wrapper } = await mountTerm();
+    const addButton = wrapper.find('[data-testid="glossary-term-add-button-menu"]');
+    expect(addButton.exists()).toBe(true);
+    (addButton.element as HTMLElement).click();
+    await flushPromises();
+    const termItem = Array.from(document.body.querySelectorAll('[data-testid="glossary-term-add-menu"] [role="menuitem"], [data-testid="glossary-term-add-menu"] .ant-dropdown-menu-item, .ant-dropdown-menu-item')).find(
+      (node) => (node.textContent || '').includes('Glossary Term'),
+    ) as HTMLElement | undefined;
+    expect(termItem).toBeDefined();
+    termItem!.click();
+    await flushPromises();
+    // FormModal teleports to document.body; this must open the create flow,
+    // not only switch to the glossary_terms tab.
+    expect(document.body.querySelector('[data-testid="create-term-name"]')).not.toBeNull();
+    expect(wrapper.find('[data-testid="term-children-table"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('hides the Add menu without Create permission', async () => {
+    stubFetch({ operations: [{ operation: 'EditAll', access: 'allow' }] });
+    const { wrapper } = await mountTerm();
+    expect(wrapper.find('[data-testid="glossary-term-add-button-menu"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
