@@ -93,18 +93,23 @@ describe('Test Retention Period Component', () => {
     expect(mockOnUpdate).toHaveBeenCalledWith('69 days and 16 hours');
   });
 
-  it('flags a value that is not a duration and does not save it', async () => {
+  it('flags a value that is not a duration once the field is left, and does not save it', async () => {
     renderRetentionPeriod();
     openEditor();
-
-    fireEvent.change(screen.getByTestId('retention-period-input'), {
-      target: { value: 'forever-ish' },
-    });
+    const input = screen.getByTestId('retention-period-input');
 
     expect(
       screen.getByText('message.retention-period-invalid')
     ).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'forever-ish' } });
+
+    expect(input).not.toHaveAttribute('aria-invalid');
     expect(screen.getByTestId('save-button')).toBeDisabled();
+
+    fireEvent.blur(input);
+
+    expect(input).toHaveAttribute('aria-invalid', 'true');
 
     await act(async () => {
       fireEvent.submit(screen.getByTestId('retention-period-form'));
@@ -117,13 +122,11 @@ describe('Test Retention Period Component', () => {
     renderRetentionPeriod();
     openEditor();
 
-    fireEvent.change(screen.getByTestId('retention-period-input'), {
-      target: { value: '  P23DT23H ' },
-    });
+    const input = screen.getByTestId('retention-period-input');
+    fireEvent.change(input, { target: { value: '  P23DT23H ' } });
+    fireEvent.blur(input);
 
-    expect(
-      screen.queryByText('message.retention-period-invalid')
-    ).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute('aria-invalid');
 
     await act(async () => {
       fireEvent.click(screen.getByText('label.save'));

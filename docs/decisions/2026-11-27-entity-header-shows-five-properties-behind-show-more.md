@@ -46,4 +46,5 @@ properties in and out of view on every entity page, so revisit it only with the 
 
 **v3, 2026-12-01.** The collapsed row spaces cells 32px apart, not 24px, so six short values do not
 read as one cramped line. The expanded grid keeps 24px between its columns, which are already at
-least 200px wide.
+least 200px wide. A cell is at most 160px wide, not 240px: with the side navigation open on a
+1280px screen, one long owner at 240px pushed the sixth cell onto a second line.

@@ -90,17 +90,20 @@ const RetentionPeriod = ({
   const [value, setValue] = useState(retentionPeriod);
   const [isLoading, setIsLoading] = useState(false);
   const [isEdit, setIsEdit] = useState(false);
+  const [isTouched, setIsTouched] = useState(false);
   const isValid = isValidRetentionPeriod(value);
 
   const onCancel = useCallback(() => setIsEdit(false), []);
 
   const handleOpenChange = (isOpen: boolean) => {
     setValue(retentionPeriod);
+    setIsTouched(false);
     setIsEdit(isOpen);
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setIsTouched(true);
     if (!isValid) {
       return;
     }
@@ -142,13 +145,12 @@ const RetentionPeriod = ({
                   {t('message.retention-period-description')}
                 </Alert>
                 <Input
-                  hint={
-                    isValid ? undefined : t('message.retention-period-invalid')
-                  }
+                  hint={t('message.retention-period-invalid')}
                   inputDataTestId="retention-period-input"
-                  isInvalid={!isValid}
+                  isInvalid={isTouched && !isValid}
                   label={t('label.retention-period')}
                   value={value ?? ''}
+                  onBlur={() => setIsTouched(true)}
                   onChange={setValue}
                 />
               </form>

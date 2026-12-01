@@ -47,7 +47,7 @@ const HeaderPropertyField = ({ property }: { property: HeaderProperty }) => {
 
   return (
     <Box
-      className="tw:max-w-60 tw:min-w-0"
+      className="tw:max-w-40 tw:min-w-0"
       data-testid={testId}
       direction="col"
       gap={1}>
