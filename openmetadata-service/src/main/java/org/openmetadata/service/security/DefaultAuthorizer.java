@@ -171,8 +171,14 @@ public class DefaultAuthorizer implements Authorizer {
       SubjectContext subjectContext,
       OperationContext operationContext,
       ResourceContextInterface resourceContext) {
-    if (!subjectContext.isAdmin() && !isReviewer(resourceContext, subjectContext)) {
-      PolicyEvaluator.hasPermission(subjectContext, resourceContext, operationContext);
+    if (!subjectContext.isAdmin()) {
+      // A reviewer needs no Allow rule on the entity it reviews, but an explicit Deny still refuses
+      // it (ADR:2026-12-01-an-explicit-deny-applies-to-reviewers).
+      PolicyEvaluator.hasPermission(
+          subjectContext,
+          resourceContext,
+          operationContext,
+          isReviewer(resourceContext, subjectContext));
     }
   }
 
