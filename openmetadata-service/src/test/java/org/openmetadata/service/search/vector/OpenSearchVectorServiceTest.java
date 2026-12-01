@@ -1098,11 +1098,53 @@ class OpenSearchVectorServiceTest {
         new ObjectMapper()
             .readTree((String) method.invoke(vectorService, MAPPER.createObjectNode()));
 
-    assertEquals(8, body.path("_meta").path("chunkDocVersion").asInt());
+    assertEquals(
+        VectorDocBuilder.CHUNK_DOC_VERSION, body.path("_meta").path("chunkDocVersion").asInt());
     assertEquals("keyword", body.path("properties").path("entityStatus").path("type").asText());
     assertEquals("keyword", body.path("properties").path("memoryScope").path("type").asText());
     assertEquals("keyword", body.path("properties").path("memoryType").path("type").asText());
     assertEquals("boolean", body.path("properties").path("pinned").path("type").asText());
+    assertEquals("keyword", body.path("properties").path("policyTags").path("type").asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("domains")
+            .path("properties")
+            .path("id")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("domains")
+            .path("properties")
+            .path("fullyQualifiedName")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("owners")
+            .path("properties")
+            .path("type")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("reviewers")
+            .path("properties")
+            .path("id")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("service")
+            .path("properties")
+            .path("id")
+            .path("type")
+            .asText());
   }
 
   @Test

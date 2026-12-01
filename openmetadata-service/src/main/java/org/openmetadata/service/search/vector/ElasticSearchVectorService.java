@@ -45,7 +45,9 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
         client,
         embeddingClient,
         knnNumCandidatesMultiplier,
-        VectorSearchMemoryAccess::readableAnchorIds);
+        VectorSearchMemoryAccess::readableAnchorIds,
+        VectorSearchRbacFilter::forElastic,
+        ChunkIndexCleanup.forCluster());
   }
 
   /** {@code cleanup} is what the chunk index is checked against, and runs its cleanups. */
@@ -56,6 +58,7 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
         embeddingClient,
         VectorSearchQueryBuilder.DEFAULT_KNN_NUM_CANDIDATES_MULTIPLIER,
         VectorSearchMemoryAccess::readableAnchorIds,
+        VectorSearchRbacFilter::forElastic,
         cleanup);
   }
 
@@ -69,6 +72,22 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
         embeddingClient,
         knnNumCandidatesMultiplier,
         readableAnchors,
+        ignored -> null,
+        ChunkIndexCleanup.forCluster());
+  }
+
+  ElasticSearchVectorService(
+      ElasticsearchClient client,
+      EmbeddingClient embeddingClient,
+      int knnNumCandidatesMultiplier,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter) {
+    this(
+        client,
+        embeddingClient,
+        knnNumCandidatesMultiplier,
+        readableAnchors,
+        rbacFilter,
         ChunkIndexCleanup.forCluster());
   }
 
@@ -77,8 +96,9 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
       EmbeddingClient embeddingClient,
       int knnNumCandidatesMultiplier,
       Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter,
       ChunkIndexCleanup cleanup) {
-    super(embeddingClient, readableAnchors, Clock.systemUTC(), cleanup);
+    super(embeddingClient, readableAnchors, rbacFilter, Clock.systemUTC(), cleanup);
     this.restClient = extractRestClient(client);
     this.knnNumCandidatesMultiplier =
         knnNumCandidatesMultiplier > 0
@@ -164,16 +184,22 @@ public class ElasticSearchVectorService extends AbstractVectorIndexService {
 
   @Override
   protected String buildKnnSearch(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     return VectorSearchQueryBuilder.buildNativeESQuery(
-        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds);
+        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds, rbacFilterJson);
   }
 
   @Override
   protected String buildKnnQueryClause(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     return VectorSearchQueryBuilder.buildNativeESQueryClause(
-        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds);
+        vector, parameters, knnNumCandidatesMultiplier, readableAnchorIds, rbacFilterJson);
   }
 
   @Override

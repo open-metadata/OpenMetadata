@@ -40,6 +40,7 @@ import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
@@ -58,7 +59,7 @@ public class VectorDocBuilder {
    * embedding-reuse backfill on the next Search Reindex — without forcing a re-embed (the
    * fingerprint is deliberately left untouched, see {@link #computeFingerprintForEntity}).
    */
-  public static final int CHUNK_DOC_VERSION = 8;
+  public static final int CHUNK_DOC_VERSION = 9;
 
   /**
    * Upper bound on the denormalized {@code description} copied onto each chunk doc. The full body
@@ -400,6 +401,16 @@ public class VectorDocBuilder {
     if (!owners.isEmpty()) {
       fields.put("owners", owners);
     }
+    List<Map<String, Object>> reviewers = reviewerIdObjects(entity);
+    if (!reviewers.isEmpty()) {
+      fields.put("reviewers", reviewers);
+    }
+    if (entity instanceof Table table) {
+      List<String> policyTags = SearchIndexUtils.policyTagFqns(table);
+      if (!policyTags.isEmpty()) {
+        fields.put("policyTags", policyTags);
+      }
+    }
     addReferenceField(fields, entity, "service", "getService");
     addReferenceField(fields, entity, "database", "getDatabase");
     addReferenceField(fields, entity, "databaseSchema", "getDatabaseSchema");
@@ -507,9 +518,9 @@ public class VectorDocBuilder {
   }
 
   /**
-   * Owners as {@code {name, id}}. The id is required because the context memory visibility filter
-   * matches an owner on nested {@code owners.id}, the same field the entity indices carry; name
-   * alone would make an owner unable to find their own restricted memory.
+   * Owners as {@code {name, id, type}}. {@code id} and {@code type} are required so RBAC policy
+   * pushdown and context memory visibility match owners on nested {@code owners.id} and {@code
+   * owners.type} identically to the entity indices.
    */
   private static List<Map<String, Object>> ownerNameObjects(EntityInterface<?> entity) {
     List<Map<String, Object>> owners = new ArrayList<>();
@@ -521,6 +532,7 @@ public class VectorDocBuilder {
       if (owner.getId() != null) {
         ownerFields.put("id", owner.getId().toString());
       }
+      putIfPresent(ownerFields, "type", owner.getType());
       if (!ownerFields.isEmpty()) {
         owners.add(ownerFields);
       }
@@ -528,11 +540,23 @@ public class VectorDocBuilder {
     return owners;
   }
 
+  private static List<Map<String, Object>> reviewerIdObjects(EntityInterface<?> entity) {
+    List<Map<String, Object>> reviewers = new ArrayList<>();
+    List<EntityReference> reviewerRefs =
+        entity.getReviewers() != null ? entity.getReviewers() : Collections.emptyList();
+    for (EntityReference reviewer : reviewerRefs) {
+      if (reviewer.getId() != null) {
+        reviewers.add(Map.of("id", reviewer.getId().toString()));
+      }
+    }
+    return reviewers;
+  }
+
   /**
    * Reflectively read a container reference ({@code getService}/{@code getDatabase}/
-   * {@code getDatabaseSchema}) and copy its {@code name}/{@code displayName} onto the chunk doc, so
-   * NLQ service/database/schema filters match. The getter is only present on the entity types that
-   * have it; absence is a no-op.
+   * {@code getDatabaseSchema}) and copy its {@code id}/{@code name}/{@code displayName} onto the
+   * chunk doc, so NLQ and RBAC service/database/schema filters match. The getter is only present on
+   * the entity types that have it; absence is a no-op.
    */
   private static void addReferenceField(
       Map<String, Object> fields, EntityInterface<?> entity, String key, String getter) {
@@ -541,6 +565,9 @@ public class VectorDocBuilder {
       Object result = method.invoke(entity);
       if (result instanceof EntityReference ref) {
         Map<String, Object> value = new HashMap<>();
+        if (ref.getId() != null) {
+          value.put("id", ref.getId().toString());
+        }
         putIfPresent(value, "name", ref.getName());
         putIfPresent(value, "displayName", ref.getDisplayName());
         if (!value.isEmpty()) {
@@ -578,8 +605,14 @@ public class VectorDocBuilder {
     List<EntityReference> domainRefs =
         entity.getDomains() != null ? entity.getDomains() : Collections.emptyList();
     for (EntityReference domain : domainRefs) {
-      if (domain.getName() != null) {
-        domains.add(Map.of("name", domain.getName()));
+      Map<String, Object> domainFields = new HashMap<>();
+      if (domain.getId() != null) {
+        domainFields.put("id", domain.getId().toString());
+      }
+      putIfPresent(domainFields, "name", domain.getName());
+      putIfPresent(domainFields, "fullyQualifiedName", domain.getFullyQualifiedName());
+      if (!domainFields.isEmpty()) {
+        domains.add(domainFields);
       }
     }
     return domains;

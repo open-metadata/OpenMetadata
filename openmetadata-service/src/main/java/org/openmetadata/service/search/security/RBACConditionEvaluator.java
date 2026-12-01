@@ -60,6 +60,20 @@ public class RBACConditionEvaluator {
   public RBACConditionEvaluator(QueryBuilderFactory queryBuilderFactory) {
     this(
         queryBuilderFactory,
+        SearchPolicyPushdown.Target.ENTITY_INDEX,
+        RBACConditionEvaluator::resolveTeamTree,
+        RBACConditionEvaluator::resolveTeamDenies);
+  }
+
+  /**
+   * Creates an evaluator targeting the vector / chunk aliases ({@code dataAssetEmbeddings}, {@code
+   * ontologyTerms}), matching resources via {@code entityType} and entity ids via {@code
+   * id.keyword} or {@code parentId}.
+   */
+  public static RBACConditionEvaluator forVectorIndex(QueryBuilderFactory queryBuilderFactory) {
+    return new RBACConditionEvaluator(
+        queryBuilderFactory,
+        SearchPolicyPushdown.Target.VECTOR_INDEX,
         RBACConditionEvaluator::resolveTeamTree,
         RBACConditionEvaluator::resolveTeamDenies);
   }
@@ -68,8 +82,20 @@ public class RBACConditionEvaluator {
       QueryBuilderFactory queryBuilderFactory,
       Supplier<TeamTree> teamTreeSupplier,
       Supplier<List<TeamDenies>> teamDeniesSupplier) {
+    this(
+        queryBuilderFactory,
+        SearchPolicyPushdown.Target.ENTITY_INDEX,
+        teamTreeSupplier,
+        teamDeniesSupplier);
+  }
+
+  RBACConditionEvaluator(
+      QueryBuilderFactory queryBuilderFactory,
+      SearchPolicyPushdown.Target target,
+      Supplier<TeamTree> teamTreeSupplier,
+      Supplier<List<TeamDenies>> teamDeniesSupplier) {
     this.queryBuilderFactory = queryBuilderFactory;
-    this.searchPushdown = new SearchPolicyPushdown(queryBuilderFactory);
+    this.searchPushdown = new SearchPolicyPushdown(queryBuilderFactory, target);
     this.teamTreeSupplier = teamTreeSupplier;
     this.teamDeniesSupplier = teamDeniesSupplier;
   }

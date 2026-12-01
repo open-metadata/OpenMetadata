@@ -50,6 +50,17 @@ import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolve
  */
 @Slf4j
 public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder> {
+  /** Target index schema the compiled search query runs against. */
+  public enum Target {
+    /** Per-entity indices under the {@code all} alias (match resources by {@code _index}, ids by {@code id.keyword}). */
+    ENTITY_INDEX,
+    /**
+     * Vector / chunk aliases ({@code dataAssetEmbeddings}, {@code ontologyTerms}) carrying both
+     * chunk documents ({@code parentId}, {@code entityType}) and legacy entity documents.
+     */
+    VECTOR_INDEX
+  }
+
   private static final String POLICY_TAGS_FIELD = "policyTags";
   private static final String TIER_PREFIX = "Tier";
   private static final String TIER_TAG_FIELD = "tier.tagFQN";
@@ -63,6 +74,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   private static final String ENTITY_TYPE_FIELD = "entityType";
   private static final String FQN_FIELD = "fullyQualifiedName";
   private static final String ID_KEYWORD_FIELD = "id.keyword";
+  private static final String PARENT_ID_FIELD = "parentId";
   private static final String SERVICE_ID_FIELD = "service.id";
   private static final String SERVICE_TYPE_FIELD = "serviceType";
   private static final String CERTIFICATION_FIELD = "certification.tagLabel.tagFQN";
@@ -71,9 +83,15 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   private static final String IS_BOT_FIELD = "isBot";
 
   private final QueryBuilderFactory queryBuilderFactory;
+  private final Target target;
 
   public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory) {
+    this(queryBuilderFactory, Target.ENTITY_INDEX);
+  }
+
+  public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory, Target target) {
     this.queryBuilderFactory = queryBuilderFactory;
+    this.target = target;
   }
 
   @Override
@@ -256,7 +274,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
             .must(
                 List.of(
                     queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
-                    termOrTerms(ID_KEYWORD_FIELD, sorted)));
+                    entityIdMatches(sorted)));
     return queryBuilderFactory.boolQuery().should(List.of(nestedOwners, userSelfOwner));
   }
 
@@ -285,7 +303,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     List<String> ids = sortedUuids(inDomains.domainIds());
     if (!ids.isEmpty()) {
       clauses.add(termOrTerms(DOMAINS_ID_FIELD, ids));
-      clauses.add(queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids));
+      clauses.add(entityIdMatches(ids));
     }
     List<String> fqns = sortedStrings(inDomains.domainFqns());
     if (!fqns.isEmpty()) {
@@ -373,8 +391,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
               .boolQuery()
               .should(
                   List.of(
-                      queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids),
-                      queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids)));
+                      queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)));
     }
     return query;
   }
@@ -387,20 +404,45 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     if (!serviceIds.isEmpty()) {
       List<String> ids = sortedStrings(serviceIds);
       clauses.add(queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids));
-      clauses.add(queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids));
+      clauses.add(entityIdMatches(ids));
     }
     return combineDisjunction(clauses, false);
   }
 
   private OMQueryBuilder renderInResources(Set<String> resources) {
-    SearchRepository searchRepository = Entity.getSearchRepository();
-    List<String> indices = new ArrayList<>();
-    for (String resource : sortedStrings(resources)) {
-      addResourceIndices(searchRepository, resource, indices);
+    OMQueryBuilder query;
+    if (target == Target.VECTOR_INDEX) {
+      List<String> types = sortedStrings(resources);
+      query =
+          types.isEmpty()
+              ? queryBuilderFactory.matchNoneQuery()
+              : termOrTerms(ENTITY_TYPE_FIELD, types);
+    } else {
+      SearchRepository searchRepository = Entity.getSearchRepository();
+      List<String> indices = new ArrayList<>();
+      for (String resource : sortedStrings(resources)) {
+        addResourceIndices(searchRepository, resource, indices);
+      }
+      query =
+          indices.isEmpty()
+              ? queryBuilderFactory.matchNoneQuery()
+              : queryBuilderFactory.termsQuery(INDEX_FIELD, indices);
     }
-    return indices.isEmpty()
-        ? queryBuilderFactory.matchNoneQuery()
-        : queryBuilderFactory.termsQuery(INDEX_FIELD, indices);
+    return query;
+  }
+
+  private OMQueryBuilder entityIdMatches(List<String> ids) {
+    OMQueryBuilder query;
+    if (target == Target.VECTOR_INDEX) {
+      query =
+          queryBuilderFactory
+              .boolQuery()
+              .should(
+                  List.of(termOrTerms(ID_KEYWORD_FIELD, ids), termOrTerms(PARENT_ID_FIELD, ids)));
+    } else {
+      query = queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids);
+    }
+    return query;
   }
 
   private static void addResourceIndices(

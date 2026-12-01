@@ -78,6 +78,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
   @Getter private final EmbeddingClient embeddingClient;
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
+  private final Function<VectorSearchParameters, String> rbacFilter;
   private final Clock clock;
   private final ChunkIndexCleanup cleanup;
   private final AtomicBoolean cleanupWatched = new AtomicBoolean();
@@ -87,7 +88,12 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   protected AbstractVectorIndexService(
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors) {
-    this(embeddingClient, readableAnchors, Clock.systemUTC(), ChunkIndexCleanup.forCluster());
+    this(
+        embeddingClient,
+        readableAnchors,
+        ignored -> null,
+        Clock.systemUTC(),
+        ChunkIndexCleanup.forCluster());
   }
 
   /**
@@ -100,8 +106,18 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       Function<VectorSearchParameters, Set<String>> readableAnchors,
       Clock clock,
       ChunkIndexCleanup cleanup) {
+    this(embeddingClient, readableAnchors, ignored -> null, clock, cleanup);
+  }
+
+  protected AbstractVectorIndexService(
+      EmbeddingClient embeddingClient,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter,
+      Clock clock,
+      ChunkIndexCleanup cleanup) {
     this.embeddingClient = embeddingClient;
     this.readableAnchors = readableAnchors;
+    this.rbacFilter = rbacFilter;
     this.clock = clock;
     this.cleanup = cleanup;
   }
@@ -127,11 +143,17 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
   /** A full search request body for a kNN over {@code vector}, honouring the parameters' filters. */
   protected abstract String buildKnnSearch(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds);
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson);
 
   /** The engine's kNN clause, for use inside another query; see {@link #knnQueryClause}. */
   protected abstract String buildKnnQueryClause(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds);
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson);
 
   /**
    * Whether a kNN at {@code threshold} returns at most {@code k} hits. When it does, a larger page
@@ -142,7 +164,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
   @Override
   public String knnQueryClause(float[] vector, VectorSearchParameters parameters) {
-    return buildKnnQueryClause(vector, parameters, readableAnchors.apply(parameters));
+    return buildKnnQueryClause(
+        vector, parameters, readableAnchors.apply(parameters), rbacFilter.apply(parameters));
   }
 
   /**
@@ -673,19 +696,22 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       String parentId, String query, int k, SubjectContext subjectContext) {
     List<String> passages = new ArrayList<>();
     try {
-      ensureChunkIndex();
-      float[] vector = embeddingClient.embedQuery(query);
       Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
       VectorSearchParameters parameters =
           new VectorSearchParameters(null, filters, k, 0, k, 0.0, null, subjectContext, null);
-      String queryJson = buildKnnSearch(vector, parameters, Set.of());
-      String response =
-          executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
-      JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
-      for (JsonNode hit : hits) {
-        String text = hit.path("_source").path("textToLLMContext").asText(null);
-        if (text != null && !text.isBlank()) {
-          passages.add(text);
+      String rbacFilterJson = rbacFilter.apply(parameters);
+      if (!VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
+        ensureChunkIndex();
+        float[] vector = embeddingClient.embedQuery(query);
+        String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
+        String response =
+            executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
+        JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
+        for (JsonNode hit : hits) {
+          String text = hit.path("_source").path("textToLLMContext").asText(null);
+          if (text != null && !text.isBlank()) {
+            passages.add(text);
+          }
         }
       }
     } catch (Exception e) {
@@ -1564,6 +1590,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
             "entityType",
             "fullyQualifiedName",
             "serviceType",
+            "policyTags",
             "metricType",
             "granularity",
             "unitOfMeasurement",
@@ -1595,18 +1622,18 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     properties.set(
         ContextMemoryIndex.FIELD_PINNED, MAPPER.createObjectNode().put("type", "boolean"));
     properties.set("tags", objectKeyword("tagFQN"));
-    properties.set("domains", objectKeyword("name"));
+    properties.set("domains", domainsMapping());
     properties.set("tier", objectKeyword("tagFQN"));
     properties.set("certification", certificationMapping());
-    // owners is a `nested` type: NLQ owner filters run a nested query over owners.name, and the
-    // context memory visibility filter runs one over owners.id.
+    // owners is a `nested` type: NLQ owner filters run a nested query over owners.name, context
+    // memory visibility matches owners.id, and RBAC pushdown matches owners.id and owners.type.
     properties.set("owners", nestedOwnersMapping());
-    properties.set("service", nameDisplayNameObject());
-    properties.set("database", nameDisplayNameObject());
-    // Map name+displayName like service/database: buildDenormalizedFields copies both onto the
-    // chunk doc, so mapping only `name` would leave the denormalized displayName in _source but
-    // unindexed (dynamic:false), silently unfilterable and inconsistent with the entity index.
-    properties.set("databaseSchema", nameDisplayNameObject());
+    properties.set("reviewers", objectKeyword("id"));
+    properties.set("service", idNameDisplayNameObject());
+    properties.set("database", idNameDisplayNameObject());
+    // Map id+name+displayName like service/database: buildDenormalizedFields copies all three onto
+    // the chunk doc, so unmapped subfields on a dynamic:false index would silently fail filters.
+    properties.set("databaseSchema", idNameDisplayNameObject());
     properties.set("columns", columnsMapping());
     properties.set(
         "relatedTerms", MAPPER.createObjectNode().put("type", "object").put("enabled", false));
@@ -1641,16 +1668,26 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
                     .set(field, MAPPER.createObjectNode().put("type", "keyword")));
   }
 
+  private ObjectNode domainsMapping() {
+    var properties = MAPPER.createObjectNode();
+    properties.set("id", MAPPER.createObjectNode().put("type", "keyword"));
+    properties.set("name", MAPPER.createObjectNode().put("type", "keyword"));
+    properties.set("fullyQualifiedName", MAPPER.createObjectNode().put("type", "keyword"));
+    return (ObjectNode) MAPPER.createObjectNode().set("properties", properties);
+  }
+
   private ObjectNode nestedOwnersMapping() {
     var properties = MAPPER.createObjectNode();
     properties.set("name", MAPPER.createObjectNode().put("type", "keyword"));
     properties.set("id", MAPPER.createObjectNode().put("type", "keyword"));
+    properties.set("type", MAPPER.createObjectNode().put("type", "keyword"));
     return (ObjectNode)
         MAPPER.createObjectNode().put("type", "nested").set("properties", properties);
   }
 
-  private ObjectNode nameDisplayNameObject() {
+  private ObjectNode idNameDisplayNameObject() {
     var props = MAPPER.createObjectNode();
+    props.set("id", MAPPER.createObjectNode().put("type", "keyword"));
     props.set("name", MAPPER.createObjectNode().put("type", "keyword"));
     props.set("displayName", MAPPER.createObjectNode().put("type", "keyword"));
     return (ObjectNode) MAPPER.createObjectNode().set("properties", props);
@@ -1901,67 +1938,78 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     double threshold = parameters.threshold();
     long start = System.currentTimeMillis();
     try {
-      float[] queryVector = embeddingClient.embedQuery(query);
-      LinkedHashMap<String, List<Map<String, Object>>> byParent = new LinkedHashMap<>();
-      int rawOffset = 0;
-      long totalHits = -1L;
-      boolean exhausted = false;
-      int requestedParents = from + size + 1; // Fetch one extra parent so hasMore is accurate.
-      int overFetchSize = Math.max(requestedParents * OVER_FETCH_MULTIPLIER, OVER_FETCH_MULTIPLIER);
-      if (knnReturnsAtMostK(threshold)) {
-        overFetchSize = Math.min(overFetchSize, k);
+      VectorSearchResponse searchResponse;
+      String rbacFilterJson = rbacFilter.apply(parameters);
+      if (VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
+        searchResponse =
+            new VectorSearchResponse(System.currentTimeMillis() - start, List.of(), 0L, false);
+      } else {
+        float[] queryVector = embeddingClient.embedQuery(query);
+        LinkedHashMap<String, List<Map<String, Object>>> byParent = new LinkedHashMap<>();
+        int rawOffset = 0;
+        long totalHits = -1L;
+        boolean exhausted = false;
+        int requestedParents = from + size + 1; // Fetch one extra parent so hasMore is accurate.
+        int overFetchSize =
+            Math.max(requestedParents * OVER_FETCH_MULTIPLIER, OVER_FETCH_MULTIPLIER);
+        if (knnReturnsAtMostK(threshold)) {
+          overFetchSize = Math.min(overFetchSize, k);
+        }
+
+        String aliasName = vectorSearchTarget(parameters.filters());
+        Set<String> readableAnchorIds = readableAnchors.apply(parameters);
+        while (!exhausted && byParent.size() < requestedParents) {
+          String queryJson =
+              buildKnnSearch(
+                  queryVector,
+                  parameters.withPagination(overFetchSize, rawOffset),
+                  readableAnchorIds,
+                  rbacFilterJson);
+          String endpoint =
+              SearchUtils.appendPreferenceParam(
+                  "/" + aliasName + "/_search", parameters.preference());
+          if (aliasName.contains(OntologyChunkIndex.name())) {
+            // The ontology chunk index is created only by the first ontology embedding write.
+            endpoint += (endpoint.contains("?") ? "&" : "?") + "ignore_unavailable=true";
+          }
+          String responseBody = executeGenericRequest("POST", endpoint, queryJson);
+
+          JsonNode root = MAPPER.readTree(responseBody);
+          JsonNode hitsNode = root.path("hits").path("hits");
+          totalHits = extractTotalHits(root);
+
+          int pageHitCount = collectSearchHits(hitsNode, threshold, byParent);
+          if (pageHitCount == 0) {
+            exhausted = true;
+            break;
+          }
+
+          rawOffset += pageHitCount;
+          exhausted = totalHits >= 0 ? rawOffset >= totalHits : pageHitCount < overFetchSize;
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        int parentCount = 0;
+        int skipped = 0;
+        for (List<Map<String, Object>> chunks : byParent.values()) {
+          if (skipped < from) {
+            skipped++;
+            continue;
+          }
+          if (parentCount >= size) {
+            break;
+          }
+          results.addAll(chunks);
+          parentCount++;
+        }
+
+        boolean hasMore = byParent.size() > (from + parentCount);
+        long tookMillis = System.currentTimeMillis() - start;
+        searchResponse =
+            new VectorSearchResponse(
+                tookMillis, results, totalHits >= 0 ? totalHits : null, hasMore);
       }
-
-      String aliasName = vectorSearchTarget(parameters.filters());
-      Set<String> readableAnchorIds = readableAnchors.apply(parameters);
-      while (!exhausted && byParent.size() < requestedParents) {
-        String queryJson =
-            buildKnnSearch(
-                queryVector,
-                parameters.withPagination(overFetchSize, rawOffset),
-                readableAnchorIds);
-        String endpoint =
-            SearchUtils.appendPreferenceParam(
-                "/" + aliasName + "/_search", parameters.preference());
-        if (aliasName.contains(OntologyChunkIndex.name())) {
-          // The ontology chunk index is created only by the first ontology embedding write.
-          endpoint += (endpoint.contains("?") ? "&" : "?") + "ignore_unavailable=true";
-        }
-        String responseBody = executeGenericRequest("POST", endpoint, queryJson);
-
-        JsonNode root = MAPPER.readTree(responseBody);
-        JsonNode hitsNode = root.path("hits").path("hits");
-        totalHits = extractTotalHits(root);
-
-        int pageHitCount = collectSearchHits(hitsNode, threshold, byParent);
-        if (pageHitCount == 0) {
-          exhausted = true;
-          break;
-        }
-
-        rawOffset += pageHitCount;
-        exhausted = totalHits >= 0 ? rawOffset >= totalHits : pageHitCount < overFetchSize;
-      }
-
-      List<Map<String, Object>> results = new ArrayList<>();
-      int parentCount = 0;
-      int skipped = 0;
-      for (List<Map<String, Object>> chunks : byParent.values()) {
-        if (skipped < from) {
-          skipped++;
-          continue;
-        }
-        if (parentCount >= size) {
-          break;
-        }
-        results.addAll(chunks);
-        parentCount++;
-      }
-
-      boolean hasMore = byParent.size() > (from + parentCount);
-      long tookMillis = System.currentTimeMillis() - start;
-      return new VectorSearchResponse(
-          tookMillis, results, totalHits >= 0 ? totalHits : null, hasMore);
+      return searchResponse;
     } catch (Exception e) {
       LOG.error("Vector search failed: {}", e.getMessage(), e);
       throw new RuntimeException("Vector search failed", e);
