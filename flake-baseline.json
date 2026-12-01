@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-30T03:13:54Z",
+  "generatedAt": "2026-12-01T03:33:07Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "44856696294",
-      "sourceSha": "0b8b4e875530e3a6cf20cc5f1638d77bbd72c484",
-      "recordedAt": "2026-11-21T03:06:13Z"
-    },
     {
       "runId": "44976793294",
       "sourceSha": "78e4716b17be950e79e3634c49f0b52323d6732a",
@@ -53,6 +48,11 @@
       "runId": "46342111798",
       "sourceSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
       "recordedAt": "2026-11-30T03:13:54Z"
+    },
+    {
+      "runId": "46563430920",
+      "sourceSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
+      "recordedAt": "2026-12-01T03:33:07Z"
     }
   ],
   "entries": {
@@ -89,7 +89,6 @@
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "44856696294",
         "44976793294",
         "45101283550",
         "45313589314"
@@ -239,12 +238,13 @@
     },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
       "observations": [
-        "44976793294"
+        "44976793294",
+        "46563430920"
       ],
       "project": "chromium",
       "file": "Features/AIMode/PersonaSettings.spec.ts",
       "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
-      "lastSeenSha": "78e4716b17be950e79e3634c49f0b52323d6732a",
+      "lastSeenSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
       "hardFailure": false
     },
     "chromium :: Features/ServiceAgentsRefresh.spec.ts :: Service Agents refresh \u203a should refetch the agents list and nothing else": {
@@ -268,16 +268,6 @@
       "title": "Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
       "lastSeenSha": "8c4010a70491e69aa0eea73937001ef062639a73",
       "hardFailure": true
-    },
-    "chromium :: Flow/AppBasic.spec.ts :: should call installed app api and it should respond with 200": {
-      "observations": [
-        "44856696294"
-      ],
-      "project": "chromium",
-      "file": "Flow/AppBasic.spec.ts",
-      "title": "should call installed app api and it should respond with 200",
-      "lastSeenSha": "0b8b4e875530e3a6cf20cc5f1638d77bbd72c484",
-      "hardFailure": false
     },
     "chromium :: Pages/DataContractInheritance.spec.ts :: Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)": {
       "observations": [
@@ -319,6 +309,16 @@
       "title": "Column Level Lineage \u203a Column lineage for searchIndex -> searchIndex",
       "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
       "hardFailure": false
+    },
+    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Data asset lineage \u203a verify create lineage for entity - Stored Procedure": {
+      "observations": [
+        "46563430920"
+      ],
+      "project": "chromium",
+      "file": "Pages/Lineage/DataAssetLineage.spec.ts",
+      "title": "Data asset lineage \u203a verify create lineage for entity - Stored Procedure",
+      "lastSeenSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
+      "hardFailure": false
     }
   },
   "stableIds": [
@@ -331,6 +331,7 @@
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog",
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason",
     "chromium :: Features/AIMode/InboxTasks.spec.ts :: Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count",
+    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
   ],
