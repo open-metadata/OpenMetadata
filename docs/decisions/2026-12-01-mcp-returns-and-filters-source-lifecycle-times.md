@@ -5,7 +5,8 @@
 - **Deciders:** Vishnu Jain
 - **Guard:** `SearchMetadataCleanTest#aTableHitSaysWhenItsDataLastChangedAtTheSource`,
   `GetEntityToolTest#sourceLifeCycleIsReturned`,
-  `LifeCycleIndexMappingTest#everyLanguageMapsLifeCycleTimestampsAsDates`
+  `LifeCycleIndexMappingTest#everyLanguageMapsLifeCycleTimestampsAsDates`,
+  `LifeCycleSearchIT#staleAndUnreportedTablesAreFoundByTheDocumentedFilters`
 - **Related:** #39413, ADR:2026-10-29-search-metadata-hits-show-their-place-in-a-hierarchy
 
 ## Context
@@ -36,7 +37,8 @@ range fails that shard while the search still answers 200 with the remaining sha
 - A hit grows by one small object only where the source reports lifecycle times.
 - `migrate` adds the `date` fields to existing indices in place (`SearchRepository.updateIndexes`),
   so documents written after it are filterable. Documents indexed before it keep the timestamps in
-  `_source` only, and a `range` misses them until a reindex; the reindex picks the changed mappings
+  `_source` only: a `range` misses them and `must_not exists` lists them as having none until a
+  reindex. The reindex picks the changed mappings
   up on its own through `IndexMappingVersionTracker`.
 - A new index for an entity with `lifeCycle` needs the same block in every language, or the guard
   test fails.

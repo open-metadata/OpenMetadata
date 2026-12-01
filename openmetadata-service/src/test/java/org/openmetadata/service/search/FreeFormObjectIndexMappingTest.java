@@ -215,8 +215,7 @@ class FreeFormObjectIndexMappingTest {
   }
 
   /** The entity schemas on the classpath, indexed by the entity type their filename spells. */
-  private record EntitySchemas(FileSystem jar, Map<String, Path> byEntityType)
-      implements AutoCloseable {
+  record EntitySchemas(FileSystem jar, Map<String, Path> byEntityType) implements AutoCloseable {
 
     static EntitySchemas open() throws Exception {
       URI uri = schemaRootUri();
