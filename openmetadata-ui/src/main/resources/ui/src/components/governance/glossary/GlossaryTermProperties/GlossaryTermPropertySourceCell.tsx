@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
 import { Badge, BadgeWithIcon, Box } from '@openmetadata/ui-core-components';
 import { CornerDownRight } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +31,13 @@ const GlossaryTermPropertySourceCell = ({
       </Badge>
     );
   }
+  if (source.kind === 'glossary') {
+    return (
+      <Badge color="gray" size="sm" type="color">
+        {t('label.from-glossary')}
+      </Badge>
+    );
+  }
 
   return (
     <Box align="center" gap={1} wrap="wrap">
@@ -42,16 +48,6 @@ const GlossaryTermPropertySourceCell = ({
         type="color">
         {source.from}
       </BadgeWithIcon>
-      {source.kind === 'overriddenHere' && (
-        <Badge color="orange" size="sm" type="color">
-          {t('label.overridden-here')}
-        </Badge>
-      )}
-      {source.kind === 'overriddenIn' && (
-        <Badge color="orange" size="sm" type="color">
-          {t('label.overridden-in', { term: source.in })}
-        </Badge>
-      )}
     </Box>
   );
 };

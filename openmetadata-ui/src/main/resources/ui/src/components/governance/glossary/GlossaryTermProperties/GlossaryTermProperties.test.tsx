@@ -14,17 +14,21 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useTranslation } from 'react-i18next';
+import { Glossary } from '../../../../generated/entity/data/glossary';
 import { GlossaryTerm } from '../../../../generated/entity/data/glossaryTerm';
 import { MOCK_PERMISSIONS } from '../../../../mocks/Glossary.mock';
 import {
-  getGlossaryTermPropertyImpact,
+  getGlossariesById,
+  getGlossaryPropertyImpact,
+  patchGlossaries,
   patchGlossaryTerm,
 } from '../../../../rest/glossaryAPI';
+import { showErrorToast } from '../../../../utils/ToastUtils';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import GlossaryTermProperties from './GlossaryTermProperties';
 
 const mockContext = {
-  data: {} as GlossaryTerm,
+  data: {} as GlossaryTerm | Glossary,
   onUpdate: jest.fn(),
   isVersionView: false,
   permissions: MOCK_PERMISSIONS,
@@ -34,16 +38,28 @@ jest.mock('../../../Customization/GenericProvider/GenericContext', () => ({
   useGenericContext: jest.fn().mockImplementation(() => mockContext),
 }));
 
-jest.mock('../../../../rest/glossaryAPI', () => ({
-  getGlossaryTermPropertyImpact: jest.fn(),
-  getGlossaryTermsById: jest.fn(),
-  patchGlossaryTerm: jest.fn().mockResolvedValue({}),
+jest.mock('../../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
 }));
 
-const ref = (id: string, name: string) => ({ id, name, type: 'glossaryTerm' });
+jest.mock('../../../../rest/glossaryAPI', () => ({
+  getGlossariesById: jest.fn().mockResolvedValue({ propertyDefinitions: [] }),
+  getGlossaryPropertyImpact: jest.fn(),
+  getGlossaryTermsById: jest.fn(),
+  patchGlossaries: jest.fn().mockResolvedValue({}),
+  patchGlossaryTerm: jest.fn().mockResolvedValue({}),
+  searchGlossaryPropertyReferences: jest.fn().mockResolvedValue([]),
+}));
+
+const ref = (id: string, name: string, type = 'glossaryTerm') => ({
+  id,
+  name,
+  type,
+});
 
 const customer = ref('customer-id', 'Customer');
 const phone = ref('phone-id', 'Phone');
+const sales = ref('sales-id', 'Sales', 'glossary');
 
 const owner = {
   name: 'ownerTeam',
@@ -61,6 +77,12 @@ const retention = {
   datatype: 'decimal',
   unit: 'days',
 };
+const steward = {
+  name: 'steward',
+  displayName: 'Steward',
+  datatype: 'string',
+  required: true,
+};
 
 const phoneTerm = {
   id: 'phone-id',
@@ -68,86 +90,111 @@ const phoneTerm = {
   fullyQualifiedName: 'Data.Customer.Phone',
   childrenCount: 2,
   propertyDefinitions: [retention],
-  propertyValues: { retentionDays: ['365'], regulatoryScope: ['CCPA'] },
+  propertyValues: { retentionDays: ['365'] },
   effectiveProperties: [
-    {
-      property: retention,
-      declaredBy: phone,
-      inherited: false,
-      values: ['365'],
-      valuesFrom: phone,
-    },
+    { property: steward, declaredBy: sales, inherited: true, values: [] },
+    { property: owner, declaredBy: customer, inherited: true, values: [] },
     {
       property: scope,
       declaredBy: customer,
       inherited: true,
       values: ['CCPA'],
-      valuesFrom: phone,
     },
     {
-      property: owner,
-      declaredBy: customer,
-      inherited: true,
-      values: ['Payments'],
-      valuesFrom: customer,
+      property: retention,
+      declaredBy: phone,
+      inherited: false,
+      values: ['365'],
     },
   ],
 } as unknown as GlossaryTerm;
 
-const renderProperties = (term: GlossaryTerm = phoneTerm) => {
-  mockContext.data = term;
+const salesGlossary = {
+  id: 'sales-id',
+  name: 'Sales',
+  fullyQualifiedName: 'Sales',
+  propertyDefinitions: [steward, retention],
+} as unknown as Glossary;
 
-  return renderWithQueryClient(<GlossaryTermProperties />);
+const renderProperties = (
+  data: GlossaryTerm | Glossary = phoneTerm,
+  ownerType?: 'glossary'
+) => {
+  mockContext.data = data;
+
+  return renderWithQueryClient(
+    <GlossaryTermProperties ownerType={ownerType} />
+  );
 };
 
 const row = (name: string) =>
   within(screen.getByTestId(`glossary-term-property-${name}`));
 
-describe('GlossaryTermProperties', () => {
+const echoTranslations = () =>
+  (useTranslation as jest.Mock).mockReturnValue({
+    t: (key: string, options?: Record<string, unknown>) =>
+      `${key}${options ? JSON.stringify(options) : ''}`,
+  });
+
+describe('GlossaryTermProperties on a term', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockContext.permissions = MOCK_PERMISSIONS;
     mockContext.isVersionView = false;
   });
 
-  it('shows each property with its type, value and where the value comes from', () => {
+  it('shows only the term own value and where each definition comes from', () => {
     renderProperties();
 
     expect(row('retentionDays').getByText('365 days')).toBeInTheDocument();
-    expect(
-      row('retentionDays').getByText('label.defined-here')
-    ).toBeInTheDocument();
-    expect(
-      row('regulatoryScope').getByText('Regulatory scope')
-    ).toBeInTheDocument();
+    expect(row('retentionDays').getByText('label.defined-here')).toBeVisible();
     expect(row('regulatoryScope').getByText('CCPA')).toBeInTheDocument();
     expect(row('regulatoryScope').getByText('Customer')).toBeInTheDocument();
+    expect(row('steward').getByText('label.from-glossary')).toBeVisible();
+    expect(row('ownerTeam').queryByText('Payments')).not.toBeInTheDocument();
+    expect(screen.queryByText('label.overridden-here')).not.toBeInTheDocument();
+  });
+
+  it('marks a required property with no value as missing', () => {
+    renderProperties();
+
+    expect(row('steward').getByText('label.missing-required')).toBeVisible();
     expect(
-      row('regulatoryScope').getByText('label.overridden-here')
+      screen.getByTestId('glossary-term-property-required-steward')
     ).toBeInTheDocument();
-    expect(row('ownerTeam').getByText('Payments')).toBeInTheDocument();
-    expect(row('ownerTeam').getByText('Customer')).toBeInTheDocument();
     expect(
-      row('ownerTeam').queryByText('label.overridden-here')
+      row('ownerTeam').queryByText('label.missing-required')
     ).not.toBeInTheDocument();
   });
 
-  it('shows the type as plain text and the declaring term as a source badge', () => {
+  it('lists glossary properties first, then ancestors, then the term own', () => {
     renderProperties();
 
-    expect(row('retentionDays').getByText('label.number')).toBeInTheDocument();
-    expect(row('regulatoryScope').getByText('label.enum')).toBeInTheDocument();
+    const names = screen
+      .getAllByTestId(/^glossary-term-property-[a-zA-Z]+$/)
+      .map((element) => element.dataset.testid);
+
+    expect(names).toEqual([
+      'glossary-term-property-steward',
+      'glossary-term-property-ownerTeam',
+      'glossary-term-property-regulatoryScope',
+      'glossary-term-property-retentionDays',
+    ]);
+  });
+
+  it('summarizes sources and the missing count', () => {
+    echoTranslations();
+    renderProperties();
+
     expect(
-      screen.getByTestId('glossary-term-properties-count')
-    ).toHaveTextContent('3');
+      screen.getByTestId('glossary-term-properties-summary')
+    ).toHaveTextContent(
+      'message.glossary-term-properties-summary{"own":1,"terms":2,"glossary":1} · message.glossary-term-properties-missing{"count":1}'
+    );
   });
 
   it('renders a URL value as a link and ignores non-http schemes', () => {
-    const link = {
-      name: 'runbook',
-      displayName: 'Runbook',
-      datatype: 'url',
-    };
+    const link = { name: 'runbook', displayName: 'Runbook', datatype: 'url' };
     renderProperties({
       ...phoneTerm,
       effectiveProperties: [
@@ -156,14 +203,12 @@ describe('GlossaryTermProperties', () => {
           declaredBy: phone,
           inherited: false,
           values: ['https://wiki.acme.com/runbook'],
-          valuesFrom: phone,
         },
         {
           property: { ...link, name: 'unsafe', displayName: 'Unsafe' },
           declaredBy: phone,
           inherited: false,
           values: ['javascript:alert(1)'],
-          valuesFrom: phone,
         },
       ],
     } as unknown as GlossaryTerm);
@@ -174,41 +219,21 @@ describe('GlossaryTermProperties', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 
-  it('picks a type card with the keyboard', async () => {
+  it('offers the new datatypes and the required and child-term switches', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderProperties();
 
     await user.click(screen.getByTestId('add-property-button'));
     const group = screen.getByRole('radiogroup', { name: 'label.type' });
 
-    expect(within(group).getAllByRole('radio')).toHaveLength(6);
     expect(
-      within(group).getByRole('radio', { name: 'label.text' })
-    ).toBeChecked();
-
-    await user.click(within(group).getByRole('radio', { name: 'label.text' }));
-    await user.keyboard('{ArrowRight}');
-
+      within(group).getByRole('radio', { name: 'label.long-text' })
+    ).toBeInTheDocument();
     expect(
-      within(group).getByRole('radio', { name: 'label.number' })
-    ).toBeChecked();
-    expect(screen.getByTestId('property-type-note')).toHaveTextContent(
-      'message.glossary-term-property-type-locked-note'
-    );
-  });
-
-  it('summarizes own, inherited and child term counts', () => {
-    (useTranslation as jest.Mock).mockReturnValueOnce({
-      t: (key: string, options?: Record<string, unknown>) =>
-        `${key}${options ? JSON.stringify(options) : ''}`,
-    });
-    renderProperties();
-
-    expect(
-      screen.getByTestId('glossary-term-properties-summary')
-    ).toHaveTextContent(
-      'message.glossary-term-properties-summary{"own":1,"inherited":2} · message.child-terms-inherit-these{"count":2}'
-    );
+      within(group).getByRole('radio', { name: 'label.reference' })
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('property-required')).toBeInTheDocument();
+    expect(screen.getByTestId('property-inheritable')).toBeInTheDocument();
   });
 
   it('shows the empty state when the term has no properties', () => {
@@ -219,7 +244,7 @@ describe('GlossaryTermProperties', () => {
     ).toBeInTheDocument();
   });
 
-  it('offers edit and delete on an own property, override on an inherited one, reset only when overridden here', () => {
+  it('allows editing and deleting only the term own definition', () => {
     renderProperties();
 
     expect(
@@ -228,80 +253,71 @@ describe('GlossaryTermProperties', () => {
     expect(
       screen.getByTestId('delete-property-retentionDays')
     ).toBeInTheDocument();
-    expect(screen.getByTestId('edit-property-ownerTeam')).toBeInTheDocument();
+    expect(screen.getByTestId('edit-property-steward')).toBeInTheDocument();
     expect(
-      screen.queryByTestId('delete-property-ownerTeam')
+      screen.queryByTestId('delete-property-steward')
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('reset-property-ownerTeam')
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByTestId('reset-property-regulatoryScope')
-    ).toBeInTheDocument();
   });
 
-  it('is read-only without edit permission', () => {
+  it('is read-only without any property permission', () => {
     mockContext.permissions = { ...MOCK_PERMISSIONS, EditAll: false };
     renderProperties();
 
     expect(row('retentionDays').getByText('365 days')).toBeInTheDocument();
     expect(screen.queryByTestId('add-property-button')).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('edit-property-retentionDays')
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('delete-property-retentionDays')
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('reset-property-regulatoryScope')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^edit-property-/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^delete-property-/)).not.toBeInTheDocument();
   });
 
-  it('allows editing with only the property operation granted', () => {
+  it('lets EditPropertyValues alone fill values but not declare or delete', () => {
     mockContext.permissions = {
       ...MOCK_PERMISSIONS,
       EditAll: false,
-      EditGlossaryTermProperties: true,
-    };
+      EditPropertyValues: true,
+    } as typeof MOCK_PERMISSIONS;
+    renderProperties();
+
+    expect(screen.queryByTestId('add-property-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('edit-property-retentionDays')).toBeVisible();
+    expect(screen.getByTestId('edit-property-steward')).toBeVisible();
+    expect(screen.queryByTestId(/^delete-property-/)).not.toBeInTheDocument();
+  });
+
+  it('lets CreateProperty add a definition without editing values', () => {
+    mockContext.permissions = {
+      ...MOCK_PERMISSIONS,
+      EditAll: false,
+      CreateProperty: true,
+    } as typeof MOCK_PERMISSIONS;
     renderProperties();
 
     expect(screen.getByTestId('add-property-button')).toBeInTheDocument();
     expect(
-      screen.getByTestId('edit-property-retentionDays')
-    ).toBeInTheDocument();
+      screen.queryByTestId('edit-property-steward')
+    ).not.toBeInTheDocument();
   });
 
-  it('is read-only in version view', () => {
+  it('is read-only in version view and on a deleted term', () => {
     mockContext.isVersionView = true;
-    renderProperties();
+    const { unmount } = renderProperties();
 
     expect(screen.queryByTestId('add-property-button')).not.toBeInTheDocument();
+
+    unmount();
+
+    mockContext.isVersionView = false;
+    renderProperties({ ...phoneTerm, deleted: true });
+
+    expect(screen.queryByTestId('add-property-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^edit-property-/)).not.toBeInTheDocument();
   });
 
-  it('resets an overridden value by removing this term own entry', async () => {
-    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    renderProperties();
-
-    await user.click(screen.getByTestId('reset-property-regulatoryScope'));
-
-    await waitFor(() =>
-      expect(patchGlossaryTerm).toHaveBeenCalledWith('phone-id', [
-        { op: 'remove', path: '/propertyValues/regulatoryScope' },
-      ])
-    );
-  });
-
-  it('overrides an inherited value for this term only', async () => {
+  it('sets a value for a definition from above without touching definitions', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderProperties();
 
     await user.click(screen.getByTestId('edit-property-ownerTeam'));
-    const input = screen.getByTestId('property-value-input');
-
-    expect(input).toHaveValue('Payments');
-
-    await user.clear(input);
-    await user.type(input, 'Risk');
+    await user.type(screen.getByTestId('property-value-input'), 'Risk');
     await user.click(screen.getByTestId('property-save'));
 
     await waitFor(() =>
@@ -336,7 +352,7 @@ describe('GlossaryTermProperties', () => {
     );
   });
 
-  it('refuses a name an inherited property already uses without calling the server', async () => {
+  it('refuses a name a property from above already uses without calling the server', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderProperties();
 
@@ -350,27 +366,35 @@ describe('GlossaryTermProperties', () => {
     expect(patchGlossaryTerm).not.toHaveBeenCalled();
   });
 
-  it('locks the type when editing and sends only the changed label', async () => {
+  it('turning required on asks the server how many terms lack a value, then saves on confirm', async () => {
+    (getGlossaryPropertyImpact as jest.Mock).mockResolvedValue({
+      termsWithValues: 0,
+      termsMissingValue: 3,
+      termsMissingValueSample: [
+        { id: 'a', type: 'glossaryTerm', fullyQualifiedName: 'Data.A' },
+      ],
+    });
+    echoTranslations();
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderProperties();
 
     await user.click(screen.getByTestId('edit-property-retentionDays'));
-
-    expect(
-      within(screen.getByTestId('property-type-locked')).getByRole('radio', {
-        name: 'label.number',
-      })
-    ).toBeChecked();
-    expect(
-      within(screen.getByTestId('property-type-locked')).getByRole('radio', {
-        name: 'label.text',
-      })
-    ).toBeDisabled();
-
-    const nameInput = screen.getByTestId('property-name-input');
-    await user.clear(nameInput);
-    await user.type(nameInput, 'Retention');
+    await user.click(screen.getByTestId('property-required'));
     await user.click(screen.getByTestId('property-save'));
+
+    expect(getGlossaryPropertyImpact).toHaveBeenCalledWith(
+      'glossaryTerm',
+      'phone-id',
+      'retentionDays'
+    );
+    expect(
+      await screen.findByTestId('property-impact-required')
+    ).toHaveTextContent(
+      'message.glossary-term-property-required-impact{"count":3}'
+    );
+    expect(patchGlossaryTerm).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('property-impact-confirm'));
 
     await waitFor(() =>
       expect(patchGlossaryTerm).toHaveBeenCalledWith('phone-id', [
@@ -379,19 +403,40 @@ describe('GlossaryTermProperties', () => {
           path: '/propertyDefinitions/0/name',
           value: 'retentionDays',
         },
-        {
-          op: 'add',
-          path: '/propertyDefinitions/0/displayName',
-          value: 'Retention',
-        },
+        { op: 'add', path: '/propertyDefinitions/0/required', value: true },
       ])
     );
   });
 
+  it('shows the server message naming the missing required properties when a save is rejected', async () => {
+    (patchGlossaryTerm as jest.Mock).mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: {
+          message:
+            "Term 'Phone' needs a value for the required properties: steward",
+        },
+      },
+    });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderProperties();
+
+    await user.click(screen.getByTestId('edit-property-ownerTeam'));
+    await user.type(screen.getByTestId('property-value-input'), 'Risk');
+    await user.click(screen.getByTestId('property-save'));
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+
+    expect(
+      (showErrorToast as jest.Mock).mock.calls[0][0].response.data.message
+    ).toContain('required properties: steward');
+    expect(screen.getByTestId('property-save')).toBeInTheDocument();
+  });
+
   it('asks the server what a delete removes below, then deletes behind a name guard', async () => {
-    (getGlossaryTermPropertyImpact as jest.Mock).mockResolvedValue({
-      termsWithEntries: 2,
-      sample: [
+    (getGlossaryPropertyImpact as jest.Mock).mockResolvedValue({
+      termsWithValues: 2,
+      termsWithValuesSample: [
         {
           id: 'a',
           type: 'glossaryTerm',
@@ -399,16 +444,14 @@ describe('GlossaryTermProperties', () => {
         },
       ],
     });
-    (useTranslation as jest.Mock).mockReturnValue({
-      t: (key: string, options?: Record<string, unknown>) =>
-        `${key}${options ? JSON.stringify(options) : ''}`,
-    });
+    echoTranslations();
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderProperties();
 
     await user.click(screen.getByTestId('delete-property-retentionDays'));
 
-    expect(getGlossaryTermPropertyImpact).toHaveBeenCalledWith(
+    expect(getGlossaryPropertyImpact).toHaveBeenCalledWith(
+      'glossaryTerm',
       'phone-id',
       'retentionDays'
     );
@@ -431,5 +474,85 @@ describe('GlossaryTermProperties', () => {
         { op: 'remove', path: '/propertyDefinitions/0' },
       ])
     );
+  });
+});
+
+describe('GlossaryTermProperties on a glossary', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockContext.permissions = MOCK_PERMISSIONS;
+    mockContext.isVersionView = false;
+    (getGlossariesById as jest.Mock).mockResolvedValue({
+      propertyDefinitions: [steward, retention],
+    });
+  });
+
+  it('lists definitions with no value or source columns', () => {
+    renderProperties(salesGlossary, 'glossary');
+
+    expect(row('steward').getByText('Steward')).toBeInTheDocument();
+    expect(row('steward').getByText('label.text')).toBeInTheDocument();
+    expect(screen.queryByText('label.source')).not.toBeInTheDocument();
+    expect(screen.queryByText('365 days')).not.toBeInTheDocument();
+  });
+
+  it('declares a definition without a value or an apply-to-child-terms switch', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderProperties(salesGlossary, 'glossary');
+
+    await user.click(screen.getByTestId('add-property-button'));
+
+    expect(
+      screen.queryByTestId('property-value-input')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('property-inheritable')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('property-required')).toBeInTheDocument();
+
+    await user.type(screen.getByTestId('property-name-input'), 'Region');
+    await user.click(screen.getByTestId('property-save'));
+
+    await waitFor(() =>
+      expect(patchGlossaries).toHaveBeenCalledWith('sales-id', [
+        {
+          op: 'add',
+          path: '/propertyDefinitions/-',
+          value: { name: 'Region', displayName: 'Region', datatype: 'string' },
+        },
+      ])
+    );
+    await waitFor(() =>
+      expect(getGlossariesById).toHaveBeenCalledWith('sales-id', {
+        fields: 'propertyDefinitions',
+      })
+    );
+  });
+
+  it('reads the delete impact from the glossary endpoint', async () => {
+    (getGlossaryPropertyImpact as jest.Mock).mockResolvedValue({
+      termsWithValues: 0,
+    });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderProperties(salesGlossary, 'glossary');
+
+    await user.click(screen.getByTestId('delete-property-steward'));
+
+    await waitFor(() =>
+      expect(getGlossaryPropertyImpact).toHaveBeenCalledWith(
+        'glossary',
+        'sales-id',
+        'steward'
+      )
+    );
+  });
+
+  it('hides every action from a viewer without property permissions', () => {
+    mockContext.permissions = { ...MOCK_PERMISSIONS, EditAll: false };
+    renderProperties(salesGlossary, 'glossary');
+
+    expect(screen.queryByTestId('add-property-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^edit-property-/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^delete-property-/)).not.toBeInTheDocument();
   });
 });

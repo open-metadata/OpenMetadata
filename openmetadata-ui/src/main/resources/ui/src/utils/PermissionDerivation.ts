@@ -28,7 +28,12 @@ export interface DerivedPermissionFlags {
   canEditDescription: boolean;
   canEditDisplayName: boolean;
   canEditCustomFields: boolean;
-  canEditGlossaryTermProperties: boolean;
+  /** Declare a property definition on the glossary or term being viewed. */
+  canCreateProperty: boolean;
+  canEditProperty: boolean;
+  canDeleteProperty: boolean;
+  /** Set the values of the properties the viewed term has. */
+  canEditPropertyValues: boolean;
   canEditOwners: boolean;
   canEditDomains: boolean;
   canEditTier: boolean;
@@ -53,8 +58,14 @@ export interface DerivedPermissionFlags {
   can: (operation: Operation) => boolean;
 }
 
+// EditAll implies the four property operations, though two of them do not start with "Edit".
+const PROPERTY_OPERATIONS: Operation[] = [
+  Operation.CreateProperty,
+  Operation.DeleteProperty,
+];
+
 const isEditOperation = (operation: Operation): boolean =>
-  operation.startsWith('Edit');
+  operation.startsWith('Edit') || PROPERTY_OPERATIONS.includes(operation);
 
 const isViewOperation = (operation: Operation): boolean =>
   operation.startsWith('View');
@@ -86,7 +97,10 @@ export const getDerivedPermissionFlags = (
     canEditDescription: edit(Operation.EditDescription),
     canEditDisplayName: edit(Operation.EditDisplayName),
     canEditCustomFields: edit(Operation.EditCustomFields),
-    canEditGlossaryTermProperties: edit(Operation.EditGlossaryTermProperties),
+    canCreateProperty: edit(Operation.CreateProperty),
+    canEditProperty: edit(Operation.EditProperty),
+    canDeleteProperty: edit(Operation.DeleteProperty),
+    canEditPropertyValues: edit(Operation.EditPropertyValues),
     canEditOwners: edit(Operation.EditOwners),
     canEditDomains: edit(Operation.EditDomains),
     canEditTier: edit(Operation.EditTier),

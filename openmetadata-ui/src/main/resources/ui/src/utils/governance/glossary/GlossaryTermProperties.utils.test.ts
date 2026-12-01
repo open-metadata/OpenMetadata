@@ -23,15 +23,19 @@ import {
   buildCreatePropertyFields,
   buildDeletePropertyPatch,
   buildEditPropertyPatch,
-  buildOverridePatch,
   buildPropertyDefinition,
-  buildResetPatch,
+  buildPropertySavePatch,
+  buildValuePatch,
   EMPTY_PROPERTY_DRAFT,
   formatPropertyValue,
   getInheritableEntries,
   getPropertyCounts,
+  getGlossaryEntries,
   getPropertySource,
+  isMissingRequiredValue,
+  validateAppliedValues,
   parseEnumValues,
+  toImpactItems,
   sanitizePropertyName,
   sortEffectiveProperties,
   validatePropertyDraft,
@@ -60,15 +64,15 @@ const retention: GlossaryTermProperty = {
 const effective = (
   property: GlossaryTermProperty,
   declaredBy: string,
-  options: { values?: string[]; valuesFrom?: string; termId?: string } = {}
+  options: { values?: string[]; termId?: string; type?: string } = {}
 ): EffectiveGlossaryTermProperty => ({
   property,
-  declaredBy: ref(declaredBy, declaredBy),
+  declaredBy: {
+    ...ref(declaredBy, declaredBy),
+    type: options.type ?? 'glossaryTerm',
+  },
   inherited: declaredBy !== options.termId,
   values: options.values ?? [],
-  ...(options.valuesFrom
-    ? { valuesFrom: ref(options.valuesFrom, options.valuesFrom) }
-    : {}),
 });
 
 describe('sanitizePropertyName', () => {
@@ -221,11 +225,11 @@ describe('validatePropertyDraft', () => {
     ).toBe('message.glossary-term-property-invalid-enum');
   });
 
-  it('validates an override against the declaring term enum, not the draft', () => {
+  it('validates a value against the stored definition enum, not the draft', () => {
     expect(
       validatePropertyDraft({
         draft: { ...EMPTY_PROPERTY_DRAFT, value: 'HIPAA' },
-        mode: 'override',
+        mode: 'value',
         takenNames: [],
         existing: scope,
       }).value?.key
@@ -233,15 +237,110 @@ describe('validatePropertyDraft', () => {
     expect(
       validatePropertyDraft({
         draft: { ...EMPTY_PROPERTY_DRAFT, value: 'CCPA' },
-        mode: 'override',
+        mode: 'value',
         takenNames: [],
         existing: scope,
       })
     ).toEqual({});
   });
+
+  it('asks for a value when the property is required, and for entity types on a reference', () => {
+    expect(
+      validatePropertyDraft({
+        draft: { ...EMPTY_PROPERTY_DRAFT, displayName: 'Steward', value: ' ' },
+        mode: 'new',
+        takenNames: [],
+        requiresValue: true,
+      }).value?.key
+    ).toBe('message.glossary-term-property-value-required');
+    expect(
+      validatePropertyDraft({
+        draft: {
+          ...EMPTY_PROPERTY_DRAFT,
+          displayName: 'Steward',
+          datatype: GlossaryTermPropertyDatatype.EntityReference,
+        },
+        mode: 'new',
+        takenNames: [],
+      }).entityTypes?.key
+    ).toBe('message.glossary-term-property-entity-types-required');
+  });
+
+  it('allows a markdown value past the plain value limit but not past its own', () => {
+    const markdown = {
+      ...EMPTY_PROPERTY_DRAFT,
+      displayName: 'Notes',
+      datatype: GlossaryTermPropertyDatatype.Markdown,
+    };
+
+    expect(
+      validatePropertyDraft({
+        draft: { ...markdown, value: 'a'.repeat(5000) },
+        mode: 'new',
+        takenNames: [],
+      })
+    ).toEqual({});
+    expect(
+      validatePropertyDraft({
+        draft: { ...markdown, value: 'a'.repeat(65537) },
+        mode: 'new',
+        takenNames: [],
+      }).value?.values
+    ).toEqual({ max: 65536 });
+    expect(
+      validatePropertyDraft({
+        draft: {
+          ...EMPTY_PROPERTY_DRAFT,
+          displayName: 'Plain',
+          value: 'a'.repeat(2049),
+        },
+        mode: 'new',
+        takenNames: [],
+      }).value?.values
+    ).toEqual({ max: 2048 });
+  });
 });
 
 describe('buildPropertyDefinition', () => {
+  it('stores required, an off inheritance switch, entity types and a list flag only when set', () => {
+    const draft = {
+      ...EMPTY_PROPERTY_DRAFT,
+      displayName: 'Steward',
+      datatype: GlossaryTermPropertyDatatype.EntityReference,
+      entityTypes: ['user', 'team'],
+      multiValued: true,
+      required: true,
+      inheritable: false,
+    };
+
+    expect(buildPropertyDefinition(draft)).toEqual({
+      name: 'Steward',
+      displayName: 'Steward',
+      datatype: 'entityReference',
+      entityTypes: ['user', 'team'],
+      multiValued: true,
+      required: true,
+      inheritable: false,
+    });
+    expect(buildPropertyDefinition(draft, true)).not.toHaveProperty(
+      'inheritable'
+    );
+    expect(
+      buildPropertyDefinition({ ...EMPTY_PROPERTY_DRAFT, displayName: 'Plain' })
+    ).toEqual({ name: 'Plain', displayName: 'Plain', datatype: 'string' });
+  });
+
+  it('drops a list flag the datatype does not allow', () => {
+    expect(
+      buildPropertyDefinition({
+        ...EMPTY_PROPERTY_DRAFT,
+        displayName: 'Count',
+        datatype: GlossaryTermPropertyDatatype.Decimal,
+        multiValued: true,
+      })
+    ).not.toHaveProperty('multiValued');
+  });
+
   it('derives the name from the label and leaves inheritable to the server', () => {
     expect(
       buildPropertyDefinition({
@@ -275,61 +374,105 @@ describe('getPropertySource', () => {
   it('labels an own property as declared', () => {
     expect(
       getPropertySource(
-        effective(retention, 'Customer', { termId: 'Customer' }),
-        'Customer'
+        effective(retention, 'Customer', { termId: 'Customer' })
       )
     ).toEqual({ kind: 'declared' });
   });
 
-  it('labels an untouched inherited property with its declaring term', () => {
-    expect(
-      getPropertySource(
-        effective(scope, 'Customer', { valuesFrom: 'Customer' }),
-        'Phone'
-      )
-    ).toEqual({ kind: 'inherited', from: 'Customer' });
-  });
-
-  it('labels an inherited property overridden on this term', () => {
-    expect(
-      getPropertySource(
-        effective(scope, 'Customer', { valuesFrom: 'Phone' }),
-        'Phone'
-      )
-    ).toEqual({ kind: 'overriddenHere', from: 'Customer' });
-  });
-
-  it('names the intermediate term whose entry supplies the value', () => {
-    expect(
-      getPropertySource(
-        effective(scope, 'Customer', { valuesFrom: 'Phone' }),
-        'Mobile'
-      )
-    ).toEqual({ kind: 'overriddenIn', from: 'Customer', in: 'Phone' });
-  });
-
-  it('treats an inherited property with no entry anywhere as inherited', () => {
-    expect(getPropertySource(effective(scope, 'Customer'), 'Phone')).toEqual({
-      kind: 'inherited',
+  it('labels a property from an ancestor with the declaring term', () => {
+    expect(getPropertySource(effective(scope, 'Customer'))).toEqual({
+      kind: 'ancestor',
       from: 'Customer',
     });
+  });
+
+  it('labels a property the glossary declares', () => {
+    expect(
+      getPropertySource(effective(scope, 'Sales', { type: 'glossary' }))
+    ).toEqual({ kind: 'glossary' });
+  });
+});
+
+describe('required values', () => {
+  const required = { ...retention, required: true };
+
+  it('is missing only when a required property stores no value', () => {
+    expect(isMissingRequiredValue({ property: required, values: [] })).toBe(
+      true
+    );
+    expect(isMissingRequiredValue({ property: required, values: ['1'] })).toBe(
+      false
+    );
+    expect(isMissingRequiredValue({ property: retention, values: [] })).toBe(
+      false
+    );
+  });
+
+  it('flags a required applied property left blank and a malformed value', () => {
+    const applied = [
+      { property: required, declaredBy: ref('g', 'Sales') },
+      { property: scope, declaredBy: ref('g', 'Sales') },
+    ];
+
+    expect(validateAppliedValues(applied, {})).toEqual({
+      retentionDays: { key: 'message.glossary-term-property-value-required' },
+    });
+    expect(
+      validateAppliedValues(applied, {
+        retentionDays: '9',
+        regulatoryScope: 'X',
+      })
+    ).toEqual({
+      regulatoryScope: { key: 'message.glossary-term-property-invalid-enum' },
+    });
+  });
+
+  it('gives a top-level term the glossary definitions with the glossary as source', () => {
+    expect(getGlossaryEntries(ref('g', 'Sales'), [scope])).toEqual([
+      { property: scope, declaredBy: ref('g', 'Sales') },
+    ]);
   });
 });
 
 describe('property lists', () => {
   const own = effective(retention, 'Phone', { termId: 'Phone' });
   const inherited = effective(scope, 'Customer');
+  const fromGlossary = effective(
+    { ...retention, name: 'steward', required: true },
+    'Sales',
+    { type: 'glossary' }
+  );
 
-  it('counts own and inherited entries', () => {
-    expect(getPropertyCounts([inherited, own, own])).toEqual({
+  it('counts sources, set values and missing required values', () => {
+    expect(
+      getPropertyCounts([
+        inherited,
+        { ...own, values: ['1'] },
+        own,
+        fromGlossary,
+      ])
+    ).toEqual({
       own: 2,
-      inherited: 1,
+      fromTerms: 1,
+      fromGlossary: 1,
+      set: 1,
+      missing: 1,
     });
-    expect(getPropertyCounts(undefined)).toEqual({ own: 0, inherited: 0 });
+    expect(getPropertyCounts(undefined)).toEqual({
+      own: 0,
+      fromTerms: 0,
+      fromGlossary: 0,
+      set: 0,
+      missing: 0,
+    });
   });
 
-  it('lists own properties before inherited ones', () => {
-    expect(sortEffectiveProperties([inherited, own])).toEqual([own, inherited]);
+  it('lists glossary properties first, then ancestors, then own', () => {
+    expect(sortEffectiveProperties([own, inherited, fromGlossary])).toEqual([
+      fromGlossary,
+      inherited,
+      own,
+    ]);
   });
 
   it('keeps only inheritable entries for a child term preview', () => {
@@ -450,32 +593,42 @@ describe('patch builders', () => {
     ).toEqual([]);
   });
 
-  it('overrides with a value, and clears with an empty list', () => {
+  it('sets a value, and removes the key when the list is empty', () => {
     expect(
-      buildOverridePatch(
-        { propertyValues: { other: ['x'] } },
-        'regulatoryScope',
-        ['CCPA']
-      )
+      buildValuePatch({ propertyValues: { other: ['x'] } }, 'regulatoryScope', [
+        'CCPA',
+      ])
     ).toEqual([
       { op: 'add', path: '/propertyValues/regulatoryScope', value: ['CCPA'] },
     ]);
-    expect(buildOverridePatch({}, 'regulatoryScope', [])).toEqual([
-      { op: 'add', path: '/propertyValues', value: { regulatoryScope: [] } },
-    ]);
-  });
-
-  it('resets by removing the key, and does nothing when there is no entry', () => {
     expect(
-      buildResetPatch(
+      buildValuePatch(
         { propertyValues: { regulatoryScope: ['CCPA'] } },
-        'regulatoryScope'
+        'regulatoryScope',
+        []
       )
     ).toEqual([{ op: 'remove', path: '/propertyValues/regulatoryScope' }]);
-    expect(buildResetPatch({ propertyValues: {} }, 'regulatoryScope')).toEqual(
-      []
-    );
-    expect(buildResetPatch({}, 'regulatoryScope')).toEqual([]);
+    expect(buildValuePatch({}, 'regulatoryScope', [])).toEqual([]);
+  });
+
+  it('leaves stored values alone on a definition edit when no values are passed', () => {
+    expect(
+      buildEditPropertyPatch(
+        {
+          propertyDefinitions: [retention],
+          propertyValues: { retentionDays: ['365'] },
+        },
+        'retentionDays',
+        { ...retention, required: true }
+      )
+    ).toEqual([
+      {
+        op: 'test',
+        path: '/propertyDefinitions/0/name',
+        value: 'retentionDays',
+      },
+      { op: 'add', path: '/propertyDefinitions/0/required', value: true },
+    ]);
   });
 
   it('deletes a definition together with its own value entry', () => {
@@ -539,7 +692,7 @@ describe('create form rows', () => {
     });
   });
 
-  it('sends overridden inherited values beside the new rows and drops blank overrides', () => {
+  it('sends values for properties from above beside the new rows and drops blank ones', () => {
     const inherited = [
       { property: { name: 'region', datatype: 'string' } },
       { property: { name: 'tier', datatype: 'string' } },
@@ -581,5 +734,85 @@ describe('create form rows', () => {
     expect(errors.b.displayName?.key).toBe(
       'message.glossary-term-property-name-exists'
     );
+  });
+});
+
+describe('toImpactItems', () => {
+  const sample = [ref('a', 'A')];
+  const impact = {
+    termsWithValues: 2,
+    termsWithValuesSample: sample,
+    termsMissingValue: 3,
+    termsMissingValueSample: sample,
+  };
+
+  it('lists only the impacts the change triggers, with the server counts', () => {
+    expect(
+      toImpactItems({
+        impact,
+        turnsRequiredOn: true,
+        turnsInheritanceOff: false,
+      })
+    ).toEqual([{ kind: 'required', count: 3, sample }]);
+    expect(
+      toImpactItems({
+        impact,
+        turnsRequiredOn: true,
+        turnsInheritanceOff: true,
+      })
+    ).toEqual([
+      { kind: 'required', count: 3, sample },
+      { kind: 'inheritance', count: 2, sample },
+    ]);
+  });
+
+  it('lists nothing when no term is affected', () => {
+    expect(
+      toImpactItems({
+        impact: { ...impact, termsWithValues: 0, termsMissingValue: 0 },
+        turnsRequiredOn: true,
+        turnsInheritanceOff: true,
+      })
+    ).toEqual([]);
+  });
+});
+
+describe('buildPropertySavePatch', () => {
+  const current = { propertyDefinitions: [retention] };
+
+  it('does not add a label just because the form echoes the name', () => {
+    expect(
+      buildPropertySavePatch({
+        current,
+        mode: 'edit',
+        existing: retention,
+        definition: {
+          ...retention,
+          displayName: 'retentionDays',
+          required: true,
+        },
+      })
+    ).toEqual([
+      {
+        op: 'test',
+        path: '/propertyDefinitions/0/name',
+        value: 'retentionDays',
+      },
+      { op: 'add', path: '/propertyDefinitions/0/required', value: true },
+    ]);
+  });
+
+  it('writes a value only in value mode and leaves the definition alone', () => {
+    expect(
+      buildPropertySavePatch({
+        current,
+        mode: 'value',
+        existing: retention,
+        definition: retention,
+        values: ['9'],
+      })
+    ).toEqual([
+      { op: 'add', path: '/propertyValues', value: { retentionDays: ['9'] } },
+    ]);
   });
 });

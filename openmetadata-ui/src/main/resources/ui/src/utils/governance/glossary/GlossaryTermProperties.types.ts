@@ -15,14 +15,18 @@ import {
   EffectiveGlossaryTermProperty,
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
+import { EntityReference } from '../../../generated/entity/type';
 import {
   GlossaryTermProperty,
   GlossaryTermPropertyDatatype,
 } from '../../../generated/type/glossaryTermProperty';
 
-export type GlossaryTermPropertyMode = 'new' | 'edit' | 'override';
+/** `value` edits only the term's own value of a definition declared elsewhere. */
+export type GlossaryTermPropertyMode = 'new' | 'edit' | 'value';
 
-/** The slice of a term the property logic reads and patches. */
+/** The two entities that declare property definitions. */
+export type GlossaryPropertyOwnerType = 'glossary' | 'glossaryTerm';
+
 export type GlossaryTermWithProperties = Pick<
   GlossaryTerm,
   | 'id'
@@ -33,53 +37,66 @@ export type GlossaryTermWithProperties = Pick<
   | 'effectiveProperties'
 >;
 
-/** Form state of one property; every field is the text the user typed or picked. */
 export interface GlossaryTermPropertyDraft {
   displayName: string;
   datatype: GlossaryTermPropertyDatatype;
   enumValuesText: string;
+  entityTypes: string[];
   value: string;
   description: string;
+  required: boolean;
+  /** Term definitions only; a glossary definition always applies to every term. */
+  inheritable: boolean;
+  multiValued: boolean;
 }
 
-/** An i18n key with its interpolation values, so the pure logic never needs `t`. */
 export interface GlossaryTermPropertyError {
   key: string;
   values?: Record<string, string | number>;
 }
 
 export type GlossaryTermPropertyDraftErrors = Partial<
-  Record<'displayName' | 'enumValues' | 'value', GlossaryTermPropertyError>
+  Record<
+    'displayName' | 'enumValues' | 'entityTypes' | 'value',
+    GlossaryTermPropertyError
+  >
 >;
 
 export type GlossaryTermPropertySource =
   | { kind: 'declared' }
-  | { kind: 'inherited'; from: string }
-  | { kind: 'overriddenHere'; from: string }
-  | { kind: 'overriddenIn'; from: string; in: string };
+  | { kind: 'glossary' }
+  | { kind: 'ancestor'; from: string };
 
 export interface GlossaryTermPropertyCounts {
   own: number;
-  inherited: number;
+  fromTerms: number;
+  fromGlossary: number;
+  /** Properties the term stores a value for. */
+  set: number;
+  /** Required properties the term stores no value for. */
+  missing: number;
 }
 
-/** A row of the create form: a property the new term declares. */
 export interface GlossaryTermPropertyRow extends GlossaryTermPropertyDraft {
   rowId: string;
 }
 
+/** A definition a new term gets from its glossary or ancestors; it has no value yet. */
 export type InheritedPropertyEntry = Pick<
   EffectiveGlossaryTermProperty,
-  'property' | 'declaredBy' | 'values'
+  'property' | 'declaredBy'
 >;
 
 export interface GlossaryTermPropertyValueInputProps {
   property: Pick<
     GlossaryTermProperty,
-    'datatype' | 'enumValues' | 'multiValued'
+    'datatype' | 'enumValues' | 'multiValued' | 'entityTypes'
   >;
   value: string;
   label: string;
+  isRequired?: boolean;
+  /** Entities that `value` names, for labelling an `entityReference` selection. */
+  references?: EntityReference[];
   error?: GlossaryTermPropertyError;
   testId: string;
   onChange: (value: string) => void;
@@ -88,4 +105,11 @@ export interface GlossaryTermPropertyValueInputProps {
 export interface GlossaryTermPropertyValueFieldProps
   extends GlossaryTermPropertyValueInputProps {
   errorMessage?: string;
+}
+
+/** What a change does to other terms, shown for confirmation before it is saved. */
+export interface GlossaryTermPropertyImpactItem {
+  kind: 'required' | 'inheritance';
+  count: number;
+  sample: EntityReference[];
 }

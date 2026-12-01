@@ -14,8 +14,10 @@
 import {
   Calendar,
   CheckCircle,
+  File05,
   Link01,
   List,
+  Users01,
 } from '@openmetadata/ui-core-components/icons';
 import { ComponentType, SVGProps } from 'react';
 import { GlossaryTermPropertyDatatype } from '../../../generated/type/glossaryTermProperty';
@@ -23,6 +25,10 @@ import { GlossaryTermPropertyDatatype } from '../../../generated/type/glossaryTe
 /** The types the picker offers, in the design's order, with the datatype each one stores. */
 export const PROPERTY_TYPE_OPTIONS = [
   { datatype: GlossaryTermPropertyDatatype.String, labelKey: 'label.text' },
+  {
+    datatype: GlossaryTermPropertyDatatype.Markdown,
+    labelKey: 'label.long-text',
+  },
   { datatype: GlossaryTermPropertyDatatype.Decimal, labelKey: 'label.number' },
   { datatype: GlossaryTermPropertyDatatype.Date, labelKey: 'label.date' },
   {
@@ -31,7 +37,18 @@ export const PROPERTY_TYPE_OPTIONS = [
   },
   { datatype: GlossaryTermPropertyDatatype.Enum, labelKey: 'label.enum' },
   { datatype: GlossaryTermPropertyDatatype.URL, labelKey: 'label.url' },
+  {
+    datatype: GlossaryTermPropertyDatatype.EntityReference,
+    labelKey: 'label.reference',
+  },
 ] as const;
+
+// The server allows a list of values for these datatypes only.
+export const MULTI_VALUED_DATATYPES: GlossaryTermPropertyDatatype[] = [
+  GlossaryTermPropertyDatatype.String,
+  GlossaryTermPropertyDatatype.Enum,
+  GlossaryTermPropertyDatatype.EntityReference,
+];
 
 /** Every datatype the server accepts, including the ones only the API creates. */
 export const PROPERTY_DATATYPE_LABEL_KEYS: Record<
@@ -39,6 +56,8 @@ export const PROPERTY_DATATYPE_LABEL_KEYS: Record<
   string
 > = {
   [GlossaryTermPropertyDatatype.String]: 'label.text',
+  [GlossaryTermPropertyDatatype.Markdown]: 'label.long-text',
+  [GlossaryTermPropertyDatatype.EntityReference]: 'label.reference',
   [GlossaryTermPropertyDatatype.Integer]: 'label.number',
   [GlossaryTermPropertyDatatype.Decimal]: 'label.number',
   [GlossaryTermPropertyDatatype.Boolean]: 'label.boolean',
@@ -50,6 +69,7 @@ export const PROPERTY_DATATYPE_LABEL_KEYS: Record<
 
 export const PROPERTY_MAX_NAME_LENGTH = 256;
 export const PROPERTY_MAX_VALUE_LENGTH = 2048;
+export const PROPERTY_MAX_MARKDOWN_LENGTH = 65536;
 export const PROPERTY_MIN_ENUM_VALUES = 2;
 export const PROPERTY_MAX_MULTI_VALUES = 100;
 // Mirrors the server's cap on definitions per term.
@@ -111,5 +131,13 @@ export const PROPERTY_TYPE_APPEARANCE: Record<
   [GlossaryTermPropertyDatatype.URL]: {
     icon: Link01,
     tileClassName: 'tw:bg-utility-blue-light-50 tw:text-utility-blue-light-700',
+  },
+  [GlossaryTermPropertyDatatype.Markdown]: {
+    icon: File05,
+    tileClassName: TEXT_TILE,
+  },
+  [GlossaryTermPropertyDatatype.EntityReference]: {
+    icon: Users01,
+    tileClassName: 'tw:bg-utility-pink-50 tw:text-utility-pink-700',
   },
 };

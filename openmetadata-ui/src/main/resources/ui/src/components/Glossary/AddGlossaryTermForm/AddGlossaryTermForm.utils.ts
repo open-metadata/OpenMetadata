@@ -51,7 +51,7 @@ export const GLOSSARY_TERM_FORM_DEFAULTS: GlossaryTermFormValues = {
   reviewers: [],
   extensionFormValues: {},
   propertyRows: [],
-  inheritedPropertyValues: {},
+  appliedPropertyValues: {},
 };
 
 export const getGlossaryTermFqn = (
@@ -225,7 +225,7 @@ export const buildGlossaryTermSavePayload = ({
       ? {}
       : buildCreatePropertyFields(
           values.propertyRows ?? [],
-          values.inheritedPropertyValues,
+          values.appliedPropertyValues,
           inheritedProperties
         )),
   };

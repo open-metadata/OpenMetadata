@@ -23,6 +23,7 @@ import { GlossaryTermPropertyValueFieldProps } from '../../../../utils/governanc
 const GlossaryTermPropertyDateValue = ({
   value,
   label,
+  isRequired,
   error,
   errorMessage,
   testId,
@@ -32,7 +33,7 @@ const GlossaryTermPropertyDateValue = ({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-1.5" data-testid={testId}>
-      <Label>{label}</Label>
+      <Label isRequired={isRequired}>{label}</Label>
       <DatePicker
         aria-label={label}
         isInvalid={Boolean(error)}

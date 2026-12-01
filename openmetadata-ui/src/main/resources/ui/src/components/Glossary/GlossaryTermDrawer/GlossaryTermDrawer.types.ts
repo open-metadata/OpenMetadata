@@ -15,6 +15,8 @@ import { GlossaryTermForm } from '../AddGlossaryTermForm/AddGlossaryTermForm.int
 export interface GlossaryTermDrawerProps {
   editMode: boolean;
   glossaryTermFQN?: string;
+  // The glossary a top-level term is created in; unused when a parent term is given.
+  glossaryFQN?: string;
   // Rejects to keep the drawer open; the parent unmounts it on success.
   onSave: (value: GlossaryTermForm) => Promise<void>;
   onCancel: () => void;
