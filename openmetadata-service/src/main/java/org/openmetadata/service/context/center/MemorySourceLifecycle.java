@@ -25,6 +25,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.resources.context.ContextMemoryWriteAccess;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * What a memory does when one of its source documents is linked, archived, restored, permanently
@@ -151,14 +152,15 @@ public class MemorySourceLifecycle {
    * the returned action once it has.
    */
   public Runnable reindexRefusedMemoriesAfterSourceDelete(UUID sourceId, String sourceType) {
-    List<UUID> refused =
+    final List<Runnable> refreshes =
         memories
             .findTo(
                 sourceId, sourceType, Relationship.MENTIONED_IN, Entity.CONTEXT_MEMORY, Include.ALL)
             .stream()
-            .map(EntityReference::getId)
+            .<Runnable>map(
+                memory -> () -> memories.refreshSearchDocument(memory.getId(), Include.ALL))
             .toList();
-    return refused.isEmpty() ? () -> {} : () -> refused.forEach(memories::refreshSearchDocument);
+    return () -> PostCommitActionQueue.run(refreshes);
   }
 
   /**
