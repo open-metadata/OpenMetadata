@@ -32,7 +32,10 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { MoveGlossaryTermWebsocketResponse } from '../../../interface/governance/glossary.interface';
-import { moveGlossaryTerm } from '../../../rest/glossaryAPI';
+import {
+  getGlossaryTermsById,
+  moveGlossaryTerm,
+} from '../../../rest/glossaryAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { EntityStatusClass } from '../../../utils/EntityStatusUtils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
@@ -44,6 +47,10 @@ import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
 import { ChangeParentHierarchyProps } from './ChangeParentHierarchy.interface';
 
 const MAX_BUFFERED_EVENTS = 100;
+// The websocket completion event is best-effort (dropped on a socket reconnect or a pod
+// without a relay), so the modal also polls the term and gives up after about a minute.
+export const MOVE_POLL_INTERVAL_MS = 3000;
+export const MOVE_POLL_MAX_ATTEMPTS = 20;
 
 const MoveJobStatus = ({
   moveJob,
@@ -80,6 +87,14 @@ const ChangeParentHierarchy = ({
   const bufferedEvents = useRef(
     new Map<string, MoveGlossaryTermWebsocketResponse>()
   );
+  const pollTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  const stopPolling = () => {
+    clearTimeout(pollTimer.current);
+    pollTimer.current = undefined;
+  };
+
+  useEffect(() => stopPolling, []);
 
   const hasReviewers = Boolean(
     selectedData.reviewers && selectedData.reviewers.length > 0
@@ -107,6 +122,7 @@ const ChangeParentHierarchy = ({
 
   const handleMoveJobUpdate = useCallback(
     (response: MoveGlossaryTermWebsocketResponse) => {
+      stopPolling();
       setMoveJob(response);
 
       if (response.status === 'COMPLETED') {
@@ -118,6 +134,39 @@ const ChangeParentHierarchy = ({
     },
     [handleMoveSuccess]
   );
+
+  const pollMoveOutcome = (
+    jobId: string,
+    targetParentId: string,
+    attempt = 1
+  ) => {
+    pollTimer.current = setTimeout(async () => {
+      const term = await getGlossaryTermsById(selectedData.id).catch(
+        () => undefined
+      );
+      // The websocket event or an unmount may have settled the move during the fetch.
+      if (pollTimer.current === undefined) {
+        return;
+      }
+      if (term && (term.parent?.id ?? term.glossary?.id) === targetParentId) {
+        handleMoveJobUpdate({
+          jobId,
+          status: 'COMPLETED',
+          message: '',
+          fullyQualifiedName: term.fullyQualifiedName,
+        });
+      } else if (attempt < MOVE_POLL_MAX_ATTEMPTS) {
+        pollMoveOutcome(jobId, targetParentId, attempt + 1);
+      } else {
+        handleMoveJobUpdate({
+          jobId,
+          status: 'FAILED',
+          message: '',
+          error: t('message.please-refresh-the-page'),
+        });
+      }
+    }, MOVE_POLL_INTERVAL_MS);
+  };
 
   const handleSubmit = async () => {
     if (!selectedParent?.entity) {
@@ -163,6 +212,7 @@ const ChangeParentHierarchy = ({
       };
 
       setMoveJob(jobData);
+      pollMoveOutcome(response.jobId, parent.id);
     } catch (error) {
       awaitingResponse.current = false;
       showErrorToast(error as AxiosError);
