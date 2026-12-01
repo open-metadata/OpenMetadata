@@ -61,7 +61,6 @@ import { TabProps } from '../../components/common/TabsLabel/TabsLabel.interface'
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { GenericTab } from '../../components/Customization/GenericTab/GenericTab';
 import { AssetSelectionModal } from '../../components/DataAssets/AssetsSelectionModal/AssetSelectionModal';
-import DataQualityDashboard from '../../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
 import { EntityPageTitle } from '../../components/Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
 import { EntityDetailsObjectInterface } from '../../components/Explore/ExplorePage.interface';
@@ -123,6 +122,7 @@ import {
   getQueryFilterToExcludeTermsAndEntities,
   getTagAssetsQueryFilter,
 } from '../../utils/TagsPureUtils';
+import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponents';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './tag-page.less';
@@ -730,7 +730,7 @@ const TagPage = () => {
         ),
         children: (
           <div className="tag-page-dq-tab-pane">
-            <DataQualityDashboard
+            <LazyDataQualityDashboard
               isGovernanceView
               className="data-quality-governance-tab-wrapper"
               hiddenFilters={

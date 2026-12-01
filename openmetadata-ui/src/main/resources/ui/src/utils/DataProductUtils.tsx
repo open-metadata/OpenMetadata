@@ -29,8 +29,8 @@ import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
 import { DataProductDomainWidget } from '../components/DataProducts/DataProductDomainWidget/DataProductDomainWidget';
-import DataQualityDashboard from '../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
 import { EntityDetailsObjectInterface } from '../components/Explore/ExplorePage.interface';
+import { LazyDataQualityDashboard } from './Domain/LazyDomainComponents';
 import type { AssetsTabRef } from '../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { AssetsOfEntity } from '../enums/Assets.enum';
@@ -360,7 +360,7 @@ const getDataProductNonVersionTabs = ({
     ),
     key: EntityTabs.DATA_OBSERVABILITY,
     children: (
-      <DataQualityDashboard
+      <LazyDataQualityDashboard
         isGovernanceView
         hiddenFilters={['dataProducts']}
         initialFilters={
