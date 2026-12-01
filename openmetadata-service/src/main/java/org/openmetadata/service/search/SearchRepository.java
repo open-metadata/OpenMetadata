@@ -1336,8 +1336,11 @@ public class SearchRepository {
   }
 
   private void syncTableColumns(Table table, ChangeDescription changeDescription) {
-    // Check if columns were actually modified
-    boolean columnsChanged = hasColumnsChanged(changeDescription);
+    // A table's tags do not cascade onto column entries, yet its tier (a Tier.* label in tags) is
+    // what a column without its own inherits, so a tier change rebuilds them through
+    // ColumnSearchIndex. ADR:2026-10-08-column-entries-carry-only-their-own-tags
+    boolean columnsChanged =
+        hasColumnsChanged(changeDescription) || hasTierChanged(changeDescription);
 
     if (columnsChanged) {
       // Columns were added/removed/modified - do full reindex
@@ -1360,6 +1363,20 @@ public class SearchRepository {
             .anyMatch(field -> field.getName().startsWith(Entity.FIELD_COLUMNS))
         || listOrEmpty(changeDescription.getFieldsDeleted()).stream()
             .anyMatch(field -> field.getName().startsWith(Entity.FIELD_COLUMNS));
+  }
+
+  private static boolean hasTierChanged(ChangeDescription changeDescription) {
+    return changeDescription != null
+        && Stream.of(
+                listOrEmpty(changeDescription.getFieldsAdded()),
+                listOrEmpty(changeDescription.getFieldsUpdated()),
+                listOrEmpty(changeDescription.getFieldsDeleted()))
+            .flatMap(List::stream)
+            .filter(field -> Entity.FIELD_TAGS.equals(field.getName()))
+            .flatMap(field -> Stream.of(field.getOldValue(), field.getNewValue()))
+            .filter(Objects::nonNull)
+            .map(labels -> JsonUtils.readOrConvertValues(labels, TagLabel.class))
+            .anyMatch(labels -> new ParseTags(listOrEmpty(labels)).getTierTag() != null);
   }
 
   private void updateTableColumnsInheritedFields(Table table) {
@@ -2519,34 +2536,78 @@ public class SearchRepository {
       EntityInterface entity)
       throws IOException {
     if (changeDescription != null && !nullOrEmpty(indexMapping.getChildAliases())) {
-      Pair<String, Map<String, Object>> updates =
-          getInheritedFieldChanges(changeDescription, entity, entityType);
-      if (updates.getKey() != null && !updates.getKey().isEmpty()) {
-        if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
+      if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
+        Pair<String, Map<String, Object>> updates =
+            getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
+        if (!nullOrEmpty(updates.getKey())) {
           propagateToDomainChildren(entityId, indexMapping, updates);
-        } else {
-          String parentFieldName = resolveParentFieldName(entityType, updates);
-          Pair<String, String> parentMatch = new ImmutablePair<>(parentFieldName, entityId);
-          List<String> entityChildren =
-              filterChildAliasesByCapability(
-                  indexMapping, capability -> capability == null || !capability.isTimeSeries());
-          if (!nullOrEmpty(entityChildren)) {
-            searchClient.updateChildren(entityChildren, parentMatch, updates);
-          }
         }
+      } else {
+        propagateToEntityChildren(entityType, entityId, changeDescription, indexMapping, entity);
       }
     }
   }
 
+  // A child index gets only the fields whose descriptor reaches it, so children that build a field
+  // themselves (column entries and the table's tags) are left out of that field's update.
+  private void propagateToEntityChildren(
+      String entityType,
+      String entityId,
+      ChangeDescription changeDescription,
+      IndexMapping indexMapping,
+      EntityInterface entity)
+      throws IOException {
+    for (Map.Entry<Set<String>, List<String>> group :
+        childAliasesBySkippedFields(entityType, indexMapping).entrySet()) {
+      Set<String> skippedFields = group.getKey();
+      Pair<String, Map<String, Object>> updates =
+          getInheritedFieldChanges(
+              changeDescription,
+              entity,
+              entityType,
+              descriptor -> !skippedFields.contains(descriptor.fieldName()));
+      if (!nullOrEmpty(updates.getKey())) {
+        Pair<String, String> parentMatch =
+            new ImmutablePair<>(resolveParentFieldName(entityType, updates), entityId);
+        searchClient.updateChildren(withClusterAlias(group.getValue()), parentMatch, updates);
+      }
+    }
+  }
+
+  // The entity's non-time-series child aliases, grouped by the propagated fields they skip.
+  private Map<Set<String>, List<String>> childAliasesBySkippedFields(
+      String entityType, IndexMapping indexMapping) {
+    List<PropagationDescriptor> descriptors =
+        Entity.getEntityRepository(entityType).getSearchPropagationDescriptors();
+    Map<Set<String>, List<String>> groups = new LinkedHashMap<>();
+    for (String alias :
+        childAliasesWithCapability(
+            indexMapping, capability -> capability == null || !capability.isTimeSeries())) {
+      Set<String> skippedFields =
+          descriptors.stream()
+              .filter(descriptor -> !descriptor.reaches(alias))
+              .map(PropagationDescriptor::fieldName)
+              .collect(Collectors.toSet());
+      groups.computeIfAbsent(skippedFields, key -> new ArrayList<>()).add(alias);
+    }
+    return groups;
+  }
+
   private List<String> filterChildAliasesByCapability(
       IndexMapping indexMapping, Predicate<EntityIndexCapability> includeCapability) {
-    List<String> childAliases = indexMapping.getChildAliases();
-    if (nullOrEmpty(childAliases)) {
-      return List.of();
-    }
-    boolean hasClusterAlias = !nullOrEmpty(clusterAlias);
-    return childAliases.stream()
+    return withClusterAlias(childAliasesWithCapability(indexMapping, includeCapability));
+  }
+
+  private List<String> childAliasesWithCapability(
+      IndexMapping indexMapping, Predicate<EntityIndexCapability> includeCapability) {
+    return listOrEmpty(indexMapping.getChildAliases()).stream()
         .filter(alias -> includeCapability.test(EntityIndexCapabilityRegistry.get(alias)))
+        .toList();
+  }
+
+  private List<String> withClusterAlias(List<String> aliases) {
+    boolean hasClusterAlias = !nullOrEmpty(clusterAlias);
+    return aliases.stream()
         .map(alias -> hasClusterAlias ? clusterAlias + INDEX_NAME_SEPARATOR + alias : alias)
         .toList();
   }
@@ -3018,7 +3079,10 @@ public class SearchRepository {
   }
 
   private Pair<String, Map<String, Object>> getInheritedFieldChanges(
-      ChangeDescription changeDescription, EntityInterface entity, String entityType) {
+      ChangeDescription changeDescription,
+      EntityInterface entity,
+      String entityType,
+      Predicate<PropagationDescriptor> reachesChildren) {
     StringBuilder scriptTxt = new StringBuilder();
     Map<String, Object> fieldData = new HashMap<>();
 
@@ -3026,6 +3090,7 @@ public class SearchRepository {
       EntityRepository<?> repo = Entity.getEntityRepository(entityType);
       Map<String, PropagationDescriptor> descriptorMap =
           repo.getSearchPropagationDescriptors().stream()
+              .filter(reachesChildren)
               .collect(Collectors.toMap(PropagationDescriptor::fieldName, Function.identity()));
       for (FieldChange field : changeDescription.getFieldsDeleted()) {
         PropagationDescriptor desc = descriptorMap.get(field.getName());

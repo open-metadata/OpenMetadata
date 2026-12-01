@@ -1974,14 +1974,19 @@ public class TableRepository extends EntityRepository<Table> {
   public List<PropagationDescriptor> getSearchPropagationDescriptors() {
     List<PropagationDescriptor> descriptors =
         new ArrayList<>(super.getSearchPropagationDescriptors());
+    // A column entry carries what ColumnSearchIndex builds: its own tags and no data products.
+    // Propagating the table's is how they leaked onto columns and into a tag's Assets tab.
+    // ADR:2026-10-08-column-entries-carry-only-their-own-tags
     descriptors.add(
         new PropagationDescriptor(
-            FIELD_TAGS, PropagationDescriptor.PropagationType.TAG_LABEL_LIST, null));
+                FIELD_TAGS, PropagationDescriptor.PropagationType.TAG_LABEL_LIST, null)
+            .skipping(Entity.TABLE_COLUMN));
     descriptors.add(
         new PropagationDescriptor(
-            FIELD_DATA_PRODUCTS,
-            PropagationDescriptor.PropagationType.ENTITY_REFERENCE_LIST,
-            null));
+                FIELD_DATA_PRODUCTS,
+                PropagationDescriptor.PropagationType.ENTITY_REFERENCE_LIST,
+                null)
+            .skipping(Entity.TABLE_COLUMN));
     // Required so SearchRepository.requiresPropagation opens the gate on a cert-only PATCH;
     // the actual cascade onto child docs (test_case, test_case_result, test_case_resolution_status,
     // test_suite, column) is handled by SearchRepository.cascadeCertificationToChildren, not by
