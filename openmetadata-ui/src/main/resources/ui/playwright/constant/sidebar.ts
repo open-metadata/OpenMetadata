@@ -103,6 +103,6 @@ export const COLLATE_APP_MODE_SIDEBAR_DEFAULT_VISIBLE_NAV_KEYS = [
   'observability',
   'dashboards',
   'automations',
+  'business-processes',
   'marketplace',
-  'context-center',
 ];

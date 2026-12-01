@@ -21,6 +21,7 @@ import com.onelogin.saml2.servlet.ServletUtils;
 import com.onelogin.saml2.settings.Saml2Settings;
 import com.onelogin.saml2.util.Constants;
 import com.onelogin.saml2.util.Util;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.servlet.http.HttpServletRequest;
 import org.joda.time.DateTime;
@@ -34,13 +35,24 @@ import org.w3c.dom.Document;
  * accepted however long ago it expired, and whichever service provider it was issued for.
  *
  * <p>{@code Destination} is compared with the configured assertion consumer URL rather than the URL
- * the request arrived on: behind a TLS-terminating proxy those differ, which is why strict mode is
- * often turned off.
+ * the request arrived on, because behind a TLS-terminating proxy those differ. {@link
+ * #atConfiguredAcs} makes java-saml's strict-mode checks do the same.
  */
 public final class SamlResponseValidator {
   private static final long ALLOWED_CLOCK_DRIFT_MILLIS = Constants.ALOWED_CLOCK_DRIFT * 1000L;
 
   private SamlResponseValidator() {}
+
+  /**
+   * Has java-saml check the response's {@code Destination} and {@code Recipient} against the
+   * configured assertion consumer URL instead of the URL the request arrived on, which a
+   * TLS-terminating proxy turns from https into http
+   * (ADR:2026-11-27-saml-strict-mode-checks-the-configured-acs-url).
+   */
+  public static <T extends SamlResponse> T atConfiguredAcs(T response, Saml2Settings settings) {
+    response.setDestinationUrl(String.valueOf(settings.getSpAssertionConsumerServiceUrl()));
+    return response;
+  }
 
   /** java-saml's verdict on the response it processed, as the live login and Test Login read it. */
   public static boolean isAccepted(Auth auth) {
@@ -69,11 +81,27 @@ public final class SamlResponseValidator {
 
   static void validate(Saml2Settings settings, HttpRequest request) {
     try {
+      requireEncryptedAssertion(settings, request);
       validate(settings, new SamlResponse(settings, request));
     } catch (AuthenticationException e) {
       throw e;
     } catch (Exception e) {
       throw rejected(e.getMessage());
+    }
+  }
+
+  private static void requireEncryptedAssertion(Saml2Settings settings, HttpRequest request)
+      throws Exception {
+    if (settings.getWantAssertionsEncrypted()) {
+      final Document document =
+          Util.loadXML(
+              new String(
+                  Util.base64decoder(request.getParameter("SAMLResponse")),
+                  StandardCharsets.UTF_8));
+      if (Util.query(document, "/samlp:Response/saml:EncryptedAssertion").getLength() != 1
+          || Util.query(document, "/samlp:Response/saml:Assertion").getLength() != 0) {
+        throw rejected("the assertion is not encrypted and the SP requires it");
+      }
     }
   }
 
