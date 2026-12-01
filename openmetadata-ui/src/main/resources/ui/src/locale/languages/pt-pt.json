@@ -6707,6 +6707,7 @@
     "restore-entities-success": "{{entity}} restaurado com sucesso",
     "result-limit-message": "Configuração para definir o limite para registos de consulta.",
     "retention-period-description": "O período de retenção refere-se à duração durante a qual os dados são mantidos antes de serem considerados elegíveis para exclusão ou arquivamento. Exemplo: 30 dias, 6 meses, 1 ano ou qualquer formato ISO 8601 em UTC, como P23DT23H, será válido.",
+    "retention-period-invalid": "Introduza uma duração como 30 days, 6 months ou 1 year, ou um valor ISO 8601 como P23DT23H.",
     "retention-sla-description": "<0>{{label}}</0>: Os dados devem ser retidos por <0>{{data}}</0>",
     "review-submitted-task-count": "Revisão enviada · {{count}} tarefa(s) atualizada(s)",
     "reviewer-multiple-users-or-single-team": "Selecione vários utilizadores ou uma única equipa como revisores.",

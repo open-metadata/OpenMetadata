@@ -6707,6 +6707,7 @@
     "restore-entities-success": "{{entity}} başarıyla geri yüklendi",
     "result-limit-message": "Sorgu günlükleri için sınırı ayarlamak için yapılandırma.",
     "retention-period-description": "Saklama süresi, verilerin silinmeye veya arşivlenmeye uygun görülmeden önce saklandığı süreyi ifade eder. Örnek: 30 gün, 6 ay, 1 yıl veya P23DT23H gibi UTC cinsinden herhangi bir ISO 8601 formatı geçerli olacaktır.",
+    "retention-period-invalid": "30 days, 6 months veya 1 year gibi bir süre ya da P23DT23H gibi bir ISO 8601 değeri girin.",
     "retention-sla-description": "<0>{{label}}</0>: Veriler <0>{{data}}</0> süreyle saklanmalıdır.",
     "review-submitted-task-count": "İnceleme gönderildi · {{count}} görev güncellendi",
     "reviewer-multiple-users-or-single-team": "İnceleyen olarak birden fazla kullanıcı veya tek bir ekip seçin.",

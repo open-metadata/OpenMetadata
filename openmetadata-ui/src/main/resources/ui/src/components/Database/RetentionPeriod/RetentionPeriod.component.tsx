@@ -20,7 +20,6 @@ import {
   ModalOverlay,
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { Duration } from 'luxon';
 import { FormEvent, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,6 +35,24 @@ const pluralizeDurationUnit = (value: number, unit: string): string => {
 
 const ISO_DURATION_REGEX =
   /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(\d+H)?(\d+M)?(\d+S)?)?$/;
+
+// Plain amounts the description promises, e.g. "30 days" or "1 year, 6 months".
+const DURATION_UNIT = '\\d+\\s*(second|minute|hour|day|week|month|year)s?';
+const PLAIN_DURATION_REGEX = new RegExp(
+  `^${DURATION_UNIT}((\\s*,\\s*|\\s+and\\s+|\\s+)${DURATION_UNIT})*$`,
+  'i'
+);
+
+/** Empty clears the period; anything else must read as a duration. */
+export const isValidRetentionPeriod = (value = '') => {
+  const trimmed = value.trim();
+
+  return (
+    trimmed === '' ||
+    ISO_DURATION_REGEX.test(trimmed) ||
+    PLAIN_DURATION_REGEX.test(trimmed)
+  );
+};
 
 // Helper function to detect and format ISO 8601 duration
 export const formatRetentionPeriod = (retentionPeriod: string | undefined) => {
@@ -73,6 +90,7 @@ const RetentionPeriod = ({
   const [value, setValue] = useState(retentionPeriod);
   const [isLoading, setIsLoading] = useState(false);
   const [isEdit, setIsEdit] = useState(false);
+  const isValid = isValidRetentionPeriod(value);
 
   const onCancel = useCallback(() => setIsEdit(false), []);
 
@@ -83,12 +101,15 @@ const RetentionPeriod = ({
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!isValid) {
+      return;
+    }
     setIsLoading(true);
     try {
       // ponytail: an untouched empty field submits undefined, exactly as the
       // antd form did; drop the cast once DataAssetsHeader's
       // onUpdateRetentionPeriod accepts `value?: string` (the Table handler does).
-      await onUpdate(value as string);
+      await onUpdate(value?.trim() as string);
       onCancel();
     } catch (error) {
       showErrorToast(error as AxiosError);
@@ -104,55 +125,54 @@ const RetentionPeriod = ({
   return (
     <DialogTrigger isOpen={isEdit} onOpenChange={handleOpenChange}>
       {children}
-      <ModalOverlay isKeyboardDismissDisabled={isLoading}>
+      <ModalOverlay isDismissable={!isLoading}>
         <Modal>
           <Dialog
             data-testid="retention-period-modal"
-            panelClassName="tw:rounded-lg"
-            width={520}>
-            <Dialog.Header
-              className={classNames(
-                'tw:border-b tw:border-secondary tw:px-6 tw:py-4',
-                'tw:sm:px-6 tw:sm:pt-4 tw:*:font-medium! tw:*:leading-[22px]!',
-                'tw:*:text-black/85! tw:dark:border-subtle tw:dark:*:text-primary!'
-              )}
-              title={editTitle}
-            />
-            <form
-              data-testid="retention-period-form"
-              id="retention-period-form"
-              onSubmit={handleSubmit}>
-              <Dialog.Content className="tw:gap-3 tw:px-6 tw:pt-6 tw:pb-12 tw:sm:px-6">
+            width={520}
+            onClose={onCancel}>
+            <Dialog.Header title={editTitle} />
+            <Dialog.Content>
+              <form
+                className="tw:flex tw:flex-col tw:gap-4"
+                data-testid="retention-period-form"
+                id="retention-period-form"
+                onSubmit={handleSubmit}>
                 <Alert showIcon={false} variant="brand">
-                  <span className="tw:leading-[22px] tw:text-primary">
-                    {t('message.retention-period-description')}
-                  </span>
+                  {t('message.retention-period-description')}
                 </Alert>
                 <Input
+                  hint={
+                    isValid ? undefined : t('message.retention-period-invalid')
+                  }
                   inputDataTestId="retention-period-input"
+                  isInvalid={!isValid}
                   label={t('label.retention-period')}
                   value={value ?? ''}
                   onChange={setValue}
                 />
-              </Dialog.Content>
-              <Dialog.Footer className="tw:mt-0 tw:border-secondary tw:sm:mt-0 tw:*:gap-[13px]! tw:*:px-[23px]! tw:*:py-4!">
-                <Button
-                  className="tw:h-10 tw:rounded-lg tw:px-[15px] tw:py-0 tw:font-normal tw:text-[var(--theme-primary-color)] tw:hover:bg-transparent tw:hover:text-[var(--theme-primary-color-hover)]"
-                  color="tertiary"
-                  data-testid="cancel-button"
-                  onPress={onCancel}>
-                  {t('label.cancel')}
-                </Button>
-                <Button
-                  className="tw:h-10 tw:rounded-lg tw:px-[15px] tw:py-0 tw:font-normal"
-                  color="primary"
-                  data-testid="save-button"
-                  isLoading={isLoading}
-                  type="submit">
-                  {t('label.save')}
-                </Button>
-              </Dialog.Footer>
-            </form>
+              </form>
+            </Dialog.Content>
+            <Dialog.Footer>
+              <Button
+                color="secondary"
+                data-testid="cancel-button"
+                isDisabled={isLoading}
+                size="md"
+                onPress={onCancel}>
+                {t('label.cancel')}
+              </Button>
+              <Button
+                color="primary"
+                data-testid="save-button"
+                form="retention-period-form"
+                isDisabled={!isValid}
+                isLoading={isLoading}
+                size="md"
+                type="submit">
+                {t('label.save')}
+              </Button>
+            </Dialog.Footer>
           </Dialog>
         </Modal>
       </ModalOverlay>

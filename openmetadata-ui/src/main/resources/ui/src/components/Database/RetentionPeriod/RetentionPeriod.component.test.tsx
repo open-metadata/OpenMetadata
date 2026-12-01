@@ -22,6 +22,7 @@ import {
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import RetentionPeriod, {
   formatRetentionPeriod,
+  isValidRetentionPeriod,
 } from './RetentionPeriod.component';
 
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -92,6 +93,45 @@ describe('Test Retention Period Component', () => {
     expect(mockOnUpdate).toHaveBeenCalledWith('69 days and 16 hours');
   });
 
+  it('flags a value that is not a duration and does not save it', async () => {
+    renderRetentionPeriod();
+    openEditor();
+
+    fireEvent.change(screen.getByTestId('retention-period-input'), {
+      target: { value: 'forever-ish' },
+    });
+
+    expect(
+      screen.getByText('message.retention-period-invalid')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('save-button')).toBeDisabled();
+
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('retention-period-form'));
+    });
+
+    expect(mockOnUpdate).not.toHaveBeenCalled();
+  });
+
+  it('saves a valid value without its surrounding spaces', async () => {
+    renderRetentionPeriod();
+    openEditor();
+
+    fireEvent.change(screen.getByTestId('retention-period-input'), {
+      target: { value: '  P23DT23H ' },
+    });
+
+    expect(
+      screen.queryByText('message.retention-period-invalid')
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('label.save'));
+    });
+
+    expect(mockOnUpdate).toHaveBeenCalledWith('P23DT23H');
+  });
+
   it('closes without saving on cancel', async () => {
     renderRetentionPeriod();
     openEditor();
@@ -118,5 +158,27 @@ describe('formatRetentionPeriod', () => {
     ['P0D', NO_DATA_PLACEHOLDER],
   ])('formats %s as %s', (value, expected) => {
     expect(formatRetentionPeriod(value)).toBe(expected);
+  });
+});
+
+describe('isValidRetentionPeriod', () => {
+  it.each([
+    [undefined, true],
+    ['', true],
+    ['   ', true],
+    ['P23DT23H', true],
+    ['P1Y2M', true],
+    ['30 days', true],
+    ['1 year', true],
+    ['1 year, 6 months', true],
+    ['69 days and 16 hours', true],
+    ['6 Months', true],
+    ['P', false],
+    ['forever', false],
+    ['30', false],
+    ['days 30', false],
+    ['30 fortnights', false],
+  ])('treats %j as valid: %s', (value, expected) => {
+    expect(isValidRetentionPeriod(value)).toBe(expected);
   });
 });
