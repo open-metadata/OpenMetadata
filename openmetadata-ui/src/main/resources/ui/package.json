@@ -299,7 +299,7 @@
     "clean-css": "4.1.11",
     "path-to-regexp": "1.9.0",
     "cookie": "0.7.0",
-    "cross-spawn": "7.0.5",
+    "cross-spawn": "7.1.2",
     "serialize-javascript": "7.1.4",
     "@melloware/react-logviewer/immutable": "5.1.9",
     "@react-awesome-query-builder/core/immutable": "4.3.9",
