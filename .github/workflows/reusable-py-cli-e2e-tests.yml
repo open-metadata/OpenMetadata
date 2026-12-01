@@ -72,7 +72,7 @@ jobs:
           fetch-depth: 1
       - name: configure aws credentials
         if: contains(fromJSON('["quicksight", "datalake_s3", "athena"]'), matrix.e2e-test)
-        uses: aws-actions/configure-aws-credentials@4301ae5f0fe2aedb2a2daf8468f1ae9df53bbf06
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ secrets.E2E_AWS_IAM_ROLE_ARN }}
           role-session-name: github-ci-aws-e2e-tests
