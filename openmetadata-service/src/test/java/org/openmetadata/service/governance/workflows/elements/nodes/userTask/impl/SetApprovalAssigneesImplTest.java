@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.api.AfterEach;
@@ -48,13 +50,17 @@ import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
+import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -493,6 +499,33 @@ class SetApprovalAssigneesImplTest {
     assertFalse(
         assigneesJson.contains("<#E::user::alice>"),
         "Requester who is also an admin must be excluded so self-approval can never happen");
+  }
+
+  @Test
+  void testSecondApprovalStepOfEntityWorkflow_withNoApproverStillApproves() {
+    // An earlier step's CreateTask leaves taskEntityId at process scope. That does not make this
+    // entity-workflow step a task workflow's: with nobody to ask under "none", it approves.
+    when(mockEntity.getReviewers()).thenReturn(List.of());
+    UUID firstStepTaskId = UUID.randomUUID();
+    UUID entityWorkflowId = UUID.randomUUID();
+    TaskRepository tasks = mock(TaskRepository.class);
+    when(tasks.get(isNull(), eq(firstStepTaskId), any()))
+        .thenReturn(new Task().withId(firstStepTaskId).withWorkflowDefinitionId(entityWorkflowId));
+    mockedEntity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(tasks);
+    mockedEntity
+        .when(
+            () ->
+                Entity.getEntity(
+                    Entity.WORKFLOW_DEFINITION, entityWorkflowId, "nodes", Include.NON_DELETED))
+        .thenReturn(new WorkflowDefinition().withTrigger(new EventBasedEntityTriggerDefinition()));
+    when(execution.getVariable("taskEntityId")).thenReturn(firstStepTaskId.toString());
+    when(assigneesExpr.getValue(execution))
+        .thenReturn("{\"addReviewers\":true,\"addOwners\":false,\"users\":[],\"teams\":[]}");
+
+    delegate.execute(execution);
+
+    assertEquals("[]", capturedVars.get("ApprovalTask_assignees"));
+    assertFalse((Boolean) capturedVars.get("hasAssignees"));
   }
 
   @Test
