@@ -201,7 +201,7 @@ async function mountPreview(
             { path: '/governance/terms/:id', name: 'governance-term', component: { template: '<div>term</div>' } },
             { path: '/governance/tags/:id', name: 'governance-tag', component: { template: '<div>tag</div>' } },
             {
-              path: '/governance/data-products/:id',
+              path: '/dataProduct/:fqn',
               name: 'governance-data-product',
               component: { template: '<div>dp</div>' },
             },

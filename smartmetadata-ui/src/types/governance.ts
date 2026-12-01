@@ -198,16 +198,21 @@ export interface Domain {
       truthy empty array would draw a dead expand icon on every row. */
   children?: EntityRef[];
   childrenCount?: number;
+  style?: EntityStyle;
+  version?: number | string;
+  followers?: EntityRef[];
+  votes?: import('@/types/api').EntityVotes;
 }
 
 /**
- * Official UI style (type/basic.json#/definitions/style, cover image
- * excluded: the marketplace create forms do not offer it). Color is a hex
- * code, iconURL an icon URL; both optional.
+ * Official UI style (type/basic.json#/definitions/style). Color is a hex
+ * code, iconURL an icon URL; coverImage is the official {url, position?}
+ * object written by createEntityWithCoverImage.
  */
 export interface EntityStyle {
   color?: string;
   iconURL?: string;
+  coverImage?: { url: string; position?: string };
 }
 
 export interface CreateDomainRequest {
@@ -248,6 +253,14 @@ export interface DataProduct {
   certification?: { tagLabel?: TagRef };
   /** Custom-property values, keyed by property name. */
   extension?: Record<string, unknown>;
+  style?: EntityStyle;
+  version?: number | string;
+  followers?: EntityRef[];
+  votes?: import('@/types/api').EntityVotes;
+  /** Official data product type / visibility / portfolio priority. */
+  dataProductType?: string;
+  visibility?: string;
+  portfolioPriority?: string;
 }
 
 export interface CreateDataProductRequest {
@@ -260,6 +273,9 @@ export interface CreateDataProductRequest {
   /** Official createDataProduct experts: user/login names, not references. */
   experts?: string[];
   style?: EntityStyle;
+  dataProductType?: string;
+  visibility?: string;
+  portfolioPriority?: string;
 }
 
 export interface AssetTagOption {

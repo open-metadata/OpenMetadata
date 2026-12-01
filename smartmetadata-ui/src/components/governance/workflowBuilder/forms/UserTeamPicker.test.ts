@@ -99,3 +99,29 @@ describe('UserTeamPicker single mode (W2-2)', () => {
     expect(wrapper.findComponent(Select).props('value')).toBeUndefined();
   });
 });
+
+describe('UserTeamPicker usersOnly (official experts USER_TEAM_SELECT)', () => {
+  beforeEach(() => {
+    listUsers.mockReset();
+    searchUsers.mockReset();
+    listTeams.mockReset();
+    listUsers.mockResolvedValue({ data: [alice], total: 1 });
+    searchUsers.mockResolvedValue({ data: [], total: 0 });
+    listTeams.mockResolvedValue({ data: [{ id: 't1', name: 'platform', displayName: 'Platform' }], total: 1 });
+  });
+
+  it('usersOnly does not load teams', async () => {
+    const wrapper = await mountPicker({ usersOnly: true });
+    expect(listUsers).toHaveBeenCalled();
+    expect(listTeams).not.toHaveBeenCalled();
+    const options = wrapper.findComponent(Select).props('options') as Array<{ value: string }>;
+    expect(options.some((option) => option.value.startsWith('team:'))).toBe(false);
+    expect(options.some((option) => option.value === 'user:alice')).toBe(true);
+  });
+
+  it('loads users and teams by default so existing callers stay intact', async () => {
+    await mountPicker();
+    expect(listUsers).toHaveBeenCalled();
+    expect(listTeams).toHaveBeenCalled();
+  });
+});

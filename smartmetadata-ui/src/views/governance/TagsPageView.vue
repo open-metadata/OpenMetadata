@@ -142,7 +142,7 @@ onMounted(() => {
     </div>
     <div
       v-else-if="!fqn && !loading && !classifications.length"
-      class="tags-page__empty-host"
+      class="content-height-with-resizable-panel tags-page__empty-host"
     >
       <FeaturesPlaceholder
         test-id="classification-empty-state"
@@ -165,7 +165,6 @@ onMounted(() => {
         flex: 0.13,
         className: 'content-resizable-panel-container',
         wrapInCard: true,
-        allowScroll: true,
       }"
       :second-panel="{
         minWidth: 800,
@@ -210,6 +209,7 @@ onMounted(() => {
 /* Official .content-height-with-resizable-panel
    (resizable-panels-component.less): viewport minus shell chrome
    minus in-page offset. Scoped to this official host only. */
+.content-height-with-resizable-panel,
 :deep(.content-height-with-resizable-panel) {
   height: calc(
     100vh - var(--sm-header-height, 64px) - var(--content-panel-offset, 20px) -

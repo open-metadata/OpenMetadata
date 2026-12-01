@@ -83,8 +83,29 @@ describe('DomainsListView', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes('/api/v1/users') || url.includes('/api/v1/teams')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
         if (url.includes('/api/v1/search/query')) {
-          return jsonResponse(searchBody);
+          const parsed = new URL(url, 'http://localhost');
+          const q = (parsed.searchParams.get('q') || '*').trim();
+          let items = listBody.data.filter((domain) => !deletedIds.has(domain.id));
+          if (q && q !== '*') {
+            const needle = q.toLowerCase();
+            items = items.filter((domain) =>
+              [domain.name, domain.description ?? ''].join(' ').toLowerCase().includes(needle),
+            );
+          }
+          return jsonResponse({
+            hits: {
+              total: { value: items.length },
+              hits: items.map((domain) => ({
+                _index: 'domain_search_index',
+                _id: domain.id,
+                _source: { ...domain, fullyQualifiedName: domain.fullyQualifiedName || domain.name },
+              })),
+            },
+          });
         }
         if (url.includes('/api/v1/domains/hierarchy')) {
           return jsonResponse(hierarchyBody);
@@ -119,17 +140,17 @@ describe('DomainsListView', () => {
     localStorage.clear();
   });
 
-  it('renders domains from GET /v1/domains', async () => {
+  it('renders domains from GET /v1/search/query', async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: DomainsListView },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: { template: '<div>d</div>' } },
+        { path: '/domain', name: 'governance-domains', component: DomainsListView },
+        { path: '/domain/:fqn', name: 'governance-domain', component: { template: '<div>d</div>' } },
       ],
     });
-    await router.push('/governance/domains');
+    await router.push('/domain');
     await router.isReady();
     const wrapper = mount(DomainsListView, {
       global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -139,26 +160,40 @@ describe('DomainsListView', () => {
     expect(wrapper.text()).toContain('Consumer-aligned');
     expect(wrapper.find('[data-testid="entity-list-shell"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="domains-table"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="listing-quick-filters"]').exists()).toBe(true);
+    const listCalls = vi.mocked(fetch).mock.calls.map((call) => String(call[0])).filter((url) => url.includes('/v1/search/query'));
+    expect(listCalls.length).toBeGreaterThan(0);
+    expect(listCalls[0]).toContain('index=domain');
+    expect(listCalls[0]).toContain('size=9');
+    expect(listCalls[0]).toMatch(/from=0/);
     await wrapper.find('[data-testid="domain-row-d1"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.name).toBe('governance-domain');
     expect(router.currentRoute.value.params).toMatchObject({ fqn: 'Marketing' });
   });
 
-  it('requests the next cursor page from GET /v1/domains', async () => {
+  it('requests the next numeric page from GET /v1/search/query with from/size', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/api/v1/domains')) {
-        const after = new URL(url, 'http://localhost').searchParams.get('after');
+      if (url.includes('/api/v1/users') || url.includes('/api/v1/teams')) {
+        return jsonResponse({ data: [], paging: { total: 0 } });
+      }
+      if (url.includes('/api/v1/search/query')) {
+        const from = Number(new URL(url, 'http://localhost').searchParams.get('from') || '0');
+        const name = from >= 9 ? 'Sales' : 'Marketing';
+        const id = from >= 9 ? 'd2' : 'd1';
+        const domainType = from >= 9 ? 'Source-aligned' : 'Consumer-aligned';
         return jsonResponse({
-          data: [
-            {
-              id: after === 'c1' ? 'd2' : 'd1',
-              name: after === 'c1' ? 'Sales' : 'Marketing',
-              domainType: after === 'c1' ? 'Source-aligned' : 'Consumer-aligned',
-            },
-          ],
-          paging: { total: 2, after: after === 'c1' ? undefined : 'c1' },
+          hits: {
+            total: { value: 18 },
+            hits: [
+              {
+                _index: 'domain_search_index',
+                _id: id,
+                _source: { id, name, fullyQualifiedName: name, domainType },
+              },
+            ],
+          },
         });
       }
       return new Response('not found', { status: 404 });
@@ -168,21 +203,24 @@ describe('DomainsListView', () => {
     setActivePinia(pinia);
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/governance/domains', name: 'governance-domains', component: DomainsListView }],
+      routes: [{ path: '/domain', name: 'governance-domains', component: DomainsListView }],
     });
-    await router.push('/governance/domains');
+    await router.push('/domain');
     await router.isReady();
     const wrapper = mount(DomainsListView, {
       global: { plugins: [pinia, router, Antd, createTestI18n()] },
     });
     await flushPromises();
     expect(wrapper.text()).toContain('Marketing');
-    await wrapper.get('[data-testid="entity-list-next"]').trigger('click');
+    const page2 = wrapper.find('.ant-pagination-item-2');
+    expect(page2.exists()).toBe(true);
+    await page2.trigger('click');
     await flushPromises();
-    const domainCalls = fetchMock.mock.calls
+    const searchCalls = fetchMock.mock.calls
       .map((call) => String(call[0]))
-      .filter((url) => url.includes('/api/v1/domains'));
-    expect(domainCalls.some((url) => url.includes('after=c1'))).toBe(true);
+      .filter((url) => url.includes('/api/v1/search/query'));
+    expect(searchCalls.some((url) => url.includes('from=0') && url.includes('size=9'))).toBe(true);
+    expect(searchCalls.some((url) => url.includes('from=9') && url.includes('size=9'))).toBe(true);
     expect(wrapper.text()).toContain('Sales');
   });
 
@@ -194,6 +232,29 @@ describe('DomainsListView', () => {
           const url = String(input);
           if (url.includes('/v1/permissions/domain')) {
             return jsonResponse({ resource: 'domain', permissions: operations });
+          }
+          if (url.includes('/api/v1/users') || url.includes('/api/v1/teams')) {
+            return jsonResponse({ data: [], paging: { total: 0 } });
+          }
+          if (url.includes('/api/v1/search/query')) {
+            return jsonResponse({
+              hits: {
+                total: { value: 1 },
+                hits: [
+                  {
+                    _index: 'domain_search_index',
+                    _id: 'd1',
+                    _source: {
+                      id: 'd1',
+                      name: 'Marketing',
+                      fullyQualifiedName: 'Marketing',
+                      description: 'Growth',
+                      domainType: 'Consumer-aligned',
+                    },
+                  },
+                ],
+              },
+            });
           }
           if (url.includes('/api/v1/domains')) {
             return jsonResponse({
@@ -217,11 +278,11 @@ describe('DomainsListView', () => {
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [
-          { path: '/governance/domains', name: 'governance-domains', component: DomainsListView },
-          { path: '/governance/domains/:fqn', name: 'governance-domain', component: { template: '<div>d</div>' } },
+          { path: '/domain', name: 'governance-domains', component: DomainsListView },
+          { path: '/domain/:fqn', name: 'governance-domain', component: { template: '<div>d</div>' } },
         ],
       });
-      await router.push('/governance/domains');
+      await router.push('/domain');
       await router.isReady();
       const wrapper = mount(DomainsListView, {
         global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -248,11 +309,11 @@ describe('DomainsListView', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: DomainsListView },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: { template: '<div>d</div>' } },
+        { path: '/domain', name: 'governance-domains', component: DomainsListView },
+        { path: '/domain/:fqn', name: 'governance-domain', component: { template: '<div>d</div>' } },
       ],
     });
-    await router.push('/governance/domains');
+    await router.push('/domain');
     await router.isReady();
     const wrapper = mount(DomainsListView, {
       // attachTo: jsdom label activation (the Segmented's radio
@@ -316,23 +377,27 @@ describe('DomainsListView', () => {
       vi.useFakeTimers();
       const { wrapper } = await mountView();
       expect(wrapper.text()).toContain('Sales');
+      const before = vi.mocked(fetch).mock.calls.filter((call) =>
+        String(call[0]).includes('/v1/search/query'),
+      ).length;
+      expect(before).toBeGreaterThan(0);
       const search = wrapper.find('[data-testid="entity-list-search"]');
       await search.setValue('market');
-      // Still debouncing: no search request yet.
-      expect(vi.mocked(fetch).mock.calls.some((call) => String(call[0]).includes('/v1/search/query'))).toBe(
-        false,
-      );
+      // Still debouncing: no additional search request yet.
+      expect(
+        vi.mocked(fetch).mock.calls.filter((call) => String(call[0]).includes('/v1/search/query')),
+      ).toHaveLength(before);
       await vi.advanceTimersByTimeAsync(300);
       await flushPromises();
       const searchCalls = vi.mocked(fetch).mock.calls.filter((call) =>
         String(call[0]).includes('/v1/search/query'),
       );
-      expect(searchCalls).toHaveLength(1);
-      expect(String(searchCalls[0]?.[0])).toContain('index=domain');
-      expect(String(searchCalls[0]?.[0])).toContain('q=market');
+      expect(searchCalls.length).toBeGreaterThan(before);
+      expect(String(searchCalls.at(-1)?.[0])).toContain('index=domain');
+      expect(String(searchCalls.at(-1)?.[0])).toContain('q=market');
       expect(wrapper.text()).toContain('Marketing');
       expect(wrapper.text()).not.toContain('Sales');
-      // Clearing the search restores the REST list from the first page.
+      // Clearing the search restores the unfiltered ES list.
       await search.setValue('');
       await vi.advanceTimersByTimeAsync(300);
       await flushPromises();
@@ -455,4 +520,72 @@ describe('DomainsListView', () => {
       wrapper.unmount();
     });
   });
+  describe('official empty states and create drawer (99141a23 DomainListPage / useDomainCreateDrawer)', () => {
+    it('shows official no-domains-yet copy when the unfiltered list is empty', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes('/api/v1/search/query')) {
+            return jsonResponse({ hits: { total: { value: 0 }, hits: [] } });
+          }
+          if (url.includes('/api/v1/users') || url.includes('/api/v1/teams') || url.includes('/api/v1/domains')) {
+            return jsonResponse({ data: [], paging: { total: 0 } });
+          }
+          return new Response('not found', { status: 404 });
+        }),
+      );
+      const { wrapper } = await mountView();
+      const empty = wrapper.get('[data-testid="entity-list-empty"]');
+      expect(empty.text()).toContain('No Domains Yet');
+      expect(empty.text()).toContain('Create your first domain');
+      wrapper.unmount();
+    });
+
+    it('shows official no-matching-results copy after a search with no hits', async () => {
+      vi.useFakeTimers();
+      const { wrapper } = await mountView();
+      const search = wrapper.find('[data-testid="entity-list-search"]');
+      await search.setValue('nomatch-term');
+      await vi.advanceTimersByTimeAsync(300);
+      await flushPromises();
+      const empty = wrapper.get('[data-testid="entity-list-empty"]');
+      expect(empty.text()).toContain('No matching results');
+      expect(wrapper.find('[data-testid="listing-empty-clear"]').exists()).toBe(true);
+      vi.useRealTimers();
+      wrapper.unmount();
+    });
+
+    it('opens the shared 670px create drawer with file cover and users-only experts', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes('/v1/permissions/domain')) {
+            return jsonResponse({ resource: 'domain', permissions: [{ operation: 'Create', access: 'allow' }] });
+          }
+          if (url.includes('/api/v1/search/query')) {
+            return jsonResponse({ hits: { total: { value: 0 }, hits: [] } });
+          }
+          if (url.includes('/api/v1/users') || url.includes('/api/v1/teams') || url.includes('/api/v1/domains')) {
+            return jsonResponse({ data: [], paging: { total: 0 } });
+          }
+          return new Response('not found', { status: 404 });
+        }),
+      );
+      const { wrapper } = await mountView();
+      await flushPromises();
+      await wrapper.get('[data-testid="create-domain"]').trigger('click');
+      await flushPromises();
+      // ant-design-vue puts component attrs on the Drawer Teleport vnode, so
+      // assert the in-drawer official fields (file cover, users-only experts).
+      expect(wrapper.find('.ant-drawer').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="create-domain-cover-image"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="create-domain-cover-image"] input[type="file"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="create-domain-experts"]').exists()).toBe(true);
+      expect(wrapper.find('input[data-testid="create-domain-cover-image"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
 });

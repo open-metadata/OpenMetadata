@@ -3,9 +3,10 @@
   Licensed under the Apache License, Version 2.0.
 -->
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
 import {Button, Form, Input, Select, message} from 'ant-design-vue';
 import SmTable from '@/components/shared/SmTable.vue';
 import SmRichTextEditor from '@/components/shared/SmRichTextEditor.vue';
@@ -32,13 +33,30 @@ import { listConversations } from '@/api/conversations';
 import { listCustomProperties } from '@/api/customProperties';
 import {
   addDataProductAssets,
+  addDataProductFollower,
+  createOrUpdateDataProductFromODPSYaml,
   deleteDataProduct,
+  exportDataProductToODPSYaml,
   getDataProduct,
+  getDataProductByName,
+  importDataProductFromODPSYaml,
   listDataProductAssets,
   patchDataProduct,
   removeDataProductAssets,
+  removeDataProductFollower,
   updateDataProduct,
+  updateDataProductVotes,
+  validateODPSYaml,
 } from '@/api/dataProducts';
+import { latestGovernanceVersionPath } from '@/api/governanceVersions';
+import { getDataProductVersionPath } from '@/catalog/versionPaths';
+import { getVoteStatus, type VoteType } from '@/api/votes';
+import { useOfficialMarketplaceTab } from '@/composables/useOfficialMarketplaceTab';
+import { DataProductTabs } from '@/catalog/marketplaceTabs';
+import MarketplaceFollowVote from '@/components/marketplace/MarketplaceFollowVote.vue';
+import GovernanceManageMenu, { type GovernanceManageMenuItem } from '@/components/governance/GovernanceManageMenu.vue';
+import DataQualityDashboard from '@/features/quality/DataQualityDashboard.vue';
+const AssetContractTab = defineAsyncComponent(() => import('@/components/contract/AssetContractTab.vue'));
 import type { BulkAssetResult } from '@/api/bulkAssets';
 import { usePermissionStore } from '@/stores/permissions';
 import type { OperationPermissions } from '@/api/permissions';
@@ -69,16 +87,17 @@ import type { EntityRef } from '@/types/api';
 import type { ActivityEvent, Conversation, CustomPropertyDef } from '@/types/collaboration';
 import type { DataProduct, Domain } from '@/types/governance';
 
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id?: string; fqn?: string; tab?: string; subTab?: string }>();
 const { t } = useI18n();
 const router = useRouter();
+const auth = useAuthStore();
 const permissionStore = usePermissionStore();
 const loading = ref(false);
 const errorMessage = ref('');
 const product = ref<DataProduct | null>(null);
 const domains = ref<Domain[]>([]);
 const assets = ref<EntityRef[]>([]);
-const activeTab = ref('overview');
+const { activeTab } = useOfficialMarketplaceTab('dataProduct');
 const editOpen = ref(false);
 const editKey = ref(0);
 const descriptionEditorRef = ref<{ getEditorContent: () => string } | null>(null);
@@ -101,6 +120,7 @@ const editForm = reactive({
 });
 
 const breadcrumbs = computed<EntityBreadcrumb[]>(() => [
+  { label: t('nav.marketplace'), to: { name: 'marketplace-overview' } },
   { label: t('governance.dataProducts.title'), to: { name: 'governance-data-products' } },
   { label: entityLabel(product.value) || t('governance.dataProducts.title') },
 ]);
@@ -117,26 +137,13 @@ const { customizedPage } = useCustomPages('DataProduct');
 const tabs = computed<EntityDetailTab[]>(() =>
   getDetailsTabWithNewLabel(
     [
-      { key: 'overview', label: t('crud.overview'), testId: 'data-product-tab-overview' },
-      { key: 'assets', label: t('governance.dataProducts.assetsTab'), testId: 'data-product-tab-assets' },
-      { key: 'activity', label: t('governance.dataProducts.activityTab'), testId: 'data-product-tab-activity' },
-      // Q-TAB-4 item 3 (host lane): pin DataProductClassBase.ts:78-90
-      // INPUT_OUTPUT_PORTS sits after ACTIVITY_FEED (before ASSETS in
-      // pin; the product keeps its existing assets/activity order and
-      // places the ports tab after activity, before custom properties).
-      // The tab label carries the total ports count in pin
-      // (DataProductUtils.tsx:253-275); the panel heading shows the
-      // per-list counts instead.
-      {
-        key: 'inputOutputPorts',
-        label: t('asset.tabs.inputOutputPorts'),
-        testId: 'data-product-tab-input-output-ports',
-      },
-      {
-        key: 'customProperties',
-        label: t('governance.dataProducts.customPropertiesTab'),
-        testId: 'data-product-tab-custom-properties',
-      },
+      { key: DataProductTabs.DOCUMENTATION, label: t('asset.tabs.documentation'), testId: 'data-product-tab-documentation' },
+      { key: DataProductTabs.ACTIVITY_FEED, label: t('governance.dataProducts.activityTab'), testId: 'data-product-tab-activity' },
+      { key: DataProductTabs.INPUT_OUTPUT_PORTS, label: t('asset.tabs.inputOutputPorts'), testId: 'data-product-tab-input-output-ports' },
+      { key: DataProductTabs.ASSETS, label: t('governance.dataProducts.assetsTab'), testId: 'data-product-tab-assets' },
+      { key: DataProductTabs.CONTRACT, label: t('asset.tabs.contract'), testId: 'data-product-tab-contract' },
+      { key: DataProductTabs.DATA_OBSERVABILITY, label: t('asset.tabs.dataObservability'), testId: 'data-product-tab-data-observability' },
+      { key: DataProductTabs.CUSTOM_PROPERTIES, label: t('governance.dataProducts.customPropertiesTab'), testId: 'data-product-tab-custom-properties' },
     ],
     customizedPage.value?.tabs,
   ),
@@ -181,7 +188,7 @@ function widgetLayoutFor(tabKey: string): WidgetConfig[] | null {
   // function also gates the non-mount slots, and without the slot
   // check every tab would mount the documentation default grid when
   // no entry exists.
-  if (!entry && (tabKey !== 'overview' || !isUnconditionalMountTab('DataProduct', tabId))) {
+  if (!entry && (tabKey !== 'documentation' || !isUnconditionalMountTab('DataProduct', tabId))) {
     return null;
   }
   if (entry && (!entry.id || !isWidgetLayoutTab('DataProduct', entry.id))) {
@@ -267,13 +274,19 @@ async function load(): Promise<void> {
   loading.value = true;
   errorMessage.value = '';
   try {
-    product.value = await getDataProduct(props.id);
+    const lookup = (props.fqn || '').trim() || (props.id || '').trim();
+    if (!lookup) {
+      throw new Error('Missing data product');
+    }
+    product.value = props.fqn
+      ? await getDataProductByName(props.fqn)
+      : await getDataProduct(lookup);
     const fqn = product.value.fullyQualifiedName || product.value.name;
     ops.value = fqn
       ? await permissionStore.getEntityPermissionByFqn('dataProduct', fqn).catch(() => null)
       : null;
     try {
-      assets.value = (await listDataProductAssets(props.id, 50)).data;
+      assets.value = (await listDataProductAssets(product.value.id, 50)).data;
     } catch {
       assets.value = [];
     }
@@ -535,8 +548,181 @@ function openAsset(asset: EntityRef): void {
   void router.push({ name: 'asset', params: { entityType, fqn } });
 }
 
+
+const currentUserId = computed(() => auth.user?.id || '');
+const followers = computed(() => product.value?.followers ?? []);
+const isFollowing = computed(
+  () => Boolean(currentUserId.value) && followers.value.some((follower) => follower.id === currentUserId.value),
+);
+const voteStatus = computed(() => getVoteStatus(currentUserId.value, product.value?.votes));
+const followLoading = ref(false);
+const voteLoading = ref(false);
+
+async function onToggleFollow(): Promise<void> {
+  if (!product.value?.id || !currentUserId.value) {
+    return;
+  }
+  followLoading.value = true;
+  try {
+    if (isFollowing.value) {
+      await removeDataProductFollower(product.value.id, currentUserId.value);
+    } else {
+      await addDataProductFollower(product.value.id, currentUserId.value);
+    }
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('asset.followFailed'));
+  } finally {
+    followLoading.value = false;
+  }
+}
+
+async function onToggleVote(direction: 'votedUp' | 'votedDown'): Promise<void> {
+  if (!product.value?.id || !currentUserId.value) {
+    return;
+  }
+  voteLoading.value = true;
+  try {
+    const next: VoteType = voteStatus.value === direction ? 'unVoted' : direction;
+    await updateDataProductVotes(product.value.id, next);
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('asset.voteFailed'));
+  } finally {
+    voteLoading.value = false;
+  }
+}
+
+async function onOpenVersions(): Promise<void> {
+  const fqn = product.value?.fullyQualifiedName || product.value?.name;
+  const targetId = product.value?.id;
+  if (!fqn || !targetId) {
+    return;
+  }
+  const path = await latestGovernanceVersionPath('dataProduct', targetId, (version) => getDataProductVersionPath(fqn, version));
+  if (path) {
+    await router.push(path);
+  }
+}
+
+const styleOpen = ref(false);
+const styleForm = reactive({ iconURL: '', color: '' });
+function openStyle(): void {
+  styleForm.iconURL = product.value?.style?.iconURL || '';
+  styleForm.color = product.value?.style?.color || '';
+  styleOpen.value = true;
+}
+async function onSaveStyle(): Promise<void> {
+  if (!product.value) {
+    return;
+  }
+  try {
+    await updateDataProduct({
+      name: product.value.name,
+      description: product.value.description || '',
+      domains: (product.value.domains ?? []).map((d) => d.fullyQualifiedName || d.name).filter(Boolean) as string[],
+      displayName: product.value.displayName,
+      style: {
+        iconURL: styleForm.iconURL.trim() || undefined,
+        color: styleForm.color.trim() || undefined,
+        coverImage: product.value.style?.coverImage,
+        coverImagePosition: product.value.style?.coverImagePosition,
+      },
+    });
+    styleOpen.value = false;
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('server.unexpected-error'));
+  }
+}
+
+const odpsOpen = ref(false);
+const odpsYaml = ref('');
+const odpsSaving = ref(false);
+const odpsMode = ref<'import' | 'upsert'>('import');
+const odpsMessage = ref('');
+
+function openOdpsImport(): void {
+  odpsYaml.value = '';
+  odpsMessage.value = '';
+  odpsMode.value = 'import';
+  odpsOpen.value = true;
+}
+
+async function onExportOdps(): Promise<void> {
+  if (!product.value?.id) {
+    return;
+  }
+  try {
+    const yaml = await exportDataProductToODPSYaml(product.value.id);
+    const blob = new Blob([yaml], { type: 'application/yaml' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${product.value.name || 'data-product'}.odps.yaml`;
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('crud.loadFailed'));
+  }
+}
+
+async function onSubmitOdps(): Promise<void> {
+  const yamlContent = odpsYaml.value.trim();
+  if (!yamlContent) {
+    return;
+  }
+  odpsSaving.value = true;
+  odpsMessage.value = '';
+  try {
+    const validation = await validateODPSYaml(yamlContent);
+    if (validation && validation.valid === false) {
+      odpsMessage.value = t('governance.dataProducts.odpsInvalid');
+      return;
+    }
+    const domainFqn = product.value?.domains?.[0]?.fullyQualifiedName;
+    if (odpsMode.value === 'upsert') {
+      await createOrUpdateDataProductFromODPSYaml(yamlContent, 'merge', domainFqn);
+    } else {
+      await importDataProductFromODPSYaml(yamlContent, domainFqn);
+    }
+    odpsOpen.value = false;
+    await load();
+    message.success(t('governance.dataProducts.odpsImported'));
+  } catch (error) {
+    odpsMessage.value = error instanceof Error ? error.message : t('server.unexpected-error');
+  } finally {
+    odpsSaving.value = false;
+  }
+}
+
+const manageItems = computed<GovernanceManageMenuItem[]>(() => {
+  const items: GovernanceManageMenuItem[] = [];
+  if (canEditProduct.value) {
+    items.push({ key: 'rename', id: 'edit-data-product', name: t('label.rename'), onClick: () => openEdit() });
+    items.push({ key: 'style', id: 'style-data-product', name: t('label.style'), onClick: () => openStyle() });
+    items.push({ key: 'odps-import', id: 'odps-import', name: t('governance.dataProducts.odpsImport'), onClick: () => openOdpsImport() });
+    items.push({ key: 'odps-export', id: 'odps-export', name: t('governance.dataProducts.odpsExport'), onClick: () => { void onExportOdps(); } });
+  }
+  if (canDeleteProduct.value) {
+    items.push({
+      key: 'delete',
+      id: 'delete-data-product',
+      name: t('crud.delete'),
+      danger: true,
+      onClick: () => { void onDeleteDataProduct(); },
+    });
+  }
+  return items;
+});
+
+const productDqInitialFilters = computed(() =>
+  product.value?.fullyQualifiedName ? { dataProductFqns: [product.value.fullyQualifiedName] } : undefined,
+);
+
+
 watch(
-  () => props.id,
+  () => [props.fqn, props.id],
   () => {
     void load();
   },
@@ -571,13 +757,24 @@ onMounted(() => {
     v-model:active-tab="activeTab"
   >
     <template #actions>
-      <Button danger data-testid="delete-data-product" :disabled="!product || !canDeleteProduct" @click="onDeleteDataProduct">{{ t('crud.delete') }}</Button>
-      <Button type="primary" data-testid="edit-data-product" :disabled="!product || !canEditProduct" @click="openEdit">
-        {{ t('crud.edit') }}
-      </Button>
+      <MarketplaceFollowVote
+        v-if="product"
+        :is-following="isFollowing"
+        :follow-loading="followLoading"
+        :follow-disabled="!product?.id || !currentUserId"
+        :vote-status="voteStatus"
+        :vote-loading="voteLoading"
+        :vote-disabled="!product?.id || !currentUserId"
+        :up-votes="product.votes?.upVotes ?? 0"
+        :down-votes="product.votes?.downVotes ?? 0"
+        @toggle-follow="onToggleFollow"
+        @toggle-vote="onToggleVote"
+      />
+      <Button data-testid="data-product-versions" :disabled="!product" @click="onOpenVersions">{{ t('governance.versions.openVersions') }}</Button>
+      <GovernanceManageMenu :items="manageItems" :entity-label="t('label.data-product')" />
     </template>
-    <template #overview>
-      <GenericTab v-if="widgetLayoutFor('overview') !== null" :layout="widgetLayoutFor('overview') ?? []" page-type="DataProduct">
+    <template #documentation>
+      <GenericTab v-if="widgetLayoutFor('documentation') !== null" :layout="widgetLayoutFor('documentation') ?? []" page-type="DataProduct">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && product" data-testid="widget-description">
             <EntityDescriptionCell
@@ -816,8 +1013,8 @@ onMounted(() => {
       <p v-if="!assets.length" class="entity-detail__tab-lead">{{ t('governance.dataProducts.noAssets') }}</p>
       </template>
     </template>
-    <template #activity>
-      <GenericTab v-if="widgetLayoutFor('activity') !== null" :layout="widgetLayoutFor('activity') ?? []" page-type="DataProduct">
+    <template #activity_feed>
+      <GenericTab v-if="widgetLayoutFor('activity_feed') !== null" :layout="widgetLayoutFor('activity_feed') ?? []" page-type="DataProduct">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && product" data-testid="widget-description">
             <EntityDescriptionCell
@@ -925,7 +1122,7 @@ onMounted(() => {
         :fqn="product?.fullyQualifiedName || product?.name || ''"
       />
     </template>
-    <template #inputOutputPorts>
+    <template #input_output_ports>
       <!-- Q-TAB-4 item 3 (host lane): no widget-grid branch — the ports
            tab id is not a widget-layout tab for DataProduct
            (customizePageData.ts:246, layoutAppliesTo: documentation
@@ -939,8 +1136,8 @@ onMounted(() => {
         :asset-count="assets.length"
       />
     </template>
-    <template #customProperties>
-      <GenericTab v-if="widgetLayoutFor('customProperties') !== null" :layout="widgetLayoutFor('customProperties') ?? []" page-type="DataProduct">
+    <template #custom_properties>
+      <GenericTab v-if="widgetLayoutFor('custom_properties') !== null" :layout="widgetLayoutFor('custom_properties') ?? []" page-type="DataProduct">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && product" data-testid="widget-description">
             <EntityDescriptionCell
@@ -1059,6 +1256,41 @@ onMounted(() => {
       />
       </template>
     </template>
+
+    <template #contract>
+      <AssetContractTab
+        v-if="product && activeTab === DataProductTabs.CONTRACT"
+        :entity-id="product.id"
+        entity-type="dataProduct"
+        :entity-name="product.displayName || product.name"
+        :entity-fqn="product.fullyQualifiedName"
+        :tab-active="activeTab === DataProductTabs.CONTRACT"
+      />
+    </template>
+    <template #data_observability>
+      <GenericTab v-if="widgetLayoutFor('data_observability') !== null" :layout="widgetLayoutFor('data_observability') ?? []" page-type="DataProduct">
+        <template #widget="{ contentKey }">
+          <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && product" data-testid="widget-description">
+            <EntityDescriptionCell
+              :description="product.description"
+              :entity-name="product.displayName || product.name"
+              :has-edit-access="canEditDescription"
+              :expanded="true"
+              :remove-blur="true"
+              :on-description-update="onDescriptionUpdate"
+            />
+          </div>
+        </template>
+      </GenericTab>
+      <DataQualityDashboard
+        v-if="product"
+        is-governance-view
+        class-name="data-quality-governance-tab-wrapper"
+        :hidden-filters="['dataProducts']"
+        :initial-filters="productDqInitialFilters"
+      />
+    </template>
+
   </EntityDetailShell>
   <AddAssetsModal
     :open="addAssetsOpen"
@@ -1107,6 +1339,41 @@ onMounted(() => {
       </Form.Item>
     </Form>
   </FormModal>
+
+  <FormModal
+    :open="styleOpen"
+    :title="t('label.style')"
+    :ok-text="t('crud.save')"
+    :cancel-text="t('crud.cancel')"
+    @ok="onSaveStyle"
+    @cancel="styleOpen = false"
+  >
+    <Form layout="vertical">
+      <Form.Item :label="t('label.icon')">
+        <Input v-model:value="styleForm.iconURL" data-testid="data-product-style-icon" />
+      </Form.Item>
+      <Form.Item :label="t('label.color')">
+        <Input v-model:value="styleForm.color" data-testid="data-product-style-color" />
+      </Form.Item>
+    </Form>
+  </FormModal>
+  <FormModal
+    :open="odpsOpen"
+    :title="t('governance.dataProducts.odpsImport')"
+    :ok-text="t('crud.create')"
+    :cancel-text="t('crud.cancel')"
+    :confirm-loading="odpsSaving"
+    @ok="onSubmitOdps"
+    @cancel="odpsOpen = false"
+  >
+    <Form layout="vertical">
+      <p v-if="odpsMessage" data-testid="odps-import-error">{{ odpsMessage }}</p>
+      <Form.Item :label="t('governance.dataProducts.odpsYaml')">
+        <Input.TextArea v-model:value="odpsYaml" :rows="12" data-testid="odps-yaml-input" />
+      </Form.Item>
+    </Form>
+  </FormModal>
+
 </template>
 
 <style scoped>

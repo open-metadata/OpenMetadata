@@ -81,10 +81,10 @@ describe('GovernanceVersionView', () => {
     return createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>domains</div>' } },
-        { path: '/governance/domains/:id', name: 'governance-domain', component: { template: '<div>domain</div>' } },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>domains</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: { template: '<div>domain</div>' } },
         {
-          path: '/governance/domains/:id/versions/:version',
+          path: '/domain/:fqn/versions/:version',
           name: 'governance-domain-version',
           component: GovernanceVersionView,
           props: true,
@@ -124,16 +124,16 @@ describe('GovernanceVersionView', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains/:id', name: 'governance-domain', component: { template: '<div>domain</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: { template: '<div>domain</div>' } },
         {
-          path: '/governance/domains/:id/versions/:version',
+          path: '/domain/:fqn/versions/:version',
           name: 'governance-domain-version',
           component: GovernanceVersionView,
           props: true,
         },
       ],
     });
-    await router.push('/governance/domains/d1/versions/0.2');
+    await router.push('/domain/d1/versions/0.2');
     await router.isReady();
     const wrapper = mount(GovernanceVersionView, {
       props: { kind: 'domain', id: 'd1', version: '0.2' },
@@ -149,7 +149,7 @@ describe('GovernanceVersionView', () => {
     expect(wrapper.find('[data-testid="governance-version-0.1"]').exists()).toBe(true);
     await wrapper.find('[data-testid="governance-version-0.1"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe('/governance/domains/d1/versions/0.1');
+    expect(router.currentRoute.value.path).toBe('/domain/Finance/versions/0.1');
     wrapper.unmount();
   });
 
@@ -163,7 +163,7 @@ describe('GovernanceVersionView', () => {
     expect(requestedUrls.some((url) => url.includes('/api/v1/domains/d1?'))).toBe(true);
     await wrapper.find('[data-testid="governance-version-back"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe('/governance/domains/Finance');
+    expect(router.currentRoute.value.path).toBe('/domain/Finance');
     wrapper.unmount();
   });
 
@@ -178,7 +178,7 @@ describe('GovernanceVersionView', () => {
     expect(wrapper.text()).toContain('Finance');
     await wrapper.find('[data-testid="governance-version-back"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe('/governance/domains');
+    expect(router.currentRoute.value.path).toBe('/domain');
     wrapper.unmount();
   });
 

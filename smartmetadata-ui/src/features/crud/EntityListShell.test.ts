@@ -290,4 +290,39 @@ describe('EntityListShell', () => {
     const wrapper = await mountShell({ numericPaging: true, total: 0, currentPage: 1, pageSize: 10 });
     expect(wrapper.find('[data-testid="entity-list-pagination"]').exists()).toBe(false);
   });
+  it('official empty slot replaces the default Empty without changing other callers', async () => {
+    const wrapper = mount(EntityListShell, {
+      props: {
+        title: 'Domains',
+        columns: [{ title: 'Name', dataIndex: 'name', key: 'name' }],
+        dataSource: [],
+        tableTestId: 'demo-table',
+      },
+      slots: {
+        empty: '<div data-testid="entity-list-empty">No Domains Yet</div>',
+      },
+      global: { plugins: [Antd, createTestI18n()], stubs: { RouterLink: true } },
+    });
+    expect(wrapper.get('[data-testid="entity-list-empty"]').text()).toContain('No Domains Yet');
+    expect(wrapper.get('[data-testid="entity-list-empty"]').text()).not.toContain('just give it a spin');
+  });
+
+  it('showContentWhenEmpty still renders the content slot when the list is empty', async () => {
+    const wrapper = mount(EntityListShell, {
+      props: {
+        title: 'Domains',
+        columns: [{ title: 'Name', dataIndex: 'name', key: 'name' }],
+        dataSource: [],
+        tableTestId: 'demo-table',
+        showContentWhenEmpty: true,
+      },
+      slots: {
+        content: '<div data-testid="domains-tree">tree</div>',
+      },
+      global: { plugins: [Antd, createTestI18n()], stubs: { RouterLink: true } },
+    });
+    expect(wrapper.find('[data-testid="domains-tree"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="entity-list-empty"]').exists()).toBe(false);
+  });
+
 });

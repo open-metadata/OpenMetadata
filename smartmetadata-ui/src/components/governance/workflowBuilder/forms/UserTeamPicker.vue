@@ -38,8 +38,14 @@ const props = withDefaults(
     testId?: string;
     single?: boolean;
     candidates?: EntityRef[];
+    /**
+     * Official FieldTypes.USER_TEAM_SELECT + userOnlyOptions (experts).
+     * Default false keeps users+teams for owners and existing callers.
+     */
+    usersOnly?: boolean;
+    placeholder?: string;
   }>(),
-  { disabled: false, testId: 'user-team-picker', single: false, candidates: undefined },
+  { disabled: false, testId: 'user-team-picker', single: false, candidates: undefined, usersOnly: false, placeholder: undefined },
 );
 const emit = defineEmits<{ 'update:modelValue': [value: EntityRef[]] }>();
 
@@ -165,10 +171,7 @@ function onSearch(text: string): void {
 
 onMounted(async () => {
   try {
-    const [users, teams] = await Promise.all([
-      listUsers({ limit: 100 }),
-      listTeams({ limit: 100 }),
-    ]);
+    const users = await listUsers({ limit: 100 });
     for (const user of users.data) {
       upsertOption({
         id: user.id,
@@ -178,14 +181,17 @@ onMounted(async () => {
         fullyQualifiedName: user.name,
       });
     }
-    for (const team of teams.data) {
-      upsertOption({
-        id: team.id,
-        type: 'team',
-        name: team.name,
-        displayName: team.displayName,
-        fullyQualifiedName: team.name,
-      });
+    if (!props.usersOnly) {
+      const teams = await listTeams({ limit: 100 });
+      for (const team of teams.data) {
+        upsertOption({
+          id: team.id,
+          type: 'team',
+          name: team.name,
+          displayName: team.displayName,
+          fullyQualifiedName: team.name,
+        });
+      }
     }
   } catch {
     loadFailed.value = true;
@@ -200,7 +206,7 @@ onMounted(async () => {
       :mode="single ? undefined : 'multiple'"
       show-search
       :disabled="disabled"
-      :placeholder="t('workflows.builder.selectUsersAndTeams')"
+      :placeholder="placeholder || t('workflows.builder.selectUsersAndTeams')"
       :options="options"
       :data-testid="testId"
       style="width: 100%"

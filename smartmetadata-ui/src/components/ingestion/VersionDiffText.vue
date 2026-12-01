@@ -58,11 +58,13 @@ const plainText = computed(() =>
 
 <style scoped>
 .version-diff-text__diff-added {
-  text-decoration: underline;
+  color: var(--sm-color-success-text);
+  text-decoration: none;
 }
 
 .version-diff-text__diff-removed {
-  color: var(--hatch-widget-muted, rgba(0, 0, 0, 0.45));
+  color: var(--sm-color-error-text);
   text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
 }
 </style>

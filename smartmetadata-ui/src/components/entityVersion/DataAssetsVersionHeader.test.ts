@@ -21,6 +21,8 @@ function mountHeader(props: Record<string, unknown> = {}) {
           tier: 'Tier',
           deleted: 'Deleted',
           'exit-version-history': 'Exit version history',
+          'partition-plural': 'Partitions',
+          'replication-factor': 'Replication Factor',
         },
       },
     },
@@ -65,5 +67,21 @@ describe('DataAssetsVersionHeader', () => {
     });
     expect(wrapper.get('[data-testid="Tier"]').text()).toContain('Tier1');
     expect(wrapper.get('[data-testid="Tier"]').text()).not.toContain('No Tier');
+  });
+
+  it('uses the official 87.5 / 12.5 header split and extraInfo slot', () => {
+    const wrapper = mountHeader({
+      entityType: 'topic',
+      currentVersionData: {
+        name: 'events',
+        partitions: 3,
+        replicationFactor: 2,
+      },
+    });
+    expect(wrapper.find('.data-assets-version-header__main').exists()).toBe(true);
+    expect(wrapper.find('.data-assets-version-header__actions').exists()).toBe(true);
+    expect(wrapper.findAll('[data-testid="version-extra-info"]').length).toBeGreaterThan(0);
+    expect(wrapper.text()).toContain('Partitions');
+    wrapper.unmount();
   });
 });

@@ -81,17 +81,21 @@ describe('DomainDetailView delete', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
       global: { plugins: [pinia, router, Antd, createTestI18n()] },
       attachTo: document.body,
     });
+    await flushPromises();
+    await wrapper.find('[data-testid="manage-button"]').trigger('click');
     await flushPromises();
     const deleteButton = wrapper.find('[data-testid="delete-domain"]');
     expect(deleteButton.exists()).toBe(true);
@@ -118,11 +122,13 @@ describe('DomainDetailView delete', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -197,11 +203,13 @@ describe('DomainDetailView dryRun', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -269,11 +277,13 @@ describe('DomainDetailView persona tab customization (C-4)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -327,11 +337,13 @@ describe('DomainDetailView persona tab customization (C-4)', () => {
     localStorage.setItem('sm.persona.v1', 'p1');
     const wrapper = await mountDomain();
     expect(tabLabels(wrapper)).toEqual([
-      'Overview',
-      'Assets',
+      'Documentation',
       'Sub-domains',
+      'Data Products',
       'Activity',
+      'Assets',
       'Custom Properties',
+      'Data Observability',
     ]);
     wrapper.unmount();
   });
@@ -439,11 +451,13 @@ describe('DomainDetailView widget grid (B-8)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -694,11 +708,13 @@ describe('DomainDetailView default overview (D-1)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -758,8 +774,10 @@ describe('DomainDetailView FQN addressing (B-9)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
     await router.push(`/governance/domains/${encodeURIComponent(fqn)}`);
@@ -851,11 +869,13 @@ describe('DomainDetailView description gate (D-4)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -910,11 +930,13 @@ describe('DomainDetailView description gate (D-4)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },
@@ -965,11 +987,13 @@ describe('DomainDetailView sub-domains view toggle (B-10)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>list</div>' } },
-        { path: '/governance/domains/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>list</div>' } },
+        { path: '/domain/:fqn', name: 'governance-domain', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab', name: 'domain-official-tab', component: DomainDetailView, props: true },
+        { path: '/domain/:fqn/:tab/:subTab', name: 'domain-official-subtab', component: DomainDetailView, props: true },
       ],
     });
-    await router.push('/governance/domains/Finance');
+    await router.push('/domain/Finance');
     await router.isReady();
     const wrapper = mount(DomainDetailView, {
       props: { fqn: 'Finance' },

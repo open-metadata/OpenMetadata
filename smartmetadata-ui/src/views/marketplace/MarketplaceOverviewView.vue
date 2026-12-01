@@ -3,31 +3,26 @@
   Licensed under the Apache License, Version 2.0.
 -->
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import { Alert, Button, Card, Form, Input, List, Select, Space, Switch, Typography, message } from 'ant-design-vue';
-import FormModal from '@/components/shared/FormModal.vue';
+import { Alert, Button, Card, Input, List, Space, Switch, Typography, message } from 'ant-design-vue';
 import PageHeader from '@/components/shared/PageHeader.vue';
 import MarketplaceDataProductsWidget from '@/components/widgets/MarketplaceDataProductsWidget.vue';
 import MarketplaceDomainsWidget from '@/components/widgets/MarketplaceDomainsWidget.vue';
 import { permissionFlags } from '@/api/permissions';
 import { usePermissionStore } from '@/stores/permissions';
 import { listAnnouncements, parseAnnouncementEntityLink } from '@/api/announcements';
-import { createDataProduct, getDataProductByName } from '@/api/dataProducts';
-import { DOMAIN_TYPES } from '@/types/governance';
-import { createDomain, getDomainByName, listDomains } from '@/api/domains';
+import { getDataProductByName } from '@/api/dataProducts';
+import { getDomainByName } from '@/api/domains';
 import { getNLPEnabledStatus, nlqSearch, searchAssets } from '@/api/search';
-import { listUsers } from '@/api/users';
-import type { AdminUser } from '@/types/admin';
 import type { SearchHit } from '@/types/api';
 import type { Announcement } from '@/types/collaboration';
-import type { Domain } from '@/types/governance';
-import { entityLabel } from '@/features/crud/paging';
+import DataProductCreateDrawer from '@/features/marketplace/DataProductCreateDrawer.vue';
+import DomainCreateDrawer from '@/features/marketplace/DomainCreateDrawer.vue';
 import { useAuthStore } from '@/stores/auth';
 import { usePersonaStore } from '@/stores/persona';
 import { getPersonaPage } from '@/views/admin/personaPage';
-import { buildDataProductCreateBody, buildDomainCreateBody } from './marketplaceCreate';
 import {
   DEFAULT_MARKETPLACE_WIDGET_ENTRIES,
   resolveMarketplaceWidgetEntries,
@@ -138,60 +133,8 @@ const hasSearchResults = computed(
 const nlqEnabled = ref(false);
 const nlqActive = ref(false);
 const announcements = ref<Announcement[]>([]);
-const domainOptions = ref<Domain[]>([]);
-const userOptions = ref<AdminUser[]>([]);
-let userOptionsLoaded = false;
-
-async function ensureUserOptions(): Promise<void> {
-  if (userOptionsLoaded) {
-    return;
-  }
-  userOptionsLoaded = true;
-  try {
-    const page = await listUsers({ limit: 100, isBot: false });
-    userOptions.value = page.data;
-  } catch {
-    userOptions.value = [];
-  }
-}
-
-const showDataProductModal = ref(false);
-const creatingDataProduct = ref(false);
-const dataProductForm = ref({
-  name: '',
-  displayName: '',
-  description: '',
-  domainFqns: [] as string[],
-  ownerNames: [] as string[],
-  expertNames: [] as string[],
-  iconURL: '',
-  color: '',
-});
-const showDomainModal = ref(false);
-const creatingDomain = ref(false);
-const domainForm = ref({
-  name: '',
-  displayName: '',
-  description: '',
-  domainType: 'Source-aligned',
-  parent: undefined as string | undefined,
-  ownerNames: [] as string[],
-  expertNames: [] as string[],
-  iconURL: '',
-  color: '',
-});
-const formError = ref('');
-
-watch(showDataProductModal, (open) => {
-  if (open) {
-    void ensureUserOptions();
-  }
-});
-watch(showDomainModal, (open) => {
-  if (open) {
-    void ensureUserOptions();
-  }
-});
+const showDataProductDrawer = ref(false);
+const showDomainDrawer = ref(false);
 
 const greeting = computed(() => {
   const name = authStore.displayName;
@@ -202,15 +145,11 @@ async function loadWidgets(): Promise<void> {
   loading.value = true;
   errorMessage.value = '';
   try {
-    const [announcementPage, domainList] = await Promise.all([
-      listAnnouncements({ active: true, limit: 50 }),
-      listDomains({ limit: 100 }),
-    ]);
+    const announcementPage = await listAnnouncements({ active: true, limit: 50 });
     // Official announcements widget keeps only domain / data-product items.
     announcements.value = announcementPage.data.filter((item) =>
       (item.entityLink ?? '').includes('::domain::') || (item.entityLink ?? '').includes('::dataProduct::'),
     );
-    domainOptions.value = domainList.data;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : t('crud.loadFailed');
   } finally {
@@ -233,6 +172,37 @@ function scheduleSearch(): void {
   }, 400);
 }
 
+
+const RECENT_SEARCHES_KEY = 'recent-marketplace-searches';
+const recentSearches = ref<string[]>([]);
+
+function loadRecentSearches(): void {
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    const parsed = raw ? JSON.parse(raw) as unknown : [];
+    recentSearches.value = Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 5)
+      : [];
+  } catch {
+    recentSearches.value = [];
+  }
+}
+
+function rememberSearch(query: string): void {
+  const next = [query, ...recentSearches.value.filter((item) => item !== query)].slice(0, 5);
+  recentSearches.value = next;
+  try {
+    window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function applyRecentSearch(query: string): void {
+  searchText.value = query;
+  void runSearch();
+}
+
 async function runSearch(): Promise<void> {
   const query = searchText.value.trim();
   if (!query) {
@@ -240,6 +210,7 @@ async function runSearch(): Promise<void> {
     searchDomainResults.value = [];
     return;
   }
+  rememberSearch(query);
   searching.value = true;
   try {
     if (nlqActive.value) {
@@ -292,7 +263,7 @@ async function openAnnouncement(item: Announcement): Promise<void> {
     } else {
       const product = await getDataProductByName(target.fullyQualifiedName);
       if (product.id) {
-        await router.push({ name: 'governance-data-product', params: { id: product.id } });
+        await router.push({ name: 'governance-data-product', params: { fqn: product.fullyQualifiedName || product.name || product.id } });
       }
     }
   } catch {
@@ -307,7 +278,7 @@ function openHit(hit: SearchHit): void {
   if (hit.entityType === 'domain') {
     void router.push({ name: 'governance-domain', params: { fqn: hit.fullyQualifiedName } });
   } else {
-    void router.push({ name: 'governance-data-product', params: { id: hit.id } });
+    void router.push({ name: 'governance-data-product', params: { fqn: hit.fullyQualifiedName || hit.name || hit.id } });
   }
 }
 
@@ -315,72 +286,16 @@ function hitLabel(hit: SearchHit): string {
   return hit.displayName || hit.name;
 }
 
-async function onCreateDataProduct(): Promise<void> {
-  const name = dataProductForm.value.name.trim();
-  const description = dataProductForm.value.description.trim();
-  if (!name || !description) {
-    formError.value = t('marketplace.createRequired');
-    return;
-  }
-  formError.value = '';
-  creatingDataProduct.value = true;
-  try {
-    const created = await createDataProduct(
-      buildDataProductCreateBody(
-        {
-          name,
-          description,
-          displayName: dataProductForm.value.displayName.trim() || undefined,
-          domains: dataProductForm.value.domainFqns,
-        },
-        dataProductForm.value,
-        userOptions.value,
-      ),
-    );
-    showDataProductModal.value = false;
-    message.success(t('governance.dataProducts.created', { name: created.name }));
-    void refreshWidgets('data-products');
-  } catch (error) {
-    formError.value = error instanceof Error ? error.message : t('crud.loadFailed');
-  } finally {
-    creatingDataProduct.value = false;
-  }
+function onDataProductCreated(): void {
+  void refreshWidgets('data-products');
 }
 
-async function onCreateDomain(): Promise<void> {
-  const name = domainForm.value.name.trim();
-  const description = domainForm.value.description.trim();
-  if (!name || !description) {
-    formError.value = t('marketplace.createRequired');
-    return;
-  }
-  formError.value = '';
-  creatingDomain.value = true;
-  try {
-    const created = await createDomain(
-      buildDomainCreateBody(
-        {
-          name,
-          description,
-          domainType: domainForm.value.domainType,
-          displayName: domainForm.value.displayName.trim() || undefined,
-          parent: domainForm.value.parent,
-        },
-        domainForm.value,
-        userOptions.value,
-      ),
-    );
-    showDomainModal.value = false;
-    message.success(t('governance.domains.created', { name: created.name }));
-    void refreshWidgets('domains');
-  } catch (error) {
-    formError.value = error instanceof Error ? error.message : t('crud.loadFailed');
-  } finally {
-    creatingDomain.value = false;
-  }
+function onDomainCreated(): void {
+  void refreshWidgets('domains');
 }
 
 onMounted(() => {
+  loadRecentSearches();
   void loadWidgets();
   // The persona document drives widgetColumn above; loading it here (and
   // skipping when the switcher already loaded it) is what makes a
@@ -431,6 +346,18 @@ onUnmounted(() => {
         <Switch v-model:checked="nlqActive" data-testid="marketplace-nlq-toggle" @change="onNlqToggle" />
         <Typography.Text type="secondary">{{ t('marketplace.nlq') }}</Typography.Text>
       </Space>
+      <div v-if="!hasSearchResults && recentSearches.length > 0" data-testid="marketplace-recent-searches" style="margin-top: 8px">
+        <Typography.Text type="secondary">{{ t('marketplace.recentSearches') }}</Typography.Text>
+        <Button
+          v-for="item in recentSearches"
+          :key="item"
+          type="link"
+          :data-testid="`marketplace-recent-search-${item}`"
+          @click="applyRecentSearch(item)"
+        >
+          {{ item }}
+        </Button>
+      </div>
       <div
         v-if="hasSearchResults"
         data-testid="marketplace-search-results"
@@ -497,7 +424,7 @@ onUnmounted(() => {
           v-if="entry.key === 'data-products'"
           :ref="(el) => setWidgetHandle('data-products', index, el)"
           :can-create="canCreateDataProduct"
-          @add="showDataProductModal = true"
+          @add="showDataProductDrawer = true"
           @view-all="router.push({ name: 'governance-data-products' })"
           @open="openHit"
         />
@@ -505,117 +432,20 @@ onUnmounted(() => {
           v-else
           :ref="(el) => setWidgetHandle('domains', index, el)"
           :can-create="canCreateDomain"
-          @add="showDomainModal = true"
+          @add="showDomainDrawer = true"
           @view-all="router.push({ name: 'governance-domains' })"
           @open="openHit"
         />
       </div>
     </div>
-    <FormModal
-      :get-container="false"
-      :open="showDataProductModal"
-      :title="t('marketplace.addDataProduct')"
-      :ok-text="t('crud.create')"
-      :cancel-text="t('crud.cancel')"
-      :confirm-loading="creatingDataProduct"
-      @ok="onCreateDataProduct"
-      @cancel="showDataProductModal = false"
-    >
-      <Typography.Text v-if="formError" type="danger" data-testid="marketplace-form-error">{{ formError }}</Typography.Text>
-      <Form layout="vertical">
-        <Form.Item :label="t('crud.name')" required>
-          <Input v-model:value="dataProductForm.name" data-testid="marketplace-data-product-name" />
-        </Form.Item>
-        <Form.Item :label="t('crud.displayName')" :extra="t('crud.displayNameHelp')">
-          <Input v-model:value="dataProductForm.displayName" />
-        </Form.Item>
-        <Form.Item :label="t('crud.description')" required>
-          <Input.TextArea v-model:value="dataProductForm.description" :rows="3" data-testid="marketplace-data-product-description" />
-        </Form.Item>
-        <Form.Item :label="t('governance.dataProducts.domains')">
-          <Select v-model:value="dataProductForm.domainFqns" mode="multiple" data-testid="marketplace-data-product-domains">
-            <Select.Option
-              v-for="domain in domainOptions"
-              :key="domain.id"
-              :value="domain.fullyQualifiedName || domain.name"
-            >
-              {{ entityLabel(domain) }}
-            </Select.Option>
-          </Select>
-        </Form.Item>
-        <Form.Item :label="t('marketplace.owners')">
-          <Select v-model:value="dataProductForm.ownerNames" mode="multiple" data-testid="marketplace-data-product-owners">
-            <Select.Option v-for="user in userOptions" :key="user.id" :value="user.name">
-              {{ user.displayName || user.name }}
-            </Select.Option>
-          </Select>
-        </Form.Item>
-        <Form.Item :label="t('marketplace.experts')">
-          <Select v-model:value="dataProductForm.expertNames" mode="tags" data-testid="marketplace-data-product-experts" />
-        </Form.Item>
-        <Form.Item :label="t('marketplace.iconUrl')">
-          <Input v-model:value="dataProductForm.iconURL" data-testid="marketplace-data-product-icon-url" />
-        </Form.Item>
-        <Form.Item :label="t('marketplace.color')">
-          <Input v-model:value="dataProductForm.color" data-testid="marketplace-data-product-color" />
-        </Form.Item>
-      </Form>
-    </FormModal>
-    <FormModal
-      :get-container="false"
-      :open="showDomainModal"
-      :title="t('marketplace.addDomain')"
-      :ok-text="t('crud.create')"
-      :cancel-text="t('crud.cancel')"
-      :confirm-loading="creatingDomain"
-      @ok="onCreateDomain"
-      @cancel="showDomainModal = false"
-    >
-      <Typography.Text v-if="formError" type="danger" data-testid="marketplace-form-error">{{ formError }}</Typography.Text>
-      <Form layout="vertical">
-        <Form.Item :label="t('crud.name')" required>
-          <Input v-model:value="domainForm.name" data-testid="marketplace-domain-name" />
-        </Form.Item>
-        <Form.Item :label="t('crud.displayName')" :extra="t('crud.displayNameHelp')">
-          <Input v-model:value="domainForm.displayName" />
-        </Form.Item>
-        <Form.Item :label="t('crud.description')" required>
-          <Input.TextArea v-model:value="domainForm.description" :rows="3" data-testid="marketplace-domain-description" />
-        </Form.Item>
-        <Form.Item :label="t('governance.domains.type')" required>
-          <Select v-model:value="domainForm.domainType">
-            <Select.Option v-for="type in DOMAIN_TYPES" :key="type" :value="type">{{ type }}</Select.Option>
-          </Select>
-        </Form.Item>
-        <Form.Item :label="t('governance.domains.parentDomain')" :extra="t('governance.domains.parentDomainHelp')">
-          <Select v-model:value="domainForm.parent" allow-clear>
-            <Select.Option
-              v-for="domain in domainOptions"
-              :key="domain.id"
-              :value="domain.fullyQualifiedName || domain.name"
-            >
-              {{ entityLabel(domain) }}
-            </Select.Option>
-          </Select>
-        </Form.Item>
-        <Form.Item :label="t('marketplace.owners')">
-          <Select v-model:value="domainForm.ownerNames" mode="multiple" data-testid="marketplace-domain-owners">
-            <Select.Option v-for="user in userOptions" :key="user.id" :value="user.name">
-              {{ user.displayName || user.name }}
-            </Select.Option>
-          </Select>
-        </Form.Item>
-        <Form.Item :label="t('marketplace.experts')">
-          <Select v-model:value="domainForm.expertNames" mode="tags" data-testid="marketplace-domain-experts" />
-        </Form.Item>
-        <Form.Item :label="t('marketplace.iconUrl')">
-          <Input v-model:value="domainForm.iconURL" data-testid="marketplace-domain-icon-url" />
-        </Form.Item>
-        <Form.Item :label="t('marketplace.color')">
-          <Input v-model:value="domainForm.color" data-testid="marketplace-domain-color" />
-        </Form.Item>
-      </Form>
-    </FormModal>
+    <DataProductCreateDrawer
+      v-model:open="showDataProductDrawer"
+      @created="onDataProductCreated"
+    />
+    <DomainCreateDrawer
+      v-model:open="showDomainDrawer"
+      @created="onDomainCreated"
+    />
   </div>
 </template>
 

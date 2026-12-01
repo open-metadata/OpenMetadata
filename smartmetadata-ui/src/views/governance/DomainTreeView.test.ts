@@ -88,7 +88,7 @@ describe('DomainTreeView', () => {
     localStorage.clear();
   });
 
-  function mountTree(props: { searchQuery?: string; refreshToken?: number } = {}) {
+  function mountTree(props: { searchQuery?: string; filters?: Record<string, string[]>; refreshToken?: number; canCreate?: boolean } = {}) {
     const wrapper = mount(DomainTreeView, {
       props,
       global: { plugins: [Antd, createTestI18n()] },
@@ -150,6 +150,9 @@ describe('DomainTreeView', () => {
       .filter((url) => url.includes('/api/v1/search/query'));
     expect(searchCalls).toHaveLength(1);
     expect(searchCalls[0]).toContain('index=domain');
+    expect(searchCalls[0]).toContain('q=*mark*');
+    expect(searchCalls[0]).toContain('getHierarchy=true');
+    expect(searchCalls[0]).not.toContain('query_filter=');
     expect(wrapper.text()).toContain('Marketing');
     expect(wrapper.text()).not.toContain('Sales');
     await wrapper.setProps({ searchQuery: '' });
@@ -211,4 +214,75 @@ describe('DomainTreeView', () => {
     expect(wrapper.text()).toContain('Marketing');
     expect(wrapper.find('[data-testid="domains-tree-retry"]').exists()).toBe(false);
   });
+
+  it('searches with official domainBuildESQuery when only quick filters are active', async () => {
+    const wrapper = mountTree({ filters: { 'domainType.keyword': ['Aggregate'] } });
+    await flushPromises();
+    const searchCalls = vi
+      .mocked(fetch)
+      .mock.calls.map((call) => String(call[0]))
+      .filter((url) => url.includes('/api/v1/search/query'));
+    expect(searchCalls).toHaveLength(1);
+    const params = new URL(searchCalls[0], 'http://localhost').searchParams;
+    expect(params.get('index')).toBe('domain');
+    expect(params.get('getHierarchy')).toBe('true');
+    expect(params.get('query_filter')).toBe(
+      JSON.stringify({ query: { bool: { must: [{ term: { 'domainType.keyword': 'Aggregate' } }] } } }),
+    );
+    const hierarchyCalls = vi
+      .mocked(fetch)
+      .mock.calls.map((call) => String(call[0]))
+      .filter((url) => url.includes('/api/v1/domains/hierarchy'));
+    expect(hierarchyCalls).toHaveLength(0);
+    await wrapper.setProps({ filters: { 'domainType.keyword': [] } });
+    await flushPromises();
+    const afterClear = vi
+      .mocked(fetch)
+      .mock.calls.map((call) => String(call[0]))
+      .filter((url) => url.includes('/api/v1/domains/hierarchy'));
+    expect(afterClear.length).toBeGreaterThan(0);
+    expect(wrapper.text()).toContain('Sales');
+  });
+
+  it('shows official no-matching empty copy when a filtered tree search is empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/search/query')) {
+          return jsonResponse({ hits: { total: { value: 0 }, hits: [] } });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+    const wrapper = mountTree({ searchQuery: 'zzz', filters: { 'domainType.keyword': ['Aggregate'] } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="domains-tree-empty"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('No matching results');
+    expect(wrapper.find('[data-testid="domains-tree-empty-clear"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="domains-tree-empty-clear"]').trigger('click');
+    expect(wrapper.emitted('clearSearch')).toHaveLength(1);
+  });
+
+  it('shows official tree no-data copy and add action when the hierarchy is empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/domains/hierarchy')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+    const wrapper = mountTree({ canCreate: true });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="domains-tree-empty"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('No Domains');
+    expect(wrapper.text()).toContain("Looks like you haven't added any domains yet.");
+    expect(wrapper.find('[data-testid="domains-tree-empty-create"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="domains-tree-empty-create"]').trigger('click');
+    expect(wrapper.emitted('add')).toHaveLength(1);
+  });
+
 });

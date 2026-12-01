@@ -65,6 +65,13 @@ export interface SearchAssetsOptions {
    * `exclude_source_fields` params (see apiRequest array values).
    */
   excludeSourceFields?: string[];
+  /**
+   * Official domainAPI.searchDomains always sends getHierarchy: true.
+   * The search resource documents this as glossary-term hierarchy; the
+   * official domain client still passes the flag. Sent only when the
+   * caller opts in, so other searchAssets callers stay byte-identical.
+   */
+  getHierarchy?: boolean;
 }
 
 /**
@@ -220,6 +227,7 @@ export async function searchAssets(
       query_filter: options.query_filter,
       explain: options.explain,
       exclude_source_fields: options.excludeSourceFields,
+      getHierarchy: options.getHierarchy === true ? true : undefined,
     },
   });
   return mapSearchResponse(payload);

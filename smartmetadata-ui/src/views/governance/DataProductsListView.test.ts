@@ -66,9 +66,9 @@ function createRouterForList() {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/governance/data-products', name: 'governance-data-products', component: DataProductsListView },
+      { path: '/dataProduct', name: 'governance-data-products', component: DataProductsListView },
       {
-        path: '/governance/data-products/:id',
+        path: '/dataProduct/:fqn',
         name: 'governance-data-product',
         component: { template: '<div>dp</div>' },
       },
@@ -81,7 +81,7 @@ async function mountList() {
   const pinia = createPinia();
   setActivePinia(pinia);
   const router = createRouterForList();
-  await router.push('/governance/data-products');
+  await router.push('/dataProduct');
   await router.isReady();
   const wrapper = mount(DataProductsListView, {
     global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -105,8 +105,32 @@ describe('DataProductsListView', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes('/api/v1/users') || url.includes('/api/v1/teams')) {
+          return jsonResponse({ data: [], paging: { total: 0 } });
+        }
         if (url.includes('/v1/search/query')) {
-          return jsonResponse(searchBody);
+          const parsed = new URL(url, 'http://localhost');
+          const q = (parsed.searchParams.get('q') || '*').trim();
+          let items = listBody.data.filter((item) => !deletedIds.has(item.id));
+          if (q && q !== '*') {
+            const needle = q.toLowerCase();
+            items = items.filter((item) =>
+              [item.name, item.displayName ?? '', item.description ?? ''].join(' ').toLowerCase().includes(needle),
+            );
+          }
+          return jsonResponse({
+            hits: {
+              total: { value: items.length },
+              hits: items.map((item) => ({
+                _index: 'data_product_search_index',
+                _id: item.id,
+                _source: {
+                  ...item,
+                  fullyQualifiedName: item.name,
+                },
+              })),
+            },
+          });
         }
         if (url.includes('/api/v1/dataProducts')) {
           if (init?.method === 'DELETE') {
@@ -140,21 +164,21 @@ describe('DataProductsListView', () => {
     localStorage.clear();
   });
 
-  it('renders data products from GET /v1/dataProducts', async () => {
+  it('renders data products from GET /v1/search/query', async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/governance/data-products', name: 'governance-data-products', component: DataProductsListView },
+        { path: '/dataProduct', name: 'governance-data-products', component: DataProductsListView },
         {
-          path: '/governance/data-products/:id',
+          path: '/dataProduct/:fqn',
           name: 'governance-data-product',
           component: { template: '<div>dp</div>' },
         },
       ],
     });
-    await router.push('/governance/data-products');
+    await router.push('/dataProduct');
     await router.isReady();
     const wrapper = mount(DataProductsListView, {
       global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -176,6 +200,28 @@ describe('DataProductsListView', () => {
           const url = String(input);
           if (url.includes('/v1/permissions/dataProduct')) {
             return jsonResponse({ resource: 'dataProduct', permissions: operations });
+          }
+          if (url.includes('/api/v1/users') || url.includes('/api/v1/teams')) {
+            return jsonResponse({ data: [], paging: { total: 0 } });
+          }
+          if (url.includes('/v1/search/query')) {
+            return jsonResponse({
+              hits: {
+                total: { value: 1 },
+                hits: [
+                  {
+                    _index: 'data_product_search_index',
+                    _id: 'dp1',
+                    _source: {
+                      id: 'dp1',
+                      name: 'customer-360',
+                      displayName: 'Customer 360',
+                      fullyQualifiedName: 'customer-360',
+                    },
+                  },
+                ],
+              },
+            });
           }
           if (url.includes('/api/v1/dataProducts')) {
             return jsonResponse({
@@ -202,15 +248,15 @@ describe('DataProductsListView', () => {
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [
-          { path: '/governance/data-products', name: 'governance-data-products', component: DataProductsListView },
+          { path: '/dataProduct', name: 'governance-data-products', component: DataProductsListView },
           {
-            path: '/governance/data-products/:id',
+            path: '/dataProduct/:fqn',
             name: 'governance-data-product',
             component: { template: '<div>dp</div>' },
           },
         ],
       });
-      await router.push('/governance/data-products');
+      await router.push('/dataProduct');
       await router.isReady();
       const wrapper = mount(DataProductsListView, {
         global: { plugins: [pinia, router, Antd, createTestI18n()] },
@@ -238,15 +284,15 @@ describe('DataProductsListView', () => {
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [
-          { path: '/governance/data-products', name: 'governance-data-products', component: DataProductsListView },
+          { path: '/dataProduct', name: 'governance-data-products', component: DataProductsListView },
           {
-            path: '/governance/data-products/:id',
+            path: '/dataProduct/:fqn',
             name: 'governance-data-product',
             component: { template: '<div>dp</div>' },
           },
         ],
       });
-      await router.push('/governance/data-products');
+      await router.push('/dataProduct');
       await router.isReady();
       const wrapper = mount(DataProductsListView, {
         // attachTo: jsdom label activation (the Segmented's radio
@@ -277,7 +323,7 @@ describe('DataProductsListView', () => {
       await wrapper.find('[data-testid="data-products-cards-open-dp1"]').trigger('click');
       await flushPromises();
       expect(router.currentRoute.value.name).toBe('governance-data-product');
-      expect(router.currentRoute.value.params).toMatchObject({ id: 'dp1' });
+      expect(router.currentRoute.value.params).toMatchObject({ fqn: 'customer-360' });
       wrapper.unmount();
     });
 
@@ -307,21 +353,25 @@ describe('DataProductsListView', () => {
       expect(wrapper.text()).toContain('Orders 360');
       const search = wrapper.find('[data-testid="entity-list-search"]');
       await search.setValue('customer');
-      // Still debouncing: no search request yet.
-      expect(vi.mocked(fetch).mock.calls.some((call) => String(call[0]).includes('/v1/search/query'))).toBe(
-        false,
-      );
+      const before = vi.mocked(fetch).mock.calls.filter((call) =>
+        String(call[0]).includes('/v1/search/query'),
+      ).length;
+      expect(before).toBeGreaterThan(0);
+      // Still debouncing: no additional search request yet.
+      expect(
+        vi.mocked(fetch).mock.calls.filter((call) => String(call[0]).includes('/v1/search/query')),
+      ).toHaveLength(before);
       await vi.advanceTimersByTimeAsync(300);
       await flushPromises();
       const searchCalls = vi.mocked(fetch).mock.calls.filter((call) =>
         String(call[0]).includes('/v1/search/query'),
       );
-      expect(searchCalls).toHaveLength(1);
-      expect(String(searchCalls[0]?.[0])).toContain('index=dataProduct');
-      expect(String(searchCalls[0]?.[0])).toContain('q=customer');
+      expect(searchCalls.length).toBeGreaterThan(before);
+      expect(String(searchCalls.at(-1)?.[0])).toContain('index=dataProduct');
+      expect(String(searchCalls.at(-1)?.[0])).toContain('q=customer');
       expect(wrapper.text()).toContain('Customer 360');
       expect(wrapper.text()).not.toContain('Orders 360');
-      // Clearing the search restores the REST list from the first page.
+      // Clearing the search restores the unfiltered ES list.
       await search.setValue('');
       await vi.advanceTimersByTimeAsync(300);
       await flushPromises();

@@ -238,7 +238,7 @@ describe('entityRoutes', () => {
     });
     expect(governanceDetailLocation('dataProduct', 'dp-1')).toEqual({
       name: 'governance-data-product',
-      params: { id: 'dp-1' },
+      params: { fqn: 'dp-1' },
     });
   });
 

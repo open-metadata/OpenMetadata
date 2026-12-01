@@ -9,6 +9,8 @@
  */
 import { ApiError } from '@/api/client';
 import { getClassification, getClassificationByName } from '@/api/classifications';
+import { getDataProduct, getDataProductByName } from '@/api/dataProducts';
+import { getDomain, getDomainByName } from '@/api/domains';
 import { getGlossary, getGlossaryByFqn } from '@/api/glossaries';
 import { getGlossaryTerm, getGlossaryTermByFqn } from '@/api/glossaryTerms';
 import { getTag, getTagByFqn } from '@/api/tags';
@@ -120,7 +122,7 @@ export async function resolveOfficialFqn(
   }
   return { kind: 'term', id: term.id, fqn: term.fullyQualifiedName || fqn };
 }
-export type LeftoverGovernanceKind = 'glossary' | 'term' | 'classification' | 'tag';
+export type LeftoverGovernanceKind = 'glossary' | 'term' | 'classification' | 'tag' | 'domain' | 'dataProduct';
 
 const ENTITY_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -139,6 +141,12 @@ function leftoverOfficialLocation(
   if (kind === 'tag') {
     return { name: 'tag-official', params: { fqn } };
   }
+  if (kind === 'domain') {
+    return { name: 'governance-domain', params: { fqn } };
+  }
+  if (kind === 'dataProduct') {
+    return { name: 'governance-data-product', params: { fqn } };
+  }
   return { name: 'glossary-official', params: { fqn } };
 }
 
@@ -147,6 +155,12 @@ function leftoverListLocation(
 ): { name: string; params?: Record<string, string> } {
   if (kind === 'classification' || kind === 'tag') {
     return { name: 'governance-classifications' };
+  }
+  if (kind === 'domain') {
+    return { name: 'governance-domains' };
+  }
+  if (kind === 'dataProduct') {
+    return { name: 'governance-data-products' };
   }
   return { name: 'governance-glossaries' };
 }
@@ -170,6 +184,20 @@ async function resolveLeftoverFqn(kind: LeftoverGovernanceKind, id: string): Pro
     const attempts = isEntityUuid(id)
       ? [() => getGlossaryTerm(id), () => getGlossaryTermByFqn(id)]
       : [() => getGlossaryTermByFqn(id), () => getGlossaryTerm(id)];
+    const entity = await firstFound(attempts);
+    return entity.fullyQualifiedName || entity.name || id;
+  }
+  if (kind === 'domain') {
+    const attempts = isEntityUuid(id)
+      ? [() => getDomain(id), () => getDomainByName(id)]
+      : [() => getDomainByName(id), () => getDomain(id)];
+    const entity = await firstFound(attempts);
+    return entity.fullyQualifiedName || entity.name || id;
+  }
+  if (kind === 'dataProduct') {
+    const attempts = isEntityUuid(id)
+      ? [() => getDataProduct(id), () => getDataProductByName(id)]
+      : [() => getDataProductByName(id), () => getDataProduct(id)];
     const entity = await firstFound(attempts);
     return entity.fullyQualifiedName || entity.name || id;
   }
@@ -218,6 +246,21 @@ export async function resolveLeftoverGovernanceVersionLocation(
 ): Promise<{ name: string; params?: Record<string, string> }> {
   if (kind === 'tag') {
     return resolveLeftoverGovernanceLocation('tag', rawId);
+  }
+  if (kind === 'domain' || kind === 'dataProduct') {
+    const id = decodeParam(rawId).trim();
+    const decodedVersion = decodeParam(version).trim() || version;
+    const listName = kind === 'domain' ? 'governance-domains' : 'governance-data-products';
+    const versionName = kind === 'domain' ? 'governance-domain-version' : 'data-product-official-version';
+    if (!id) {
+      return { name: listName };
+    }
+    try {
+      const fqn = await resolveLeftoverFqn(kind, id);
+      return { name: versionName, params: { fqn, version: decodedVersion } };
+    } catch {
+      return { name: versionName, params: { fqn: id, version: decodedVersion } };
+    }
   }
   if (kind !== 'classification') {
     return resolveLeftoverGovernanceLocation(kind, rawId);

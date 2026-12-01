@@ -841,6 +841,9 @@ export const EntityField = {
   DATA_TYPE_DISPLAY: 'dataTypeDisplay',
   CONSTRAINT: 'constraint',
   TABLE_CONSTRAINTS: 'tableConstraints',
+  SOURCE_URL: 'sourceUrl',
+  PARTITIONS: 'partitions',
+  REPLICATION_FACTOR: 'replicationFactor',
 } as const;
 
 export type EntityFieldName = (typeof EntityField)[keyof typeof EntityField];

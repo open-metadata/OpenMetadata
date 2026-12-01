@@ -17,6 +17,7 @@ import {
 import { getEntityName } from '@/components/shared/profilePictureUtils';
 import SmBreadcrumb from '@/components/shared/SmBreadcrumb.vue';
 import VersionDiffText from '@/components/ingestion/VersionDiffText.vue';
+import { getDataAssetsVersionHeaderInfo } from '@/utils/dataAssetsVersionHeaderUtils';
 import ServiceLogo from '@/components/ingestion/ServiceLogo.vue';
 import type { AssetDetail } from '@/types/api';
 
@@ -37,6 +38,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{ versionClick: [] }>();
 const { t } = useI18n();
+
+const extraInfo = computed(() => getDataAssetsVersionHeaderInfo(props.entityType, props.currentVersionData));
 
 const entityName = computed(() => getEntityName(props.currentVersionData) || props.currentVersionData.name);
 const crumbs = computed(() =>
@@ -141,6 +144,23 @@ const showTierDiff = computed(() => hasTierDisplay(props.tierDisplayName));
           <VersionDiffText v-if="showTierDiff && tierDisplayName" :diff="tierDisplayName" />
           <template v-else>{{ t('label.no-entity', { entity: t('label.tier') }) }}</template>
         </span>
+        <template v-for="(item, index) in extraInfo" :key="index">
+          <Divider type="vertical" />
+          <span
+            v-if="item.kind === 'label'"
+            class="data-assets-version-header__extra-label"
+            :data-testid="item.dataTestId || 'version-extra-info'"
+          >
+            <span v-if="item.label" class="data-assets-version-header__extra-key">{{ t(item.label) }}: </span>
+            <VersionDiffText :diff="item.value" />
+          </span>
+          <span v-else class="data-assets-version-header__extra-link" data-testid="version-extra-info">
+            <a v-if="item.href" :href="item.href" target="_blank" rel="noopener noreferrer">
+              <VersionDiffText :diff="item.value" />
+            </a>
+            <VersionDiffText v-else :diff="item.value" />
+          </span>
+        </template>
       </div>
     </div>
     <div class="data-assets-version-header__actions">
@@ -164,7 +184,8 @@ const showTierDiff = computed(() => hasTierDisplay(props.tierDisplayName));
   padding: 8px 0 12px;
 }
 .data-assets-version-header__main {
-  flex: 1 1 70%;
+  max-width: 87.5%;
+  flex: 0 0 87.5%;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -222,13 +243,29 @@ const showTierDiff = computed(() => hasTierDisplay(props.tierDisplayName));
   gap: 6px;
 }
 .data-assets-version-header__meta .is-added {
-  text-decoration: underline;
+  color: var(--sm-color-success-text);
+  text-decoration: none;
 }
 .data-assets-version-header__meta .is-removed {
+  color: var(--sm-color-error-text);
   text-decoration: line-through;
-  color: var(--sm-color-text-secondary, rgba(0, 0, 0, 0.45));
+  text-decoration-thickness: 1.5px;
 }
 .data-assets-version-header__actions {
-  flex: 0 0 auto;
+  max-width: 12.5%;
+  flex: 0 0 12.5%;
+  display: flex;
+  justify-content: flex-end;
+}
+.data-assets-version-header__extra-label,
+.data-assets-version-header__extra-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.data-assets-version-header__extra-key {
+  color: var(--sm-color-text-secondary, inherit);
+  font-weight: 400;
 }
 </style>

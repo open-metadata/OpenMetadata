@@ -38,7 +38,7 @@ const isMajor = isMajorVersionForEntry(
   props.entry.version,
   props.entry.changeDescription?.previousVersion,
 );
-const summary = getSummary({ changeDescription: props.entry.changeDescription }, translate);
+const summary = getSummary({ changeDescription: props.entry.changeDescription, isGlossaryTerm: Boolean(props.entry.glossary) }, translate);
 
 function onSelect(): void {
   emit('select', String(props.entry.version));
@@ -51,23 +51,33 @@ function onSelect(): void {
     tabindex="0"
     :aria-label="versionText"
     :data-testid="`version-entry-${versionText}`"
-    :class="['version-button', { 'version-button--selected': props.selected }]"
+    :class="['version-button', 'timeline-content', { 'version-button--selected': props.selected }]"
     @click="onSelect"
     @keydown.enter="onSelect"
     @keydown.space.prevent="onSelect"
   >
-    <span
-      :data-testid="`version-selector-${versionText}`"
-      :class="['version-button__rounder', { 'version-button__rounder--major': isMajor }]"
-    />
+    <div class="timeline-wrapper">
+      <span
+        :data-testid="`version-selector-${versionText}`"
+        :class="[
+          'version-button__rounder',
+          'timeline-rounder',
+          { 'version-button__rounder--major': isMajor, selected: props.selected, major: isMajor },
+        ]"
+      />
+      <span class="timeline-line" />
+    </div>
     <div>
-      <div class="version-button__version">
+      <div class="version-button__version" :class="{ 'version-button__version--selected': props.selected }">
         <span>{{ versionText }}</span>
         <span v-if="isMajor" class="version-button__major">
           {{ t('settings.services.version.major') }}
         </span>
       </div>
-      <div data-testid="version-change-description">
+      <div
+        data-testid="version-change-description"
+        :class="{ 'diff-description': props.selected }"
+      >
         <p v-for="(paragraph, index) in summary" :key="index">{{ paragraph }}</p>
       </div>
       <div class="version-button__meta">
@@ -93,17 +103,63 @@ function onSelect(): void {
   cursor: pointer;
 }
 
-.version-button__rounder {
-  width: 12px;
-  height: 12px;
+.timeline-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-right: 16px;
   flex-shrink: 0;
-  border-radius: 50%;
-  border: 2px solid var(--hatch-widget-border, rgba(0, 0, 0, 0.15));
-  background: var(--sm-bg-container);
 }
 
-.version-button--selected .version-button__rounder {
-  border-color: var(--sm-color-primary);
+.version-button__rounder,
+.timeline-rounder {
+  position: relative;
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 3px solid var(--sm-color-primary-25);
+  background: transparent;
+  margin-top: 2px;
+}
+
+.version-button__rounder--major,
+.timeline-rounder.major,
+.timeline-rounder.major.selected {
+  border-color: var(--sm-version-major);
+}
+
+.version-button--selected .version-button__rounder,
+.timeline-rounder.selected {
+  border: 3px solid var(--sm-color-primary);
+}
+
+.timeline-rounder.selected::after,
+.version-button--selected .version-button__rounder::after {
+  content: '';
+  display: block;
+  margin: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--sm-color-primary);
+  background-color: var(--sm-color-primary);
+}
+
+.timeline-rounder.major.selected::after,
+.version-button--selected .version-button__rounder--major::after {
+  border-color: var(--sm-version-major);
+  background-color: var(--sm-version-major);
+}
+
+.timeline-line {
+  display: block;
+  width: 2px;
+  flex: 1 1 auto;
+  min-height: 16px;
+  background-color: var(--sm-color-primary-25);
 }
 
 .version-button__version {
@@ -113,12 +169,20 @@ function onSelect(): void {
   font-weight: 500;
 }
 
+.version-button__version--selected {
+  color: var(--sm-color-primary);
+}
+
 .version-button__major {
   font-size: 12px;
   font-weight: 500;
   padding: 0 4px;
   border-radius: 4px;
   background-color: var(--sm-version-major-bg);
+}
+
+.diff-description {
+  color: var(--sm-color-success-text);
 }
 
 .version-button__meta {

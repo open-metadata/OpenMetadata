@@ -604,6 +604,40 @@ export interface EntityVersion {
   updatedAt?: number;
   updatedBy?: string;
   changeDescription?: ChangeDescription;
+  /** Present on official glossary version JSON; drives official getSummary glossary-term copy. */
+  glossary?: unknown;
+}
+
+/**
+ * Official EntityHistory.versions items are JSON strings
+ * (`EntityRepository.listVersions` stores `pojoToJson` / `getEntityJson`).
+ * Official UI does `JSON.parse(version)`. Already-parsed objects are also accepted.
+ * Invalid items are dropped, never invented.
+ */
+export function parseEntityHistoryVersion(item: unknown): EntityVersion | undefined {
+  let rec: Record<string, unknown> | undefined;
+  if (typeof item === "string") {
+    try {
+      const parsed: unknown = JSON.parse(item);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        rec = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return undefined;
+    }
+  } else if (item && typeof item === "object" && !Array.isArray(item)) {
+    rec = item as Record<string, unknown>;
+  }
+  if (!rec) {
+    return undefined;
+  }
+  return {
+    version: typeof rec.version === "number" || typeof rec.version === "string" ? rec.version : undefined,
+    updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : undefined,
+    updatedBy: typeof rec.updatedBy === "string" ? rec.updatedBy : undefined,
+    changeDescription: mapChangeDescription(rec.changeDescription),
+    glossary: rec.glossary,
+  };
 }
 
 function mapChangeFields(value: unknown): ChangeField[] {
@@ -685,18 +719,8 @@ export async function listEntityVersions(entityType: string, id: string): Promis
     return [];
   }
   return versions.flatMap((item) => {
-    if (item === null || typeof item !== 'object') {
-      return [];
-    }
-    const rec = item as Record<string, unknown>;
-    return [
-      {
-        version: typeof rec.version === 'number' || typeof rec.version === 'string' ? rec.version : undefined,
-        updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : undefined,
-        updatedBy: typeof rec.updatedBy === 'string' ? rec.updatedBy : undefined,
-        changeDescription: mapChangeDescription(rec.changeDescription),
-      },
-    ];
+    const parsed = parseEntityHistoryVersion(item);
+    return parsed ? [parsed] : [];
   });
 }
 

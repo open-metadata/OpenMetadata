@@ -6,6 +6,7 @@
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
 import {Alert, Button, Form, Input, Segmented, Select, message} from 'ant-design-vue';
 import { AppstoreOutlined, TableOutlined } from '@ant-design/icons-vue';
 import SmTable from '@/components/shared/SmTable.vue';
@@ -35,13 +36,24 @@ import { listConversations } from '@/api/conversations';
 import { listCustomProperties } from '@/api/customProperties';
 import {
   addDomainAssets,
+  addDomainFollower,
   deleteDomain,
   getDomainByName,
   listDomainAssets,
   patchDomain,
   removeDomainAssets,
+  removeDomainFollower,
   updateDomain,
+  updateDomainVotes,
 } from '@/api/domains';
+import { searchDataProducts } from '@/api/dataProducts';
+import { getVoteStatus, type VoteType } from '@/api/votes';
+import { useOfficialMarketplaceTab } from '@/composables/useOfficialMarketplaceTab';
+import { DomainTabs } from '@/catalog/marketplaceTabs';
+import MarketplaceFollowVote from '@/components/marketplace/MarketplaceFollowVote.vue';
+import GovernanceManageMenu, { type GovernanceManageMenuItem } from '@/components/governance/GovernanceManageMenu.vue';
+import DataQualityDashboard from '@/features/quality/DataQualityDashboard.vue';
+import type { DataProduct } from '@/types/governance';
 import type { OperationPermissions } from '@/api/permissions';
 import { getDerivedPermissionFlags } from '@/api/permissions';
 import { usePermissionStore } from '@/stores/permissions';
@@ -71,15 +83,16 @@ import { DOMAIN_TYPES, type Domain } from '@/types/governance';
 import type { EntityRef } from '@/types/api';
 import type { PageViewMode } from '@/types/persona';
 
-const props = defineProps<{ fqn: string }>();
+const props = defineProps<{ fqn: string; tab?: string; subTab?: string }>();
 const { t } = useI18n();
 const router = useRouter();
+const auth = useAuthStore();
 const permissionStore = usePermissionStore();
 const loading = ref(false);
 const errorMessage = ref('');
 const domain = ref<Domain | null>(null);
 const assets = ref<EntityRef[]>([]);
-const activeTab = ref('overview');
+const { activeTab } = useOfficialMarketplaceTab('domain');
 const editOpen = ref(false);
 const editKey = ref(0);
 const descriptionEditorRef = ref<{ getEditorContent: () => string } | null>(null);
@@ -105,6 +118,7 @@ const editForm = reactive({
 });
 
 const breadcrumbs = computed<EntityBreadcrumb[]>(() => [
+  { label: t('nav.marketplace'), to: { name: 'marketplace-overview' } },
   { label: t('governance.domains.title'), to: { name: 'governance-domains' } },
   { label: entityLabel(domain.value) || t('governance.domains.title') },
 ]);
@@ -121,17 +135,13 @@ const { customizedPage } = useCustomPages('Domain');
 const tabs = computed<EntityDetailTab[]>(() =>
   getDetailsTabWithNewLabel(
     [
-      { key: 'overview', label: t('crud.overview'), testId: 'domain-tab-overview' },
-      { key: 'assets', label: t('governance.domains.assetsTab'), testId: 'domain-tab-assets' },
-      // Official SubDomainsTable: sub-domains live as a flat list on the detail
-      // page, not as nested rows in the domain list.
-      { key: 'subDomains', label: t('governance.domains.subDomainsTab'), testId: 'domain-tab-subdomains' },
-      { key: 'activity', label: t('governance.domains.activityTab'), testId: 'domain-tab-activity' },
-      {
-        key: 'customProperties',
-        label: t('governance.domains.customPropertiesTab'),
-        testId: 'domain-tab-custom-properties',
-      },
+      { key: DomainTabs.DOCUMENTATION, label: t('asset.tabs.documentation'), testId: 'domain-tab-documentation' },
+      { key: DomainTabs.SUBDOMAINS, label: t('governance.domains.subDomainsTab'), testId: 'domain-tab-subdomains' },
+      { key: DomainTabs.DATA_PRODUCTS, label: t('nav.dataProducts'), testId: 'domain-tab-data-products' },
+      { key: DomainTabs.ACTIVITY_FEED, label: t('governance.domains.activityTab'), testId: 'domain-tab-activity' },
+      { key: DomainTabs.ASSETS, label: t('governance.domains.assetsTab'), testId: 'domain-tab-assets' },
+      { key: DomainTabs.CUSTOM_PROPERTIES, label: t('governance.domains.customPropertiesTab'), testId: 'domain-tab-custom-properties' },
+      { key: DomainTabs.DATA_OBSERVABILITY, label: t('asset.tabs.dataObservability'), testId: 'domain-tab-data-observability' },
     ],
     customizedPage.value?.tabs,
   ),
@@ -177,7 +187,7 @@ function widgetLayoutFor(tabKey: string): WidgetConfig[] | null {
   // function also gates the non-mount slots, and without the slot
   // check every tab would mount the documentation default grid when
   // no entry exists.
-  if (!entry && (tabKey !== 'overview' || !isUnconditionalMountTab('Domain', tabId))) {
+  if (!entry && (tabKey !== 'documentation' || !isUnconditionalMountTab('Domain', tabId))) {
     return null;
   }
   if (entry && (!entry.id || !isWidgetLayoutTab('Domain', entry.id))) {
@@ -632,10 +642,150 @@ function openAsset(asset: EntityRef): void {
   void router.push({ name: 'asset', params: { entityType, fqn } });
 }
 
+
+const currentUserId = computed(() => auth.user?.id || '');
+const followers = computed(() => domain.value?.followers ?? []);
+const isFollowing = computed(
+  () => Boolean(currentUserId.value) && followers.value.some((follower) => follower.id === currentUserId.value),
+);
+const voteStatus = computed(() => getVoteStatus(currentUserId.value, domain.value?.votes));
+const followLoading = ref(false);
+const voteLoading = ref(false);
+
+async function onToggleFollow(): Promise<void> {
+  if (!domain.value?.id || !currentUserId.value) {
+    return;
+  }
+  followLoading.value = true;
+  try {
+    if (isFollowing.value) {
+      await removeDomainFollower(domain.value.id, currentUserId.value);
+    } else {
+      await addDomainFollower(domain.value.id, currentUserId.value);
+    }
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('asset.followFailed'));
+  } finally {
+    followLoading.value = false;
+  }
+}
+
+async function onToggleVote(direction: 'votedUp' | 'votedDown'): Promise<void> {
+  if (!domain.value?.id || !currentUserId.value) {
+    return;
+  }
+  voteLoading.value = true;
+  try {
+    const next: VoteType = voteStatus.value === direction ? 'unVoted' : direction;
+    await updateDomainVotes(domain.value.id, next);
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('asset.voteFailed'));
+  } finally {
+    voteLoading.value = false;
+  }
+}
+
+const styleOpen = ref(false);
+const styleForm = reactive({ iconURL: '', color: '' });
+
+function openStyle(): void {
+  styleForm.iconURL = domain.value?.style?.iconURL || '';
+  styleForm.color = domain.value?.style?.color || '';
+  styleOpen.value = true;
+}
+
+async function onSaveStyle(): Promise<void> {
+  if (!domain.value) {
+    return;
+  }
+  try {
+    await updateDomain({
+      name: domain.value.name,
+      description: domain.value.description || '',
+      domainType: domain.value.domainType,
+      displayName: domain.value.displayName,
+      style: {
+        iconURL: styleForm.iconURL.trim() || undefined,
+        color: styleForm.color.trim() || undefined,
+        coverImage: domain.value.style?.coverImage,
+        coverImagePosition: domain.value.style?.coverImagePosition,
+      },
+    });
+    styleOpen.value = false;
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : t('server.unexpected-error'));
+  }
+}
+
+const manageItems = computed<GovernanceManageMenuItem[]>(() => {
+  const items: GovernanceManageMenuItem[] = [];
+  if (canEditDomain.value) {
+    items.push({
+      key: 'rename',
+      id: 'edit-domain',
+      name: t('label.rename'),
+      onClick: () => openEdit(),
+    });
+    items.push({
+      key: 'style',
+      id: 'style-domain',
+      name: t('label.style'),
+      onClick: () => openStyle(),
+    });
+  }
+  if (canDeleteDomain.value) {
+    items.push({
+      key: 'delete',
+      id: 'delete-domain',
+      name: t('crud.delete'),
+      danger: true,
+      onClick: () => { void onDeleteDomain(); },
+    });
+  }
+  return items;
+});
+
+const domainProducts = ref<DataProduct[]>([]);
+const domainProductsLoading = ref(false);
+
+async function loadDomainProducts(): Promise<void> {
+  const fqn = domain.value?.fullyQualifiedName;
+  if (!fqn) {
+    domainProducts.value = [];
+    return;
+  }
+  domainProductsLoading.value = true;
+  try {
+    const page = await searchDataProducts(`domains.fullyQualifiedName:\"${fqn}\"`, 0, 25);
+    domainProducts.value = page.data;
+  } catch {
+    domainProducts.value = [];
+  } finally {
+    domainProductsLoading.value = false;
+  }
+}
+
+const domainDqInitialFilters = computed(() =>
+  domain.value?.fullyQualifiedName ? { domainFqn: domain.value.fullyQualifiedName } : undefined,
+);
+
+
 watch(
   () => props.fqn,
   () => {
     void load();
+  },
+);
+
+watch(
+  () => [activeTab.value, domain.value?.fullyQualifiedName] as const,
+  ([tab]) => {
+    if (tab === DomainTabs.DATA_PRODUCTS) {
+      void loadDomainProducts();
+    }
   },
 );
 
@@ -663,14 +813,24 @@ onMounted(() => {
     v-model:active-tab="activeTab"
   >
     <template #actions>
+      <MarketplaceFollowVote
+        v-if="domain"
+        :is-following="isFollowing"
+        :follow-loading="followLoading"
+        :follow-disabled="!domain?.id || !currentUserId"
+        :vote-status="voteStatus"
+        :vote-loading="voteLoading"
+        :vote-disabled="!domain?.id || !currentUserId"
+        :up-votes="domain.votes?.upVotes ?? 0"
+        :down-votes="domain.votes?.downVotes ?? 0"
+        @toggle-follow="onToggleFollow"
+        @toggle-vote="onToggleVote"
+      />
       <Button data-testid="domain-versions" :disabled="!domain" @click="onOpenVersions">{{ t('governance.versions.openVersions') }}</Button>
-      <Button danger data-testid="delete-domain" :disabled="!domain || !canDeleteDomain" @click="onDeleteDomain">{{ t('crud.delete') }}</Button>
-      <Button type="primary" data-testid="edit-domain" :disabled="!domain || !canEditDomain" @click="openEdit">
-        {{ t('crud.edit') }}
-      </Button>
+      <GovernanceManageMenu :items="manageItems" :entity-label="t('label.domain')" />
     </template>
-    <template #overview>
-      <GenericTab v-if="widgetLayoutFor('overview') !== null" :layout="widgetLayoutFor('overview') ?? []" page-type="Domain">
+    <template #documentation>
+      <GenericTab v-if="widgetLayoutFor('documentation') !== null" :layout="widgetLayoutFor('documentation') ?? []" page-type="Domain">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && domain" data-testid="widget-description">
             <EntityDescriptionCell
@@ -920,8 +1080,8 @@ onMounted(() => {
       <p v-if="!assets.length" class="entity-detail__tab-lead">{{ t('governance.domains.noAssets') }}</p>
       </template>
     </template>
-    <template #subDomains>
-      <GenericTab v-if="widgetLayoutFor('subDomains') !== null" :layout="widgetLayoutFor('subDomains') ?? []" page-type="Domain">
+    <template #subdomains>
+      <GenericTab v-if="widgetLayoutFor('subdomains') !== null" :layout="widgetLayoutFor('subdomains') ?? []" page-type="Domain">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && domain" data-testid="widget-description">
             <EntityDescriptionCell
@@ -1046,8 +1206,8 @@ onMounted(() => {
       </p>
       </template>
     </template>
-    <template #activity>
-      <GenericTab v-if="widgetLayoutFor('activity') !== null" :layout="widgetLayoutFor('activity') ?? []" page-type="Domain">
+    <template #activity_feed>
+      <GenericTab v-if="widgetLayoutFor('activity_feed') !== null" :layout="widgetLayoutFor('activity_feed') ?? []" page-type="Domain">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && domain" data-testid="widget-description">
             <EntityDescriptionCell
@@ -1140,8 +1300,8 @@ onMounted(() => {
         :fqn="domain?.fullyQualifiedName || domain?.name || ''"
       />
     </template>
-    <template #customProperties>
-      <GenericTab v-if="widgetLayoutFor('customProperties') !== null" :layout="widgetLayoutFor('customProperties') ?? []" page-type="Domain">
+    <template #custom_properties>
+      <GenericTab v-if="widgetLayoutFor('custom_properties') !== null" :layout="widgetLayoutFor('custom_properties') ?? []" page-type="Domain">
         <template #widget="{ contentKey, widget }">
           <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && domain" data-testid="widget-description">
             <EntityDescriptionCell
@@ -1245,6 +1405,56 @@ onMounted(() => {
       />
       </template>
     </template>
+
+    <template #data_products>
+      <div data-testid="domain-data-products-tab">
+        <SmTable
+          :loading="domainProductsLoading"
+          :data-source="domainProducts"
+          :columns="[
+            { title: t('crud.name'), dataIndex: 'name', key: 'name' },
+            { title: t('crud.description'), dataIndex: 'description', key: 'description' },
+          ]"
+          row-key="id"
+          test-id="domain-data-products-table"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'name'">
+              <a
+                href="#"
+                :data-testid="`domain-data-product-${(record as DataProduct).id}`"
+                @click.prevent="router.push({ name: 'governance-data-product', params: { fqn: (record as DataProduct).fullyQualifiedName || (record as DataProduct).name || (record as DataProduct).id } })"
+              >
+                {{ entityLabel(record as DataProduct) }}
+              </a>
+            </template>
+          </template>
+        </SmTable>
+      </div>
+    </template>
+    <template #data_observability>
+      <GenericTab v-if="widgetLayoutFor('data_observability') !== null" :layout="widgetLayoutFor('data_observability') ?? []" page-type="Domain">
+        <template #widget="{ contentKey, widget }">
+          <div v-if="contentKey === DetailWidgetKeys.DESCRIPTION && domain" data-testid="widget-description">
+            <EntityDescriptionCell
+              :description="domain.description"
+              :entity-name="domain.displayName || domain.name"
+              :has-edit-access="canEditDescription"
+              :expanded="true"
+              :remove-blur="true"
+              :on-description-update="onDescriptionUpdate"
+            />
+          </div>
+        </template>
+      </GenericTab>
+      <DataQualityDashboard
+        v-if="domain"
+        is-governance-view
+        class-name="data-quality-governance-tab-wrapper"
+        :initial-filters="domainDqInitialFilters"
+      />
+    </template>
+
   </EntityDetailShell>
   <AddAssetsModal
     :open="addAssetsOpen"
@@ -1287,6 +1497,25 @@ onMounted(() => {
       </Form.Item>
     </Form>
   </FormModal>
+
+  <FormModal
+    :open="styleOpen"
+    :title="t('label.style')"
+    :ok-text="t('crud.save')"
+    :cancel-text="t('crud.cancel')"
+    @ok="onSaveStyle"
+    @cancel="styleOpen = false"
+  >
+    <Form layout="vertical">
+      <Form.Item :label="t('label.icon')">
+        <Input v-model:value="styleForm.iconURL" data-testid="domain-style-icon" />
+      </Form.Item>
+      <Form.Item :label="t('label.color')">
+        <Input v-model:value="styleForm.color" data-testid="domain-style-color" />
+      </Form.Item>
+    </Form>
+  </FormModal>
+
 </template>
 
 <style scoped>

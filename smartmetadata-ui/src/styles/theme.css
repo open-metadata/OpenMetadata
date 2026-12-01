@@ -109,6 +109,9 @@
      tokens.ts const). */
   /* Major-version badge background: pin literal (VersionButton.tsx:86). */
   --sm-version-major-bg: #eeeaf8;
+  /* Official major-version timeline marker (entity-version-time-line.less
+     --om-legacy-color-f9816c). No existing --sm-* token is this color. */
+  --sm-version-major: #f9816c;
   /* Light accent glyph on dark surfaces: solid form of the dark
      --sm-focus-ring hue rgb(132, 202, 255). */
   --sm-icon-accent-on-dark: #84caff;

@@ -76,6 +76,12 @@ const props = withDefaults(
      */
     breadcrumbs?: EntityBreadcrumb[];
     rowSelection?: import('ant-design-vue').TableProps['rowSelection'];
+    /**
+     * When true, a provided #content slot still renders if the list is
+     * empty (official DomainListPage tree view). Default false so other
+     * callers keep the empty state and hidden content slot.
+     */
+    showContentWhenEmpty?: boolean;
   }>(),
   {
     isBeta: false,
@@ -105,6 +111,7 @@ const props = withDefaults(
     hideHeading: false,
     breadcrumbs: () => [],
     rowSelection: undefined,
+    showContentWhenEmpty: false,
   },
 );
 
@@ -205,16 +212,19 @@ const tableColumns = computed<EntityListColumn[]>(() => {
         </Tooltip>
       </Space>
       <Alert v-if="error" type="error" show-icon :message="error" data-testid="entity-list-error" />
-      <Empty
-        v-if="!loading && !error && dataSource.length === 0"
-        data-testid="entity-list-empty"
-      >
-        <template #description>
-          <div>{{ emptyDescription }}</div>
-          <Typography.Text v-if="!emptyText" type="secondary">{{ t('crud.emptyHint') }}</Typography.Text>
-        </template>
-        <slot name="emptyExtra" />
-      </Empty>
+      <template v-if="!loading && !error && dataSource.length === 0 && !showContentWhenEmpty">
+        <slot v-if="$slots.empty" name="empty" />
+        <Empty
+          v-else
+          data-testid="entity-list-empty"
+        >
+          <template #description>
+            <div>{{ emptyDescription }}</div>
+            <Typography.Text v-if="!emptyText" type="secondary">{{ t('crud.emptyHint') }}</Typography.Text>
+          </template>
+          <slot name="emptyExtra" />
+        </Empty>
+      </template>
       <Skeleton
         v-if="loading && dataSource.length === 0"
         active
@@ -222,7 +232,7 @@ const tableColumns = computed<EntityListColumn[]>(() => {
         data-testid="entity-list-loading"
       />
       <slot
-        v-else-if="$slots.content && (dataSource.length > 0 || error)"
+        v-else-if="$slots.content && (dataSource.length > 0 || error || showContentWhenEmpty)"
         name="content"
       />
       <SmTable

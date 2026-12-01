@@ -202,6 +202,14 @@ export const CUSTOMIZED_TAB_KEY_ALIASES: Record<string, readonly string[]> = {
   apiEndpoint: ['apiEndpoints', 'endpoint'],
   schema: ['endpoint'],
   'search-index-settings': ['search_index_settings'],
+  // Leftover product keys → official EntityTabs once Domain / DataProduct
+  // views render official path keys. Exact-match still wins on views that
+  // keep a product key of the same name (e.g. Chart overview).
+  overview: ['documentation'],
+  subDomains: ['subdomains'],
+  activity: ['activity_feed'],
+  customProperties: ['custom_properties'],
+  inputOutputPorts: ['input_output_ports'],
 };
 
    /**

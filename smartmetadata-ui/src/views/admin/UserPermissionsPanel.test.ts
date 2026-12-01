@@ -238,7 +238,7 @@ function mountPanel(props: { username: string; isLoggedInUser: boolean }) {
         component: { template: '<div>asset</div>' },
       },
       {
-        path: '/governance/domains/:fqn',
+        path: '/domain/:fqn',
         name: 'governance-domain',
         component: { template: '<div>domain</div>' },
       },
@@ -418,7 +418,7 @@ describe('UserPermissionsPanel', () => {
     // The domain source is the one inherited source the server emits;
     // it links to the FQN-addressable detail route.
     expect(wrapper.text()).toContain('Finance');
-    expect(linkHrefs(wrapper)).toContain('/governance/domains/Finance');
+    expect(linkHrefs(wrapper)).toContain('/domain/Finance');
   });
 
   it('renders a role without an FQN as plain text', async () => {

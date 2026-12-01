@@ -8,7 +8,8 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { Button, Descriptions } from 'ant-design-vue';
 import type { ChangeField, EntityVersion } from '@/api/entities';
-import { getDomain } from '@/api/domains';
+import { getDataProduct, getDataProductByName } from '@/api/dataProducts';
+import { getDomain, getDomainByName } from '@/api/domains';
 import { getGovernanceVersion, listGovernanceVersions } from '@/api/governanceVersions';
 import { getGovernanceDetailPath, getGovernanceVersionPath, type GovernanceVersionKind } from '@/catalog/versionPaths';
 import PageHeader from '@/components/shared/PageHeader.vue';
@@ -96,6 +97,28 @@ const diffRows = computed<DiffRow[]>(() => {
 // renderer once group 1 lands it.
 const descriptionDiff = computed(() => diffRows.value.find((row) => row.field === 'description'));
 
+const ENTITY_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveVersionEntity(
+  kind: GovernanceVersionKind,
+  raw: string,
+): Promise<{ id: string; fqn: string | null }> {
+  if (kind !== 'domain' && kind !== 'dataProduct') {
+    return { id: raw, fqn: null };
+  }
+  const byId = kind === 'domain' ? getDomain : getDataProduct;
+  const byName = kind === 'domain' ? getDomainByName : getDataProductByName;
+  try {
+    const entity = ENTITY_UUID.test(raw)
+      ? await byId(raw).catch(() => byName(raw))
+      : await byName(raw).catch(() => byId(raw));
+    return { id: entity.id, fqn: entity.fullyQualifiedName || raw };
+  } catch {
+    return { id: raw, fqn: null };
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   errorMessage.value = '';
@@ -103,17 +126,16 @@ async function load(): Promise<void> {
   // FQN from the previous domain in flight for the back link.
   domainFqn.value = null;
   try {
-    const [list, snap, domain] = await Promise.all([
-      listGovernanceVersions(props.kind, props.id),
-      getGovernanceVersion(props.kind, props.id, props.version),
-      // The domain lookup serves the back link only. Its failure must
-      // not fail the version page itself, so it resolves to null here
-      // and onBack() falls back to the domains list.
-      props.kind === 'domain' ? getDomain(props.id).catch(() => null) : Promise.resolve(null),
+    // Official domain / data product version routes carry :fqn;
+    // official version APIs still take the entity id.
+    const resolved = await resolveVersionEntity(props.kind, props.id);
+    domainFqn.value = resolved.fqn;
+    const [list, snap] = await Promise.all([
+      listGovernanceVersions(props.kind, resolved.id),
+      getGovernanceVersion(props.kind, resolved.id, props.version),
     ]);
     versions.value = list;
     snapshot.value = snap;
-    domainFqn.value = domain?.fullyQualifiedName || null;
   } catch (error) {
     versions.value = [];
     snapshot.value = null;
@@ -124,13 +146,20 @@ async function load(): Promise<void> {
 }
 
 function onSelectVersion(version: string): void {
-  void router.push(getGovernanceVersionPath(props.kind, props.id, version, props.tab));
+  const key = domainFqn.value || props.id;
+  void router.push(getGovernanceVersionPath(props.kind, key, version, props.tab));
 }
 
 function onBack(): void {
   if (props.kind === 'domain') {
     void router.push(
-      domainFqn.value ? getGovernanceDetailPath('domain', domainFqn.value) : '/governance/domains',
+      domainFqn.value ? getGovernanceDetailPath('domain', domainFqn.value) : '/domain',
+    );
+    return;
+  }
+  if (props.kind === 'dataProduct') {
+    void router.push(
+      domainFqn.value ? getGovernanceDetailPath('dataProduct', domainFqn.value) : '/dataProduct',
     );
     return;
   }

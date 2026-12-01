@@ -23,6 +23,7 @@ import ResizablePanels from '@/components/shared/ResizablePanels.vue';
 import GlossaryCreateDrawer from '@/components/governance/GlossaryCreateDrawer.vue';
 import GlossaryLeftPanel from '@/components/governance/GlossaryLeftPanel.vue';
 import OfficialFqnEntityView from '@/views/governance/OfficialFqnEntityView.vue';
+import { splitFqn } from '@/catalog/fqn';
 import { listGlossaries } from '@/api/glossaries';
 import { PAGE_SIZE_LARGE } from '@/composables/glossaryTabs';
 import { useDomainStore } from '@/stores/domain';
@@ -45,6 +46,8 @@ const viewChecked = ref(false);
 let scrollerObserver: IntersectionObserver | undefined;
 
 const fqn = computed(() => (typeof route.params.fqn === 'string' ? route.params.fqn : ''));
+/** Official isGlossaryActive: Fqn.split(glossaryFqn).length === 1, or no FQN. */
+const isGlossaryActive = computed(() => (fqn.value ? splitFqn(fqn.value).length === 1 : true));
 const canCreate = computed(() => permissionStore.isAdminUser || resourceOps.value.Create === true);
 const canView = computed(
   () =>
@@ -185,7 +188,7 @@ onUnmounted(() => {
     </div>
     <div
       v-else-if="!fqn && !loading && !glossaries.length"
-      class="glossary-page__empty-host"
+      class="content-height-with-resizable-panel glossary-page__empty-host"
     >
       <FeaturesPlaceholder
         test-id="glossary-empty-state"
@@ -201,6 +204,17 @@ onUnmounted(() => {
         </template>
       </FeaturesPlaceholder>
     </div>
+    <div
+      v-else-if="fqn && !isGlossaryActive"
+      class="glossary-page__term"
+      data-testid="glossary-term-host"
+    >
+      <OfficialFqnEntityView
+        :fqn="fqn"
+        official-kind="glossary-or-term"
+        embedded
+      />
+    </div>
     <ResizablePanels
       v-else
       :first-panel="{
@@ -208,7 +222,6 @@ onUnmounted(() => {
         flex: 0.13,
         className: 'content-resizable-panel-container',
         wrapInCard: true,
-        allowScroll: true,
       }"
       :second-panel="{
         minWidth: 800,
@@ -253,12 +266,18 @@ onUnmounted(() => {
 /* Official .content-height-with-resizable-panel
    (resizable-panels-component.less): viewport minus shell chrome
    minus in-page offset. Scoped to this official host only. */
+.content-height-with-resizable-panel,
 :deep(.content-height-with-resizable-panel) {
   height: calc(
     100vh - var(--sm-header-height, 64px) - var(--content-panel-offset, 20px) -
       var(--page-alert-offset, 0px)
   );
   overflow-y: hidden;
+}
+.glossary-page__term {
+  min-height: 0;
+  height: calc(100vh - 176px - var(--sm-header-height, 64px));
+  overflow: auto;
 }
 /* Official GlossaryPage wraps FeaturesPlaceholder / PermissionPlaceholder
    in a position:relative host so the absolute empty shell stays in the

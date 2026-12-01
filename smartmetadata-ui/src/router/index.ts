@@ -593,25 +593,57 @@ export const router = createRouter({
           }),
           meta: { leftoverOfficialRedirect: 'tag' },
         },
-        // G-05 (visual comparison): official DOMAIN '/domain'
-        // (singular; DomainRouter at '/domain/*'). The plural
-        // '/domains' does not exist in the official framework.
-        { path: 'governance/domains', name: 'governance-domains', component: DomainsListView, alias: 'domain' },
+        // Official DomainRouter at '/domain/*' (list, :fqn, :tab, :subTab)
+        // and DOMAIN_VERSION '/domain/:fqn/versions/:version'. Product
+        // leftover '/governance/domains' paths resolve onto these
+        // official primaries (same leftover pattern as glossary/tag).
+        { path: 'domain', name: 'governance-domains', component: DomainsListView },
         {
-          path: 'governance/domains/:fqn',
-          name: 'governance-domain',
+          path: 'domain/:fqn/versions/:version',
+          name: 'governance-domain-version',
+          component: GovernanceVersionView,
+          props: (route) => ({
+            kind: 'domain',
+            id: route.params.fqn as string,
+            version: route.params.version as string,
+          }),
+        },
+        {
+          path: 'domain/:fqn/:tab/:subTab',
+          name: 'domain-official-subtab',
           component: DomainDetailView,
           props: true,
         },
         {
+          path: 'domain/:fqn/:tab',
+          name: 'domain-official-tab',
+          component: DomainDetailView,
+          props: true,
+        },
+        {
+          path: 'domain/:fqn',
+          name: 'governance-domain',
+          component: DomainDetailView,
+          props: true,
+        },
+        { path: 'governance/domains', redirect: { name: 'governance-domains' } },
+        {
           path: 'governance/domains/:id/versions/:version',
-          name: 'governance-domain-version',
-          component: GovernanceVersionView,
+          name: 'leftover-governance-domain-version',
+          component: GovernanceOfficialRedirectView,
           props: (route) => ({
             kind: 'domain',
             id: route.params.id as string,
             version: route.params.version as string,
           }),
+          meta: { leftoverOfficialRedirect: 'domain' },
+        },
+        {
+          path: 'governance/domains/:fqn',
+          name: 'leftover-governance-domain',
+          component: GovernanceOfficialRedirectView,
+          props: (route) => ({ kind: 'domain', id: route.params.fqn as string }),
+          meta: { leftoverOfficialRedirect: 'domain' },
         },
         {
           path: 'glossary/:id/versions/:version',
@@ -746,20 +778,58 @@ export const router = createRouter({
           props: true,
           meta: { officialFqnKind: 'tag' },
         },
-        // G-06 (visual comparison): official DATA_PRODUCT
-        // '/dataProduct' (camelCase; DataProductListPage). The
-        // '/data-products/products' path does not exist officially.
+        // Official DATA_PRODUCT list '/dataProduct' and FQN detail /
+        // tab / version paths (getDataProductDetailsPath /
+        // getVersionPath(EntityType.DATA_PRODUCT, ...)). Leftover
+        // '/governance/data-products' and ':id' detail paths resolve
+        // onto the official FQN primaries.
+        { path: 'dataProduct', name: 'governance-data-products', component: DataProductsListView },
         {
-          path: 'governance/data-products',
-          name: 'governance-data-products',
-          component: DataProductsListView,
-          alias: 'dataProduct',
+          path: 'dataProduct/:fqn/versions/:version/:tab',
+          name: 'data-product-official-version-tab',
+          component: GovernanceVersionView,
+          props: (route) => ({
+            kind: 'dataProduct',
+            id: route.params.fqn as string,
+            version: route.params.version as string,
+            tab: route.params.tab as string,
+          }),
         },
         {
-          path: 'governance/data-products/:id',
+          path: 'dataProduct/:fqn/versions/:version',
+          name: 'data-product-official-version',
+          component: GovernanceVersionView,
+          props: (route) => ({
+            kind: 'dataProduct',
+            id: route.params.fqn as string,
+            version: route.params.version as string,
+          }),
+        },
+        {
+          path: 'dataProduct/:fqn/:tab/:subTab',
+          name: 'data-product-official-subtab',
+          component: DataProductDetailView,
+          props: true,
+        },
+        {
+          path: 'dataProduct/:fqn/:tab',
+          name: 'data-product-official-tab',
+          component: DataProductDetailView,
+          props: true,
+        },
+        {
+          path: 'dataProduct/:fqn',
           name: 'governance-data-product',
           component: DataProductDetailView,
           props: true,
+        },
+        { path: 'governance/data-products', redirect: { name: 'governance-data-products' } },
+        {
+          path: 'governance/data-products/:id',
+          name: 'leftover-governance-data-product',
+          component: GovernanceOfficialRedirectView,
+          props: (route) => ({ kind: 'dataProduct', id: route.params.id as string }),
+          meta: { leftoverOfficialRedirect: 'dataProduct' },
         },
         // Official MetricListPage at '/metrics' (AuthenticatedAppRouter).
         // Leftover product table path redirects here.

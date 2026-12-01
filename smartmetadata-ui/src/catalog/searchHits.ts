@@ -261,6 +261,7 @@ export function mapSearchResponse(payload: unknown): SearchPage {
       highlight: mapHighlight(hit.highlight),
       tier: mapTier(source),
       owners: mapOwners(source.owners),
+      experts: mapOwners(source.experts),
       tags: mapTags(source.tags),
       domains: mapOwners(source.domains),
       dataProducts: mapOwners(source.dataProducts),

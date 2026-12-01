@@ -180,7 +180,9 @@ describe('domains API', () => {
         const url = String(input);
         expect(url).toContain('/api/v1/search/query');
         expect(url).toContain('index=domain');
-        expect(url).toContain('q=market');
+        expect(url).toContain('q=*market*');
+        expect(url).toContain('track_total_hits=true');
+        expect(url).toContain('getHierarchy=true');
         return new Response(
           JSON.stringify({
             hits: {
@@ -212,6 +214,31 @@ describe('domains API', () => {
     expect(page.data[0]?.childrenCount).toBe(2);
     expect(page.total).toBe(1);
   });
+
+  it('passes official domainBuildESQuery as query_filter when filters are active', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        expect(url).toContain('/api/v1/search/query');
+        expect(url).toContain('index=domain');
+        const params = new URL(url, 'http://localhost').searchParams;
+        expect(params.get('query_filter')).toBe(
+          JSON.stringify({ query: { bool: { must: [{ term: { 'domainType.keyword': 'Aggregate' } }] } } }),
+        );
+        return new Response(
+          JSON.stringify({ hits: { total: { value: 0 }, hits: [] } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+    const page = await searchDomains('', 0, 25, {
+      queryFilter: { query: { bool: { must: [{ term: { 'domainType.keyword': 'Aggregate' } }] } } },
+    });
+    expect(page.data).toEqual([]);
+    expect(page.total).toBe(0);
+  });
+
 
   it('lists hierarchy roots from GET /v1/domains/hierarchy without a parent', async () => {
     vi.stubGlobal(

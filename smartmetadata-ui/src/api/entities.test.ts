@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { persistSession } from '@/auth/token';
 import { tagsPatch } from '@/governance/assetPatch';
 import type { SchemaRow } from '@/types/api';
-import { fetchAssetDetail, mapColumns, mapTags, patchAsset, prefetchAssetDetail, updateSchemaRowField, updateSchemaRowTags } from './entities';
+import { fetchAssetDetail, listEntityVersions, mapColumns, mapTags, parseEntityHistoryVersion, patchAsset, prefetchAssetDetail, updateSchemaRowField, updateSchemaRowTags } from './entities';
 
 function lastFetch(): { url: string; init?: RequestInit } {
   const mock = vi.mocked(fetch);
@@ -978,5 +978,76 @@ describe('hover prefetch (D24)', () => {
     prefetchAssetDetail('glossaryTerm', 'some.term');
     await flushPromises();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('listEntityVersions official EntityHistory shape', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    persistSession(localStorage, { accessToken: 'tok', tokenType: 'Bearer' });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('parses official JSON-string versions and already-parsed objects', () => {
+    const fromString = parseEntityHistoryVersion(
+      JSON.stringify({
+        version: 0.2,
+        updatedAt: 1700000000000,
+        updatedBy: 'ingestion-bot',
+        changeDescription: {
+          fieldsAdded: [{ name: 'columns', newValue: [{ name: 'extra' }] }],
+          previousVersion: 0.1,
+        },
+      }),
+    );
+    expect(fromString).toMatchObject({
+      version: 0.2,
+      updatedAt: 1700000000000,
+      updatedBy: 'ingestion-bot',
+    });
+    expect(fromString?.changeDescription?.fieldsAdded?.[0]).toMatchObject({ field: 'columns' });
+    expect(fromString?.changeDescription?.previousVersion).toBe('0.1');
+
+    const fromObject = parseEntityHistoryVersion({
+      version: '0.3',
+      updatedAt: 1700000001000,
+      updatedBy: 'admin',
+      changeDescription: { fieldsUpdated: [{ name: 'description', oldValue: 'a', newValue: 'b' }] },
+    });
+    expect(fromObject).toMatchObject({ version: '0.3', updatedBy: 'admin' });
+    expect(fromObject?.changeDescription?.fieldsUpdated?.[0]).toMatchObject({ field: 'description' });
+
+    expect(parseEntityHistoryVersion('not-json')).toBeUndefined();
+    expect(parseEntityHistoryVersion(null)).toBeUndefined();
+  });
+
+  it('lists official string[] EntityHistory.versions instead of dropping them', async () => {
+    const snapshot = {
+      version: 0.2,
+      updatedAt: 1700000000000,
+      updatedBy: 'ingestion-bot',
+      changeDescription: {
+        fieldsAdded: [{ name: 'displayName', newValue: 'Orders' }],
+        previousVersion: 0.1,
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({ entityType: 'table', versions: [JSON.stringify(snapshot)] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    const versions = await listEntityVersions('table', 'tbl-1');
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).toMatchObject({ version: 0.2, updatedBy: 'ingestion-bot' });
+    expect(versions[0]?.changeDescription?.fieldsAdded?.[0]).toMatchObject({ field: 'displayName' });
+    expect(lastFetch().url).toContain('/v1/tables/tbl-1/versions');
   });
 });

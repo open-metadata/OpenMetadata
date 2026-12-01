@@ -6,7 +6,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import {Alert, Button, Checkbox, Collapse, Empty, Form, Input, Select, Space, Spin, Table, Tag, Tabs, Typography, message} from 'ant-design-vue';
+import {Alert, Button, Checkbox, Empty, Form, Input, Select, Space, Spin, Table, Tag, Tabs, Typography, message} from 'ant-design-vue';
 import SmIcon from '@/components/shared/SmIcon.vue';
 import SmBreadcrumb from '@/components/shared/SmBreadcrumb.vue';
 import PageHeader from '@/components/shared/PageHeader.vue';
@@ -22,7 +22,7 @@ import { useEntityPermissions } from '@/composables/useEntityPermissions';
 import { usePermissionStore } from '@/stores/permissions';
 import ActivityFeedTab from '@/features/activity/ActivityFeedTab.vue';
 import FormModal from '@/components/shared/FormModal.vue';
-import { createGlossary, deleteGlossary, exportGlossaryInCSVFormat, getGlossary, listGlossaries, patchGlossary, updateGlossary } from '@/api/glossaries';
+import { deleteGlossary, exportGlossaryInCSVFormat, getGlossary, patchGlossary, updateGlossary } from '@/api/glossaries';
 import { setFieldPatch } from '@/admin/jsonPatch';
 import GovernanceManageMenu, { type GovernanceManageMenuItem } from '@/components/governance/GovernanceManageMenu.vue';
 import ImportOntologyModal from '@/components/governance/ImportOntologyModal.vue';
@@ -67,13 +67,10 @@ const props = defineProps<{ id?: string; embedded?: boolean }>();
 const { t } = useI18n();
 const router = useRouter();
 
-const listLoading = ref(false);
 const detailLoading = ref(false);
-const listError = ref('');
 const detailError = ref('');
 const residualNotes = ref<string[]>([]);
 
-const glossaries = ref<Glossary[]>([]);
 const glossary = ref<Glossary | null>(null);
 const terms = ref<GlossaryTerm[]>([]);
 const { activeTab } = useOfficialGlossaryTab(GlossaryTabs.TERMS, GLOSSARY_TAB_ALIASES);
@@ -376,10 +373,8 @@ async function loadRelations(): Promise<void> {
 const editOpen = ref(false);
 const editKey = ref(0);
 const descriptionEditorRef = ref<{ getEditorContent: () => string } | null>(null);
-const createGlossaryOpen = ref(false);
 const createTermOpen = ref(false);
 const saving = ref(false);
-const creatingGlossary = ref(false);
 const creatingTerm = ref(false);
 // D-2 batch 4: the terms tables (default pane + widget cell) are the
 // GlossaryTermsWidget, which self-fetches; the view only keeps the
@@ -391,12 +386,6 @@ const termsRefreshKey = ref(0);
 const editingTerm = ref<TermTreeNode | null>(null);
 
 const editForm = reactive({
-  displayName: '',
-  description: '',
-  mutuallyExclusive: false,
-});
-const glossaryForm = reactive({
-  name: '',
   displayName: '',
   description: '',
   mutuallyExclusive: false,
@@ -460,9 +449,9 @@ const glossaryTabs = computed(() =>
 // blank every other tab). The entry's own id — never the rendered
 // key — is passed to the layout resolver, because the official lookup
 // matches tab entries by id only (`customizeWidgetLayout.ts`). The
-// rail aside stays visible in both modes: it is page chrome, not tab
-// content, so a DOMAIN/OWNERS/REVIEWER/TAGS widget duplicates the
-// rail entry it mirrors.
+// Official GlossaryDetails is a flex-column header + tabs host.
+// Domain / owners / reviewers / tags belong in official tab widgets,
+// not a page-level right rail or left list.
 // Dispatch-resolvable keys with no branch in this view's widget chain,
 // absent on purpose, so their cells stay empty (same disclosure format
 // as AssetDetailView): DATA_PRODUCTS — the Glossary spec carries it,
@@ -535,20 +524,6 @@ function tagLabel(tag: TagRef): string {
   return tag.name || tag.tagFQN;
 }
 
-async function loadGlossaryList(): Promise<void> {
-  listLoading.value = true;
-  listError.value = '';
-  try {
-    const page = await listGlossaries({ limit: 100 });
-    glossaries.value = page.data;
-  } catch (error) {
-    glossaries.value = [];
-    listError.value = error instanceof Error ? error.message : t('crud.loadFailed');
-  } finally {
-    listLoading.value = false;
-  }
-}
-
 async function loadDetail(id: string): Promise<void> {
   detailLoading.value = true;
   detailError.value = '';
@@ -591,25 +566,12 @@ async function loadDetail(id: string): Promise<void> {
 }
 
 async function ensureSelection(): Promise<void> {
-  await loadGlossaryList();
   if (props.id) {
     await loadDetail(props.id);
     return;
   }
-  const first = glossaries.value[0];
-  if (first?.id) {
-    await router.replace({ name: 'governance-glossary', params: { id: first.id } });
-    return;
-  }
   glossary.value = null;
   terms.value = [];
-}
-
-function selectGlossary(item: Glossary): void {
-  if (!item.id || item.id === props.id) {
-    return;
-  }
-  void router.push({ name: 'governance-glossary', params: { id: item.id } });
 }
 
 async function copyFqn(): Promise<void> {
@@ -692,7 +654,6 @@ async function onSave(): Promise<void> {
     editOpen.value = false;
     message.success(t('governance.glossaries.updated'));
     await loadDetail(glossary.value.id);
-    await loadGlossaryList();
   } catch (error) {
     message.error(error instanceof Error ? error.message : t('crud.updateFailed'));
   } finally {
@@ -718,7 +679,6 @@ async function onDescriptionUpdate(description: string): Promise<void> {
   });
   message.success(t('governance.glossaries.updated'));
   await loadDetail(glossary.value.id);
-  await loadGlossaryList();
 }
 
 /**
@@ -733,7 +693,6 @@ async function reloadGlossary(): Promise<void> {
     return;
   }
   await loadDetail(glossary.value.id);
-  await loadGlossaryList();
 }
 
 async function onTagsChange(tags: TagLabelInput[]): Promise<void> {
@@ -772,32 +731,6 @@ async function onDomainsChange(domainIds: string[]): Promise<void> {
   await reloadGlossary();
 }
 
-async function onCreateGlossary(): Promise<void> {
-  creatingGlossary.value = true;
-  try {
-    const created = await createGlossary({
-      name: glossaryForm.name.trim(),
-      description: glossaryForm.description.trim(),
-      displayName: glossaryForm.displayName.trim() || undefined,
-      mutuallyExclusive: glossaryForm.mutuallyExclusive,
-    });
-    createGlossaryOpen.value = false;
-    glossaryForm.name = '';
-    glossaryForm.displayName = '';
-    glossaryForm.description = '';
-    glossaryForm.mutuallyExclusive = false;
-    message.success(t('governance.glossaries.created', { name: created.name }));
-    await loadGlossaryList();
-    if (created.id) {
-      await router.push({ name: 'governance-glossary', params: { id: created.id } });
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : t('crud.createFailed'));
-  } finally {
-    creatingGlossary.value = false;
-  }
-}
-
 async function onCreateTerm(): Promise<void> {
   if (!glossary.value) {
     return;
@@ -833,7 +766,6 @@ async function onCreateTerm(): Promise<void> {
       message.success(t('governance.glossaries.termCreated', { name: created.name }));
     }
     await loadDetail(glossary.value.id);
-    await loadGlossaryList();
     termsRefreshKey.value += 1;
   } catch (error) {
     message.error(error instanceof Error ? error.message : t('governance.glossaries.termCreateFailed'));
@@ -869,18 +801,11 @@ function openEditTerm(term: TermTreeNode): void {
   createTermOpen.value = true;
 }
 
-function onRailAdd(kind: string): void {
-  message.info(t('governance.glossaries.railAddResidual', { kind }));
-}
-
 watch(
   () => props.id,
   (id) => {
     if (id) {
       void loadDetail(id);
-      if (!glossaries.value.length) {
-        void loadGlossaryList();
-      }
     } else {
       void ensureSelection();
     }
@@ -899,42 +824,6 @@ onMounted(() => {
 
 <template>
   <div class="glossary" :class="{ 'glossary--embedded': embedded }" data-testid="glossary-workspace">
-    <aside v-if="!embedded" class="glossary__pane glossary__pane--list" data-testid="glossary-list-pane">
-      <div class="glossary__list-head">
-        <Typography.Text strong>{{ t('nav.glossary') }}</Typography.Text>
-        <Button
-          type="link"
-          size="small"
-          data-testid="create-glossary"
-          @click="createGlossaryOpen = true"
-        >
-          <template #icon><SmIcon icon-key="action-plus" /></template>
-          {{ t('governance.glossaries.add') }}
-        </Button>
-      </div>
-      <Spin :spinning="listLoading">
-        <Alert v-if="listError" type="error" show-icon :message="listError" class="glossary__alert" />
-        <Empty
-          v-else-if="!listLoading && !glossaries.length"
-          data-testid="glossary-list-empty"
-          :description="t('governance.glossaries.emptyList')"
-        />
-        <ul v-else class="glossary__list" data-testid="glossary-list">
-          <li
-            v-for="item in glossaries"
-            :key="item.id"
-            class="glossary__list-item"
-            :class="{ 'glossary__list-item--active': item.id === activeId }"
-            :data-testid="`glossary-row-${item.id}`"
-            @click="selectGlossary(item)"
-          >
-            <SmIcon icon-key="action-book" class="glossary__list-icon" />
-            <span class="glossary__list-label">{{ entityLabel(item) }}</span>
-          </li>
-        </ul>
-      </Spin>
-    </aside>
-
     <section class="glossary__pane glossary__pane--center" data-testid="glossary-detail-pane">
       <Spin :spinning="detailLoading">
         <Empty
@@ -1160,121 +1049,6 @@ onMounted(() => {
       </Spin>
     </section>
 
-    <aside class="glossary__pane glossary__pane--rail" data-testid="glossary-rail">
-      <Collapse
-        ghost
-        :bordered="false"
-        expand-icon-position="end"
-        :default-active-key="['domain', 'owners', 'reviewers', 'tags']"
-      >
-        <template #expandIcon="{ isActive }">
-          <SmIcon v-if="isActive" icon-key="action-chevron-down" />
-          <SmIcon v-else icon-key="action-chevron-right" />
-        </template>
-        <Collapse.Panel key="domain" data-testid="rail-domain">
-          <template #header>
-            <div class="glossary__rail-head">
-              <span>{{ t('governance.glossaries.railDomain') }}</span>
-              <Button
-                type="text"
-                size="small"
-                data-testid="rail-domain-add"
-                :disabled="!glossary"
-                @click.stop="onRailAdd(t('governance.glossaries.railDomain'))"
-              >
-                <SmIcon icon-key="action-plus" />
-              </Button>
-            </div>
-          </template>
-          <Empty
-            v-if="!glossary?.domains?.length"
-            :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            :description="t('governance.glossaries.noDomains')"
-          />
-          <Space v-else wrap>
-            <Tag v-for="domain in glossary.domains" :key="domain.id || domain.name">
-              {{ refLabel(domain) }}
-            </Tag>
-          </Space>
-        </Collapse.Panel>
-        <Collapse.Panel key="owners" data-testid="rail-owners">
-          <template #header>
-            <div class="glossary__rail-head">
-              <span>{{ t('governance.glossaries.railOwners') }}</span>
-              <Button
-                type="text"
-                size="small"
-                data-testid="rail-owners-add"
-                :disabled="!glossary"
-                @click.stop="onRailAdd(t('governance.glossaries.railOwners'))"
-              >
-                <SmIcon icon-key="action-plus" />
-              </Button>
-            </div>
-          </template>
-          <Empty
-            v-if="!glossary?.owners?.length"
-            :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            :description="t('governance.glossaries.noOwners')"
-          />
-          <Space v-else wrap>
-            <Tag v-for="owner in glossary.owners" :key="owner.id || owner.name">
-              {{ refLabel(owner) }}
-            </Tag>
-          </Space>
-        </Collapse.Panel>
-        <Collapse.Panel key="reviewers" data-testid="rail-reviewers">
-          <template #header>
-            <div class="glossary__rail-head">
-              <span>{{ t('governance.glossaries.railReviewers') }}</span>
-              <Button
-                type="text"
-                size="small"
-                data-testid="rail-reviewers-add"
-                :disabled="!glossary"
-                @click.stop="onRailAdd(t('governance.glossaries.railReviewers'))"
-              >
-                <SmIcon icon-key="action-plus" />
-              </Button>
-            </div>
-          </template>
-          <Empty
-            v-if="!glossary?.reviewers?.length"
-            :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            :description="t('governance.glossaries.noReviewers')"
-          />
-          <Space v-else wrap>
-            <Tag v-for="reviewer in glossary.reviewers" :key="reviewer.id || reviewer.name">
-              {{ refLabel(reviewer) }}
-            </Tag>
-          </Space>
-        </Collapse.Panel>
-        <Collapse.Panel key="tags" data-testid="rail-tags">
-          <template #header>
-            <div class="glossary__rail-head">
-              <span>{{ t('governance.glossaries.railTags') }}</span>
-              <Button
-                type="text"
-                size="small"
-                data-testid="rail-tags-add"
-                :disabled="!glossary"
-                @click.stop="onRailAdd(t('governance.glossaries.railTags'))"
-              >
-                <SmIcon icon-key="action-plus" />
-              </Button>
-            </div>
-          </template>
-          <Empty
-            v-if="!glossary?.tags?.length"
-            :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            :description="t('governance.glossaries.noTags')"
-          />
-          <Space v-else wrap>
-            <Tag v-for="tag in glossary.tags" :key="tag.tagFQN">{{ tagLabel(tag) }}</Tag>
-          </Space>
-        </Collapse.Panel>
-      </Collapse>
-    </aside>
   </div>
 
   <FormModal
@@ -1298,35 +1072,6 @@ onMounted(() => {
       </Form.Item>
       <Form.Item>
         <Checkbox v-model:checked="editForm.mutuallyExclusive">
-          {{ t('governance.glossaries.exclusiveHint') }}
-        </Checkbox>
-      </Form.Item>
-    </Form>
-  </FormModal>
-
-  <FormModal
-    :open="createGlossaryOpen"
-    :title="t('governance.glossaries.createTitle')"
-    :ok-text="t('crud.create')"
-    :cancel-text="t('crud.cancel')"
-    :confirm-loading="creatingGlossary"
-    @ok="onCreateGlossary" @cancel="createGlossaryOpen = false">
-    <Form layout="vertical">
-      <Form.Item :label="t('crud.name')" required>
-        <Input v-model:value="glossaryForm.name" data-testid="create-glossary-name" />
-      </Form.Item>
-      <Form.Item :label="t('crud.description')" required>
-        <Input.TextArea
-          v-model:value="glossaryForm.description"
-          data-testid="create-glossary-description"
-          :rows="3"
-        />
-      </Form.Item>
-      <Form.Item :label="t('crud.displayName')" :extra="t('crud.displayNameHelp')">
-        <Input v-model:value="glossaryForm.displayName" />
-      </Form.Item>
-      <Form.Item>
-        <Checkbox v-model:checked="glossaryForm.mutuallyExclusive">
           {{ t('governance.glossaries.exclusiveHint') }}
         </Checkbox>
       </Form.Item>
@@ -1380,18 +1125,37 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* Official GlossaryDetails flex-column host (header + tabs). No
+   page-level left list or right rail — official left list lives on
+   GlossaryPage ResizableLeftPanels; official widgets stay in tabs. */
 .glossary {
-  display: grid;
-  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(220px, 280px);
-  gap: 12px;
-  align-items: stretch;
-  min-height: calc(100vh - 120px);
-}
-.glossary--embedded {
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+.glossary .glossary__pane--center {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.glossary :deep(.ant-tabs),
+.glossary :deep(.ant-tabs-content),
+.glossary :deep(.ant-tabs-tabpane-active) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.glossary :deep(.ant-tabs-content-holder),
+.glossary :deep(.ant-tabs-content) {
+  overflow: auto;
+}
+.glossary :deep(.ant-tabs-tabpane-active) {
+  height: calc(100vh - 176px - var(--sm-header-height, 64px));
 }
 .glossary__pane {
   border: 1px solid var(--sm-border-secondary);
@@ -1399,48 +1163,6 @@ onMounted(() => {
   background: var(--sm-bg-container);
   padding: 12px;
   min-width: 0;
-}
-.glossary__pane--list,
-.glossary__pane--rail {
-  overflow: auto;
-}
-.glossary__list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.glossary__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.glossary__list-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--sm-border-radius);
-  cursor: pointer;
-  color: var(--sm-text-primary);
-}
-.glossary__list-item:hover,
-.glossary__list-item--active {
-  background: var(--sm-color-primary-bg);
-  box-shadow: inset 3px 0 0 var(--sm-color-primary);
-  color: var(--sm-color-primary);
-}
-.glossary__list-icon {
-  flex-shrink: 0;
-}
-.glossary__list-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .glossary__header {
   display: flex;
@@ -1496,18 +1218,5 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   margin-top: 12px;
-}
-.glossary__rail-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding-right: 4px;
-}
-@media (max-width: 1100px) {
-  .glossary {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

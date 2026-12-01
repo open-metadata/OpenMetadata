@@ -89,8 +89,10 @@ function mountView(): ReturnType<typeof mount> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/governance/data-products', name: 'governance-data-products', component: { template: '<div>list</div>' } },
-      { path: '/governance/data-products/:id', name: 'governance-data-product', component: DataProductDetailView, props: true },
+      { path: '/dataProduct', name: 'governance-data-products', component: { template: '<div>list</div>' } },
+      { path: '/dataProduct/:fqn', name: 'governance-data-product', component: DataProductDetailView, props: true },
+        { path: '/dataProduct/:fqn/:tab', name: 'data-product-official-tab', component: DataProductDetailView, props: true },
+        { path: '/dataProduct/:fqn/:tab/:subTab', name: 'data-product-official-subtab', component: DataProductDetailView, props: true },
     ],
   });
   const wrapper = mount(DataProductDetailView, {
@@ -277,10 +279,12 @@ describe('DataProductDetailView persona tab customization (C-4)', () => {
     // Q-TAB-4 (host lane): the default order gains Input/Output Ports
     // after Activity (pin DataProductClassBase.ts:78-90).
     expect(tabLabels(wrapper)).toEqual([
-      'Overview',
-      'Assets',
+      'Documentation',
       'Activity',
       'Input/Output Ports',
+      'Assets',
+      'Contract',
+      'Data Observability',
       'Custom Properties',
     ]);
     wrapper.unmount();

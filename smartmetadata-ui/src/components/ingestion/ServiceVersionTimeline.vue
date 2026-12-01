@@ -80,10 +80,11 @@ function isSelected(version: number | string | undefined): boolean {
 <template>
   <aside
     role="dialog"
+    class="versions-list-container"
     :aria-label="t('label.version-plural-history')"
     data-testid="versions-list-container"
   >
-    <div class="service-version-timeline__header">
+    <div class="versions-list-header service-version-timeline__header">
       <span class="service-version-timeline__title">
         {{ t('label.version-plural-history') }}
       </span>
@@ -91,7 +92,7 @@ function isSelected(version: number | string | undefined): boolean {
         <CloseOutlined />
       </Button>
     </div>
-    <div class="service-version-timeline__body">
+    <div class="versions-list-body service-version-timeline__body">
       <VersionButton
         v-for="entry in partition.visible"
         :key="String(entry.version)"
@@ -123,15 +124,43 @@ function isSelected(version: number | string | undefined): boolean {
 </template>
 
 <style scoped>
+/* Official versions-list-container (entity-version-time-line.less):
+   a 330px fixed drawer, not an in-flow 220px column. z-index is local
+   to this aside (official uses the dropdown layer). */
+.versions-list-container {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--sm-z-dropdown, 1000);
+  display: flex;
+  flex-direction: column;
+  width: 330px;
+  background: var(--sm-bg-container);
+  border-left: 1px solid var(--sm-border-secondary, rgba(0, 0, 0, 0.08));
+}
+
+.versions-list-header,
 .service-version-timeline__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 8px;
+  padding: 16px;
+  font-size: 14px;
+  border-bottom: 1px solid var(--sm-border-secondary, rgba(0, 0, 0, 0.08));
 }
 
 .service-version-timeline__title {
   font-weight: 500;
+  color: var(--sm-color-primary);
+}
+
+.versions-list-body,
+.service-version-timeline__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
 }
 
 .service-version-timeline__upgrade {

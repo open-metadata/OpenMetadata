@@ -104,7 +104,7 @@ const entityTitle = computed(
   <div class="entity-version-page">
     <Spin v-if="isVersionLoading" class="entity-version-page__spin" />
     <template v-else>
-      <div class="entity-version-page__data" data-testid="version-data">
+      <div class="entity-version-page__data version-data" data-testid="version-data">
         <DataAssetsVersionHeader
           :breadcrumb-links="breadcrumbs"
           :current-version-data="currentVersionData"
@@ -188,17 +188,17 @@ const entityTitle = computed(
 
 <style scoped>
 .entity-version-page {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
+  position: relative;
   min-height: 100%;
 }
-.entity-version-page__data {
-  flex: 1 1 auto;
-  min-width: 0;
+/* Official app.less .version-data: reserve the 330px fixed timeline drawer. */
+.entity-version-page__data,
+.entity-version-page .version-data {
+  width: calc(100% - 330px);
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 .entity-version-page__tab {
   display: flex;
@@ -235,11 +235,13 @@ const entityTitle = computed(
   background: var(--sm-color-bg-muted, rgba(0, 0, 0, 0.06));
 }
 .entity-version-page__tag.is-added {
-  text-decoration: underline;
+  color: var(--sm-color-success-text);
+  text-decoration: none;
 }
 .entity-version-page__tag.is-removed {
+  color: var(--sm-color-error-text);
   text-decoration: line-through;
-  color: var(--sm-color-text-secondary, rgba(0, 0, 0, 0.45));
+  text-decoration-thickness: 1.5px;
 }
 .entity-version-page__custom-row {
   display: flex;

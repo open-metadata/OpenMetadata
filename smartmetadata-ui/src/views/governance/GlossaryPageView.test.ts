@@ -117,7 +117,19 @@ describe('GlossaryPageView', () => {
     expect(wrapper.text()).toContain('Build your business dictionary');
     const emptyHost = wrapper.find('.glossary-page__empty-host');
     expect(emptyHost.exists()).toBe(true);
+    expect(emptyHost.classes()).toContain('content-height-with-resizable-panel');
     expect(emptyHost.find('[data-testid="glossary-empty-state"]').exists()).toBe(true);
+  });
+
+
+  it('hides the left resizable list on official term view', async () => {
+    stubGlossaryApis({
+      glossaries: [{ id: 'g1', name: 'Business', fullyQualifiedName: 'Business' }],
+    });
+    const { wrapper } = await mountPage('/glossary/Business.Customer');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="glossary-left-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="glossary-term-host"]').exists()).toBe(true);
   });
 
   it('hides the page behind the official permission placeholder', async () => {

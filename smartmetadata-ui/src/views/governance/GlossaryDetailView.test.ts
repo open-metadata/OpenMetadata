@@ -188,20 +188,20 @@ describe('GlossaryDetailView', () => {
     localStorage.clear();
   });
 
-  it('renders left list, terms table, and right rail', async () => {
+  it('renders official flex-column term/glossary host without invent list or rail', async () => {
     const { wrapper } = await mountView();
     expect(wrapper.find('[data-testid="glossary-workspace"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="glossary-list"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="glossary-row-g1"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-list"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="glossary-list-pane"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="glossary-rail"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="rail-domain-add"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="rail-owners-add"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="rail-reviewers-add"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="rail-tags-add"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('Business Glossary');
     expect(wrapper.find('[data-testid="glossary-terms-table"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Customer');
     expect(wrapper.text()).toContain('Approved');
-    expect(wrapper.find('[data-testid="glossary-rail"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="rail-domain-add"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="rail-owners-add"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="rail-reviewers-add"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="rail-tags-add"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Relations Graph');
     expect(wrapper.find('[data-testid="create-term"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="glossary-breadcrumb"]').exists()).toBe(true);
@@ -598,7 +598,7 @@ describe('GlossaryDetailView persona tab customization (C-4)', () => {
   it('renders no tab bar for an explicitly empty Glossary tab list without throwing (m-2)', async () => {
     // The native Tabs carries the shell's empty-list guard: with no
     // tabs it stays unmounted (no nav element at all) while the
-    // header and rail still render.
+    // header still renders. Official has no page-level right rail.
     stubWithDoc({
       name: 'analyst-persona',
       fullyQualifiedName: 'persona.analyst',
@@ -615,7 +615,7 @@ describe('GlossaryDetailView persona tab customization (C-4)', () => {
     expect(wrapper.find('[data-testid="glossary-tabs"]').exists()).toBe(false);
     expect(wrapper.find('.ant-tabs-nav').exists()).toBe(false);
     expect(wrapper.find('[data-testid="glossary-page-header"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="glossary-rail"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="glossary-rail"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });
@@ -788,8 +788,9 @@ describe('GlossaryDetailView widget grid (B-8)', () => {
     expect(wrapper.text()).toContain('Cost');
     expect(wrapper.find('[data-testid="widget-reviewer"]').text()).toContain('Carol');
     expect(wrapper.find('[data-testid="glossary-description"]').exists()).toBe(false);
-    // The rail aside is page chrome, not tab content: it stays visible.
-    expect(wrapper.find('[data-testid="rail-domain"]').exists()).toBe(true);
+    // Official has no page-level right rail; domain/owners live in tab widgets.
+    expect(wrapper.find('[data-testid="glossary-rail"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="rail-domain"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

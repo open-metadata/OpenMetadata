@@ -93,9 +93,9 @@ async function mountView(query: Record<string, string> = {}, params: Record<stri
       { path: '/lineage/:entityType/:fqn', name: 'lineage', component: { template: '<div>lineage</div>' } },
       { path: '/governance/terms/:id', name: 'governance-term', component: { template: '<div>term</div>' } },
       { path: '/governance/tags/:id', name: 'governance-tag', component: { template: '<div>tag</div>' } },
-      { path: '/governance/data-products/:id', name: 'governance-data-product', component: { template: '<div>dp</div>' } },
+      { path: '/dataProduct/:fqn', name: 'governance-data-product', component: { template: '<div>dp</div>' } },
       { path: '/context-center', name: 'context-center-overview', component: { template: '<div>context</div>' } },
-      { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>domains</div>' } },
+      { path: '/domain', name: 'governance-domains', component: { template: '<div>domains</div>' } },
       {
         path: '/admin/settings/preferences/search',
         name: 'settings-preferences-search',
@@ -1008,7 +1008,7 @@ describe('SearchView empty results', () => {
     await card.get('a.explore__card-name').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.name).toBe('governance-data-product');
-    expect(router.currentRoute.value.params).toMatchObject({ id: 'dp-1' });
+    expect(router.currentRoute.value.params).toMatchObject({ fqn: 'dp.one' });
   });
 
   it('keeps the unwired marker for a governance hit without an id (D26)', async () => {
@@ -1959,7 +1959,7 @@ describe('SearchView export (D10)', () => {
       { path: '/:entityType/:fqn/:tab', name: 'asset-tab', component: { template: '<div>asset</div>' } },
       { path: '/:entityType/:fqn', name: 'asset', component: { template: '<div>asset</div>' } },
         { path: '/context-center', name: 'context-center-overview', component: { template: '<div>context</div>' } },
-        { path: '/governance/domains', name: 'governance-domains', component: { template: '<div>domains</div>' } },
+        { path: '/domain', name: 'governance-domains', component: { template: '<div>domains</div>' } },
         {
           path: '/admin/settings/preferences/search',
           name: 'settings-preferences-search',

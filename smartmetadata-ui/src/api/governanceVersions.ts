@@ -40,6 +40,7 @@ function historyVersionRecord(item: unknown): Record<string, unknown> | null {
 
 export const GOVERNANCE_VERSION_COLLECTIONS: Record<GovernanceVersionKind, string> = {
   domain: 'domains',
+  dataProduct: 'dataProducts',
   glossary: 'glossaries',
   term: 'glossaryTerms',
   classification: 'classifications',

@@ -224,6 +224,9 @@ export function governanceDetailLocation(
   if (!name || !id) {
     return null;
   }
+  if (name === 'governance-data-product') {
+    return { name, params: { fqn: id } };
+  }
   return { name, params: { id } };
 }
 
@@ -286,7 +289,10 @@ export function detailLocationForHit(
   if (hit.entityType && hit.fullyQualifiedName && isDetailWired(hit.entityType)) {
     return assetLocation(hit.entityType, hit.fullyQualifiedName);
   }
-  return governanceDetailLocation(hit.entityType, hit.id);
+  return governanceDetailLocation(
+    hit.entityType,
+    hit.entityType === 'dataProduct' ? hit.fullyQualifiedName || hit.id : hit.id,
+  );
 }
 
 /**

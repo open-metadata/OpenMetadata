@@ -197,6 +197,8 @@ export interface SearchHit {
   highlight?: Record<string, string[]>;
   tier?: string;
   owners: EntityRef[];
+  /** Official experts on domain / data-product ES _source. */
+  experts?: EntityRef[];
   tags: TagRef[];
   domains?: EntityRef[];
   dataProducts?: EntityRef[];

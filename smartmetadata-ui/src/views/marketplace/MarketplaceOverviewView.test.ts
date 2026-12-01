@@ -116,10 +116,10 @@ function mountPage() {
     history: createMemoryHistory(),
     routes: [
       { path: '/data-marketplace', name: 'marketplace-overview', component: MarketplaceOverviewView },
-      { path: '/governance/domains', name: 'governance-domains', component: { template: '<div />' } },
-      { path: '/governance/data-products', name: 'governance-data-products', component: { template: '<div />' } },
-      { path: '/governance/domains/:fqn', name: 'governance-domain', component: { template: '<div />' } },
-      { path: '/governance/data-products/:id', name: 'governance-data-product', component: { template: '<div />' } },
+      { path: '/domain', name: 'governance-domains', component: { template: '<div />' } },
+      { path: '/dataProduct', name: 'governance-data-products', component: { template: '<div />' } },
+      { path: '/domain/:fqn', name: 'governance-domain', component: { template: '<div />' } },
+      { path: '/dataProduct/:fqn', name: 'governance-data-product', component: { template: '<div />' } },
     ],
   });
   return { pinia, router };
@@ -327,7 +327,7 @@ describe('MarketplaceOverviewView', () => {
     expect(wrapper.find('[data-testid="marketplace-nlq-toggle"]').exists()).toBe(false);
   });
 
-  it('renders owners, experts, icon, and color fields in both create modals', { timeout: 15000 }, async () => {
+  it('renders owners, experts, icon, and color fields in both shared create drawers', { timeout: 15000 }, async () => {
     stubFetch();
     const { pinia, router } = mountPage();
     await router.push('/data-marketplace');
@@ -341,16 +341,19 @@ describe('MarketplaceOverviewView', () => {
     });
     await wrapper.find('[data-testid="add-data-product-btn"]').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[data-testid="marketplace-data-product-owners"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="marketplace-data-product-experts"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="marketplace-data-product-icon-url"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="marketplace-data-product-color"]').exists()).toBe(true);
+    expect(wrapper.find('.ant-drawer').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-data-product-owners"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-data-product-experts"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-data-product-icon"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-data-product-color"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-data-product-cover-image"]').exists()).toBe(true);
     await wrapper.find('[data-testid="add-domain-btn"]').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[data-testid="marketplace-domain-owners"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="marketplace-domain-experts"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="marketplace-domain-icon-url"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="marketplace-domain-color"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-domain-owners"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-domain-experts"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-domain-icon"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-domain-color"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="create-domain-cover-image"]').exists()).toBe(true);
   });
 
   it('orders widgets by the selected persona layout and keeps hero and announcements fixed', { timeout: 15000 }, async () => {
@@ -631,14 +634,14 @@ describe('MarketplaceOverviewView', () => {
       expect(wrapper.find('[data-testid="add-data-product-btn"]').exists()).toBe(true);
     });
     await wrapper.find('[data-testid="add-data-product-btn"]').trigger('click');
-    await wrapper.find('[data-testid="marketplace-data-product-name"]').setValue('churn-metrics');
-    await wrapper.find('.ant-modal-footer .ant-btn-primary').trigger('click');
+    await wrapper.find('[data-testid="create-data-product-name"]').setValue('churn-metrics');
+    await wrapper.find('[data-testid="create-data-product-submit"]').trigger('click');
     await flushPromises();
-    // Description is required: without it the form errors and posts nothing.
+    // Description is required: without it the official drawer posts nothing.
     expect(posts.length).toBe(0);
-    expect(wrapper.find('[data-testid="marketplace-form-error"]').exists()).toBe(true);
-    await wrapper.find('[data-testid="marketplace-data-product-description"]').setValue('Churn signals');
-    await wrapper.find('.ant-modal-footer .ant-btn-primary').trigger('click');
+    expect(wrapper.find('[data-testid="marketplace-form-error"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="create-data-product-description"]').setValue('Churn signals');
+    await wrapper.find('[data-testid="create-data-product-submit"]').trigger('click');
     await flushPromises();
     expect(posts.length).toBe(1);
     expect(posts[0].url).toContain('/api/v1/dataProducts');

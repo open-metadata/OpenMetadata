@@ -119,8 +119,8 @@ function openDataProducts(): void {
   void router.push({ name: 'governance-data-products' });
 }
 
-function openProduct(id: string): void {
-  void router.push({ name: 'governance-data-product', params: { id } });
+function openProduct(fqn: string): void {
+  void router.push({ name: 'governance-data-product', params: { fqn } });
 }
 </script>
 
@@ -177,7 +177,7 @@ function openProduct(id: string): void {
               type="button"
               class="overview-widget__name"
               data-testid="data-product-name"
-              @click="openProduct(product.id)"
+              @click="openProduct(product.fullyQualifiedName || product.name || product.id)"
             >
               {{ product.name }}
             </button>

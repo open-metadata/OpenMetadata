@@ -124,7 +124,7 @@ async function saveProducts(): Promise<void> {
     <Space wrap>
       <template v-for="product in dataProducts" :key="product.id">
         <RouterLink
-          :to="{ name: 'governance-data-product', params: { id: product.id } }"
+          :to="{ name: 'governance-data-product', params: { fqn: product.fullyQualifiedName || product.name || product.id } }"
           data-testid="data-product-chip"
         >
           {{ displayName(product) }}

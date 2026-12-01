@@ -46,22 +46,22 @@ function router() {
     routes: [
       { path: '/my-data', name: 'home', component: { template: '<div>home</div>' } },
       {
-        path: '/governance/domains',
+        path: '/domain',
         name: 'governance-domains',
         component: { template: '<div>domains</div>' },
       },
       {
-        path: '/governance/domains/:fqn',
+        path: '/domain/:fqn',
         name: 'governance-domain',
         component: { template: '<div>domain</div>' },
       },
       {
-        path: '/governance/data-products',
+        path: '/dataProduct',
         name: 'governance-data-products',
         component: { template: '<div>products</div>' },
       },
       {
-        path: '/governance/data-products/:id',
+        path: '/dataProduct/:fqn',
         name: 'governance-data-product',
         component: { template: '<div>product</div>' },
       },

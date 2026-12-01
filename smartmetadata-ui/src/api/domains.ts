@@ -9,16 +9,57 @@
  */
 import { asBoolean, asNumber, asRecord, asString, mapEntityRefs, parsePaged } from '@/api/json';
 import type { Paged } from '@/types/admin';
-import type { EntityRef, SearchHit } from '@/types/api';
-import type { CreateDomainRequest, Domain } from '@/types/governance';
+import type { EntityRef, EntityVotes, SearchHit } from '@/types/api';
+import type { CreateDomainRequest, Domain, EntityStyle } from '@/types/governance';
 import { apiRequest } from './client';
 import { searchAssets } from './search';
 import { addBulkAssets, removeBulkAssets, type BulkAssetResult } from './bulkAssets';
 import { mapCertification, mapTags } from './entities';
+import { escapeESReservedCharacters } from '@/catalog/escapeESReservedCharacters';
+
+
+function mapStyle(raw: unknown): EntityStyle | undefined {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return undefined;
+  }
+  const coverRaw = rec.coverImage;
+  let coverImage: EntityStyle['coverImage'];
+  if (typeof coverRaw === 'string' && coverRaw.trim()) {
+    coverImage = { url: coverRaw.trim() };
+  } else {
+    const coverRec = asRecord(coverRaw);
+    const url = coverRec ? asString(coverRec.url) : '';
+    if (url) {
+      const position = asString(coverRec?.position) || undefined;
+      coverImage = position ? { url, position } : { url };
+    }
+  }
+  const style: EntityStyle = {
+    color: asString(rec.color) || undefined,
+    iconURL: asString(rec.iconURL) || undefined,
+    coverImage,
+  };
+  return style.color || style.iconURL || style.coverImage ? style : undefined;
+}
+
+function mapVotes(raw: unknown): EntityVotes | undefined {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return undefined;
+  }
+  return {
+    upVotes: asNumber(rec.upVotes) || 0,
+    downVotes: asNumber(rec.downVotes) || 0,
+    upVoters: mapEntityRefs(rec.upVoters),
+    downVoters: mapEntityRefs(rec.downVoters),
+  };
+}
+
 
 export type { BulkAssetResult };
 
-export const DOMAIN_FIELDS = 'tags,children,childrenCount,owners,experts,extension,certification';
+export const DOMAIN_FIELDS = 'tags,children,childrenCount,owners,experts,extension,certification,followers,votes,style,version';
 
 export interface ListDomainsQuery {
   limit?: number;
@@ -57,6 +98,10 @@ function mapDomain(raw: Record<string, unknown>): Domain | null {
     // Sub-domains are shown on the detail page, not as nested list rows.
     children: children.length ? children : undefined,
     childrenCount: asNumber(raw.childrenCount) || undefined,
+    style: mapStyle(raw.style),
+    version: raw.version as number | string | undefined,
+    followers: mapEntityRefs(raw.followers),
+    votes: mapVotes(raw.votes),
   };
 }
 
@@ -78,12 +123,31 @@ export function listDomains(query: ListDomainsQuery = {}): Promise<Paged<Domain>
  * an empty query to `*` and the ES query_string handles the term, so the
  * term is passed as-is.
  */
+export interface SearchDomainsOptions {
+  /** Official domainBuildESQuery payload; omitted when no filters are active. */
+  queryFilter?: Record<string, unknown>;
+  /** Official domainAPI.searchDomains always sets getHierarchy: true. */
+  getHierarchy?: boolean;
+}
+
+/**
+ * Official rest/domainAPI.ts searchDomains: GET /v1/search/query with
+ * q=*escaped*, index=domain, track_total_hits, and optional query_filter.
+ * Product keeps from/size (official uses page * PAGE_SIZE_MEDIUM).
+ */
 export async function searchDomains(
   query: string,
   from = 0,
   size = 25,
+  options?: SearchDomainsOptions,
 ): Promise<Paged<Domain>> {
-  const page = await searchAssets(query, from, size, { index: 'domain' });
+  const escaped = escapeESReservedCharacters(query ?? '');
+  const page = await searchAssets(`*${escaped}*`, from, size, {
+    index: 'domain',
+    trackTotalHits: true,
+    query_filter: options?.queryFilter ? JSON.stringify(options.queryFilter) : undefined,
+    getHierarchy: options?.getHierarchy !== false,
+  });
   return {
     data: page.hits.flatMap((hit: SearchHit) => {
       const domain = hitToDomain(hit);
@@ -262,4 +326,28 @@ export async function getAllDomainsWithAssetsCount(): Promise<Record<string, num
     }
   }
   return out;
+}
+
+/** Official domainAPI.addFollower: PUT /v1/domains/{id}/followers (body: userId). */
+export function addDomainFollower(id: string, userId: string): Promise<unknown> {
+  return apiRequest(`/v1/domains/${encodeURIComponent(id)}/followers`, {
+    method: 'PUT',
+    json: userId,
+  });
+}
+
+/** Official domainAPI.removeFollower: DELETE /v1/domains/{id}/followers/{userId}. */
+export function removeDomainFollower(id: string, userId: string): Promise<unknown> {
+  return apiRequest(
+    `/v1/domains/${encodeURIComponent(id)}/followers/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+/** Official domainAPI.updateDomainVotes: PUT /v1/domains/{id}/vote. */
+export function updateDomainVotes(id: string, updatedVoteType: 'votedUp' | 'votedDown' | 'unVoted'): Promise<unknown> {
+  return apiRequest(`/v1/domains/${encodeURIComponent(id)}/vote`, {
+    method: 'PUT',
+    json: { updatedVoteType },
+  });
 }

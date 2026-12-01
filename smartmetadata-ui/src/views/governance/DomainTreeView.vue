@@ -5,11 +5,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Empty, Spin, Tree } from 'ant-design-vue';
+import { Button, Spin, Tree } from 'ant-design-vue';
+import { PlusOutlined } from '@ant-design/icons-vue';
 import type { EventDataNode } from 'ant-design-vue/es/tree';
 import { listDomainChildren, searchDomains } from '@/api/domains';
+import { domainBuildESQuery } from '@/catalog/marketplaceListingFilters';
+import { escapeESReservedCharacters } from '@/catalog/escapeESReservedCharacters';
+import NoDataPlaceholder from '@/components/shared/NoDataPlaceholder.vue';
+import NoSearchResultsPlaceholder from '@/components/shared/NoSearchResultsPlaceholder.vue';
 import { entityLabel } from '@/features/crud/paging';
 import type { Domain } from '@/types/governance';
+import { getEncodedFqn } from '@/utils/fqnPaths';
 
 /**
  * G2 tree (pin DomainTreeView,
@@ -20,18 +26,25 @@ import type { Domain } from '@/types/governance';
  * existing detail page (pin renders an inline DomainDetails panel); tree
  * search shows flat matches, each expandable (pin renders ancestor
  * chains via getHierarchy); root load-more is an explicit button, not
- * pin's scroll trigger; follow/unfollow and quick filters are not ported.
+ * pin's scroll trigger; follow/unfollow is not ported. Official
+ * DomainListPage passes urlState.filters and searchQuery into the tree,
+ * and DomainTreeView runs searchDomains with domainBuildESQuery when
+ * either is active (official DomainTreeView.tsx).
  * antd Tree usage follows ExploreEstateTree.vue (E5b).
  */
 const TREE_PAGE_SIZE = 15;
 
 const props = defineProps<{
   searchQuery?: string;
+  filters?: Record<string, string[]>;
   refreshToken?: number;
+  canCreate?: boolean;
 }>();
 
 const emit = defineEmits<{
   open: [domain: Domain];
+  clearSearch: [];
+  add: [];
 }>();
 
 const { t } = useI18n();
@@ -65,7 +78,18 @@ const expandedKeys = ref<string[]>([]);
 const selectedKeys = ref<string[]>([]);
 const errorMessage = ref('');
 
-const isSearching = computed(() => (props.searchQuery ?? '').trim().length > 0);
+const hasActiveFilters = computed(() =>
+  Object.values(props.filters ?? {}).some((values) => Array.isArray(values) && values.length > 0),
+);
+const isSearching = computed(
+  () => (props.searchQuery ?? '').trim().length > 0 || hasActiveFilters.value,
+);
+const queryFilter = computed(() => {
+  if (!hasActiveFilters.value || !props.filters) {
+    return undefined;
+  }
+  return domainBuildESQuery(props.filters);
+});
 let searchGeneration = 0;
 
 const domainByKey = computed<Record<string, Domain>>(() => {
@@ -171,7 +195,11 @@ async function runSearch(query: string): Promise<void> {
   searching.value = true;
   errorMessage.value = '';
   try {
-    const page = await searchDomains(query, 0, 25);
+    const encodedValue = getEncodedFqn(escapeESReservedCharacters(query));
+    const page = await searchDomains(encodedValue, 0, 25, {
+      queryFilter: queryFilter.value,
+      getHierarchy: true,
+    });
     if (generation !== searchGeneration) {
       return;
     }
@@ -235,10 +263,10 @@ function onSelect(keys: string[]): void {
 }
 
 watch(
-  () => props.searchQuery,
-  (query) => {
-    if ((query ?? '').trim().length > 0) {
-      void runSearch(query ?? '');
+  () => [props.searchQuery, queryFilter.value] as const,
+  () => {
+    if (isSearching.value) {
+      void runSearch(props.searchQuery ?? '');
     } else if (roots.value.length === 0 && !loadingRoots.value) {
       // Mounted while searching: the hierarchy was never loaded.
       void loadRoots(false);
@@ -269,9 +297,19 @@ onMounted(() => {
       <p>{{ errorMessage }}</p>
       <Button data-testid="domains-tree-retry" @click="reload">{{ t('crud.retry') }}</Button>
     </div>
-    <Empty
+    <NoSearchResultsPlaceholder
+      v-else-if="treeData.length === 0 && isSearching"
+      :title="t('label.no-matching-results')"
+      :description="t('message.check-spelling-or-try-different-term')"
+      test-id="domains-tree-empty"
+      :actions="[{ key: 'clear-filters', label: t('label.clear-entity', { entity: t('label.all') }), color: 'primary', testId: 'domains-tree-empty-clear', onPress: () => emit('clearSearch') }]"
+    />
+    <NoDataPlaceholder
       v-else-if="treeData.length === 0"
-      :description="isSearching ? t('governance.domains.noSearchResults') : t('governance.domains.noDomains')"
+      :title="t('label.no-entity', { entity: t('label.domain-plural') })"
+      :description="t('message.no-data-message', { entity: t('label.domain-lowercase-plural') })"
+      test-id="domains-tree-empty"
+      :actions="canCreate ? [{ key: 'add-domain', label: t('label.add-entity', { entity: t('label.domain') }), color: 'primary', icon: PlusOutlined, testId: 'domains-tree-empty-create', onPress: () => emit('add') }] : []"
     />
     <template v-else>
       <Tree

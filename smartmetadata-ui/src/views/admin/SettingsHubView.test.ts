@@ -81,9 +81,9 @@ function testRouter(): Router {
         component: stub('def'),
       },
       { path: '/governance/glossaries', name: 'governance-glossaries', component: stub('glos') },
-      { path: '/governance/domains', name: 'governance-domains', component: stub('dom') },
+      { path: '/domain', name: 'governance-domains', component: stub('dom') },
       {
-        path: '/governance/data-products',
+        path: '/dataProduct',
         name: 'governance-data-products',
         component: stub('dp'),
       },

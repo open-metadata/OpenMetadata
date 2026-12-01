@@ -7,17 +7,55 @@
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
-import { asBoolean, asRecord, asString, mapEntityRefs, parsePaged } from '@/api/json';
+import { asBoolean, asNumber, asRecord, asString, mapEntityRefs, parsePaged } from '@/api/json';
 import type { Paged } from '@/types/admin';
-import type { EntityRef } from '@/types/api';
-import type { SearchHit } from '@/types/api';
-import type { CreateDataProductRequest, DataProduct } from '@/types/governance';
+import type { EntityRef, EntityVotes, SearchHit } from '@/types/api';
+import type { CreateDataProductRequest, DataProduct, EntityStyle } from '@/types/governance';
 import { apiRequest } from './client';
 import { addBulkAssets, removeBulkAssets, type BulkAssetResult } from './bulkAssets';
 import { mapCertification, mapTags } from './entities';
 import { searchAssets } from './search';
 
-export const DATA_PRODUCT_FIELDS = 'domains,owners,reviewers,experts,tags,extension,certification';
+
+function mapStyle(raw: unknown): EntityStyle | undefined {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return undefined;
+  }
+  const coverRaw = rec.coverImage;
+  let coverImage: EntityStyle['coverImage'];
+  if (typeof coverRaw === 'string' && coverRaw.trim()) {
+    coverImage = { url: coverRaw.trim() };
+  } else {
+    const coverRec = asRecord(coverRaw);
+    const url = coverRec ? asString(coverRec.url) : '';
+    if (url) {
+      const position = asString(coverRec?.position) || undefined;
+      coverImage = position ? { url, position } : { url };
+    }
+  }
+  const style: EntityStyle = {
+    color: asString(rec.color) || undefined,
+    iconURL: asString(rec.iconURL) || undefined,
+    coverImage,
+  };
+  return style.color || style.iconURL || style.coverImage ? style : undefined;
+}
+
+function mapVotes(raw: unknown): EntityVotes | undefined {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return undefined;
+  }
+  return {
+    upVotes: asNumber(rec.upVotes) || 0,
+    downVotes: asNumber(rec.downVotes) || 0,
+    upVoters: mapEntityRefs(rec.upVoters),
+    downVoters: mapEntityRefs(rec.downVoters),
+  };
+}
+
+export const DATA_PRODUCT_FIELDS = 'domains,owners,reviewers,experts,tags,extension,certification,followers,votes,style,version';
 
 export type { BulkAssetResult };
 
@@ -213,6 +251,13 @@ function mapDataProduct(raw: Record<string, unknown>): DataProduct | null {
       raw.extension && typeof raw.extension === 'object'
         ? (raw.extension as Record<string, unknown>)
         : undefined,
+    style: mapStyle(raw.style),
+    version: raw.version as number | string | undefined,
+    followers: mapEntityRefs(raw.followers),
+    votes: mapVotes(raw.votes),
+    dataProductType: asString(raw.dataProductType) || undefined,
+    visibility: asString(raw.visibility) || undefined,
+    portfolioPriority: asString(raw.portfolioPriority) || undefined,
   };
 }
 
@@ -351,4 +396,74 @@ export async function getAllDataProductsWithAssetsCount(): Promise<Record<string
     }
   }
   return out;
+}
+
+/** Official dataProductAPI.addFollower: PUT /v1/dataProducts/{id}/followers (body: userId). */
+export function addDataProductFollower(id: string, userId: string): Promise<unknown> {
+  return apiRequest(`/v1/dataProducts/${encodeURIComponent(id)}/followers`, {
+    method: 'PUT',
+    json: userId,
+  });
+}
+
+/** Official dataProductAPI.removeFollower: DELETE /v1/dataProducts/{id}/followers/{userId}. */
+export function removeDataProductFollower(id: string, userId: string): Promise<unknown> {
+  return apiRequest(
+    `/v1/dataProducts/${encodeURIComponent(id)}/followers/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+/** Official dataProductAPI.updateDataProductVotes: PUT /v1/dataProducts/{id}/vote. */
+export function updateDataProductVotes(id: string, updatedVoteType: 'votedUp' | 'votedDown' | 'unVoted'): Promise<unknown> {
+  return apiRequest(`/v1/dataProducts/${encodeURIComponent(id)}/vote`, {
+    method: 'PUT',
+    json: { updatedVoteType },
+  });
+}
+
+/** Official dataProductAPI.exportDataProductToODPSYaml: GET /v1/dataProducts/{id}/odps/yaml. */
+export function exportDataProductToODPSYaml(id: string): Promise<string> {
+  return apiRequest<string>(`/v1/dataProducts/${encodeURIComponent(id)}/odps/yaml`, {
+    headers: { Accept: 'application/yaml' },
+    response: 'text',
+  });
+}
+
+/** Official dataProductAPI.importDataProductFromODPSYaml: POST /v1/dataProducts/odps/yaml. */
+export function importDataProductFromODPSYaml(
+  yamlContent: string,
+  domainFqn?: string,
+  languageCode?: string,
+): Promise<DataProduct> {
+  return apiRequest<DataProduct>('/v1/dataProducts/odps/yaml', {
+    method: 'POST',
+    contentType: 'application/yaml',
+    query: { domain: domainFqn, languageCode },
+    text: yamlContent,
+  });
+}
+
+/** Official dataProductAPI.createOrUpdateDataProductFromODPSYaml: PUT /v1/dataProducts/odps/yaml. */
+export function createOrUpdateDataProductFromODPSYaml(
+  yamlContent: string,
+  strategy: 'merge' | 'replace' = 'merge',
+  domainFqn?: string,
+  languageCode?: string,
+): Promise<DataProduct> {
+  return apiRequest<DataProduct>('/v1/dataProducts/odps/yaml', {
+    method: 'PUT',
+    contentType: 'application/yaml',
+    query: { strategy, domain: domainFqn, languageCode },
+    text: yamlContent,
+  });
+}
+
+/** Official dataProductAPI.validateODPSYaml: POST /v1/dataProducts/odps/validate/yaml. */
+export function validateODPSYaml(yamlContent: string): Promise<{ valid?: boolean; version?: string; languages?: string }> {
+  return apiRequest('/v1/dataProducts/odps/validate/yaml', {
+    method: 'POST',
+    contentType: 'application/yaml',
+    text: yamlContent,
+  });
 }

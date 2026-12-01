@@ -309,7 +309,8 @@ describe('settings route-pattern manifest (§4.5)', () => {
   });
 
   it('keeps leftover governance :id paths as FQN resolvers, not a second live IA', () => {
-    // Official go-forward is /glossary/:fqn, /tags/:fqn, and /tag/:fqn.
+    // Official go-forward is /glossary/:fqn, /tags/:fqn, /tag/:fqn,
+    // /domain/:fqn, and /dataProduct/:fqn.
     // The leftover names stay so old router.push({ name, params: { id } })
     // still resolve; the record is the redirect view, not the detail page.
     const leftover = [
@@ -319,6 +320,9 @@ describe('settings route-pattern manifest (§4.5)', () => {
       ['/governance/tags/tag1', 'governance-tag', 'tag'],
       ['/governance/classifications/c1/versions/0.1', 'governance-classification-version', 'classification'],
       ['/governance/tags/tag1/versions/0.1', 'governance-tag-version', 'tag'],
+      ['/governance/domains/Finance', 'leftover-governance-domain', 'domain'],
+      ['/governance/domains/Finance/versions/0.1', 'leftover-governance-domain-version', 'domain'],
+      ['/governance/data-products/payments', 'leftover-governance-data-product', 'dataProduct'],
     ] as const;
     for (const [path, name, kind] of leftover) {
       const resolved = router.resolve(path);
@@ -355,9 +359,21 @@ describe('settings route-pattern manifest (§4.5)', () => {
     expect(router.resolve('/all/add-service').name).toBe('ingestion-service-add');
     expect(router.resolve('/all/add-service').params).toMatchObject({ serviceCategory: 'all' });
     expect(router.resolve('/ingestion/services/add').name).toBe('not-found');
-    // B-9: the domain detail segment is `:fqn`.
-    expect(router.resolve('/governance/domains/Finance').name).toBe('governance-domain');
+    // B-9: official domain / data-product detail segments are `:fqn`.
+    // Leftover /governance/domains and /governance/data-products URLs
+    // still resolve as leftover-id records, not the primary route names.
+    expect(router.resolve('/domain/Finance').name).toBe('governance-domain');
+    expect(router.resolve('/domain/Finance').params).toMatchObject({ fqn: 'Finance' });
+    expect(router.resolve('/dataProduct/payments').name).toBe('governance-data-product');
+    expect(router.resolve('/dataProduct/payments').params).toMatchObject({ fqn: 'payments' });
+    expect(router.resolve('/governance/domains/Finance').name).toBe('leftover-governance-domain');
     expect(router.resolve('/governance/domains/Finance').params).toMatchObject({ fqn: 'Finance' });
+    expect(router.resolve('/governance/data-products/payments').name).toBe(
+      'leftover-governance-data-product',
+    );
+    expect(router.resolve('/governance/data-products/payments').params).toMatchObject({
+      id: 'payments',
+    });
     expect(router.resolve('/ingestion/pipelines/p1').name).toBe('ingestion-pipeline');
     expect(router.resolve('/ingestion/pipelines/p1/edit').name).toBe('not-found');
     expect(router.resolve('/inbox').name).toBe('inbox');
