@@ -566,6 +566,19 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void deleteIndexDeletesTheRebuiltIndexBehindAnAliasedCanonicalName() {
+    // The engine reports an alias name as existing but refuses to delete an index through it.
+    when(searchClient.indexExists("cluster_table_search_index")).thenReturn(true);
+    when(searchClient.getIndicesByAlias("cluster_table_search_index"))
+        .thenReturn(Set.of("cluster_table_search_index_rebuild_1"));
+
+    repository.deleteIndex(TABLE_MAPPING);
+
+    verify(searchClient).deleteIndex("cluster_table_search_index_rebuild_1");
+    verify(searchClient, never()).deleteIndex(TABLE_MAPPING);
+  }
+
+  @Test
   void createEntityIndexBuildsAndWritesSearchDocument() throws IOException {
     UUID entityId = UUID.randomUUID();
     EntityInterface entity = mockEntity(Entity.TABLE, entityId, "orders");

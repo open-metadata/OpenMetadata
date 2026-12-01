@@ -112,11 +112,11 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.rules.LogicOps;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
-import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.IdentityEndpoint;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.SecurityUtil;
+import org.openmetadata.service.security.auth.AuthenticationSecrets;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.auth.TestLoginCandidates;
 import org.openmetadata.service.security.auth.TestLoginRoundTrip;
@@ -910,34 +910,18 @@ public class SystemResource {
       })
   public SecurityConfiguration getSecurityConfig(@Context SecurityContext securityContext) {
     authorizer.authorizeAdmin(securityContext);
-    SecurityConfiguration originalConfig =
-        SecurityConfigurationManager.getInstance().getCurrentSecurityConfig();
+    // Masked for every caller, bots included: no client needs the stored secrets back.
+    return maskedCopy(SecurityConfigurationManager.getInstance().getCurrentSecurityConfig());
+  }
 
-    // Create a deep copy to avoid mutating the original shared objects
-    String configJson = JsonUtils.pojoToJson(originalConfig);
-    SecurityConfiguration config = JsonUtils.readValue(configJson, SecurityConfiguration.class);
-
-    // Apply password masking if needed - only to the copy
-    if (authorizer.shouldMaskPasswords(securityContext)) {
-      // Mask OIDC configuration if present
-      if (config.getAuthenticationConfiguration() != null
-          && config.getAuthenticationConfiguration().getOidcConfiguration() != null) {
-        config
-            .getAuthenticationConfiguration()
-            .getOidcConfiguration()
-            .setSecret(PasswordEntityMasker.PASSWORD_MASK);
-      }
-
-      // Mask LDAP configuration if present
-      if (config.getAuthenticationConfiguration() != null
-          && config.getAuthenticationConfiguration().getLdapConfiguration() != null) {
-        config
-            .getAuthenticationConfiguration()
-            .getLdapConfiguration()
-            .setDnAdminPassword(PasswordEntityMasker.PASSWORD_MASK);
-      }
+  /** A copy with the secrets masked, as an admin reads the configuration. */
+  static SecurityConfiguration maskedCopy(SecurityConfiguration config) {
+    SecurityConfiguration copy =
+        JsonUtils.readValue(JsonUtils.pojoToJson(config), SecurityConfiguration.class);
+    if (copy.getAuthenticationConfiguration() != null) {
+      AuthenticationSecrets.maskInPlace(copy.getAuthenticationConfiguration());
     }
-    return config;
+    return copy;
   }
 
   @PUT
@@ -1128,9 +1112,12 @@ public class SystemResource {
       SecurityConfiguration currentConfig =
           JsonUtils.readValue(configJson, SecurityConfiguration.class);
 
-      JsonPatch filteredPatch = systemRepository.filterInvalidPatchOperations(patch, currentConfig);
+      // The patch works on the configuration as the admin reads it, so a copy or move from a secret
+      // moves the mask; the secrets come back below where that is safe.
+      SecurityConfiguration maskedConfig = maskedCopy(currentConfig);
+      JsonPatch filteredPatch = systemRepository.filterInvalidPatchOperations(patch, maskedConfig);
 
-      JsonValue patched = JsonUtils.applyPatch(currentConfig, filteredPatch);
+      JsonValue patched = JsonUtils.applyPatch(maskedConfig, filteredPatch);
       String jsonString = patched.toString();
       SecurityConfiguration updatedConfig =
           JsonUtils.readValue(jsonString, SecurityConfiguration.class);
@@ -1179,50 +1166,35 @@ public class SystemResource {
 
       SecurityConfigurationManager.getInstance().reloadSecuritySystem();
       return Response.noContent().build();
+    } catch (BadRequestException e) {
+      // A secret withheld from a changed setting, refused before anything is checked or written.
+      throw e;
     } catch (Exception e) {
       LOG.error("Failed to patch security configuration", e);
       throw new RuntimeException("Failed to patch security configuration: " + e.getMessage());
     }
   }
 
+  /**
+   * Gives back the stored secrets a client sent masked or left out, but only while the setting each
+   * one is used with is unchanged (the {@link TestLoginCandidates} rules), so a write never sends a
+   * stored secret somewhere new. A secret still masked after that has to be entered again.
+   */
   static void preserveMaskedSecuritySecrets(
       SecurityConfiguration updated, SecurityConfiguration original) {
-    if (updated != null && original != null) {
-      AuthenticationConfiguration updatedAuthentication = updated.getAuthenticationConfiguration();
-      AuthenticationConfiguration originalAuthentication =
-          original.getAuthenticationConfiguration();
-      if (updatedAuthentication != null && originalAuthentication != null) {
-        preserveOidcSecret(updatedAuthentication, originalAuthentication);
-        preserveLdapPassword(updatedAuthentication, originalAuthentication);
-      }
+    if (updated == null || updated.getAuthenticationConfiguration() == null) {
+      return;
     }
-  }
-
-  private static void preserveOidcSecret(
-      AuthenticationConfiguration updated, AuthenticationConfiguration original) {
-    OidcClientConfig updatedOidc = updated.getOidcConfiguration();
-    OidcClientConfig originalOidc = original.getOidcConfiguration();
-    if (updatedOidc != null && originalOidc != null) {
-      updatedOidc.setSecret(restoredSecret(updatedOidc.getSecret(), originalOidc.getSecret()));
+    if (original != null) {
+      TestLoginCandidates.restoreLiveSecretsInPlace(updated, original);
     }
-  }
-
-  private static void preserveLdapPassword(
-      AuthenticationConfiguration updated, AuthenticationConfiguration original) {
-    LdapConfiguration updatedLdap = updated.getLdapConfiguration();
-    LdapConfiguration originalLdap = original.getLdapConfiguration();
-    if (updatedLdap != null && originalLdap != null) {
-      updatedLdap.setDnAdminPassword(
-          restoredSecret(updatedLdap.getDnAdminPassword(), originalLdap.getDnAdminPassword()));
+    List<String> withheld =
+        AuthenticationSecrets.maskedSecrets(updated.getAuthenticationConfiguration());
+    if (!withheld.isEmpty()) {
+      throw new BadRequestException(
+          String.format(
+              "Enter %s again: the setting it is used with changed.", String.join(", ", withheld)));
     }
-  }
-
-  private static String restoredSecret(String replacement, String original) {
-    String restored = replacement;
-    if (restored == null || PasswordEntityMasker.PASSWORD_MASK.equals(restored)) {
-      restored = original;
-    }
-    return restored;
   }
 
   @POST
