@@ -202,6 +202,9 @@
     <!-- CVE-2026-70410: unsafe reflection in AvaticaUtils#instantiatePlugin, fixed in 1.29.0.
          Pulled transitively via calcite-core; 1.42.0 (latest) still declares 1.28.0. -->
     <avatica.version>1.29.0</avatica.version>
+    <!-- CVE-2026-132784: improper certificate validation, fixed in 2.10.0. Pulled transitively via
+         google-cloud-secretmanager > grpc-alts, which the GCP libraries-bom resolves to 2.8.0. -->
+    <conscrypt.version>2.10.0</conscrypt.version>
     <!-- 1.5.38 clears CVE-2026-13006 (code execution via Janino conditional config, fixed in 1.5.37).
          Do not move to 1.6.x yet: it removed PatternLayout.DEFAULT_CONVERTER_MAP, which Dropwizard's
          LogbackAccessRequestLayout (5.0.0 through 5.0.2) reads in its static initializer, so text
@@ -492,6 +495,11 @@
         <groupId>ch.qos.logback</groupId>
         <artifactId>logback-classic</artifactId>
         <version>${logback-classic.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.conscrypt</groupId>
+        <artifactId>conscrypt-openjdk-uber</artifactId>
+        <version>${conscrypt.version}</version>
       </dependency>
       <!-- logback-access-jetty12 for Jetty 12 compatibility -->
       <dependency>
