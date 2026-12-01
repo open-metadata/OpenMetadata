@@ -980,13 +980,19 @@ public class SecretsManagerNullSecretIT {
     ns.trackRoot(Entity.MCP_SERVICE, created);
     String root = entitySecretRoot("mcp", serviceName);
 
-    // 1. Rename alpha -> beta via PATCH without changing its key.
+    // 1. Rename alpha -> beta via PATCH while keeping its existing secret: reference.
+    String alphaRef = mcpBotReferences(created.getId().toString()).get("alpha");
     ArrayNode renamePatch = JsonUtils.getObjectMapper().createArrayNode();
     renamePatch
         .addObject()
         .put("op", "replace")
         .put("path", "/connection/config/servers/0/name")
         .put("value", "beta");
+    renamePatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/connection/config/servers/0/apiKey")
+        .put("value", alphaRef);
     SdkClients.adminClient().mcpServices().patch(created.getId(), renamePatch);
 
     // 2. Add a new server named alpha via PUT while keeping beta masked.
@@ -1009,7 +1015,8 @@ public class SecretsManagerNullSecretIT {
     assertEquals("alpha-key-1", vault.getSecretValue(afterReuse.get("beta")));
     assertEquals("alpha-key-2", vault.getSecretValue(afterReuse.get("alpha")));
 
-    // 3. Swap beta <-> alpha via PATCH, then edit beta's key via PUT while keeping alpha masked.
+    // 3. Swap beta <-> alpha via PATCH carrying each server's secret: reference, then edit beta's
+    // key via PUT while keeping alpha masked.
     ArrayNode swapPatch = JsonUtils.getObjectMapper().createArrayNode();
     swapPatch
         .addObject()
@@ -1019,8 +1026,18 @@ public class SecretsManagerNullSecretIT {
     swapPatch
         .addObject()
         .put("op", "replace")
+        .put("path", "/connection/config/servers/0/apiKey")
+        .put("value", afterReuse.get("beta"));
+    swapPatch
+        .addObject()
+        .put("op", "replace")
         .put("path", "/connection/config/servers/1/name")
         .put("value", "beta");
+    swapPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/connection/config/servers/1/apiKey")
+        .put("value", afterReuse.get("alpha"));
     SdkClients.adminClient().mcpServices().patch(created.getId(), swapPatch);
 
     CreateMcpService editAfterSwap =
