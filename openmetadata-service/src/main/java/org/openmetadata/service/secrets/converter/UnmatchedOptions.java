@@ -72,14 +72,6 @@ public final class UnmatchedOptions {
           "%s matches none of its options [%s]: %s.", subject, optionNames, reason);
     }
 
-    /** Names the property, the dropped keys and the option the rest matched, never a value. */
-    String describeRepair(Set<String> dropped, Class<?> option) {
-      String subject = property == null ? "a value" : String.format("the value of [%s]", property);
-      return String.format(
-          "dropped %s, which no option declares, from %s, which now matches [%s].",
-          dropped, subject, option.getSimpleName());
-    }
-
     private String mapReason(Map<?, ?> map) {
       Set<String> undeclared = undeclaredKeys(map);
       return undeclared.isEmpty()
@@ -109,17 +101,32 @@ public final class UnmatchedOptions {
   }
 
   /**
-   * Repairs a stored map the way editing and saving the connection does: drops the keys no option
-   * declares, and converts the rest when it then matches exactly one option. Anything else is
-   * refused like {@link #refuse()}. {@code onRepair} receives a description of each repair, which
-   * names the property, the dropped keys and the option, never a value.
+   * A repair of a value that matched none of its options: the names of the keys removed, which no
+   * option declares, and the property they were removed from, or its options when the property is
+   * not known. It holds no value.
    */
-  public static Handler repairOrRefuse(Consumer<String> onRepair) {
+  public record Repair(String property, List<String> options, Set<String> removedKeys) {
+
+    /** {@code [authType]}, or the options when the property is not known. */
+    public String subject() {
+      return property == null
+          ? String.format("the value with options %s", options)
+          : String.format("[%s]", property);
+    }
+  }
+
+  /**
+   * Repairs a stored map the way editing and saving the connection does: removes the keys no
+   * option declares, which the schema does not allow, and converts the rest when it then matches
+   * exactly one option. A declared key is never removed. Anything else is refused like {@link
+   * #refuse()}. {@code onRepair} receives each repair.
+   */
+  public static Handler repairOrRefuse(Consumer<Repair> onRepair) {
     return unmatched ->
         repair(unmatched, onRepair).orElseThrow(() -> new Refused(unmatched.describe()));
   }
 
-  private static Optional<Object> repair(Unmatched unmatched, Consumer<String> onRepair) {
+  private static Optional<Object> repair(Unmatched unmatched, Consumer<Repair> onRepair) {
     Optional<Object> repaired = Optional.empty();
     if (unmatched.value() instanceof Map<?, ?> map) {
       Set<String> undeclared = unmatched.undeclaredKeys(map);
@@ -129,10 +136,14 @@ public final class UnmatchedOptions {
           undeclared.isEmpty() || rest.isEmpty() ? List.of() : matchingOptions(rest, unmatched);
       if (matches.size() == 1) {
         repaired = Optional.of(matches.getFirst());
-        onRepair.accept(unmatched.describeRepair(undeclared, matches.getFirst().getClass()));
+        onRepair.accept(new Repair(unmatched.property(), optionNames(unmatched), undeclared));
       }
     }
     return repaired;
+  }
+
+  private static List<String> optionNames(Unmatched unmatched) {
+    return unmatched.options().stream().map(Class::getSimpleName).toList();
   }
 
   private static List<Object> matchingOptions(Map<Object, Object> rest, Unmatched unmatched) {

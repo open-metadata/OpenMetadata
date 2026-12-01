@@ -49,7 +49,16 @@ every service, ingestion pipeline and Test Connection workflow again through the
 (`SecretsManagerUpdateService`), and there it uses `UnmatchedOptions.repairOrRefuse`: a stored map
 loses the keys no option declares when the rest then matches exactly one option, and is stored
 through the normal secret path, so its secrets end up encrypted or in the secrets manager like any
-other. A value it cannot repair (a list or scalar where an object belongs, the fields of two
+other.
+
+**Unsupported keys are removed at upgrade, and each removal is logged by key name.** Only a key
+that no option of that `oneOf` declares is removed, because the schema does not allow it; a key
+that any option declares is never removed. Nothing is removed silently: for every repaired value
+`migrate` logs one WARN line with the entity type, the entity name, the property and the names of
+the removed keys, never a value:
+`Upgrade removed keys [extraKey] that no option of [authType] declares from pipelineService [name]`.
+The migration framework records only per-version metrics (`SERVER_CHANGE_LOG`), and this update runs
+outside any version on every `migrate`, so the log of the `migrate` run is the record. A value it cannot repair (a list or scalar where an object belongs, the fields of two
 options mixed, nothing left once the undeclared keys are gone, or a rest that two options accept)
 fails its row, which stays as it is, readable and masked; `migrate` logs one line naming the
 entity and the property, never a value, and carries on. The repair runs in this update and not in
@@ -72,8 +81,9 @@ every option and fails when saving refuses one.
 ## Consequences
 
 - After `migrate`, a stored value whose only fault was a key no option declares matches its
-  option, so its entity can be updated and its connection tested again. The repair is logged per
-  entity with the property, the dropped keys and the option.
+  option, so its entity can be updated and its connection tested again. The removed keys are
+  gone from the database; their names are in the WARN line of that `migrate` run, their values
+  nowhere.
 - A stored entity whose connection still matches no option after `migrate` cannot be updated, by
   PUT or PATCH, nor tested, until a person corrects the connection, for example by entering a
   token stored as a list again.

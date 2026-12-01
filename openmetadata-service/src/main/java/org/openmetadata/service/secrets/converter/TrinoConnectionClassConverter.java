@@ -35,7 +35,7 @@ public class TrinoConnectionClassConverter extends ClassConverter {
   public Object convert(Object object) {
     TrinoConnection trinoConnection = (TrinoConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(trinoConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", trinoConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(trinoConnection::setAuthType);
 
     return trinoConnection;

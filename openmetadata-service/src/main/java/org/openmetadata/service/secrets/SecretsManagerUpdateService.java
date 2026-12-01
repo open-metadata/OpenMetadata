@@ -222,7 +222,7 @@ public class SecretsManagerUpdateService {
   private void updateService(ServiceEntityInterface serviceEntityInterface) {
     ServiceEntityRepository<?, ?> repository =
         connectionTypeRepositoriesMap.get(serviceEntityInterface.getConnection().getClass());
-    Set<String> repairs = new LinkedHashSet<>();
+    Set<UnmatchedOptions.Repair> repairs = new LinkedHashSet<>();
     try {
       ServiceEntityInterface service =
           repository.getDao().findEntityById(serviceEntityInterface.getId(), Include.ALL);
@@ -244,7 +244,7 @@ public class SecretsManagerUpdateService {
                   repository.getServiceType(),
                   UnmatchedOptions.repairOrRefuse(repairs::add)));
       repository.getDao().update(service);
-      logRepairs("service", service, repairs);
+      logRepairs(repository.getEntityType(), service, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn(
           "Service entity {} not found during secrets migration. Skipping.",
@@ -450,7 +450,7 @@ public class SecretsManagerUpdateService {
   }
 
   private void updateIngestionPipeline(IngestionPipeline ingestionPipeline) {
-    Set<String> repairs = new LinkedHashSet<>();
+    Set<UnmatchedOptions.Repair> repairs = new LinkedHashSet<>();
     try {
       IngestionPipeline ingestion =
           ingestionPipelineRepository.getDao().findEntityById(ingestionPipeline.getId());
@@ -459,7 +459,7 @@ public class SecretsManagerUpdateService {
       secretManager.encryptIngestionPipeline(
           ingestion, UnmatchedOptions.repairOrRefuse(repairs::add));
       ingestionPipelineRepository.getDao().update(ingestion);
-      logRepairs("ingestion pipeline", ingestion, repairs);
+      logRepairs(Entity.INGESTION_PIPELINE, ingestion, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn(
           "Ingestion pipeline {} not found during secrets migration. Skipping.",
@@ -470,7 +470,7 @@ public class SecretsManagerUpdateService {
   }
 
   private void updateWorkflow(Workflow workflow) {
-    Set<String> repairs = new LinkedHashSet<>();
+    Set<UnmatchedOptions.Repair> repairs = new LinkedHashSet<>();
     try {
       Workflow workflowObject =
           workflowRepository.getDao().findEntityById(workflow.getId(), Include.ALL);
@@ -480,7 +480,7 @@ public class SecretsManagerUpdateService {
           secretManager.encryptWorkflow(
               workflowObject, UnmatchedOptions.repairOrRefuse(repairs::add));
       workflowRepository.getDao().update(workflowObject);
-      logRepairs("workflow", workflowObject, repairs);
+      logRepairs(Entity.WORKFLOW, workflowObject, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn("Workflow {} not found during secrets migration. Skipping.", workflow.getId());
     } catch (Exception e) {
@@ -490,18 +490,21 @@ public class SecretsManagerUpdateService {
 
   /**
    * A value stored before a secret-bearing {@code oneOf} had to match one option is repaired when
-   * {@code migrate} stores it again, the way editing and saving the connection repairs it. A value
-   * that cannot be repaired fails its row, which stays as it is and is logged by the caller.
+   * {@code migrate} stores it again, the way editing and saving the connection repairs it: the keys
+   * no option declares are removed. Nothing is removed silently, so each repair is logged with the
+   * names of the keys, never a value. A value that cannot be repaired fails its row, which stays as
+   * it is and is logged by the caller.
    * ADR:2026-11-19-a-secret-bearing-oneof-value-must-match-one-option
    */
-  private static void logRepairs(String kind, EntityInterface<?> entity, Set<String> repairs) {
-    repairs.forEach(
-        repair ->
-            LOG.info(
-                "Repaired {} [{}] with id [{}]: {}",
-                kind,
-                entity.getName(),
-                entity.getId(),
-                repair));
+  private static void logRepairs(
+      String entityType, EntityInterface<?> entity, Set<UnmatchedOptions.Repair> repairs) {
+    String name = entity.getName() == null ? entity.getId().toString() : entity.getName();
+    repairs.forEach(repair -> LOG.warn(removalLine(entityType, name, repair)));
+  }
+
+  static String removalLine(String entityType, String entityName, UnmatchedOptions.Repair repair) {
+    return String.format(
+        "Upgrade removed keys %s that no option of %s declares from %s [%s]",
+        repair.removedKeys(), repair.subject(), entityType, entityName);
   }
 }

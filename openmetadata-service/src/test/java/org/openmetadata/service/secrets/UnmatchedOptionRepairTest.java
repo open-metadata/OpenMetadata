@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +54,7 @@ class UnmatchedOptionRepairTest {
   private static final String PRIVATE_KEY = "repair-option-private-key";
 
   private static SecretsManager secretsManager;
-  private final List<String> repairs = new ArrayList<>();
+  private final List<UnmatchedOptions.Repair> repairs = new ArrayList<>();
 
   @BeforeAll
   static void setUp() {
@@ -84,11 +85,57 @@ class UnmatchedOptionRepairTest {
     String stored = (String) authType.get("token");
     assertTrue(Fernet.isTokenized(stored), stored);
     assertEquals(TOKEN, Fernet.getInstance().decrypt(stored));
+    assertEquals(1, repairs.size(), repairs.toString());
+    assertEquals("authType", repairs.getFirst().property());
+    assertEquals(Set.of("extraKey"), repairs.getFirst().removedKeys());
+    String line =
+        SecretsManagerUpdateService.removalLine(
+            "pipelineService", "legacy_dbx_extra", repairs.getFirst());
     assertEquals(
-        List.of(
-            "dropped [extraKey], which no option declares, from the value of [authType],"
-                + " which now matches [PersonalAccessToken]."),
-        repairs);
+        "Upgrade removed keys [extraKey] that no option of [authType] declares from"
+            + " pipelineService [legacy_dbx_extra]",
+        line);
+    assertNoValueIn(line);
+  }
+
+  @Test
+  void removesEveryUndeclaredKeyAndNamesEachOne() {
+    Map<String, Object> authType =
+        authType(
+            json(
+                repairDatabricks(
+                    Map.of("token", TOKEN, "extraKey", EXTRA_VALUE, "otherKey", EXTRA_VALUE))));
+
+    assertEquals(List.of("token"), List.copyOf(authType.keySet()));
+    assertEquals(Set.of("extraKey", "otherKey"), repairs.getFirst().removedKeys());
+    assertNoValueIn(
+        SecretsManagerUpdateService.removalLine(
+            "pipelineService", "databricks", repairs.getFirst()));
+  }
+
+  @Test
+  void neverRemovesAKeyThatAnotherOptionDeclares() {
+    InvalidServiceConnectionException e =
+        assertThrows(
+            InvalidServiceConnectionException.class,
+            () ->
+                repairDatabricks(
+                    Map.of("token", TOKEN, "clientId", "client", "extraKey", EXTRA_VALUE)));
+
+    assertTrue(e.getMessage().contains("[authType]"), e.getMessage());
+    assertNoValueIn(e.getMessage());
+    assertTrue(repairs.isEmpty(), repairs.toString());
+  }
+
+  @Test
+  void namesTheOptionsWhenThePropertyIsNotKnown() {
+    UnmatchedOptions.Repair repair =
+        new UnmatchedOptions.Repair(null, List.of("BasicAuth", "IamAuth"), Set.of("extraKey"));
+
+    assertEquals(
+        "Upgrade removed keys [extraKey] that no option of the value with options"
+            + " [BasicAuth, IamAuth] declares from databaseService [mysql]",
+        SecretsManagerUpdateService.removalLine("databaseService", "mysql", repair));
   }
 
   @Test
@@ -169,11 +216,8 @@ class UnmatchedOptionRepairTest {
             UnmatchedOptions.repairOrRefuse(repairs::add));
 
     assertEquals(path, gcpConfig(json(repaired)));
-    assertEquals(
-        List.of(
-            "dropped [extraKey], which no option declares, from the value of [gcpConfig],"
-                + " which now matches [GCPCredentialsPath]."),
-        repairs);
+    assertEquals("gcpConfig", repairs.getFirst().property());
+    assertEquals(Set.of("extraKey"), repairs.getFirst().removedKeys());
   }
 
   @Test
@@ -206,7 +250,7 @@ class UnmatchedOptionRepairTest {
     assertEquals("/pbit", source.get("path"));
     assertTrue(Fernet.isTokenized((String) repaired.get("clientSecret")));
     assertEquals(1, repairs.size(), repairs.toString());
-    assertTrue(repairs.getFirst().contains("[pbitFilesSource]"), repairs.toString());
+    assertEquals("pbitFilesSource", repairs.getFirst().property());
   }
 
   @Test
@@ -221,7 +265,7 @@ class UnmatchedOptionRepairTest {
     Map<String, Object> authType = UnmatchedOptionWorkflowSecretsTest.authType(repaired);
     assertEquals(List.of("token"), List.copyOf(authType.keySet()));
     assertEquals(TOKEN, Fernet.getInstance().decrypt((String) authType.get("token")));
-    assertTrue(repairs.getFirst().contains("[authType]"), repairs.toString());
+    assertEquals("authType", repairs.getFirst().property());
   }
 
   @Test
@@ -259,7 +303,8 @@ class UnmatchedOptionRepairTest {
     Map<String, Object> gcpConfig = UnmatchedOptionPipelineSecretsTest.dbtGcpConfig(legacy);
     assertFalse(gcpConfig.containsKey("extraKey"), gcpConfig.toString());
     assertEquals(PRIVATE_KEY, Fernet.getInstance().decrypt((String) gcpConfig.get("privateKey")));
-    assertTrue(repairs.getFirst().contains("[GCPValues]"), repairs.toString());
+    assertEquals("gcpConfig", repairs.getFirst().property());
+    assertEquals(Set.of("extraKey"), repairs.getFirst().removedKeys());
   }
 
   private Object repairDatabricks(Object authType) {
@@ -275,9 +320,11 @@ class UnmatchedOptionRepairTest {
     List.of(TOKEN, EXTRA_VALUE, CLIENT_SECRET, PRIVATE_KEY)
         .forEach(value -> assertFalse(message.contains(value), message));
     repairs.forEach(
-        repair ->
-            List.of(TOKEN, EXTRA_VALUE, CLIENT_SECRET, PRIVATE_KEY)
-                .forEach(value -> assertFalse(repair.contains(value), repair)));
+        repair -> {
+          String line = SecretsManagerUpdateService.removalLine("service", "name", repair);
+          List.of(TOKEN, EXTRA_VALUE, CLIENT_SECRET, PRIVATE_KEY)
+              .forEach(value -> assertFalse(line.contains(value), line));
+        });
   }
 
   @SuppressWarnings("unchecked")
