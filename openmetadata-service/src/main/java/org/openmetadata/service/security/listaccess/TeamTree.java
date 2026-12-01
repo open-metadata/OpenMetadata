@@ -15,14 +15,25 @@ public interface TeamTree {
     return TeamMembers.unexpanded();
   }
 
-  /** {@code complete} is false when the subtree is larger than the SQL may list. */
-  record TeamSubtree(Set<UUID> teams, boolean complete) {
+  /**
+   * {@code complete} is false when the subtree is larger than the SQL may list. {@code allTeams} is
+   * true for the root {@code Organization} team, which contains every live team.
+   */
+  record TeamSubtree(Set<UUID> teams, boolean complete, boolean allTeams) {
     public TeamSubtree {
       teams = Set.copyOf(teams);
     }
 
+    public TeamSubtree(Set<UUID> teams, boolean complete) {
+      this(teams, complete, false);
+    }
+
     static TeamSubtree tooLarge() {
-      return new TeamSubtree(Set.of(), false);
+      return new TeamSubtree(Set.of(), false, false);
+    }
+
+    static TeamSubtree ofAllTeams() {
+      return new TeamSubtree(Set.of(), false, true);
     }
   }
 

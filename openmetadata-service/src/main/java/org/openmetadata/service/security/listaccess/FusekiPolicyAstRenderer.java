@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
+import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
@@ -87,6 +88,7 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
     return switch (leaf) {
       case OwnedBy owned -> anyAttr("owner", sortedUuids(owned.owners()));
       case OwnerTeamWithin teams -> anyAttr("owner", sortedUuids(teams.teams()));
+      case AnyTeamOwner ignored -> attr("ownerType", Entity.TEAM);
       case OwnerUnderTeams teams -> renderOwnerUnderTeams(teams, negated, bound, exactness);
       case NoOwner ignored -> attr("noOwner", "true");
       case InDomains domains -> anyAttr("domainTree", sortedStrings(domains.domainFqns()));

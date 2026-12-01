@@ -4,7 +4,6 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.ALL_RESOURCES;
 import static org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason.TEAM_SET_TOO_LARGE;
 import static org.openmetadata.service.security.listaccess.RowPredicate.FALSE;
-import static org.openmetadata.service.security.listaccess.RowPredicate.unknown;
 
 import java.util.List;
 import java.util.Set;
@@ -13,6 +12,8 @@ import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
+import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
 import org.openmetadata.service.security.listaccess.TeamTree.TeamSubtree;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 
@@ -118,14 +119,20 @@ public final class RowFilterCompiler {
 
   private static RowPredicate scopedRulePredicate(
       CompiledRule rule, PolicyRules policy, ConditionTranslator translator) {
-    RowPredicate condition = translator.translate(rule, policy);
     List<String> resources = rule.getResources();
-    boolean resourceScoped =
-        !nullOrEmpty(resources)
-            && resources.stream().noneMatch(resource -> ALL_RESOURCES.equalsIgnoreCase(resource));
-    return resourceScoped
-        ? RowPredicate.and(RowPredicate.inResources(Set.copyOf(resources)), condition)
-        : condition;
+    RowPredicate scoped;
+    if (nullOrEmpty(resources)) {
+      scoped = FALSE;
+    } else {
+      RowPredicate condition = translator.translate(rule, policy);
+      boolean allResources =
+          resources.stream().anyMatch(resource -> ALL_RESOURCES.equalsIgnoreCase(resource));
+      scoped =
+          allResources
+              ? condition
+              : RowPredicate.and(RowPredicate.inResources(Set.copyOf(resources)), condition);
+    }
+    return scoped;
   }
 
   private static boolean deniesAnyCrossResource(
@@ -189,9 +196,15 @@ public final class RowFilterCompiler {
   }
 
   private static RowPredicate ownedByTeamsUnder(TeamSubtree subtree) {
-    return subtree.complete()
-        ? RowPredicate.ownerTeamWithin(subtree.teams())
-        : unknown(TEAM_SET_TOO_LARGE);
+    RowPredicate predicate;
+    if (subtree.allTeams()) {
+      predicate = new AnyTeamOwner();
+    } else if (subtree.complete()) {
+      predicate = RowPredicate.ownerTeamWithin(subtree.teams());
+    } else {
+      predicate = new Approx(FALSE, new AnyTeamOwner(), TEAM_SET_TOO_LARGE);
+    }
+    return predicate;
   }
 
   private RowPredicate everyOperationAllowed(ListTarget target, ConditionTranslator translator) {

@@ -33,7 +33,7 @@ public final class ListAccess {
     } else {
       String cacheScope = "sql:" + listedType + ":" + operationsKey(operations);
       scope =
-          PolicyPushdownCache.get(
+          PolicyPushdownCache.getForSql(
               cacheScope,
               subject,
               () -> {
@@ -81,7 +81,7 @@ public final class ListAccess {
     return plan;
   }
 
-  private static PushdownPlan<String> renderFuseki(RowFilter filter) {
+  static PushdownPlan<String> renderFuseki(RowFilter filter) {
     return switch (filter) {
       case RowFilter.AllRows ignored -> new PushdownPlan<>("{\"op\":\"TRUE\"}", true);
       case RowFilter.NoRows ignored -> new PushdownPlan<>("{\"op\":\"FALSE\"}", true);

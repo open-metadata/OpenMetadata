@@ -2,8 +2,6 @@ package org.openmetadata.service.search.security;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -31,9 +29,6 @@ import org.openmetadata.service.security.listaccess.TeamDenies;
 import org.openmetadata.service.security.listaccess.TeamTree;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
-import org.springframework.expression.ExpressionParser;
-import org.springframework.expression.spel.standard.SpelExpression;
-import org.springframework.expression.spel.standard.SpelExpressionParser;
 
 /**
  * Compiles a caller's RBAC policies into a search query using the shared {@link RowFilterCompiler}
@@ -61,9 +56,6 @@ public class RBACConditionEvaluator {
   private final SearchPolicyPushdown searchPushdown;
   private final Supplier<TeamTree> teamTreeSupplier;
   private final Supplier<List<TeamDenies>> teamDeniesSupplier;
-  private final ExpressionParser spelParser = new SpelExpressionParser();
-  private final Cache<String, SpelExpression> expressionCache =
-      Caffeine.newBuilder().maximumSize(512).build();
 
   public RBACConditionEvaluator(QueryBuilderFactory queryBuilderFactory) {
     this(
@@ -96,11 +88,6 @@ public class RBACConditionEvaluator {
       case RowFilter.Where where -> searchPushdown.render(
           where.predicate(), PolicyPushdown.Bound.LOWER_BOUND);
     };
-  }
-
-  SpelExpression parseCondition(String condition) {
-    return expressionCache.get(
-        condition, value -> (SpelExpression) spelParser.parseExpression(value));
   }
 
   private RowFilter compileFilter(SubjectContext subjectContext) {
@@ -199,17 +186,24 @@ public class RBACConditionEvaluator {
 
     @Override
     public boolean isUnderTeam(String teamName) {
-      return listOrEmpty(user.getTeams()).stream()
-          .anyMatch(
-              team ->
-                  team != null
-                      && (teamName.equals(team.getName())
-                          || SubjectContext.isInTeam(teamName, team)));
+      boolean direct =
+          listOrEmpty(user.getTeams()).stream()
+              .anyMatch(team -> team != null && teamName.equals(team.getName()));
+      return direct
+          || (Entity.getCollectionDAO() != null
+              && SubjectCache.getTeamNamesInHierarchy(user.getName(), user.getTeams())
+                  .contains(teamName));
     }
 
     @Override
     public boolean hasAnyRole(String roleName) {
-      return SubjectContext.hasRole(user, roleName);
+      boolean direct =
+          listOrEmpty(user.getRoles()).stream()
+              .anyMatch(role -> role != null && roleName.equals(role.getName()));
+      return direct
+          || (Entity.getCollectionDAO() != null
+              && SubjectCache.getInheritedRoleNames(user.getName(), user.getTeams())
+                  .contains(roleName));
     }
 
     @Override

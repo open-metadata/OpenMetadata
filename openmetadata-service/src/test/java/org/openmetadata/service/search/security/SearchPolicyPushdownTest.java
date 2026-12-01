@@ -233,14 +233,118 @@ class SearchPolicyPushdownTest {
             .withFullyQualifiedName("Finance");
     SubjectContext subject =
         subjectWithDomainAndRules(financeDomain, List.of(rule(Rule.Effect.ALLOW, "hasDomain()")));
+    RBACConditionEvaluator osEval =
+        new RBACConditionEvaluator(
+            new OpenSearchQueryBuilderFactory(), SearchPolicyPushdownTest::emptyTree, List::of);
+    RBACConditionEvaluator esEval =
+        new RBACConditionEvaluator(
+            new ElasticQueryBuilderFactory(), SearchPolicyPushdownTest::emptyTree, List::of);
+
+    for (String json :
+        List.of(
+            osJson(osEval.evaluateConditions(subject)),
+            esJson(esEval.evaluateConditions(subject)))) {
+      assertTrue(json.contains(financeId.toString()), "Exact domain id must be matched: " + json);
+      assertTrue(json.contains("prefix"), "Sub-domains must be matched via prefix query: " + json);
+      assertTrue(json.contains("Finance."), "Sub-domain prefix must carry FQN delimiter: " + json);
+    }
+  }
+
+  @Test
+  void userSelfOwnershipIsEnforcedForNoOwnerAndIsOwnerInSearch() {
     RBACConditionEvaluator evaluator =
         new RBACConditionEvaluator(
             new OpenSearchQueryBuilderFactory(), SearchPolicyPushdownTest::emptyTree, List::of);
 
-    String json = osJson(evaluator.evaluateConditions(subject));
-    assertTrue(json.contains(financeId.toString()), "Exact domain id must be matched");
-    assertTrue(json.contains("prefix"), "Sub-domains must be matched via prefix query: " + json);
-    assertTrue(json.contains("Finance."), "Sub-domain prefix must carry FQN delimiter: " + json);
+    SubjectContext allowNoOwner =
+        subjectWithRules(Entity.ROLE, "Role", List.of(rule(Rule.Effect.ALLOW, "noOwner()")));
+    String noOwnerJson = osJson(evaluator.evaluateConditions(allowNoOwner));
+    assertTrue(noOwnerJson.contains("must_not"), noOwnerJson);
+    assertTrue(noOwnerJson.contains("owners.id"), noOwnerJson);
+    assertTrue(noOwnerJson.contains("\"entityType\""), noOwnerJson);
+    assertTrue(noOwnerJson.contains("\"" + Entity.USER + "\""), noOwnerJson);
+
+    SubjectContext allowIsOwner =
+        subjectWithRules(Entity.ROLE, "Role", List.of(rule(Rule.Effect.ALLOW, "isOwner()")));
+    String isOwnerJson = osJson(evaluator.evaluateConditions(allowIsOwner));
+    assertTrue(isOwnerJson.contains("owners.id"), isOwnerJson);
+    assertTrue(isOwnerJson.contains("id.keyword"), isOwnerJson);
+    assertTrue(isOwnerJson.contains(USER_ID.toString()), isOwnerJson);
+    assertTrue(isOwnerJson.contains("\"" + Entity.USER + "\""), isOwnerJson);
+  }
+
+  @Test
+  void emptyRuleResourcesFailsClosedToMatchNone() {
+    CompiledRule emptyResourcesAllow =
+        new CompiledRule(
+            new Rule()
+                .withName("empty-resources")
+                .withEffect(Rule.Effect.ALLOW)
+                .withResources(List.of())
+                .withOperations(List.of(MetadataOperation.VIEW_BASIC)));
+    RBACConditionEvaluator evaluator =
+        new RBACConditionEvaluator(
+            new OpenSearchQueryBuilderFactory(), SearchPolicyPushdownTest::emptyTree, List::of);
+    SubjectContext subject = subjectWithRules(Entity.ROLE, "Role", List.of(emptyResourcesAllow));
+
+    assertTrue(
+        evaluator.evaluateConditions(subject).isMatchNone(),
+        "ALLOW rule with empty resources must fail closed to match_none");
+  }
+
+  @Test
+  void organizationAndTruncatedOwningTeamDenyBoundToTeamOwnersNotMatchNone() {
+    UUID orgId = UUID.fromString("00000000-0000-0000-0000-000000000099");
+    TeamTree orgAndHugeTree =
+        new TeamTree() {
+          @Override
+          public TeamSubtree subtreeOf(String teamName) {
+            return new TeamSubtree(Set.of(), true);
+          }
+
+          @Override
+          public TeamSubtree subtreeOf(UUID teamId) {
+            return orgId.equals(teamId)
+                ? new TeamSubtree(Set.of(), false, true)
+                : new TeamSubtree(Set.of(), false, false);
+          }
+        };
+    SubjectContext subject =
+        subjectWithRules(Entity.ROLE, "BotRole", List.of(rule(Rule.Effect.ALLOW, null)));
+
+    // Organization owning-team deny: exact negation of owners.type=team (does NOT collapse to
+    // match_none)
+    RBACConditionEvaluator orgEval =
+        new RBACConditionEvaluator(
+            new OpenSearchQueryBuilderFactory(),
+            () -> orgAndHugeTree,
+            () ->
+                List.of(
+                    new TeamDenies(
+                        orgId, Entity.ORGANIZATION_NAME, List.of(rule(Rule.Effect.DENY, null)))));
+    PushdownPlan<OMQueryBuilder> orgPlan = orgEval.evaluatePlan(subject);
+    String orgJson = osJson(orgPlan.query());
+    assertTrue(orgPlan.exact(), "Organization owning-team deny must be exact via AnyTeamOwner");
+    assertFalse(orgPlan.query().isMatchNone(), "Unowned and user-owned docs must remain readable");
+    assertTrue(orgJson.contains("must_not"), orgJson);
+    assertTrue(orgJson.contains("owners.type"), orgJson);
+    assertTrue(orgJson.contains("\"" + Entity.TEAM + "\""), orgJson);
+
+    // Truncated (>1000 subteams) owning-team deny: inexact negation of owners.type=team
+    RBACConditionEvaluator hugeEval =
+        new RBACConditionEvaluator(
+            new OpenSearchQueryBuilderFactory(),
+            () -> orgAndHugeTree,
+            () ->
+                List.of(
+                    new TeamDenies(
+                        FINANCE_TEAM_ID, "Huge", List.of(rule(Rule.Effect.DENY, null)))));
+    PushdownPlan<OMQueryBuilder> hugePlan = hugeEval.evaluatePlan(subject);
+    String hugeJson = osJson(hugePlan.query());
+    assertFalse(hugePlan.exact(), "Truncated owning-team subtree must be marked inexact");
+    assertFalse(
+        hugePlan.query().isMatchNone(), "Truncated team deny must not collapse to match_none");
+    assertTrue(hugeJson.contains("owners.type"), hugeJson);
   }
 
   @Test

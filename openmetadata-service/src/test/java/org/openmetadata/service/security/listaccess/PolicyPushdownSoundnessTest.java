@@ -52,10 +52,22 @@ class PolicyPushdownSoundnessTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final UUID CALLER_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
   private static final UUID COLLEAGUE_ID = UUID.fromString("00000000-0000-0000-0000-000000000002");
+  private static final UUID ADMIN_USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000003");
+  private static final UUID BOT_USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000004");
+  private static final UUID REGULAR_USER_ID =
+      UUID.fromString("00000000-0000-0000-0000-000000000005");
+  private static final UUID TABLE_1_ID = UUID.fromString("00000000-0000-0000-0000-000000000101");
+  private static final UUID TABLE_2_ID = UUID.fromString("00000000-0000-0000-0000-000000000102");
+  private static final UUID TABLE_3_ID = UUID.fromString("00000000-0000-0000-0000-000000000103");
+  private static final UUID TABLE_4_ID = UUID.fromString("00000000-0000-0000-0000-000000000104");
+  private static final UUID TABLE_5_ID = UUID.fromString("00000000-0000-0000-0000-000000000105");
+  private static final UUID TABLE_6_ID = UUID.fromString("00000000-0000-0000-0000-000000000106");
   private static final UUID DEPT_ID = UUID.fromString("00000000-0000-0000-0000-000000000010");
   private static final UUID GROUP_ID = UUID.fromString("00000000-0000-0000-0000-000000000011");
   private static final UUID SUBTEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000012");
   private static final UUID RISK_TEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000020");
+  private static final UUID ORG_TEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000021");
+  private static final UUID HUGE_TEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000022");
   private static final UUID FINANCE_DOMAIN_ID =
       UUID.fromString("00000000-0000-0000-0000-000000000030");
   private static final UUID PAYROLL_DOMAIN_ID =
@@ -64,6 +76,7 @@ class PolicyPushdownSoundnessTest {
       UUID.fromString("00000000-0000-0000-0000-000000000032");
 
   private record TestEntity(
+      UUID id,
       String name,
       String entityType,
       Set<UUID> ownerIds,
@@ -80,6 +93,7 @@ class PolicyPushdownSoundnessTest {
   private static final List<TestEntity> UNIVERSE =
       List.of(
           new TestEntity(
+              TABLE_1_ID,
               "callerOwnedFinance",
               Entity.TABLE,
               Set.of(CALLER_ID),
@@ -91,6 +105,7 @@ class PolicyPushdownSoundnessTest {
               false,
               true),
           new TestEntity(
+              TABLE_2_ID,
               "groupOwnedSubdomainPii",
               Entity.TABLE,
               Set.of(GROUP_ID),
@@ -102,6 +117,7 @@ class PolicyPushdownSoundnessTest {
               false,
               false),
           new TestEntity(
+              TABLE_3_ID,
               "subteamOwnedDomainlessTagged",
               Entity.TABLE,
               Set.of(SUBTEAM_ID),
@@ -113,6 +129,7 @@ class PolicyPushdownSoundnessTest {
               false,
               true),
           new TestEntity(
+              TABLE_4_ID,
               "colleagueOwnedSalesTier",
               Entity.TABLE,
               Set.of(COLLEAGUE_ID),
@@ -124,6 +141,7 @@ class PolicyPushdownSoundnessTest {
               false,
               false),
           new TestEntity(
+              TABLE_5_ID,
               "riskTeamOwnedFinance",
               Entity.TABLE,
               Set.of(RISK_TEAM_ID),
@@ -135,6 +153,7 @@ class PolicyPushdownSoundnessTest {
               false,
               true),
           new TestEntity(
+              TABLE_6_ID,
               "unownedDomainless",
               Entity.TABLE,
               Set.of(),
@@ -146,9 +165,34 @@ class PolicyPushdownSoundnessTest {
               false,
               false),
           new TestEntity(
+              CALLER_ID,
+              "callerUser",
+              Entity.USER,
+              Set.of(CALLER_ID),
+              Set.of(),
+              Set.of(),
+              Set.of(),
+              Set.of(),
+              false,
+              false,
+              false),
+          new TestEntity(
+              COLLEAGUE_ID,
+              "colleagueUser",
+              Entity.USER,
+              Set.of(COLLEAGUE_ID),
+              Set.of(),
+              Set.of(),
+              Set.of(),
+              Set.of(),
+              false,
+              false,
+              false),
+          new TestEntity(
+              ADMIN_USER_ID,
               "adminUser",
               Entity.USER,
-              Set.of(),
+              Set.of(ADMIN_USER_ID),
               Set.of(),
               Set.of(),
               Set.of(),
@@ -157,9 +201,10 @@ class PolicyPushdownSoundnessTest {
               false,
               false),
           new TestEntity(
+              BOT_USER_ID,
               "botUser",
               Entity.USER,
-              Set.of(),
+              Set.of(BOT_USER_ID),
               Set.of(),
               Set.of(),
               Set.of(),
@@ -168,9 +213,10 @@ class PolicyPushdownSoundnessTest {
               true,
               true),
           new TestEntity(
+              REGULAR_USER_ID,
               "regularUser",
               Entity.USER,
-              Set.of(),
+              Set.of(REGULAR_USER_ID),
               Set.of(),
               Set.of(),
               Set.of(),
@@ -265,7 +311,7 @@ class PolicyPushdownSoundnessTest {
 
     // Different engine scope must not collide with Fuseki entry
     String sqlPlan =
-        PolicyPushdownCache.get(
+        PolicyPushdownCache.getForSql(
             "sql:table:ViewBasic", subject, () -> "sql-" + loads.incrementAndGet());
     assertNotEquals(first, sqlPlan);
     assertEquals(2, loads.get());
@@ -279,21 +325,62 @@ class PolicyPushdownSoundnessTest {
     assertEquals(3, loads.get());
     ImpersonationContext.clear();
 
-    // Team membership invalidation must miss
+    // User login / profile invalidation must NOT bump membershipGeneration or evict other caches
     SubjectCache.invalidateUser("alice");
+    String afterLoginInvalidation =
+        PolicyPushdownCache.get(
+            "fuseki:ViewBasic", subject, () -> "login-" + loads.incrementAndGet());
+    assertEquals(first, afterLoginInvalidation);
+    assertEquals(3, loads.get());
+
+    // Explicit team membership invalidation must miss for Search/Fuseki while SQL stays warm
+    SubjectCache.invalidateTeamMembership();
     String afterMembershipChange =
         PolicyPushdownCache.get(
             "fuseki:ViewBasic", subject, () -> "mem-" + loads.incrementAndGet());
     assertNotEquals(first, afterMembershipChange);
     assertEquals(4, loads.get());
+    String sqlAfterMembershipChange =
+        PolicyPushdownCache.getForSql(
+            "sql:table:ViewBasic", subject, () -> "sql-mem-" + loads.incrementAndGet());
+    assertEquals(sqlPlan, sqlAfterMembershipChange);
+    assertEquals(4, loads.get());
 
-    // Policy invalidation must miss
+    // Policy invalidation must miss for both Fuseki and SQL
     SubjectCache.invalidateAll();
     String afterPolicyChange =
         PolicyPushdownCache.get(
             "fuseki:ViewBasic", subject, () -> "pol-" + loads.incrementAndGet());
     assertNotEquals(afterMembershipChange, afterPolicyChange);
     assertEquals(5, loads.get());
+    String sqlAfterPolicyChange =
+        PolicyPushdownCache.getForSql(
+            "sql:table:ViewBasic", subject, () -> "sql-pol-" + loads.incrementAndGet());
+    assertNotEquals(sqlPlan, sqlAfterPolicyChange);
+    assertEquals(6, loads.get());
+  }
+
+  @Test
+  void organizationAndTruncatedOwningTeamDeniesRemainSoundAcrossAllEntities() throws Exception {
+    TeamTree tree = teamTree(true);
+    List<PolicyRules> allowAll =
+        List.of(new PolicyRules(Entity.TEAM, "Department", List.of(allow(null))));
+    // Organization owning-team deny (allTeams=true): denies every team-owned entity, keeps
+    // unowned & user-owned entities (and User docs) exactly
+    verifyPolicy(
+        "OrgOwningTeamDeny",
+        allowAll,
+        List.of(new TeamDenies(ORG_TEAM_ID, Entity.ORGANIZATION_NAME, List.of(deny(null)))),
+        tree,
+        e -> e.teamOwnerIds().isEmpty());
+    // Truncated (>1000 subteams) owning-team deny: LOWER_BOUND denies all team-owned entities
+    // (fails closed without collapsing to match_none) while UPPER_BOUND keeps all entities
+    verifyPolicy(
+        "TruncatedOwningTeamDeny",
+        allowAll,
+        List.of(new TeamDenies(HUGE_TEAM_ID, "HugeTeam", List.of(deny(null)))),
+        tree,
+        e -> !e.teamOwnerIds().contains(RISK_TEAM_ID));
   }
 
   private void verifyPolicy(
@@ -453,6 +540,7 @@ class PolicyPushdownSoundnessTest {
   private static boolean evalFusekiAttr(String family, String value, TestEntity entity) {
     return switch (family) {
       case "owner" -> entity.ownerIds().contains(UUID.fromString(value));
+      case "ownerType" -> Entity.TEAM.equals(value) && !entity.teamOwnerIds().isEmpty();
       case "noOwner" -> entity.ownerIds().isEmpty();
       case "domainTree" -> entity.domainFqns().stream()
           .anyMatch(d -> d.equals(value) || d.startsWith(value + "."));
@@ -514,8 +602,10 @@ class PolicyPushdownSoundnessTest {
   }
 
   private static boolean evalSearchExists(String field, TestEntity entity) {
+    // user_index_mapping.json has no mapped owners field, so nested("owners", ...) is false on
+    // User documents (ignore_unmapped=true).
     return switch (field) {
-      case "owners.id" -> !entity.ownerIds().isEmpty();
+      case "owners.id" -> !Entity.USER.equals(entity.entityType()) && !entity.ownerIds().isEmpty();
       case "domains.id" -> !entity.domainIds().isEmpty();
       default -> false;
     };
@@ -523,14 +613,19 @@ class PolicyPushdownSoundnessTest {
 
   private static boolean matchesFieldValue(String field, JsonNode valueNode, TestEntity entity) {
     return switch (field) {
-      case "owners.id" -> entity.ownerIds().contains(UUID.fromString(valueNode.asText()));
+      case "owners.id" -> !Entity.USER.equals(entity.entityType())
+          && entity.ownerIds().contains(UUID.fromString(valueNode.asText()));
+      case "owners.type" -> !Entity.USER.equals(entity.entityType())
+          && Entity.TEAM.equals(valueNode.asText())
+          && !entity.teamOwnerIds().isEmpty();
       case "domains.id" -> entity.domainIds().contains(UUID.fromString(valueNode.asText()));
       case "domains.fullyQualifiedName" -> entity.domainFqns().contains(valueNode.asText());
       case "tags.tagFQN", "tier.tagFQN", "policyTags" -> entity.tags().contains(valueNode.asText());
       case "entityType" -> entity.entityType().equals(valueNode.asText());
       case "isAdmin" -> entity.isAdmin() == valueNode.asBoolean();
       case "isBot" -> entity.isBot() == valueNode.asBoolean();
-      case "id.keyword", "fullyQualifiedName" -> false;
+      case "id.keyword" -> entity.id().toString().equals(valueNode.asText());
+      case "fullyQualifiedName" -> false;
       default -> false;
     };
   }
@@ -588,9 +683,17 @@ class PolicyPushdownSoundnessTest {
 
       @Override
       public TeamSubtree subtreeOf(UUID teamId) {
-        return RISK_TEAM_ID.equals(teamId)
-            ? new TeamSubtree(Set.of(RISK_TEAM_ID), true)
-            : new TeamSubtree(Set.of(teamId), true);
+        TeamSubtree result;
+        if (ORG_TEAM_ID.equals(teamId)) {
+          result = TeamSubtree.ofAllTeams();
+        } else if (HUGE_TEAM_ID.equals(teamId)) {
+          result = TeamSubtree.tooLarge();
+        } else if (RISK_TEAM_ID.equals(teamId)) {
+          result = new TeamSubtree(Set.of(RISK_TEAM_ID), true);
+        } else {
+          result = new TeamSubtree(Set.of(teamId), true);
+        }
+        return result;
       }
 
       @Override

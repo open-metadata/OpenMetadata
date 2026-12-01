@@ -518,6 +518,9 @@ public class UserRepository extends EntityRepository<User> {
   public void storeRelationships(User user) {
     assignRoles(user, user.getRoles());
     assignTeams(user, user.getTeams());
+    if (!nullOrEmpty(user.getTeams())) {
+      evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+    }
     assignDefaultPersona(user, user.getDefaultPersona());
     assignDefaultDomain(user, user.getDefaultDomain());
     assignPersonas(user, user.getPersonas());
@@ -1853,6 +1856,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postDelete(User entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
+    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
     JwtFilter.invalidateResolvedEmailIdentity(entity.getEmail());
     revokeLiveSessions(entity);
     if (hardDelete) {
@@ -1880,6 +1884,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
+    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
     Credentials.changed(entity.getName());
   }
 
@@ -2260,6 +2265,9 @@ public class UserRepository extends EntityRepository<User> {
       // only its id and user count would blank the owners and domains in its document. There is
       // no retry locator, because the rebuild files a retry for each document it fails to write.
       List<EntityReference> changedTeams = Stream.concat(added.stream(), deleted.stream()).toList();
+      if (!changedTeams.isEmpty()) {
+        evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+      }
       searchRepository.deferIfFlushScopeActive(
           () -> searchRepository.updateEntitiesByReference(changedTeams),
           "reindexChangedTeams",

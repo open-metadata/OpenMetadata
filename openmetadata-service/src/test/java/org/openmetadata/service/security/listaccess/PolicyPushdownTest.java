@@ -3,6 +3,8 @@ package org.openmetadata.service.security.listaccess;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,18 +13,22 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.Function;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.PolicyPushdown.Bound;
+import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason;
 import org.openmetadata.service.security.listaccess.TeamTree.TeamMembers;
 import org.openmetadata.service.security.listaccess.TeamTree.TeamSubtree;
 import org.openmetadata.service.security.listaccess.ValueSource.Own;
+import org.openmetadata.service.security.listaccess.ValueSource.Self;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.RuleEvaluator;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
  * Verifies the shared {@link RowPredicate} compiler and {@link PolicyPushdown} contract across SQL
@@ -179,6 +185,11 @@ class PolicyPushdownTest {
     assertTrue(fusekiPlan.query().contains(RISK_TEAM_ID.toString()), fusekiPlan.query());
   }
 
+  @AfterEach
+  void clearCache() {
+    PolicyPushdownCache.invalidateAll();
+  }
+
   @Test
   void fusekiRendererSerializesIsAdminUserAndIsBotUserExactly() {
     Caller caller =
@@ -199,6 +210,54 @@ class PolicyPushdownTest {
     assertTrue(plan.query().contains("\"family\":\"isAdmin\""), plan.query());
     assertTrue(plan.query().contains("\"family\":\"isBot\""), plan.query());
     assertTrue(plan.query().contains("\"value\":\"user\""), plan.query());
+  }
+
+  @Test
+  void anyTeamOwnerRendersForSqlOwnSelfAndFuseki() {
+    RowStorage userStorage =
+        new RowStorage(
+            Entity.USER, "user_entity", "nameHash", new Self(), new Own(), new Own(), false);
+
+    PushdownPlan<String> tableSql =
+        SqlRowFilterRenderer.pushdownFor(TABLE_STORAGE, "table_entity")
+            .render(new AnyTeamOwner(), Bound.UPPER_BOUND);
+    assertTrue(tableSql.exact());
+    assertTrue(tableSql.query().contains("fromEntity = 'team'"), tableSql.query());
+
+    PushdownPlan<String> userSql =
+        SqlRowFilterRenderer.pushdownFor(userStorage, "user_entity")
+            .render(new AnyTeamOwner(), Bound.UPPER_BOUND);
+    assertTrue(userSql.exact());
+    assertEquals("FALSE", userSql.query());
+
+    PushdownPlan<String> fuseki =
+        new FusekiPolicyAstRenderer().render(new AnyTeamOwner(), Bound.LOWER_BOUND);
+    assertTrue(fuseki.exact());
+    assertEquals("{\"op\":\"ATTR\",\"family\":\"ownerType\",\"value\":\"team\"}", fuseki.query());
+  }
+
+  @Test
+  void listAccessForFusekiShortCircuitsAdminsAndHandlesAllRowFilterVariants() {
+    SubjectContext admin = mock(SubjectContext.class);
+    when(admin.isAdmin()).thenReturn(true);
+
+    PushdownPlan<String> adminPlan =
+        ListAccess.forFuseki(admin, List.of(MetadataOperation.VIEW_BASIC));
+    assertTrue(adminPlan.exact());
+    assertEquals("{\"op\":\"TRUE\"}", adminPlan.query());
+
+    Caller caller =
+        stubCaller(List.of(new PolicyRules(Entity.ROLE, "Viewer", List.of(allow("isOwner()")))));
+    RowFilter whereFilter =
+        new RowFilterCompiler(caller, emptyTree(), List.of())
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+    RowFilter noRowsFilter =
+        new RowFilterCompiler(stubCaller(List.of()), emptyTree(), List.of())
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+
+    assertEquals("{\"op\":\"TRUE\"}", ListAccess.renderFuseki(RowFilter.ALL_ROWS).query());
+    assertEquals("{\"op\":\"FALSE\"}", ListAccess.renderFuseki(noRowsFilter).query());
+    assertTrue(ListAccess.renderFuseki(whereFilter).query().contains(USER_ID.toString()));
   }
 
   private static CompiledRule allow(String condition) {

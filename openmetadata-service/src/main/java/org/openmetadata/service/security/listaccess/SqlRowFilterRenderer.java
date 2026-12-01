@@ -11,6 +11,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
+import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
@@ -268,6 +269,7 @@ final class SqlRowFilterRenderer {
     return switch (match) {
       case OwnedBy owned -> "%s.fromId IN (%s)".formatted(relation, uuids(owned.owners()));
       case OwnerTeamWithin owned -> teamOwnerIn(relation, owned.teams());
+      case AnyTeamOwner ignored -> "%s.fromEntity = '%s'".formatted(relation, Entity.TEAM);
       case OwnerUnderTeams owned -> "(%s OR (%s.fromEntity = '%s' AND %s.fromId IN (%s)))"
           .formatted(
               teamOwnerIn(relation, owned.teams()),
@@ -288,6 +290,7 @@ final class SqlRowFilterRenderer {
     return switch (match) {
       case OwnedBy owned -> "%s IN (%s)".formatted(row.id(), uuids(owned.owners()));
       case OwnerTeamWithin ignored -> FALSE_SQL;
+      case AnyTeamOwner ignored -> FALSE_SQL;
       case OwnerUnderTeams owned -> "%s IN (%s)".formatted(row.id(), membersOf(owned.teams()));
     };
   }

@@ -70,7 +70,8 @@ public sealed interface RowPredicate {
           IsBotUser {}
 
   /** The row has an owner that the condition accepts. */
-  sealed interface OwnerMatch extends Cond permits OwnedBy, OwnerTeamWithin, OwnerUnderTeams {}
+  sealed interface OwnerMatch extends Cond
+      permits OwnedBy, OwnerTeamWithin, AnyTeamOwner, OwnerUnderTeams {}
 
   /** An owner of the row, user or team, is one of {@code owners}. */
   record OwnedBy(Set<UUID> owners) implements OwnerMatch {
@@ -90,6 +91,13 @@ public sealed interface RowPredicate {
       teams = nonEmpty(teams, "teams");
     }
   }
+
+  /**
+   * Any live team owns the row. Used as the exact predicate for an {@code Organization}-attached
+   * owning-team deny (every team sits under {@code Organization}) and as the upper bound when a
+   * team subtree exceeds {@link TeamPolicySnapshot#MAX_SUBTREE_TEAMS}.
+   */
+  record AnyTeamOwner() implements OwnerMatch {}
 
   /**
    * A team owner of the row is one of {@code teams}, or a user owner is a member of one. That is the

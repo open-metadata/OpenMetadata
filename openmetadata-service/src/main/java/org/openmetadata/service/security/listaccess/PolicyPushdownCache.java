@@ -43,15 +43,35 @@ public final class PolicyPushdownCache {
    * Returns a cached pushdown artifact for {@code scope} and {@code subjectContext}, computing and
    * storing non-null values on miss. Callers without a persisted user id bypass the cache.
    */
-  @SuppressWarnings("unchecked")
   public static <T> T get(String scope, SubjectContext subjectContext, Supplier<T> loader) {
+    return get(scope, subjectContext, true, loader);
+  }
+
+  /**
+   * Returns a cached SQL pushdown artifact. SQL resolves team membership via {@code
+   * entity_relationship} subqueries at execution time, so it omits {@link
+   * SubjectCache#membershipGeneration()} from the key and avoids invalidation when other users join
+   * or leave teams.
+   */
+  public static <T> T getForSql(String scope, SubjectContext subjectContext, Supplier<T> loader) {
+    return get(scope, subjectContext, false, loader);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> T get(
+      String scope,
+      SubjectContext subjectContext,
+      boolean includeMembershipGeneration,
+      Supplier<T> loader) {
     T result;
     if (subjectContext == null
         || subjectContext.user() == null
         || subjectContext.user().getId() == null) {
       result = loader.get();
     } else {
-      CacheKey key = new CacheKey(scope, subjectKey(subjectContext));
+      String keyString =
+          includeMembershipGeneration ? subjectKey(subjectContext) : sqlSubjectKey(subjectContext);
+      CacheKey key = new CacheKey(scope, keyString);
       Cache<CacheKey, Object> current = CACHE;
       Object cached = current.getIfPresent(key);
       if (cached != null) {
@@ -68,17 +88,28 @@ public final class PolicyPushdownCache {
 
   /**
    * Canonical subject-side cache key covering every input read by {@link RowFilterCompiler} and
-   * {@link ConditionTranslator}.
+   * {@link ConditionTranslator} for cross-resource pushdowns (Search, Fuseki).
    */
   public static String subjectKey(SubjectContext subjectContext) {
+    return buildKey(subjectContext, true);
+  }
+
+  /** Subject-side cache key for SQL listings, omitting global team-membership generation. */
+  public static String sqlSubjectKey(SubjectContext subjectContext) {
+    return buildKey(subjectContext, false);
+  }
+
+  private static String buildKey(
+      SubjectContext subjectContext, boolean includeMembershipGeneration) {
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     String impersonationSuffix =
         impersonatedBy == null || impersonatedBy.isEmpty() ? "" : ":" + impersonatedBy;
+    String membershipPart =
+        includeMembershipGeneration ? ":" + SubjectCache.membershipGeneration() : "";
     return ServiceAttributeResolver.generation()
         + ":"
         + SubjectCache.policyGeneration()
-        + ":"
-        + SubjectCache.membershipGeneration()
+        + membershipPart
         + ":"
         + subjectContext.user().getId()
         + ":"

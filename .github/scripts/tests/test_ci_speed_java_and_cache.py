@@ -808,3 +808,12 @@ def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
         assert step["if"] == (
             "${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}"
         )
+
+
+def test_merge_queue_runs_tla_check_at_end_of_backend_checks() -> None:
+    steps = steps_of("ci-merge-queue.yml", "backend-checks")
+    tla_steps = [step for step in steps if step.get("id") == "tla-check"]
+    assert len(tla_steps) == 1
+    assert tla_steps[0]["uses"] == "./.github/actions/tla-check"
+    assert tla_steps[0]["if"].startswith("${{ !cancelled() && ")
+    assert steps[-1].get("id") == "tla-check"

@@ -311,6 +311,16 @@ def path_filters():
             {"json-yaml"},
         ),
         (
+            "specs/tla/rbac/PolicyPushdownBounds.tla",
+            {"checkstyle", "java", "java-unit"},
+            {"checkstyle", "java", "java-unit"},
+        ),
+        (
+            "scripts/run_tla_check.sh",
+            {"checkstyle", "java", "java-unit"},
+            {"checkstyle", "java", "java-unit"},
+        ),
+        (
             ".github/workflows/ci-pr.yml",
             {
                 "checkstyle",

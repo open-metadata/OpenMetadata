@@ -97,6 +97,7 @@ class OpenSearchRBACConditionEvaluatorTest {
     when(mockPolicyContext.getPolicyName()).thenReturn("TestPolicy");
 
     CompiledRule mockRule = mock(CompiledRule.class);
+    when(mockRule.getResources()).thenReturn(List.of("All"));
     when(mockRule.getOperations())
         .thenReturn(List.of(MetadataOperation.VIEW_BASIC)); // Mock operation
     when(mockRule.getCondition()).thenReturn(expression);
@@ -160,6 +161,7 @@ class OpenSearchRBACConditionEvaluatorTest {
   private static SubjectContext ownerRuleSubject(User user, ThrowingRunnable onCondition)
       throws Exception {
     CompiledRule rule = mock(CompiledRule.class);
+    when(rule.getResources()).thenReturn(List.of("All"));
     when(rule.getOperations()).thenReturn(List.of(MetadataOperation.VIEW_BASIC));
     when(rule.getEffect()).thenReturn(CompiledRule.Effect.ALLOW);
     when(rule.getCondition())
@@ -329,9 +331,7 @@ class OpenSearchRBACConditionEvaluatorTest {
         "must_not for hasDomain");
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.nested.query.term['owners.id'].value=='"
-            + mockUser.getId().toString()
-            + "')]",
+        "$..nested.query.term['owners.id'][?(@.value=='" + mockUser.getId().toString() + "')]",
         "owner.id");
     assertFieldDoesNotExist(jsonContext, "$.bool[?(@.match_none)]", "match_none should not exist");
   }

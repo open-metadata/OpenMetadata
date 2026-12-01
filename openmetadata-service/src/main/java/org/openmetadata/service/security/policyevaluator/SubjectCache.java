@@ -203,6 +203,14 @@ public class SubjectCache {
     LOG.debug("Invalidating policy cache for user: {}", userName);
     USER_POLICIES_CACHE.invalidateUser(userName);
     USER_CONTEXT_CACHE.invalidateUser(userName);
+  }
+
+  /**
+   * Bumps the team-membership generation so caches holding expanded team member sets (such as
+   * {@code PolicyPushdownCache} and {@code TeamPolicySnapshot}) recompute on membership or user
+   * liveness changes without thrashing on logins or profile updates.
+   */
+  public static void invalidateTeamMembership() {
     TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
   }
 
@@ -273,7 +281,6 @@ public class SubjectCache {
       // The policy entry holds this user's roles and their resolved team hierarchy, so a
       // membership or role change on a peer has to drop it too.
       USER_POLICIES_CACHE.invalidateUser(userName);
-      TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
     } catch (Exception e) {
       LOG.debug("Could not invalidate caches for user fqn {}", fqn, e);
     }

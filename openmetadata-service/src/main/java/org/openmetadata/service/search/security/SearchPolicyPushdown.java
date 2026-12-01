@@ -17,6 +17,7 @@ import org.openmetadata.service.security.listaccess.PolicyPushdown;
 import org.openmetadata.service.security.listaccess.PushdownPlan;
 import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
+import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
@@ -55,6 +56,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   private static final String TAG_FQN_FIELD = "tags.tagFQN";
   private static final String OWNERS_PATH = "owners";
   private static final String OWNERS_ID_FIELD = "owners.id";
+  private static final String OWNERS_TYPE_FIELD = "owners.type";
   private static final String REVIEWERS_ID_FIELD = "reviewers.id";
   private static final String DOMAINS_ID_FIELD = "domains.id";
   private static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
@@ -172,16 +174,13 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private OMQueryBuilder renderLeaf(Cond leaf, boolean negated, Bound bound, Exactness exactness) {
     return switch (leaf) {
-      case OwnedBy owned -> ownersIn(owned.owners());
+      case OwnedBy owned -> ownersIncludingUserSelf(owned.owners());
       case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
+      case AnyTeamOwner ignored -> queryBuilderFactory.nestedQuery(
+          OWNERS_PATH, queryBuilderFactory.termQuery(OWNERS_TYPE_FIELD, Entity.TEAM));
       case OwnerUnderTeams underTeams -> renderOwnerUnderTeams(
           underTeams, negated, bound, exactness);
-      case NoOwner ignored -> queryBuilderFactory
-          .boolQuery()
-          .mustNot(
-              List.of(
-                  queryBuilderFactory.nestedQuery(
-                      OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD))));
+      case NoOwner ignored -> renderNoOwner();
       case InDomains inDomains -> renderInDomains(inDomains);
       case ExactDomains exactDomains -> renderExactDomains(exactDomains.domainFqns());
       case NoDomain ignored -> renderNoDomain();
@@ -206,25 +205,59 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   /**
    * When every live member user of the team subtree was enumerated on the AST, matching {@code
-   * owners.id} against {@code teams ∪ members} is exact. Otherwise fall back to polarity-aware
-   * bounds so {@link Bound#LOWER_BOUND} fails closed.
+   * owners.id} (and {@code User} self-ownership via {@code id.keyword}) against {@code teams ∪
+   * members} is exact. Otherwise fall back to polarity-aware bounds so {@link Bound#LOWER_BOUND}
+   * fails closed.
    */
   private OMQueryBuilder renderOwnerUnderTeams(
       OwnerUnderTeams underTeams, boolean negated, Bound bound, Exactness exactness) {
     OMQueryBuilder query;
     Set<UUID> expandedOwners = combineOwners(underTeams.teams(), underTeams.members());
     if (underTeams.membersComplete()) {
-      query = ownersIn(expandedOwners);
+      query = ownersIncludingUserSelf(expandedOwners);
     } else {
       exactness.exact = false;
       boolean pickUpper = (bound == Bound.UPPER_BOUND) != negated;
-      query =
-          pickUpper
-              ? queryBuilderFactory.nestedQuery(
-                  OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD))
-              : ownersIn(expandedOwners);
+      query = pickUpper ? hasAnyOwner() : ownersIncludingUserSelf(expandedOwners);
     }
     return query;
+  }
+
+  private OMQueryBuilder renderNoOwner() {
+    // Every User document is implicitly self-owned (ResourceContext.getOwners) and
+    // user_search_index
+    // has no mapped owners field, so exclude entityType=user alongside documents with owners.id.
+    return queryBuilderFactory
+        .boolQuery()
+        .mustNot(
+            List.of(
+                queryBuilderFactory.nestedQuery(
+                    OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
+                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER)));
+  }
+
+  private OMQueryBuilder hasAnyOwner() {
+    return queryBuilderFactory
+        .boolQuery()
+        .should(
+            List.of(
+                queryBuilderFactory.nestedQuery(
+                    OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
+                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER)));
+  }
+
+  private OMQueryBuilder ownersIncludingUserSelf(Set<UUID> ids) {
+    List<String> sorted = sortedUuids(ids);
+    OMQueryBuilder nestedOwners =
+        queryBuilderFactory.nestedQuery(OWNERS_PATH, termOrTerms(OWNERS_ID_FIELD, sorted));
+    OMQueryBuilder userSelfOwner =
+        queryBuilderFactory
+            .boolQuery()
+            .must(
+                List.of(
+                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
+                    termOrTerms(ID_KEYWORD_FIELD, sorted)));
+    return queryBuilderFactory.boolQuery().should(List.of(nestedOwners, userSelfOwner));
   }
 
   private OMQueryBuilder renderUserFlag(String booleanField) {

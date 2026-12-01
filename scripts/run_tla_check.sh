@@ -47,7 +47,7 @@ verify_sha256() {
 if [[ ! -f "$TLA_JAR" ]]; then
   mkdir -p "$CACHE_DIR"
   echo "Downloading tla2tools.jar v${TLA_VERSION} to ${TLA_JAR}..."
-  curl -fsSL -o "${TLA_JAR}.tmp" "$TLA_URL"
+  curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "${TLA_JAR}.tmp" "$TLA_URL"
   verify_sha256 "${TLA_JAR}.tmp" "$TLA_SHA256"
   mv "${TLA_JAR}.tmp" "$TLA_JAR"
 elif [[ -z "${TLA2TOOLS_JAR:-}" ]]; then

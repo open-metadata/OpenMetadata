@@ -536,6 +536,50 @@ public class SearchAccessRulesIT {
   }
 
   @Test
+  void userSelfOwnershipEnforcedInUserSearchForNoOwnerAndIsOwner(TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      User other = createUserEntity(admin, new CreateUser().withName(p + "_other"), cleanup);
+      User noOwnerOnlyUser =
+          createDeniedUserEntity(admin, p + "_noowner", Entity.USER, "!noOwner()", cleanup);
+      User selfOnlyUser =
+          createDeniedUserEntity(admin, p + "_selfonly", Entity.USER, "!isOwner()", cleanup);
+      User denySelfUser =
+          createDeniedUserEntity(admin, p + "_noself", Entity.USER, "isOwner()", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> all =
+          Set.of(
+              other.getName(),
+              noOwnerOnlyUser.getName(),
+              selfOnlyUser.getName(),
+              denySelfUser.getName());
+      awaitUsers("all self-ownership test users are indexed", admin, all, all);
+      awaitUsers(
+          "every User is self-owned so noOwner()-only caller sees no User documents",
+          clientFor(noOwnerOnlyUser),
+          all,
+          Set.of());
+      awaitUsers(
+          "isOwner()-only caller sees only their own User document",
+          clientFor(selfOnlyUser),
+          all,
+          Set.of(selfOnlyUser.getName()));
+      awaitUsers(
+          "DENY isOwner() hides caller's own User document while keeping other users",
+          clientFor(denySelfUser),
+          all,
+          Set.of(other.getName(), noOwnerOnlyUser.getName(), selfOnlyUser.getName()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
   void spelBareIdentifiersInlineListsAndTernaryFilterSearch(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();

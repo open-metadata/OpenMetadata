@@ -162,6 +162,30 @@ class OpenSearchRbacCacheKeyTest {
     assertNotEquals(beforeKey, afterKey);
   }
 
+  @Test
+  @DisplayName(
+      "User login/profile invalidation keeps key stable; team membership invalidation changes it")
+  void testMembershipInvalidationBumpsKeyWithoutThrashingOnUserLogin() {
+    SubjectContext subjectContext = subject(List.of(ROLE_ID), List.of(UUID.randomUUID()));
+
+    String before;
+    String afterUserLogin;
+    String afterMembershipChange;
+    try (MockedStatic<ServiceAttributeResolver> resolver =
+        mockStatic(ServiceAttributeResolver.class)) {
+      resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
+      before = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      SubjectCache.invalidateUser("alice");
+      afterUserLogin = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      SubjectCache.invalidateTeamMembership();
+      afterMembershipChange = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+    }
+
+    assertEquals(before, afterUserLogin, "Login invalidation must not thrash global search cache");
+    assertNotEquals(
+        before, afterMembershipChange, "Team membership change must invalidate search cache");
+  }
+
   /**
    * The generation is the signature of a process-wide snapshot that refreshes in the background
    * once it is a minute old, so two unpinned reads in one test can straddle a reload and differ for

@@ -71,7 +71,7 @@ final class TeamPolicySnapshot implements TeamTree {
   public TeamSubtree subtreeOf(String teamName) {
     TeamSubtree subtree = new TeamSubtree(Set.of(), true);
     if (Entity.ORGANIZATION_NAME.equals(teamName)) {
-      subtree = TeamSubtree.tooLarge();
+      subtree = TeamSubtree.ofAllTeams();
     } else {
       UUID teamId = liveTeamId(teamName);
       if (teamId != null) {
@@ -137,15 +137,21 @@ final class TeamPolicySnapshot implements TeamTree {
   }
 
   private static TeamSubtree walkDown(UUID teamId) {
-    Set<UUID> teams = new HashSet<>(Set.of(teamId));
-    Set<UUID> level = Set.of(teamId);
-    boolean complete = !isOrganization(teamId);
-    while (complete && !level.isEmpty()) {
-      level = liveChildren(level, teams);
-      teams.addAll(level);
-      complete = teams.size() <= MAX_SUBTREE_TEAMS;
+    TeamSubtree result;
+    if (isOrganization(teamId)) {
+      result = TeamSubtree.ofAllTeams();
+    } else {
+      Set<UUID> teams = new HashSet<>(Set.of(teamId));
+      Set<UUID> level = Set.of(teamId);
+      boolean complete = true;
+      while (complete && !level.isEmpty()) {
+        level = liveChildren(level, teams);
+        teams.addAll(level);
+        complete = teams.size() <= MAX_SUBTREE_TEAMS;
+      }
+      result = complete ? new TeamSubtree(teams, true) : TeamSubtree.tooLarge();
     }
-    return complete ? new TeamSubtree(teams, true) : TeamSubtree.tooLarge();
+    return result;
   }
 
   private static Set<UUID> liveChildren(Set<UUID> parents, Set<UUID> seen) {

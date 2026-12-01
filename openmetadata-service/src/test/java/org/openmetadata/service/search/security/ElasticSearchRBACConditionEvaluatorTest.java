@@ -331,7 +331,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[1].bool.should[0].bool.must_not[?(@.nested.query.term['owners.id'])]",
+        "$.bool.must[1].bool.should[0].bool.must_not..nested.query.term['owners.id']",
         "owners.id in must_not");
 
     assertFieldExists(
@@ -343,8 +343,9 @@ class ElasticSearchRBACConditionEvaluatorTest {
     JsonNode rootNode = objectMapper.readTree(generatedQuery);
     AtomicInteger boolQueryCount = new AtomicInteger(0);
     countBoolQueries(rootNode, boolQueryCount);
-    // Each of the three tags adds one should over its own labels and policyTags.
-    assertEquals(9, boolQueryCount.get(), "Unexpected number of 'bool' clauses in the query.");
+    // Each of the three tags adds one should over its own labels and policyTags, and isOwner adds
+    // a should + must for User self-ownership.
+    assertEquals(11, boolQueryCount.get(), "Unexpected number of 'bool' clauses in the query.");
   }
 
   @Test
@@ -665,9 +666,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.nested.query.term['owners.id'].value=='"
-            + mockUser.getId().toString()
-            + "')]",
+        "$..nested.query.term['owners.id'][?(@.value=='" + mockUser.getId().toString() + "')]",
         "owner.id");
     assertFieldExists(
         jsonContext, "$..bool.should[?(@.term['tags.tagFQN'].value=='Public')]", "Public tag");
@@ -982,9 +981,7 @@ class ElasticSearchRBACConditionEvaluatorTest {
         "must_not for hasDomain");
     assertFieldExists(
         jsonContext,
-        "$.bool.must[?(@.nested.query.term['owners.id'].value=='"
-            + mockUser.getId().toString()
-            + "')]",
+        "$..nested.query.term['owners.id'][?(@.value=='" + mockUser.getId().toString() + "')]",
         "owners.id");
     assertFieldDoesNotExist(jsonContext, "$.bool[?(@.match_none)]", "match_none should not exist");
   }
