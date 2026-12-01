@@ -112,14 +112,25 @@ class ODPSConverterTest {
   }
 
   @Test
-  void toODPS_requiresDataProductType() {
-    final DataProduct dataProduct = basicDataProduct();
-    dataProduct.setDataProductType(null);
+  void toODPS_defaultsMissingTypeToDataset() {
+    DataProduct dp = basicDataProduct();
+    dp.setDataProductType(null);
 
-    final IllegalArgumentException exception =
-        assertThrows(IllegalArgumentException.class, () -> ODPSConverter.toODPS(dataProduct));
+    ODPSProductDetails details =
+        ODPSConverter.toODPS(dp).getProduct().getDetails().getAdditionalProperties().get("en");
 
-    assertTrue(exception.getMessage().contains("dataProductType"));
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, details.getType());
+  }
+
+  @Test
+  void toODPS_keepsExplicitType() {
+    DataProduct dp = basicDataProduct();
+    dp.setDataProductType(CreateDataProduct.DataProductType.REPORTS);
+
+    ODPSProductDetails details =
+        ODPSConverter.toODPS(dp).getProduct().getDetails().getAdditionalProperties().get("en");
+
+    assertEquals(ODPSProductDetails.OdpsType.REPORTS, details.getType());
   }
 
   @Test
