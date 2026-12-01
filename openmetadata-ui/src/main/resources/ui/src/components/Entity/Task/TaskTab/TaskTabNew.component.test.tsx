@@ -478,6 +478,7 @@ jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
     }) =>
       props.onChange ? (
         <textarea
+          aria-label="comment"
           data-testid="transition-comment"
           value={
             typeof props.payload?.comment === 'string'
