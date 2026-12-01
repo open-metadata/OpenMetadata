@@ -29,11 +29,11 @@ const renderZone = (isDisabled?: boolean) => {
 };
 
 // Browsers fire dragenter on the element being entered before dragleave on
-// the one being left; both bubble to the zone.
+// the one being left; both bubble to the zone. No dragover follows, because
+// dragover re-highlights the zone and would hide a highlight lost on the leave.
 const moveDrag = (from: HTMLElement, to: HTMLElement) => {
   fireEvent.dragEnter(to);
   fireEvent.dragLeave(from);
-  fireEvent.dragOver(to);
 };
 
 describe('FileUploadDropZone', () => {
@@ -45,8 +45,7 @@ describe('FileUploadDropZone', () => {
 
     expect(zone).toHaveClass(HIGHLIGHT);
 
-    fireEvent.dragEnter(icon);
-    fireEvent.dragLeave(zone);
+    moveDrag(zone, icon);
 
     expect(zone).toHaveClass(HIGHLIGHT);
 
