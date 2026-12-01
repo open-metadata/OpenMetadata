@@ -140,6 +140,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     supportsCreationAudit = true;
   }
 
+  /** The user picker searches this index, so a deleted user must leave it. */
+  @Test
+  void test_hardDeletedUser_leavesTheUserSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
+  }
+
   private static final Profile PROFILE =
       new Profile().withImages(new ImageList().withImage(URI.create("https://image.com")));
   private static final String AUDIT_LOGS_PATH = "/v1/audit/logs";
