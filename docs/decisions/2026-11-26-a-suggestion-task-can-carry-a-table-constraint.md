@@ -59,8 +59,8 @@ declined.
   before the change, and the comment is posted only after the change returns, and before the task
   is resolved. A change that throws therefore leaves no comment and the task stays open. That
   covers a table constraint suggestion whose apply fails, and a memory conflict decision or a
-  metadata completion check that refuses. A suggestion of another type logs a failed apply and
-  resolves with its comment, as before. Another user can change the table between the read and the
+  metadata completion check that refuses. A suggestion of another type, or another task type such as a
+  description update, logs a failed apply and resolves with its comment, as before. Another user can change the table between the read and the
   apply, and then the comment can say "Added" for a constraint the other user added, or "already
   has" for one this approval added. A comment that cannot be written does not fail a resolution
   that was applied.

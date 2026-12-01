@@ -178,7 +178,8 @@ class TaskWorkflowHandlerTest {
     when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
         .thenReturn(task);
 
-    resolveStandalone(task, taskRepository, TaskResolutionType.Rejected, "An edited description");
+    resolveStandalone(
+        task, taskRepository, TaskResolutionType.Rejected, "An edited description", "Not right");
 
     verify(taskRepository, never()).addComment(any(), any());
     verify(taskRepository)
@@ -215,6 +216,15 @@ class TaskWorkflowHandlerTest {
 
   private static void resolveStandalone(
       Task task, TaskRepository taskRepository, TaskResolutionType type, String newValue) {
+    resolveStandalone(task, taskRepository, type, newValue, null);
+  }
+
+  private static void resolveStandalone(
+      Task task,
+      TaskRepository taskRepository,
+      TaskResolutionType type,
+      String newValue,
+      String comment) {
     WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
     EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("about"));
     try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
@@ -225,7 +235,7 @@ class TaskWorkflowHandlerTest {
       when(taskRepository.getFields(anyString())).thenReturn(fields);
 
       TaskWorkflowHandler.getInstance()
-          .resolveTask(task, null, type, newValue, null, null, "alice");
+          .resolveTask(task, null, type, newValue, comment, null, "alice");
     }
   }
 

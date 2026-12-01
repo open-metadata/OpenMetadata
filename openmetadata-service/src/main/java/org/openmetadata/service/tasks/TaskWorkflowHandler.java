@@ -642,8 +642,8 @@ public class TaskWorkflowHandler {
             : "null",
         task.getAbout() != null);
 
-    // The text is decided on the entity as it is before the change, and posted only once the change
-    // has been applied, so a resolution whose change throws leaves no comment on the open task.
+    // The text is decided on the entity as it is before the change, and posted only after the
+    // change returns, so a resolution whose change throws leaves no comment on the open task.
     Optional<String> commentMessage =
         resolutionCommentOrEmpty(task, approved, resolvedPayload, newValue);
 
@@ -749,10 +749,10 @@ public class TaskWorkflowHandler {
 
   /**
    * Add the resolution's comment to the task as the resolver. The comment holds the text decided
-   * before the change: the constraint a table constraint approval adds, or the value an approval of
-   * another type carries. It is posted after the change returns and before the task is resolved, so
-   * a change that throws leaves no comment. A comment that cannot be written never fails a
-   * resolution that was applied.
+   * before the change: the constraint a table constraint approval adds, or that the table already
+   * has, or the value an approval of another type carries. It is posted after the change returns
+   * and before the task is resolved, so a change that throws leaves no comment. A comment that
+   * cannot be written never fails a resolution that was applied.
    */
   private void postResolutionComment(
       Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {

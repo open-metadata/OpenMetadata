@@ -61,6 +61,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.BulkTaskOperationParams;
 import org.openmetadata.schema.type.BulkTaskOperationResult;
 import org.openmetadata.schema.type.BulkTaskOperationType;
+import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
@@ -787,6 +788,9 @@ public class TaskTableConstraintSuggestionIT {
     assertEquals(
         List.of("Added table constraint: UNIQUE on [name]"),
         stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+    assertEquals(
+        List.of("shared_user3"),
+        stored.getComments().stream().map(comment -> comment.getAuthor().getName()).toList());
   }
 
   @Test
@@ -854,7 +858,9 @@ public class TaskTableConstraintSuggestionIT {
             .tasks()
             .resolve(
                 task.getId().toString(),
-                new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("Not unique"));
 
     assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
     Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
@@ -864,19 +870,20 @@ public class TaskTableConstraintSuggestionIT {
   }
 
   @Test
-  void approvingADescriptionSuggestionWithAValueStoresItsComment(TestNamespace ns) {
+  void approvingADescriptionUpdateWithAValueStoresItsCommentAndWritesTheValue(TestNamespace ns) {
     Table table = adminTable(ns, "descriptioncomment");
-    Task task =
-        file(
-            ns,
-            table,
-            "descriptioncomment",
-            Map.of(
-                "suggestionType", "Description",
-                "fieldPath", "description",
-                "suggestedValue", "Orders placed by customers"),
-            null);
-    awaitWorkflowTask(task);
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("description-update-comment"))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.DescriptionUpdate)
+            .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+            .withPayload(
+                new DescriptionUpdatePayload()
+                    .withFieldPath("description")
+                    .withCurrentDescription(table.getDescription())
+                    .withNewDescription("A filed description"));
+    Task task = SdkClients.adminClient().tasks().create(request);
 
     Task approved =
         SdkClients.adminClient()
@@ -888,9 +895,10 @@ public class TaskTableConstraintSuggestionIT {
                     .withNewValue("An edited description"));
 
     assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    assertEquals("An edited description", descriptionOf(table));
     Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
     assertEquals(
-        List.of("Resolved with value: An edited description"),
+        List.of("Resolved with description: An edited description"),
         stored.getComments().stream().map(comment -> comment.getMessage()).toList());
   }
 
