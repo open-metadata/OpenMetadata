@@ -24,6 +24,7 @@ class FernetDefaultKeyTest {
 
   private static final String SHIPPED_DEFAULT_KEY = "jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=";
   private static final String OWN_KEY = "GhtAEzEb5WD6bTLvwa24JA6ePHxfVLDjb8X4hMShmVY=";
+  private static final String OTHER_OWN_KEY = "xGzuzcaPBlw6eMu01zgC9BUeK3WnZf5UNKIkfRDbokU=";
 
   @AfterEach
   void clearKey() {
@@ -59,8 +60,19 @@ class FernetDefaultKeyTest {
   }
 
   @Test
-  void anOwnKeyAheadOfTheShippedDefaultIsNotReported() {
+  void anOwnKeyAheadOfTheShippedDefaultIsReportedUntilTheDefaultIsRemoved() {
     Fernet.getInstance().setFernetKey(OWN_KEY + "," + SHIPPED_DEFAULT_KEY);
+
+    assertEquals(
+        "The Fernet keys still include the default shipped with OpenMetadata. Finish the rotation"
+            + " in docs/fernet-key-rotation.md: run 'rotate-fernet-key --apply', then remove the"
+            + " default key.",
+        Fernet.getInstance().getKeyWarning().orElseThrow());
+  }
+
+  @Test
+  void anOwnKeyAheadOfAnotherOwnKeyIsNotReported() {
+    Fernet.getInstance().setFernetKey(OWN_KEY + "," + OTHER_OWN_KEY);
 
     assertFalse(Fernet.getInstance().getKeyWarning().isPresent());
   }
@@ -77,9 +89,8 @@ class FernetDefaultKeyTest {
     Fernet.getInstance().setFernetKey(SHIPPED_DEFAULT_KEY);
 
     assertEquals(
-        "The first Fernet key is the default shipped with OpenMetadata. Put a new key first,"
-            + " FERNET_KEY=<new key>,<current key>, then run 'rotate-fernet-key' so stored secrets"
-            + " move to the new key.",
+        "The first Fernet key is the default shipped with OpenMetadata. Move to a key of your own"
+            + " as docs/fernet-key-rotation.md describes.",
         Fernet.getInstance().getKeyWarning().orElseThrow());
   }
 }

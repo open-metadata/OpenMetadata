@@ -31,9 +31,12 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 public class Fernet {
   private static final Fernet instance = new Fernet();
   private static final String DEFAULT_KEY_WARNING =
-      "The first Fernet key is the default shipped with OpenMetadata. Put a new key first,"
-          + " FERNET_KEY=<new key>,<current key>, then run 'rotate-fernet-key' so stored secrets"
-          + " move to the new key.";
+      "The first Fernet key is the default shipped with OpenMetadata. Move to a key of your own"
+          + " as docs/fernet-key-rotation.md describes.";
+  private static final String RETIRING_DEFAULT_KEY_WARNING =
+      "The Fernet keys still include the default shipped with OpenMetadata. Finish the rotation"
+          + " in docs/fernet-key-rotation.md: run 'rotate-fernet-key --apply', then remove the"
+          + " default key.";
   private static final String NO_KEY_WARNING =
       "No Fernet key is configured, so secrets stored in the database are not encrypted. Set"
           + " FERNET_KEY to a key of your own.";
@@ -87,6 +90,9 @@ public class Fernet {
   public Optional<String> getKeyWarning() {
     KeyRing ring = keyRing;
     String warning = ring.size() == 0 ? NO_KEY_WARNING : null;
+    if (ring.holdsTheShippedDefault()) {
+      warning = RETIRING_DEFAULT_KEY_WARNING;
+    }
     if (ring.isPrimaryTheShippedDefault()) {
       warning = DEFAULT_KEY_WARNING;
     }

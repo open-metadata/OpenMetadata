@@ -47,8 +47,18 @@ class SystemRepositoryEncryptionKeyStatusTest {
   }
 
   @Test
-  void theStatusPassesWithAnOwnKey() {
+  void theStatusFailsWhileTheShippedDefaultFollowsAnOwnKey() {
     Fernet.getInstance().setFernetKey(OWN_KEY + "," + SHIPPED_DEFAULT_KEY);
+
+    StepValidation entry = encryptionKeyEntry();
+
+    assertFalse(entry.getPassed());
+    assertEquals(Fernet.getInstance().getKeyWarning().orElseThrow(), entry.getMessage());
+  }
+
+  @Test
+  void theStatusPassesWithAnOwnKey() {
+    Fernet.getInstance().setFernetKey(OWN_KEY);
 
     StepValidation entry = encryptionKeyEntry();
 

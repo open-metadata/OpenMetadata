@@ -14,17 +14,18 @@ key of its own, and its operators need to see when it does not.
 
 ## Decision
 
-While the first key of `fernetConfiguration.fernetKey` is the shipped default, compared by value
-after the base64 to base64url conversion `Fernet` already applies, or while no key is configured
-(`no_encryption_at_rest`):
+While any key of `fernetConfiguration.fernetKey` is the shipped default, compared by key
+fingerprint, or while no key is configured (`no_encryption_at_rest`):
 
 - the server logs an error on every start, from `Fernet.setFernetKey(config)`, so the server and
   every ops command report it;
 - `/api/v1/system/status` carries a failed `Encryption Key` step, which the Health Check page shows.
 
-Only the first key counts, because it is the one that encrypts new values. A list with an own key
-first and the default after it passes: that is how a deployment moves off the default without
-losing the secrets stored with it.
+The message depends on where the default sits. As the first key, it encrypts new values, and the
+message points to `docs/fernet-key-rotation.md`. After an own key, a rotation is under way: stored
+secrets stay encrypted with the default until `rotate-fernet-key --apply` has re-encrypted them
+and the default is removed from the list, so the message names those two steps. The step passes
+only once the default is gone.
 
 The liveness probes (`/api/v1/system/health` and the admin `/healthcheck`) do not report it, and
 the server still starts.
