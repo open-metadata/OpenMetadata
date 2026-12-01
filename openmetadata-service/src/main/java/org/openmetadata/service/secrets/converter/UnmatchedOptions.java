@@ -27,9 +27,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -41,7 +43,8 @@ import org.openmetadata.service.util.ReflectionUtil;
  * What a {@link ClassConverter} does with a non-empty map, list or scalar that matches none of the
  * options of its {@code oneOf} when at least one option can hold a secret. The secret entry points
  * pick a {@link Handler} for the length of one conversion: {@link #refuse()} when saving, {@link
- * #replaceLeaves(UnaryOperator)} when reading. Every other conversion keeps the value as it is.
+ * #replaceLeaves(UnaryOperator)} when reading, and {@link #repairOrRefuse(Consumer)} when {@code
+ * migrate} stores again what is already stored. Every other conversion keeps the value as it is.
  */
 public final class UnmatchedOptions {
 
@@ -69,6 +72,14 @@ public final class UnmatchedOptions {
           "%s matches none of its options [%s]: %s.", subject, optionNames, reason);
     }
 
+    /** Names the property, the dropped keys and the option the rest matched, never a value. */
+    String describeRepair(Set<String> dropped, Class<?> option) {
+      String subject = property == null ? "a value" : String.format("the value of [%s]", property);
+      return String.format(
+          "dropped %s, which no option declares, from %s, which now matches [%s].",
+          dropped, subject, option.getSimpleName());
+    }
+
     private String mapReason(Map<?, ?> map) {
       Set<String> undeclared = undeclaredKeys(map);
       return undeclared.isEmpty()
@@ -76,7 +87,7 @@ public final class UnmatchedOptions {
           : "no option declares " + undeclared;
     }
 
-    private Set<String> undeclaredKeys(Map<?, ?> map) {
+    Set<String> undeclaredKeys(Map<?, ?> map) {
       Set<String> keys =
           map.keySet().stream().map(String::valueOf).collect(Collectors.toCollection(TreeSet::new));
       options.forEach(option -> keys.removeAll(declaredKeys(option)));
@@ -95,6 +106,49 @@ public final class UnmatchedOptions {
     return unmatched -> {
       throw new Refused(unmatched.describe());
     };
+  }
+
+  /**
+   * Repairs a stored map the way editing and saving the connection does: drops the keys no option
+   * declares, and converts the rest when it then matches exactly one option. Anything else is
+   * refused like {@link #refuse()}. {@code onRepair} receives a description of each repair, which
+   * names the property, the dropped keys and the option, never a value.
+   */
+  public static Handler repairOrRefuse(Consumer<String> onRepair) {
+    return unmatched ->
+        repair(unmatched, onRepair).orElseThrow(() -> new Refused(unmatched.describe()));
+  }
+
+  private static Optional<Object> repair(Unmatched unmatched, Consumer<String> onRepair) {
+    Optional<Object> repaired = Optional.empty();
+    if (unmatched.value() instanceof Map<?, ?> map) {
+      Set<String> undeclared = unmatched.undeclaredKeys(map);
+      Map<Object, Object> rest = new LinkedHashMap<>(map);
+      rest.keySet().removeIf(key -> undeclared.contains(String.valueOf(key)));
+      List<Object> matches =
+          undeclared.isEmpty() || rest.isEmpty() ? List.of() : matchingOptions(rest, unmatched);
+      if (matches.size() == 1) {
+        repaired = Optional.of(matches.getFirst());
+        onRepair.accept(unmatched.describeRepair(undeclared, matches.getFirst().getClass()));
+      }
+    }
+    return repaired;
+  }
+
+  private static List<Object> matchingOptions(Map<Object, Object> rest, Unmatched unmatched) {
+    return unmatched.options().stream()
+        .filter(option -> !option.isEnum())
+        .map(option -> convertOrNull(rest, option))
+        .filter(Objects::nonNull)
+        .toList();
+  }
+
+  private static Object convertOrNull(Map<Object, Object> value, Class<?> option) {
+    try {
+      return ClassConverterFactory.getConverter(option).convert(value);
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   /** Returns a copy of the value with every scalar leaf, at any depth, replaced by {@code leaf}. */

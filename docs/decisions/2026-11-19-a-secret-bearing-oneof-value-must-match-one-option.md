@@ -1,4 +1,4 @@
-# A secret-bearing oneOf value that matches no option is refused on save and fully masked on read
+# A secret-bearing oneOf value that matches no option is refused on save, fully masked on read and repaired on upgrade when it can be
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-19 (initial)
@@ -9,8 +9,10 @@
   `PipelineServiceResourceIT#post_databricksServiceWithAuthTypeMatchingNoOption_400`,
   `LocalPathOptionSecretsTest`, `GcpCredentialsPathSecretsTest`,
   `UnmatchedOptionWorkflowSecretsTest`, `UnmatchedOptionPipelineSecretsTest`,
+  `UnmatchedOptionRepairTest`, `SecretsManagerUpdateUnmatchedOptionIT`,
   `WorkflowResourceIT#post_testConnectionWithAuthTypeMatchingNoOption_400`
-- **Related:** ADR:2026-10-29-service-connection-secrets-are-written-only-during-storage
+- **Related:** ADR:2026-10-29-service-connection-secrets-are-written-only-during-storage;
+  ADR:2026-11-11-a-data-migration-carries-its-own-logic
 
 ## Context
 
@@ -19,7 +21,10 @@ types its value by trying each option's class in turn, and the secrets code work
 value. A connection must therefore match one of its options before it is stored.
 
 A value that is already stored must stay readable, so a person can open the service and correct
-it, and an ingestion bot can still receive its credentials.
+it, and an ingestion bot can still receive its credentials. Releases before this rule stored such
+values as they were sent, so an upgraded server finds them in services, ingestion pipelines and
+Test Connection workflows. Most carry a key that no option declares, which the connection form
+never shows: opening the connection and saving it unchanged drops that key and the rest matches.
 
 ## Decision
 
@@ -27,7 +32,8 @@ The secrets entry points pick what a converter does with a non-empty map, list o
 matches none of its options, when at least one option can hold a secret (`UnmatchedOptions`):
 
 - **Saving** refuses it with a 400 that names the property when known, the options and the keys
-  no option declares. It never echoes a value.
+  no option declares. It never echoes a value. A Test Connection request gives the same
+  description.
 - **Reading as a person** replaces every scalar leaf of the value with the mask, at any depth, so
   a read never fails.
 - **Reading as a bot** decrypts the leaves that are Fernet tokens and returns the rest as stored.
@@ -37,6 +43,18 @@ matches none of its options, when at least one option can hold a secret (`Unmatc
 | Service connection | `SecretsManager.encryptServiceConnectionConfig`, `prepareServiceConnectionConfig` | `PasswordEntityMasker.maskServiceConnectionConfig` | `SecretsManager.decryptServiceConnectionConfig` |
 | Test Connection workflow | `SecretsManager.encryptWorkflow` | `PasswordEntityMasker.maskWorkflow` | `SecretsManager.decryptWorkflow` |
 | Ingestion pipeline | `SecretsManager.encryptIngestionPipeline` | `PasswordEntityMasker.maskIngestionPipeline` | `SecretsManager.decryptIngestionPipeline` |
+
+**Upgrading** repairs what saving the connection unchanged would repair. `migrate` already stores
+every service, ingestion pipeline and Test Connection workflow again through the save entry points
+(`SecretsManagerUpdateService`), and there it uses `UnmatchedOptions.repairOrRefuse`: a stored map
+loses the keys no option declares when the rest then matches exactly one option, and is stored
+through the normal secret path, so its secrets end up encrypted or in the secrets manager like any
+other. A value it cannot repair (a list or scalar where an object belongs, the fields of two
+options mixed, nothing left once the undeclared keys are gone, or a rest that two options accept)
+fails its row, which stays as it is, readable and masked; `migrate` logs one line naming the
+entity and the property, never a value, and carries on. The repair runs in this update and not in
+a versioned migration step, because it has to follow the converters and option classes of the
+release being installed (ADR:2026-11-11-a-data-migration-carries-its-own-logic).
 
 Unmasking keeps the value as it is, because every save then goes through the save entry point.
 Every other conversion keeps the value as it is: values whose options cannot hold a secret, an
@@ -53,8 +71,13 @@ every option and fails when saving refuses one.
 
 ## Consequences
 
-- A stored entity whose connection matches no option cannot be updated, by PUT or PATCH, until
-  the connection is corrected. `SecretsManagerUpdateService` logs and skips such a row on migrate.
+- After `migrate`, a stored value whose only fault was a key no option declares matches its
+  option, so its entity can be updated and its connection tested again. The repair is logged per
+  entity with the property, the dropped keys and the option.
+- A stored entity whose connection still matches no option after `migrate` cannot be updated, by
+  PUT or PATCH, nor tested, until a person corrects the connection, for example by entering a
+  token stored as a list again.
+- An upgrade that skips `migrate` leaves every such value unrepaired until it runs.
 - Masking every leaf also hides fields that are not secrets in such a value. That only affects
   values that are already invalid.
 - Adding an option to a secret-bearing `oneOf` means adding its class to the converter's

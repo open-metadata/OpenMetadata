@@ -16,6 +16,7 @@ package org.openmetadata.service.secrets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +45,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.WorkflowRepository;
+import org.openmetadata.service.secrets.converter.UnmatchedOptions;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
@@ -220,6 +222,7 @@ public class SecretsManagerUpdateService {
   private void updateService(ServiceEntityInterface serviceEntityInterface) {
     ServiceEntityRepository<?, ?> repository =
         connectionTypeRepositoriesMap.get(serviceEntityInterface.getConnection().getClass());
+    Set<String> repairs = new LinkedHashSet<>();
     try {
       ServiceEntityInterface service =
           repository.getDao().findEntityById(serviceEntityInterface.getId(), Include.ALL);
@@ -238,8 +241,10 @@ public class SecretsManagerUpdateService {
                   service.getConnection().getConfig(),
                   service.getServiceType().value(),
                   service.getName(),
-                  repository.getServiceType()));
+                  repository.getServiceType(),
+                  UnmatchedOptions.repairOrRefuse(repairs::add)));
       repository.getDao().update(service);
+      logRepairs("service", service, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn(
           "Service entity {} not found during secrets migration. Skipping.",
@@ -445,13 +450,16 @@ public class SecretsManagerUpdateService {
   }
 
   private void updateIngestionPipeline(IngestionPipeline ingestionPipeline) {
+    Set<String> repairs = new LinkedHashSet<>();
     try {
       IngestionPipeline ingestion =
           ingestionPipelineRepository.getDao().findEntityById(ingestionPipeline.getId());
       // we have to decrypt using the old secrets manager and encrypt again with the new one
       oldSecretManager.decryptIngestionPipeline(ingestion);
-      secretManager.encryptIngestionPipeline(ingestion);
+      secretManager.encryptIngestionPipeline(
+          ingestion, UnmatchedOptions.repairOrRefuse(repairs::add));
       ingestionPipelineRepository.getDao().update(ingestion);
+      logRepairs("ingestion pipeline", ingestion, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn(
           "Ingestion pipeline {} not found during secrets migration. Skipping.",
@@ -462,17 +470,38 @@ public class SecretsManagerUpdateService {
   }
 
   private void updateWorkflow(Workflow workflow) {
+    Set<String> repairs = new LinkedHashSet<>();
     try {
       Workflow workflowObject =
           workflowRepository.getDao().findEntityById(workflow.getId(), Include.ALL);
       // we have to decrypt using the old secrets manager and encrypt again with the new one
       workflowObject = oldSecretManager.decryptWorkflow(workflowObject);
-      workflowObject = secretManager.encryptWorkflow(workflowObject);
+      workflowObject =
+          secretManager.encryptWorkflow(
+              workflowObject, UnmatchedOptions.repairOrRefuse(repairs::add));
       workflowRepository.getDao().update(workflowObject);
+      logRepairs("workflow", workflowObject, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn("Workflow {} not found during secrets migration. Skipping.", workflow.getId());
     } catch (Exception e) {
       throw new SecretsManagerUpdateException(e.getMessage(), e.getCause());
     }
+  }
+
+  /**
+   * A value stored before a secret-bearing {@code oneOf} had to match one option is repaired when
+   * {@code migrate} stores it again, the way editing and saving the connection repairs it. A value
+   * that cannot be repaired fails its row, which stays as it is and is logged by the caller.
+   * ADR:2026-11-19-a-secret-bearing-oneof-value-must-match-one-option
+   */
+  private static void logRepairs(String kind, EntityInterface<?> entity, Set<String> repairs) {
+    repairs.forEach(
+        repair ->
+            LOG.info(
+                "Repaired {} [{}] with id [{}]: {}",
+                kind,
+                entity.getName(),
+                entity.getId(),
+                repair));
   }
 }
