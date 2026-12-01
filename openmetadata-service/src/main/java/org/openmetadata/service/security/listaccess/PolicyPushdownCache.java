@@ -108,6 +108,9 @@ public final class PolicyPushdownCache {
     long serviceGenBefore = ServiceAttributeResolver.generation();
     long policyGenBefore = SubjectCache.policyGeneration();
     long memberGenBefore = SubjectCache.membershipGeneration();
+    long userShardGenBefore = SubjectCache.userPolicyShardGeneration(userName);
+    long policyLoadRevBefore = SubjectCache.policyLoadRevision();
+    long teamSnapshotRevBefore = TeamPolicySnapshot.snapshotRevision();
     PolicyStamp userBefore = SubjectCache.cachedPolicyStamp(userName);
     PolicyStamp teamBefore = TeamPolicySnapshot.cachedSnapshotStamp();
 
@@ -115,13 +118,24 @@ public final class PolicyPushdownCache {
     if (result != null) {
       PolicyStamp userAfter = SubjectCache.cachedPolicyStamp(userName);
       PolicyStamp teamAfter = TeamPolicySnapshot.cachedSnapshotStamp();
+      boolean userStable =
+          userShardGenBefore == SubjectCache.userPolicyShardGeneration(userName)
+              && (userBefore.revision() >= 0
+                  ? userBefore.revision() == userAfter.revision()
+                  : userAfter.revision() < 0
+                      && policyLoadRevBefore == SubjectCache.policyLoadRevision());
+      boolean teamStable =
+          teamBefore.revision() >= 0
+              ? teamBefore.revision() == teamAfter.revision()
+              : teamAfter.revision() < 0
+                  && teamSnapshotRevBefore == TeamPolicySnapshot.snapshotRevision();
       boolean sourcesStable =
           serviceGenBefore == ServiceAttributeResolver.generation()
               && policyGenBefore == SubjectCache.policyGeneration()
               && (!includeMembershipGeneration
                   || memberGenBefore == SubjectCache.membershipGeneration())
-              && (userBefore.revision() < 0 || userBefore.revision() == userAfter.revision())
-              && (teamBefore.revision() < 0 || teamBefore.revision() == teamAfter.revision());
+              && userStable
+              && teamStable;
       if (sourcesStable) {
         long maxExpires = startedAt + SubjectCache.POLICIES_TTL.toNanos();
         long expiresAt =

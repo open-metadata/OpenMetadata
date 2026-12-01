@@ -495,6 +495,81 @@ class PolicyPushdownSoundnessTest {
           staleCompiled,
           freshFromB,
           "Plan compiled across a concurrent revision change must not be cached under the new revision");
+
+      // Scenario 4b: Cold-cache variant — Alice's policy entry was just invalidated (stamp NONE),
+      // loader loads revision A, and a concurrent revoke + reload moves SubjectCache to revision B
+      // before loader finishes. The stale plan from A must NOT be stored stamped with revision B.
+      SubjectCache.invalidateUser("alice");
+      PolicyPushdownCache.invalidateAll();
+      String coldStaleCompiled =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic",
+              aliceSubject,
+              () -> {
+                SubjectCache.getPolicies("alice");
+                SubjectCache.invalidateUser("alice");
+                SubjectCache.getPolicies("alice");
+                return "cold-stale-A-" + loads.incrementAndGet();
+              });
+      String coldFreshFromB =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "cold-fresh-B-" + loads.incrementAndGet());
+      assertNotEquals(
+          coldStaleCompiled,
+          coldFreshFromB,
+          "Cold-cache plan compiled across a concurrent revoke + reload must not be cached under the new revision");
+      // Revision B is now warm before compile, so the next lookup hits the cached B plan.
+      String coldFreshHit =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "unexpected-" + loads.incrementAndGet());
+      assertEquals(coldFreshFromB, coldFreshHit);
+
+      // Scenario 4c: Cold-cache variant where concurrent invalidateUser evicts revision A without
+      // an immediate reload — the stale plan from A must not be cached with an unversioned stamp.
+      SubjectCache.invalidateUser("alice");
+      PolicyPushdownCache.invalidateAll();
+      String evictedStaleCompiled =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic",
+              aliceSubject,
+              () -> {
+                SubjectCache.getPolicies("alice");
+                SubjectCache.invalidateUser("alice");
+                return "evicted-stale-A-" + loads.incrementAndGet();
+              });
+      String postEvictCompiled =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "post-evict-" + loads.incrementAndGet());
+      assertNotEquals(
+          evictedStaleCompiled,
+          postEvictCompiled,
+          "Cold-cache plan evicted before loader returns must not be cached as unversioned");
+
+      // Scenario 4d: Cold TeamPolicySnapshot variant — snapshot starts absent, loader populates
+      // snapshot X, and a concurrent reload installs snapshot Y before loader finishes.
+      TeamPolicySnapshot.resetForTest(clockNanos::get);
+      SubjectCache.getPolicies("alice");
+      PolicyPushdownCache.invalidateAll();
+      String coldTeamStale =
+          PolicyPushdownCache.get(
+              "opensearch:test",
+              aliceSubject,
+              () -> {
+                TeamPolicySnapshot.seedForTest(List.of());
+                TeamPolicySnapshot.seedForTest(List.of());
+                return "cold-team-stale-" + loads.incrementAndGet();
+              });
+      String coldTeamFresh =
+          PolicyPushdownCache.get(
+              "opensearch:test", aliceSubject, () -> "cold-team-fresh-" + loads.incrementAndGet());
+      assertNotEquals(
+          coldTeamStale,
+          coldTeamFresh,
+          "Plan compiled when TeamPolicySnapshot started cold must not be cached under a newer snapshot revision");
+      assertEquals(
+          coldTeamFresh,
+          PolicyPushdownCache.get(
+              "opensearch:test", aliceSubject, () -> "unexpected-" + loads.incrementAndGet()));
     }
   }
 

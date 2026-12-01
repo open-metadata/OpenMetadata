@@ -103,11 +103,17 @@ final class RevocableLoadingCache<V> {
     return shardFor(key).active.getIfPresent(key);
   }
 
+  /** Monotonic invalidation counter for the shard holding {@code key}. */
+  long shardGeneration(String key) {
+    return shardFor(key).generation;
+  }
+
   /** Retires the shard holding {@code key}, whatever case it was written in. */
   void invalidateUser(String key) {
     Shard<V> shard = shardFor(key);
     synchronized (swapLock) {
       shard.active = newCache(capacityOf(shard.index));
+      shard.generation++;
     }
   }
 
@@ -154,6 +160,7 @@ final class RevocableLoadingCache<V> {
   private void replaceAllShards() {
     for (Shard<V> shard : shards) {
       shard.active = newCache(capacityOf(shard.index));
+      shard.generation++;
     }
   }
 
@@ -190,6 +197,7 @@ final class RevocableLoadingCache<V> {
   private static final class Shard<V> {
     private final int index;
     private volatile LoadingCache<String, V> active;
+    private volatile long generation;
 
     private Shard(int index, LoadingCache<String, V> active) {
       this.index = index;

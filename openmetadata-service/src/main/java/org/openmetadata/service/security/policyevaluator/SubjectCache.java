@@ -168,6 +168,19 @@ public class SubjectCache {
     return stamp;
   }
 
+  /**
+   * Monotonic invalidation counter for {@code userName}'s policy shard, bumped on every per-user or
+   * global policy cache invalidation.
+   */
+  public static long userPolicyShardGeneration(String userName) {
+    return userName == null ? 0L : userPoliciesCache.shardGeneration(userName);
+  }
+
+  /** Monotonic counter incremented every time any user's policy context is loaded. */
+  public static long policyLoadRevision() {
+    return POLICY_LOAD_REVISION.get();
+  }
+
   /** Replaces the policies cache clock for deterministic expiry tests. */
   public static void setPoliciesClockForTest(LongSupplier nanoClock) {
     Ticker customTicker =

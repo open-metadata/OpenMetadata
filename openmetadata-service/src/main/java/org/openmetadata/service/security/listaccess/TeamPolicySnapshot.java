@@ -86,6 +86,11 @@ final class TeamPolicySnapshot implements TeamTree {
         : new SubjectCache.PolicyStamp(cached.revision, cached.expiresAtNanos);
   }
 
+  /** Monotonic counter incremented every time a team policy snapshot is created. */
+  static long snapshotRevision() {
+    return SNAPSHOT_REVISION.get();
+  }
+
   static void resetForTest(Ticker activeTicker) {
     ticker = activeTicker;
     snapshots = buildSnapshots(activeTicker);
