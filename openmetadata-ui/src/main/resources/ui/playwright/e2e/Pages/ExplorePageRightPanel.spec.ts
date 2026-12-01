@@ -86,7 +86,7 @@ const PANEL_TABLE = migratedTo.browser(
 const TABLE = migratedTo.browser(TABLE_FLOWS);
 const LINEAGE_DATA = migratedTo.split(
   TABLE_FLOWS,
-  'LineageResourceIT#testGetLineageBothDirections'
+  'LineageBidirectionalIT#bidirectionalSearchEdgeCountMatchesTopology'
 );
 const DQ_STATUS = migratedTo.split(
   TABLE_FLOWS,
