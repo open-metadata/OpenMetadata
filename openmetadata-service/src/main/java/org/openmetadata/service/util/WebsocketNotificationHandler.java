@@ -447,11 +447,12 @@ public class WebsocketNotificationHandler {
   }
 
   public static void sendMoveOperationCompleteNotification(
-      String jobId, UUID userId, EntityInterface<?> entity) {
+      String jobId, SecurityContext securityContext, EntityInterface<?> entity) {
     MoveGlossaryTermMessage message =
         new MoveGlossaryTermMessage(
             jobId, "COMPLETED", entity.getName(), entity.getFullyQualifiedName(), null);
     String jsonMessage = JsonUtils.pojoToJson(message);
+    UUID userId = getUserIdFromSecurityContext(securityContext);
     LOG.info(
         "[AsyncMove] Move operation completed successfully - jobId: {}, userId:{}, entity: {}, ",
         jobId,
@@ -464,12 +465,13 @@ public class WebsocketNotificationHandler {
   }
 
   public static void sendMoveOperationFailedNotification(
-      String jobId, UUID userId, EntityInterface<?> entity, String error) {
+      String jobId, SecurityContext securityContext, EntityInterface<?> entity, String error) {
     MoveGlossaryTermMessage message =
         new MoveGlossaryTermMessage(
             jobId, "FAILED", entity.getName(), entity.getFullyQualifiedName(), error);
     String jsonMessage = JsonUtils.pojoToJson(message);
 
+    UUID userId = getUserIdFromSecurityContext(securityContext);
     LOG.error(
         "[AsyncMove] Move operation failed - jobId: {}, userId:{} ,entity: {}, error: {}",
         jobId,

@@ -9,10 +9,9 @@
 
 ## Context
 `PUT /glossaryTerms/{id}/moveAsync` returns 202 with a `jobId` and reports the outcome only on
-`moveGlossaryTermChannel`. That event is best-effort: it is dropped on a socket reconnect, on a pod
-whose user socket lives elsewhere and no relay is configured, or when the user to notify cannot be
-resolved. The Change Parent dialog waited on the event alone, so a lost event left Save spinning
-forever after the move had succeeded.
+`moveGlossaryTermChannel`. That event is best-effort: it is dropped on a socket reconnect, or on a
+pod whose user socket lives elsewhere and no relay is configured. The Change Parent dialog waited
+on the event alone, so a lost event left Save spinning forever after the move had succeeded.
 
 ## Decision
 - The dialog treats the socket event as best-effort. After a `jobId` it also reads the term every
@@ -24,7 +23,6 @@ forever after the move had succeeded.
   (event, unmount, resubmit) is ignored.
 - If the budget runs out, the dialog closes with a refresh hint and **does not re-enable Save**:
   the move may still be running, and a second Save would start a second move of the same term.
-- The server resolves the user to notify on the request thread, before the job starts.
 
 ## Consequences
 A lost event costs the user at most one poll interval, not a stuck dialog. An unconfirmed move

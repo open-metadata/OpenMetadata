@@ -1365,7 +1365,6 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     GlossaryTerm glossaryTerm =
         repository.get(uriInfo, id, repository.getFields("name"), Include.ALL, false);
     String userName = securityContext.getUserPrincipal().getName();
-    UUID notifyUserId = WebsocketNotificationHandler.resolveUserId(securityContext);
 
     AsyncService.getInstance()
         .executeDatabaseTask(
@@ -1377,10 +1376,10 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
                     GlossaryTerm movedGlossaryTerm =
                         repository.moveGlossaryTerm(id, moveRequest, userName);
                     WebsocketNotificationHandler.sendMoveOperationCompleteNotification(
-                        jobId, notifyUserId, movedGlossaryTerm);
+                        jobId, securityContext, movedGlossaryTerm);
                   } catch (Exception e) {
                     WebsocketNotificationHandler.sendMoveOperationFailedNotification(
-                        jobId, notifyUserId, glossaryTerm, e.getMessage());
+                        jobId, securityContext, glossaryTerm, e.getMessage());
                   }
                 }));
 
