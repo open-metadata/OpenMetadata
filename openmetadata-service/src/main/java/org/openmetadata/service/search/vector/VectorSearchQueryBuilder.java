@@ -391,7 +391,15 @@ public class VectorSearchQueryBuilder {
     }
     sb.append("]}}");
     if (!nullOrEmpty(rbacFilterJson)) {
+      // Fail closed on chunk docs written before CHUNK_DOC_VERSION carried the full RBAC field set
+      // (policyTags, domains.{id,fullyQualifiedName}, owners.type, reviewers.id, service.id):
+      // admit only v9+ chunks or entity-index docs (which carry id.keyword and have no docVersion).
       sb.append(',').append(rbacFilterJson);
+      sb.append(",{\"bool\":{\"should\":[{\"range\":{\"docVersion\":{\"gte\":")
+          .append(VectorDocBuilder.CHUNK_DOC_VERSION)
+          .append(
+              "}}},{\"bool\":{\"must\":[{\"exists\":{\"field\":\"id.keyword\"}}],"
+                  + "\"must_not\":[{\"exists\":{\"field\":\"docVersion\"}}]}}]}}");
     }
     sb.append(']');
   }

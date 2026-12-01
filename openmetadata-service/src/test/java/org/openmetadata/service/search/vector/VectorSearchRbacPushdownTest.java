@@ -25,15 +25,30 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.Container;
+import org.openmetadata.schema.entity.data.DashboardDataModel;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.MlModel;
+import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.SearchIndex;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.APISchema;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.ContainerDataModel;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Field;
+import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.MlFeature;
+import org.openmetadata.schema.type.MlFeatureSource;
+import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.Task;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
@@ -228,29 +243,294 @@ class VectorSearchRbacPushdownTest {
             .path("filter")
             .path("bool")
             .path("filter");
-    assertEquals(2, osFilters.size(), "Memory visibility at [0] and RBAC AST at [1]");
+    assertEquals(3, osFilters.size(), "Memory visibility [0], RBAC AST [1], docVersion guard [2]");
     assertTrue(osFilters.get(0).toString().contains(Entity.CONTEXT_MEMORY));
     assertTrue(osFilters.get(1).toString().contains(domainId.toString()));
+    assertDocVersionGuard(osFilters.get(2));
 
     JsonNode osClause =
         MAPPER.readTree(
             VectorSearchQueryBuilder.buildQueryClause(vector, params, Set.of(), osFilter));
     assertEquals(
-        2,
+        3,
         osClause.path("knn").path("embedding").path("filter").path("bool").path("filter").size());
 
     JsonNode esBody =
         MAPPER.readTree(
             VectorSearchQueryBuilder.buildNativeESQuery(vector, params, 2, Set.of(), esFilter));
     JsonNode esFilters = esBody.path("knn").path("filter").path("bool").path("filter");
-    assertEquals(2, esFilters.size(), "Memory visibility at [0] and RBAC AST at [1]");
+    assertEquals(3, esFilters.size(), "Memory visibility [0], RBAC AST [1], docVersion guard [2]");
     assertTrue(esFilters.get(1).toString().contains(domainId.toString()));
+    assertDocVersionGuard(esFilters.get(2));
 
     JsonNode esClause =
         MAPPER.readTree(
             VectorSearchQueryBuilder.buildNativeESQueryClause(
                 vector, params, 2, Set.of(), esFilter));
-    assertEquals(2, esClause.path("knn").path("filter").path("bool").path("filter").size());
+    assertEquals(3, esClause.path("knn").path("filter").path("bool").path("filter").size());
+  }
+
+  @Test
+  void preV9ChunksFailClosedUnderDenyPolicyWhileV9ChunksAndLegacyEntityDocsPass() throws Exception {
+    User user = new User().withId(UUID.randomUUID()).withName("analyst").withIsAdmin(false);
+    Rule allowAll =
+        new Rule()
+            .withName("allow-all")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC));
+    Rule denyPii =
+        new Rule()
+            .withName("deny-pii")
+            .withEffect(Rule.Effect.DENY)
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withCondition("matchAnyTag('PII.Sensitive')");
+
+    SubjectContext subject = subjectWithRules(user, List.of(allowAll, denyPii));
+    VectorSearchParameters params =
+        new VectorSearchParameters("ssn", Map.of(), 10, 0, 50, 0.0, null, subject, null);
+
+    String osFilter = VectorSearchRbacFilter.forOpenSearch(params);
+    String esFilter = VectorSearchRbacFilter.forElastic(params);
+    assertNotNull(osFilter);
+    assertNotNull(esFilter);
+
+    JsonNode osFilters =
+        MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.build(
+                    new float[] {0.1f, 0.2f}, params, Set.of(), osFilter))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("filter");
+    JsonNode esFilters =
+        MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQuery(
+                    new float[] {0.1f, 0.2f}, params, 2, Set.of(), esFilter))
+            .path("knn")
+            .path("filter")
+            .path("bool")
+            .path("filter");
+
+    for (JsonNode filters : List.of(osFilters, esFilters)) {
+      assertEquals(3, filters.size());
+      JsonNode versionGuard = filters.get(2);
+      assertDocVersionGuard(versionGuard);
+
+      // Stored v8 chunk (docVersion=8, no policyTags, no id): excluded fail-closed until restamped
+      assertFalse(
+          matchesDocVersionGuard(versionGuard, Map.of("docVersion", 8, "parentId", "table-1")),
+          "Pre-v9 chunk doc must be excluded under DENY policy");
+      // Ultra-old pre-docVersion chunk (no docVersion, no id): excluded fail-closed
+      assertFalse(
+          matchesDocVersionGuard(versionGuard, Map.of("parentId", "table-1")),
+          "Pre-docVersion chunk without id must be excluded under DENY policy");
+      // Restamped v9 chunk: admitted by version guard (then filtered by RBAC must_not policyTags)
+      assertTrue(
+          matchesDocVersionGuard(
+              versionGuard,
+              Map.of("docVersion", VectorDocBuilder.CHUNK_DOC_VERSION, "parentId", "table-1")),
+          "v9 chunk must pass version guard");
+      // Legacy entity doc (no docVersion, has id.keyword): admitted by version guard
+      assertTrue(
+          matchesDocVersionGuard(versionGuard, Map.of("id.keyword", "table-1")),
+          "Legacy entity doc must pass version guard");
+    }
+  }
+
+  @Test
+  void removingReviewerTriggersZeroEmbeddingRestampWithoutChangingTextFingerprint() {
+    UUID reviewerId = UUID.randomUUID();
+    GlossaryTerm term =
+        new GlossaryTerm()
+            .withId(UUID.randomUUID())
+            .withName("Revenue")
+            .withFullyQualifiedName("Business.Revenue")
+            .withDescription("Recognized revenue definition")
+            .withReviewers(
+                List.of(
+                    new EntityReference()
+                        .withId(reviewerId)
+                        .withName("alice")
+                        .withType(Entity.USER)));
+
+    String originalTextFp = VectorDocBuilder.computeFingerprintForEntity(term);
+    String originalAccessFp = VectorDocBuilder.computeAccessFingerprint(term);
+    ChunkSetStore.ChunkHeader v9Header =
+        new ChunkSetStore.ChunkHeader(
+            originalTextFp,
+            1,
+            VectorDocBuilder.CHUNK_DOC_VERSION,
+            null,
+            null,
+            new ChunkSetStore.MemoryKind(null, null, false),
+            originalAccessFp);
+
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.NONE,
+        AbstractVectorIndexService.chunkRefresh(term, originalTextFp, v9Header));
+
+    // Revoking reviewer does NOT alter embedded text fingerprint, so it must trigger RESTAMP
+    // (reusing stored embeddings) rather than NONE (stale leak) or REEMBED (paid re-embed).
+    term.setReviewers(List.of());
+    String afterRevokeTextFp = VectorDocBuilder.computeFingerprintForEntity(term);
+    String afterRevokeAccessFp = VectorDocBuilder.computeAccessFingerprint(term);
+    assertEquals(originalTextFp, afterRevokeTextFp);
+    assertFalse(originalAccessFp.equals(afterRevokeAccessFp));
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.RESTAMP,
+        AbstractVectorIndexService.chunkRefresh(term, afterRevokeTextFp, v9Header));
+
+    // A chunk written without accessFingerprint also triggers RESTAMP.
+    ChunkSetStore.ChunkHeader missingAccessHeader =
+        new ChunkSetStore.ChunkHeader(
+            afterRevokeTextFp,
+            1,
+            VectorDocBuilder.CHUNK_DOC_VERSION,
+            null,
+            null,
+            new ChunkSetStore.MemoryKind(null, null, false),
+            null);
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.RESTAMP,
+        AbstractVectorIndexService.chunkRefresh(term, afterRevokeTextFp, missingAccessHeader));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void vectorDocBuilderProjectsNestedChildOnlyPolicyTagsForAllSupportedEntityTypes() {
+    TagLabel pii = new TagLabel().withTagFQN("PII.Sensitive");
+    StubEmbeddingClient embeddings = new StubEmbeddingClient();
+
+    Pipeline pipeline =
+        new Pipeline()
+            .withId(UUID.randomUUID())
+            .withName("etl_orders")
+            .withDescription("Orders ETL")
+            .withTasks(List.of(new Task().withName("extract_ssn").withTags(List.of(pii))));
+
+    Topic topic =
+        new Topic()
+            .withId(UUID.randomUUID())
+            .withName("orders_events")
+            .withDescription("Orders events")
+            .withMessageSchema(
+                new MessageSchema()
+                    .withSchemaFields(
+                        List.of(
+                            new Field()
+                                .withName("payload")
+                                .withChildren(
+                                    List.of(new Field().withName("ssn").withTags(List.of(pii)))))));
+
+    Container container =
+        new Container()
+            .withId(UUID.randomUUID())
+            .withName("raw_bucket")
+            .withDescription("Raw bucket")
+            .withDataModel(
+                new ContainerDataModel()
+                    .withColumns(
+                        List.of(
+                            new Column()
+                                .withName("ssn")
+                                .withDataType(ColumnDataType.STRING)
+                                .withTags(List.of(pii)))));
+
+    DashboardDataModel dataModel =
+        new DashboardDataModel()
+            .withId(UUID.randomUUID())
+            .withName("orders_model")
+            .withDescription("Orders model")
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("ssn")
+                        .withDataType(ColumnDataType.STRING)
+                        .withTags(List.of(pii))));
+
+    MlModel mlModel =
+        new MlModel()
+            .withId(UUID.randomUUID())
+            .withName("churn_model")
+            .withDescription("Churn model")
+            .withMlFeatures(
+                List.of(
+                    new MlFeature()
+                        .withName("customer_feature")
+                        .withFeatureSources(
+                            List.of(
+                                new MlFeatureSource().withName("src").withTags(List.of(pii))))));
+
+    SearchIndex searchIndex =
+        new SearchIndex()
+            .withId(UUID.randomUUID())
+            .withName("orders_index")
+            .withDescription("Orders index")
+            .withFields(
+                List.of(
+                    new SearchIndexField()
+                        .withName("customer")
+                        .withChildren(
+                            List.of(
+                                new SearchIndexField().withName("ssn").withTags(List.of(pii))))));
+
+    APIEndpoint endpoint =
+        new APIEndpoint()
+            .withId(UUID.randomUUID())
+            .withName("get_order")
+            .withDescription("Get order")
+            .withResponseSchema(
+                new APISchema()
+                    .withSchemaFields(List.of(new Field().withName("ssn").withTags(List.of(pii)))));
+
+    for (var entity :
+        List.of(pipeline, topic, container, dataModel, mlModel, searchIndex, endpoint)) {
+      List<Map<String, Object>> docs = VectorDocBuilder.fromEntity(entity, embeddings);
+      assertFalse(docs.isEmpty(), entity.getName());
+      for (Map<String, Object> doc : docs) {
+        List<String> policyTags = (List<String>) doc.get("policyTags");
+        assertNotNull(policyTags, "policyTags must be populated for " + entity.getName());
+        assertTrue(
+            policyTags.contains("PII.Sensitive"),
+            "Child-only PII.Sensitive tag missing from policyTags for " + entity.getName());
+        assertNotNull(doc.get(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD));
+      }
+    }
+
+    // Removing the task-only tag changes accessFingerprint and triggers zero-embedding RESTAMP.
+    String fpWithTag = VectorDocBuilder.computeAccessFingerprint(pipeline);
+    pipeline.getTasks().getFirst().setTags(List.of());
+    String fpWithoutTag = VectorDocBuilder.computeAccessFingerprint(pipeline);
+    assertFalse(fpWithTag.equals(fpWithoutTag));
+  }
+
+  private static void assertDocVersionGuard(JsonNode versionGuard) {
+    JsonNode should = versionGuard.path("bool").path("should");
+    assertEquals(2, should.size(), versionGuard.toString());
+    assertEquals(
+        VectorDocBuilder.CHUNK_DOC_VERSION,
+        should.get(0).path("range").path("docVersion").path("gte").asInt());
+    assertEquals(
+        "id.keyword",
+        should.get(1).path("bool").path("must").get(0).path("exists").path("field").asText());
+    assertEquals(
+        "docVersion",
+        should.get(1).path("bool").path("must_not").get(0).path("exists").path("field").asText());
+  }
+
+  private static boolean matchesDocVersionGuard(JsonNode versionGuard, Map<String, Object> doc) {
+    JsonNode should = versionGuard.path("bool").path("should");
+    int minVersion = should.get(0).path("range").path("docVersion").path("gte").asInt();
+    Object docVersion = doc.get("docVersion");
+    boolean branch1 = docVersion instanceof Number num && num.intValue() >= minVersion;
+    boolean branch2 = doc.containsKey("id.keyword") && docVersion == null;
+    return branch1 || branch2;
   }
 
   @Test
@@ -280,8 +560,9 @@ class VectorSearchRbacPushdownTest {
     JsonNode clause = MAPPER.readTree(service.knnQueryClause(new float[] {0.1f, 0.2f}, params));
     JsonNode filters =
         clause.path("knn").path("embedding").path("filter").path("bool").path("filter");
-    assertEquals(2, filters.size());
+    assertEquals(3, filters.size());
     assertTrue(filters.get(1).has("match_none"), filters.toString());
+    assertDocVersionGuard(filters.get(2));
   }
 
   @Test
@@ -378,8 +659,9 @@ class VectorSearchRbacPushdownTest {
             .path("filter")
             .path("bool")
             .path("filter");
-    assertEquals(2, filters.size());
+    assertEquals(3, filters.size());
     assertTrue(filters.get(1).toString().contains(domainId.toString()), filters.toString());
+    assertDocVersionGuard(filters.get(2));
   }
 
   private static SubjectContext subjectWithRules(User user, List<Rule> rules) {

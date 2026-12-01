@@ -57,29 +57,38 @@ class OpenSearchVectorServiceTest {
   void contentChangesReembedWhileFilterAndMappingChangesRestampStoredVectors() {
     ContextMemory memory = refreshableMemory();
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(memory);
     int current = VectorDocBuilder.CHUNK_DOC_VERSION;
 
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(AbstractVectorIndexService.ChunkRefresh.REEMBED, refresh(memory, null));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.REEMBED,
-        refresh(memory, header("stale", current, "Approved", "unanchored")));
+        refresh(memory, header("stale", current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current - 1, "Approved", "unanchored")));
+        refresh(
+            memory,
+            header(fingerprint, current - 1, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Deprecated", "unanchored")));
+        refresh(
+            memory,
+            header(fingerprint, current, "Deprecated", "unanchored", MEMORY_KIND, accessFp)));
     UUID anchorId = UUID.randomUUID();
     memory.setPrimaryEntity(new EntityReference().withId(anchorId).withType("table"));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        refresh(memory, header(fingerprint, current, "Approved", anchorId.toString())));
+        refresh(
+            memory,
+            header(fingerprint, current, "Approved", anchorId.toString(), MEMORY_KIND, accessFp)));
   }
 
   /**
@@ -90,21 +99,24 @@ class OpenSearchVectorServiceTest {
   void aNewKindRestampsTheChunksWithoutReembedding() {
     ContextMemory memory = refreshableMemory();
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(memory);
     int current = VectorDocBuilder.CHUNK_DOC_VERSION;
 
     memory.withPinned(true);
     assertEquals(fingerprint, VectorDocBuilder.computeFingerprintForEntity(memory));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
 
     memory.withPinned(false).withMemoryType(ContextMemoryType.PREFERENCE);
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored", null)),
+        refresh(memory, header(fingerprint, current, "Approved", "unanchored", null, accessFp)),
         "a chunk stamped before the kind existed is restamped");
   }
 
@@ -112,10 +124,13 @@ class OpenSearchVectorServiceTest {
   void filterMetadataOnlyAppliesToMemoryChunks() {
     Table table = new Table().withId(UUID.randomUUID()).withName("orders");
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(table);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(table);
 
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        refresh(table, header(fingerprint, VectorDocBuilder.CHUNK_DOC_VERSION, null, null, null)));
+        refresh(
+            table,
+            header(fingerprint, VectorDocBuilder.CHUNK_DOC_VERSION, null, null, null, accessFp)));
   }
 
   /**
@@ -416,19 +431,15 @@ class OpenSearchVectorServiceTest {
         entity, VectorDocBuilder.computeFingerprintForEntity(entity), header);
   }
 
-  /** A header stamped with the kind {@link #refreshableMemory} has. */
-  private static ChunkSetStore.ChunkHeader header(
-      String fingerprint, int docVersion, String status, String anchorId) {
-    return header(fingerprint, docVersion, status, anchorId, MEMORY_KIND);
-  }
-
   private static ChunkSetStore.ChunkHeader header(
       String fingerprint,
       int docVersion,
       String status,
       String anchorId,
-      ChunkSetStore.MemoryKind kind) {
-    return new ChunkSetStore.ChunkHeader(fingerprint, 1, docVersion, status, anchorId, kind);
+      ChunkSetStore.MemoryKind kind,
+      String accessFingerprint) {
+    return new ChunkSetStore.ChunkHeader(
+        fingerprint, 1, docVersion, status, anchorId, kind, accessFingerprint);
   }
 
   private static final ChunkSetStore.MemoryKind MEMORY_KIND =
@@ -472,12 +483,15 @@ class OpenSearchVectorServiceTest {
             .withAnswer("Yes, use upper case keywords.")
             .withEntityStatus(ContextMemoryStatus.APPROVED);
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(memory);
     mockOpenSearchResponse(
         "{\"docs\":[{\"found\":true,\"_source\":{\"fingerprint\":\""
             + fingerprint
             + "\",\"chunkCount\":1,\"docVersion\":"
             + VectorDocBuilder.CHUNK_DOC_VERSION
-            + ",\"entityStatus\":\"Approved\",\"anchorId\":\"unanchored\""
+            + ",\"accessFingerprint\":\""
+            + accessFp
+            + "\",\"entityStatus\":\"Approved\",\"anchorId\":\"unanchored\""
             + ",\"memoryScope\":"
             + jsonString(ContextMemoryIndex.memoryScopeValue(memory))
             + ",\"memoryType\":"
@@ -486,7 +500,8 @@ class OpenSearchVectorServiceTest {
 
     vectorService.updateEntityEmbeddingChunks(memory, "chunkIndex");
 
-    // One read and nothing else: a header matching the memory's status, anchor and kind is current.
+    // One read and nothing else: a header matching the memory's status, anchor, kind, and access
+    // fingerprint is current.
     ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
         ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
     verify(mockGenericClient).execute(captor.capture());
@@ -498,6 +513,7 @@ class OpenSearchVectorServiceTest {
             "fingerprint",
             "chunkCount",
             "docVersion",
+            VectorDocBuilder.ACCESS_FINGERPRINT_FIELD,
             ContextMemoryIndex.FIELD_STATUS,
             ContextMemoryIndex.FIELD_ANCHOR_ID,
             ContextMemoryIndex.FIELD_MEMORY_SCOPE,
@@ -1105,6 +1121,12 @@ class OpenSearchVectorServiceTest {
     assertEquals("keyword", body.path("properties").path("memoryType").path("type").asText());
     assertEquals("boolean", body.path("properties").path("pinned").path("type").asText());
     assertEquals("keyword", body.path("properties").path("policyTags").path("type").asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD)
+            .path("type")
+            .asText());
     assertEquals(
         "keyword",
         body.path("properties")

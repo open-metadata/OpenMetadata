@@ -61,6 +61,8 @@ public class VectorDocBuilder {
    */
   public static final int CHUNK_DOC_VERSION = 9;
 
+  public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
+
   /**
    * Upper bound on the denormalized {@code description} copied onto each chunk doc. The full body
    * text is already embedded and searchable via {@code textToEmbed}; the {@code description} field
@@ -405,12 +407,11 @@ public class VectorDocBuilder {
     if (!reviewers.isEmpty()) {
       fields.put("reviewers", reviewers);
     }
-    if (entity instanceof Table table) {
-      List<String> policyTags = SearchIndexUtils.policyTagFqns(table);
-      if (!policyTags.isEmpty()) {
-        fields.put("policyTags", policyTags);
-      }
+    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
+    if (!policyTags.isEmpty()) {
+      fields.put("policyTags", policyTags);
     }
+    fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
     addReferenceField(fields, entity, "service", "getService");
     addReferenceField(fields, entity, "database", "getDatabase");
     addReferenceField(fields, entity, "databaseSchema", "getDatabaseSchema");
@@ -703,6 +704,97 @@ public class VectorDocBuilder {
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
     String metaLight = buildMetaLightText(entity, entity.getEntityReference().getType());
     return TextChunkManager.computeFingerprint(metaLight + "|" + body + shareConfigPart(entity));
+  }
+
+  /**
+   * Hash of every RBAC-relevant metadata field materialized onto a chunk document, tracked
+   * separately from the text embedding {@code fingerprint} so revoking a reviewer, changing an
+   * owner/domain, or tagging a child column/task/schema field triggers a zero-embedding {@code
+   * RESTAMP} instead of leaving stale authorization metadata on v9 chunks.
+   */
+  public static String computeAccessFingerprint(EntityInterface<?> entity) {
+    EntityReference ref = entity.getEntityReference();
+    StringBuilder sb = new StringBuilder(256);
+    sb.append(ref == null ? "" : stringOrEmpty(ref.getType()))
+        .append('|')
+        .append(Boolean.TRUE.equals(entity.getDeleted()))
+        .append('|')
+        .append(stringOrEmpty(extractServiceType(entity)))
+        .append('|')
+        .append(stringOrEmpty(extractServiceId(entity)))
+        .append('|')
+        .append(stringOrEmpty(extractTierLabel(entity)))
+        .append('|')
+        .append(stringOrEmpty(extractCertificationLabel(entity)))
+        .append('|')
+        .append(sortedOwnerTuples(entity))
+        .append('|')
+        .append(sortedDomainTuples(entity))
+        .append('|')
+        .append(sortedReviewerIds(entity))
+        .append('|')
+        .append(sortedPolicyTagFqns(entity));
+    return TextChunkManager.computeFingerprint(sb.toString());
+  }
+
+  private static String extractServiceId(EntityInterface<?> entity) {
+    String id = null;
+    try {
+      Method method = entity.getClass().getMethod("getService");
+      Object result = method.invoke(entity);
+      if (result instanceof EntityReference ref && ref.getId() != null) {
+        id = ref.getId().toString();
+      }
+    } catch (ReflectiveOperationException ignored) {
+      // Expected for entity types without a parent service reference.
+    }
+    return id;
+  }
+
+  private static String sortedOwnerTuples(EntityInterface<?> entity) {
+    List<EntityReference> owners =
+        entity.getOwners() != null ? entity.getOwners() : Collections.emptyList();
+    return owners.stream()
+        .map(
+            owner ->
+                (owner.getId() == null ? "" : owner.getId().toString())
+                    + ":"
+                    + stringOrEmpty(owner.getType())
+                    + ":"
+                    + stringOrEmpty(owner.getName()))
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  private static String sortedDomainTuples(EntityInterface<?> entity) {
+    List<EntityReference> domains =
+        entity.getDomains() != null ? entity.getDomains() : Collections.emptyList();
+    return domains.stream()
+        .map(
+            domain ->
+                (domain.getId() == null ? "" : domain.getId().toString())
+                    + ":"
+                    + stringOrEmpty(domain.getFullyQualifiedName())
+                    + ":"
+                    + stringOrEmpty(domain.getName()))
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  private static String sortedReviewerIds(EntityInterface<?> entity) {
+    List<EntityReference> reviewers =
+        entity.getReviewers() != null ? entity.getReviewers() : Collections.emptyList();
+    return reviewers.stream()
+        .map(reviewer -> reviewer.getId() == null ? "" : reviewer.getId().toString())
+        .filter(id -> !id.isEmpty())
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  private static String sortedPolicyTagFqns(EntityInterface<?> entity) {
+    return SearchIndexUtils.policyTagFqns(entity).stream()
+        .sorted()
+        .collect(Collectors.joining(","));
   }
 
   /**

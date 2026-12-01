@@ -1587,6 +1587,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         List.of(
             "parentId",
             "fingerprint",
+            VectorDocBuilder.ACCESS_FINGERPRINT_FIELD,
             "entityType",
             "fullyQualifiedName",
             "serviceType",
@@ -1858,10 +1859,16 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     ChunkRefresh refresh = ChunkRefresh.NONE;
     if (header == null || !fingerprint.equals(header.fingerprint())) {
       refresh = ChunkRefresh.REEMBED;
-    } else if (docVersionStale(header) || memoryFilterChanged(entity, header)) {
+    } else if (docVersionStale(header)
+        || memoryFilterChanged(entity, header)
+        || accessMetadataChanged(entity, header)) {
       refresh = ChunkRefresh.RESTAMP;
     }
     return refresh;
+  }
+
+  private static boolean accessMetadataChanged(EntityInterface<?> entity, ChunkHeader header) {
+    return !VectorDocBuilder.computeAccessFingerprint(entity).equals(header.accessFingerprint());
   }
 
   // Status and anchor gate memory visibility, and the kind narrows a filtered recall; none of them
