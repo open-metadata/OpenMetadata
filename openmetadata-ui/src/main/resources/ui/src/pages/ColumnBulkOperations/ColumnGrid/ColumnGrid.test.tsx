@@ -11,9 +11,16 @@
  *  limitations under the License.
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { SOCKET_EVENTS } from '../../../constants/constants';
 import { ColumnGridResponse } from '../../../generated/api/data/columnGridResponse';
+import {
+  LabelType,
+  State,
+  TagLabel,
+  TagSource,
+} from '../../../generated/type/tagLabel';
 import {
   bulkUpdateColumnsAsync,
   CSVImportResponse,
@@ -44,6 +51,56 @@ jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
   showSuccessToast: jest.fn(),
 }));
+
+const mockOrderKeyTerm: TagLabel = {
+  tagFQN: 'Glossary.OrderKey',
+  source: TagSource.Glossary,
+  labelType: LabelType.Manual,
+  state: State.Confirmed,
+};
+
+// The block editor and the glossary picker cannot be typed into in jsdom.
+jest.mock('../../../components/common/RichTextEditor/RichTextEditor', () =>
+  React.forwardRef(
+    (
+      {
+        initialValue,
+        onTextChange,
+      }: { initialValue?: string; onTextChange?: () => void },
+      ref: React.Ref<unknown>
+    ) => {
+      const inputRef = React.useRef<HTMLTextAreaElement>(null);
+      React.useImperativeHandle(ref, () => ({
+        getEditorContent: () => inputRef.current?.value ?? '',
+      }));
+
+      return (
+        <textarea
+          data-testid="description-editor"
+          defaultValue={initialValue}
+          ref={inputRef}
+          onChange={() => onTextChange?.()}
+        />
+      );
+    }
+  )
+);
+
+jest.mock(
+  '../../../components/common/GlossaryTermPicker/GlossaryTermPicker',
+  () =>
+    jest
+      .fn()
+      .mockImplementation(
+        ({ onChange }: { onChange: (terms: TagLabel[]) => void }) => (
+          <button
+            data-testid="glossary-terms-picker"
+            onClick={() => onChange([mockOrderKeyTerm])}>
+            glossary
+          </button>
+        )
+      )
+);
 
 const mockGetColumnGrid = getColumnGrid as jest.MockedFunction<
   typeof getColumnGrid
@@ -247,7 +304,7 @@ describe('ColumnGrid column name click', () => {
     expect(screen.getByTestId('edit-button-disabled')).toBeInTheDocument();
   });
 
-  it('updates only the clicked group and keeps the checked rows checked', async () => {
+  it('sends every drawer edit to the clicked group only and keeps the checked rows checked', async () => {
     mockGetColumnGrid.mockResolvedValue(GRID_WITH_GROUP);
     mockBulkUpdateColumnsAsync.mockResolvedValue({
       jobId: 'job-1',
@@ -275,6 +332,10 @@ describe('ColumnGrid column name click', () => {
         .querySelector('input') as Element,
       { target: { value: 'Order' } }
     );
+    fireEvent.change(screen.getByTestId('description-editor'), {
+      target: { value: 'Order key' },
+    });
+    fireEvent.click(screen.getByTestId('glossary-terms-picker'));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'label.update' }));
     });
@@ -285,11 +346,15 @@ describe('ColumnGrid column name click', () => {
           columnFQN: 'svc.db.schema.orders.order_id',
           entityType: 'table',
           displayName: 'Order',
+          description: 'Order key',
+          tags: [mockOrderKeyTerm],
         },
         {
           columnFQN: 'svc.db.schema.payments.order_id',
           entityType: 'table',
           displayName: 'Order',
+          description: 'Order key',
+          tags: [mockOrderKeyTerm],
         },
       ],
     });
@@ -323,11 +388,15 @@ describe('ColumnGrid column name click', () => {
     fireEvent.change(getDisplayNameInput() as Element, {
       target: { value: 'Order' },
     });
+    fireEvent.change(screen.getByTestId('description-editor'), {
+      target: { value: 'Order key' },
+    });
     fireEvent.click(screen.getByTestId('cancel-btn'));
     fireEvent.click(screen.getByTestId('edit-button'));
 
     expect(await screen.findByDisplayValue('customer_id')).toBeInTheDocument();
     expect(getDisplayNameInput()).toHaveValue('');
+    expect(screen.getByTestId('description-editor')).toHaveValue('');
 
     fireEvent.click(screen.getByTestId('cancel-btn'));
     await openOrderIdDrawer();

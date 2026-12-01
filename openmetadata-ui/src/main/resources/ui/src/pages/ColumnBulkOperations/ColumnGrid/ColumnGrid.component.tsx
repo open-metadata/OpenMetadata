@@ -2398,10 +2398,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   const drawerCount = useMemo(
     () =>
       drawerRowIds
-        ? Math.max(
-            0,
-            drawerRowIds.size - drawerRowsData.filter(isGroupParentRow).length
-          )
+        ? drawerRowIds.size - drawerRowsData.filter(isGroupParentRow).length
         : selectedCount,
     [drawerRowIds, drawerRowsData, selectedCount]
   );
