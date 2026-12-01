@@ -235,7 +235,7 @@ class TaskWorkflowHandlerTest {
       when(taskRepository.getFields(anyString())).thenReturn(fields);
 
       TaskWorkflowHandler.getInstance()
-          .resolveTask(task, null, type, newValue, comment, null, "alice");
+          .resolveTask(task, null, type, newValue, null, comment, "alice");
     }
   }
 
