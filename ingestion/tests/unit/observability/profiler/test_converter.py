@@ -859,3 +859,51 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
             assert processor(min_int128) == Decimal(min_int128)
             assert processor(12.5) == 12.5
             assert processor(None) is None
+
+
+def test_mysql_mapper_reads_year_and_bit_instead_of_undetermined():
+    """MySQL YEAR and BIT had no entry in the common map, so their samples were stored
+    as OPENMETADATA_UNDETERMIND[...]. The MySQL mapper uses the dialect's own types."""
+    from sqlalchemy.dialects import mysql
+
+    from metadata.profiler.orm.converter.mysql.converter import MySQLMapTypes, MySQLTime
+
+    mapper = converter_registry[DatabaseServiceType.Mysql]()
+    assert isinstance(mapper, MySQLMapTypes)
+    for data_type, sqa_type in (
+        (DataType.YEAR, mysql.YEAR),
+        (DataType.BIT, mysql.BIT),
+        (DataType.TIME, MySQLTime),
+    ):
+        assert mapper.return_custom_type(Column(name="c", dataType=data_type), DatabaseServiceType.Mysql) is sqa_type
+        assert mapper.map_sqa_to_om_types()[sqa_type] == {data_type}
+    # Other dialects keep the common map.
+    assert MySQLMapTypes._TYPE_MAP is not CommonMapTypes._TYPE_MAP
+    assert CommonMapTypes._TYPE_MAP[DataType.TIME] is sqlalchemy.TIME
+    assert DataType.YEAR not in CommonMapTypes._TYPE_MAP
+    assert DataType.BIT not in CommonMapTypes._TYPE_MAP
+
+
+def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
+    """MIN/MAX of a MySQL TIME column compile to TIME_TO_SEC and return an int while the
+    expression keeps the TIME type. SQLAlchemy's MySQL TIME reader failed on that int
+    ('int' object has no attribute 'microseconds') and every static metric of the column was lost."""
+    from datetime import time, timedelta
+
+    from sqlalchemy.dialects.mysql import TIME
+
+    from metadata.profiler.orm.converter.mysql.converter import MySQLTime
+
+    dialect = MySQLDialect_pymysql()
+    time_type = dialect.type_descriptor(MySQLTime())
+    assert isinstance(time_type, MySQLTime)
+    assert isinstance(time_type, TIME)  # MinFn/MaxFn still compile TIME_TO_SEC for it
+
+    process = time_type.result_processor(dialect, None)
+    assert process(45296) == 45296
+    assert process(None) is None
+    assert process(timedelta(hours=12, minutes=34, seconds=56)) == time(12, 34, 56)
+
+    column = sqlalchemy.Column("time_col", MySQLTime())
+    for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):
+        assert sql in str(metric(column).fn().compile(dialect=dialect))
