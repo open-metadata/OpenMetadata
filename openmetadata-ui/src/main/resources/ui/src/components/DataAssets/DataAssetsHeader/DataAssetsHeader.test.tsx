@@ -21,6 +21,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AUTO_PILOT_APP_NAME } from '../../../constants/Applications.constant';
+import { HeaderPropertyId } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import {
@@ -50,6 +51,7 @@ import {
   formatDateTimeLong,
 } from '../../../utils/date-time/DateTimeUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { getDataAssetsHeaderInfo } from '../../../utils/DataAssetsHeader.utils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -482,7 +484,44 @@ describe('DataAssetsHeader component', () => {
     );
   });
 
-  it('hides the source update time when the source never reported one', () => {
+  it.each([
+    [false, false, false],
+    [true, false, true],
+    [false, true, true],
+  ])(
+    'with ViewUsage %s on the customize page %s, shows an empty Usage cell: %s',
+    (canViewUsage, isCustomizedView, isShown) => {
+      (getDataAssetsHeaderInfo as jest.Mock).mockReturnValueOnce({
+        breadcrumbs: [],
+        extraInfo: [
+          {
+            id: HeaderPropertyId.Usage,
+            label: 'label.usage',
+            isEmpty: true,
+            isReadOnly: true,
+            content: null,
+          },
+        ],
+      });
+
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          isCustomizedView={isCustomizedView}
+          permissions={{
+            ...DEFAULT_ENTITY_PERMISSION,
+            ViewUsage: canViewUsage,
+          }}
+        />
+      );
+
+      expect(screen.queryByTestId('header-property-usage') !== null).toBe(
+        isShown
+      );
+    }
+  );
+
+  it('shows a dash for the source update time when the source never reported one', () => {
     render(
       <DataAssetsHeader
         {...mockProps}
@@ -494,8 +533,8 @@ describe('DataAssetsHeader component', () => {
     );
 
     expect(
-      screen.queryByText('label.updated-at-source')
-    ).not.toBeInTheDocument();
+      screen.getByTestId('header-property-sourceUpdatedAt')
+    ).toHaveTextContent('label.updated-at-source--');
     expect(screen.queryByTestId('source-updated-at')).not.toBeInTheDocument();
   });
 

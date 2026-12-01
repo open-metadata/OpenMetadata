@@ -75,9 +75,9 @@ export const getPinnedHeaderProperties = (
 };
 
 /**
- * The properties the header draws. An empty read-only property has nothing to
- * fill in, so it never shows; an empty editable one shows unless the header
- * hides empty properties.
+ * The properties the header draws. An empty one shows (as Add, or as a dash
+ * when nobody can fill it in) unless the header hides empty properties, so
+ * every pinned property keeps its place on every entity.
  */
 export const getShownHeaderProperties = (
   properties: HeaderProperty[],
@@ -86,7 +86,7 @@ export const getShownHeaderProperties = (
   const showEmpty = entityHeader.showEmptyProperties ?? true;
 
   return getPinnedHeaderProperties(properties, entityHeader).filter(
-    ({ isEmpty, isReadOnly }) => !isEmpty || (showEmpty && !isReadOnly)
+    ({ isEmpty }) => showEmpty || !isEmpty
   );
 };
 

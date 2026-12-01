@@ -108,15 +108,15 @@ describe('EntityHeaderProperties utils', () => {
     }
   );
 
-  it('never shows an empty read-only property but keeps an empty editable one', () => {
+  it('keeps every empty property, read-only or editable, by default', () => {
     const shown = getShownHeaderProperties(properties, {
       properties: ['usage', 'tier', 'owners'],
     });
 
-    expect(ids(shown)).toEqual(['tier', 'owners']);
+    expect(ids(shown)).toEqual(['usage', 'tier', 'owners']);
   });
 
-  it('drops empty editable properties when the header hides empty ones', () => {
+  it('drops every empty property when the header hides empty ones', () => {
     const shown = getShownHeaderProperties(properties, {
       properties: ['usage', 'tier', 'owners'],
       showEmptyProperties: false,

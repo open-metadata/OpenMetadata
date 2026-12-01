@@ -1071,6 +1071,9 @@ export const DataAssetsHeader = ({
       : []),
   ];
 
+  // Usage stays off the header for a viewer who may not see it, rather than
+  // showing as an empty cell. The customize page lists it for the persona.
+  const showsUsage = isCustomizedView || flags.canViewUsage;
   const headerProperties: HeaderProperty[] = [
     ...getStandardProperties(),
     ...extraInfo,
@@ -1078,7 +1081,7 @@ export const DataAssetsHeader = ({
       (dataAsset as { lifeCycle?: LifeCycle }).lifeCycle?.updated?.timestamp
     ),
     ...customHeaderProperties,
-  ];
+  ].filter(({ id }) => id !== HeaderPropertyId.Usage || showsUsage);
 
   const renderFooterOverlays = () => (
     <>

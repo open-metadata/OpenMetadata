@@ -1,7 +1,7 @@
 # A persona's entity header is an ordered list of property ids on its page
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (only single-line custom property types can be pinned)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (only single-line custom property types can be pinned) · v3 2026-12-01 (Show empty properties keeps empty read-only properties as a dash)
 - **Deciders:** OpenMetadata UI maintainers
 - **Guard:** `EntityHeaderProperties.utils.test.ts`, `useHeaderCustomProperties.test.tsx`,
   `EntityHeaderProperties.test.tsx`, `CustomizeEntityHeader.spec.ts`
@@ -53,3 +53,11 @@ The panel lists the others under "Can't be shown in header" with a disabled swit
 naming the supported types, so a persona admin sees why they cannot be pinned. The header never
 draws one, even if a saved header lists its id: that header was saved before the type was limited,
 or through the API, and the id stays stored but unused.
+
+**v3, 2026-12-01.** With **Show empty properties** on (the default), an empty read-only property
+(Type, Rows, Created Time, …) shows a dash instead of being hidden, so every pinned property keeps
+its place in the header on every entity and the header matches the panel's list. This replaces
+`ADR:2026-11-27-entity-header-shows-five-properties-behind-show-more`'s "an empty read-only
+property is not shown" whenever empty properties are shown; with them hidden, every empty property
+is left out, as before. Usage is left out entirely for a viewer without `ViewUsage`, so a missing
+permission never reads as an empty value.

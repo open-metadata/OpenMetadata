@@ -88,11 +88,22 @@ describe('EntityHeaderProperties', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('hides an empty read-only property', () => {
-    render(
+  it('shows an empty read-only property as a dash unless empty properties are hidden', () => {
+    const emptyFirst = [property('p1', { isEmpty: true }), property('p2')];
+    const { rerender } = render(
       <EntityHeaderProperties
         entityHeader={{ properties: ['p1', 'p2'] }}
-        properties={[property('p1', { isEmpty: true }), property('p2')]}
+        properties={emptyFirst}
+      />
+    );
+
+    expect(shownIds()).toEqual(['p1', 'p2']);
+    expect(screen.getByTestId('header-property-p1')).toHaveTextContent('--');
+
+    rerender(
+      <EntityHeaderProperties
+        entityHeader={{ properties: ['p1', 'p2'], showEmptyProperties: false }}
+        properties={emptyFirst}
       />
     );
 
