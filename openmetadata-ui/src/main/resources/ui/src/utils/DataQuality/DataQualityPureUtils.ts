@@ -564,6 +564,11 @@ export const getNotCoveredTablesQueryFilter = (
           },
         },
         ...buildDataQualityTableFilters(filters),
+        // The chart scopes counts by domain through the API's domain param,
+        // so the domain has to travel as an explicit clause here.
+        ...(filters?.domainFqn
+          ? [{ term: { 'domains.fullyQualifiedName': filters.domainFqn } }]
+          : []),
       ],
       must_not: [{ exists: { field: 'testSuite.id' } }],
     },
