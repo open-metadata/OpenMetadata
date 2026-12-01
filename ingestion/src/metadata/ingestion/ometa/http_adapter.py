@@ -14,6 +14,9 @@ one urllib3 Retry for transient transport failures.
 """
 
 import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from types import TracebackType
 from typing import Any
 
@@ -31,6 +34,7 @@ _KEEPALIVE_IDLE_SECONDS = 60
 _KEEPALIVE_INTERVAL_SECONDS = 30
 _KEEPALIVE_PROBE_COUNT = 5
 _METHODS_RESENT_AFTER_A_READ_TIMEOUT = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+_SENDING_ONCE: ContextVar[bool] = ContextVar("sending_once", default=False)
 
 
 def _socket_optname(name: str) -> int:
@@ -60,9 +64,24 @@ def build_keepalive_socket_options() -> list[tuple[int, int, int | bytes]]:
     return options
 
 
-def _timed_out_in_tls_handshake(error: ReadTimeoutError) -> bool:
+@contextmanager
+def sent_once() -> Iterator[None]:
+    """
+    Within this block the transport resends nothing the server may have received, whatever the
+    method: not after a read timeout, a dropped connection or any other failure once the request
+    went out. A connection that never opened, or a TLS handshake that timed out, is still retried.
+    """
+    token = _SENDING_ONCE.set(True)
+    try:
+        yield
+    finally:
+        _SENDING_ONCE.reset(token)
+
+
+def _timed_out_in_tls_handshake(error: Exception) -> bool:
     """urllib3 raises a TLS handshake timeout as a read timeout from `_validate_conn`, before sending anything."""
-    trace = error.__cause__.__traceback__ if error.__cause__ is not None else None
+    cause = error.__cause__ if isinstance(error, ReadTimeoutError) else None
+    trace = cause.__traceback__ if cause is not None else None
     while trace is not None:
         if trace.tb_frame.f_code.co_name == "_validate_conn":
             return True
@@ -75,6 +94,7 @@ class TransportRetry(Retry):
     urllib3 Retry that never resends a write whose response timed out: the server may still be
     running it, so a resent PUT or DELETE would run alongside the first. Reads are resent, and a
     dropped connection or a timed-out TLS handshake is retried for every method urllib3 allows.
+    Inside `sent_once()`, nothing the server may have received is resent.
     ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
     """
 
@@ -87,14 +107,18 @@ class TransportRetry(Retry):
         _pool: ConnectionPool | None = None,
         _stacktrace: TracebackType | None = None,
     ) -> Self:
-        """Raise a write's read timeout instead of spending a retry on it."""
-        if (
-            isinstance(error, ReadTimeoutError)
-            and (method or "").upper() not in _METHODS_RESENT_AFTER_A_READ_TIMEOUT
-            and not _timed_out_in_tls_handshake(error)
-        ):
+        """Raise instead of resending a request the server may already be running."""
+        if error is not None and self._must_not_resend(method, error):
             raise error.with_traceback(_stacktrace)
         return super().increment(method, url, response, error, _pool, _stacktrace)
+
+    def _must_not_resend(self, method: str | None, error: Exception) -> bool:
+        """Never for a request that did not go out; for one that did, inside `sent_once()` or if a write timed out."""
+        never_sent = self._is_connection_error(error) or _timed_out_in_tls_handshake(error)
+        timed_out_write = (
+            isinstance(error, ReadTimeoutError) and (method or "").upper() not in _METHODS_RESENT_AFTER_A_READ_TIMEOUT
+        )
+        return not never_sent and (_SENDING_ONCE.get() or timed_out_write)
 
 
 def build_transport_retry() -> Retry:
