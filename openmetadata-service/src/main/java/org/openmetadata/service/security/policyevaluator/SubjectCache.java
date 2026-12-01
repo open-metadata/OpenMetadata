@@ -32,6 +32,8 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.cache.Invalidatable;
 import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
 import org.openmetadata.service.util.FreshReadScope;
@@ -142,6 +144,8 @@ public class SubjectCache {
           invalidateAll();
         } else if (Entity.PERSONA.equals(type)) {
           invalidateAllUserContexts();
+        } else if (CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP.equals(type)) {
+          invalidateTeamMembership();
         } else if (Entity.USER.equals(type) && fqn != null) {
           invalidateUserByFqn(fqn);
         }
@@ -212,6 +216,18 @@ public class SubjectCache {
    */
   public static void invalidateTeamMembership() {
     TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
+  }
+
+  /** Announces a team-membership change to peer pods via Redis pub/sub when configured. */
+  public static void publishTeamMembershipInvalidation() {
+    try {
+      CacheInvalidationPubSub pubSub = CacheBundle.getCacheInvalidationPubSub();
+      if (pubSub != null) {
+        pubSub.publish(CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP, null, null, "update");
+      }
+    } catch (RuntimeException failure) {
+      LOG.warn("Team membership invalidation was not announced to peer servers", failure);
+    }
   }
 
   public static void invalidateUserContext(String userName) {

@@ -148,7 +148,7 @@ WritePolicy(p) ==
  * User team-membership write on pod p:
  *   1. Commit new dbMemberRev
  *   2. Revoke SubjectCache epoch + evict user cache FIRST
- *   3. Increment memberGen[p] LAST (SubjectCache.invalidateUser())
+ *   3. Increment memberGen[p] LAST (SubjectCache.invalidateTeamMembership())
  *)
 WriteMembership(p) ==
   /\ writes < MaxRev

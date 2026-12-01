@@ -508,10 +508,12 @@ public class UserRepository extends EntityRepository<User> {
    */
   @Override
   protected void clearEntitySpecificRelationshipsForMany(List<User> entities) {
-    if (entities.isEmpty()) return;
-    List<UUID> ids = entities.stream().map(User::getId).toList();
-    deleteFromMany(ids, Entity.USER, Relationship.HAS, Entity.ROLE);
-    deleteToMany(ids, Entity.USER, Relationship.HAS, Entity.TEAM);
+    if (!entities.isEmpty()) {
+      List<UUID> ids = entities.stream().map(User::getId).toList();
+      deleteFromMany(ids, Entity.USER, Relationship.HAS, Entity.ROLE);
+      deleteToMany(ids, Entity.USER, Relationship.HAS, Entity.TEAM);
+      invalidateTeamMembershipNowAndAfterCommit();
+    }
   }
 
   @Override
@@ -519,7 +521,7 @@ public class UserRepository extends EntityRepository<User> {
     assignRoles(user, user.getRoles());
     assignTeams(user, user.getTeams());
     if (!nullOrEmpty(user.getTeams())) {
-      evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+      invalidateTeamMembershipNowAndAfterCommit();
     }
     assignDefaultPersona(user, user.getDefaultPersona());
     assignDefaultDomain(user, user.getDefaultDomain());
@@ -1856,7 +1858,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postDelete(User entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+    invalidateTeamMembershipNowAndAfterCommit();
     JwtFilter.invalidateResolvedEmailIdentity(entity.getEmail());
     revokeLiveSessions(entity);
     if (hardDelete) {
@@ -1884,7 +1886,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
-    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+    invalidateTeamMembershipNowAndAfterCommit();
     Credentials.changed(entity.getName());
   }
 
@@ -2012,6 +2014,11 @@ public class UserRepository extends EntityRepository<User> {
   static void evictNowAndAfterCommit(Runnable evict) {
     evict.run();
     PostCommitActionQueue.runOrDefer(evict);
+  }
+
+  private static void invalidateTeamMembershipNowAndAfterCommit() {
+    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+    PostCommitActionQueue.runOrDefer(SubjectCache::publishTeamMembershipInvalidation);
   }
 
   /**
@@ -2266,7 +2273,7 @@ public class UserRepository extends EntityRepository<User> {
       // no retry locator, because the rebuild files a retry for each document it fails to write.
       List<EntityReference> changedTeams = Stream.concat(added.stream(), deleted.stream()).toList();
       if (!changedTeams.isEmpty()) {
-        evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+        invalidateTeamMembershipNowAndAfterCommit();
       }
       searchRepository.deferIfFlushScopeActive(
           () -> searchRepository.updateEntitiesByReference(changedTeams),
