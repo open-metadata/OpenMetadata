@@ -14,6 +14,7 @@ Converter logic to transform an OpenMetadata Table Entity for MySQL
 to an SQLAlchemy ORM class.
 """
 
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy.dialects import mysql
@@ -28,19 +29,20 @@ class MySQLTime(mysql.TIME):
 
     MIN and MAX compile a TIME column to ``TIME_TO_SEC(col)`` on MySQL, but the
     expression keeps the column's type, so SQLAlchemy's MySQL TIME reader receives
-    an int and fails on ``value.microseconds``, which loses every static metric of
-    the column. Numbers pass through as seconds; driver timedeltas are still read
-    as ``datetime.time``. It subclasses ``mysql.TIME`` so the dialect keeps it as is
-    and ``isinstance(..., TIME)`` checks still hold.
+    an int (a Decimal for fractional seconds) and fails on ``value.microseconds``,
+    which loses every static metric of the column. Only driver timedeltas are read
+    as ``datetime.time``; anything else passes through, so seconds stay seconds.
+    It subclasses ``mysql.TIME`` so the dialect keeps it as is and
+    ``isinstance(..., TIME)`` checks still hold.
     """
 
     def result_processor(self, dialect, coltype):
         read_time = super().result_processor(dialect, coltype)
 
         def process(value):
-            if value is None or isinstance(value, (int, float)):
-                return value
-            return read_time(value)
+            if isinstance(value, timedelta):
+                return read_time(value)
+            return value
 
         return process
 

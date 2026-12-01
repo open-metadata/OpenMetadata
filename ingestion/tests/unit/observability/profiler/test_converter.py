@@ -901,6 +901,7 @@ def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
 
     process = time_type.result_processor(dialect, None)
     assert process(45296) == 45296
+    assert process(Decimal("45296.500")) == Decimal("45296.500")  # TIME(3)
     assert process(None) is None
     assert process(timedelta(hours=12, minutes=34, seconds=56)) == time(12, 34, 56)
 
