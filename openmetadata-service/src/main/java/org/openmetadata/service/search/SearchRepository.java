@@ -173,6 +173,7 @@ import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
+import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.nlq.NLQService;
@@ -673,33 +674,28 @@ public class SearchRepository {
     if (context != null) {
       for (String entityType : context.getEntities()) {
         try {
-          String originalIndex = context.getOriginalIndex(entityType).orElse(null);
-          String canonicalIndex = context.getCanonicalIndex(entityType).orElse(null);
-          String activeIndex = context.getOriginalIndex(entityType).orElse(null);
-          String stagedIndex = context.getStagedIndex(entityType).orElse(null);
-          String canonicalAlias = context.getCanonicalAlias(entityType).orElse(null);
-          Set<String> existingAliases = context.getExistingAliases(entityType);
-          Set<String> parentAliases =
-              new HashSet<>(listOrEmpty(context.getParentAliases(entityType)));
-
-          EntityReindexContext entityReindexContext =
-              EntityReindexContext.builder()
-                  .entityType(entityType)
-                  .originalIndex(originalIndex)
-                  .canonicalIndex(canonicalIndex)
-                  .activeIndex(activeIndex)
-                  .stagedIndex(stagedIndex)
-                  .stagedChunkIndex(context.getStagedChunkIndex().orElse(null))
-                  .canonicalAliases(canonicalAlias)
-                  .existingAliases(existingAliases)
-                  .parentAliases(parentAliases)
-                  .build();
-          recreateIndexHandler.finalizeReindex(entityReindexContext, true);
+          recreateIndexHandler.finalizeReindex(entityReindexContext(context, entityType), true);
         } catch (Exception ex) {
           LOG.error("Failed to recreate index for entity {}", entityType, ex);
         }
       }
     }
+  }
+
+  /** What promoting the index a recreate staged for {@code entityType} needs to know. */
+  public static EntityReindexContext entityReindexContext(
+      ReindexContext context, String entityType) {
+    return EntityReindexContext.builder()
+        .entityType(entityType)
+        .originalIndex(context.getOriginalIndex(entityType).orElse(null))
+        .canonicalIndex(context.getCanonicalIndex(entityType).orElse(null))
+        .activeIndex(context.getOriginalIndex(entityType).orElse(null))
+        .stagedIndex(context.getStagedIndex(entityType).orElse(null))
+        .stagedChunkIndex(context.getStagedChunkIndex().orElse(null))
+        .canonicalAliases(context.getCanonicalAlias(entityType).orElse(null))
+        .existingAliases(context.getExistingAliases(entityType))
+        .parentAliases(new HashSet<>(listOrEmpty(context.getParentAliases(entityType))))
+        .build();
   }
 
   public void updateIndexes() {
@@ -1656,6 +1652,95 @@ public class SearchRepository {
     }
   }
 
+  // A query without domains of its own inherits those of the tables it is used in.
+  private static final Set<String> QUERY_ACCESS_FIELD_NAMES =
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS, Entity.FIELD_TAGS, "queryUsedIn");
+
+  private boolean changesQueryAccessFields(ChangeDescription changeDescription) {
+    return changeDescription == null
+        || changedFieldNames(changeDescription)
+            .anyMatch(name -> QUERY_ACCESS_FIELD_NAMES.stream().anyMatch(name::startsWith));
+  }
+
+  // Each field is assigned on its own: a field the query no longer has is absent from its entry and
+  // must be cleared, not left as it was.
+  private static final String RESTAMP_COST_RECORDS_SCRIPT =
+      "def fields = params.byQuery[ctx._source.query.id];"
+          + " if (fields == null) { ctx.op = 'noop'; } else {"
+          + " ctx._source.owners = fields.owners; ctx._source.tags = fields.tags;"
+          + " ctx._source.tier = fields.tier; ctx._source.domains = fields.domains; }";
+
+  /**
+   * Copies a query's access fields onto its cost records, which hold the query's SQL and which
+   * search access control decides on as it does on the query
+   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields). Asynchronous, as a query
+   * has a cost record for each period it was measured in.
+   */
+  private void restampQueryCostRecords(EntityInterface<?> query) {
+    IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
+    if (costIndex != null) {
+      try {
+        searchClient.updateChildren(
+            List.of(getWriteIndexName(costIndex)),
+            new ImmutablePair<>("query.id", query.getId().toString()),
+            new ImmutablePair<>(
+                RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(List.of(query.getId()))));
+      } catch (IOException | RuntimeException e) {
+        // Best effort: the query's own document is written, and must not be retried for this.
+        LOG.error(
+            "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
+      }
+    }
+  }
+
+  /**
+   * The bulk writes' counterpart of the restamp above, for queries indexed together, such as those
+   * re-read when a table they inherit their domain from moves: one update by query covers the cost
+   * records of every query written.
+   */
+  private void restampQueryCostRecords(List<EntityInterface<?>> written) {
+    List<UUID> queryIds = queriesWithAccessFieldChanges(written);
+    if (!queryIds.isEmpty()) {
+      restampCostRecordsOf(queryIds);
+    }
+  }
+
+  private void restampCostRecordsOf(List<UUID> queryIds) {
+    IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
+    if (costIndex != null) {
+      try {
+        searchClient.updateChildren(
+            List.of(getWriteIndexName(costIndex)),
+            "query.id",
+            queryIds.stream().map(UUID::toString).toList(),
+            new ImmutablePair<>(RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(queryIds)));
+      } catch (IOException | RuntimeException e) {
+        // Best effort, as for a single query: the queries' own documents are written.
+        LOG.error("Failed to update the cost records of {} queries", queryIds.size(), e);
+      }
+    }
+  }
+
+  private List<UUID> queriesWithAccessFieldChanges(List<EntityInterface<?>> written) {
+    return written.stream()
+        .filter(entity -> Entity.QUERY.equals(entity.getEntityReference().getType()))
+        .filter(entity -> changesQueryAccessFields(getEffectiveChangeDescription(entity)))
+        .map(EntityInterface::getId)
+        .toList();
+  }
+
+  /** The script's parameters: each query's access fields as its cost records copy them, by id. */
+  private static Map<String, Object> costRecordAccessFields(List<UUID> queryIds) {
+    QueryRepository queries = (QueryRepository) Entity.getEntityRepository(Entity.QUERY);
+    Map<String, Object> byQuery = new HashMap<>();
+    queries
+        .get(null, queryIds, queries.getFields(QueryCostRecordIndex.ACCESS_FIELDS), Include.ALL)
+        .forEach(
+            query ->
+                byQuery.put(query.getId().toString(), QueryCostRecordIndex.accessFields(query)));
+    return Map.of("byQuery", byQuery);
+  }
+
   private void syncTableColumns(Table table, ChangeDescription changeDescription) {
     if (hasColumnsChanged(changeDescription)
         || changesTagsWithOtherFields(changeDescription)
@@ -2183,6 +2268,9 @@ public class SearchRepository {
       }
       if (Entity.PIPELINE.equals(entityType) && changesRunAccessFields(changeDescription)) {
         restampPipelineRuns((Pipeline) entity);
+      }
+      if (Entity.QUERY.equals(entityType) && changesQueryAccessFields(changeDescription)) {
+        restampQueryCostRecords(entity);
       }
 
       long updateTime = System.currentTimeMillis() - startTime;
@@ -2732,6 +2820,7 @@ public class SearchRepository {
     }
 
     propagateEntitiesAfterBulkFlush(propagationCandidates);
+    restampQueryCostRecords(propagationCandidates);
   }
 
   private boolean closeBulkSinkAndCheckQuiescent(BulkSink bulkSink) {
