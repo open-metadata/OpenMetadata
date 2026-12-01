@@ -26,6 +26,7 @@ import ReactFlow, {
   Edge,
   MarkerType,
   Node,
+  NodeMouseHandler,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -63,6 +64,7 @@ const PortsLineageView = ({
   isFullScreen = false,
   height = 350,
   onToggleFullScreen,
+  onPortClick,
 }: PortsLineageViewProps) => {
   const { t } = useTranslation();
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -205,6 +207,15 @@ const PortsLineageView = ({
     }
   }, [nodes, isInitialized, reactFlowInstance]);
 
+  const handleNodeClick: NodeMouseHandler = useCallback(
+    (_event, node) => {
+      if (node.type === 'portNode') {
+        onPortClick?.(node.data.port);
+      }
+    },
+    [onPortClick]
+  );
+
   const containerHeight = useMemo(() => {
     if (isFullScreen) {
       return '100vh';
@@ -281,6 +292,7 @@ const PortsLineageView = ({
         nodesConnectable={false}
         nodesDraggable={false}
         onEdgesChange={onEdgesChange}
+        onNodeClick={handleNodeClick}
         onNodesChange={onNodesChange}>
         <Background color="#e5e7eb" gap={16} size={1} />
         <Controls
