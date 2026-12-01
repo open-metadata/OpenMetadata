@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -145,14 +146,17 @@ public class DomainLineageConcurrencyIT {
           List.of(new EntityRepository.ImportMutation<>(read, updated)), "admin", null);
     } else {
       var result =
-          BulkApi.upsert(
-              "tables",
-              List.of(
-                  new CreateTable()
-                      .withName(updated.getName())
-                      .withDatabaseSchema(updated.getDatabaseSchema().getFullyQualifiedName())
-                      .withColumns(updated.getColumns())
-                      .withDomains(List.of(domain.getFullyQualifiedName()))));
+          assertDoesNotThrow(
+              () ->
+                  BulkApi.upsert(
+                      "tables",
+                      List.of(
+                          new CreateTable()
+                              .withName(updated.getName())
+                              .withDatabaseSchema(
+                                  updated.getDatabaseSchema().getFullyQualifiedName())
+                              .withColumns(updated.getColumns())
+                              .withDomains(List.of(domain.getFullyQualifiedName())))));
       assertEquals(0, result.getNumberOfRowsFailed().intValue());
       assertEquals(1, result.getNumberOfRowsPassed().intValue());
     }
