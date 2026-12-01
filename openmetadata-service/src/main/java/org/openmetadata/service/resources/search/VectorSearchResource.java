@@ -112,7 +112,14 @@ public class VectorSearchResource {
               SearchUtils.searchPreferenceFor(subjectContext),
               subjectContext);
       if (!subjectContext.isAdmin()) {
+        int before = response.hits == null ? 0 : response.hits.size();
         response.hits = viewableHits(securityContext, response.hits);
+        int after = response.hits == null ? 0 : response.hits.size();
+        int dropped = before - after;
+        if (dropped > 0) {
+          response.totalHits = Math.max(0L, response.totalHits - dropped);
+          response.hasMore = response.hasMore && (effectiveFrom + after < response.totalHits);
+        }
       }
       return Response.ok(response).build();
     } catch (Exception e) {
@@ -186,23 +193,24 @@ public class VectorSearchResource {
       SecurityContext securityContext, List<Map<String, Object>> hits) {
     List<Map<String, Object>> filtered = hits;
     if (hits != null && !hits.isEmpty()) {
-      List<EntityReference> entities = new ArrayList<>();
-      for (Map<String, Object> hit : hits) {
-        EntityReference entity = entityOf(hit);
+      EntityReference[] refs = new EntityReference[hits.size()];
+      List<EntityReference> entities = new ArrayList<>(hits.size());
+      for (int i = 0; i < hits.size(); i++) {
+        EntityReference entity = entityOf(hits.get(i));
+        refs[i] = entity;
         if (entity != null) {
           entities.add(entity);
         }
       }
       Set<UUID> viewable =
           new ViewPermissionFilter(authorizer).viewableIds(securityContext, entities);
-      filtered =
-          hits.stream()
-              .filter(
-                  hit -> {
-                    EntityReference entity = entityOf(hit);
-                    return entity != null && viewable.contains(entity.getId());
-                  })
-              .toList();
+      List<Map<String, Object>> kept = new ArrayList<>(hits.size());
+      for (int i = 0; i < hits.size(); i++) {
+        if (refs[i] != null && viewable.contains(refs[i].getId())) {
+          kept.add(hits.get(i));
+        }
+      }
+      filtered = kept;
     }
     return filtered;
   }
@@ -217,8 +225,9 @@ public class VectorSearchResource {
             new EntityReference()
                 .withType(type.toString())
                 .withId(UUID.fromString(parentId.toString()));
-      } catch (IllegalArgumentException ignored) {
-        // Malformed parentId cannot be authorized; drop fail-closed.
+      } catch (IllegalArgumentException e) {
+        LOG.warn(
+            "Dropping vector hit of type '{}' with malformed parentId '{}'", type, parentId, e);
       }
     }
     return ref;

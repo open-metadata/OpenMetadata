@@ -238,6 +238,8 @@ class VectorSearchResourceTest {
       assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
       VectorSearchResponse body = (VectorSearchResponse) response.getEntity();
       assertEquals(0, body.getHits().size(), "Stale inherited-owner chunk hit must be dropped");
+      assertEquals(0L, body.getTotalHits(), "totalHits must be lowered by dropped hits");
+      assertEquals(false, body.hasMore);
       verify(mockAuthorizer).authorize(eq(mockSecurityContext), any(OperationContext.class), any());
     }
   }
@@ -337,6 +339,62 @@ class VectorSearchResourceTest {
       assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
       VectorSearchResponse body = (VectorSearchResponse) response.getEntity();
       assertEquals(1, body.getHits().size());
+      assertEquals(1L, body.getTotalHits(), "totalHits must reflect the 2 dropped hits");
+      assertEquals(false, body.hasMore);
+      assertEquals(allowedTableId.toString(), body.getHits().getFirst().get("parentId"));
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void testVectorSearchDropsMalformedParentIdAndAdjustsTotalHitsAndHasMore() {
+    UUID callerId = UUID.randomUUID();
+    UUID allowedTableId = UUID.randomUUID();
+    SubjectContext caller =
+        new SubjectContext(new User().withId(callerId).withName("reader").withIsAdmin(false), null);
+
+    Table allowedTable = new Table().withId(allowedTableId).withName("public_orders");
+    EntityRepository<Table> tableRepo = mock(EntityRepository.class);
+    when(tableRepo.getEntityType()).thenReturn(Entity.TABLE);
+    when(tableRepo.getFields(any(String.class))).thenReturn(Fields.EMPTY_FIELDS);
+    when(tableRepo.get(isNull(), anyList(), any(Fields.class), eq(Include.ALL)))
+        .thenReturn(List.of(allowedTable));
+    doNothing()
+        .when(mockAuthorizer)
+        .authorize(eq(mockSecurityContext), any(OperationContext.class), any());
+
+    VectorSearchRequest request = new VectorSearchRequest();
+    request.query = "orders";
+    request.size = 2;
+    request.k = 50;
+    List<Map<String, Object>> hits =
+        List.of(
+            Map.of("entityType", Entity.TABLE, "parentId", "not-a-uuid"),
+            Map.of("entityType", Entity.TABLE, "parentId", allowedTableId.toString()));
+    // Engine reported 2 total hits and hasMore=true (stale flag): after dropping the malformed hit,
+    // totalHits drops to 1 and effectiveFrom(0) + after(1) < 1 is false, so hasMore becomes false.
+    VectorSearchResponse vectorResponse = new VectorSearchResponse(5L, hits, 2L, true);
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<DefaultAuthorizer> authMock = mockStatic(DefaultAuthorizer.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(mockSearchRepository);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(tableRepo);
+      authMock
+          .when(() -> DefaultAuthorizer.getSubjectContext(mockSecurityContext))
+          .thenReturn(caller);
+      when(mockSearchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+      when(mockSearchRepository.getVectorIndexService()).thenReturn(mockVectorService);
+      when(mockVectorService.search(
+              eq("orders"), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), eq(caller)))
+          .thenReturn(vectorResponse);
+
+      Response response = resource.vectorSearchPost(mockSecurityContext, request);
+
+      assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+      VectorSearchResponse body = (VectorSearchResponse) response.getEntity();
+      assertEquals(1, body.getHits().size());
+      assertEquals(1L, body.getTotalHits());
+      assertEquals(false, body.hasMore);
       assertEquals(allowedTableId.toString(), body.getHits().getFirst().get("parentId"));
     }
   }
