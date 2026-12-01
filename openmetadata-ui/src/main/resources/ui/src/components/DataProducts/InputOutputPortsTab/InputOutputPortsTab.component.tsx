@@ -240,6 +240,9 @@ export const InputOutputPortsTab = forwardRef<
     const handleLineagePortClick = useCallback(
       (port: SearchedDataProps['data'][number]['_source']) => {
         if (onPortClick) {
+          // The preview panel opens in the page layout, under the fullscreen
+          // overlay, so leave fullscreen or the click looks like it did nothing.
+          setIsLineageFullScreen(false);
           onPortClick({ details: port });
         }
       },

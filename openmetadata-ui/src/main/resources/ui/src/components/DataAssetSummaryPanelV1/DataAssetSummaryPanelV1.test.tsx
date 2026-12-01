@@ -30,7 +30,7 @@ import { useChangeSummary } from '../../hooks/useChangeSummary';
 import { patchDashboardDetails } from '../../rest/dashboardAPI';
 import { getListTestCaseIncidentStatus } from '../../rest/incidentManagerAPI';
 import { patchTableDetails } from '../../rest/tableAPI';
-import { listTestCases } from '../../rest/testAPI';
+import { getListTestCaseBySearch } from '../../rest/testAPI';
 import { getEntityOverview } from '../../utils/DataAssetSummaryPanelUtils';
 import {
   getCurrentMillis,
@@ -82,7 +82,7 @@ jest.mock('../../rest/incidentManagerAPI', () => ({
 }));
 
 jest.mock('../../rest/testAPI', () => ({
-  listTestCases: jest.fn(),
+  getListTestCaseBySearch: jest.fn(),
 }));
 
 jest.mock('../../utils/date-time/DateTimeUtils', () => ({
@@ -353,26 +353,22 @@ const mockEntityPermissions = {
   EditDescription: true,
 };
 
-const mockTestCaseData = [
-  {
-    id: 'test-case-1',
-    testCaseResult: {
-      testCaseStatus: TestCaseStatus.Success,
-    },
-  },
-  {
-    id: 'test-case-2',
-    testCaseResult: {
-      testCaseStatus: TestCaseStatus.Failed,
-    },
-  },
-  {
-    id: 'test-case-3',
-    testCaseResult: {
-      testCaseStatus: TestCaseStatus.Aborted,
-    },
-  },
-];
+// The search listing's total for each status filter, as a `limit: 0` request returns it.
+const mockTestCaseStatusTotals = (
+  totals: Partial<Record<TestCaseStatus, number>>
+) =>
+  (getListTestCaseBySearch as jest.Mock).mockImplementation(
+    async ({ testCaseStatus }: { testCaseStatus: TestCaseStatus }) => ({
+      data: [],
+      paging: { total: totals[testCaseStatus] ?? 0 },
+    })
+  );
+
+const mockTestCaseStatusCounts = {
+  [TestCaseStatus.Success]: 1,
+  [TestCaseStatus.Failed]: 1,
+  [TestCaseStatus.Aborted]: 1,
+};
 
 const mockIncidentData = {
   paging: {
@@ -429,7 +425,7 @@ describe('DataAssetSummaryPanelV1', () => {
     (getListTestCaseIncidentStatus as jest.Mock).mockResolvedValue(
       mockIncidentData
     );
-    (listTestCases as jest.Mock).mockResolvedValue({ data: mockTestCaseData });
+    mockTestCaseStatusTotals(mockTestCaseStatusCounts);
     (getEntityOverview as jest.Mock).mockImplementation(
       (_entityType: any, _dataAsset: any, additionalInfo: any) => [
         { name: 'Type', value: 'Table', visible: ['explore'] },
@@ -594,11 +590,20 @@ describe('DataAssetSummaryPanelV1', () => {
       });
 
       await waitFor(() => {
-        expect(listTestCases).toHaveBeenCalledWith({
+        expect(getListTestCaseBySearch).toHaveBeenCalledTimes(4);
+      });
+
+      [
+        TestCaseStatus.Success,
+        TestCaseStatus.Failed,
+        TestCaseStatus.Aborted,
+        TestCaseStatus.Queued,
+      ].forEach((testCaseStatus) => {
+        expect(getListTestCaseBySearch).toHaveBeenCalledWith({
           entityLink: 'test-link',
           includeAllTests: true,
-          limit: 100,
-          fields: ['testCaseResult', 'incidentId'],
+          testCaseStatus,
+          limit: 0,
         });
       });
     });
@@ -780,9 +785,7 @@ describe('DataAssetSummaryPanelV1', () => {
       // Ensure clean state for this test
       jest.clearAllMocks();
       mockGetEntityPermission.mockResolvedValue(mockEntityPermissions);
-      (listTestCases as jest.Mock).mockResolvedValue({
-        data: mockTestCaseData,
-      });
+      mockTestCaseStatusTotals(mockTestCaseStatusCounts);
       (getEntityOverview as jest.Mock).mockReturnValue([]);
 
       await act(async () => {
@@ -809,8 +812,55 @@ describe('DataAssetSummaryPanelV1', () => {
       );
     });
 
+    it('should count every test case of a table with more than 100 tests', async () => {
+      mockTestCaseStatusTotals({
+        [TestCaseStatus.Success]: 90,
+        [TestCaseStatus.Failed]: 40,
+        [TestCaseStatus.Aborted]: 20,
+      });
+
+      await act(async () => {
+        render(<DataAssetSummaryPanelV1 {...defaultProps} />);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('total-tests')).toHaveTextContent('150');
+      });
+
+      expect(screen.getByTestId('test-success')).toHaveTextContent(
+        'success: 90'
+      );
+      expect(screen.getByTestId('test-failed')).toHaveTextContent('failed: 40');
+      expect(screen.getByTestId('test-aborted')).toHaveTextContent(
+        'aborted: 20'
+      );
+    });
+
+    it('should count queued test cases in the total only', async () => {
+      mockTestCaseStatusTotals({
+        [TestCaseStatus.Success]: 1,
+        [TestCaseStatus.Queued]: 1,
+      });
+
+      await act(async () => {
+        render(<DataAssetSummaryPanelV1 {...defaultProps} />);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('total-tests')).toHaveTextContent('2');
+      });
+
+      expect(screen.getByTestId('test-success')).toHaveTextContent(
+        'success: 1'
+      );
+      expect(screen.getByTestId('test-failed')).toHaveTextContent('failed: 0');
+      expect(screen.getByTestId('test-aborted')).toHaveTextContent(
+        'aborted: 0'
+      );
+    });
+
     it('should not render data quality section when no test cases', async () => {
-      (listTestCases as jest.Mock).mockResolvedValue({ data: [] });
+      mockTestCaseStatusTotals({});
 
       await act(async () => {
         render(<DataAssetSummaryPanelV1 {...defaultProps} />);
@@ -834,7 +884,7 @@ describe('DataAssetSummaryPanelV1', () => {
 
     it('should handle test cases fetch error', async () => {
       const mockError = new Error('Test fetch failed') as AxiosError;
-      (listTestCases as jest.Mock).mockRejectedValue(mockError);
+      (getListTestCaseBySearch as jest.Mock).mockRejectedValue(mockError);
 
       await act(async () => {
         render(<DataAssetSummaryPanelV1 {...defaultProps} />);

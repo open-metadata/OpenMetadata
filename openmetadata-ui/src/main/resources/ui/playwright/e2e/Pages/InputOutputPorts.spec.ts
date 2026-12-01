@@ -44,6 +44,7 @@ import {
   seedDrawerFilterAssets,
 } from '../../utils/inputOutputPorts';
 import { sidebarClick } from '../../utils/sidebar';
+import { clickAndWaitFor } from '../../utils/waitHelpers';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -1236,6 +1237,23 @@ test.describe('Input Output Ports', () => {
         await expect(
           page.getByTestId(`port-node-${dashboard2Name}`)
         ).toBeVisible();
+      });
+
+      await test.step('Clicking a port node opens it in the preview panel', async () => {
+        const table = tables[0].entityResponseData;
+
+        await clickAndWaitFor(
+          page,
+          page.getByTestId(`port-node-${table.fullyQualifiedName}`),
+          /\/api\/v1\/tables\/name\//
+        );
+
+        const summaryPanel = page.getByTestId('entity-summary-panel-container');
+
+        await expect(summaryPanel).toBeVisible();
+        await expect(summaryPanel).toContainText(
+          table.displayName ?? table.name ?? ''
+        );
       });
     });
 
