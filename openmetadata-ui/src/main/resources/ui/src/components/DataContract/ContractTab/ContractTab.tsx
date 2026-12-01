@@ -20,13 +20,17 @@ import { OperationPermission } from '../../../context/PermissionProvider/Permiss
 import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { DataContract } from '../../../generated/entity/data/dataContract';
-import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import {
+  isContractForbidden,
+  useEntityDataContract,
+} from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { deleteContractById } from '../../../rest/contractAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
+import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
@@ -66,6 +70,7 @@ export const ContractTab = () => {
   const { id, name: entityName } = entityData ?? {};
   const {
     data,
+    error,
     isError,
     isLoading: isContractLoading,
     refetch,
@@ -190,7 +195,16 @@ export const ContractTab = () => {
           <div
             className="tw:relative tw:h-full tw:w-full tw:min-h-90 tw:rounded-xl tw:bg-surface"
             data-testid="contract-load-error">
-            <SomethingWentWrongPlaceholder onReload={fetchContract} />
+            {isContractForbidden(error) ? (
+              <PermissionPlaceholder
+                data-testid="permission-error-placeholder"
+                permissionValue={t('label.view-entity', {
+                  entity: t('label.contract'),
+                })}
+              />
+            ) : (
+              <SomethingWentWrongPlaceholder onReload={fetchContract} />
+            )}
           </div>
         ) : (
           <ContractDetail
@@ -215,6 +229,7 @@ export const ContractTab = () => {
         );
     }
   }, [
+    error,
     isError,
     tabMode,
     contract,

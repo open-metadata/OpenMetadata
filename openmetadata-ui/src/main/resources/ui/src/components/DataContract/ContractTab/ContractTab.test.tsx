@@ -237,6 +237,21 @@ describe('ContractTab', () => {
       });
     });
 
+    it('shows access denied, not a reload, when the user may not read the contract', async () => {
+      (getContractByEntityId as jest.Mock).mockRejectedValue(
+        new AxiosError('Forbidden', '403', undefined, undefined, {
+          status: 403,
+        } as AxiosError['response'])
+      );
+
+      renderWithQueryClient(<ContractTab />);
+
+      expect(
+        await screen.findByTestId('permission-error-placeholder')
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('contract-detail')).not.toBeInTheDocument();
+    });
+
     it('shows a load error, not the add-contract state, when the contract fails to load', async () => {
       (getContractByEntityId as jest.Mock).mockRejectedValue(
         new AxiosError('Server error', '500', undefined, undefined, {

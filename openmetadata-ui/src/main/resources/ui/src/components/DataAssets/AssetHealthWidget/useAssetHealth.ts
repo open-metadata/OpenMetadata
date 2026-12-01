@@ -15,7 +15,10 @@ import { useMemo } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { Table } from '../../../generated/entity/data/table';
 import { PipelineType } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import {
+  isContractForbidden,
+  useEntityDataContract,
+} from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { getListTestCaseIncidentStatus } from '../../../rest/incidentManagerAPI';
 import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
@@ -97,12 +100,15 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
     pipelineQuery.isLoading;
 
   // An asset without a contract is not an error: its query resolves to null
-  // and the contract row offers to create one.
+  // and the contract row offers to create one. Nor is a contract the user may
+  // not read; the other rows still show.
+  const isContractError =
+    contractQuery.isError && !isContractForbidden(contractQuery.error);
   const isError =
     pipelineQuery.isError ||
     summaryQuery.isError ||
     incidentsQuery.isError ||
-    contractQuery.isError;
+    isContractError;
 
   return { rows, isLoading, isError };
 };

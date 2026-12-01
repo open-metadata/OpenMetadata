@@ -97,6 +97,23 @@ describe('useAssetHealth', () => {
     expect(result.current.isError).toBe(false);
   });
 
+  it('keeps the other rows when the user may not read the contract', async () => {
+    (getContractByEntityId as jest.Mock).mockRejectedValueOnce(
+      new AxiosError('Forbidden', '403', undefined, undefined, {
+        status: 403,
+      } as AxiosError['response'])
+    );
+
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.isError).toBe(false);
+    expect(result.current.rows).toHaveLength(4);
+  });
+
   it('reports a contract that fails to load as an error, not as no contract', async () => {
     (getContractByEntityId as jest.Mock).mockRejectedValueOnce(
       new AxiosError('Server error', '500', undefined, undefined, {

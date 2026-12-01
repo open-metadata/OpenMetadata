@@ -54,6 +54,10 @@ const fetchEntityDataContract = async (
   }
 };
 
+/** The asset is visible but its contract is not: the user lacks ViewAll on the asset. */
+export const isContractForbidden = (error: unknown) =>
+  (error as AxiosError | null)?.response?.status === HTTP_STATUS_CODE.FORBIDDEN;
+
 export const isContractRunning = (contract?: DataContract | null) =>
   contract?.latestResult?.status === ContractExecutionStatus.Running;
 
