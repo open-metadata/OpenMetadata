@@ -10,18 +10,24 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Page } from '@playwright/test';
+import { expect, Locator, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
 import {
-  DataContractSecuritySlaData,
   DATA_CONTRACT_DETAILS,
   DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
+  DataContractSecuritySlaData,
 } from '../constant/dataContracts';
 import { SidebarItem } from '../constant/sidebar';
 import { TableClass } from '../support/entity/TableClass';
-import { getApiContext } from './common';
+import {
+  chooseSelectOption,
+  getApiContext,
+  scrollIntoViewAndSettle,
+  selectOptionWithRetry,
+} from './common';
 import { selectDropdownOption } from './destination';
 import { waitForAllLoadersToDisappear } from './entity';
+import { confirmODCSExport } from './odcsImportExport';
 import { sidebarClick } from './sidebar';
 
 // Terminal states as the backend defines them. `Queued` is intentionally NOT
@@ -563,33 +569,44 @@ export const selectContractStatus = async (page: Page, status: string) => {
   });
 };
 
-/** Picks owners, retyping until the option shows to absorb search lag. */
+/**
+ * Picks through chooseSelectOption, which reopens a scroll-closed popover.
+ * The typed filter is Autocomplete state, so its ArrowDown reopen keeps it.
+ */
+const typeAndPickAutocompleteOption = async (
+  page: Page,
+  input: Locator,
+  value: string,
+  picked: Locator
+) => {
+  await scrollIntoViewAndSettle(input);
+  await input.fill(value);
+  await chooseSelectOption(
+    input,
+    page.getByRole('option', { name: value, exact: true }),
+    picked
+  );
+};
+
 export const selectContractOwners = async (page: Page, names: string[]) => {
-  const input = page.getByTestId('contract-owners').getByRole('combobox');
+  const field = page.getByTestId('contract-owners');
+  const input = field.getByRole('combobox');
 
   for (const name of names) {
-    const option = page.getByRole('option', { name, exact: true });
-
-    await expect(async () => {
-      await input.click();
-      await input.fill('');
-      await input.fill(name);
-      await expect(option).toBeVisible({ timeout: 5_000 });
-    }).toPass({ timeout: 30_000 });
-
-    await option.click();
-    await expect(
-      page.getByTestId('contract-owners').getByText(name)
-    ).toBeVisible();
+    await typeAndPickAutocompleteOption(
+      page,
+      input,
+      name,
+      field.getByText(name)
+    );
   }
 
   await input.press('Escape');
 };
 
 /**
- * A core Autocomplete filters as you type but does not select on Enter; the
- * picked value shows as a chip that replaces the input, so a previous pick is
- * removed before typing a new one.
+ * A core Autocomplete does not select on Enter, and a single-select one
+ * ignores a pick while it holds a chip, so a previous pick is removed first.
  */
 export const pickContractAutocompleteOption = async (
   page: Page,
@@ -597,22 +614,20 @@ export const pickContractAutocompleteOption = async (
   value: string
 ) => {
   const field = page.getByTestId(testId);
-  const input = field.getByRole('combobox');
-  const option = page.getByRole('option', { name: value, exact: true });
-  const removeSelection = field.getByRole('button');
+  const chips = field.getByTestId('autocomplete-selected-item');
+  const removeSelection = chips.getByRole('button');
 
   if (await removeSelection.isVisible()) {
     await removeSelection.click();
   }
+  await expect(chips).toHaveCount(0);
 
-  await expect(async () => {
-    await input.fill('');
-    await input.fill(value);
-    await expect(option).toBeVisible({ timeout: 5_000 });
-  }).toPass({ timeout: 30_000 });
-
-  await option.click();
-  await expect(field.getByText(value, { exact: true })).toBeVisible();
+  await typeAndPickAutocompleteOption(
+    page,
+    field.getByRole('combobox'),
+    value,
+    chips.getByText(value, { exact: true })
+  );
 };
 
 /** The availability time is a segmented field: focus the hour, then type HHmm. */
@@ -730,7 +745,8 @@ export const triggerContractValidation = async (
 
 export const exportContractYaml = async (
   page: Page,
-  type: 'native' | 'odcs' = 'native'
+  type: 'native' | 'odcs' = 'native',
+  odcsVersion?: string
 ): Promise<string> => {
   const downloadPromise = page.waitForEvent('download');
 
@@ -738,6 +754,18 @@ export const exportContractYaml = async (
 
   if (type === 'odcs') {
     await page.getByTestId('export-odcs-contract-button').click();
+    if (odcsVersion) {
+      const dialog = page.getByTestId('odcs-export-modal');
+      await expect(dialog).toBeVisible();
+      const selector = dialog.getByRole('button', { name: /Version/ });
+      await scrollIntoViewAndSettle(selector);
+      await selectOptionWithRetry(
+        selector,
+        page.getByRole('option', { name: odcsVersion, exact: true })
+      );
+      await expect(selector).toContainText(odcsVersion);
+    }
+    await confirmODCSExport(page);
   } else {
     await page.getByTestId('export-contract-button').click();
   }

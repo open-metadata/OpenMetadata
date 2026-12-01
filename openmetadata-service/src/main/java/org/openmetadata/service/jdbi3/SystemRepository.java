@@ -16,10 +16,16 @@ import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.SearchResult;
 import com.unboundid.ldap.sdk.SearchScope;
 import com.unboundid.util.ssl.SSLUtil;
+import jakarta.json.Json;
+import jakarta.json.JsonArray;
+import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonException;
+import jakarta.json.JsonObject;
 import jakarta.json.JsonPatch;
+import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 import jakarta.validation.ConstraintViolationException;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -126,6 +132,8 @@ import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftSt
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler;
 import org.openmetadata.service.security.Authorizer;
@@ -145,12 +153,14 @@ import org.openmetadata.service.security.auth.validator.CustomOidcValidator;
 import org.openmetadata.service.security.auth.validator.GoogleAuthValidator;
 import org.openmetadata.service.security.auth.validator.OidcDiscoveryValidator;
 import org.openmetadata.service.security.auth.validator.OktaAuthValidator;
+import org.openmetadata.service.security.auth.validator.SamlIdpCertificateGate;
 import org.openmetadata.service.security.auth.validator.SamlValidator;
 import org.openmetadata.service.seeding.EssentialSeedReport;
 import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.EssentialSeedsStatus;
 import org.openmetadata.service.seeding.RequiredSeedRows;
 import org.openmetadata.service.seeding.RequiredSeedRows.SeedTable;
+import org.openmetadata.service.util.DomainLineageRecovery;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.GlossaryTermRelationSettingsUtil;
 import org.openmetadata.service.util.LdapUtil;
@@ -172,12 +182,28 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String REINDEX_STATUS_VALIDATION_KEY = "Search Reindex Status";
   private static final String SYSTEM_BOTS_VALIDATION_KEY = "System Bots";
   private static final String LLM_PROVIDER_VALIDATION_KEY = "LLM Provider";
+  private static final String DOMAIN_LINEAGE_VALIDATION_KEY = "Domain Lineage";
+  private static final String DOMAIN_LINEAGE_DESCRIPTION =
+      "Domain lineage edges count the lineage between the assets of each pair of domains";
   private static final String LLM_PROVIDER_DESCRIPTION =
       "LLM Provider is used to power Context Center memory extraction and Ontology AI";
   private static final Set<String> SYSTEM_BOT_TYPES = Set.of(Entity.BOT, Entity.USER);
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
+  private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String OWN_ENCRYPTION_KEY_MESSAGE =
+      "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
+  private static final String PATCH_OPERATION = "op";
+  private static final String PATCH_PATH = "path";
+  private static final String PATCH_VALUE = "value";
+  private static final String REMOVE_OPERATION = "remove";
+  private static final Set<String> PROVIDER_SETTING_OPERATIONS = Set.of("add", "replace");
+  private static final String PROVIDER_PATCH_PATH = "/authenticationConfiguration/provider";
+  private static final String SAML_PROVIDER = AuthProvider.SAML.value();
+  private static final String CLIENT_TYPE_FIELD = "clientType";
+  private static final String OIDC_CONFIGURATION_FIELD = "oidcConfiguration";
+  private static final String SAML_CONFIGURATION_FIELD = "samlConfiguration";
   private final SystemDAO dao;
   private final MigrationValidationClient migrationValidationClient;
   private final BotTokenCheck botTokenCheck = BotTokenCheck.forSystemBots();
@@ -196,6 +222,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     JWT_TOKEN("Validate that the ingestion-bot JWT token can be properly decoded."),
     MIGRATION("Validate that all the necessary migrations have been properly executed."),
     LDAP("Validate that the login LDAP directory is reachable and accepts the lookup account."),
+    ENCRYPTION_KEY(
+        "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
+            + " default shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -344,9 +373,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   /**
    * Writes both security settings unless one changed since {@code stored} was read, which fails
-   * with a 412 instead of silently undoing that change.
+   * with a 412 instead of silently undoing that change. Returns what is stored now, for a later
+   * write that must not undo a change made in between either.
    */
-  public void updateSecurityConfigurationIfCurrent(
+  public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
       SecurityConfiguration updated, StoredSecurityConfiguration stored) {
     Settings authentication =
         new Settings()
@@ -358,16 +388,72 @@ public class SystemRepository implements DeploymentSettingPreparer {
             .withConfigValue(updated.getAuthorizerConfiguration());
     assertDeploymentFieldsUnchanged(authentication);
     assertDeploymentFieldsUnchanged(authorizer);
+    SecuritySettingsUpdate authenticationUpdate =
+        securityUpdate(authentication, stored.authenticationJson());
+    SecuritySettingsUpdate authorizerUpdate = securityUpdate(authorizer, stored.authorizerJson());
+    dao.updateSecuritySettingsIfCurrent(authenticationUpdate, authorizerUpdate);
+    settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
+    settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
+    return new StoredSecurityConfiguration(
+        updated, authenticationUpdate.updatedJson(), authorizerUpdate.updatedJson());
+  }
+
+  /**
+   * Puts back {@code restored}, the rows a save read before it wrote {@code written}, while both
+   * rows still hold what that save wrote; a 412 when another save replaced them meanwhile. The rows
+   * go back as they were read, without the write step: they passed it when they were stored, and
+   * checking them again against the save being undone would refuse what was accepted, such as an
+   * IdP certificate that has expired since.
+   * ADR:2026-11-12-a-security-configuration-save-applies-in-full-or-is-refused
+   */
+  public void restoreSecurityConfigurationIfCurrent(
+      final StoredSecurityConfiguration restored, final StoredSecurityConfiguration written) {
     dao.updateSecuritySettingsIfCurrent(
-        securityUpdate(authentication, stored.authenticationJson()),
-        securityUpdate(authorizer, stored.authorizerJson()));
+        new SecuritySettingsUpdate(
+            SettingsType.AUTHENTICATION_CONFIGURATION.value(),
+            written.authenticationJson(),
+            restored.authenticationJson()),
+        new SecuritySettingsUpdate(
+            SettingsType.AUTHORIZER_CONFIGURATION.value(),
+            written.authorizerJson(),
+            restored.authorizerJson()));
     settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
     settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
   }
 
+  /**
+   * Writes both security settings whatever the rows hold, for when one is missing and there is
+   * nothing to compare with, and returns what is stored now. A failed write is thrown, never
+   * answered with a response the caller could ignore.
+   */
+  public StoredSecurityConfiguration storeSecurityConfiguration(
+      SecurityConfiguration configuration) {
+    Settings authentication =
+        new Settings()
+            .withConfigType(SettingsType.AUTHENTICATION_CONFIGURATION)
+            .withConfigValue(configuration.getAuthenticationConfiguration());
+    Settings authorizer =
+        new Settings()
+            .withConfigType(SettingsType.AUTHORIZER_CONFIGURATION)
+            .withConfigValue(configuration.getAuthorizerConfiguration());
+    assertDeploymentFieldsUnchanged(authentication);
+    assertDeploymentFieldsUnchanged(authorizer);
+    final String authenticationJson =
+        prepareSettingForUpdate(authentication, storedValueOf(authentication.getConfigType()));
+    final String authorizerJson =
+        prepareSettingForUpdate(authorizer, storedValueOf(authorizer.getConfigType()));
+    dao.insertSettings(SettingsType.AUTHENTICATION_CONFIGURATION.value(), authenticationJson);
+    dao.insertSettings(SettingsType.AUTHORIZER_CONFIGURATION.value(), authorizerJson);
+    settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
+    settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
+    return new StoredSecurityConfiguration(configuration, authenticationJson, authorizerJson);
+  }
+
   private SecuritySettingsUpdate securityUpdate(Settings setting, String expectedJson) {
     return new SecuritySettingsUpdate(
-        setting.getConfigType().value(), expectedJson, prepareSettingForUpdate(setting));
+        setting.getConfigType().value(),
+        expectedJson,
+        prepareSettingForUpdate(setting, valueOf(setting.getConfigType(), expectedJson)));
   }
 
   /**
@@ -475,21 +561,18 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return null;
   }
 
+  /**
+   * Stores {@code setting} and answers 201 or 200. A write that fails is thrown, as a 400 when the
+   * value is refused and a 500 otherwise, never answered with a response a caller such as an
+   * administration command could ignore and report as stored.
+   * ADR:2026-11-23-a-settings-write-that-fails-is-thrown
+   */
   @Transaction
-  public Response createOrUpdate(Settings setting) {
+  public Response createOrUpdate(final Settings setting) {
     OpenMetadataBaseUrlValidator.validate(setting);
-    Settings oldValue = dao.getConfigWithKey(setting.getConfigType().toString());
+    final Settings oldValue = dao.getConfigWithKey(setting.getConfigType().toString());
     preserveEmailSettings(setting, oldValue);
-
-    try {
-      updateSetting(setting);
-    } catch (BadRequestException | SettingsManagedByEnvironmentException ex) {
-      // Callers such as administration jobs only notice a rejection that is thrown.
-      throw ex;
-    } catch (Exception ex) {
-      LOG.error(FAILED_TO_UPDATE_SETTINGS, ex.getMessage());
-      return Response.status(500, INTERNAL_SERVER_ERROR_WITH_REASON + ex.getMessage()).build();
-    }
+    updateSetting(setting, storedValueOf(oldValue));
     prepareFetchedSettings(setting);
     if (oldValue == null) {
       return (new RestUtil.PutResponse<>(Response.Status.CREATED, setting, ENTITY_CREATED))
@@ -503,7 +586,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     OpenMetadataBaseUrlValidator.validate(setting);
     try {
       updateSetting(setting);
-    } catch (BadRequestException | SettingsManagedByEnvironmentException ex) {
+    } catch (BadRequestException
+        | SettingsManagedByEnvironmentException
+        | WebApplicationException ex) {
       // Callers such as administration jobs only notice a rejection that is thrown.
       throw ex;
     } catch (Exception ex) {
@@ -657,7 +742,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
   }
 
   private void postUpdate(SettingsType settingsType) {
-    SettingsChangeWatcher.acknowledgeLocalWrite(settingsType);
+    // MCP is not acknowledged: the generic settings API saves it without reloading it, so this
+    // server's watcher applies it like every other server's, retrying and reporting a failed
+    // reload. /system/mcp/config reloads it itself, which leaves the watcher nothing to do.
+    if (settingsType != SettingsType.MCP_CONFIGURATION) {
+      SettingsChangeWatcher.acknowledgeLocalWrite(settingsType);
+    }
     refreshLocalState(settingsType);
     // Rebuilding indexes changes shared state, so only the server that wrote the setting does it.
     if (settingsType == SettingsType.SEARCH_SETTINGS && Entity.getSearchRepository() != null) {
@@ -679,12 +769,16 @@ public class SystemRepository implements DeploymentSettingPreparer {
   }
 
   public void updateSetting(Settings setting) {
+    updateSetting(setting, storedValueOf(setting.getConfigType()));
+  }
+
+  private void updateSetting(final Settings setting, final JsonNode stored) {
     assertDeploymentFieldsUnchanged(setting);
     try {
-      String updatedJson = prepareSettingForUpdate(setting);
+      final String updatedJson = prepareSettingForUpdate(setting, stored);
       dao.insertSettings(setting.getConfigType().toString(), updatedJson);
       settingUpdated(setting.getConfigType());
-    } catch (BadRequestException ex) {
+    } catch (BadRequestException | WebApplicationException ex) {
       throw ex;
     } catch (Exception ex) {
       LOG.error("Failing in Updating Setting.", ex);
@@ -698,7 +792,8 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private void updateSettingIfCurrent(Settings setting, String expectedJson) {
     assertDeploymentFieldsUnchanged(setting);
     try {
-      String updatedJson = prepareSettingForUpdate(setting);
+      final String updatedJson =
+          prepareSettingForUpdate(setting, valueOf(setting.getConfigType(), expectedJson));
       int updated =
           dao.updateSettingsIfCurrent(
               setting.getConfigType().toString(), expectedJson, updatedJson);
@@ -708,7 +803,8 @@ public class SystemRepository implements DeploymentSettingPreparer {
                 + " changed since it was read; read it again and retry");
       }
       settingUpdated(setting.getConfigType());
-    } catch (BadRequestException | PreconditionFailedException ex) {
+    } catch (BadRequestException | WebApplicationException ex) {
+      // A refused value, such as an unusable IdP certificate, or a 412 from a concurrent write.
       throw ex;
     } catch (Exception ex) {
       LOG.error("Failing in Updating Setting.", ex);
@@ -732,7 +828,14 @@ public class SystemRepository implements DeploymentSettingPreparer {
     updateSettingIfCurrent(setting, expectedJson);
   }
 
-  private String prepareSettingForUpdate(Settings setting) {
+  /**
+   * Every write of a setting's value passes here before it reaches the database, whichever way it
+   * came in: an API save, an administration command, a seed or a reconciled deployment value. The
+   * checks of a setting type that compare with what is stored get {@code stored}, the value this
+   * write replaces with its secrets decrypted, or null when there is none.
+   * ADR:2026-11-20-the-stored-saml-idp-certificate-is-standard-pem
+   */
+  private String prepareSettingForUpdate(final Settings setting, final JsonNode stored) {
     if (setting.getConfigType() == SettingsType.EMAIL_CONFIGURATION) {
       SmtpSettings emailConfig =
           JsonUtils.convertValue(setting.getConfigValue(), SmtpSettings.class);
@@ -777,6 +880,11 @@ public class SystemRepository implements DeploymentSettingPreparer {
       AuthenticationConfiguration authConfig =
           JsonUtils.convertValue(setting.getConfigValue(), AuthenticationConfiguration.class);
       rejectInvalidTokenValidity(authConfig);
+      SamlIdpCertificateGate.requireUsable(
+          authConfig,
+          stored == null
+              ? null
+              : JsonUtils.convertValue(stored, AuthenticationConfiguration.class));
       setting.setConfigValue(authConfig);
     } else if (setting.getConfigType() == SettingsType.AUTHORIZER_CONFIGURATION) {
       AuthorizerConfiguration authorizerConfig =
@@ -785,6 +893,25 @@ public class SystemRepository implements DeploymentSettingPreparer {
       setting.setConfigValue(authorizerConfig);
     }
     return storageJsonOf(setting);
+  }
+
+  /** The stored value of a setting, with its secrets decrypted; null when it is not stored. */
+  private JsonNode storedValueOf(final SettingsType type) {
+    return valueOf(type, dao.getConfigJsonWithKey(type.value()));
+  }
+
+  private static JsonNode storedValueOf(final Settings stored) {
+    return stored == null || stored.getConfigValue() == null
+        ? null
+        : decryptedValue(stored.getConfigType(), JsonUtils.valueToTree(stored.getConfigValue()));
+  }
+
+  private static JsonNode valueOf(final SettingsType type, final String storedJson) {
+    return storedJson == null ? null : decryptedValue(type, JsonUtils.readTree(storedJson));
+  }
+
+  private static JsonNode decryptedValue(final SettingsType type, final JsonNode value) {
+    return value.isObject() ? SettingsSecrets.decrypted(type, value) : value;
   }
 
   /** Authentication secrets are stored Fernet-encrypted; the caller keeps the clear values. */
@@ -818,19 +945,20 @@ public class SystemRepository implements DeploymentSettingPreparer {
    * setting, without calling the identity provider, and returns the JSON to store.
    */
   @Override
-  public String prepareReconciled(SettingsType type, JsonNode value) {
+  public String prepareReconciled(
+      final SettingsType type, final JsonNode value, final JsonNode stored) {
     Settings setting = settingsOf(type, value);
     OpenMetadataBaseUrlValidator.validate(setting);
     if (setting.getConfigValue() instanceof AuthenticationConfiguration authConfig) {
       ActiveProviderValidator.validate(authConfig, authConfig);
     }
-    return prepareSettingForUpdate(setting);
+    return prepareSettingForUpdate(setting, stored);
   }
 
   /** Applies the checks a first start always ran on a seeded value; returns the JSON to store. */
   @Override
   public String prepareSeed(SettingsType type, JsonNode value) {
-    return prepareSettingForUpdate(settingsOf(type, value));
+    return prepareSettingForUpdate(settingsOf(type, value), null);
   }
 
   private static Settings settingsOf(SettingsType type, JsonNode value) {
@@ -1049,12 +1177,34 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
+    addEncryptionKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
+    validation.setAdditionalProperty(DOMAIN_LINEAGE_VALIDATION_KEY, getDomainLineageValidation());
 
     addExtraValidations(applicationConfig, validation);
 
+    return validation;
+  }
+
+  /**
+   * Fails while a domain write left domain lineage rollups for the rebuild, or the domain view has
+   * not been reindexed since the rebuild, with the commands that clear it.
+   */
+  static StepValidation getDomainLineageValidation() {
+    StepValidation validation = new StepValidation().withDescription(DOMAIN_LINEAGE_DESCRIPTION);
+    try {
+      DomainLineageRecovery.State state = DomainLineageRecovery.read();
+      validation
+          .withPassed(state.status() == DomainLineageRecovery.Status.HEALTHY)
+          .withMessage(DomainLineageRecovery.describe(state));
+    } catch (RuntimeException e) {
+      LOG.warn("Could not read the domain lineage rebuild state", e);
+      validation
+          .withPassed(false)
+          .withMessage("Could not read the domain lineage rebuild state: " + e.getMessage());
+    }
     return validation;
   }
 
@@ -1220,6 +1370,18 @@ public class SystemRepository implements DeploymentSettingPreparer {
   public void addExtraValidations(
       OpenMetadataApplicationConfig applicationConfig, ValidationResponse validation) {}
 
+  @VisibleForTesting
+  static void addEncryptionKeyValidation(ValidationResponse validation) {
+    StepValidation step =
+        new StepValidation().withDescription(ValidationStepDescription.ENCRYPTION_KEY.key);
+    validation.setAdditionalProperty(
+        ENCRYPTION_KEY_VALIDATION_KEY,
+        Fernet.getInstance()
+            .getKeyWarning()
+            .map(warning -> step.withPassed(false).withMessage(warning))
+            .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
+
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */
   @VisibleForTesting
   static void addLdapValidation(
@@ -1259,8 +1421,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         return embeddingResult;
       }
 
-      return validateHybridSearchPipeline(
-          searchRepository, embeddingResult, description, configMessage);
+      return embeddingsWorking(embeddingResult, description, configMessage);
     } catch (Exception e) {
       LOG.error("Error during embedding generation validation", e);
       return embeddingsValidation
@@ -1288,8 +1449,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
           return embeddingResult;
         }
-        return validateHybridSearchPipeline(
-            searchRepository, embeddingResult, description, configMessage);
+        return embeddingsWorking(embeddingResult, description, configMessage);
       } catch (Exception e) {
         LOG.error("Error during embedding generation validation after retry", e);
         return embeddingsValidation
@@ -1316,35 +1476,18 @@ public class SystemRepository implements DeploymentSettingPreparer {
         .withDescription(description)
         .withMessage(
             "Vector search service could not be initialized. "
-                + "The embedding client is configured but the OpenSearch vector service failed to start."
+                + "The embedding client is configured but the vector service failed to start."
                 + errorSuffix
                 + " "
                 + configMessage)
         .withPassed(false);
   }
 
-  private StepValidation validateHybridSearchPipeline(
-      SearchRepository searchRepository,
-      StepValidation embeddingsValidation,
-      String description,
-      String configMessage) {
-    Optional<String> pipelineError = searchRepository.checkHybridSearchPipeline();
-    if (pipelineError.isPresent()) {
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage(
-              "Embeddings are working but the hybrid search pipeline check failed: "
-                  + pipelineError.get()
-                  + " "
-                  + configMessage)
-          .withPassed(false);
-    }
-
+  private static StepValidation embeddingsWorking(
+      StepValidation embeddingsValidation, String description, String configMessage) {
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(
-            String.format(
-                "Embeddings and hybrid search pipeline are working correctly. %s", configMessage))
+        .withMessage("Embeddings are working correctly. " + configMessage)
         .withPassed(true);
   }
 
@@ -1453,21 +1596,25 @@ public class SystemRepository implements DeploymentSettingPreparer {
     String message = "OpenAI provider selected but openai configuration block is missing";
     if (embeddings.getOpenai() != null) {
       LLMOpenAIConfig openaiCreds = llmConfig.getOpenai();
-      String openaiEndpoint =
-          openaiCreds == null || nullOrEmpty(openaiCreds.getEndpoint())
-              ? "api.openai.com"
-              : openaiCreds.getEndpoint();
-      String deploymentInfo =
-          openaiCreds == null || nullOrEmpty(openaiCreds.getDeploymentName())
-              ? ""
-              : String.format(", deploymentName: %s", openaiCreds.getDeploymentName());
-      message =
-          String.format(
-              "OpenAI configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s%s",
-              openaiEndpoint,
-              embeddings.getOpenai().getEmbeddingModelId(),
-              embeddings.getOpenai().getEmbeddingDimension(),
-              deploymentInfo);
+      try {
+        String deploymentName =
+            OpenAIEmbeddingClient.azureDeploymentName(openaiCreds, embeddings.getOpenai());
+        String openaiEndpoint =
+            openaiCreds == null || nullOrEmpty(openaiCreds.getEndpoint())
+                ? "api.openai.com"
+                : openaiCreds.getEndpoint();
+        String deploymentInfo =
+            deploymentName == null ? "" : String.format(", deploymentName: %s", deploymentName);
+        message =
+            String.format(
+                "OpenAI configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s%s",
+                openaiEndpoint,
+                embeddings.getOpenai().getEmbeddingModelId(),
+                embeddings.getOpenai().getEmbeddingDimension(),
+                deploymentInfo);
+      } catch (IllegalArgumentException invalidConfiguration) {
+        message = invalidConfiguration.getMessage();
+      }
     }
     return message;
   }
@@ -1476,15 +1623,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
       LLMConfiguration llmConfig, LLMEmbeddingsConfig embeddings) {
     String message = "Google provider selected but google configuration block is missing";
     if (embeddings.getGoogle() != null) {
-      LLMGoogleConfig googleCreds = llmConfig.getGoogle();
-      String googleEndpoint =
-          googleCreds == null || nullOrEmpty(googleCreds.getEndpoint())
-              ? "generativelanguage.googleapis.com"
-              : googleCreds.getEndpoint();
+      LLMGoogleConfig google = llmConfig.getGoogle();
+      String destination;
+      if (VertexAIEmbeddingClient.isVertexConfigured(google)) {
+        destination =
+            String.format(
+                "Vertex AI project: %s, location: %s (Application Default Credentials)",
+                google.getVertexProject(), google.getVertexLocation());
+      } else {
+        String endpoint =
+            google == null || nullOrEmpty(google.getEndpoint())
+                ? "generativelanguage.googleapis.com"
+                : google.getEndpoint();
+        destination = "endpoint: " + endpoint;
+      }
       message =
           String.format(
-              "Google configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s",
-              googleEndpoint,
+              "Google configuration: %s, embeddingModelId: %s, embeddingDimension: %s",
+              destination,
               embeddings.getGoogle().getEmbeddingModelId(),
               embeddings.getGoogle().getEmbeddingDimension());
     }
@@ -1889,79 +2045,107 @@ public class SystemRepository implements DeploymentSettingPreparer {
                 missingVersions, unexpectedVersions));
   }
 
+  /**
+   * Drops the operations of a security configuration patch that the provider the patch leaves in
+   * place does not use: a block of another provider, or a client type for SAML. That provider is
+   * the one the patch switches to, if it switches. A patch none of whose changes apply is refused,
+   * since saving it would report success for nothing (ADR:2026-11-12-a-security-configuration-save-applies-in-full-or-is-refused).
+   */
   public JsonPatch filterInvalidPatchOperations(
       JsonPatch patch, SecurityConfiguration currentConfig) {
-    try {
-      String provider =
-          currentConfig.getAuthenticationConfiguration() != null
-                  && currentConfig.getAuthenticationConfiguration().getProvider() != null
-              ? currentConfig.getAuthenticationConfiguration().getProvider().value()
-              : null;
-
-      LOG.info("Current provider for patch filtering: {}", provider);
-
-      jakarta.json.JsonArrayBuilder filteredPatchBuilder = jakarta.json.Json.createArrayBuilder();
-      jakarta.json.JsonArray patchArray = patch.toJsonArray();
-      LOG.info("Original patch has {} operations", patchArray.size());
-
-      int filteredCount = 0;
-
-      for (int i = 0; i < patchArray.size(); i++) {
-        jakarta.json.JsonObject operation = patchArray.getJsonObject(i);
-
-        String path = operation.getString("path", "");
-        String op = operation.getString("op", "");
-
-        boolean shouldFilter = false;
-
-        if ("saml".equalsIgnoreCase(provider)) {
-          // clientType is not applicable for SAML
-          if (path.contains("clientType")) {
-            LOG.info(
-                "Filtering out clientType patch operation for SAML provider: op={}, path={}",
-                op,
-                path);
-            shouldFilter = true;
-          } else if (path.contains("oidcConfiguration")) {
-            LOG.info(
-                "Filtering out OIDC configuration patch operation for SAML provider: op={}, path={}",
-                op,
-                path);
-            shouldFilter = true;
-          }
-        } else if (!"saml".equalsIgnoreCase(provider) && path.contains("samlConfiguration")) {
-          LOG.info(
-              "Filtering out SAML configuration patch operation for non-SAML provider: op={}, path={}",
-              op,
-              path);
-          shouldFilter = true;
-        } else if (!isOidcProvider(provider) && path.contains("oidcConfiguration")) {
-          LOG.info(
-              "Filtering out OIDC configuration patch operation for non-OIDC provider: op={}, path={}",
-              op,
-              path);
-          shouldFilter = true;
-        }
-
-        if (!shouldFilter) {
-          filteredPatchBuilder.add(operation);
-          filteredCount++;
-        }
+    JsonArray operations = patch.toJsonArray();
+    String provider = providerAfter(operations, currentConfig);
+    JsonArrayBuilder kept = Json.createArrayBuilder();
+    List<JsonObject> dropped = new ArrayList<>();
+    for (JsonValue value : operations) {
+      if (value instanceof JsonObject operation
+          && !appliesToProvider(provider, operation.getString(PATCH_PATH, ""))) {
+        dropped.add(operation);
+      } else {
+        kept.add(value);
       }
-
-      LOG.info(
-          "Patch filtering complete: {} operations -> {} operations",
-          patchArray.size(),
-          filteredCount);
-
-      jakarta.json.JsonArray filteredArray = filteredPatchBuilder.build();
-      return jakarta.json.Json.createPatch(filteredArray);
-
-    } catch (Exception e) {
-      LOG.error("Error filtering patch operations, returning original patch", e);
-      // Return original patch if filtering fails
-      return patch;
     }
+    LOG.debug(
+        "Security config patch for provider {}: {} operations, {} dropped",
+        provider,
+        operations.size(),
+        dropped.size());
+    requireSomethingApplies(provider, operations.size(), dropped);
+    return Json.createPatch(kept.build());
+  }
+
+  /** The provider the patched configuration will have. */
+  private static String providerAfter(JsonArray operations, SecurityConfiguration currentConfig) {
+    AuthenticationConfiguration current = currentConfig.getAuthenticationConfiguration();
+    String provider =
+        current == null || current.getProvider() == null ? null : current.getProvider().value();
+    for (JsonValue value : operations) {
+      if (value instanceof JsonObject operation && setsTheProvider(operation)) {
+        provider = operation.getString(PATCH_VALUE);
+      }
+    }
+    return provider;
+  }
+
+  private static boolean setsTheProvider(JsonObject operation) {
+    return PROVIDER_PATCH_PATH.equals(operation.getString(PATCH_PATH, ""))
+        && PROVIDER_SETTING_OPERATIONS.contains(operation.getString(PATCH_OPERATION, ""))
+        && operation.get(PATCH_VALUE) instanceof JsonString;
+  }
+
+  private boolean appliesToProvider(String provider, String path) {
+    boolean isSaml = SAML_PROVIDER.equalsIgnoreCase(provider);
+    boolean appliesToSaml =
+        !path.contains(CLIENT_TYPE_FIELD) && !path.contains(OIDC_CONFIGURATION_FIELD);
+    boolean isForAnotherProvider =
+        path.contains(SAML_CONFIGURATION_FIELD)
+            || (!isOidcProvider(provider) && path.contains(OIDC_CONFIGURATION_FIELD));
+    return isSaml ? appliesToSaml : !isForAnotherProvider;
+  }
+
+  /**
+   * Removing another provider's block changes nothing, which is how the SSO page tidies a saved
+   * configuration; asking for a value the provider ignores is refused when nothing else applies.
+   */
+  private static void requireSomethingApplies(
+      String provider, int operationCount, List<JsonObject> dropped) {
+    boolean asksForIgnoredValues =
+        dropped.stream()
+            .anyMatch(
+                operation -> !REMOVE_OPERATION.equals(operation.getString(PATCH_OPERATION, "")));
+    if (dropped.size() == operationCount && asksForIgnoredValues) {
+      // A web-application error, which the security config endpoints answer with its own status.
+      throw new jakarta.ws.rs.BadRequestException(
+          String.format(
+              "The %s provider does not use %s, so the patch changes nothing",
+              provider,
+              dropped.stream()
+                  .map(operation -> operation.getString(PATCH_PATH, ""))
+                  .collect(Collectors.joining(", "))));
+    }
+  }
+
+  /**
+   * The checks of {@link #validateSecurityConfiguration} that need no network: settings the active
+   * provider can never apply. A PUT, which skips the full validation, still makes these.
+   */
+  public FieldError applicabilityError(SecurityConfiguration config) {
+    AuthenticationConfiguration authConfig = config.getAuthenticationConfiguration();
+    AuthProvider provider = authConfig == null ? null : authConfig.getProvider();
+    FieldError error = null;
+    if (provider == AuthProvider.SAML && authConfig.getSamlConfiguration() != null) {
+      error = SamlValidator.validateSecurityConfiguration(authConfig.getSamlConfiguration());
+    } else if (provider != null && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+      error =
+          AuthenticationCodeFlowHandler.unusableClientAuthentication(
+                  authConfig.getOidcConfiguration())
+              .map(
+                  reason ->
+                      ValidationErrorBuilder.createFieldError(
+                          FieldPaths.OIDC_CLIENT_AUTHENTICATION_METHOD, reason))
+              .orElse(null);
+    }
+    return error;
   }
 
   private boolean isOidcProvider(String provider) {

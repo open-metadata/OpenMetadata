@@ -98,6 +98,7 @@ export * from './application/form-field/form-field.types';
 export * from './application/form-field/form-item-label';
 export * from './application/form-field/fields/color-picker-field';
 export * from './application/form-field/fields/icon-picker-field';
+export { CoverImageUploadField } from './application/form-field/fields/cover-image-upload-field';
 export * from './application/form-field/field-doc-panel';
 export * from './application/form-field/field-doc-popover';
 export {
@@ -173,6 +174,7 @@ export * from './application/popover/popover';
 export * from './application/confirm-popover/confirm-popover';
 export * from './application/progress-steps/progress-steps';
 export { SlideoutMenu } from './application/slideout-menus/slideout-menu';
+export * from './application/scroll-shadow/scroll-shadow';
 export * from './application/table/table';
 export {
   GridList,

@@ -21,15 +21,16 @@ import {
   Card,
   Checkbox,
   Dialog,
+  Divider,
   Dot,
   Dropdown,
   FeaturedIcon,
+  HoverCard,
   Input,
   Modal,
   ModalOverlay,
   PageLayout,
   Skeleton,
-  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
@@ -57,8 +58,8 @@ import {
 } from '@tanstack/react-query';
 import type { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { debounce } from 'lodash';
-import type { ChangeEvent, Key, SyntheticEvent } from 'react';
+import { debounce, isEmpty, omit, uniq } from 'lodash';
+import type { ChangeEvent, Key, KeyboardEvent, SyntheticEvent } from 'react';
 import {
   ReactNode,
   useCallback,
@@ -69,6 +70,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useFilterSelection } from '../../../components/common/atoms/filters/useFilterSelection';
+import { useQuickFiltersWithComponent } from '../../../components/common/atoms/filters/useQuickFiltersWithComponent';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import DomainTags from '../../../components/common/DomainTags/DomainTags';
 import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
@@ -82,10 +85,12 @@ import ProfilePicture from '../../../components/common/ProfilePicture/ProfilePic
 import RichTextEditorPreviewerNew from '../../../components/common/RichTextEditor/RichTextEditorPreviewNew';
 import type { ColumnsType } from '../../../components/common/Table/Table.interface';
 import TableV2 from '../../../components/common/Table/TableV2';
+import { ExploreQuickFilterField } from '../../../components/Explore/ExplorePage.interface';
 import { useMetricCreateDrawer } from '../../../components/Metric/AddMetric/useMetricCreateDrawer';
 import MetricListHealth from '../../../components/Metric/MetricListHealth/MetricListHealth';
 import MetricStatusPill from '../../../components/Metric/MetricStatusPill/MetricStatusPill';
 import { WILD_CARD_CHAR } from '../../../constants/char.constants';
+import { METRIC_LISTING_FILTERS } from '../../../constants/Metric.constants';
 import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { EntityType } from '../../../enums/entity.enum';
@@ -108,6 +113,7 @@ import {
 } from '../../../rest/metricsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
+import { domainBuildESQuery } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import {
   getEntityBulkEditPath,
@@ -250,13 +256,29 @@ const getIsPlaceholderState = ({
 
 const MAX_VISIBLE_BADGES = 2;
 
+const buildMetricQueryFilter = (
+  terms: Record<string, string[]>,
+  status?: EntityStatus
+) =>
+  domainBuildESQuery(
+    terms,
+    status ? JSON.stringify(getTermQuery({ entityStatus: status })) : undefined
+  );
+
 // The row is pressable (opens the metric), and react-aria starts that press on pointerdown, so a
 // link inside a cell must stop these events or the row navigates instead (TableV2 does the same
 // for its filter trigger).
 const stopRowAction = (event: SyntheticEvent) => event.stopPropagation();
+// Escape never presses the row, and stopping it would also stop the native event at the React
+// root, so HoverCard's document listener could not close the "+N" card.
+const stopRowKey = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.key !== 'Escape') {
+    event.stopPropagation();
+  }
+};
 const ROW_ACTION_GUARD = {
   onClick: stopRowAction,
-  onKeyDown: stopRowAction,
+  onKeyDown: stopRowKey,
   onMouseDown: stopRowAction,
   onPointerDown: stopRowAction,
 };
@@ -281,7 +303,10 @@ const MetricListPage = () => {
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<EntityStatus>();
-  const [selectedMetricIds, setSelectedMetricIds] = useState<string[]>([]);
+  const [quickFilterFields, setQuickFilterFields] = useState<
+    ExploreQuickFilterField[]
+  >([]);
+  const [selectedMetrics, setSelectedMetrics] = useState<MetricTreeNode[]>([]);
   const {
     preferences: { selectedEntityTableColumns },
   } = useCurrentUserPreferences();
@@ -321,7 +346,18 @@ const MetricListPage = () => {
     [permission]
   );
   const hasViewPermission = permissionFlags.hasViewAccess;
-  const isTreeMode = !statusFilter;
+  const quickFilterTerms = useMemo(
+    () =>
+      Object.fromEntries(
+        quickFilterFields
+          .filter(({ value }) => value?.length)
+          .map(({ key, value = [] }) => [key, value.map((v) => v.key)])
+      ),
+    [quickFilterFields]
+  );
+  const hasQuickFilters = !isEmpty(quickFilterTerms);
+  // The hierarchy endpoint cannot filter, so any filter switches to the flat search view.
+  const isTreeMode = ![statusFilter, hasQuickFilters].some(Boolean);
 
   const {
     data: searchResponse,
@@ -335,6 +371,7 @@ const MetricListPage = () => {
       {
         search: debouncedSearch,
         status: statusFilter,
+        filters: quickFilterTerms,
         page,
         size: metricPageSize,
       },
@@ -346,9 +383,7 @@ const MetricListPage = () => {
         pageSize: metricPageSize,
         searchIndex: SearchIndex.METRIC,
         trackTotalHits: true,
-        queryFilter: statusFilter
-          ? getTermQuery({ entityStatus: statusFilter })
-          : undefined,
+        queryFilter: buildMetricQueryFilter(quickFilterTerms, statusFilter),
       }),
     enabled: [hasViewPermission, !isTreeMode].every(Boolean),
     placeholderData: keepPreviousData,
@@ -410,34 +445,33 @@ const MetricListPage = () => {
     () => realMetrics.map(({ id }) => id),
     [realMetrics]
   );
-  const selectedMetrics = useMemo(
-    () => realMetrics.filter(({ id }) => selectedMetricIds.includes(id)),
-    [realMetrics, selectedMetricIds]
+  const selectedMetricIds = useMemo(
+    () => selectedMetrics.map(({ id }) => id),
+    [selectedMetrics]
+  );
+
+  const setSelectedMetricIds = useCallback(
+    (ids: string[]) =>
+      setSelectedMetrics((current) =>
+        ids.flatMap((id) => {
+          const metric =
+            metricsById.get(id) ?? current.find((item) => item.id === id);
+
+          return metric ? [metric] : [];
+        })
+      ),
+    [metricsById]
   );
 
   const toggleMetricSelection = useCallback(
     (metricId: string, isSelected: boolean) =>
-      setSelectedMetricIds((current) => {
-        if (!isSelected) {
-          return current.filter((selectedId) => selectedId !== metricId);
-        }
-
-        return current.includes(metricId) ? current : [...current, metricId];
-      }),
-    []
+      setSelectedMetricIds(
+        isSelected
+          ? uniq([...selectedMetricIds, metricId])
+          : selectedMetricIds.filter((id) => id !== metricId)
+      ),
+    [selectedMetricIds, setSelectedMetricIds]
   );
-
-  useEffect(() => {
-    setSelectedMetricIds((current) => {
-      const visibleSelection = current.filter((id) =>
-        selectableMetricIds.includes(id)
-      );
-
-      return visibleSelection.length === current.length
-        ? current
-        : visibleSelection;
-    });
-  }, [selectableMetricIds]);
 
   const hierarchyExpansionScope = `${page}:${metricPageSize}:${debouncedSearch}`;
 
@@ -529,36 +563,91 @@ const MetricListPage = () => {
     []
   );
 
-  const setCurrentPage = useCallback((nextPage: number) => {
-    setSelectedMetricIds([]);
-    setPage(nextPage);
-  }, []);
-
   const handleSearchTextChange = useCallback(
     (value: string | ChangeEvent<HTMLInputElement>) => {
       const nextSearchText = getInputChangeValue(value);
       setSearchText(nextSearchText);
-      setCurrentPage(1);
+      setPage(1);
       debounceSetSearch(nextSearchText.trim());
     },
-    [debounceSetSearch, setCurrentPage]
+    [debounceSetSearch, setPage]
   );
 
   const handleStatusFilterChange = useCallback(
     (status?: EntityStatus) => {
       setStatusFilter(status);
-      setCurrentPage(1);
+      setPage(1);
     },
-    [setCurrentPage]
+    [setPage]
   );
+
+  const handleQuickFilterChange = useCallback(
+    (filters: ExploreQuickFilterField[]) => {
+      setQuickFilterFields(filters);
+      setPage(1);
+    },
+    [setPage]
+  );
+
+  const statusFilterControl = useMemo(
+    () => (
+      <Dropdown.Root>
+        <Button
+          color={statusFilter ? 'link-color' : 'link-gray'}
+          data-testid="metric-status-filter"
+          iconTrailing={ChevronDown}>
+          {statusFilter ? getStatusLabel(statusFilter) : t('label.status')}
+        </Button>
+        <Dropdown.Popover>
+          <Dropdown.Menu
+            selectedKeys={new Set([statusFilter ?? 'all'])}
+            onAction={(key) =>
+              handleStatusFilterChange(
+                key === 'all' ? undefined : (key as EntityStatus)
+              )
+            }>
+            <Dropdown.Item id="all" label={t('label.all')} />
+            {METRIC_STATUS_FILTER_OPTIONS.map((status) => (
+              <Dropdown.Item
+                id={status}
+                key={status}
+                label={getStatusLabel(status)}
+              />
+            ))}
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown.Root>
+    ),
+    [statusFilter, getStatusLabel, handleStatusFilterChange, t]
+  );
+
+  const { quickFilters } = useQuickFiltersWithComponent({
+    additionalActions: statusFilterControl,
+    defaultFilters: METRIC_LISTING_FILTERS,
+    parsedFilters: quickFilterFields,
+    searchIndex: SearchIndex.METRIC,
+    onFilterChange: handleQuickFilterChange,
+  });
+
+  const { filterSelectionDisplay } = useFilterSelection({
+    urlState: {
+      searchQuery: debouncedSearch,
+      filters: quickFilterTerms,
+      currentPage: page,
+      pageSize: metricPageSize,
+    },
+    filterConfigs: METRIC_LISTING_FILTERS,
+    parsedFilters: quickFilterFields,
+    onFilterChange: handleQuickFilterChange,
+  });
 
   const handleViewModeChange = useCallback(
     (nextMode: MetricViewMode) => {
       setViewMode(nextMode);
-      setCurrentPage(1);
+      setPage(1);
       localStorage.setItem(METRIC_VIEW_STORAGE_KEY, nextMode);
     },
-    [setCurrentPage]
+    [setPage]
   );
 
   const handleImport = useCallback(() => {
@@ -607,17 +696,22 @@ const MetricListPage = () => {
       // Recursive so a parent's variants are deleted with it; a non-recursive job fails with
       // "metric is not empty" once the parent has variants. Never a hard delete, so the hierarchy
       // stays restorable (ADR:2026-10-28-metric-bulk-delete-is-a-recursive-soft-delete).
-      const unloadedAncestorIds = getUnloadedMetricAncestorIds(
-        rows,
-        selectedMetricIds
-      );
+      const offPageMetrics = selectedMetrics
+        .filter(({ id }) => !metricsById.has(id))
+        .map((metric) => omit(metric, 'children'));
+      const unloadedAncestorIds = [
+        ...getUnloadedMetricAncestorIds(rows, selectedMetricIds),
+        ...offPageMetrics.map(({ id }) => id),
+      ];
       const extraParentIds = unloadedAncestorIds.length
         ? await getMetricParentIds(unloadedAncestorIds).catch(() => undefined)
         : undefined;
       const deleteJobs = await Promise.all(
-        getTopmostSelectedMetrics(rows, selectedMetricIds, extraParentIds).map(
-          ({ id }) => deleteMetricAsync(id, true)
-        )
+        getTopmostSelectedMetrics(
+          [...rows, ...offPageMetrics],
+          selectedMetricIds,
+          extraParentIds
+        ).map(({ id }) => deleteMetricAsync(id, true))
       );
       setPendingDeleteJobIds((ids) => [
         ...ids,
@@ -628,7 +722,7 @@ const MetricListPage = () => {
           count: selectedMetrics.length,
         })
       );
-      setSelectedMetricIds([]);
+      setSelectedMetrics([]);
       setIsDeleteDialogOpen(false);
       setPage(1);
       void queryClient.invalidateQueries({
@@ -641,6 +735,7 @@ const MetricListPage = () => {
       setIsDeletingMetrics(false);
     }
   }, [
+    metricsById,
     queryClient,
     resetHierarchy,
     rows,
@@ -700,6 +795,16 @@ const MetricListPage = () => {
     [loadingGroupIds, loadingParentIds]
   );
 
+  // A focusable trigger so the hidden items open on hover and on keyboard focus;
+  // the react-aria press handling keeps a click on "+N" from opening the metric row.
+  const renderOverflow = (count: number, content: ReactNode) => (
+    <HoverCard className="tw:p-3" content={content}>
+      <Button color="link-gray" data-testid="metric-overflow-trigger" size="sm">
+        +{count}
+      </Button>
+    </HoverCard>
+  );
+
   // Table cells stay on one line; narrow cards must wrap or the overflow is clipped.
   // Each badge links to its own page; a plain badge let the click fall through to the row,
   // which opened the metric instead.
@@ -722,17 +827,24 @@ const MetricListPage = () => {
             </Badge>
           </Link>
         ))}
-        {tags.length > MAX_VISIBLE_BADGES && (
-          <Tooltip
-            title={tags
-              .slice(MAX_VISIBLE_BADGES)
-              .map((tag) => tag.name ?? tag.tagFQN)
-              .join(', ')}>
-            <Typography as="span" className="tw:text-tertiary" size="text-xs">
-              +{tags.length - MAX_VISIBLE_BADGES}
-            </Typography>
-          </Tooltip>
-        )}
+        {tags.length > MAX_VISIBLE_BADGES &&
+          renderOverflow(
+            tags.length - MAX_VISIBLE_BADGES,
+            <Box className="tw:max-w-72" direction="col" gap={1}>
+              {tags.slice(MAX_VISIBLE_BADGES).map((tag) => (
+                <Link
+                  {...ROW_ACTION_GUARD}
+                  className="tw:min-w-0 tw:no-underline"
+                  data-testid={`metric-tag-link-${tag.tagFQN}`}
+                  key={tag.tagFQN}
+                  to={getTagPath(tag.tagFQN)}>
+                  <Badge color="blue" size="sm">
+                    {tag.name ?? tag.tagFQN}
+                  </Badge>
+                </Link>
+              ))}
+            </Box>
+          )}
       </Box>
     ) : (
       <span className="tw:text-tertiary">{t('label.empty-dash')}</span>
@@ -756,11 +868,32 @@ const MetricListPage = () => {
             />
           </Link>
         ))}
-        {owners.length > 3 && (
-          <Typography as="span" className="tw:text-tertiary" size="text-xs">
-            +{owners.length - 3}
-          </Typography>
-        )}
+        {owners.length > 3 &&
+          renderOverflow(
+            owners.length - 3,
+            <Box direction="col" gap={2}>
+              {owners.slice(3).map((owner) => (
+                <Link
+                  {...ROW_ACTION_GUARD}
+                  className="tw:no-underline"
+                  data-testid={`metric-owner-link-${owner.id}`}
+                  key={owner.id}
+                  to={getOwnerPath(owner)}>
+                  <Box align="center" gap={2}>
+                    <ProfilePicture
+                      displayName={owner.displayName}
+                      isTeam={owner.type === EntityType.TEAM}
+                      name={owner.name ?? ''}
+                      size="xs"
+                    />
+                    <Typography as="span" size="text-sm">
+                      {getEntityName(owner)}
+                    </Typography>
+                  </Box>
+                </Link>
+              ))}
+            </Box>
+          )}
       </Box>
     ) : (
       <span className="tw:text-tertiary">{t('label.empty-dash')}</span>
@@ -1150,6 +1283,7 @@ const MetricListPage = () => {
                 })}
                 className="tw:shrink-0"
                 data-testid={`select-metric-card-${metric.id}`}
+                isDisabled={isMetricsBusy}
                 isSelected={selectedMetricIds.includes(metric.id)}
                 onChange={(isSelected) =>
                   toggleMetricSelection(metric.id, isSelected)
@@ -1207,7 +1341,7 @@ const MetricListPage = () => {
           color="secondary"
           data-testid="metric-page-previous"
           isDisabled={page <= 1 || isMetricsBusy}
-          onPress={() => setCurrentPage(page - 1)}>
+          onPress={() => setPage(page - 1)}>
           {t('label.previous')}
         </Button>
         <span
@@ -1219,7 +1353,7 @@ const MetricListPage = () => {
           color="secondary"
           data-testid="metric-page-next"
           isDisabled={page >= totalPages || isMetricsBusy}
-          onPress={() => setCurrentPage(page + 1)}>
+          onPress={() => setPage(page + 1)}>
           {t('label.next')}
         </Button>
       </Box>
@@ -1240,7 +1374,7 @@ const MetricListPage = () => {
   );
 
   const renderEmpty = () => {
-    const isUnfiltered = !searchText && !statusFilter;
+    const isUnfiltered = !searchText && !statusFilter && !hasQuickFilters;
 
     return (
       // Anchors the absolutely positioned placeholder and gives it room to lay out.
@@ -1402,7 +1536,7 @@ const MetricListPage = () => {
           color="link-gray"
           data-testid="clear-metric-selection"
           iconLeading={XClose}
-          onPress={() => setSelectedMetricIds([])}>
+          onPress={() => setSelectedMetrics([])}>
           {t('label.clear')}
         </Button>
         {permissionFlags.canEditAll && (
@@ -1435,9 +1569,6 @@ const MetricListPage = () => {
       return null;
     }
 
-    const statusLabel = statusFilter
-      ? getStatusLabel(statusFilter)
-      : t('label.status');
     const expandAction = areAllGroupsExpanded ? collapseAll : expandAll;
     const expandLabel = areAllGroupsExpanded
       ? t('label.collapse-all')
@@ -1445,43 +1576,21 @@ const MetricListPage = () => {
 
     return (
       <>
-        <Dropdown.Root>
-          <Button color="link-color" iconTrailing={ChevronDown}>
-            {statusLabel}
-          </Button>
-          <Dropdown.Popover>
-            <Dropdown.Menu
-              selectedKeys={new Set([statusFilter ?? 'all'])}
-              onAction={(key) =>
-                handleStatusFilterChange(
-                  key === 'all' ? undefined : (key as EntityStatus)
-                )
-              }>
-              <Dropdown.Item id="all" label={t('label.all')} />
-              {METRIC_STATUS_FILTER_OPTIONS.map((status) => (
-                <Dropdown.Item
-                  id={status}
-                  key={status}
-                  label={getStatusLabel(status)}
-                />
-              ))}
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-        </Dropdown.Root>
-        {permissionFlags.canEditAll && (
-          <Button
-            className="tw:focus-visible:outline-none! tw:focus-visible:bg-brand-primary_alt"
-            color="link-color"
-            data-testid="bulk-edit-metric"
-            iconLeading={Edit01}
-            onPress={handleBulkEdit}>
-            {t('label.bulk-edit-all')}
-          </Button>
+        {/* Bulk edit's "filtered" scope only re-applies search and status, so it would edit
+            metrics the quick filters hide. */}
+        {permissionFlags.canEditAll && !hasQuickFilters && (
+          <>
+            <Button
+              className="tw:focus-visible:outline-none! tw:focus-visible:bg-brand-primary_alt"
+              color="link-color"
+              data-testid="bulk-edit-metric"
+              iconLeading={Edit01}
+              onPress={handleBulkEdit}>
+              {t('label.bulk-edit-all')}
+            </Button>
+            <Divider className="tw:h-5" orientation="vertical" />
+          </>
         )}
-        <span
-          aria-hidden="true"
-          className="tw:h-5 tw:w-px tw:bg-border-secondary"
-        />
         {isTreeMode && hasGroups && (
           <>
             <Button
@@ -1491,10 +1600,7 @@ const MetricListPage = () => {
               onPress={expandAction}>
               {expandLabel}
             </Button>
-            <span
-              aria-hidden="true"
-              className="tw:h-5 tw:w-px tw:bg-border-secondary"
-            />
+            <Divider className="tw:h-5" orientation="vertical" />
           </>
         )}
       </>
@@ -1534,10 +1640,7 @@ const MetricListPage = () => {
 
     return (
       <>
-        <span
-          aria-hidden="true"
-          className="tw:h-5 tw:w-px tw:bg-border-secondary"
-        />
+        <Divider className="tw:h-5" orientation="vertical" />
         {columnCustomize}
       </>
     );
@@ -1546,7 +1649,7 @@ const MetricListPage = () => {
   const renderToolbar = (columnCustomize: ReactNode = null) => (
     <Box
       align="center"
-      className="tw:flex-col tw:border-b tw:border-secondary tw:px-4 tw:py-3 tw:sm:flex-row tw:sm:flex-nowrap"
+      className="tw:flex-col tw:sm:flex-row tw:sm:flex-nowrap"
       data-testid="metric-list-toolbar"
       gap={3}
       justify="between">
@@ -1560,6 +1663,21 @@ const MetricListPage = () => {
         {renderViewModeControl()}
         {renderColumnControl(columnCustomize)}
       </Box>
+    </Box>
+  );
+
+  const renderToolbarWithFilters = (columnCustomize: ReactNode = null) => (
+    <Box
+      className="tw:border-b tw:border-secondary tw:px-4 tw:py-3"
+      direction="col"
+      gap={3}>
+      {renderToolbar(columnCustomize)}
+      {selectedMetricIds.length === 0 && (
+        <>
+          <Box data-testid="metric-list-filters">{quickFilters}</Box>
+          {filterSelectionDisplay}
+        </>
+      )}
     </Box>
   );
 
@@ -1604,17 +1722,19 @@ const MetricListPage = () => {
         entityType={METRIC_TABLE_PREFERENCE_KEY}
         fullWidthRowRender={renderFullWidthRow}
         locale={{ emptyText: getTablePlaceholder() }}
+        // The empty placeholder owns spacing in both list and card views.
+        paddedEmptyState={!isEmptyList}
         pagination={false}
-        renderToolbar={renderToolbar}
+        renderToolbar={renderToolbarWithFilters}
         rowClassName={getMetricRowClassName}
         rowKey={({ row }) => row.id}
         rowSelection={{
           selectedRowKeys: selectedMetricIds,
-          getCheckboxProps: ({ row }) => ({ disabled: isSyntheticRow(row) }),
-          onChange: (keys) =>
-            setSelectedMetricIds(
-              keys.map(String).filter((id) => selectableMetricIds.includes(id))
-            ),
+          getCheckboxProps: ({ row }) => ({
+            disabled: isSyntheticRow(row) || isMetricsBusy,
+          }),
+          onChange: (keys) => setSelectedMetricIds(keys.map(String)),
+          preserveSelectedRowKeys: true,
         }}
         // Fixed layout so each page's content cannot resize the columns (they jumped between
         // pages); `min-content` keeps the table at least as wide as its visible columns, so it
@@ -1656,7 +1776,7 @@ const MetricListPage = () => {
           : 'tw:shrink-0'
       }
       size="sm">
-      {viewMode === 'card' && renderToolbar()}
+      {viewMode === 'card' && renderToolbarWithFilters()}
       <span aria-live="polite" className="tw:sr-only">
         {isMetricsBusy || isSearchTextPending
           ? t('label.loading')
@@ -1713,9 +1833,14 @@ const MetricListPage = () => {
               })}
               onClose={() => setIsDeleteDialogOpen(false)}>
               <Dialog.Content>
-                <Typography className="tw:text-secondary" size="text-sm">
-                  {t('message.delete-metrics-warning')}
-                </Typography>
+                <Box direction="col" gap={3}>
+                  <Badge color="brand" size="sm">
+                    {selectedMetricIds.length} {t('label.selected-lowercase')}
+                  </Badge>
+                  <Typography className="tw:text-secondary" size="text-sm">
+                    {t('message.delete-metrics-warning')}
+                  </Typography>
+                </Box>
               </Dialog.Content>
               <Dialog.Footer>
                 <Button

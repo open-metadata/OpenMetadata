@@ -83,6 +83,15 @@ const RelatedTerms = withSuspenseFallback(
   )
 );
 
+const GlossaryTermTab = withSuspenseFallback(
+  lazy(
+    () =>
+      import(
+        '../../components/Glossary/GlossaryTermTab/GlossaryTermTab.component'
+      )
+  )
+);
+
 const WorkflowHistory = withSuspenseFallback(
   lazy(
     () =>
@@ -178,6 +187,10 @@ export const getGlossaryTermWidgetFromKey = (widgetConfig: WidgetConfig) => {
     widgetConfig.i.startsWith(GlossaryTermDetailPageWidgetKeys.WORKFLOW_HISTORY)
   ) {
     return <WorkflowHistory />;
+  } else if (
+    widgetConfig.i.startsWith(GlossaryTermDetailPageWidgetKeys.TERMS_TABLE)
+  ) {
+    return <GlossaryTermTab isGlossary={false} />;
   } else if (
     widgetConfig.i.startsWith(GlossaryTermDetailPageWidgetKeys.RELATED_TERMS)
   ) {
