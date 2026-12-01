@@ -134,17 +134,17 @@ public final class SecretMapOwnership {
 
   private Set<String> collectExternallyHeld(State state, UUID owner) {
     final Set<String> held = new HashSet<>();
+    final Set<String> ownRefs = new HashSet<>();
     state
         .owners()
         .forEach(
             (otherOwner, entry) -> {
-              if (!otherOwner.equals(owner)) {
-                entry.references().forEach(ref -> held.add(manager.canonicalSecretName(ref)));
-              }
+              final Set<String> target = otherOwner.equals(owner) ? ownRefs : held;
+              entry.references().forEach(ref -> target.add(manager.canonicalSecretName(ref)));
             });
     for (String name : state.owned()) {
       final String canonical = manager.canonicalSecretName(name);
-      if (references.isDeferred(canonical)) {
+      if (!ownRefs.contains(canonical) || references.isDeferred(canonical)) {
         held.add(canonical);
       }
     }
@@ -440,22 +440,21 @@ public final class SecretMapOwnership {
   private record Cleanup(String root, State state, Set<String> candidates) {}
 
   private Cleanup pendingCleanup(String root, State state) {
-    if (state.owned().isEmpty()) {
-      return new Cleanup(root, state, Set.of());
-    }
-    Set<String> liveReferences = new HashSet<>();
-    state
-        .owners()
-        .values()
-        .forEach(
-            owner ->
-                owner
-                    .references()
-                    .forEach(ref -> liveReferences.add(manager.canonicalSecretName(ref))));
-    Set<String> candidates = new HashSet<>();
-    for (String owned : state.owned()) {
-      if (!liveReferences.contains(manager.canonicalSecretName(owned))) {
-        candidates.add(owned);
+    final Set<String> candidates = new HashSet<>();
+    if (!state.owned().isEmpty()) {
+      final Set<String> liveReferences = new HashSet<>();
+      state
+          .owners()
+          .values()
+          .forEach(
+              owner ->
+                  owner
+                      .references()
+                      .forEach(ref -> liveReferences.add(manager.canonicalSecretName(ref))));
+      for (String owned : state.owned()) {
+        if (!liveReferences.contains(manager.canonicalSecretName(owned))) {
+          candidates.add(owned);
+        }
       }
     }
     return new Cleanup(root, state, candidates);

@@ -475,6 +475,7 @@ class SecretMapEntriesExternalStoreTest {
         encryptMcp(List.of(copy(created.getServers().getFirst()).withName("beta")), created);
     McpConnection betaChanged =
         encryptMcp(List.of(copy(renamed.getServers().getFirst()).withApiKey("key-2")), renamed);
+    ownership.clean(mcpRoot());
     String betaDefaultRef = storedReference(betaChanged, "beta");
 
     // Rename beta back to alpha without changing the key, then add a new beta: alpha still reads
@@ -491,8 +492,8 @@ class SecretMapEntriesExternalStoreTest {
     assertEquals(betaDefaultRef, storedReference(addedBeta, "alpha"));
     assertNotEquals(betaDefaultRef, storedReference(addedBeta, "beta"));
 
-    // Editing alpha's key now can reuse alpha's unreferenced default id even though key-1 still
-    // sits in the vault under that id.
+    // Post-commit cleanup already retired alpha's unreferenced default id after betaChanged, so
+    // editing alpha's key now can reuse alpha's free default id.
     McpConnection alphaEdited =
         encryptMcp(
             List.of(

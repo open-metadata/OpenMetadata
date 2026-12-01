@@ -89,6 +89,7 @@ import org.openmetadata.service.jdbi3.ServiceEntityRepository;
 import org.openmetadata.service.secrets.masker.EntityMasker;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Edge cases for reference-based secret id allocation on list elements: failed saves, batch
@@ -1258,6 +1259,132 @@ class ListSecretReferenceAllocationTest {
     assertFalse(
         k8sStore.containsKey(sharedKey),
         "Releasing the last cross-service reference must retire the deferred non-colliding secret");
+  }
+
+  @Test
+  void kubernetesPendingCleanupKeysStayExternallyHeldBeforePostCommitCleanRuns() throws Exception {
+    final Map<String, String> k8sStore = new HashMap<>();
+    final KubernetesSecretsManager k8s = mockKubernetesSecretsManager(k8sStore);
+    SecretsManagerFactory.setSecretsManager(k8s);
+
+    final Map<UUID, String> committedById = new HashMap<>();
+    final CollectionDAO.McpServiceDAO dao = mockScanningMcpDao(committedById);
+    final McpTestRepository repository = new McpTestRepository(dao);
+    registerEmptyRepositoriesForReferenceScan();
+
+    // 1. Clear + re-add before post-commit cleanup runs while another service still holds the key.
+    final UUID ownerId = UUID.randomUUID();
+    final UUID readerId = UUID.randomUUID();
+    final String ownerName = "mcp-pending-clear";
+    repository.storeEntity(
+        mcpService(ownerId, ownerName, List.of(server("alpha", "shared-before-clean"))), false);
+    final String sharedRef =
+        referenceOf(
+            configOf(JsonUtils.readValue(committedById.get(ownerId), McpService.class)), "alpha");
+    final String sharedKey = sharedRef.substring(SecretsManager.SECRET_FIELD_PREFIX.length());
+    repository.storeEntity(
+        mcpService(readerId, "mcp-pending-clear-reader", List.of(server("reader", sharedRef))),
+        false);
+
+    final List<Runnable> deferredClearActions;
+    PostCommitActionQueue.begin();
+    try {
+      repository.storeEntity(mcpService(ownerId, ownerName, List.of(server("alpha", ""))), true);
+      repository.storeEntity(
+          mcpService(ownerId, ownerName, List.of(server("alpha", "readded-before-clean"))), true);
+      deferredClearActions = PostCommitActionQueue.drain();
+    } finally {
+      PostCommitActionQueue.clear();
+    }
+
+    final McpConnection ownerAfterReadd =
+        configOf(JsonUtils.readValue(committedById.get(ownerId), McpService.class));
+    assertNotEquals(
+        sharedRef,
+        referenceOf(ownerAfterReadd, "alpha"),
+        "Re-adding before post-commit cleanup runs must stage a fresh key instead of overwriting");
+    assertEquals(
+        "shared-before-clean",
+        k8sStore.get(sharedKey),
+        "Cross-service secret must remain untouched when owner re-adds before cleanup");
+    assertEquals("readded-before-clean", resolveKey(k8s, ownerAfterReadd, "alpha"));
+
+    PostCommitActionQueue.run(deferredClearActions);
+    assertEquals(
+        "shared-before-clean",
+        k8sStore.get(sharedKey),
+        "Running delayed cleanup must still defer deletion while another service holds the key");
+    assertEquals("readded-before-clean", resolveKey(k8s, ownerAfterReadd, "alpha"));
+
+    repository.storeEntity(
+        mcpService(readerId, "mcp-pending-clear-reader", List.of(server("reader", ""))), true);
+    assertFalse(
+        k8sStore.containsKey(sharedKey),
+        "Releasing the last cross-service reference must retire the previously pending key");
+    assertEquals("readded-before-clean", resolveKey(k8s, ownerAfterReadd, "alpha"));
+
+    // 2. Hard-delete (removeOwner) + same-name recreate before post-commit cleanup runs while
+    // another service still holds the deleted owner's key.
+    final UUID deletedOwnerId = UUID.randomUUID();
+    final UUID recreatedOwnerId = UUID.randomUUID();
+    final UUID recreateReaderId = UUID.randomUUID();
+    final String recreatedName = "mcp-pending-recreate";
+    repository.storeEntity(
+        mcpService(
+            deletedOwnerId, recreatedName, List.of(server("alpha", "deleted-owner-shared-key"))),
+        false);
+    final McpService deletedOwner =
+        JsonUtils.readValue(committedById.get(deletedOwnerId), McpService.class);
+    final String deletedRef = referenceOf(configOf(deletedOwner), "alpha");
+    final String deletedKey = deletedRef.substring(SecretsManager.SECRET_FIELD_PREFIX.length());
+    repository.storeEntity(
+        mcpService(
+            recreateReaderId, "mcp-pending-recreate-reader", List.of(server("reader", deletedRef))),
+        false);
+
+    // Commit removeOwner without running clean yet, mirroring the window between the two
+    // transactions in ServiceEntityRepository.scheduleSecretDeletion.
+    committedById.remove(deletedOwnerId);
+    final SecretsManager.SecretInventory deletedInventory =
+        k8s.secretInventory(deletedOwner, ServiceType.MCP);
+    new SecretMapOwnership(Entity.getCollectionDAO().entityExtensionDAO(), k8s)
+        .removeOwner(deletedOwnerId, deletedInventory);
+
+    final List<Runnable> deferredRecreateActions;
+    PostCommitActionQueue.begin();
+    try {
+      repository.storeEntity(
+          mcpService(
+              recreatedOwnerId, recreatedName, List.of(server("alpha", "recreated-before-clean"))),
+          false);
+      deferredRecreateActions = PostCommitActionQueue.drain();
+    } finally {
+      PostCommitActionQueue.clear();
+    }
+
+    final McpConnection recreatedAfterCreate =
+        configOf(JsonUtils.readValue(committedById.get(recreatedOwnerId), McpService.class));
+    assertNotEquals(
+        deletedRef,
+        referenceOf(recreatedAfterCreate, "alpha"),
+        "Recreating a same-name service before cleanup runs must stage a fresh key");
+    assertEquals(
+        "deleted-owner-shared-key",
+        k8sStore.get(deletedKey),
+        "Cross-service secret must remain untouched when a same-name service is recreated early");
+    assertEquals("recreated-before-clean", resolveKey(k8s, recreatedAfterCreate, "alpha"));
+
+    PostCommitActionQueue.run(deferredRecreateActions);
+    assertEquals("deleted-owner-shared-key", k8sStore.get(deletedKey));
+    assertEquals("recreated-before-clean", resolveKey(k8s, recreatedAfterCreate, "alpha"));
+
+    repository.storeEntity(
+        mcpService(recreateReaderId, "mcp-pending-recreate-reader", List.of(server("reader", ""))),
+        true);
+    assertFalse(
+        k8sStore.containsKey(deletedKey),
+        "Releasing the cross-service reference must retire the deleted owner's pending key");
+    assertEquals("recreated-before-clean", resolveKey(k8s, recreatedAfterCreate, "alpha"));
   }
 
   @Test

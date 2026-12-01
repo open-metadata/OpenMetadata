@@ -160,14 +160,15 @@ via `WriteContext` instead of deleting before commit. On commit, `SecretMapOwner
 promotes matching owned scalar keys from `Owner.scalars` into `State.owned`, so post-commit
 cleanup checks all remaining same-namespace and cross-entity references (`SharedSecretReferences`)
 before deleting the provider secret. While an owned key is referenced by another owner in the
-namespace or deferred in `SharedSecretReferences`, `SecretMapOwnership.forWrite` marks it
-externally held so rewriting that slot stages a fresh secret id instead of overwriting the live
-shared secret. Unowned user-supplied references remain untouched, and rolled-back transactions
-keep all committed secrets intact.
+namespace, awaiting post-commit cleanup in `State.owned`, or deferred in `SharedSecretReferences`,
+`SecretMapOwnership.forWrite` marks it externally held so rewriting that slot stages a fresh secret
+id instead of overwriting a live shared secret. Unowned user-supplied references remain untouched,
+and rolled-back transactions keep all committed secrets intact.
 
 Regression guards in `ListSecretReferenceAllocationTest` and `SecretsManagerNullSecretIT`
 
 - `kubernetesRollbackPreservesLegacyCollidingCredentialsWhenOneMemberIsRemoved`
 - `kubernetesDeferredClearChecksCrossServiceReferencesBeforeDeleting`
 - `kubernetesTrackedEmptyClearDefersDeletionForRollbackUnownedAndCrossServiceRefs`
+- `kubernetesPendingCleanupKeysStayExternallyHeldBeforePostCommitCleanRuns`
 - `clearingOrReaddingASharedListCredentialRetainsTheVaultKeyUntilReleased`
