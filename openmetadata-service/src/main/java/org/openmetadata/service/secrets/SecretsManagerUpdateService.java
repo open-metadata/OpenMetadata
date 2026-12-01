@@ -88,16 +88,17 @@ public class SecretsManagerUpdateService {
     this.oldSecretManager = SecretsManagerFactory.createSecretsManager(null, clusterName);
   }
 
+  /**
+   * The summary is logged only once every part has run; an update that stops on an error ends with
+   * that error instead, which the caller logs.
+   */
   public void updateEntities() {
-    try {
-      updateServices();
-      updateBotUsers();
-      updateIngestionPipelines();
-      updateWorkflows();
-    } finally {
-      logSummary();
-    }
+    updateServices();
+    updateBotUsers();
+    updateIngestionPipelines();
+    updateWorkflows();
     runExtensions(ServiceLoader.load(SecretsManagerUpdateExtension.class).iterator());
+    logSummary();
   }
 
   /**

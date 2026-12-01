@@ -61,8 +61,9 @@ The migration framework records only per-version metrics (`SERVER_CHANGE_LOG`), 
 outside any version on every `migrate`, so the log of the `migrate` run is the record. A value it cannot repair (a list or scalar where an object belongs, the fields of two
 options mixed, nothing left once the undeclared keys are gone, or a rest that two options accept)
 fails its row, which stays as it is, readable and masked; `migrate` logs one line naming the
-entity and the property, never a value, and carries on. The update ends with one line counting
-both, so the end of the `migrate` log says whether there is anything to look for:
+entity and the property, never a value, and carries on. Once every part of the update has run,
+it ends with one line counting both, so the end of the `migrate` log says whether there is
+anything to look for; an update that stops on an error ends with that error instead:
 `Secrets update finished: 2 repaired (...), 1 could not be updated and keep their stored values (...)`.
 The repair runs in this update and not in
 a versioned migration step, because it has to follow the converters and option classes of the
