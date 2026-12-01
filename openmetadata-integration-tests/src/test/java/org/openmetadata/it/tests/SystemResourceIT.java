@@ -2099,7 +2099,7 @@ public class SystemResourceIT {
   }
 
   @Test
-  void test_failedRowsBulkCapturesColumnAddedAfterBatchLookup(TestNamespace ns) {
+  void test_failedRowsBulkCapturesColumnAddedAfterBatchLookup(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Table table = certificationPlainTable(ns);
     Table original = refreshCertificationTable(table);
@@ -2217,7 +2217,7 @@ public class SystemResourceIT {
   @ParameterizedTest
   @EnumSource(DeletedFailedRowsRoute.class)
   void test_failedRowsDeletedStaleRemovalRollsBackRestore(
-      DeletedFailedRowsRoute route, TestNamespace ns) {
+      DeletedFailedRowsRoute route, TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Table table = certificationPlainTable(ns);
     admin
