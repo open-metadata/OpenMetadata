@@ -20,8 +20,9 @@ other characters, so a test on `total+sales` was dropped as incompatible or ran 
 1. The column segment of a test case entityLink holds the column path verbatim. Only the
    entity-link separators are escaped, as the `__reserved__*__` tokens that `CustomColumnName`
    reverts.
-2. Readers (`get_decoded_column` in ingestion, the backend, the UI) revert only those reserved
-   tokens. None of them URL-decodes the segment, and no writer URL-encodes it.
+2. Backend and UI entity-link readers preserve the stored column segment. Ingestion's
+   `get_decoded_column` reverses reserved tokens when resolving against decoded column names.
+   No reader URL-decodes the segment, and no writer URL-encodes it.
 3. `get_decoded_column` strips the `::` prefix and trailing `>` only from a real `<#E::...>` link;
    a bare column name, as the SQA and Pandas validator mixins pass for `dimensionColumns`, is
    decoded as given.
