@@ -2165,7 +2165,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                   requester.securityContext(),
                   new OperationContext(owningType(asset), MetadataOperation.EDIT_GLOSSARY_TERMS),
                   new ResourceContext<>(owningType(asset), owningId(asset), null));
-          GlossaryTermPendingLabels.dropPendingOn(term, asset);
+          // Each chunk is an idempotent, self-committing DELETE, so a deadlock victim can rerun.
+          DeadlockRetry.run(() -> GlossaryTermPendingLabels.dropPendingOn(term, asset));
           passed.add(response);
         } catch (AuthorizationException e) {
           denied.add(
