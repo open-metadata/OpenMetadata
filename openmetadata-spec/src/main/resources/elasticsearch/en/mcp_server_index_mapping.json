@@ -676,31 +676,7 @@
         "normalizer": "lowercase_normalizer"
       },
       "lifeCycle": {
-        "type": "object",
-        "dynamic": false,
-        "properties": {
-          "created": {
-            "properties": {
-              "timestamp": {
-                "type": "date"
-              }
-            }
-          },
-          "updated": {
-            "properties": {
-              "timestamp": {
-                "type": "date"
-              }
-            }
-          },
-          "accessed": {
-            "properties": {
-              "timestamp": {
-                "type": "date"
-              }
-            }
-          }
-        }
+        "type": "object"
       },
       "certification": {
         "type": "object",

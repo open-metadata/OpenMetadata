@@ -5,7 +5,7 @@
 - **Deciders:** Vishnu Jain
 - **Guard:** `SearchMetadataCleanTest#aTableHitSaysWhenItsDataLastChangedAtTheSource`,
   `GetEntityToolTest#sourceLifeCycleIsReturned`,
-  `LifeCycleIndexMappingTest#everyLanguageMapsLifeCycleTimestampsAsDates`,
+  `LifeCycleIndexMappingTest`,
   `LifeCycleSearchIT#staleAndUnreportedTablesAreFoundByTheDocumentedFilters`
 - **Related:** #39413, ADR:2026-10-29-search-metadata-hits-show-their-place-in-a-hierarchy
 
@@ -26,9 +26,16 @@ range fails that shard while the search still answers 200 with the remaining sha
   ISO-8601 text, because an agent converting millis by hand gets the date wrong (the reason
   certification expiry is also returned as a date). `accessedBy` is returned as its FQN, like every
   other reference.
-- Every index mapping of every language that indexes an entity with `lifeCycle` declares it as
-  `dynamic: false` with `lifeCycle.{created,updated,accessed}.timestamp` mapped as `date`.
-  `accessedBy` and `accessedByAProcess` stay unindexed.
+- `LifeCycleIndexMapping` adds `lifeCycle.{created,updated,accessed}.timestamp` as `date` to
+  every index mapping as it is read, in `SearchRepository` (create, `migrate`, templates, recreate)
+  and in `IndexMappingVersionTracker` (the drift hash). It runs before and independently of
+  `SearchIndexSettings.harden`, so turning field hardening off does not drop it. A `lifeCycle` the
+  mapping does not declare is added as `dynamic: false`, so `accessedBy` and `accessedByAProcess`
+  stay unindexed; a declared one keeps its settings, and a declared timestamp type is never
+  overwritten.
+- It is declared in code rather than in the mapping files: about 130 files (every index, every
+  language) would need the same block, and the language copies had already drifted (topic jp/ko/zh
+  had no `lifeCycle`, the drive indices none in any language).
 - The `search_metadata` descriptions tell the agent which time means what, give the `range` clause
   (`now-30d`) for stale assets, and say that assets with no `lifeCycle.updated` are not matched,
   with the `must_not exists` clause that lists them.
@@ -38,9 +45,14 @@ range fails that shard while the search still answers 200 with the remaining sha
 - `migrate` adds the `date` fields to existing indices in place (`SearchRepository.updateIndexes`),
   so documents written after it are filterable. Documents indexed before it keep the timestamps in
   `_source` only: a `range` misses them and `must_not exists` lists them as having none until a
-  reindex. The reindex picks the changed mappings
-  up on its own through `IndexMappingVersionTracker`.
-- A new index for an entity with `lifeCycle` needs the same block in every language, or the guard
-  test fails.
+  reindex. The reindex picks the change up on its own: the drift hash includes the injected
+  fields.
+- An index that already mapped a timestamp dynamically as `long` (only possible where `lifeCycle`
+  was undeclared or dynamic, such as mcpServer, and only if a document there carried it) rejects
+  the in-place update, and `migrate` only logs that. That index must be recreated by a reindex
+  before a range works on it.
+- The mapping files do not show these fields, the same as the `embedding` field `fingerprint`
+  implies; read this record or `LifeCycleIndexMapping` before looking for them there. A new index
+  gets them without any change.
 - A view may have no `lifeCycle.updated` of its own. The agent reads it from the view's upstream
   tables through lineage; a tool that does that walk itself would be a separate change.
