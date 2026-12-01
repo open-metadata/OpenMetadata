@@ -5,6 +5,14 @@
   "description": "A signed-in session of the current user, shown so the user can recognise and revoke it.",
   "type": "object",
   "javaType": "org.openmetadata.schema.auth.ActiveSession",
+  "definitions": {
+    "deviceType": {
+      "description": "Kind of device a session signed in from, read from its User-Agent. Laptops and desktops send the same User-Agent, so every non-mobile device is a desktop.",
+      "javaType": "org.openmetadata.schema.auth.SessionDeviceType",
+      "type": "string",
+      "enum": ["Desktop", "Mobile"]
+    }
+  },
   "properties": {
     "id": {
       "description": "Opaque handle of the session, used to revoke it. Never the session cookie.",
@@ -29,6 +37,18 @@
     "userAgent": {
       "description": "User-Agent of the browser or client that signed in.",
       "type": "string"
+    },
+    "browser": {
+      "description": "Browser name read from the User-Agent, e.g. Chrome. Absent when not recognised.",
+      "type": "string"
+    },
+    "os": {
+      "description": "Operating system read from the User-Agent, e.g. macOS. Absent when not recognised.",
+      "type": "string"
+    },
+    "deviceType": {
+      "description": "Kind of device the session signed in from.",
+      "$ref": "#/definitions/deviceType"
     },
     "location": {
       "description": "Approximate location of the sign-in.",

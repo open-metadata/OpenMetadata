@@ -55,6 +55,7 @@ public class UserSession {
    * as its only credential.
    */
   public ActiveSession toActiveSession(String currentSessionId) {
+    UserAgentDescription device = UserAgentDescription.of(userAgent);
     return new ActiveSession()
         .withId(publicHandle())
         .withProvider(provider)
@@ -62,6 +63,9 @@ public class UserSession {
         .withLastAccessedAt(lastAccessedAt)
         .withExpiresAt(expiresAt)
         .withUserAgent(userAgent)
+        .withBrowser(device.browser())
+        .withOs(device.os())
+        .withDeviceType(device.deviceType())
         .withLocation(location)
         .withCurrent(id.equals(currentSessionId));
   }

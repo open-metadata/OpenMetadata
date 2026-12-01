@@ -23,11 +23,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.auth.ActiveSession;
+import org.openmetadata.schema.auth.SessionDeviceType;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.fernet.Fernet;
 
 class ActiveSessionsTest {
 
+  private static final String FIREFOX_ON_LINUX =
+      "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
   private static final String FERNET_KEY = "jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=";
 
   private final InMemorySessionStore store = new InMemorySessionStore();
@@ -54,12 +57,17 @@ class ActiveSessionsTest {
     User user = newUser();
 
     UserSession session =
-        login(user, Map.of("User-Agent", "Firefox", "CF-IPCity", "Pune", "CF-IPCountry", "IN"));
+        login(
+            user,
+            Map.of("User-Agent", FIREFOX_ON_LINUX, "CF-IPCity", "Pune", "CF-IPCountry", "IN"));
 
     List<UserSession> sessions = sessionService.listActiveSessions(user.getId().toString());
     assertEquals(1, sessions.size());
     ActiveSession view = sessions.getFirst().toActiveSession(session.getId());
-    assertEquals("Firefox", view.getUserAgent());
+    assertEquals(FIREFOX_ON_LINUX, view.getUserAgent());
+    assertEquals("Firefox", view.getBrowser());
+    assertEquals("Linux", view.getOs());
+    assertEquals(SessionDeviceType.DESKTOP, view.getDeviceType());
     assertEquals("Pune", view.getLocation().getCity());
     assertEquals("IN", view.getLocation().getCountry());
     assertTrue(view.getCurrent());

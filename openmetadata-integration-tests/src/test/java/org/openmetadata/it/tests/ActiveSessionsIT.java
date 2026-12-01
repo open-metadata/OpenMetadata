@@ -35,14 +35,19 @@ import org.openmetadata.schema.utils.JsonUtils;
 class ActiveSessionsIT {
   private static final String SESSIONS_PATH = "/v1/users/security/sessions";
   private static final String CLIENT_IP = "203.0.113.7";
+  private static final String CHROME_ON_MAC =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36";
+  private static final String SAFARI_ON_IPHONE =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5"
+          + " Mobile/15E148 Safari/604.1";
 
   @Test
   void listsSessionsWithDeviceAndLocationButNoIp(TestNamespace ns) throws Exception {
     String password = passwordFor(ns);
     User user = createUser(ns, password);
     SignIn laptop =
-        signIn(user, password, Map.of("User-Agent", "Laptop-Chrome", "CF-IPCountry", "IN"));
-    signIn(user, password, Map.of("User-Agent", "Phone-Safari", "X-Geo-City", "Berlin"));
+        signIn(user, password, Map.of("User-Agent", CHROME_ON_MAC, "CF-IPCountry", "IN"));
+    signIn(user, password, Map.of("User-Agent", SAFARI_ON_IPHONE, "X-Geo-City", "Berlin"));
 
     HttpResponse<String> response = send(laptop, "GET", SESSIONS_PATH);
 
@@ -52,10 +57,19 @@ class ActiveSessionsIT {
     assertEquals(2, sessions.size());
     JsonNode current = onlyCurrent(sessions);
     assertEquals(handleOf(laptop), current.get("id").asText());
-    assertEquals("Laptop-Chrome", current.get("userAgent").asText());
+    assertEquals(CHROME_ON_MAC, current.get("userAgent").asText());
+    assertEquals("Chrome", current.get("browser").asText());
+    assertEquals("macOS", current.get("os").asText());
+    assertEquals("Desktop", current.get("deviceType").asText());
     assertEquals("IN", current.get("location").get("country").asText());
-    assertTrue(
-        sessions.stream().anyMatch(s -> "Berlin".equals(s.path("location").path("city").asText())));
+    JsonNode phone =
+        sessions.stream()
+            .filter(s -> "Berlin".equals(s.path("location").path("city").asText()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("Safari", phone.get("browser").asText());
+    assertEquals("iOS", phone.get("os").asText());
+    assertEquals("Mobile", phone.get("deviceType").asText());
   }
 
   @Test

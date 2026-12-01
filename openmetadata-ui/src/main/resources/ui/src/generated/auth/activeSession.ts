@@ -15,6 +15,10 @@
  */
 export interface ActiveSession {
     /**
+     * Browser name read from the User-Agent, e.g. Chrome. Absent when not recognised.
+     */
+    browser?: string;
+    /**
      * When the session signed in.
      */
     createdAt?: number;
@@ -22,6 +26,10 @@ export interface ActiveSession {
      * True for the session that made this request.
      */
     current?: boolean;
+    /**
+     * Kind of device the session signed in from.
+     */
+    deviceType?: DeviceType;
     /**
      * When the session expires.
      */
@@ -39,6 +47,10 @@ export interface ActiveSession {
      */
     location?: SessionLocation;
     /**
+     * Operating system read from the User-Agent, e.g. macOS. Absent when not recognised.
+     */
+    os?: string;
+    /**
      * Authentication provider the session signed in with.
      */
     provider?: string;
@@ -46,6 +58,17 @@ export interface ActiveSession {
      * User-Agent of the browser or client that signed in.
      */
     userAgent?: string;
+}
+
+/**
+ * Kind of device the session signed in from.
+ *
+ * Kind of device a session signed in from, read from its User-Agent. Laptops and desktops
+ * send the same User-Agent, so every non-mobile device is a desktop.
+ */
+export enum DeviceType {
+    Desktop = "Desktop",
+    Mobile = "Mobile",
 }
 
 /**
