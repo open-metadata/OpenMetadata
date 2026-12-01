@@ -70,21 +70,23 @@
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <mockito.version>5.24.0</mockito.version>
+    <mockito.version>5.25.0</mockito.version>
     <!-- Upgrading slf4j causes dropwizard issues -->
     <slf4j.version>2.0.20</slf4j.version>
     <!-- Version of com.fasterxml.jackson:jackson-bom. Since 2.20 jackson-annotations is
          versioned without a patch digit (2.23), unlike core/databind (2.23.0), so it is
          managed only through the BOM below and must never take this property. -->
     <jackson.version>2.23.0</jackson.version>
-    <!-- fabric8 6.14 is the first 6.x line that serializes with Jackson 2.19+; older clients NPE
-         in MapSerializer on any-getter fields. Keep it in step with jackson.version. -->
-    <fabric8.version>6.14.0</fabric8.version>
+    <!-- fabric8 serializes with Jackson 3 (tools-jackson.version), not jackson.version. Only the
+         k8s operator uses it, through the Java Operator SDK, so move it together with
+         java-operator-sdk.version in openmetadata-k8s-operator/pom.xml
+         (ADR:2026-11-30-omjob-status-carries-only-the-fields-the-chart-crd-declares). -->
+    <fabric8.version>8.0.0</fabric8.version>
     <tools-jackson.version>3.3.0</tools-jackson.version>
-    <plexus-utils.version>4.0.3</plexus-utils.version>
+    <plexus-utils.version>4.2.0</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
          import below and by openmetadata-service's BOM import. -->
-    <awssdk.version>2.59.5</awssdk.version>
+    <awssdk.version>2.59.10</awssdk.version>
     <dropwizard.version>5.0.2</dropwizard.version>
     <dropwizard-jdbi3.version>5.0.2</dropwizard-jdbi3.version>
     <diffMatch.version>1.0</diffMatch.version>
@@ -110,11 +112,11 @@
     <redshift-jdbc.version>2.3.0</redshift-jdbc.version>
     <gson.version>2.15.0</gson.version>
     <mysql.connector.version>26.10.0</mysql.connector.version>
-    <postgres.connector.version>42.7.14</postgres.connector.version>
+    <postgres.connector.version>42.7.15</postgres.connector.version>
     <!-- 1.3.3 crashes generating openmetadata-spec: ValidRule.isMap() tests Object.isAssignableFrom(Map),
          so an existingJavaType java.lang.Object field (createTask.payload) is treated as a Map and
          getTypeParameters().get(0) throws. Fixed on upstream master, not yet released. -->
-    <jsonschema2pojo.version>1.3.1</jsonschema2pojo.version>
+    <jsonschema2pojo.version>1.3.2</jsonschema2pojo.version>
     <lombok.version>1.18.48</lombok.version>
     <tomcat-jdbc.version>11.0.29</tomcat-jdbc.version>
     <hikaricp.version>7.1.0</hikaricp.version>
@@ -165,6 +167,9 @@
          openmetadata-service, because common/spec/sdk/java-client otherwise resolve 33.4.8-jre
          via dropwizard-jersey and 33.3.1-android via google-auth-library. -->
     <guava.version>33.8.0-jre</guava.version>
+    <!-- Arrives transitively via grpc-alts (google-cloud-secretmanager → gax-grpc), which
+         grpc-bom does not manage, so it is pinned here. -->
+    <conscrypt.version>2.10.0</conscrypt.version>
 
     <sonar.projectKey>open-metadata_OpenMetadata</sonar.projectKey>
     <sonar.moduleKey>${project.artifactId}</sonar.moduleKey>
@@ -256,6 +261,11 @@
         <groupId>com.google.guava</groupId>
         <artifactId>guava</artifactId>
         <version>${guava.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.conscrypt</groupId>
+        <artifactId>conscrypt-openjdk-uber</artifactId>
+        <version>${conscrypt.version}</version>
       </dependency>
       <dependency>
         <groupId>org.eclipse.jetty</groupId>
@@ -515,7 +525,7 @@
       <dependency>
         <groupId>org.awaitility</groupId>
         <artifactId>awaitility</artifactId>
-        <version>4.3.0</version>
+        <version>4.4.0</version>
         <scope>test</scope>
       </dependency>
       <dependency>
@@ -1332,7 +1342,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>versions-maven-plugin</artifactId>
-        <version>2.25.2</version>
+        <version>2.25.3</version>
         <configuration>
           <generateBackupPoms>false</generateBackupPoms>
         </configuration>

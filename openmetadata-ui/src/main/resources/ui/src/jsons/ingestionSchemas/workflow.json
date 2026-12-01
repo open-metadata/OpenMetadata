@@ -711,6 +711,12 @@
                   "type": "boolean",
                   "default": true
                 },
+                "includeDirectChartLineage": {
+                  "title": "Include Direct Chart Lineage",
+                  "description": "Optional configuration to toggle direct lineage from a chart's upstream sources to the chart, such as Looker Explore to Chart and Metabase Table to Chart. When disabled, the charts are not looked up for this lineage and no direct edges are written, while the lineage from those sources to the dashboard and the Dashboard to Chart lineage are still created.",
+                  "type": "boolean",
+                  "default": true
+                },
                 "overrideMetadata": {
                   "title": "Override Metadata",
                   "description": "Set the 'Override Metadata' toggle to control whether to override the existing metadata in the OpenMetadata server with the metadata fetched from the source. If the toggle is set to true, the metadata fetched from the source will override the existing metadata in the OpenMetadata server. If the toggle is set to false, the metadata fetched from the source will not override the existing metadata in the OpenMetadata server. This is applicable for fields like description, tags, owner and displayName",
@@ -2455,38 +2461,6 @@
                                 }
                               }
                             },
-                            "gcpCredentialsPath": {
-                              "title": "GCP Credentials Path",
-                              "description": "Pass the path of file containing the GCP credentials info",
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "title": "Credentials Type",
-                                  "description": "Google Cloud Platform account type.",
-                                  "type": "string",
-                                  "default": "gcp_credential_path",
-                                  "const": "gcp_credential_path"
-                                },
-                                "path": {
-                                  "title": "Path",
-                                  "description": "Path of the file containing the GCP credentials info",
-                                  "type": "string"
-                                },
-                                "projectId": {
-                                  "title": "GCP Project ID",
-                                  "description": "GCP Project ID to parse metadata from",
-                                  "oneOf": [
-                                    {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
-                                    },
-                                    {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
-                                    }
-                                  ],
-                                  "default": null
-                                }
-                              }
-                            },
                             "GCPImpersonateServiceAccountValues": {
                               "title": "GCP impersonate service account values",
                               "description": "Pass the values to impersonate a service account of Google Cloud",
@@ -2608,7 +2582,38 @@
                                   "additionalProperties": false
                                 },
                                 {
-                                  "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/definitions/gcpCredentialsPath"
+                                  "title": "GCP Credentials Path",
+                                  "description": "Pass the path of file containing the GCP credentials info",
+                                  "type": "object",
+                                  "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
+                                  "properties": {
+                                    "type": {
+                                      "title": "Credentials Type",
+                                      "description": "Google Cloud Platform account type.",
+                                      "type": "string",
+                                      "default": "gcp_credential_path",
+                                      "const": "gcp_credential_path"
+                                    },
+                                    "path": {
+                                      "title": "Path",
+                                      "description": "Path of the file containing the GCP credentials info",
+                                      "type": "string"
+                                    },
+                                    "projectId": {
+                                      "title": "GCP Project ID",
+                                      "description": "GCP Project ID to parse metadata from",
+                                      "oneOf": [
+                                        {
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                        },
+                                        {
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                        }
+                                      ],
+                                      "default": null
+                                    }
+                                  },
+                                  "additionalProperties": false
                                 },
                                 {
                                   "type": "object",
@@ -6118,33 +6123,6 @@
                             "PowerBI"
                           ],
                           "default": "PowerBI"
-                        },
-                        "localConfig": {
-                          "title": "Local Config",
-                          "description": "Local config source where no extra information needs to be sent.",
-                          "type": "object",
-                          "properties": {
-                            "pbitFileConfigType": {
-                              "description": "pbit File Configuration type",
-                              "type": "string",
-                              "enum": [
-                                "local"
-                              ],
-                              "default": "local"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Directory path for the pbit files",
-                              "type": "string"
-                            },
-                            "pbitFilesExtractDir": {
-                              "title": "pbit Files Extraction Directory",
-                              "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
-                              "type": "string",
-                              "default": "/tmp/pbitFiles"
-                            }
-                          },
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -6219,12 +6197,43 @@
                           "type": "boolean",
                           "default": false
                         },
+                        "includeHiddenFields": {
+                          "title": "Include Hidden Fields",
+                          "description": "Ingest tables, columns and measures that are marked as hidden in Power BI.",
+                          "type": "boolean",
+                          "default": true
+                        },
                         "pbitFilesSource": {
                           "title": "PowerBI .pbit Files Source",
                           "description": "Source to get the .pbit files to extract lineage information",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/1/properties/config/oneOf/2/definitions/localConfig"
+                              "title": "Local Config",
+                              "description": "Local config source where no extra information needs to be sent.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.powerbi.PowerBILocalConfig",
+                              "properties": {
+                                "pbitFileConfigType": {
+                                  "description": "pbit File Configuration type",
+                                  "type": "string",
+                                  "enum": [
+                                    "local"
+                                  ],
+                                  "default": "local"
+                                },
+                                "path": {
+                                  "title": "Path",
+                                  "description": "Directory path for the pbit files",
+                                  "type": "string"
+                                },
+                                "pbitFilesExtractDir": {
+                                  "title": "pbit Files Extraction Directory",
+                                  "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
+                                  "type": "string",
+                                  "default": "/tmp/pbitFiles"
+                                }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "title": "AzureConfig",
@@ -10436,22 +10445,6 @@
                             "MicrosoftAccess"
                           ],
                           "default": "MicrosoftAccess"
-                        },
-                        "localFilePath": {
-                          "title": "Local File Path",
-                          "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
-                          "type": "object",
-                          "properties": {
-                            "localFilePath": {
-                              "type": "string",
-                              "title": "Local File Path",
-                              "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
-                            }
-                          },
-                          "required": [
-                            "localFilePath"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -10466,7 +10459,21 @@
                           "description": "Choose between local file system path (object) or S3 bucket location (object) for Access database files.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16/definitions/localFilePath"
+                              "title": "Local File Path",
+                              "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftAccess.MicrosoftAccessLocalFilePath",
+                              "properties": {
+                                "localFilePath": {
+                                  "type": "string",
+                                  "title": "Local File Path",
+                                  "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
+                                }
+                              },
+                              "required": [
+                                "localFilePath"
+                              ],
+                              "additionalProperties": false
                             },
                             {
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"

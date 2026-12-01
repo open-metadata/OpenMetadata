@@ -201,7 +201,11 @@ All containers are started **once** per test run and shared across all tests.
 
 ## Running in CI
 
-These tests run in the merge queue (and on pushes to `main`), not on PRs:
+These tests run in the merge queue (`.github/workflows/ci-merge-queue.yml`) when
+Java paths change, and every night (`.github/workflows/ci-nightly.yml`), not on
+PRs. Each setup is a job that runs its lanes. In the merge queue the required
+`backend-checks-status` check fails when a selected setup does not succeed:
 
-- `integration-tests-mysql-elasticsearch.yml` - MySQL + Elasticsearch
-- `integration-tests-postgres-opensearch.yml` - PostgreSQL + OpenSearch
+- `it-mysql-elasticsearch` - MySQL + Elasticsearch
+- `it-postgres-opensearch` - PostgreSQL + OpenSearch
+- `it-postgres-elasticsearch-redis` - PostgreSQL + Elasticsearch + Redis cache

@@ -16,7 +16,9 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
@@ -94,5 +96,58 @@ class ChangeRequestDaoIT {
     assertNull(dao().findById(UUID.randomUUID()));
     assertNull(dao().findByTaskId(UUID.randomUUID()));
     assertEquals(List.of(), dao().listByEntity(UUID.randomUUID(), 10));
+  }
+
+  // Regression for the pending-changes indicator: the status-unfiltered LIMIT must not hide open
+  // requests behind a wall of closed rows, and the status-filtered whole-set read must surface all
+  // open ones.
+  @Test
+  void openRequestsAreNotHiddenByClosedHistory() {
+    UUID entityId = UUID.randomUUID();
+    long base = System.currentTimeMillis();
+    // 51 closed rows, each bumped on close (as update() does), so they rank newest by updatedAt.
+    for (int i = 0; i < 51; i++) {
+      ChangeRequest closed =
+          pending(entityId, "closer" + i).withStatus(ChangeRequestStatus.APPLIED);
+      closed.setUpdatedAt(base + 10_000L + i);
+      dao().insert(closed);
+      dao().update(closed.withStatus(ChangeRequestStatus.APPLIED));
+    }
+    // 4 pending rows older than every closed row: update() above stamped each closed row with the
+    // current time, so these are dated before the test started.
+    List<UUID> pendingIds = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      ChangeRequest open = pending(entityId, "open" + i);
+      open.setUpdatedAt(base - 1_000L + i);
+      dao().insert(open);
+      pendingIds.addFirst(open.getId());
+    }
+
+    // The legacy unfiltered query returns the 50 newest rows — all closed — and hides the open
+    // ones.
+    List<ChangeRequest> legacyPage = dao().listByEntity(entityId, 50);
+    assertEquals(50, legacyPage.size());
+    assertTrue(legacyPage.stream().allMatch(r -> r.getStatus() == ChangeRequestStatus.APPLIED));
+
+    // The whole-open-set query the indicator now uses returns exactly the 4 open rows, regardless
+    // of the wall of closed history. It has no ORDER BY, so compare as a set.
+    List<ChangeRequest> openPage =
+        dao()
+            .listByEntitiesAndStatuses(
+                List.of(entityId.toString()),
+                List.of(ChangeRequestStatus.PENDING.value(), ChangeRequestStatus.APPROVED.value()));
+    assertEquals(4, openPage.size());
+    assertEquals(
+        new java.util.HashSet<>(pendingIds),
+        new java.util.HashSet<>(openPage.stream().map(ChangeRequest::getId).toList()));
+    assertTrue(openPage.stream().allMatch(r -> r.getStatus() == ChangeRequestStatus.PENDING));
+
+    // A Pending-only filter returns the same 4.
+    assertEquals(
+        4,
+        dao()
+            .listByEntitiesAndStatuses(
+                List.of(entityId.toString()), List.of(ChangeRequestStatus.PENDING.value()))
+            .size());
   }
 }

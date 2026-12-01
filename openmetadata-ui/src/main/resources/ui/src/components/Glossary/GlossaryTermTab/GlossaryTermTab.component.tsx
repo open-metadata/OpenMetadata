@@ -1568,8 +1568,8 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
       <>
         <Input
           autoComplete="off"
-          // min-w-0: w-80 is a hard floor otherwise, pushing Customize out of the row.
-          className="tw:mr-auto tw:w-80 tw:min-w-0"
+          // A narrow persona widget wraps the actions below rather than squeezing the search box.
+          className="tw:mr-auto tw:w-80 tw:min-w-48"
           inputDataTestId="search-glossary-terms-input"
           placeholder={t('label.search-entity', {
             entity: t('label.term-plural'),
@@ -1579,7 +1579,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           onChange={handleSearchChange}
         />
 
-        <div className="tw:flex tw:shrink tw:items-center tw:gap-5">
+        <div className="tw:flex tw:shrink tw:flex-wrap tw:items-center tw:gap-5">
           <PopoverTrigger
             isOpen={isStatusDropdownVisible}
             onOpenChange={setIsStatusDropdownVisible}>
@@ -2102,6 +2102,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           dragAndDropHooks={dragAndDropHooks}
           expandable={expandableConfig}
           extraTableFilters={extraTableFilters}
+          extraTableFiltersClassName="tw:flex-wrap tw:gap-y-2"
           loading={isTableLoading || isExpandingAll}
           pagination={false}
           rowClassName={getRowClassName}
@@ -2161,6 +2162,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           dragAndDropHooks={dragAndDropHooks}
           expandable={expandableConfig}
           extraTableFilters={extraTableFilters}
+          extraTableFiltersClassName="tw:flex-wrap tw:gap-y-2"
           loading={isTableLoading}
           locale={{
             emptyText: (

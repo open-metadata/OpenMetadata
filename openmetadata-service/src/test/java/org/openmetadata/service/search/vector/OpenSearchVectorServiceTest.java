@@ -40,7 +40,6 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs;
@@ -193,7 +192,7 @@ class OpenSearchVectorServiceTest {
     when(mockEmbeddingClient.isAvailable()).thenReturn(true);
     when(mockEmbeddingClient.embed(any(String.class))).thenReturn(new float[] {0.1f, 0.2f, 0.3f});
     setField("chunkIndexEnsured", true);
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         new Table()
@@ -213,7 +212,7 @@ class OpenSearchVectorServiceTest {
     when(mockEmbeddingClient.embed(any(String.class))).thenReturn(new float[] {0.1f, 0.2f, 0.3f});
     setField("chunkIndexEnsured", true);
     setField("stagedChunkIndex", "staged_chunk_generation");
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         refreshableMemory().withEntityStatus(ContextMemoryStatus.REJECTED), "entityIndex");
@@ -250,7 +249,7 @@ class OpenSearchVectorServiceTest {
     // Stale null discovery cache, fresh within TTL — must NOT win over the latch.
     setField("cachedSinkTarget", null);
     setField("cachedSinkTargetAt", System.currentTimeMillis());
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         refreshableMemory().withEntityStatus(ContextMemoryStatus.REJECTED), "entityIndex");
@@ -279,7 +278,7 @@ class OpenSearchVectorServiceTest {
     // A discovery cache holding a different value that would win if the latch weren't first.
     setField("cachedSinkTarget", "discovered_gen");
     setField("cachedSinkTargetAt", System.currentTimeMillis());
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         refreshableMemory().withEntityStatus(ContextMemoryStatus.REJECTED), "entityIndex");
@@ -308,7 +307,7 @@ class OpenSearchVectorServiceTest {
     // discovery cache holding a stale null within TTL — the exact window the bug lives in.
     setField("cachedSinkTarget", null);
     setField("cachedSinkTargetAt", System.currentTimeMillis());
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         refreshableMemory().withEntityStatus(ContextMemoryStatus.REJECTED), "entityIndex");
@@ -335,7 +334,7 @@ class OpenSearchVectorServiceTest {
     vectorService.clearParticipantStagedTarget();
     setField("cachedSinkTarget", null);
     setField("cachedSinkTargetAt", System.currentTimeMillis());
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         refreshableMemory().withEntityStatus(ContextMemoryStatus.REJECTED), "entityIndex");
@@ -358,7 +357,7 @@ class OpenSearchVectorServiceTest {
     setField("chunkIndexEnsured", true);
     setField("stagedChunkIndex", "coordinator_gen");
     vectorService.latchParticipantStagedTarget("participant_gen");
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     vectorService.updateEntityEmbeddings(
         refreshableMemory().withEntityStatus(ContextMemoryStatus.REJECTED), "entityIndex");
@@ -388,7 +387,7 @@ class OpenSearchVectorServiceTest {
     when(mockEmbeddingClient.embed(any(String.class))).thenReturn(new float[] {0.1f, 0.2f, 0.3f});
     setField("chunkIndexEnsured", true);
     setField("cachedSinkTargetAt", System.currentTimeMillis());
-    mockOpenSearchResponse("{\"found\":false,\"hits\":{\"hits\":[]},\"errors\":false}");
+    mockOpenSearchResponse(NOTHING_STORED);
 
     Logger logger = (Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class);
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -412,30 +411,28 @@ class OpenSearchVectorServiceTest {
   }
 
   private static AbstractVectorIndexService.ChunkRefresh refresh(
-      org.openmetadata.schema.EntityInterface<?> entity,
-      AbstractVectorIndexService.ChunkHeader header) {
+      org.openmetadata.schema.EntityInterface<?> entity, ChunkSetStore.ChunkHeader header) {
     return AbstractVectorIndexService.chunkRefresh(
         entity, VectorDocBuilder.computeFingerprintForEntity(entity), header);
   }
 
   /** A header stamped with the kind {@link #refreshableMemory} has. */
-  private static AbstractVectorIndexService.ChunkHeader header(
+  private static ChunkSetStore.ChunkHeader header(
       String fingerprint, int docVersion, String status, String anchorId) {
     return header(fingerprint, docVersion, status, anchorId, MEMORY_KIND);
   }
 
-  private static AbstractVectorIndexService.ChunkHeader header(
+  private static ChunkSetStore.ChunkHeader header(
       String fingerprint,
       int docVersion,
       String status,
       String anchorId,
-      AbstractVectorIndexService.MemoryKind kind) {
-    return new AbstractVectorIndexService.ChunkHeader(
-        fingerprint, 1, docVersion, status, anchorId, kind);
+      ChunkSetStore.MemoryKind kind) {
+    return new ChunkSetStore.ChunkHeader(fingerprint, 1, docVersion, status, anchorId, kind);
   }
 
-  private static final AbstractVectorIndexService.MemoryKind MEMORY_KIND =
-      AbstractVectorIndexService.MemoryKind.of(refreshableMemory());
+  private static final ChunkSetStore.MemoryKind MEMORY_KIND =
+      ChunkSetStore.MemoryKind.of(refreshableMemory());
 
   private static String jsonString(String value) {
     return value == null ? "null" : "\"" + value + "\"";
@@ -476,7 +473,7 @@ class OpenSearchVectorServiceTest {
             .withEntityStatus(ContextMemoryStatus.APPROVED);
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
     mockOpenSearchResponse(
-        "{\"found\":true,\"_source\":{\"fingerprint\":\""
+        "{\"docs\":[{\"found\":true,\"_source\":{\"fingerprint\":\""
             + fingerprint
             + "\",\"chunkCount\":1,\"docVersion\":"
             + VectorDocBuilder.CHUNK_DOC_VERSION
@@ -485,27 +482,35 @@ class OpenSearchVectorServiceTest {
             + jsonString(ContextMemoryIndex.memoryScopeValue(memory))
             + ",\"memoryType\":"
             + jsonString(ContextMemoryIndex.memoryTypeValue(memory))
-            + ",\"pinned\":false}}");
+            + ",\"pinned\":false}},{\"found\":false}]}");
 
     vectorService.updateEntityEmbeddingChunks(memory, "chunkIndex");
 
-    // One GET and nothing else: a header matching the memory's status, anchor and kind is current.
+    // One read and nothing else: a header matching the memory's status, anchor and kind is current.
     ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
         ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
     verify(mockGenericClient).execute(captor.capture());
+    assertEquals("/chunkIndex/_mget", captor.getValue().getEndpoint());
+    JsonNode docs = MAPPER.readTree(bodyOf(captor.getValue())).path("docs");
+    assertEquals(memory.getId() + "_0", docs.path(0).path("_id").asText());
     assertEquals(
-        "/chunkIndex/_doc/"
-            + memory.getId()
-            + "_0?_source_includes=fingerprint,chunkCount,docVersion,"
-            + String.join(
-                ",",
-                ContextMemoryIndex.FIELD_STATUS,
-                ContextMemoryIndex.FIELD_ANCHOR_ID,
-                ContextMemoryIndex.FIELD_MEMORY_SCOPE,
-                ContextMemoryIndex.FIELD_MEMORY_TYPE,
-                ContextMemoryIndex.FIELD_PINNED),
-        captor.getValue().getEndpoint());
+        List.of(
+            "fingerprint",
+            "chunkCount",
+            "docVersion",
+            ContextMemoryIndex.FIELD_STATUS,
+            ContextMemoryIndex.FIELD_ANCHOR_ID,
+            ContextMemoryIndex.FIELD_MEMORY_SCOPE,
+            ContextMemoryIndex.FIELD_MEMORY_TYPE,
+            ContextMemoryIndex.FIELD_PINNED),
+        MAPPER.convertValue(docs.path(0).path("_source").path("includes"), List.class));
+    assertEquals(1, docs.size(), "only chunk 0 is read");
   }
+
+  /** Answers every request, the chunk read among them, as an index storing nothing does. */
+  private static final String NOTHING_STORED =
+      "{\"docs\":[{\"found\":false},{\"found\":false}],\"found\":false,"
+          + "\"hits\":{\"hits\":[]},\"errors\":false}";
 
   private OpenSearchVectorService vectorService;
   private OpenSearchClient mockClient;
@@ -916,144 +921,6 @@ class OpenSearchVectorServiceTest {
   }
 
   @Test
-  void testEnsureHybridSearchPipelineSendsCorrectRequest() throws IOException {
-    mockOpenSearchResponse("{\"acknowledged\":true}");
-
-    ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
-        ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
-
-    vectorService.ensureHybridSearchPipeline(0.4, 0.6);
-
-    verify(mockGenericClient).execute(captor.capture());
-    os.org.opensearch.client.opensearch.generic.Request captured = captor.getValue();
-
-    assertEquals("PUT", captured.getMethod());
-    assertEquals("/_search/pipeline/hybrid-rrf", captured.getEndpoint());
-
-    String body =
-        new String(captured.getBody().get().bodyAsBytes(), java.nio.charset.StandardCharsets.UTF_8);
-    assertTrue(body.contains("\"weights\":[0.4,0.6]"));
-    assertTrue(body.contains("\"technique\":\"rrf\""));
-    assertTrue(body.contains("\"rank_constant\":30"));
-    assertTrue(body.contains("\"score-ranker-processor\""));
-    assertTrue(body.contains("\"phase_results_processors\""));
-    // The hybrid-rrf pipeline must NOT carry a collapse response processor. Collate's NLQ hybrid
-    // search applies a query-level collapse{parentId} in the request body; a pipeline-level
-    // collapse
-    // on the same field makes OpenSearch reject the request with
-    // "Cannot collapse on parentId. Results already collapsed on parentId" (HTTP 500).
-    assertFalse(body.contains("\"response_processors\""));
-    assertFalse(body.contains("\"collapse\""));
-    assertFalse(body.contains("\"parentId\""));
-  }
-
-  @Test
-  void testInlinePipelineDefinitionIsByteIdenticalToTheStoredPipelineBody() throws IOException {
-    // Hybrid ranking now travels with the query as an ad-hoc pipeline, because creating the
-    // stored one needs cluster:admin/search/pipeline/put and a search role confined to a single
-    // index prefix does not have it. Both forms must stay the same document: if they drift,
-    // deployments on the stored pipeline and deployments inlining it silently rank differently.
-    mockOpenSearchResponse("{\"acknowledged\":true}");
-    ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
-        ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
-
-    vectorService.ensureHybridSearchPipeline(0.4, 0.6);
-
-    verify(mockGenericClient).execute(captor.capture());
-    String storedBody =
-        new String(
-            captor.getValue().getBody().get().bodyAsBytes(),
-            java.nio.charset.StandardCharsets.UTF_8);
-    assertEquals(storedBody, OpenSearchVectorService.buildHybridRrfPipelineDefinition(0.4, 0.6));
-  }
-
-  @Test
-  void testEnsureHybridSearchPipelineWithCustomWeights() throws IOException {
-    mockOpenSearchResponse("{\"acknowledged\":true}");
-
-    ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
-        ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
-
-    vectorService.ensureHybridSearchPipeline(0.3, 0.7);
-
-    verify(mockGenericClient).execute(captor.capture());
-    os.org.opensearch.client.opensearch.generic.Request captured = captor.getValue();
-
-    String body =
-        new String(captured.getBody().get().bodyAsBytes(), java.nio.charset.StandardCharsets.UTF_8);
-    assertTrue(
-        body.contains("\"weights\":[0.3,0.7]"),
-        "Pipeline body should contain custom weights [0.3,0.7]");
-  }
-
-  @Test
-  void testCheckHybridSearchPipelineRunsAHybridQueryWithTheInlinePipeline() throws IOException {
-    mockOpenSearchResponse("{\"hits\":{\"total\":{\"value\":0},\"hits\":[]}}");
-    ArgumentCaptor<Request> captor = ArgumentCaptor.forClass(Request.class);
-
-    Optional<String> result = vectorService.checkHybridSearchPipeline(0.6, 0.4);
-
-    verify(mockGenericClient).execute(captor.capture());
-    Request probe = captor.getValue();
-    assertTrue(result.isEmpty(), "A query OpenSearch accepts means hybrid search can run");
-    assertEquals("POST", probe.getMethod());
-    assertEquals("/" + vectorService.getChunkIndexName() + "/_search", probe.getEndpoint());
-    assertEquals("true", probe.getParameters().get("ignore_unavailable"));
-    JsonNode body = MAPPER.readTree(probe.getBody().get().bodyAsString());
-    assertEquals(2, body.path("query").path("hybrid").path("queries").size());
-    assertEquals(
-        MAPPER.readTree(OpenSearchVectorService.buildHybridRrfPipelineDefinition(0.6, 0.4)),
-        body.path("search_pipeline"));
-  }
-
-  @Test
-  void testCheckHybridSearchPipelineStaysInsideTheClusterAliasPrefix() throws IOException {
-    SearchRepository searchRepository = mock(SearchRepository.class);
-    when(searchRepository.getClusterAlias()).thenReturn("bi4all-pt");
-    Entity.setSearchRepository(searchRepository);
-    mockOpenSearchResponse("{\"hits\":{\"total\":{\"value\":0},\"hits\":[]}}");
-    ArgumentCaptor<Request> captor = ArgumentCaptor.forClass(Request.class);
-    try {
-      vectorService.checkHybridSearchPipeline(0.6, 0.4);
-    } finally {
-      Entity.setSearchRepository(null);
-    }
-
-    verify(mockGenericClient).execute(captor.capture());
-    assertEquals(
-        "/bi4all-pt_data_asset_embeddings_chunks/_search", captor.getValue().getEndpoint());
-  }
-
-  @Test
-  void testCheckHybridSearchPipelineReportsWhyOpenSearchRejectedTheQuery() throws IOException {
-    String rejection =
-        "{\"error\":{\"type\":\"illegal_argument_exception\",\"reason\":\"sum of weights for"
-            + " combination must be equal to 1.0\"},\"status\":400}";
-    Response mockResponse = mock(Response.class);
-    when(mockResponse.getStatus()).thenReturn(400);
-    when(mockResponse.getBody())
-        .thenReturn(
-            Optional.of(Body.from(rejection.getBytes(StandardCharsets.UTF_8), "application/json")));
-    when(mockGenericClient.execute(any())).thenReturn(mockResponse);
-
-    Optional<String> result = vectorService.checkHybridSearchPipeline(0.7, 0.7);
-
-    assertTrue(result.isPresent(), "A rejected query means hybrid search cannot run");
-    assertTrue(result.get().contains("status 400"), "Error should mention the status code");
-    assertTrue(result.get().contains("sum of weights"), "Error should carry OpenSearch's reason");
-  }
-
-  @Test
-  void testCheckHybridSearchPipelineReturnsErrorOnException() throws IOException {
-    when(mockGenericClient.execute(any())).thenThrow(new IOException("Connection refused"));
-
-    Optional<String> result = vectorService.checkHybridSearchPipeline(0.6, 0.4);
-    assertTrue(result.isPresent(), "Should return error when exception occurs");
-    assertTrue(
-        result.get().contains("Connection refused"), "Error should include exception message");
-  }
-
-  @Test
   void reindexReusesOnlyStoredEmbeddingsWhoseFingerprintIsCurrent() throws IOException {
     long updatedAt = 1_700_000_000_000L;
     Table unchanged = reuseTable("orders", "Orders placed online", updatedAt);
@@ -1188,9 +1055,11 @@ class OpenSearchVectorServiceTest {
 
   @Test
   void chunkMappingUpgradeBody_omitsKnnVectorButAddsDenormalizedFields() throws Exception {
-    Method m = AbstractVectorIndexService.class.getDeclaredMethod("buildChunkMappingUpgradeBody");
+    Method m =
+        AbstractVectorIndexService.class.getDeclaredMethod(
+            "buildChunkMappingUpgradeBody", JsonNode.class);
     m.setAccessible(true);
-    String body = (String) m.invoke(vectorService);
+    String body = (String) m.invoke(vectorService, MAPPER.createObjectNode());
 
     // The unchanged embedding knn_vector must NOT be re-declared: PUT _mapping is atomic and some
     // OpenSearch versions reject re-declaring an existing knn_vector, which would fail the whole
@@ -1222,9 +1091,12 @@ class OpenSearchVectorServiceTest {
   @Test
   void chunkMappingUpgradeBody_mapsTheMemoryStatusAsAKeyword() throws Exception {
     Method method =
-        AbstractVectorIndexService.class.getDeclaredMethod("buildChunkMappingUpgradeBody");
+        AbstractVectorIndexService.class.getDeclaredMethod(
+            "buildChunkMappingUpgradeBody", JsonNode.class);
     method.setAccessible(true);
-    JsonNode body = new ObjectMapper().readTree((String) method.invoke(vectorService));
+    JsonNode body =
+        new ObjectMapper()
+            .readTree((String) method.invoke(vectorService, MAPPER.createObjectNode()));
 
     assertEquals(8, body.path("_meta").path("chunkDocVersion").asInt());
     assertEquals("keyword", body.path("properties").path("entityStatus").path("type").asText());
@@ -1242,7 +1114,8 @@ class OpenSearchVectorServiceTest {
     // existing
     // chunks must be preserved rather than deleted by replaceChunks().
     mockOpenSearchResponse(
-        "{\"found\": true, \"_source\": {\"fingerprint\": \"STALE_FP\", \"chunkCount\": 3, \"docVersion\": 1}}");
+        "{\"docs\": [{\"found\": true, \"_source\": {\"fingerprint\": \"STALE_FP\","
+            + " \"chunkCount\": 3, \"docVersion\": 1}}, {\"found\": true}]}");
 
     Table entity =
         new Table()
