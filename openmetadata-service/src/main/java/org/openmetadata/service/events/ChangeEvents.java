@@ -169,12 +169,14 @@ public class ChangeEvents {
         .withUserName(updateBy)
         .withImpersonatedBy(entityInterface.getImpersonatedBy())
         .withTimestamp(eventTimestamp(eventType, entityInterface))
-        .withChangeDescription(entityInterface.getChangeDescription())
+        .withChangeDescription(
+            eventType == EventType.ENTITY_DELETED ? null : entityInterface.getChangeDescription())
         .withCurrentVersion(entityInterface.getVersion());
   }
 
-  // A hard-deleted entity keeps its last updatedAt (nothing is written for it), so the event takes
-  // the delete time instead; otherwise the delete is dated at the entity's last edit.
+  // A hard-deleted entity is returned as last stored (nothing is written for it), so its updatedAt
+  // and changeDescription describe its last edit. The event takes the delete time and drops that
+  // edit; otherwise the delete is dated, shown and alert-matched as the edit.
   private static Long eventTimestamp(EventType eventType, EntityInterface<?> entityInterface) {
     return eventType == EventType.ENTITY_DELETED
         ? Long.valueOf(System.currentTimeMillis())

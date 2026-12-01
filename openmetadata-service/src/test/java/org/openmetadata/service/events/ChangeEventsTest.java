@@ -15,6 +15,7 @@ package org.openmetadata.service.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
@@ -103,6 +104,32 @@ class ChangeEventsTest {
     assertTrue(deleted.getTimestamp() >= before, "delete dated " + deleted.getTimestamp());
     assertEquals(lastEditedAt, updated.getTimestamp());
     assertEquals(lastEditedAt, glossary.getUpdatedAt());
+  }
+
+  @Test
+  void hardDeleteEventsDoNotCarryTheLastEdit() {
+    ChangeDescription lastEdit =
+        new ChangeDescription()
+            .withPreviousVersion(0.1)
+            .withFieldsAdded(
+                List.of(new FieldChange().withName("description").withNewValue("edited")));
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withChangeDescription(lastEdit);
+
+    ChangeEvent deleted =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary);
+    ChangeEvent softDeleted =
+        ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_SOFT_DELETED, glossary);
+
+    assertNull(deleted.getChangeDescription());
+    assertTrue(ChangeEvents.getUpdatedField(deleted).isEmpty());
+    assertEquals(0.1, deleted.getPreviousVersion());
+    assertEquals(lastEdit, softDeleted.getChangeDescription());
   }
 
   @Test
