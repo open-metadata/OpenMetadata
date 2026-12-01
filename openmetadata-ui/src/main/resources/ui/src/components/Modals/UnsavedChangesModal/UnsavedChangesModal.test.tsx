@@ -97,9 +97,10 @@ describe('UnsavedChangesModal', () => {
   it('should call onCancel when Escape is pressed', () => {
     render(<UnsavedChangesModal {...mockProps} />);
 
-    fireEvent.keyDown(screen.getByTestId('unsaved-changes-modal'), {
-      key: 'Escape',
-    });
+    fireEvent.keyDown(
+      document.querySelector('.ant-modal-wrap') as HTMLElement,
+      { key: 'Escape', keyCode: 27 }
+    );
 
     expect(mockProps.onCancel).toHaveBeenCalledTimes(1);
   });
@@ -115,9 +116,10 @@ describe('UnsavedChangesModal', () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(discardButton);
-    fireEvent.keyDown(screen.getByTestId('unsaved-changes-modal'), {
-      key: 'Escape',
-    });
+    fireEvent.keyDown(
+      document.querySelector('.ant-modal-wrap') as HTMLElement,
+      { key: 'Escape', keyCode: 27 }
+    );
 
     expect(mockProps.onDiscard).not.toHaveBeenCalled();
     expect(mockProps.onCancel).not.toHaveBeenCalled();

@@ -34,8 +34,8 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
   return (
     <Modal
       centered
-      closable={!loading}
       className="unsaved-changes-modal-container"
+      closable={!loading}
       data-testid="unsaved-changes-modal"
       footer={null}
       keyboard={!loading}

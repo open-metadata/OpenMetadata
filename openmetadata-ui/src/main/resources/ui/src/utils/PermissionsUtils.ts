@@ -114,40 +114,6 @@ export const userPermissions = {
     checkPermission(Operation.ViewAll, resourceEntityType, permissions),
 };
 
-/**
- * Prioritizes field-level edit permissions over EditAll permission
- * @param permissions - The operation permissions object
- * @param fieldEditPermission - The specific field edit permission to check first
- * @returns boolean - true if user has field-specific edit permission or EditAll permission
- */
-export const getPrioritizedEditPermission = (
-  permissions: OperationPermission,
-  fieldEditPermission: Operation
-): boolean => {
-  if (has(permissions, fieldEditPermission)) {
-    return permissions[fieldEditPermission];
-  }
-
-  return permissions[Operation.EditAll];
-};
-
-/**
- * Prioritizes field-level view permissions over ViewAll permission
- * @param permissions - The operation permissions object
- * @param fieldViewPermission - The specific field view permission to check first
- * @returns boolean - true if user has field-specific view permission or ViewAll permission
- */
-export const getPrioritizedViewPermission = (
-  permissions: OperationPermission,
-  fieldViewPermission: Operation
-): boolean => {
-  if (has(permissions, fieldViewPermission)) {
-    return permissions[fieldViewPermission];
-  }
-
-  return permissions[Operation.ViewAll];
-};
-
 export const DEFAULT_ENTITY_PERMISSION = {
   Create: false,
   Delete: false,
@@ -171,6 +137,42 @@ export const DEFAULT_ENTITY_PERMISSION = {
   ViewTests: false,
   ViewUsage: false,
 } as OperationPermission;
+
+/**
+ * Prioritizes field-level edit permissions over EditAll permission
+ * @param permissions - The operation permissions object
+ * @param fieldEditPermission - The specific field edit permission to check first
+ * @returns boolean - true if user has field-specific edit permission or EditAll permission
+ */
+export const getPrioritizedEditPermission = (
+  // A resource missing from the global permission map fails closed instead of throwing.
+  permissions: OperationPermission = DEFAULT_ENTITY_PERMISSION,
+  fieldEditPermission: Operation
+): boolean => {
+  if (has(permissions, fieldEditPermission)) {
+    return permissions[fieldEditPermission];
+  }
+
+  return permissions[Operation.EditAll];
+};
+
+/**
+ * Prioritizes field-level view permissions over ViewAll permission
+ * @param permissions - The operation permissions object
+ * @param fieldViewPermission - The specific field view permission to check first
+ * @returns boolean - true if user has field-specific view permission or ViewAll permission
+ */
+export const getPrioritizedViewPermission = (
+  // A resource missing from the global permission map fails closed instead of throwing.
+  permissions: OperationPermission = DEFAULT_ENTITY_PERMISSION,
+  fieldViewPermission: Operation
+): boolean => {
+  if (has(permissions, fieldViewPermission)) {
+    return permissions[fieldViewPermission];
+  }
+
+  return permissions[Operation.ViewAll];
+};
 
 export const LIST_CAP = 1;
 
