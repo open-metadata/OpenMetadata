@@ -17,13 +17,10 @@ import { useTranslation } from 'react-i18next';
 import { DataContractTabMode } from '../../../constants/DataContract.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
-import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
+import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
-import { DataContract } from '../../../generated/entity/data/dataContract';
-import {
-  deleteContractById,
-  getContractByEntityId,
-} from '../../../rest/contractAPI';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import { deleteContractById } from '../../../rest/contractAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -53,16 +50,22 @@ export const ContractTab = () => {
   const [tabMode, setTabMode] = useState<DataContractTabMode>(
     DataContractTabMode.VIEW
   );
-  const [contract, setContract] = useState<DataContract>();
   const [contractPermissions, setContractPermissions] =
     useState<OperationPermission>();
   const [dataContractResourcePermissions, setDataContractResourcePermissions] =
     useState<OperationPermission>();
-  const [isLoading, setIsLoading] = useState(true);
+  const [isPermissionLoading, setIsPermissionLoading] = useState(true);
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const { id, name: entityName } = entityData ?? {};
+  const {
+    data,
+    isLoading: isContractLoading,
+    refetch,
+  } = useEntityDataContract(id, entityType);
+  const contract = data ?? undefined;
+  const contractId = contract?.id;
 
   // Fetch mechanism (entity-level by id once a contract exists, else a resource-level
   // Create check) is unchanged — only the raw `.EditAll` read is routed through the
@@ -98,26 +101,19 @@ export const ContractTab = () => {
     }
   };
 
-  const fetchContract = async () => {
-    try {
-      setIsLoading(true);
-      const fetchedContract = await getContractByEntityId(id, entityType, [
-        TabSpecificField.OWNERS,
-        TabSpecificField.REVIEWERS,
-      ]);
-      setContract(fetchedContract);
-      if (fetchedContract?.id) {
-        await fetchContractPermissions(fetchedContract.id);
-      } else {
-        await fetchDataContractResourcePermissions();
-      }
-    } catch {
-      setContract(undefined);
+  const fetchPermissions = async (contractId?: string) => {
+    setIsPermissionLoading(true);
+    if (contractId) {
+      await fetchContractPermissions(contractId);
+    } else {
       setContractPermissions(undefined);
       await fetchDataContractResourcePermissions();
-    } finally {
-      setIsLoading(false);
     }
+    setIsPermissionLoading(false);
+  };
+
+  const fetchContract = async () => {
+    await refetch();
   };
 
   const handleDelete = () => {
@@ -148,9 +144,12 @@ export const ContractTab = () => {
     }
   };
 
+  // Keyed on the id, not the contract: polling a running contract must not refetch permissions.
   useEffect(() => {
-    fetchContract();
-  }, [id]);
+    if (!isContractLoading) {
+      void fetchPermissions(contractId);
+    }
+  }, [isContractLoading, contractId]);
 
   // Check if the contract is inherited from a Data Product
   // If so, editing should create a NEW contract for this asset, not modify the parent's
@@ -203,7 +202,7 @@ export const ContractTab = () => {
     }
   }, [tabMode, contract, entityName, isInheritedContract, hasEditPermission]);
 
-  return isLoading ? (
+  return isContractLoading || isPermissionLoading ? (
     <Loader />
   ) : (
     <div className="contract-tab-container">

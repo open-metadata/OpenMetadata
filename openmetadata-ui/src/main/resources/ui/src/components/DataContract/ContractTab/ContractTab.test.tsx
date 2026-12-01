@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 import '@testing-library/jest-dom';
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { AxiosError } from 'axios';
 // DataContractTabMode imported but used in component implementation
 import { EntityType } from '../../../enums/entity.enum';
@@ -27,6 +21,7 @@ import {
   deleteContractById,
   getContractByEntityId,
 } from '../../../rest/contractAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { ContractTab } from './ContractTab';
 
@@ -175,6 +170,11 @@ describe('ContractTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (getContractByEntityId as jest.Mock).mockResolvedValue(mockContract);
+    jest
+      .requireMock('../../Customization/GenericProvider/GenericContext')
+      .useGenericContext.mockReturnValue({
+        data: { id: 'table-1', name: 'test-table' },
+      });
   });
 
   describe('Basic Rendering', () => {
@@ -183,13 +183,13 @@ describe('ContractTab', () => {
         () => new Promise((resolve) => setTimeout(resolve, 100))
       );
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       expect(screen.getByTestId('loader')).toBeInTheDocument();
     });
 
     it('should render contract detail after loading', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -203,7 +203,7 @@ describe('ContractTab', () => {
         new Error('Not found')
       );
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -215,7 +215,7 @@ describe('ContractTab', () => {
 
   describe('Data Fetching', () => {
     it('should fetch contract on component mount', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       expect(getContractByEntityId).toHaveBeenCalledWith(
         'table-1',
@@ -232,7 +232,7 @@ describe('ContractTab', () => {
       const mockError = new Error('API Error');
       (getContractByEntityId as jest.Mock).mockRejectedValue(mockError);
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -245,7 +245,7 @@ describe('ContractTab', () => {
 
   describe('Tab Mode Management', () => {
     it('should switch to add mode when edit is clicked', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -261,7 +261,7 @@ describe('ContractTab', () => {
     });
 
     it('should switch back to view mode when add contract is cancelled', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -285,7 +285,7 @@ describe('ContractTab', () => {
     });
 
     it('should refetch contract and switch to view mode after save', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -310,7 +310,7 @@ describe('ContractTab', () => {
 
   describe('Contract Deletion', () => {
     it('should show delete modal when delete is clicked', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -329,7 +329,7 @@ describe('ContractTab', () => {
     });
 
     it('should cancel delete operation', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -353,7 +353,7 @@ describe('ContractTab', () => {
     it('should delete contract successfully', async () => {
       (deleteContractById as jest.Mock).mockResolvedValue({});
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -382,7 +382,7 @@ describe('ContractTab', () => {
       const mockError = new AxiosError('Delete failed');
       (deleteContractById as jest.Mock).mockRejectedValue(mockError);
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -407,7 +407,7 @@ describe('ContractTab', () => {
       const contractWithoutId = { ...mockContract, id: undefined };
       (getContractByEntityId as jest.Mock).mockResolvedValue(contractWithoutId);
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -425,7 +425,7 @@ describe('ContractTab', () => {
 
   describe('Context Dependency', () => {
     it('should use entity ID from context', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       expect(getContractByEntityId).toHaveBeenCalledWith(
         'table-1',
@@ -439,7 +439,7 @@ describe('ContractTab', () => {
         '../../Customization/GenericProvider/GenericContext'
       ).useGenericContext;
 
-      const { rerender } = render(<ContractTab />);
+      const { rerender } = renderWithQueryClient(<ContractTab />);
 
       mockUseGenericContext.mockReturnValue({
         data: { id: 'table-2', name: 'different-table' },
@@ -465,7 +465,7 @@ describe('ContractTab', () => {
       });
 
       expect(() => {
-        render(<ContractTab />);
+        renderWithQueryClient(<ContractTab />);
       }).not.toThrow();
     });
   });
@@ -476,13 +476,13 @@ describe('ContractTab', () => {
         () => new Promise((resolve) => setTimeout(resolve, 100))
       );
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       expect(screen.getByTestId('loader')).toBeInTheDocument();
     });
 
     it('should hide loading after data is fetched', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
@@ -494,7 +494,7 @@ describe('ContractTab', () => {
 
   describe('Component Integration', () => {
     it('should pass contract data to ContractDetail component', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByText('Contract: Test Contract')).toBeInTheDocument();
@@ -502,7 +502,7 @@ describe('ContractTab', () => {
     });
 
     it('should pass contract data to AddDataContract component in edit mode', async () => {
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -530,7 +530,7 @@ describe('ContractTab', () => {
           getResourcePermission: jest.fn().mockResolvedValue({ Create: false }),
         });
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -552,7 +552,7 @@ describe('ContractTab', () => {
           getResourcePermission: jest.fn().mockResolvedValue({ Create: true }),
         });
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -574,7 +574,7 @@ describe('ContractTab', () => {
           getResourcePermission: jest.fn().mockResolvedValue({}),
         });
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
@@ -596,7 +596,7 @@ describe('ContractTab', () => {
           getResourcePermission: jest.fn().mockResolvedValue({}),
         });
 
-      render(<ContractTab />);
+      renderWithQueryClient(<ContractTab />);
 
       await waitFor(() => {
         expect(screen.getByTestId('contract-detail')).toBeInTheDocument();

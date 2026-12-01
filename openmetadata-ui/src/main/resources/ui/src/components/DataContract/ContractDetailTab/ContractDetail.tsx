@@ -48,6 +48,7 @@ import {
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
+import { isContractRunning } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import {
   getContractResultByResultId,
   validateContractByEntityId,
@@ -57,6 +58,7 @@ import { isDescriptionContentEmpty } from '../../../utils/BlockEditorPureUtils';
 import {
   downloadContractYamlFile,
   getConstraintStatus,
+  getDataContractStatusIcon,
 } from '../../../utils/DataContract/DataContractUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -295,6 +297,27 @@ const ContractDetail: React.FC<{
     );
   }, [contract?.entityStatus, t]);
 
+  const isRunning = isContractRunning(contract);
+
+  const runningBadge = useMemo(
+    () =>
+      isRunning ? (
+        <Box data-testid="contract-running-badge">
+          <BadgeWithIcon
+            color="brand"
+            iconLeading={
+              getDataContractStatusIcon(ContractExecutionStatus.Running) ??
+              undefined
+            }
+            size="sm"
+            type="pill-color">
+            {t('label.entity-running', { entity: t('label.contract') })}
+          </BadgeWithIcon>
+        </Box>
+      ) : null,
+    [isRunning, t]
+  );
+
   const renderDataContractHeader = useMemo(() => {
     if (!contract) {
       return null;
@@ -337,6 +360,7 @@ const ContractDetail: React.FC<{
                   })}
                 />
               )}
+              {runningBadge}
             </Box>
             <Box align="center" gap={3}>
               <ContractViewSwitchTab
@@ -556,6 +580,7 @@ const ContractDetail: React.FC<{
     isInheritedContract,
     handleContractAction,
     statusBadge,
+    runningBadge,
     t,
   ]);
 
@@ -727,7 +752,11 @@ const ContractDetail: React.FC<{
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
         </div>
 
-        <ContractExecutionChart contract={contractData} />
+        {/* Remounts with a range ending now, so a run that just started or finished shows up. */}
+        <ContractExecutionChart
+          contract={contractData}
+          key={`${contractData.latestResult.resultId}-${contractData.latestResult.status}`}
+        />
       </div>
     );
 
