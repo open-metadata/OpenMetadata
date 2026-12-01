@@ -24,7 +24,6 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ControllerConfiguration;
-import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusHandler;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
@@ -48,8 +47,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 @ControllerConfiguration(name = "cronomjob-controller")
-public class CronOMJobReconciler
-    implements Reconciler<CronOMJobResource>, ErrorStatusHandler<CronOMJobResource> {
+public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
 
   private static final Logger LOG = LoggerFactory.getLogger(CronOMJobReconciler.class);
   private static final int MAX_OMJOB_NAME_LENGTH = 63;
@@ -87,16 +85,16 @@ public class CronOMJobReconciler
       CronOMJobSpec spec = cronOMJob.getSpec();
       if (spec == null || spec.getSchedule() == null || spec.getSchedule().isBlank()) {
         cronOMJob.getStatus().setMessage("Missing schedule");
-        return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(defaultRequeue);
+        return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(defaultRequeue);
       }
       if (spec.getOmJobSpec() == null) {
         cronOMJob.getStatus().setMessage("Missing OMJob template");
-        return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(defaultRequeue);
+        return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(defaultRequeue);
       }
 
       if (Boolean.TRUE.equals(spec.getSuspend())) {
         cronOMJob.getStatus().setMessage("Suspended");
-        return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(defaultRequeue);
+        return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(defaultRequeue);
       }
 
       Cron cron = cronParser.parse(spec.getSchedule());
@@ -119,7 +117,7 @@ public class CronOMJobReconciler
 
       if (lastExecution.isEmpty()) {
         cronOMJob.getStatus().setMessage("No execution time found");
-        return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(requeueAfter);
+        return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(requeueAfter);
       }
 
       Instant scheduledTime = lastExecution.get().toInstant();
@@ -135,7 +133,7 @@ public class CronOMJobReconciler
         if (delaySeconds > startingDeadlineSeconds) {
           cronOMJob.getStatus().setLastScheduleTime(scheduledTime);
           cronOMJob.getStatus().setMessage("Missed schedule");
-          return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(requeueAfter);
+          return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(requeueAfter);
         }
       }
 
@@ -146,13 +144,13 @@ public class CronOMJobReconciler
         cronOMJob.getStatus().setLastScheduleTime(scheduledTime);
         cronOMJob.getStatus().setLastOMJobName(omJob.getMetadata().getName());
         cronOMJob.getStatus().setMessage("Created OMJob");
-        return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(requeueAfter);
+        return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(requeueAfter);
       } catch (KubernetesClientException e) {
         if (e.getCode() == 409) {
           cronOMJob.getStatus().setLastScheduleTime(scheduledTime);
           cronOMJob.getStatus().setLastOMJobName(omJob.getMetadata().getName());
           cronOMJob.getStatus().setMessage("OMJob already exists");
-          return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(requeueAfter);
+          return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(requeueAfter);
         }
         throw e;
       }
@@ -162,7 +160,7 @@ public class CronOMJobReconciler
       if (cronOMJob.getStatus() != null) {
         cronOMJob.getStatus().setMessage("Reconciliation error: " + e.getMessage());
       }
-      return UpdateControl.updateStatus(cronOMJob).rescheduleAfter(defaultRequeue);
+      return UpdateControl.patchStatus(cronOMJob).rescheduleAfter(defaultRequeue);
     }
   }
 
@@ -368,6 +366,6 @@ public class CronOMJobReconciler
         resource.getStatus() != null ? resource.getStatus() : new CronOMJobStatus();
     status.setMessage("Error: " + e.getMessage());
     resource.setStatus(status);
-    return ErrorStatusUpdateControl.updateStatus(resource);
+    return ErrorStatusUpdateControl.patchStatus(resource);
   }
 }
