@@ -940,6 +940,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
         securityContext,
         getResourceContext(),
         new OperationContext(APPLICATION, MetadataOperation.CREATE));
+    validateConfigurationBeforeSave(app);
     if (SCHEDULED_TYPES.contains(app.getScheduleType())) {
       ApplicationHandler.getInstance()
           .installApplication(
@@ -996,6 +997,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     if (reschedules) {
       authorizeAppOperation(securityContext, id, MetadataOperation.EDIT_ALL);
     }
+    validatePatchedConfiguration(app, patch);
     Response response = patchInternal(uriInfo, securityContext, id, patch);
     App updatedApp = (App) response.getEntity();
     if (reschedules) {
@@ -1012,8 +1014,26 @@ public class AppResource extends EntityResource<App, AppRepository> {
     return response;
   }
 
+  private static final String APP_CONFIGURATION_FIELD = "appConfiguration";
   private static final Set<String> SCHEDULE_OR_CONFIG_FIELDS =
-      Set.of("appSchedule", "appConfiguration");
+      Set.of("appSchedule", APP_CONFIGURATION_FIELD);
+
+  static boolean touchesConfiguration(JsonPatch patch) {
+    return JsonPatchUtils.replacesWholeDocument(patch)
+        || JsonUtils.extractPatchedFields(patch).contains(APP_CONFIGURATION_FIELD);
+  }
+
+  /** Check the configuration a patch would store, before the patch is applied to the stored app. */
+  private void validatePatchedConfiguration(App stored, JsonPatch patch) {
+    if (touchesConfiguration(patch)) {
+      validateConfigurationBeforeSave(JsonUtils.applyPatch(stored, patch, App.class));
+    }
+  }
+
+  private void validateConfigurationBeforeSave(App app) {
+    ApplicationHandler.getInstance()
+        .validateConfigurationForSave(app, Entity.getCollectionDAO(), searchRepository);
+  }
 
   /**
    * Whether a patch changes the schedule or configuration the app is installed with. A whole-document
@@ -1067,6 +1087,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     if (reschedules) {
       authorizeAppOperation(securityContext, fqn, MetadataOperation.EDIT_ALL);
     }
+    validatePatchedConfiguration(app, patch);
     Response response = patchInternal(uriInfo, securityContext, fqn, patch);
     App updatedApp = (App) response.getEntity();
     if (reschedules) {
@@ -1117,6 +1138,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
             : putResourceContext;
     authorizer.authorize(
         securityContext, new OperationContext(entityType, putOperation), authorizedContext);
+    validateConfigurationBeforeSave(app);
     AppScheduler.getInstance().deleteScheduledApplication(app);
     if (SCHEDULED_TYPES.contains(app.getScheduleType())) {
       ApplicationHandler.getInstance()
