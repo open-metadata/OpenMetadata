@@ -66,8 +66,8 @@ public class TableCsvMutationBaselineIT {
       throws IOException {
     final QueuedMutation mutation = csv.mutation;
     final CsvImportResult result =
-        csv.importCsv("fullyQualifiedName\n" + table.getFullyQualifiedName() + "\n", false);
-    assertNotNull(csv.loadedOriginal);
+        csv.importCsv("fullyQualifiedName*\n" + table.getFullyQualifiedName() + "\n", false);
+    assertNotNull(csv.loadedOriginal, result.toString());
     assertEquals(1, csv.queuedFlushes);
     assertEquals(1, result.getNumberOfRowsProcessed());
     if (mutation != QueuedMutation.ADD_SENSITIVE_COLUMN) {
