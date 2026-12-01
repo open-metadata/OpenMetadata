@@ -54,6 +54,7 @@ public class RBACConditionEvaluator {
 
   private final QueryBuilderFactory queryBuilderFactory;
   private final SearchPolicyPushdown searchPushdown;
+  private final boolean includeReviewerOverride;
   private final Supplier<TeamTree> teamTreeSupplier;
   private final Supplier<List<TeamDenies>> teamDeniesSupplier;
 
@@ -61,19 +62,21 @@ public class RBACConditionEvaluator {
     this(
         queryBuilderFactory,
         SearchPolicyPushdown.Target.ENTITY_INDEX,
+        false,
         RBACConditionEvaluator::resolveTeamTree,
         RBACConditionEvaluator::resolveTeamDenies);
   }
 
   /**
    * Creates an evaluator targeting the vector / chunk aliases ({@code dataAssetEmbeddings}, {@code
-   * ontologyTerms}), matching resources via {@code entityType} and entity ids via {@code
-   * id.keyword} or {@code parentId}.
+   * ontologyTerms}), matching resources via {@code entityType}, entity ids via {@code id.keyword}
+   * or {@code parentId}, and including {@code DefaultAuthorizer}'s canonical reviewer override.
    */
   public static RBACConditionEvaluator forVectorIndex(QueryBuilderFactory queryBuilderFactory) {
     return new RBACConditionEvaluator(
         queryBuilderFactory,
         SearchPolicyPushdown.Target.VECTOR_INDEX,
+        true,
         RBACConditionEvaluator::resolveTeamTree,
         RBACConditionEvaluator::resolveTeamDenies);
   }
@@ -85,6 +88,7 @@ public class RBACConditionEvaluator {
     this(
         queryBuilderFactory,
         SearchPolicyPushdown.Target.ENTITY_INDEX,
+        false,
         teamTreeSupplier,
         teamDeniesSupplier);
   }
@@ -92,10 +96,12 @@ public class RBACConditionEvaluator {
   RBACConditionEvaluator(
       QueryBuilderFactory queryBuilderFactory,
       SearchPolicyPushdown.Target target,
+      boolean includeReviewerOverride,
       Supplier<TeamTree> teamTreeSupplier,
       Supplier<List<TeamDenies>> teamDeniesSupplier) {
     this.queryBuilderFactory = queryBuilderFactory;
     this.searchPushdown = new SearchPolicyPushdown(queryBuilderFactory, target);
+    this.includeReviewerOverride = includeReviewerOverride;
     this.teamTreeSupplier = teamTreeSupplier;
     this.teamDeniesSupplier = teamDeniesSupplier;
   }
@@ -120,8 +126,10 @@ public class RBACConditionEvaluator {
     Caller caller = new SearchSubjectCaller(subjectContext);
     TeamTree teamTree = teamTreeSupplier.get();
     List<TeamDenies> teamDenies = teamDeniesSupplier.get();
-    return new RowFilterCompiler(caller, teamTree, teamDenies)
-        .compileForAllResources(SEARCH_OPERATIONS);
+    RowFilterCompiler compiler = new RowFilterCompiler(caller, teamTree, teamDenies);
+    return includeReviewerOverride
+        ? compiler.compileForAllResourcesWithReviewerOverride(SEARCH_OPERATIONS)
+        : compiler.compileForAllResources(SEARCH_OPERATIONS);
   }
 
   private static TeamTree resolveTeamTree() {

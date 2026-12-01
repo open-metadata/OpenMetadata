@@ -52,6 +52,7 @@ import org.openmetadata.schema.type.Task;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
@@ -534,8 +535,76 @@ class VectorSearchRbacPushdownTest {
   }
 
   @Test
+  void
+      vectorRbacFilterGrantsCanonicalReviewerOverrideDespitePolicyDenyAndExcludesEditRightResources()
+          throws Exception {
+    UUID reviewerId = UUID.randomUUID();
+    User user = new User().withId(reviewerId).withName("reviewer").withIsAdmin(false);
+    Rule allowAll =
+        new Rule()
+            .withName("allow-all")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC));
+    Rule denyPii =
+        new Rule()
+            .withName("deny-pii")
+            .withEffect(Rule.Effect.DENY)
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withCondition("matchAnyTag('PII.Sensitive')");
+
+    SubjectContext subject = subjectWithRules(user, List.of(allowAll, denyPii));
+    VectorSearchParameters params =
+        new VectorSearchParameters("revenue", Map.of(), 10, 0, 50, 0.0, null, subject, null);
+
+    for (String filterJson :
+        List.of(
+            VectorSearchRbacFilter.forOpenSearch(params),
+            VectorSearchRbacFilter.forElastic(params))) {
+      assertNotNull(filterJson);
+      JsonNode root = MAPPER.readTree(filterJson);
+      JsonNode should = root.path("bool").path("should");
+      assertEquals(
+          2,
+          should.size(),
+          "Top-level OR must pair reviewer override with policy decision: " + filterJson);
+      String reviewerBranch = should.get(0).toString();
+      assertTrue(reviewerBranch.contains("\"reviewers.id\""), reviewerBranch);
+      assertTrue(reviewerBranch.contains(reviewerId.toString()), reviewerBranch);
+      assertTrue(reviewerBranch.contains("\"must_not\""), reviewerBranch);
+      for (String editRightResource : DefaultAuthorizer.EDIT_RIGHT_REQUIRED_RESOURCES) {
+        assertTrue(
+            reviewerBranch.contains("\"" + editRightResource + "\""),
+            "Reviewer override must exclude edit-right resource "
+                + editRightResource
+                + ": "
+                + reviewerBranch);
+      }
+      String policyBranch = should.get(1).toString();
+      assertTrue(policyBranch.contains("PII.Sensitive"), policyBranch);
+    }
+
+    // Even a caller with zero ALLOW rules can still match persisted entities they review
+    // (excluding EDIT_RIGHT_REQUIRED_RESOURCES), matching DefaultAuthorizer.authorizeSubject.
+    SubjectContext zeroAllowReviewer =
+        subjectWithRules(
+            new User().withId(reviewerId).withName("reviewer-no-allow").withIsAdmin(false),
+            List.of());
+    String zeroAllowFilter =
+        VectorSearchRbacFilter.forOpenSearch(
+            new VectorSearchParameters(
+                "revenue", Map.of(), 10, 0, 50, 0.0, null, zeroAllowReviewer, null));
+    assertNotNull(zeroAllowFilter);
+    assertFalse(zeroAllowFilter.contains("match_none"), zeroAllowFilter);
+    assertTrue(zeroAllowFilter.contains(reviewerId.toString()), zeroAllowFilter);
+    assertTrue(zeroAllowFilter.contains(Entity.ONTOLOGY_CONCEPT), zeroAllowFilter);
+  }
+
+  @Test
   void vectorSearchShortCircuitsMatchNoneWithoutCallingEmbeddingOrOpenSearch() throws Exception {
-    User user = new User().withId(UUID.randomUUID()).withName("no-access").withIsAdmin(false);
+    // Caller with no user id (no reviewer identity) and zero ALLOW rules compiles to match_none.
+    User user = new User().withName("no-access").withIsAdmin(false);
     SubjectContext noAccess = subjectWithRules(user, List.of());
 
     OpenSearchClient client = mock(OpenSearchClient.class);

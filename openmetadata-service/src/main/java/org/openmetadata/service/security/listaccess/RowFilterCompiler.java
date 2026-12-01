@@ -49,15 +49,49 @@ public final class RowFilterCompiler {
    * rules stay wrapped in {@link RowPredicate.InResources} so each backend renders them natively.
    */
   public RowFilter compileForAllResources(List<MetadataOperation> operations) {
-    return caller.isAdmin() ? RowFilter.ALL_ROWS : RowFilter.of(crossResourceDecision(operations));
+    return compileForAllResources(operations, false);
   }
 
-  private RowPredicate crossResourceDecision(List<MetadataOperation> operations) {
+  /**
+   * Cross-resource compilation that also includes {@code DefaultAuthorizer}'s canonical reviewer
+   * override (matched by user id and excluding {@link
+   * DefaultAuthorizer#EDIT_RIGHT_REQUIRED_RESOURCES}), so an assigned user reviewer is not excluded
+   * by a policy deny before reaching the caller.
+   */
+  public RowFilter compileForAllResourcesWithReviewerOverride(List<MetadataOperation> operations) {
+    return compileForAllResources(operations, true);
+  }
+
+  private RowFilter compileForAllResources(
+      List<MetadataOperation> operations, boolean includeReviewerOverride) {
+    return caller.isAdmin()
+        ? RowFilter.ALL_ROWS
+        : RowFilter.of(crossResourceDecision(operations, includeReviewerOverride));
+  }
+
+  private RowPredicate crossResourceDecision(
+      List<MetadataOperation> operations, boolean includeReviewerOverride) {
     ConditionTranslator translator = new ConditionTranslator(caller, teams, null);
-    return RowPredicate.and(
-        RowPredicate.not(crossResourceOwnDenies(operations, translator)),
-        RowPredicate.not(crossResourceOwningTeamDenies(operations, translator)),
-        crossResourceEveryOperationAllowed(operations, translator));
+    RowPredicate policyDecision =
+        RowPredicate.and(
+            RowPredicate.not(crossResourceOwnDenies(operations, translator)),
+            RowPredicate.not(crossResourceOwningTeamDenies(operations, translator)),
+            crossResourceEveryOperationAllowed(operations, translator));
+    return includeReviewerOverride
+        ? RowPredicate.or(crossResourceReviewerAccess(), policyDecision)
+        : policyDecision;
+  }
+
+  private RowPredicate crossResourceReviewerAccess() {
+    RowPredicate access = FALSE;
+    if (caller.userId() != null) {
+      access =
+          RowPredicate.and(
+              RowPredicate.reviewedBy(Set.of(caller.userId())),
+              RowPredicate.not(
+                  RowPredicate.inResources(DefaultAuthorizer.EDIT_RIGHT_REQUIRED_RESOURCES)));
+    }
+    return access;
   }
 
   private RowPredicate crossResourceOwnDenies(

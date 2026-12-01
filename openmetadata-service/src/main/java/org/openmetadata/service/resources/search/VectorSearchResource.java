@@ -16,9 +16,14 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.SearchUtils;
@@ -28,6 +33,7 @@ import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchRequest;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @Slf4j
@@ -90,8 +96,11 @@ public class VectorSearchResource {
       int effectiveK = Math.min(Math.max(request.k, 1), MAX_K);
       // RBAC policies and context-memory visibility are pushed directly into knn.filter as a
       // fail-closed LOWER_BOUND query compiled from the unified RowPredicate AST
-      // (ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast), so no per-hit Java
-      // post-filtering is needed.
+      // (ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast) so HNSW traversal avoids
+      // unauthorized neighbors. Retain the batched ViewPermissionFilter check on the final page
+      // until ancestor owner propagation (SearchRepository.propagateToEntityChildren) and
+      // parent-owner authorization sets (ResourceContext.getOwners for GlossaryTerm/DataProduct)
+      // are also materialized and restamped on chunk documents.
       VectorSearchResponse response =
           vectorService.search(
               request.query,
@@ -102,6 +111,9 @@ public class VectorSearchResource {
               request.threshold,
               SearchUtils.searchPreferenceFor(subjectContext),
               subjectContext);
+      if (!subjectContext.isAdmin()) {
+        response.hits = viewableHits(securityContext, response.hits);
+      }
       return Response.ok(response).build();
     } catch (Exception e) {
       LOG.error("Vector search failed: {}", e.getMessage(), e);
@@ -162,5 +174,53 @@ public class VectorSearchResource {
           .entity("{\"error\":\"An internal error occurred\"}")
           .build();
     }
+  }
+
+  /**
+   * Batched canonical authorization check on the final returned page
+   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads): catches stale inherited
+   * owners not yet propagated to chunk docs and parent-owner denies resolved by {@code
+   * ResourceContext.getOwners()}.
+   */
+  private List<Map<String, Object>> viewableHits(
+      SecurityContext securityContext, List<Map<String, Object>> hits) {
+    List<Map<String, Object>> filtered = hits;
+    if (hits != null && !hits.isEmpty()) {
+      List<EntityReference> entities = new ArrayList<>();
+      for (Map<String, Object> hit : hits) {
+        EntityReference entity = entityOf(hit);
+        if (entity != null) {
+          entities.add(entity);
+        }
+      }
+      Set<UUID> viewable =
+          new ViewPermissionFilter(authorizer).viewableIds(securityContext, entities);
+      filtered =
+          hits.stream()
+              .filter(
+                  hit -> {
+                    EntityReference entity = entityOf(hit);
+                    return entity != null && viewable.contains(entity.getId());
+                  })
+              .toList();
+    }
+    return filtered;
+  }
+
+  private static EntityReference entityOf(Map<String, Object> hit) {
+    EntityReference ref = null;
+    Object type = hit.get("entityType");
+    Object parentId = hit.get("parentId");
+    if (type != null && parentId != null) {
+      try {
+        ref =
+            new EntityReference()
+                .withType(type.toString())
+                .withId(UUID.fromString(parentId.toString()));
+      } catch (IllegalArgumentException ignored) {
+        // Malformed parentId cannot be authorized; drop fail-closed.
+      }
+    }
+    return ref;
   }
 }
