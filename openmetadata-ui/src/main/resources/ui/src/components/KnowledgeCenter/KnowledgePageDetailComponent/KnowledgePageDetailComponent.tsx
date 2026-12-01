@@ -177,7 +177,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const pendingSaveCountByArticleRef = useRef<Map<string, number>>(new Map());
   const extractionStateRequestRef = useRef(0);
   const knowledgePageIdRef = useRef<string | undefined>();
-  const latestContentRef = useRef<string | undefined>();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -191,6 +190,10 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   // never ran; that responsibility now belongs to isPermissionsLoading.
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [knowledgePage, setKnowledgePage] = useState<KnowledgePage>();
+  // The editor resets to its content prop whenever they differ, so it is seeded
+  // only when an article loads. Save responses update knowledgePage (the server's
+  // copy, used to detect unsaved changes) and never reach the editor.
+  const [editorSeed, setEditorSeed] = useState('');
   const [activeTab, setActiveTab] = useState<string>(
     tab ?? EntityTabs.OVERVIEW
   );
@@ -308,9 +311,11 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
       if (pageWithDraft) {
         setKnowledgePage(pageWithDraft);
+        setEditorSeed(pageWithDraft.description ?? '');
         await syncDraftedKnowledgePage(response, pageWithDraft);
       } else {
         setKnowledgePage(response);
+        setEditorSeed(response.description ?? '');
         removeDraft(response.id);
       }
 
@@ -513,9 +518,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
           patch
         );
 
-        // description feeds the editor's content, which resets to it when they differ:
-        // a response for text the user has since typed past would wipe the newer text.
-        const isLatest = latestContentRef.current === updatedContent;
         setKnowledgePage((prev) => {
           if (prev?.id !== currentKnowledgePage.id) {
             return prev;
@@ -523,7 +525,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
           return {
             ...(prev ?? currentKnowledgePage),
-            description: isLatest ? response.description : prev.description,
+            description: response.description,
             version: response.version,
           };
         });
@@ -549,8 +551,8 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  // The debouncers must outlive knowledgePage changes: one recreated per change
-  // keeps its pending call alive and later saves that older text.
+  // One debouncer per delay, calling the latest handler: a debouncer recreated on
+  // each knowledgePage change would keep its pending call and later save older text.
   const updatedPageContentRef = useRef(updatedPageContent);
   updatedPageContentRef.current = updatedPageContent;
 
@@ -576,7 +578,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const handleContentOnChange = useCallback(
     (content: string) => {
       const persistableContent = stripPendingUploadNodes(content);
-      latestContentRef.current = persistableContent;
       const isChanged = !isEqual(
         knowledgePage?.description ?? '',
         persistableContent
@@ -899,7 +900,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
               entityFqn={knowledgePage?.fullyQualifiedName ?? ''}
               entityType={EntityType.KNOWLEDGE_PAGE}>
               <BlockEditor
-                content={knowledgePage?.description ?? ''}
+                content={editorSeed}
                 editable={canEditDescription}
                 ref={editorRef}
                 showInlineAlert={false}
@@ -956,6 +957,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     return items;
   }, [
     knowledgePage,
+    editorSeed,
     feedCount,
     activeTab,
     canEditDisplayName,
@@ -988,7 +990,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     // Clear eagerly so a stale debounced save from the previous article cannot
     // match this ref and set SAVING state after we've already navigated away.
     knowledgePageIdRef.current = undefined;
-    latestContentRef.current = undefined;
     setContentChangeState(ContentChangeState.SAVED);
   }, [fqn]);
 
