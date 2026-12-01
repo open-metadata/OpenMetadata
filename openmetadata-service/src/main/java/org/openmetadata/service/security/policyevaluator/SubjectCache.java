@@ -112,9 +112,14 @@ public class SubjectCache {
   // role-policy change does. Downstream caches keyed only by user/role/team ids — the search RBAC
   // query cache — add this so a rule edit that leaves those ids unchanged still invalidates them.
   private static final AtomicLong POLICY_GENERATION = new AtomicLong();
+  private static final AtomicLong TEAM_MEMBERSHIP_GENERATION = new AtomicLong();
 
   public static long policyGeneration() {
     return POLICY_GENERATION.get();
+  }
+
+  public static long membershipGeneration() {
+    return TEAM_MEMBERSHIP_GENERATION.get();
   }
 
   private static final RevocableLoadingCache<UserPoliciesContext> USER_POLICIES_CACHE =
@@ -198,6 +203,7 @@ public class SubjectCache {
     LOG.debug("Invalidating policy cache for user: {}", userName);
     USER_POLICIES_CACHE.invalidateUser(userName);
     USER_CONTEXT_CACHE.invalidateUser(userName);
+    TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
   }
 
   public static void invalidateUserContext(String userName) {
@@ -267,6 +273,7 @@ public class SubjectCache {
       // The policy entry holds this user's roles and their resolved team hierarchy, so a
       // membership or role change on a peer has to drop it too.
       USER_POLICIES_CACHE.invalidateUser(userName);
+      TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
     } catch (Exception e) {
       LOG.debug("Could not invalidate caches for user fqn {}", fqn, e);
     }
@@ -283,6 +290,7 @@ public class SubjectCache {
     // Bump last: a concurrent read that sees the new generation must do so only after the stale
     // policies are gone, so it recomputes from fresh state rather than re-caching the old rules.
     POLICY_GENERATION.incrementAndGet();
+    TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
   }
 
   public static User getUserContext(String userName) {

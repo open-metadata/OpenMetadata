@@ -42,6 +42,15 @@ final class SubjectCaller implements Caller {
   public Set<String> domainFqns() {
     return subject.getUserDomains().stream()
         .map(EntityReference::getFullyQualifiedName)
+        .filter(fqn -> fqn != null && !fqn.isEmpty())
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  @Override
+  public Set<UUID> domainIds() {
+    return subject.getUserDomains().stream()
+        .map(EntityReference::getId)
+        .filter(id -> id != null)
         .collect(Collectors.toUnmodifiableSet());
   }
 

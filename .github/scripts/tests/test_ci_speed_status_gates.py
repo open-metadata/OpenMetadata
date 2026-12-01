@@ -266,18 +266,31 @@ IMAGE_CHANGE = {"java": "true", "docker-smoke": "true"}
     [
         pytest.param(
             JAVA_CHANGE,
-            {"checkstyle": "success", "unit-tests": "success"},
+            {"checkstyle": "success", "unit-tests": "success", "tla-check": "success"},
             None,
             id="java-change",
         ),
         pytest.param(
             {**JAVA_CHANGE, **IMAGE_CHANGE, "java-operator": "true"},
             dict.fromkeys(
-                ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"],
+                [
+                    "checkstyle",
+                    "unit-tests",
+                    "k8s-operator",
+                    "backend-image",
+                    "docker-smoke",
+                    "tla-check",
+                ],
                 "success",
             ),
             None,
             id="everything-selected",
+        ),
+        pytest.param(
+            JAVA_CHANGE,
+            {"checkstyle": "success", "unit-tests": "success", "tla-check": "failure"},
+            "tla-check: expected success, got failure",
+            id="tla-check-fails",
         ),
         pytest.param(
             JAVA_CHANGE,

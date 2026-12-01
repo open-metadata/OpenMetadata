@@ -2,21 +2,32 @@ package org.openmetadata.service.security.listaccess;
 
 import static org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason.TAGS;
 import static org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason.TYPE_NOT_COVERED;
+import static org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason.UNTRANSLATED_CONDITION;
 import static org.openmetadata.service.security.listaccess.RowPredicate.FALSE;
 import static org.openmetadata.service.security.listaccess.RowPredicate.TRUE;
 import static org.openmetadata.service.security.listaccess.RowPredicate.unknown;
 
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
+import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
+import org.openmetadata.service.security.listaccess.RowPredicate.IsAdminUser;
+import org.openmetadata.service.security.listaccess.RowPredicate.IsBotUser;
 import org.openmetadata.service.security.listaccess.RowPredicate.NoDomain;
 import org.openmetadata.service.security.listaccess.RowPredicate.NoOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Not;
 import org.openmetadata.service.security.listaccess.RowPredicate.Or;
 import org.openmetadata.service.security.listaccess.RowPredicate.OwnerMatch;
 import org.openmetadata.service.security.listaccess.RowPredicate.ReviewedBy;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceEnvironmentAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceNameAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceTaggedAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceTypeAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAll;
 import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
 import org.openmetadata.service.security.listaccess.ValueSource.Absent;
@@ -46,11 +57,22 @@ final class RowCoverage {
     return switch (leaf) {
       case OwnerMatch owned -> covered(storage.owners(), owned, FALSE);
       case NoOwner unowned -> covered(storage.owners(), unowned, TRUE);
-      case InDomains inDomains -> covered(storage.domains(), inDomains, FALSE);
+      case InDomains inDomains -> inDomains.domainFqns().isEmpty()
+          ? unknown(UNTRANSLATED_CONDITION)
+          : covered(storage.domains(), inDomains, FALSE);
+      case ExactDomains exactDomains -> covered(storage.domains(), exactDomains, FALSE);
       case NoDomain noDomain -> covered(storage.domains(), noDomain, TRUE);
       case ReviewedBy reviewed -> covered(storage.reviewers(), reviewed, FALSE);
-      case TaggedAny tagged -> tags(storage);
-      case TaggedAll tagged -> tags(storage);
+      case TaggedAny ignored -> tags(storage);
+      case TaggedAll ignored -> tags(storage);
+      case CertifiedAny ignored -> unknown(UNTRANSLATED_CONDITION);
+      case ServiceTaggedAny ignored -> unknown(UNTRANSLATED_CONDITION);
+      case ServiceTypeAny ignored -> unknown(UNTRANSLATED_CONDITION);
+      case ServiceEnvironmentAny ignored -> unknown(UNTRANSLATED_CONDITION);
+      case ServiceNameAny ignored -> unknown(UNTRANSLATED_CONDITION);
+      case InResources ignored -> unknown(UNTRANSLATED_CONDITION);
+      case IsAdminUser ignored -> Entity.USER.equals(storage.entityType()) ? leaf : FALSE;
+      case IsBotUser ignored -> Entity.USER.equals(storage.entityType()) ? leaf : FALSE;
     };
   }
 

@@ -300,6 +300,12 @@ public class CompiledRule extends Rule {
     return false;
   }
 
+  /** Whether {@code rule} governs {@code operation}, regardless of its resources or condition. */
+  public static boolean matchesOperation(CompiledRule rule, MetadataOperation operation) {
+    return rule.getOperations() != null
+        && operationMatches(rule.getOperations(), rule.getEffect(), operation);
+  }
+
   private boolean matchOperation(MetadataOperation operation) {
     return operationMatches(getOperations(), getEffect(), operation);
   }

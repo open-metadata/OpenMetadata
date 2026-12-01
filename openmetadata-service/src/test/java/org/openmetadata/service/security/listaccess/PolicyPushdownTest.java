@@ -1,0 +1,290 @@
+package org.openmetadata.service.security.listaccess;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.Function;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.listaccess.PolicyPushdown.Bound;
+import org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason;
+import org.openmetadata.service.security.listaccess.TeamTree.TeamMembers;
+import org.openmetadata.service.security.listaccess.TeamTree.TeamSubtree;
+import org.openmetadata.service.security.listaccess.ValueSource.Own;
+import org.openmetadata.service.security.policyevaluator.CompiledRule;
+import org.openmetadata.service.security.policyevaluator.RuleEvaluator;
+
+/**
+ * Verifies the shared {@link RowPredicate} compiler and {@link PolicyPushdown} contract across SQL
+ * and Fuseki renderers, and guards that every {@link RuleEvaluator} {@code @Function} is mapped in
+ * {@link ConditionTranslator}.
+ */
+class PolicyPushdownTest {
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final UUID USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+  private static final UUID TEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000002");
+  private static final UUID RISK_TEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000009");
+  private static final RowStorage TABLE_STORAGE =
+      new RowStorage(
+          Entity.TABLE, "table_entity", "fqnHash", new Own(), new Own(), new Own(), true);
+
+  @Test
+  void everyRuleEvaluatorFunctionIsMappedInConditionTranslator() {
+    Set<String> ruleEvaluatorFunctions =
+        Arrays.stream(RuleEvaluator.class.getDeclaredMethods())
+            .filter(method -> method.isAnnotationPresent(Function.class))
+            .map(method -> method.getAnnotation(Function.class).name())
+            .collect(Collectors.toSet());
+
+    Set<String> translatedFunctions =
+        Arrays.stream(ConditionTranslator.ConditionFunction.values())
+            .map(ConditionTranslator.ConditionFunction::functionName)
+            .collect(Collectors.toSet());
+
+    assertEquals(
+        ruleEvaluatorFunctions,
+        translatedFunctions,
+        "Every @Function in RuleEvaluator must be mapped in ConditionTranslator.ConditionFunction");
+  }
+
+  @Test
+  void sqlPushdownRendersMatchAnyDomainAsExactHashMatchWithoutSubdomainPrefix() {
+    Caller caller =
+        stubCaller(
+            List.of(
+                new PolicyRules(
+                    Entity.ROLE, "DomainRole", List.of(allow("matchAnyDomain('Finance')")))));
+    RowFilter compiled =
+        new RowFilterCompiler(caller, emptyTree(), List.of())
+            .compile(
+                new ListTarget(Entity.TABLE, List.of(MetadataOperation.VIEW_BASIC), TABLE_STORAGE));
+
+    assertTrue(compiled.exact(), "matchAnyDomain must produce an exact SQL plan on covered types");
+    RowFilter.Where where = (RowFilter.Where) compiled;
+    PushdownPlan<String> plan =
+        SqlRowFilterRenderer.pushdownFor(TABLE_STORAGE, "table_entity")
+            .render(where.predicate(), Bound.UPPER_BOUND);
+
+    assertTrue(plan.exact());
+    assertTrue(plan.query().contains("IN ('"), "ExactDomains must render exact IN hash check");
+    assertFalse(plan.query().contains("LIKE '"), "matchAnyDomain must not match sub-domains");
+  }
+
+  @Test
+  void fusekiRendererSerializesOwningTeamDenyAndTagDenyIntoCanonicalJsonAst() throws Exception {
+    CompiledRule allowAll = allow(null);
+    CompiledRule denyPii = deny("matchAnyTag('PII.Sensitive')");
+    CompiledRule riskDeny = deny(null);
+    Caller caller =
+        stubCaller(
+            List.of(new PolicyRules(Entity.ROLE, "DataConsumer", List.of(allowAll, denyPii))));
+    List<TeamDenies> teamDenies = List.of(new TeamDenies(RISK_TEAM_ID, "Risk", List.of(riskDeny)));
+
+    RowFilter compiled =
+        new RowFilterCompiler(caller, emptyTree(), teamDenies)
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+    RowFilter.Where where = (RowFilter.Where) compiled;
+
+    PushdownPlan<String> plan =
+        new FusekiPolicyAstRenderer().render(where.predicate(), Bound.LOWER_BOUND);
+    assertTrue(plan.exact());
+
+    JsonNode root = MAPPER.readTree(plan.query());
+    assertEquals("AND", root.get("op").asText());
+    assertTrue(plan.query().contains("\"family\":\"tag\""));
+    assertTrue(plan.query().contains("\"value\":\"PII.Sensitive\""));
+    assertTrue(plan.query().contains("\"family\":\"owner\""));
+    assertTrue(plan.query().contains(RISK_TEAM_ID.toString()));
+  }
+
+  @Test
+  void fusekiRendererAppliesPolarityAwareBoundsToUnknownConditions() {
+    FusekiPolicyAstRenderer renderer = new FusekiPolicyAstRenderer();
+    RowPredicate unknown = RowPredicate.unknown(ApproxReason.UNTRANSLATED_CONDITION);
+
+    PushdownPlan<String> positiveLower = renderer.render(unknown, Bound.LOWER_BOUND);
+    PushdownPlan<String> negatedLower =
+        renderer.render(RowPredicate.not(unknown), Bound.LOWER_BOUND);
+    PushdownPlan<String> positiveUpper = renderer.render(unknown, Bound.UPPER_BOUND);
+
+    assertFalse(positiveLower.exact());
+    assertEquals("{\"op\":\"FALSE\"}", positiveLower.query(), "Positive LOWER_BOUND fails closed");
+    assertEquals(
+        "{\"op\":\"NOT\",\"child\":{\"op\":\"TRUE\"}}",
+        negatedLower.query(),
+        "Negated LOWER_BOUND takes upper bound so NOT(TRUE) fails closed");
+    assertEquals("{\"op\":\"TRUE\"}", positiveUpper.query(), "Positive UPPER_BOUND stays superset");
+  }
+
+  @Test
+  void compoundIsOwnerAndMatchTeamCompilesExactlyForSqlAndFuseki() {
+    UUID colleagueId = UUID.fromString("00000000-0000-0000-0000-000000000003");
+    TeamTree tree =
+        new TeamTree() {
+          @Override
+          public TeamSubtree subtreeOf(String teamName) {
+            return "Engineering".equals(teamName)
+                ? new TeamSubtree(Set.of(TEAM_ID, RISK_TEAM_ID), true)
+                : new TeamSubtree(Set.of(), true);
+          }
+
+          @Override
+          public TeamSubtree subtreeOf(UUID teamId) {
+            return new TeamSubtree(Set.of(teamId), true);
+          }
+
+          @Override
+          public TeamMembers membersOf(Set<UUID> teamIds) {
+            return new TeamMembers(Set.of(USER_ID, colleagueId), true);
+          }
+        };
+    Caller caller =
+        stubCallerInTeam(
+            "Engineering",
+            List.of(
+                new PolicyRules(
+                    Entity.TEAM, "Engineering", List.of(allow("isOwner() && matchTeam()")))));
+
+    // SQL: exact plan combining OwnedBy and OwnerUnderTeams
+    RowFilter sqlFilter =
+        new RowFilterCompiler(caller, tree, List.of())
+            .compile(
+                new ListTarget(Entity.TABLE, List.of(MetadataOperation.VIEW_BASIC), TABLE_STORAGE));
+    assertTrue(sqlFilter.exact());
+    PushdownPlan<String> sqlPlan =
+        SqlRowFilterRenderer.pushdownFor(TABLE_STORAGE, "table_entity")
+            .render(((RowFilter.Where) sqlFilter).predicate(), Bound.UPPER_BOUND);
+    assertTrue(sqlPlan.exact());
+    assertTrue(sqlPlan.query().contains(" AND "), sqlPlan.query());
+
+    // Fuseki: exact plan with team subtree + member users expanded
+    RowFilter crossResource =
+        new RowFilterCompiler(caller, tree, List.of())
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+    PushdownPlan<String> fusekiPlan =
+        new FusekiPolicyAstRenderer()
+            .render(((RowFilter.Where) crossResource).predicate(), Bound.LOWER_BOUND);
+    assertTrue(fusekiPlan.exact(), "Complete team members must keep Fuseki AST exact");
+    assertTrue(fusekiPlan.query().contains(colleagueId.toString()), fusekiPlan.query());
+    assertTrue(fusekiPlan.query().contains(RISK_TEAM_ID.toString()), fusekiPlan.query());
+  }
+
+  @Test
+  void fusekiRendererSerializesIsAdminUserAndIsBotUserExactly() {
+    Caller caller =
+        stubCaller(
+            List.of(
+                new PolicyRules(
+                    Entity.ROLE,
+                    "Viewer",
+                    List.of(allow(null), deny("isAdminUser() || isBotUser()")))));
+    RowFilter compiled =
+        new RowFilterCompiler(caller, emptyTree(), List.of())
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+    PushdownPlan<String> plan =
+        new FusekiPolicyAstRenderer()
+            .render(((RowFilter.Where) compiled).predicate(), Bound.LOWER_BOUND);
+
+    assertTrue(plan.exact());
+    assertTrue(plan.query().contains("\"family\":\"isAdmin\""), plan.query());
+    assertTrue(plan.query().contains("\"family\":\"isBot\""), plan.query());
+    assertTrue(plan.query().contains("\"value\":\"user\""), plan.query());
+  }
+
+  private static CompiledRule allow(String condition) {
+    return new CompiledRule(
+        new Rule()
+            .withName("allow")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withCondition(condition));
+  }
+
+  private static CompiledRule deny(String condition) {
+    return new CompiledRule(
+        new Rule()
+            .withName("deny")
+            .withEffect(Rule.Effect.DENY)
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withCondition(condition));
+  }
+
+  private static TeamTree emptyTree() {
+    return new TeamTree() {
+      @Override
+      public TeamSubtree subtreeOf(String teamName) {
+        return new TeamSubtree(Set.of(), true);
+      }
+
+      @Override
+      public TeamSubtree subtreeOf(UUID teamId) {
+        return new TeamSubtree(Set.of(teamId), true);
+      }
+    };
+  }
+
+  private static Caller stubCaller(List<PolicyRules> policies) {
+    return stubCallerInTeam(null, policies);
+  }
+
+  private static Caller stubCallerInTeam(String memberOfTeam, List<PolicyRules> policies) {
+    return new Caller() {
+      @Override
+      public UUID userId() {
+        return USER_ID;
+      }
+
+      @Override
+      public boolean isAdmin() {
+        return false;
+      }
+
+      @Override
+      public Set<UUID> selfAndDirectTeams() {
+        return Set.of(USER_ID, TEAM_ID);
+      }
+
+      @Override
+      public Set<String> domainFqns() {
+        return Set.of("Marketing");
+      }
+
+      @Override
+      public boolean isUnderTeam(String teamName) {
+        return memberOfTeam != null && memberOfTeam.equals(teamName);
+      }
+
+      @Override
+      public boolean hasAnyRole(String roleName) {
+        return false;
+      }
+
+      @Override
+      public String impersonatedBy() {
+        return null;
+      }
+
+      @Override
+      public Set<UUID> visitedTeams() {
+        return Set.of(TEAM_ID);
+      }
+
+      @Override
+      public List<PolicyRules> policies() {
+        return policies;
+      }
+    };
+  }
+}

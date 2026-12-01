@@ -35,6 +35,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -43,7 +44,10 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -55,17 +59,22 @@ import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.PipelineService;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Task;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -86,6 +95,7 @@ public class SearchAccessRulesIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String RUN_INDEX = "pipelineStatus";
   private static final String COLUMN_INDEX = "tableColumn";
+  private static final String TABLE_INDEX = "table_search_index";
   private static final String USER_INDEX = "user_search_index";
   private static final RequestOptions JSON_PATCH =
       RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
@@ -350,6 +360,329 @@ public class SearchAccessRulesIT {
     }
   }
 
+  @Test
+  void aTeamOnlyPolicyHidesTeamOwnedTablesFromOutsidersInSearch(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Team department =
+          createTeam(admin, p + "_dept", CreateTeam.TeamType.DEPARTMENT, null, cleanup);
+      Team group =
+          createTeam(admin, p + "_group", CreateTeam.TeamType.GROUP, department.getId(), cleanup);
+      Team sibling =
+          createTeam(admin, p + "_sibling", CreateTeam.TeamType.GROUP, department.getId(), cleanup);
+      attachTeamTableDenyPolicy(admin, p + "_team_only", department, "!matchTeam()", cleanup);
+      User colleague =
+          createUserEntity(
+              admin,
+              new CreateUser().withName(p + "_colleague").withTeams(List.of(group.getId())),
+              cleanup);
+      OpenMetadataClient member =
+          user(
+              admin,
+              new CreateUser().withName(p + "_member").withTeams(List.of(group.getId())),
+              cleanup);
+      OpenMetadataClient outsider =
+          user(admin, new CreateUser().withName(p + "_outsider"), cleanup);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Table groupTable =
+          createTable(
+              admin, schema, p + "_group_tbl", List.of(group.getEntityReference()), List.of());
+      Table siblingTable =
+          createTable(
+              admin, schema, p + "_sibling_tbl", List.of(sibling.getEntityReference()), List.of());
+      Table colleagueTable =
+          createTable(
+              admin,
+              schema,
+              p + "_colleague_tbl",
+              List.of(colleague.getEntityReference()),
+              List.of());
+      Table openTable = createTable(admin, schema, p + "_open_tbl", List.of(), List.of());
+      enableAccessControl(admin, cleanup);
+
+      Set<String> all =
+          Set.of(fqn(groupTable), fqn(siblingTable), fqn(colleagueTable), fqn(openTable));
+      awaitTables("all tables are indexed", admin, all, all);
+      awaitTables(
+          "outsider cannot search tables owned by teams under the team-only department",
+          outsider,
+          all,
+          Set.of(fqn(colleagueTable), fqn(openTable)));
+      awaitTables(
+          "department member searches team-owned and colleague-owned tables under their department",
+          member,
+          all,
+          Set.of(fqn(groupTable), fqn(siblingTable), fqn(colleagueTable)));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void compoundIsOwnerAndMatchTeamScopesSearchToCallerOwnedTeamAssets(TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Team department =
+          createTeam(admin, p + "_cdept", CreateTeam.TeamType.DEPARTMENT, null, cleanup);
+      Team group =
+          createTeam(admin, p + "_cgroup", CreateTeam.TeamType.GROUP, department.getId(), cleanup);
+      Team sibling =
+          createTeam(
+              admin, p + "_csibling", CreateTeam.TeamType.GROUP, department.getId(), cleanup);
+      attachTeamTableDenyPolicy(
+          admin, p + "_owner_team", department, "!(isOwner() && matchTeam())", cleanup);
+      User memberUser =
+          createUserEntity(
+              admin,
+              new CreateUser().withName(p + "_cmember").withTeams(List.of(group.getId())),
+              cleanup);
+      OpenMetadataClient member = clientFor(memberUser);
+      User colleague =
+          createUserEntity(
+              admin,
+              new CreateUser().withName(p + "_ccolleague").withTeams(List.of(group.getId())),
+              cleanup);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Table selfOwned =
+          createTable(
+              admin, schema, p + "_self_tbl", List.of(memberUser.getEntityReference()), List.of());
+      Table groupOwned =
+          createTable(
+              admin, schema, p + "_cgroup_tbl", List.of(group.getEntityReference()), List.of());
+      Table siblingOwned =
+          createTable(
+              admin, schema, p + "_csibling_tbl", List.of(sibling.getEntityReference()), List.of());
+      Table colleagueOwned =
+          createTable(
+              admin,
+              schema,
+              p + "_ccolleague_tbl",
+              List.of(colleague.getEntityReference()),
+              List.of());
+      Table openTable = createTable(admin, schema, p + "_copen_tbl", List.of(), List.of());
+      enableAccessControl(admin, cleanup);
+
+      Set<String> all =
+          Set.of(
+              fqn(selfOwned),
+              fqn(groupOwned),
+              fqn(siblingOwned),
+              fqn(colleagueOwned),
+              fqn(openTable));
+      awaitTables("all compound tables are indexed", admin, all, all);
+      awaitTables(
+          "isOwner() && matchTeam() returns only caller-owned and direct-group-owned tables",
+          member,
+          all,
+          Set.of(fqn(selfOwned), fqn(groupOwned)));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void isAdminUserAndIsBotUserDeniesHideAdminsAndBotsFromUserSearch(TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      User human = createUserEntity(admin, new CreateUser().withName(p + "_human"), cleanup);
+      User adminUser =
+          createUserEntity(
+              admin, new CreateUser().withName(p + "_admin").withIsAdmin(true), cleanup);
+      User bot =
+          createUserEntity(
+              admin,
+              new CreateUser()
+                  .withName(p + "_bot")
+                  .withIsBot(true)
+                  .withAuthenticationMechanism(
+                      new AuthenticationMechanism()
+                          .withAuthType(AuthenticationMechanism.AuthType.JWT)
+                          .withConfig(
+                              new JWTAuthMechanism().withJWTTokenExpiry(JWTTokenExpiry.Unlimited))),
+              cleanup);
+      OpenMetadataClient noBots =
+          deniedUser(admin, p + "_nobots", Entity.USER, "isBotUser()", cleanup);
+      OpenMetadataClient noAdminsOrBots =
+          deniedUser(
+              admin, p + "_noadminbot", Entity.USER, "isAdminUser() || isBotUser()", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> all = Set.of(human.getName(), adminUser.getName(), bot.getName());
+      awaitUsers("human, admin, and bot users are indexed", admin, all, all);
+      awaitUsers(
+          "isBotUser() deny hides bots from user search while keeping humans and admins",
+          noBots,
+          all,
+          Set.of(human.getName(), adminUser.getName()));
+      awaitUsers(
+          "isAdminUser() || isBotUser() deny hides both admins and bots from user search",
+          noAdminsOrBots,
+          all,
+          Set.of(human.getName()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void spelBareIdentifiersInlineListsAndTernaryFilterSearch(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain finance = createDomain(admin, p + "_sfin", null, cleanup);
+      Domain other = createDomain(admin, p + "_soth", null, cleanup);
+      String condition =
+          "!matchAnyDomain({'"
+              + finance.getFullyQualifiedName()
+              + "'}) && (!isOwner ? true : false)";
+      User callerUser =
+          createDeniedUserEntity(admin, p + "_spel", Entity.TABLE, condition, cleanup);
+      OpenMetadataClient caller = clientFor(callerUser);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Table inFinance =
+          createTable(
+              admin, schema, p + "_spel_fin", List.of(), List.of(finance.getFullyQualifiedName()));
+      Table ownedInOther =
+          createTable(
+              admin,
+              schema,
+              p + "_spel_own",
+              List.of(callerUser.getEntityReference()),
+              List.of(other.getFullyQualifiedName()));
+      Table unownedInOther =
+          createTable(
+              admin, schema, p + "_spel_oth", List.of(), List.of(other.getFullyQualifiedName()));
+      enableAccessControl(admin, cleanup);
+
+      Set<String> all = Set.of(fqn(inFinance), fqn(ownedInOther), fqn(unownedInOther));
+      awaitTables("all SpEL test tables are indexed", admin, all, all);
+      awaitTables(
+          "inline-list matchAnyDomain, bare !isOwner, and ternary filter search accurately",
+          caller,
+          all,
+          Set.of(fqn(inFinance), fqn(ownedInOther)));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void impersonatedSearchEnforcesImpersonationPolicyAndSeparatesCache(TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "impersonation");
+      User targetUser =
+          createDeniedUserEntity(
+              admin,
+              p + "_imp",
+              Entity.TABLE,
+              "isImpersonated() && matchAnyTag('" + secret + "')",
+              cleanup);
+      OpenMetadataClient direct = clientFor(targetUser);
+      OpenMetadataClient impersonated = createImpersonatedClient(admin, p, targetUser, cleanup);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Table tagged =
+          admin
+              .tables()
+              .create(
+                  new CreateTable()
+                      .withName(p + "_imp_secret")
+                      .withDatabaseSchema(schema.getFullyQualifiedName())
+                      .withColumns(
+                          List.of(new Column().withName("id").withDataType(ColumnDataType.INT)))
+                      .withTags(List.of(tag(secret))));
+      Table plain = createTable(admin, schema, p + "_imp_plain", List.of(), List.of());
+      enableAccessControl(admin, cleanup);
+
+      Set<String> both = Set.of(fqn(tagged), fqn(plain));
+      awaitTables("both impersonation test tables are indexed", admin, both, both);
+      awaitTables(
+          "direct caller sees both tagged and plain tables and warms cache", direct, both, both);
+      awaitTables(
+          "impersonated caller hides tagged table despite warm direct cache",
+          impersonated,
+          both,
+          Set.of(fqn(plain)));
+      awaitTables(
+          "direct caller still sees both tables after impersonated search", direct, both, both);
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void hasDomainIncludesSubDomainsWhileMatchAnyDomainAndNoDomainEnforceExactBoundaries(
+      TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain parent = createDomain(admin, p + "_parent", null, cleanup);
+      Domain child = createDomain(admin, p + "_child", parent, cleanup);
+      Domain other = createDomain(admin, p + "_other", null, cleanup);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Table inParent =
+          createTable(
+              admin, schema, p + "_in_parent", List.of(), List.of(parent.getFullyQualifiedName()));
+      Table inChild =
+          createTable(
+              admin, schema, p + "_in_child", List.of(), List.of(child.getFullyQualifiedName()));
+      Table inOther =
+          createTable(
+              admin, schema, p + "_in_other", List.of(), List.of(other.getFullyQualifiedName()));
+      Table noDomain = createTable(admin, schema, p + "_no_domain", List.of(), List.of());
+      OpenMetadataClient domainOnly = domainOnlyUser(admin, p + "_sub", parent, cleanup);
+      OpenMetadataClient exactOnly =
+          deniedUser(
+              admin,
+              p + "_exact",
+              Entity.TABLE,
+              "!matchAnyDomain('" + parent.getFullyQualifiedName() + "')",
+              cleanup);
+      OpenMetadataClient noDomainDenied =
+          deniedUser(admin, p + "_nodom", Entity.TABLE, "noDomain()", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> all = Set.of(fqn(inParent), fqn(inChild), fqn(inOther), fqn(noDomain));
+      awaitTables("all domain tables are indexed", admin, all, all);
+      awaitTables(
+          "hasDomain includes the parent domain, sub-domain, and domainless tables",
+          domainOnly,
+          all,
+          Set.of(fqn(inParent), fqn(inChild), fqn(noDomain)));
+      awaitTables(
+          "matchAnyDomain matches only the exact parent domain",
+          exactOnly,
+          all,
+          Set.of(fqn(inParent)));
+      awaitTables(
+          "noDomain deny hides only tables without a domain",
+          noDomainDenied,
+          all,
+          Set.of(fqn(inParent), fqn(inChild), fqn(inOther)));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   private static void awaitRuns(
       String description,
       OpenMetadataClient client,
@@ -580,16 +913,215 @@ public class SearchAccessRulesIT {
 
   private static Domain createDomain(
       OpenMetadataClient admin, String name, Deque<Runnable> cleanup) {
-    Domain domain =
-        admin
-            .domains()
-            .create(
-                new CreateDomain()
-                    .withName(name)
-                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
-                    .withDescription("Search access test domain"));
+    return createDomain(admin, name, null, cleanup);
+  }
+
+  private static Domain createDomain(
+      OpenMetadataClient admin, String name, Domain parent, Deque<Runnable> cleanup) {
+    CreateDomain create =
+        new CreateDomain()
+            .withName(name)
+            .withDomainType(CreateDomain.DomainType.AGGREGATE)
+            .withDescription("Search access test domain");
+    if (parent != null) {
+      create.withParent(parent.getFullyQualifiedName());
+    }
+    Domain domain = admin.domains().create(create);
     cleanup.push(() -> admin.domains().delete(domain.getId().toString()));
     return domain;
+  }
+
+  private static Team createTeam(
+      OpenMetadataClient admin,
+      String name,
+      CreateTeam.TeamType type,
+      UUID parent,
+      Deque<Runnable> cleanup) {
+    CreateTeam create =
+        new CreateTeam()
+            .withName(name)
+            .withTeamType(type)
+            .withParents(parent == null ? null : List.of(parent));
+    Team team = admin.teams().create(create);
+    cleanup.push(() -> admin.teams().delete(team.getId().toString(), Map.of("hardDelete", "true")));
+    return team;
+  }
+
+  private static void attachTeamTableDenyPolicy(
+      OpenMetadataClient admin,
+      String policyName,
+      Team team,
+      String condition,
+      Deque<Runnable> cleanup)
+      throws Exception {
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(policyName)
+                    .withDescription("Denies tables matching " + condition)
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("deny_team_tables")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition(condition))));
+    cleanup.push(() -> admin.policies().delete(policy.getId().toString()));
+    admin
+        .teams()
+        .patch(
+            team.getId(),
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/policies\",\"value\":[{\"id\":\"%s\",\"type\":\"policy\"}]}]"
+                    .formatted(policy.getId())));
+  }
+
+  private static User createUserEntity(
+      OpenMetadataClient admin, CreateUser create, Deque<Runnable> cleanup) {
+    String email = create.getName() + "@test.openmetadata.org";
+    User created = admin.users().create(create.withEmail(email));
+    cleanup.push(() -> hardDelete(admin, created));
+    return created;
+  }
+
+  private static OpenMetadataClient clientFor(User user) {
+    return SdkClients.createClient(user.getEmail(), user.getEmail(), new String[] {});
+  }
+
+  private static User createDeniedUserEntity(
+      OpenMetadataClient admin,
+      String prefix,
+      String resource,
+      String condition,
+      Deque<Runnable> cleanup) {
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(prefix + "_deny_" + resource)
+                    .withDescription("Denies some " + resource + " entities")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("deny_" + resource)
+                                .withResources(List.of(resource))
+                                .withOperations(List.of(MetadataOperation.ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition(condition))));
+    cleanup.push(() -> admin.policies().delete(policy.getId().toString()));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_deny_" + resource + "_role")
+                    .withDescription("Role denying some " + resource + " entities")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    cleanup.push(() -> admin.roles().delete(role.getId().toString()));
+    return createUserEntity(
+        admin,
+        new CreateUser().withName(prefix + "_u_" + resource).withRoles(List.of(role.getId())),
+        cleanup);
+  }
+
+  private static OpenMetadataClient createImpersonatedClient(
+      OpenMetadataClient admin, String prefix, User targetUser, Deque<Runnable> cleanup) {
+    User botUser =
+        createUserEntity(
+            admin,
+            new CreateUser()
+                .withName(prefix + "_impbot_user")
+                .withIsBot(true)
+                .withAuthenticationMechanism(
+                    new AuthenticationMechanism()
+                        .withAuthType(AuthenticationMechanism.AuthType.JWT)
+                        .withConfig(
+                            new JWTAuthMechanism().withJWTTokenExpiry(JWTTokenExpiry.Unlimited))),
+            cleanup);
+    var bot =
+        admin
+            .bots()
+            .create(
+                new CreateBot()
+                    .withName(prefix + "_impbot")
+                    .withBotUser(botUser.getName())
+                    .withAllowImpersonation(true));
+    cleanup.push(() -> admin.bots().delete(bot.getId().toString(), Map.of("hardDelete", "true")));
+    String token = admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
+    return new OpenMetadataClient(
+        OpenMetadataConfig.builder()
+            .serverUrl(SdkClients.baseUrl())
+            .accessToken(token)
+            .header("X-Impersonate-User", targetUser.getName())
+            .build());
+  }
+
+  private static void awaitUsers(
+      String description, OpenMetadataClient client, Set<String> userNames, Set<String> expected) {
+    Awaitility.await(description)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertEquals(expected, userNames(client, userNames)));
+  }
+
+  private static Set<String> userNames(OpenMetadataClient client, Set<String> userNames)
+      throws Exception {
+    String filter =
+        MAPPER.writeValueAsString(
+            Map.of("query", Map.of("terms", Map.of("name.keyword", List.copyOf(userNames)))));
+    String response =
+        client.search().query("*").index(USER_INDEX).queryFilter(filter).size(100).execute();
+    return hitNames(response);
+  }
+
+  private static Table createTable(
+      OpenMetadataClient admin,
+      DatabaseSchema schema,
+      String name,
+      List<EntityReference> owners,
+      List<String> domains) {
+    return admin
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(name)
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withOwners(owners)
+                .withDomains(domains)
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+  }
+
+  private static void awaitTables(
+      String description, OpenMetadataClient client, Set<String> tableFqns, Set<String> expected) {
+    Awaitility.await(description)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertEquals(expected, tableFqns(client, tableFqns)));
+  }
+
+  private static Set<String> tableFqns(OpenMetadataClient client, Set<String> tableFqns)
+      throws Exception {
+    String filter =
+        MAPPER.writeValueAsString(
+            Map.of("query", Map.of("terms", Map.of("fullyQualifiedName", List.copyOf(tableFqns)))));
+    String response =
+        client.search().query("*").index(TABLE_INDEX).queryFilter(filter).size(100).execute();
+    Set<String> fqns = new HashSet<>();
+    MAPPER
+        .readTree(response)
+        .path("hits")
+        .path("hits")
+        .forEach(hit -> fqns.add(hit.path("_source").path("fullyQualifiedName").asText()));
+    return fqns;
+  }
+
+  private static String fqn(Table table) {
+    return table.getFullyQualifiedName();
   }
 
   private static OpenMetadataClient domainOnlyUser(

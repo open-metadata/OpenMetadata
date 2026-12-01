@@ -1,5 +1,7 @@
 package org.openmetadata.service.security.listaccess;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.Entity.ALL_RESOURCES;
 import static org.openmetadata.service.security.listaccess.RowPredicate.ApproxReason.TEAM_SET_TOO_LARGE;
 import static org.openmetadata.service.security.listaccess.RowPredicate.FALSE;
 import static org.openmetadata.service.security.listaccess.RowPredicate.unknown;
@@ -38,6 +40,99 @@ public final class RowFilterCompiler {
    */
   public RowFilter compile(ListTarget target) {
     return caller.isAdmin() ? RowFilter.ALL_ROWS : RowFilter.of(readableRows(target));
+  }
+
+  /**
+   * Compiles the caller's policies across every resource type for engines that query multiple
+   * entity types at once (search, hybrid search, Data Insights, knowledge graph). Resource-scoped
+   * rules stay wrapped in {@link RowPredicate.InResources} so each backend renders them natively.
+   */
+  public RowFilter compileForAllResources(List<MetadataOperation> operations) {
+    return caller.isAdmin() ? RowFilter.ALL_ROWS : RowFilter.of(crossResourceDecision(operations));
+  }
+
+  private RowPredicate crossResourceDecision(List<MetadataOperation> operations) {
+    ConditionTranslator translator = new ConditionTranslator(caller, teams, null);
+    return RowPredicate.and(
+        RowPredicate.not(crossResourceOwnDenies(operations, translator)),
+        RowPredicate.not(crossResourceOwningTeamDenies(operations, translator)),
+        crossResourceEveryOperationAllowed(operations, translator));
+  }
+
+  private RowPredicate crossResourceOwnDenies(
+      List<MetadataOperation> operations, ConditionTranslator translator) {
+    return RowPredicate.or(
+        caller.policies().stream()
+            .flatMap(
+                policy ->
+                    policy.rules().stream()
+                        .filter(rule -> deniesAnyCrossResource(rule, operations))
+                        .map(rule -> scopedRulePredicate(rule, policy, translator)))
+            .toList());
+  }
+
+  private RowPredicate crossResourceOwningTeamDenies(
+      List<MetadataOperation> operations, ConditionTranslator translator) {
+    Set<UUID> visited = caller.visitedTeams();
+    return RowPredicate.or(
+        teamDenies.stream()
+            .filter(team -> !visited.contains(team.teamId()))
+            .map(team -> crossResourceOwningTeamDeny(team, operations, translator))
+            .toList());
+  }
+
+  private RowPredicate crossResourceOwningTeamDeny(
+      TeamDenies team, List<MetadataOperation> operations, ConditionTranslator translator) {
+    PolicyRules policy = new PolicyRules(Entity.TEAM, team.teamName(), team.denyRules());
+    RowPredicate fires =
+        RowPredicate.or(
+            team.denyRules().stream()
+                .filter(rule -> deniesAnyCrossResource(rule, operations))
+                .map(rule -> scopedRulePredicate(rule, policy, translator))
+                .toList());
+    return FALSE.equals(fires)
+        ? FALSE
+        : RowPredicate.and(ownedByTeamsUnder(teams.subtreeOf(team.teamId())), fires);
+  }
+
+  private RowPredicate crossResourceEveryOperationAllowed(
+      List<MetadataOperation> operations, ConditionTranslator translator) {
+    return RowPredicate.and(
+        operations.stream().map(operation -> crossResourceAllowed(operation, translator)).toList());
+  }
+
+  private RowPredicate crossResourceAllowed(
+      MetadataOperation operation, ConditionTranslator translator) {
+    return RowPredicate.or(
+        caller.policies().stream()
+            .flatMap(
+                policy ->
+                    policy.rules().stream()
+                        .filter(
+                            rule ->
+                                rule.getEffect() == Rule.Effect.ALLOW
+                                    && CompiledRule.matchesOperation(rule, operation))
+                        .map(rule -> scopedRulePredicate(rule, policy, translator)))
+            .toList());
+  }
+
+  private static RowPredicate scopedRulePredicate(
+      CompiledRule rule, PolicyRules policy, ConditionTranslator translator) {
+    RowPredicate condition = translator.translate(rule, policy);
+    List<String> resources = rule.getResources();
+    boolean resourceScoped =
+        !nullOrEmpty(resources)
+            && resources.stream().noneMatch(resource -> ALL_RESOURCES.equalsIgnoreCase(resource));
+    return resourceScoped
+        ? RowPredicate.and(RowPredicate.inResources(Set.copyOf(resources)), condition)
+        : condition;
+  }
+
+  private static boolean deniesAnyCrossResource(
+      CompiledRule rule, List<MetadataOperation> operations) {
+    return rule.getEffect() == Rule.Effect.DENY
+        && operations.stream()
+            .anyMatch(operation -> CompiledRule.matchesOperation(rule, operation));
   }
 
   private RowPredicate readableRows(ListTarget target) {

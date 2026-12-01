@@ -1,0 +1,410 @@
+package org.openmetadata.service.search.security;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.queries.OMQueryBuilder;
+import org.openmetadata.service.search.queries.QueryBuilderFactory;
+import org.openmetadata.service.security.listaccess.PolicyPushdown;
+import org.openmetadata.service.security.listaccess.PushdownPlan;
+import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.listaccess.RowPredicate.And;
+import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
+import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
+import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
+import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
+import org.openmetadata.service.security.listaccess.RowPredicate.IsAdminUser;
+import org.openmetadata.service.security.listaccess.RowPredicate.IsBotUser;
+import org.openmetadata.service.security.listaccess.RowPredicate.NoDomain;
+import org.openmetadata.service.security.listaccess.RowPredicate.NoOwner;
+import org.openmetadata.service.security.listaccess.RowPredicate.Not;
+import org.openmetadata.service.security.listaccess.RowPredicate.Or;
+import org.openmetadata.service.security.listaccess.RowPredicate.OwnedBy;
+import org.openmetadata.service.security.listaccess.RowPredicate.OwnerTeamWithin;
+import org.openmetadata.service.security.listaccess.RowPredicate.OwnerUnderTeams;
+import org.openmetadata.service.security.listaccess.RowPredicate.ReviewedBy;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceEnvironmentAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceNameAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceTaggedAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceTypeAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAll;
+import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
+import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver;
+
+/**
+ * Renders a compiled {@link RowPredicate} into an Elasticsearch or OpenSearch query via {@link
+ * QueryBuilderFactory}. Polarity-aware bounds ensure {@link Bound#LOWER_BOUND} fails closed on any
+ * approximated predicate, so search never leaks a document the authorizer denies.
+ */
+@Slf4j
+public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder> {
+  private static final String POLICY_TAGS_FIELD = "policyTags";
+  private static final String TIER_PREFIX = "Tier";
+  private static final String TIER_TAG_FIELD = "tier.tagFQN";
+  private static final String TAG_FQN_FIELD = "tags.tagFQN";
+  private static final String OWNERS_PATH = "owners";
+  private static final String OWNERS_ID_FIELD = "owners.id";
+  private static final String REVIEWERS_ID_FIELD = "reviewers.id";
+  private static final String DOMAINS_ID_FIELD = "domains.id";
+  private static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
+  private static final String ENTITY_TYPE_FIELD = "entityType";
+  private static final String FQN_FIELD = "fullyQualifiedName";
+  private static final String ID_KEYWORD_FIELD = "id.keyword";
+  private static final String SERVICE_ID_FIELD = "service.id";
+  private static final String SERVICE_TYPE_FIELD = "serviceType";
+  private static final String CERTIFICATION_FIELD = "certification.tagLabel.tagFQN";
+  private static final String INDEX_FIELD = "_index";
+  private static final String IS_ADMIN_FIELD = "isAdmin";
+  private static final String IS_BOT_FIELD = "isBot";
+
+  private final QueryBuilderFactory queryBuilderFactory;
+
+  public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory) {
+    this.queryBuilderFactory = queryBuilderFactory;
+  }
+
+  @Override
+  public PushdownPlan<OMQueryBuilder> render(RowPredicate predicate, Bound bound) {
+    Exactness exactness = new Exactness();
+    OMQueryBuilder query = renderNode(predicate, false, bound, exactness);
+    return new PushdownPlan<>(query, exactness.exact);
+  }
+
+  private OMQueryBuilder renderNode(
+      RowPredicate predicate, boolean negated, Bound bound, Exactness exactness) {
+    return switch (predicate) {
+      case Const constant -> constant.value()
+          ? queryBuilderFactory.matchAllQuery()
+          : queryBuilderFactory.matchNoneQuery();
+      case And and -> renderAnd(and.all(), negated, bound, exactness);
+      case Or or -> renderOr(or.any(), negated, bound, exactness);
+      case Not not -> renderNot(not.negated(), negated, bound, exactness);
+      case Approx approx -> {
+        exactness.exact = false;
+        yield renderNode(selectBound(approx, negated, bound), negated, bound, exactness);
+      }
+      case Cond leaf -> renderLeaf(leaf, negated, bound, exactness);
+    };
+  }
+
+  private OMQueryBuilder renderAnd(
+      List<RowPredicate> children, boolean negated, Bound bound, Exactness exactness) {
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    boolean matchNone = false;
+    for (RowPredicate child : children) {
+      OMQueryBuilder rendered = renderNode(child, negated, bound, exactness);
+      if (rendered.isMatchNone()) {
+        matchNone = true;
+      } else if (!rendered.isMatchAll()) {
+        clauses.add(rendered);
+      }
+    }
+    return combineConjunction(clauses, matchNone);
+  }
+
+  private OMQueryBuilder combineConjunction(List<OMQueryBuilder> clauses, boolean matchNone) {
+    OMQueryBuilder combined;
+    if (matchNone) {
+      combined = queryBuilderFactory.matchNoneQuery();
+    } else if (clauses.isEmpty()) {
+      combined = queryBuilderFactory.matchAllQuery();
+    } else if (clauses.size() == 1) {
+      combined = clauses.getFirst();
+    } else {
+      combined = queryBuilderFactory.boolQuery().must(clauses);
+    }
+    return combined;
+  }
+
+  private OMQueryBuilder renderOr(
+      List<RowPredicate> children, boolean negated, Bound bound, Exactness exactness) {
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    boolean matchAll = false;
+    for (RowPredicate child : children) {
+      OMQueryBuilder rendered = renderNode(child, negated, bound, exactness);
+      if (rendered.isMatchAll()) {
+        matchAll = true;
+      } else if (!rendered.isMatchNone()) {
+        clauses.add(rendered);
+      }
+    }
+    return combineDisjunction(clauses, matchAll);
+  }
+
+  private OMQueryBuilder combineDisjunction(List<OMQueryBuilder> clauses, boolean matchAll) {
+    OMQueryBuilder combined;
+    if (matchAll) {
+      combined = queryBuilderFactory.matchAllQuery();
+    } else if (clauses.isEmpty()) {
+      combined = queryBuilderFactory.matchNoneQuery();
+    } else if (clauses.size() == 1) {
+      combined = clauses.getFirst();
+    } else {
+      combined = queryBuilderFactory.boolQuery().should(clauses);
+    }
+    return combined;
+  }
+
+  private OMQueryBuilder renderNot(
+      RowPredicate inner, boolean negated, Bound bound, Exactness exactness) {
+    OMQueryBuilder rendered = renderNode(inner, !negated, bound, exactness);
+    OMQueryBuilder result;
+    if (rendered.isMatchAll()) {
+      result = queryBuilderFactory.matchNoneQuery();
+    } else if (rendered.isMatchNone()) {
+      result = queryBuilderFactory.matchAllQuery();
+    } else {
+      result = queryBuilderFactory.boolQuery().mustNot(List.of(rendered));
+    }
+    return result;
+  }
+
+  private OMQueryBuilder renderLeaf(Cond leaf, boolean negated, Bound bound, Exactness exactness) {
+    return switch (leaf) {
+      case OwnedBy owned -> ownersIn(owned.owners());
+      case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
+      case OwnerUnderTeams underTeams -> renderOwnerUnderTeams(
+          underTeams, negated, bound, exactness);
+      case NoOwner ignored -> queryBuilderFactory
+          .boolQuery()
+          .mustNot(
+              List.of(
+                  queryBuilderFactory.nestedQuery(
+                      OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD))));
+      case InDomains inDomains -> renderInDomains(inDomains);
+      case ExactDomains exactDomains -> renderExactDomains(exactDomains.domainFqns());
+      case NoDomain ignored -> renderNoDomain();
+      case TaggedAny taggedAny -> renderTaggedAny(taggedAny.tagFqns());
+      case TaggedAll taggedAll -> renderTaggedAll(taggedAll.tagFqns());
+      case ReviewedBy reviewedBy -> termOrTerms(
+          REVIEWERS_ID_FIELD, sortedUuids(reviewedBy.reviewers()));
+      case CertifiedAny certified -> termOrTerms(
+          CERTIFICATION_FIELD, sortedStrings(certified.certificationFqns()));
+      case ServiceTaggedAny serviceTags -> renderServiceIds(
+          serviceTags.tagFqns(), ServiceAttributeResolver::serviceIdsForTags);
+      case ServiceNameAny serviceNames -> renderServiceIds(
+          serviceNames.serviceNames(), ServiceAttributeResolver::serviceIdsForNames);
+      case ServiceEnvironmentAny serviceEnvs -> renderServiceIds(
+          serviceEnvs.environments(), ServiceAttributeResolver::serviceIdsForEnvironments);
+      case ServiceTypeAny serviceTypes -> renderServiceTypes(serviceTypes.serviceTypes());
+      case InResources inResources -> renderInResources(inResources.resources());
+      case IsAdminUser ignored -> renderUserFlag(IS_ADMIN_FIELD);
+      case IsBotUser ignored -> renderUserFlag(IS_BOT_FIELD);
+    };
+  }
+
+  /**
+   * When every live member user of the team subtree was enumerated on the AST, matching {@code
+   * owners.id} against {@code teams ∪ members} is exact. Otherwise fall back to polarity-aware
+   * bounds so {@link Bound#LOWER_BOUND} fails closed.
+   */
+  private OMQueryBuilder renderOwnerUnderTeams(
+      OwnerUnderTeams underTeams, boolean negated, Bound bound, Exactness exactness) {
+    OMQueryBuilder query;
+    Set<UUID> expandedOwners = combineOwners(underTeams.teams(), underTeams.members());
+    if (underTeams.membersComplete()) {
+      query = ownersIn(expandedOwners);
+    } else {
+      exactness.exact = false;
+      boolean pickUpper = (bound == Bound.UPPER_BOUND) != negated;
+      query =
+          pickUpper
+              ? queryBuilderFactory.nestedQuery(
+                  OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD))
+              : ownersIn(expandedOwners);
+    }
+    return query;
+  }
+
+  private OMQueryBuilder renderUserFlag(String booleanField) {
+    return queryBuilderFactory
+        .boolQuery()
+        .must(
+            List.of(
+                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
+                queryBuilderFactory.termQuery(booleanField, true)));
+  }
+
+  private static Set<UUID> combineOwners(Set<UUID> teams, Set<UUID> members) {
+    Set<UUID> combined = new HashSet<>(teams);
+    combined.addAll(members);
+    return combined;
+  }
+
+  private OMQueryBuilder ownersIn(Set<UUID> ids) {
+    List<String> sorted = sortedUuids(ids);
+    return queryBuilderFactory.nestedQuery(OWNERS_PATH, termOrTerms(OWNERS_ID_FIELD, sorted));
+  }
+
+  private OMQueryBuilder renderInDomains(InDomains inDomains) {
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    List<String> ids = sortedUuids(inDomains.domainIds());
+    if (!ids.isEmpty()) {
+      clauses.add(termOrTerms(DOMAINS_ID_FIELD, ids));
+      clauses.add(queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids));
+    }
+    List<String> fqns = sortedStrings(inDomains.domainFqns());
+    if (!fqns.isEmpty()) {
+      addDomainHierarchyClauses(fqns, clauses);
+    }
+    return combineDisjunction(clauses, false);
+  }
+
+  private void addDomainHierarchyClauses(List<String> fqns, List<OMQueryBuilder> clauses) {
+    clauses.add(termOrTerms(DOMAINS_FQN_FIELD, fqns));
+    List<OMQueryBuilder> domainEntityMatches = new ArrayList<>();
+    domainEntityMatches.add(termOrTerms(FQN_FIELD, fqns));
+    for (String fqn : fqns) {
+      String prefix = fqn + ".";
+      clauses.add(queryBuilderFactory.prefixQuery(DOMAINS_FQN_FIELD, prefix));
+      domainEntityMatches.add(queryBuilderFactory.prefixQuery(FQN_FIELD, prefix));
+    }
+    clauses.add(
+        queryBuilderFactory
+            .boolQuery()
+            .must(
+                List.of(
+                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
+                    combineDisjunction(domainEntityMatches, false))));
+  }
+
+  private OMQueryBuilder renderExactDomains(Set<String> domainFqns) {
+    List<String> fqns = sortedStrings(domainFqns);
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    for (String fqn : fqns) {
+      clauses.add(queryBuilderFactory.termQuery(DOMAINS_FQN_FIELD, fqn));
+    }
+    clauses.add(
+        queryBuilderFactory
+            .boolQuery()
+            .must(
+                List.of(
+                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
+                    queryBuilderFactory.termsQuery(FQN_FIELD, fqns))));
+    return queryBuilderFactory.boolQuery().should(clauses);
+  }
+
+  private OMQueryBuilder renderNoDomain() {
+    return queryBuilderFactory
+        .boolQuery()
+        .mustNot(
+            List.of(
+                queryBuilderFactory.existsQuery(DOMAINS_ID_FIELD),
+                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN)));
+  }
+
+  private OMQueryBuilder renderTaggedAny(Set<String> tagFqns) {
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    for (String tag : sortedStrings(tagFqns)) {
+      clauses.addAll(carriesTag(tag));
+    }
+    return combineDisjunction(clauses, false);
+  }
+
+  private OMQueryBuilder renderTaggedAll(Set<String> tagFqns) {
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    for (String tag : sortedStrings(tagFqns)) {
+      clauses.add(queryBuilderFactory.boolQuery().should(carriesTag(tag)));
+    }
+    return combineConjunction(clauses, false);
+  }
+
+  private List<OMQueryBuilder> carriesTag(String tag) {
+    String field = tag.startsWith(TIER_PREFIX) ? TIER_TAG_FIELD : TAG_FQN_FIELD;
+    return List.of(
+        queryBuilderFactory.termQuery(field, tag),
+        queryBuilderFactory.termQuery(POLICY_TAGS_FIELD, tag));
+  }
+
+  private OMQueryBuilder renderServiceIds(
+      Set<String> values, Function<List<String>, Set<String>> resolver) {
+    Set<String> serviceIds = resolver.apply(sortedStrings(values));
+    OMQueryBuilder query;
+    if (serviceIds.isEmpty()) {
+      query = queryBuilderFactory.matchNoneQuery();
+    } else {
+      List<String> ids = sortedStrings(serviceIds);
+      query =
+          queryBuilderFactory
+              .boolQuery()
+              .should(
+                  List.of(
+                      queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids),
+                      queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids)));
+    }
+    return query;
+  }
+
+  private OMQueryBuilder renderServiceTypes(Set<String> serviceTypes) {
+    List<String> types = sortedStrings(serviceTypes);
+    List<OMQueryBuilder> clauses = new ArrayList<>();
+    clauses.add(queryBuilderFactory.termsQuery(SERVICE_TYPE_FIELD, types));
+    Set<String> serviceIds = ServiceAttributeResolver.serviceIdsForTypes(types);
+    if (!serviceIds.isEmpty()) {
+      List<String> ids = sortedStrings(serviceIds);
+      clauses.add(queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids));
+      clauses.add(queryBuilderFactory.termsQuery(ID_KEYWORD_FIELD, ids));
+    }
+    return combineDisjunction(clauses, false);
+  }
+
+  private OMQueryBuilder renderInResources(Set<String> resources) {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    List<String> indices = new ArrayList<>();
+    for (String resource : sortedStrings(resources)) {
+      addResourceIndices(searchRepository, resource, indices);
+    }
+    return indices.isEmpty()
+        ? queryBuilderFactory.matchNoneQuery()
+        : queryBuilderFactory.termsQuery(INDEX_FIELD, indices);
+  }
+
+  private static void addResourceIndices(
+      SearchRepository searchRepository, String resource, List<String> indices) {
+    if (searchRepository == null) {
+      LOG.warn(
+          "SearchRepository is not initialized while building RBAC index filter for resource [{}]",
+          resource);
+      indices.add(resource.toLowerCase(Locale.ROOT));
+    } else {
+      indices.add(searchRepository.getIndexOrAliasName(resource));
+      for (String childAlias : searchRepository.getChildIndexAliases(resource)) {
+        indices.add(searchRepository.getIndexOrAliasName(childAlias));
+      }
+    }
+  }
+
+  private OMQueryBuilder termOrTerms(String field, List<String> values) {
+    return values.size() == 1
+        ? queryBuilderFactory.termQuery(field, values.getFirst())
+        : queryBuilderFactory.termsQuery(field, values);
+  }
+
+  private static RowPredicate selectBound(Approx approx, boolean negated, Bound bound) {
+    boolean pickUpper = (bound == Bound.UPPER_BOUND) != negated;
+    return pickUpper ? approx.upper() : approx.lower();
+  }
+
+  private static List<String> sortedStrings(Collection<String> values) {
+    return values.stream().sorted().toList();
+  }
+
+  private static List<String> sortedUuids(Collection<UUID> ids) {
+    return ids.stream().map(UUID::toString).sorted().toList();
+  }
+
+  private static final class Exactness {
+    boolean exact = true;
+  }
+}

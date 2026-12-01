@@ -16,6 +16,11 @@ public interface Caller {
   /** The fully qualified names of the caller's domains, as hasDomain() matches them. */
   Set<String> domainFqns();
 
+  /** The ids of the caller's domains, for search indexes that match domains by id. */
+  default Set<UUID> domainIds() {
+    return Set.of();
+  }
+
   boolean isUnderTeam(String teamName);
 
   boolean hasAnyRole(String roleName);

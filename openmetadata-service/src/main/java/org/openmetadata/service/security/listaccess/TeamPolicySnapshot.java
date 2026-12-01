@@ -39,6 +39,7 @@ final class TeamPolicySnapshot implements TeamTree {
   private static final int MAX_SUBTREES = 256;
   // A larger subtree is approximated, and each row it reaches is checked after the query.
   static final int MAX_SUBTREE_TEAMS = 1000;
+  static final int MAX_SUBTREE_USERS = 1000;
 
   private static final Cache<Long, TeamPolicySnapshot> SNAPSHOTS =
       Caffeine.newBuilder()
@@ -49,6 +50,10 @@ final class TeamPolicySnapshot implements TeamTree {
   private final List<TeamDenies> denies;
   private final Cache<UUID, TeamSubtree> subtrees =
       Caffeine.newBuilder().maximumSize(MAX_SUBTREES).build();
+  private final Cache<MemberKey, TeamMembers> members =
+      Caffeine.newBuilder().maximumSize(MAX_SUBTREES).build();
+
+  private record MemberKey(long membershipGeneration, Set<UUID> teamIds) {}
 
   private TeamPolicySnapshot(List<TeamDenies> denies) {
     this.denies = List.copyOf(denies);
@@ -85,6 +90,50 @@ final class TeamPolicySnapshot implements TeamTree {
   @Override
   public TeamSubtree subtreeOf(UUID teamId) {
     return subtrees.get(teamId, TeamPolicySnapshot::walkDown);
+  }
+
+  @Override
+  public TeamMembers membersOf(Set<UUID> teamIds) {
+    TeamMembers resolved;
+    if (teamIds.isEmpty()) {
+      resolved = new TeamMembers(Set.of(), true);
+    } else {
+      MemberKey key = new MemberKey(SubjectCache.membershipGeneration(), Set.copyOf(teamIds));
+      resolved = members.get(key, k -> loadLiveMembers(k.teamIds()));
+    }
+    return resolved;
+  }
+
+  private static TeamMembers loadLiveMembers(Set<UUID> teamIds) {
+    List<String> ids = teamIds.stream().map(UUID::toString).toList();
+    List<UUID> memberIds =
+        Entity.getCollectionDAO()
+            .relationshipDAO()
+            .findToBatch(ids, Relationship.HAS.ordinal(), Entity.TEAM, Entity.USER)
+            .stream()
+            .map(edge -> UUID.fromString(edge.getToId()))
+            .distinct()
+            .toList();
+    TeamMembers result;
+    if (memberIds.isEmpty()) {
+      result = new TeamMembers(Set.of(), true);
+    } else if (memberIds.size() > MAX_SUBTREE_USERS) {
+      result = TeamMembers.unexpanded();
+    } else {
+      result = new TeamMembers(liveUsers(memberIds), true);
+    }
+    return result;
+  }
+
+  private static Set<UUID> liveUsers(List<UUID> userIds) {
+    Set<UUID> live = new HashSet<>();
+    for (EntityReference user :
+        Entity.getEntityReferencesByIds(Entity.USER, userIds, Include.ALL)) {
+      if (!Boolean.TRUE.equals(user.getDeleted())) {
+        live.add(user.getId());
+      }
+    }
+    return live;
   }
 
   private static TeamSubtree walkDown(UUID teamId) {

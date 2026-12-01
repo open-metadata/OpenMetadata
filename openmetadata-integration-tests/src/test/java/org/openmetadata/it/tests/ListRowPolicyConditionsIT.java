@@ -34,6 +34,8 @@ import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -43,6 +45,7 @@ import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.StorageService;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
@@ -169,6 +172,55 @@ public class ListRowPolicyConditionsIT {
         readable(caller, tables));
   }
 
+  @Test
+  void matchAnyDomainListsOnlyTablesInTheExactDomainAndExcludesSubDomains(TestNamespace ns)
+      throws Exception {
+    Domain finance = domain(ns, "exactFinance", null);
+    Domain payroll = domain(ns, "exactPayroll", finance);
+    Domain sales = domain(ns, "exactSales", null);
+    Role role =
+        denyRole(
+            ns,
+            "notExactFinance",
+            Entity.TABLE,
+            "!matchAnyDomain('" + finance.getFullyQualifiedName() + "')");
+    Member caller = member(ns, "exactDomain", List.of(role.getId()), List.of(), List.of());
+    Database database = database(ns, "exactDomainDb", List.of());
+    DatabaseSchema financeSchema =
+        schema(
+            database, "exact_finance_schema", List.of(), List.of(finance.getFullyQualifiedName()));
+    DatabaseSchema plainSchema = schema(database, "exact_plain_schema", List.of(), List.of());
+    List<Table> tables =
+        List.of(
+            table(financeSchema, "a_inherits_exact_domain", List.of(), List.of()),
+            table(
+                financeSchema,
+                "b_in_sub_domain",
+                List.of(),
+                List.of(payroll.getFullyQualifiedName())),
+            table(
+                financeSchema,
+                "c_in_other_domain",
+                List.of(),
+                List.of(sales.getFullyQualifiedName())),
+            table(
+                plainSchema,
+                "d_direct_exact_domain",
+                List.of(),
+                List.of(finance.getFullyQualifiedName())),
+            table(plainSchema, "e_without_domain", List.of(), List.of()));
+
+    Listing inFinance = listTables(caller, financeSchema);
+    Listing everyTable = list(caller, "/v1/tables?limit=100");
+
+    assertEquals(List.of("a_inherits_exact_domain"), inFinance.names());
+    assertEquals(1, inFinance.total());
+    assertEquals(List.of("a_inherits_exact_domain", "d_direct_exact_domain"), everyTable.names());
+    assertEquals(2, everyTable.total());
+    assertEquals(
+        List.of("a_inherits_exact_domain", "d_direct_exact_domain"), readable(caller, tables));
+  }
+
   /**
    * The rule reaches members of the department through their group, and reaches rows owned by a
    * group under the department for every caller outside it. A department cannot own rows, so a
@@ -243,6 +295,96 @@ public class ListRowPolicyConditionsIT {
                       "i_inherits_outsider"),
                   readable(outsider, tables));
             });
+  }
+
+  @Test
+  void compoundIsOwnerAndMatchTeamListsOnlyTablesOwnedByCallerOrDirectTeamUnderDepartment(
+      TestNamespace ns) throws Exception {
+    Team department = team(ns, "cdept", CreateTeam.TeamType.DEPARTMENT, null);
+    Team group = team(ns, "cgroup", CreateTeam.TeamType.GROUP, department.getId());
+    Team sibling = team(ns, "csibling", CreateTeam.TeamType.GROUP, department.getId());
+    attachTeamPolicy(ns, department, "ownerAndTeam", Entity.TABLE, "!(isOwner() && matchTeam())");
+    Member member = member(ns, "cmember", List.of(), List.of(group.getId()), List.of());
+    Member colleague = member(ns, "ccolleague", List.of(), List.of(group.getId()), List.of());
+    Database database = database(ns, "compoundTeamDb", List.of());
+    DatabaseSchema plainSchema = schema(database, "compound_plain_schema", List.of(), List.of());
+    List<Table> tables =
+        List.of(
+            table(plainSchema, "a_owned_by_member", List.of(member.reference()), List.of()),
+            table(plainSchema, "b_owned_by_group", List.of(group.getEntityReference()), List.of()),
+            table(
+                plainSchema,
+                "c_owned_by_sibling",
+                List.of(sibling.getEntityReference()),
+                List.of()),
+            table(plainSchema, "d_owned_by_colleague", List.of(colleague.reference()), List.of()),
+            table(plainSchema, "e_unowned", List.of(), List.of()));
+
+    Listing everyTable = list(member, "/v1/tables?limit=100");
+
+    assertEquals(List.of("a_owned_by_member", "b_owned_by_group"), everyTable.names());
+    assertEquals(2, everyTable.total());
+    assertEquals(List.of("a_owned_by_member", "b_owned_by_group"), readable(member, tables));
+  }
+
+  @Test
+  void spelBareIdentifiersInlineListsAndTernaryFilterTablesInSql(TestNamespace ns)
+      throws Exception {
+    Domain finance = domain(ns, "spelFinance", null);
+    Domain other = domain(ns, "spelOther", null);
+    Role role =
+        denyRole(
+            ns,
+            "spelCompound",
+            Entity.TABLE,
+            "!matchAnyDomain({'"
+                + finance.getFullyQualifiedName()
+                + "'}) && (!isOwner ? true : false)");
+    Member caller = member(ns, "spelCaller", List.of(role.getId()), List.of(), List.of());
+    Database database = database(ns, "spelDb", List.of());
+    DatabaseSchema plainSchema = schema(database, "spel_plain_schema", List.of(), List.of());
+    List<Table> tables =
+        List.of(
+            table(plainSchema, "a_in_finance", List.of(), List.of(finance.getFullyQualifiedName())),
+            table(
+                plainSchema,
+                "b_owned_in_other",
+                List.of(caller.reference()),
+                List.of(other.getFullyQualifiedName())),
+            table(
+                plainSchema,
+                "c_unowned_in_other",
+                List.of(),
+                List.of(other.getFullyQualifiedName())));
+
+    Listing everyTable = list(caller, "/v1/tables?limit=100");
+
+    assertEquals(List.of("a_in_finance", "b_owned_in_other"), everyTable.names());
+    assertEquals(2, everyTable.total());
+    assertEquals(List.of("a_in_finance", "b_owned_in_other"), readable(caller, tables));
+  }
+
+  @Test
+  void isBotUserAndIsAdminUserFilterUserListingsInSql(TestNamespace ns) throws Exception {
+    User regular = createPlainUser(ns, "sqlHuman", false, false);
+    User adminUser = createPlainUser(ns, "sqlAdmin", true, false);
+    User botUser = createPlainUser(ns, "sqlBot", false, true);
+    Role denyBots = denyRole(ns, "denySqlBots", Entity.USER, "isBotUser()");
+    Role denyAdminsAndBots =
+        denyRole(ns, "denySqlAdminsAndBots", Entity.USER, "isAdminUser() || isBotUser()");
+    Member noBots = member(ns, "noBotsCaller", List.of(denyBots.getId()), List.of(), List.of());
+    Member noAdminsOrBots =
+        member(ns, "noAdminBotCaller", List.of(denyAdminsAndBots.getId()), List.of(), List.of());
+
+    Listing withoutBots = list(noBots, "/v1/users?limit=1000");
+    Listing withoutAdminsOrBots = list(noAdminsOrBots, "/v1/users?limit=1000");
+
+    assertTrue(withoutBots.names().contains(regular.getName()));
+    assertTrue(withoutBots.names().contains(adminUser.getName()));
+    assertTrue(!withoutBots.names().contains(botUser.getName()));
+    assertTrue(withoutAdminsOrBots.names().contains(regular.getName()));
+    assertTrue(!withoutAdminsOrBots.names().contains(adminUser.getName()));
+    assertTrue(!withoutAdminsOrBots.names().contains(botUser.getName()));
   }
 
   /** Root containers come from a query of their own, which applies the condition as well. */
@@ -419,6 +561,12 @@ public class ListRowPolicyConditionsIT {
    */
   private static void attachTeamOnlyPolicy(TestNamespace ns, Team team, String resource)
       throws Exception {
+    attachTeamPolicy(ns, team, "teamOnly", resource, "!matchTeam()");
+  }
+
+  private static void attachTeamPolicy(
+      TestNamespace ns, Team team, String policyName, String resource, String condition)
+      throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Policy policy =
         ns.trackRoot(
@@ -427,9 +575,9 @@ public class ListRowPolicyConditionsIT {
                 .policies()
                 .create(
                     new CreatePolicy()
-                        .withName(ns.prefix("teamOnly"))
-                        .withDescription("Hides rows owned outside the team")
-                        .withRules(List.of(deny(List.of(resource), "!matchTeam()")))));
+                        .withName(ns.prefix(policyName))
+                        .withDescription("Hides rows matching " + condition)
+                        .withRules(List.of(deny(List.of(resource), condition)))));
     admin
         .teams()
         .patch(
@@ -455,6 +603,24 @@ public class ListRowPolicyConditionsIT {
             .withTeamType(type)
             .withParents(parent == null ? null : List.of(parent));
     return ns.trackRoot(Entity.TEAM, SdkClients.adminClient().teams().create(create));
+  }
+
+  private static User createPlainUser(
+      TestNamespace ns, String name, boolean isAdmin, boolean isBot) {
+    String userName = "lrp_" + name + "_" + UUID.randomUUID().toString().substring(0, 8);
+    CreateUser create =
+        new CreateUser()
+            .withName(userName)
+            .withEmail(userName + "@test.openmetadata.org")
+            .withIsAdmin(isAdmin)
+            .withIsBot(isBot);
+    if (isBot) {
+      create.withAuthenticationMechanism(
+          new AuthenticationMechanism()
+              .withAuthType(AuthenticationMechanism.AuthType.JWT)
+              .withConfig(new JWTAuthMechanism().withJWTTokenExpiry(JWTTokenExpiry.Unlimited)));
+    }
+    return ns.trackRoot(Entity.USER, SdkClients.adminClient().users().create(create));
   }
 
   private static Member member(

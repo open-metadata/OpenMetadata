@@ -9,11 +9,17 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
+import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
+import org.openmetadata.service.security.listaccess.RowPredicate.IsAdminUser;
+import org.openmetadata.service.security.listaccess.RowPredicate.IsBotUser;
 import org.openmetadata.service.security.listaccess.RowPredicate.NoDomain;
 import org.openmetadata.service.security.listaccess.RowPredicate.NoOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Not;
@@ -23,6 +29,10 @@ import org.openmetadata.service.security.listaccess.RowPredicate.OwnerMatch;
 import org.openmetadata.service.security.listaccess.RowPredicate.OwnerTeamWithin;
 import org.openmetadata.service.security.listaccess.RowPredicate.OwnerUnderTeams;
 import org.openmetadata.service.security.listaccess.RowPredicate.ReviewedBy;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceEnvironmentAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceNameAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceTaggedAny;
+import org.openmetadata.service.security.listaccess.RowPredicate.ServiceTypeAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAll;
 import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
 import org.openmetadata.service.security.listaccess.ValueSource.Inherited;
@@ -52,30 +62,56 @@ final class SqlRowFilterRenderer {
   private int aliases;
 
   String render(RowPredicate predicate, RowStorage storage, String rowQualifier) {
-    return node(predicate, false, Level.of(storage, rowQualifier));
+    return render(predicate, storage, rowQualifier, PolicyPushdown.Bound.UPPER_BOUND);
+  }
+
+  String render(
+      RowPredicate predicate, RowStorage storage, String rowQualifier, PolicyPushdown.Bound bound) {
+    return node(predicate, false, bound, Level.of(storage, rowQualifier));
+  }
+
+  /** Adapts this renderer as a {@link PolicyPushdown} for one table and qualifier. */
+  static PolicyPushdown<String> pushdownFor(RowStorage storage, String rowQualifier) {
+    return (predicate, bound) ->
+        new PushdownPlan<>(
+            new SqlRowFilterRenderer().render(predicate, storage, rowQualifier, bound),
+            RowPredicate.exact(predicate));
   }
 
   /** A row whose values a condition reads: the listed row, or a parent it inherits from. */
-  private record Level(RowStorage storage, String id, String hash) {
+  private record Level(RowStorage storage, String qualifier, String id, String hash) {
     static Level of(RowStorage storage, String qualifier) {
-      return new Level(storage, qualifier + ".id", qualifier + "." + storage.hashColumn());
+      return new Level(
+          storage, qualifier, qualifier + ".id", qualifier + "." + storage.hashColumn());
     }
   }
 
-  private String node(RowPredicate predicate, boolean negated, Level row) {
+  private String node(
+      RowPredicate predicate, boolean negated, PolicyPushdown.Bound bound, Level row) {
     return switch (predicate) {
-      case And and -> join(" AND ", and.all(), negated, row);
-      case Or or -> join(" OR ", or.any(), negated, row);
-      case Not not -> "NOT (" + node(not.negated(), !negated, row) + ")";
-      case Approx approx -> node(negated ? approx.lower() : approx.upper(), negated, row);
+      case And and -> join(" AND ", and.all(), negated, bound, row);
+      case Or or -> join(" OR ", or.any(), negated, bound, row);
+      case Not not -> "NOT (" + node(not.negated(), !negated, bound, row) + ")";
+      case Approx approx -> node(selectBound(approx, negated, bound), negated, bound, row);
       case Const constant -> constant.value() ? TRUE_SQL : FALSE_SQL;
       case Cond leaf -> leaf(leaf, row);
     };
   }
 
-  private String join(String operator, List<RowPredicate> parts, boolean negated, Level row) {
+  private static RowPredicate selectBound(
+      Approx approx, boolean negated, PolicyPushdown.Bound bound) {
+    boolean pickUpper = (bound == PolicyPushdown.Bound.UPPER_BOUND) != negated;
+    return pickUpper ? approx.upper() : approx.lower();
+  }
+
+  private String join(
+      String operator,
+      List<RowPredicate> parts,
+      boolean negated,
+      PolicyPushdown.Bound bound,
+      Level row) {
     return parts.stream()
-        .map(part -> node(part, negated, row))
+        .map(part -> node(part, negated, bound, row))
         .collect(Collectors.joining(operator, "(", ")"));
   }
 
@@ -83,12 +119,37 @@ final class SqlRowFilterRenderer {
     return switch (leaf) {
       case OwnerMatch match -> owners(match, row);
       case NoOwner ignored -> noOwner(row);
-      case InDomains inDomains -> domains(hashesOf(inDomains.domainFqns()), row);
+      case InDomains inDomains -> domains(hashesOf(inDomains.domainFqns()), true, row);
+      case ExactDomains exactDomains -> domains(hashesOf(exactDomains.domainFqns()), false, row);
       case NoDomain ignored -> noDomain(row);
       case ReviewedBy reviewed -> reviewedBy(reviewed.reviewers(), row);
       case TaggedAny ignored -> throw notComputed("tags", row);
       case TaggedAll ignored -> throw notComputed("tags", row);
+      case CertifiedAny ignored -> throw notComputed("certification", row);
+      case ServiceTaggedAny ignored -> throw notComputed("service tags", row);
+      case ServiceTypeAny ignored -> throw notComputed("service type", row);
+      case ServiceEnvironmentAny ignored -> throw notComputed("service environment", row);
+      case ServiceNameAny ignored -> throw notComputed("service name", row);
+      case InResources ignored -> throw notComputed("resources", row);
+      case IsAdminUser ignored -> isAdminUser(row);
+      case IsBotUser ignored -> isBotUser(row);
     };
+  }
+
+  private static String isAdminUser(Level row) {
+    if (!Entity.USER.equals(row.storage().entityType())) {
+      throw notComputed("isAdminUser", row);
+    }
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? "COALESCE(JSON_EXTRACT(%s.json, '$.isAdmin') = TRUE, FALSE)".formatted(row.qualifier())
+        : "COALESCE((%s.json ->> 'isAdmin')::boolean, FALSE)".formatted(row.qualifier());
+  }
+
+  private static String isBotUser(Level row) {
+    if (!Entity.USER.equals(row.storage().entityType())) {
+      throw notComputed("isBotUser", row);
+    }
+    return "%s.isBot = TRUE".formatted(row.qualifier());
   }
 
   private String owners(OwnerMatch match, Level row) {
@@ -110,16 +171,16 @@ final class SqlRowFilterRenderer {
     };
   }
 
-  private String domains(List<String> domainHashes, Level row) {
+  private String domains(List<String> domainHashes, boolean includeSubDomains, Level row) {
     return switch (row.storage().domains()) {
-      case Own ignored -> ownDomainWithin(domainHashes, row);
-      case Self ignored -> hashWithin(row.hash(), domainHashes);
+      case Own ignored -> ownDomainMatch(domainHashes, includeSubDomains, row);
+      case Self ignored -> domainHashCondition(row.hash(), domainHashes, includeSubDomains);
       case Inherited parent -> nearest(
-          ownDomainWithin(domainHashes, row),
+          ownDomainMatch(domainHashes, includeSubDomains, row),
           anyOwnDomain(row),
           parent,
           row,
-          level -> domains(domainHashes, level));
+          level -> domains(domainHashes, includeSubDomains, level));
       default -> throw notComputed("domains", row);
     };
   }
@@ -254,7 +315,7 @@ final class SqlRowFilterRenderer {
             user);
   }
 
-  private String ownDomainWithin(List<String> domainHashes, Level row) {
+  private String ownDomainMatch(List<String> domainHashes, boolean includeSubDomains, Level row) {
     String relation = alias();
     String domain = alias();
     return ("EXISTS (SELECT 1 FROM %1$s %2$s JOIN %3$s %4$s ON %4$s.id = %2$s.fromId"
@@ -266,7 +327,7 @@ final class SqlRowFilterRenderer {
             domain,
             relationToRow(relation, Relationship.HAS, row),
             Entity.DOMAIN,
-            hashWithin(domain + ".fqnHash", domainHashes));
+            domainHashCondition(domain + ".fqnHash", domainHashes, includeSubDomains));
   }
 
   private String anyOwnDomain(Level row) {
@@ -288,11 +349,22 @@ final class SqlRowFilterRenderer {
         .formatted(relation, row.id(), row.storage().entityType(), kind.ordinal());
   }
 
+  private static String domainHashCondition(
+      String hashColumn, List<String> hashes, boolean includeSubDomains) {
+    return includeSubDomains ? hashWithin(hashColumn, hashes) : hashExact(hashColumn, hashes);
+  }
+
   /** The hash is one of {@code hashes} or lies under one, as a sub-domain lies under its domain. */
   private static String hashWithin(String hashColumn, List<String> hashes) {
     return hashes.stream()
         .map(hash -> "%1$s = '%2$s' OR %1$s LIKE '%2$s.%%'".formatted(hashColumn, hash))
         .collect(Collectors.joining(" OR ", "(", ")"));
+  }
+
+  /** Exact domain hash match (no sub-domains), matching {@code matchAnyDomain}. */
+  private static String hashExact(String hashColumn, List<String> hashes) {
+    String quoted = hashes.stream().map(hash -> "'" + hash + "'").collect(Collectors.joining(", "));
+    return "%s IN (%s)".formatted(hashColumn, quoted);
   }
 
   private static List<String> hashesOf(Collection<String> fqns) {

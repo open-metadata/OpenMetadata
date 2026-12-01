@@ -786,9 +786,16 @@ def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
     # checkstyle; as steps they keep running after an earlier step fails.
     steps = steps_of("ci-pr.yml", "backend-checks-status")
     order = [s.get("id") for s in steps if s.get("id")]
-    assert order == ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"]
+    assert order == [
+        "checkstyle",
+        "unit-tests",
+        "k8s-operator",
+        "backend-image",
+        "docker-smoke",
+        "tla-check",
+    ]
     for step in steps:
-        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke"}:
+        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke", "tla-check"}:
             assert step["if"].startswith("${{ !cancelled() && "), step["id"]
     # Maven and the JDK are set up once, before the first Java step, whenever
     # any Java step is selected.

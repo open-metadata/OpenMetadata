@@ -52,7 +52,22 @@ public sealed interface RowPredicate {
 
   /** A condition on one effective value of the row. */
   sealed interface Cond extends RowPredicate
-      permits OwnerMatch, NoOwner, InDomains, NoDomain, TaggedAny, TaggedAll, ReviewedBy {}
+      permits OwnerMatch,
+          NoOwner,
+          InDomains,
+          ExactDomains,
+          NoDomain,
+          TaggedAny,
+          TaggedAll,
+          ReviewedBy,
+          CertifiedAny,
+          ServiceTaggedAny,
+          ServiceTypeAny,
+          ServiceEnvironmentAny,
+          ServiceNameAny,
+          InResources,
+          IsAdminUser,
+          IsBotUser {}
 
   /** The row has an owner that the condition accepts. */
   sealed interface OwnerMatch extends Cond permits OwnedBy, OwnerTeamWithin, OwnerUnderTeams {}
@@ -78,17 +93,42 @@ public sealed interface RowPredicate {
 
   /**
    * A team owner of the row is one of {@code teams}, or a user owner is a member of one. That is the
-   * row half of {@code matchTeam()}, which counts both.
+   * row half of {@code matchTeam()}, which counts both. Non-SQL pushdown engines also receive the
+   * bounded set of live member user ids when {@code membersComplete} is true.
    */
-  record OwnerUnderTeams(Set<UUID> teams) implements OwnerMatch {
+  record OwnerUnderTeams(Set<UUID> teams, Set<UUID> members, boolean membersComplete)
+      implements OwnerMatch {
     public OwnerUnderTeams {
       teams = nonEmpty(teams, "teams");
+      members = Set.copyOf(members);
+    }
+
+    public OwnerUnderTeams(Set<UUID> teams) {
+      this(teams, Set.of(), false);
     }
   }
 
-  /** A domain of the row is one of {@code domainFqns} or a sub-domain of one. */
-  record InDomains(Set<String> domainFqns) implements Cond {
+  /**
+   * A domain of the row is one of {@code domainFqns} (or their {@code domainIds}) or a sub-domain
+   * of one.
+   */
+  record InDomains(Set<String> domainFqns, Set<UUID> domainIds) implements Cond {
     public InDomains {
+      domainFqns = Set.copyOf(domainFqns);
+      domainIds = Set.copyOf(domainIds);
+      if (domainFqns.isEmpty() && domainIds.isEmpty()) {
+        throw new IllegalArgumentException("A row condition needs at least one of its domains");
+      }
+    }
+
+    public InDomains(Set<String> domainFqns) {
+      this(domainFqns, Set.of());
+    }
+  }
+
+  /** A domain of the row is one of {@code domainFqns} exactly; sub-domains are not included. */
+  record ExactDomains(Set<String> domainFqns) implements Cond {
+    public ExactDomains {
       domainFqns = nonEmpty(domainFqns, "domains");
     }
   }
@@ -113,6 +153,57 @@ public sealed interface RowPredicate {
       reviewers = nonEmpty(reviewers, "reviewers");
     }
   }
+
+  /** The row carries one of {@code certificationFqns} as its certification label. */
+  record CertifiedAny(Set<String> certificationFqns) implements Cond {
+    public CertifiedAny {
+      certificationFqns = nonEmpty(certificationFqns, "certifications");
+    }
+  }
+
+  /** The row's parent service (or the service itself) carries one of {@code tagFqns}. */
+  record ServiceTaggedAny(Set<String> tagFqns) implements Cond {
+    public ServiceTaggedAny {
+      tagFqns = nonEmpty(tagFqns, "service tags");
+    }
+  }
+
+  /** The row's parent service (or the service itself) has one of {@code serviceTypes}. */
+  record ServiceTypeAny(Set<String> serviceTypes) implements Cond {
+    public ServiceTypeAny {
+      serviceTypes = nonEmpty(serviceTypes, "service types");
+    }
+  }
+
+  /** The row's parent service (or the service itself) has one of {@code environments}. */
+  record ServiceEnvironmentAny(Set<String> environments) implements Cond {
+    public ServiceEnvironmentAny {
+      environments = nonEmpty(environments, "service environments");
+    }
+  }
+
+  /** The row's parent service (or the service itself) has one of {@code serviceNames}. */
+  record ServiceNameAny(Set<String> serviceNames) implements Cond {
+    public ServiceNameAny {
+      serviceNames = nonEmpty(serviceNames, "service names");
+    }
+  }
+
+  /**
+   * The entity type is one of {@code resources}. Single-type SQL compilation folds this away at
+   * compile time; cross-resource engines (search, graph) render it as an index or type filter.
+   */
+  record InResources(Set<String> resources) implements Cond {
+    public InResources {
+      resources = nonEmpty(resources, "resources");
+    }
+  }
+
+  /** The target entity is an admin user ({@code isAdminUser()}). */
+  record IsAdminUser() implements Cond {}
+
+  /** The target entity is a bot user ({@code isBotUser()}). */
+  record IsBotUser() implements Cond {}
 
   static RowPredicate and(RowPredicate... parts) {
     return and(Arrays.asList(parts));
@@ -193,15 +284,53 @@ public sealed interface RowPredicate {
   }
 
   static RowPredicate ownerUnderTeams(Set<UUID> teams) {
-    return teams.isEmpty() ? FALSE : new OwnerUnderTeams(teams);
+    return ownerUnderTeams(teams, Set.of(), false);
+  }
+
+  static RowPredicate ownerUnderTeams(Set<UUID> teams, Set<UUID> members, boolean membersComplete) {
+    return teams.isEmpty() ? FALSE : new OwnerUnderTeams(teams, members, membersComplete);
   }
 
   static RowPredicate inDomains(Set<String> domainFqns) {
-    return domainFqns.isEmpty() ? FALSE : new InDomains(domainFqns);
+    return inDomains(domainFqns, Set.of());
+  }
+
+  static RowPredicate inDomains(Set<String> domainFqns, Set<UUID> domainIds) {
+    return domainFqns.isEmpty() && domainIds.isEmpty()
+        ? FALSE
+        : new InDomains(domainFqns, domainIds);
+  }
+
+  static RowPredicate exactDomains(Set<String> domainFqns) {
+    return domainFqns.isEmpty() ? FALSE : new ExactDomains(domainFqns);
   }
 
   static RowPredicate reviewedBy(Set<UUID> reviewers) {
     return reviewers.isEmpty() ? FALSE : new ReviewedBy(reviewers);
+  }
+
+  static RowPredicate certifiedAny(Set<String> certificationFqns) {
+    return certificationFqns.isEmpty() ? FALSE : new CertifiedAny(certificationFqns);
+  }
+
+  static RowPredicate serviceTaggedAny(Set<String> tagFqns) {
+    return tagFqns.isEmpty() ? FALSE : new ServiceTaggedAny(tagFqns);
+  }
+
+  static RowPredicate serviceTypeAny(Set<String> serviceTypes) {
+    return serviceTypes.isEmpty() ? FALSE : new ServiceTypeAny(serviceTypes);
+  }
+
+  static RowPredicate serviceEnvironmentAny(Set<String> environments) {
+    return environments.isEmpty() ? FALSE : new ServiceEnvironmentAny(environments);
+  }
+
+  static RowPredicate serviceNameAny(Set<String> serviceNames) {
+    return serviceNames.isEmpty() ? FALSE : new ServiceNameAny(serviceNames);
+  }
+
+  static RowPredicate inResources(Set<String> resources) {
+    return resources.isEmpty() ? FALSE : new InResources(resources);
   }
 
   /** No approximation remains, so SQL decides every row the way {@code authorize} does. */

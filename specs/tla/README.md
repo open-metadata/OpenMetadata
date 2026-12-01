@@ -1,0 +1,30 @@
+# OpenMetadata TLA+ Formal Specifications
+
+This directory holds executable [TLA+](https://lamport.azurewebsites.net/tla/tla.html) specifications verified by the **TLC** model checker (`scripts/run_tla_check.sh`) and enforced on every backend PR in `.github/workflows/ci-pr.yml` and `.github/workflows/ci-merge-queue.yml`.
+
+## When to write or update a TLA+ spec
+
+Use TLA+ for **stateful, concurrent, or protocol-level invariants** where interleavings and subtle algebra bugs escape unit/integration tests:
+
+- Multi-layer cache invalidation, non-atomic read/write races, generation-bump ordering, and cross-pod convergence (`rbac/RbacCacheConsistency.tla`).
+- Compiler soundness & polarity-aware approximation algebra (`rbac/PolicyPushdownBounds.tla`).
+- OpenMetadata RBAC topology semantics: team/domain hierarchies, owning-team denies, `matchTeam()` exact vs. truncated expansion, impersonation, and cross-resource isolation (`rbac/RbacAuthorizationModel.tla`).
+- Future distributed workflows: search index blue/green promotion, reindex leases/locks, Fuseki live write-patch ordering.
+
+**Closing the spec-to-code gap:** TLA+ proves properties of the *abstract model*, not Java bytecode. Pair every TLA+ spec with an executable differential/property test against the real Java classes (for example, `PolicyPushdownSoundnessTest.java` mirrors `PolicyPushdownBounds.tla` and `RbacAuthorizationModel.tla` directly on `RowFilterCompiler`, `SearchPolicyPushdown`, and `FusekiPolicyAstRenderer`).
+
+## Running TLC locally
+
+```bash
+./scripts/run_tla_check.sh
+```
+
+The script downloads and SHA-256-verifies a pinned `tla2tools.jar` under `${XDG_CACHE_HOME:-$HOME/.cache}/openmetadata-tla/` and runs TLC against every `*.cfg` under `specs/tla/`.
+
+## Specifications
+
+| Spec | Invariants & Properties Verified | Mirroring Java Code |
+| --- | --- | --- |
+| `rbac/PolicyPushdownBounds.tla` | `NoLeakLowerBound`, `NoFalseDropUpperBound`, `ExactPlanBijection` across `ALLOW`, `DENY`, owning-team `DENY`, `&&`, `||`, `!`, `==`, ternary, and `Approx(lower, upper)` | `RowFilterCompiler`, `SearchPolicyPushdown`, `FusekiPolicyAstRenderer`, `SqlRowFilterRenderer`, `PolicyPushdownSoundnessTest` |
+| `rbac/RbacAuthorizationModel.tla` | `NoLeakSearchLowerBound`, `NoFalseDropSqlUpperBound`, `ExactExpansionBijection`, `CrossResourceIsolation` across team/domain hierarchies, owning-team denies, `matchTeam()`, impersonation, and multi-resource rules | `RowFilterCompiler`, `ConditionTranslator`, `SearchPolicyPushdown`, `PolicyPushdownSoundnessTest` |
+| `rbac/RbacCacheConsistency.tla` | `NoStaleEntryUnderCurrentGeneration`, `NoCrossContextCollision`, `ConvergedReadsAreFresh`, and liveness `InvalidationsEventuallyDelivered` under split-phase non-atomic reads/writes across 2 pods and direct/impersonated contexts | `SubjectCache`, `RevocableLoadingCache`, `TeamPolicySnapshot`, `PolicyPushdownCache`, `ServiceAttributeResolver` |

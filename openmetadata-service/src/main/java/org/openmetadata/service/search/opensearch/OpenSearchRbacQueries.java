@@ -6,6 +6,7 @@ import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder
 import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 
@@ -35,14 +36,28 @@ final class OpenSearchRbacQueries {
         || !SearchUtils.shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
       return scoped;
     }
-    OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-    if (rbacQueryBuilder == null) {
+    Query rbacQuery = cachedRbacQuery(subjectContext, rbacConditionEvaluator);
+    if (rbacQuery == null) {
       // Fail closed: policies had to be applied for this caller (access control on, not admin/bot)
       // but produced no query. Returning the unfiltered query would leak; match nothing instead.
       return Query.of(qb -> qb.matchNone(m -> m));
     }
-    Query rbacQuery = ((OpenSearchQueryBuilder) rbacQueryBuilder).buildV2();
     final Query existingQuery = scoped;
     return Query.of(qb -> qb.bool(b -> b.must(existingQuery).filter(rbacQuery)));
+  }
+
+  static Query cachedRbacQuery(
+      SubjectContext subjectContext, RBACConditionEvaluator rbacConditionEvaluator) {
+    String cacheScope = "opensearch:" + System.identityHashCode(rbacConditionEvaluator);
+    return PolicyPushdownCache.get(
+        cacheScope,
+        subjectContext,
+        () -> {
+          OMQueryBuilder rbacQueryBuilder =
+              rbacConditionEvaluator.evaluateConditions(subjectContext);
+          return rbacQueryBuilder == null
+              ? null
+              : ((OpenSearchQueryBuilder) rbacQueryBuilder).buildV2();
+        });
   }
 }
