@@ -18,8 +18,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -173,6 +175,7 @@ public class AppConfigurationIT {
   }
 
   @Test
+  @ResourceLock(SharedResourceLocks.APP_SCHEDULES)
   void patchByIdWithARefusedConfigurationStoresNothing(TestNamespace ns) throws Exception {
     assumeEmbeddedServer();
     String name = createCheckedDefinition(ns);
@@ -191,6 +194,7 @@ public class AppConfigurationIT {
   }
 
   @Test
+  @ResourceLock(SharedResourceLocks.APP_SCHEDULES)
   void patchByNameWithARefusedConfigurationStoresNothing(TestNamespace ns) throws Exception {
     assumeEmbeddedServer();
     String name = createCheckedDefinition(ns);
@@ -209,6 +213,7 @@ public class AppConfigurationIT {
   }
 
   @Test
+  @ResourceLock(SharedResourceLocks.APP_SCHEDULES)
   void putWithARefusedConfigurationStoresNothingAndKeepsTheSchedule(TestNamespace ns)
       throws Exception {
     assumeEmbeddedServer();
@@ -234,6 +239,7 @@ public class AppConfigurationIT {
   }
 
   @Test
+  @ResourceLock(SharedResourceLocks.APP_SCHEDULES)
   void postWithARefusedConfigurationStoresNoApp(TestNamespace ns) throws Exception {
     assumeEmbeddedServer();
     String name = createCheckedDefinition(ns);
@@ -263,6 +269,7 @@ public class AppConfigurationIT {
   }
 
   @Test
+  @ResourceLock(SharedResourceLocks.APP_SCHEDULES)
   void anAcceptedConfigurationIsStoredAndTheAppIsRescheduled(TestNamespace ns) throws Exception {
     assumeEmbeddedServer();
     String name = createCheckedDefinition(ns);
