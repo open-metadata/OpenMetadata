@@ -1,33 +1,27 @@
 # Elasticsearch and OpenSearch share one vector index service
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-20 (initial); v2 2026-11-23 (an unwritable chunk index keeps the entity embedding; the chunk generation goes live with the entity indexes, and only a missed delete blocks it;
-  the header's count bounds every stored chunk id); v3 2026-11-23 (the Revisit clause is resolved by a kNN query clause hook; fusing the two legs stays out of OpenMetadata); v4 2026-11-24 (ontology terms
-  keep the engine split of their own record); v5 2026-11-26 (the RRF search pipeline is gone); v6 2026-11-26 (a delete trusts the header's bound; chunk 0 is a conditional write, and a heal removes once the
-  chunks no header counts, on one server at a time and retried until it is recorded; by-id chunk requests retry a busy cluster; a header that cannot be read fails the write or delete, and a live delete the
-  cluster refuses goes to the search retry queue; an unrecorded staged delete is read from any failed partition, also at the end of the job; a run waits out the generation lookup's cache); v7 2026-11-26
-  (every entity a hard delete removes, the descendants of a recursive delete included, loses its chunks through the handler's prepare hook, in batches; a descendant a recursive soft delete marks deleted
-  loses them through that update; a sweep removes once the chunks earlier recursive deletes left behind); v8 2026-11-27 (a staged generation is checked against the database before it goes live and swept
-  again once it is; a run no longer waits for the generation lookup, and neither a missed delete nor a check that cannot finish keeps the live chunks, and the check reads for at most two minutes; the sweep
-  pages parents by entity type; every server checks that the live index is swept; a reindex embeds no soft-deleted entity)
+- **Guard:** `VectorChunkIndexIT` and the [supporting tests and review](#guard-coverage).
+- **Revisions:** v1 2026-11-20 (initial); v2 2026-11-23 (an unwritable chunk index keeps the entity
+  embedding; the chunk generation goes live with the entity indexes, and only a missed delete blocks
+  it; the header's count bounds every stored chunk id); v3 2026-11-23 (the Revisit clause is
+  resolved by a kNN query clause hook; fusing the two legs stays out of OpenMetadata); v4 2026-11-24
+  (ontology terms keep the engine split of their own record); v5 2026-11-26 (the RRF search pipeline
+  is gone); v6 2026-11-26 (a delete trusts the header's bound; chunk 0 is a conditional write, and a
+  heal removes once the chunks no header counts, on one server at a time and retried until it is
+  recorded; by-id chunk requests retry a busy cluster; a header that cannot be read fails the write
+  or delete, and a live delete the cluster refuses goes to the search retry queue; an unrecorded
+  staged delete is read from any failed partition, also at the end of the job; a run waits out the
+  generation lookup's cache); v7 2026-11-26 (every entity a hard delete removes, the descendants of
+  a recursive delete included, loses its chunks through the handler's prepare hook, in batches; a
+  descendant a recursive soft delete marks deleted loses them through that update; a sweep removes
+  once the chunks earlier recursive deletes left behind); v8 2026-11-27 (a staged generation is
+  checked against the database before it goes live and swept again once it is; a run no longer
+  waits for the generation lookup, and neither a missed delete nor a check that cannot finish
+  keeps the live chunks, and the check reads for at most two minutes; the sweep pages parents by
+  entity type; every server checks that the live index is swept; a reindex embeds no soft-deleted
+  entity)
 - **Deciders:** Search and AI context maintainers
-- **Guard:** `VectorChunkIndexIT` (each scenario on a real cluster of each engine),
-  `VectorChunkServerDeleteIT` (deletes through a running server, the sweep's database lookup),
-  `ChunkSetBoundTest` (trims and deletes after a write that stopped part way, the requests a
-  delete sends, a header that cannot be read, the request retry, racing writers, the heal and its
-  retries), `ChunkSetHealLeaseTest` (the heal's lease), `ChunkSetsDeleteTest` (the deletes of many
-  chunk sets), `DeletedEntityChunkSweepTest`, `RepositoryLiveEntitiesTest` and
-  `ChunkSetHealRunnerTest` (the sweep, the entities it counts live, after the heal, the check
-  every server runs),
-  `VectorEmbeddingHandlerTest` (which deletes reach the chunks, a restore embeds again),
-  `OrderedLaneExecutorTest` (one task per lane, after the tasks queued for its entities),
-  `SearchIndexRetryWorkerTest` and `VectorEmbeddingHandlerTest` (a live delete the cluster
-  refused is replayed), `RecreateWithEmbeddingsTest` (the run's generation),
-  `ElasticSearchVectorServiceTest` (the Elasticsearch dialect, the promotion rule and the check
-  against the database),
-  `EmbeddingEnricherTest` (the reindex embedding step and its retry), `DefaultRecreateHandlerTest`
-  (what an entity index tells the chunk generation), `StoredEmbeddingReuseIT` (both engines);
-  `reviewer` for a new caller that names an engine class
 - **Related:** ADR:2026-11-11-reindex-reuses-an-embedding-only-when-its-fingerprint-matches,
   ADR:2026-11-09-lifecycle-handlers-prepare-a-hard-delete-before-its-rows-are-removed,
   ADR:2026-11-23-ontology-terms-have-dedicated-search-indexes,
@@ -296,6 +290,26 @@ Elasticsearch. With semantic search enabled on Elasticsearch:
   vector failure, on both engines. The next reindex adds the embedding.
 - **Revisit** when hybrid search is wanted on Elasticsearch. It needs its own retrieval request,
   which belongs behind a hook like the kNN search body.
+
+## Guard coverage
+
+`VectorChunkIndexIT` (each scenario on a real cluster of each engine),
+`VectorChunkServerDeleteIT` (deletes through a running server, the sweep's database lookup),
+`ChunkSetBoundTest` (trims and deletes after a write that stopped part way, the requests a
+delete sends, a header that cannot be read, the request retry, racing writers, the heal and its
+retries), `ChunkSetHealLeaseTest` (the heal's lease), `ChunkSetsDeleteTest` (the deletes of many
+chunk sets), `DeletedEntityChunkSweepTest`, `RepositoryLiveEntitiesTest` and
+`ChunkSetHealRunnerTest` (the sweep, the entities it counts live, after the heal, the check
+every server runs),
+`VectorEmbeddingHandlerTest` (which deletes reach the chunks, a restore embeds again),
+`OrderedLaneExecutorTest` (one task per lane, after the tasks queued for its entities),
+`SearchIndexRetryWorkerTest` and `VectorEmbeddingHandlerTest` (a live delete the cluster
+refused is replayed), `RecreateWithEmbeddingsTest` (the run's generation),
+`ElasticSearchVectorServiceTest` (the Elasticsearch dialect, the promotion rule and the check
+against the database),
+`EmbeddingEnricherTest` (the reindex embedding step and its retry), `DefaultRecreateHandlerTest`
+(what an entity index tells the chunk generation), `StoredEmbeddingReuseIT` (both engines);
+`reviewer` for a new caller that names an engine class
 
 ## Amendment (v3, 2026-11-23)
 
