@@ -1111,13 +1111,26 @@ test.describe(
         await waitForAllLoadersToDisappear(page);
       });
 
-      await test.step('Click not covered segment and verify redirect to Explore', async () => {
+      await test.step('Click not covered segment and verify redirect to Explore tables without a test suite', async () => {
         await clickPieChartSegmentByIndex(
           page,
           DATA_ASSETS_COVERAGE_PIE_CHART_TEST_ID,
           1
         );
-        await expect(page).toHaveURL(/\/explore/);
+        await expect(page).toHaveURL((url) => {
+          const quickFilter = JSON.parse(
+            url.searchParams.get('quickFilter') ?? '{}'
+          );
+
+          return (
+            url.pathname === '/explore/tables' &&
+            JSON.stringify(quickFilter?.query?.bool?.must_not) ===
+              JSON.stringify([{ exists: { field: 'testSuite.id' } }])
+          );
+        });
+        await expect(
+          page.getByTestId('remove-chip-entityType.keyword-table')
+        ).toBeVisible();
       });
     });
 

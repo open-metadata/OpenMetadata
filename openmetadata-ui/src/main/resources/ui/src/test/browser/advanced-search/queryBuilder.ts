@@ -49,11 +49,16 @@ export const openAdvancedSearch = async () => {
 const isOpen = (input: Locator) =>
   input.element().getAttribute('aria-expanded') === 'true';
 
+/** The modal's title: clicking it commits a combobox and closes its popup. */
+const modalTitle = () =>
+  modal().getByRole('heading', { includeHidden: true }).first();
+
 /** One attempt of `pickOption`: choose `label`, then leave the box. */
 const chooseOption = async (
   control: Locator,
   label: string,
-  filter: boolean
+  filter: boolean,
+  leave: () => Locator
 ) => {
   const input = control.getByRole('combobox');
 
@@ -74,9 +79,7 @@ const chooseOption = async (
   // Leave the box (click the dialog title): it then commits, showing the
   // option the rule holds rather than the text typed to filter the list, and
   // its popup can no longer cover the next control.
-  await userEvent.click(
-    modal().getByRole('heading', { includeHidden: true }).first()
-  );
+  await userEvent.click(leave());
 
   await expect.poll(() => isOpen(input)).toBe(false);
 };
@@ -95,12 +98,19 @@ const chooseOption = async (
 export const pickOption = async (
   control: Locator,
   label: string,
-  { filter = true }: { filter?: boolean } = {}
+  {
+    filter = true,
+    leave = modalTitle,
+  }: {
+    filter?: boolean;
+    /** Somewhere outside the box to click; the modal's title by default. */
+    leave?: () => Locator;
+  } = {}
 ) => {
   const input = control.getByRole('combobox');
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await chooseOption(control, label, filter);
+    await chooseOption(control, label, filter, leave);
     if ((input.element() as HTMLInputElement).value === label) {
       break;
     }

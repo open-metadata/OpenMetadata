@@ -35,7 +35,7 @@ public class DatabricksConnectionClassConverter extends ClassConverter {
     DatabricksConnection databricksConnection =
         (DatabricksConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(databricksConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", databricksConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(databricksConnection::setAuthType);
 
     return databricksConnection;
