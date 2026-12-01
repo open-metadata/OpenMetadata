@@ -12,7 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { PagingHandlerParams } from '../../../components/common/NextPrevious/NextPrevious.interface';
@@ -59,6 +59,7 @@ export function useObservabilityAlerts({
     useState<OperationPermission>();
   const [hasResourcePermissionError, setHasResourcePermissionError] =
     useState(false);
+  const fetchRequestIdRef = useRef(0);
   const {
     pageSize,
     currentPage,
@@ -110,14 +111,18 @@ export function useObservabilityAlerts({
   );
 
   const fetchAllAlertsPermission = useCallback(
-    async (alerts: EventSubscription[]) => {
+    async (alerts: EventSubscription[], requestId: number) => {
       try {
         setLoadingCount((count) => count + 1);
         const response = alerts.map((alert) =>
           fetchAlertPermissionByFqn(alert)
         );
+        const permissions = await Promise.all(response);
 
-        setAlertPermissions(await Promise.all(response));
+        // A superseded page's permissions must not replace the current page's.
+        if (requestId === fetchRequestIdRef.current) {
+          setAlertPermissions(permissions);
+        }
       } catch {
         // Error
       } finally {
@@ -129,6 +134,7 @@ export function useObservabilityAlerts({
 
   const fetchAlerts = useCallback(
     async (params?: Partial<Paging>) => {
+      const requestId = ++fetchRequestIdRef.current;
       setLoading(true);
       try {
         const currentPagingParams: Partial<Paging> | undefined =
@@ -146,15 +152,21 @@ export function useObservabilityAlerts({
           (d) => d.provider !== ProviderType.System
         );
 
-        setAlerts(alertsList);
-        handlePagingChange(paging);
-        fetchAllAlertsPermission(alertsList);
+        if (requestId === fetchRequestIdRef.current) {
+          setAlerts(alertsList);
+          handlePagingChange(paging);
+          fetchAllAlertsPermission(alertsList, requestId);
+        }
       } catch {
-        showErrorToast(
-          t('server.entity-fetch-error', { entity: t('label.alert-plural') })
-        );
+        if (requestId === fetchRequestIdRef.current) {
+          showErrorToast(
+            t('server.entity-fetch-error', { entity: t('label.alert-plural') })
+          );
+        }
       } finally {
-        setLoading(false);
+        if (requestId === fetchRequestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [fetchAllAlertsPermission, handlePagingChange, pageSize, pagingCursor, t]
