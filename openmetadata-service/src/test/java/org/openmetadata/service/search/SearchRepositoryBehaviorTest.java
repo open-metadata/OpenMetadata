@@ -80,6 +80,8 @@ import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.TagLabel;
@@ -1118,6 +1120,61 @@ class SearchRepositoryBehaviorTest {
     assertFalse(columnParams.containsKey("tagAdded"));
     assertFalse(columnParams.containsKey("updatedDataProducts"));
     assertTrue(columnParams.containsKey("updatedOwners"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void tableTierOnlyChangeRebuildsColumnEntriesWithTheNewTier() throws Exception {
+    SearchRepository columnAwareRepository =
+        newRepository(
+            Map.of(
+                Entity.TABLE,
+                TABLE_MAPPING,
+                Entity.TABLE_COLUMN,
+                IndexMapping.builder()
+                    .indexName("column_search_index")
+                    .alias(Entity.TABLE_COLUMN)
+                    .indexMappingFile("/elasticsearch/%s/column_index_mapping.json")
+                    .build()),
+            "cluster");
+    TagLabel tier =
+        new TagLabel()
+            .withTagFQN("Tier.Tier1")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withTags(List.of(tier))
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("id")
+                        .withFullyQualifiedName("svc.db.schema.orders.id")
+                        .withDataType(ColumnDataType.INT)));
+    ChangeDescription tierOnly =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(tier)))),
+            List.of(),
+            List.of());
+
+    invokePrivateMethod(
+        columnAwareRepository,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        tierOnly);
+
+    ArgumentCaptor<List<Map<String, String>>> docsCaptor = ArgumentCaptor.forClass(List.class);
+    verify(searchClient).createEntities(eq("cluster_column_search_index"), docsCaptor.capture());
+    Map<String, Object> columnDoc =
+        JsonUtils.readValue(docsCaptor.getValue().get(0).values().iterator().next(), Map.class);
+    assertEquals("Tier.Tier1", ((Map<String, Object>) columnDoc.get("tier")).get("tagFQN"));
   }
 
   @Test

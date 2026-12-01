@@ -1336,8 +1336,11 @@ public class SearchRepository {
   }
 
   private void syncTableColumns(Table table, ChangeDescription changeDescription) {
-    // Check if columns were actually modified
-    boolean columnsChanged = hasColumnsChanged(changeDescription);
+    // A table's tags do not cascade onto column entries, yet its tier (a Tier.* label in tags) is
+    // what a column without its own inherits, so a tags change rebuilds them through
+    // ColumnSearchIndex. ADR:2026-10-08-column-entries-carry-only-their-own-tags
+    boolean columnsChanged =
+        hasColumnsChanged(changeDescription) || hasTagsChanged(changeDescription);
 
     if (columnsChanged) {
       // Columns were added/removed/modified - do full reindex
@@ -1360,6 +1363,16 @@ public class SearchRepository {
             .anyMatch(field -> field.getName().startsWith(Entity.FIELD_COLUMNS))
         || listOrEmpty(changeDescription.getFieldsDeleted()).stream()
             .anyMatch(field -> field.getName().startsWith(Entity.FIELD_COLUMNS));
+  }
+
+  private static boolean hasTagsChanged(ChangeDescription changeDescription) {
+    return changeDescription != null
+        && Stream.of(
+                listOrEmpty(changeDescription.getFieldsAdded()),
+                listOrEmpty(changeDescription.getFieldsUpdated()),
+                listOrEmpty(changeDescription.getFieldsDeleted()))
+            .flatMap(List::stream)
+            .anyMatch(field -> Entity.FIELD_TAGS.equals(field.getName()));
   }
 
   private void updateTableColumnsInheritedFields(Table table) {

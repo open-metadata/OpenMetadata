@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-10-08 (initial, on main in #35026); 2.0 backport 2026-12-01 (tags and
   data products skip column entries; 2.0 has no glossary-term inheritance on fields)
 - **Deciders:** Mohit Yadav, Teddy Crépineau, Adrià Manero
-- **Guard:** `SearchRepositoryBehaviorTest.propagateInheritedFieldsToChildrenKeepsTableTagsAndDataProductsOffColumnEntries`
+- **Guard:** `SearchRepositoryBehaviorTest` (`propagateInheritedFieldsToChildrenKeepsTableTagsAndDataProductsOffColumnEntries`,
+  `tableTierOnlyChangeRebuildsColumnEntriesWithTheNewTier`)
 
 ## Context
 
@@ -22,6 +23,8 @@ glossary term they do not carry.
 - A table's tags and data products stop at the table: their propagation skips `tableColumn`
   (`PropagationDescriptor.skipping`). Child indexes that skip a field are updated by a request of
   their own carrying the remaining fields.
+- A change to a table's `tags` rebuilds its column entries through `ColumnSearchIndex`, so a column
+  without a tier of its own picks up the table's new tier (a `Tier.*` label lives in `tags`).
 
 ## Consequences
 
