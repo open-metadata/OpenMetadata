@@ -247,6 +247,36 @@ class AuditLogRepositoryTest {
     assertTrue(plain.toString(StandardCharsets.UTF_8).contains("alice@example.com"));
   }
 
+  @Test
+  void searchTextSplitsTagFqnsSoTheGlossaryNameMatches() {
+    String tags = "[{\"tagFQN\":\"Sales Glossary.Revenue\",\"source\":\"Glossary\"}]";
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityFullyQualifiedName("svc.db.schema.orders")
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsAdded(
+                        List.of(
+                            new FieldChange().withName("tags").withNewValue(tags),
+                            new FieldChange()
+                                .withName("columns.amount.tags")
+                                .withNewValue(tags.replace("Sales", "Finance"))))
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName("description")
+                                .withOldValue("Old. Text")
+                                .withNewValue("New. Text")))));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains("sales glossary.revenue sales glossary revenue"), searchText);
+    assertTrue(searchText.contains("finance glossary revenue"), searchText);
+    assertFalse(searchText.contains("new  text"), searchText);
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void appRecordsUseTheSameProjectionForAllReaders(boolean readsUserEmails) throws Exception {

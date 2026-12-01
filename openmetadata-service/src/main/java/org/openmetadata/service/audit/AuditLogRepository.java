@@ -1,6 +1,7 @@
 package org.openmetadata.service.audit;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.audit.AuditFieldValues.getFieldValue;
 
 import com.google.common.cache.Cache;
@@ -269,13 +270,19 @@ public class AuditLogRepository {
     }
     for (FieldChange field : fields) {
       addIfNotEmpty(joiner, field.getName());
-      String value = getFieldValue(field.getNewValue());
-      if (!nullOrEmpty(value) && value.length() <= 200) {
-        joiner.add(value);
-      }
-      String oldVal = getFieldValue(field.getOldValue());
-      if (!nullOrEmpty(oldVal) && oldVal.length() <= 200) {
-        joiner.add(oldVal);
+      boolean tagField = field.getName() != null && field.getName().endsWith(FIELD_TAGS);
+      addFieldValue(joiner, getFieldValue(field.getNewValue()), tagField);
+      addFieldValue(joiner, getFieldValue(field.getOldValue()), tagField);
+    }
+  }
+
+  // Postgres full-text search reads a dotted tag FQN (e.g. glossary.term) as one word, so tag
+  // values also go in with spaces for dots; then the glossary or classification name finds them.
+  private void addFieldValue(StringJoiner joiner, String value, boolean tagField) {
+    if (!nullOrEmpty(value) && value.length() <= 200) {
+      joiner.add(value);
+      if (tagField && value.contains(".")) {
+        joiner.add(value.replace('.', ' '));
       }
     }
   }
