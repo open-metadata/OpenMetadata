@@ -13,6 +13,7 @@
 import { APIRequestContext, expect, Page } from '@playwright/test';
 import { get } from 'lodash';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -191,24 +192,28 @@ test.describe('Domains', () => {
     await redirectToHomePage(page);
   });
 
-  test('AddDomainForm description preserves typed whitespace', async ({
-    page,
-  }) => {
-    await sidebarClick(page, SidebarItem.DOMAIN);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'AddDomainForm description preserves typed whitespace',
+    migratedTo.browser(
+      'src/test/browser/domains/AddDomainForm.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await sidebarClick(page, SidebarItem.DOMAIN);
+      await waitForAllLoadersToDisappear(page);
 
-    await page.getByTestId('add-domain').click();
-    await page.getByTestId('add-domain-form').waitFor();
+      await page.getByTestId('add-domain').click();
+      await page.getByTestId('add-domain-form').waitFor();
 
-    const description = getDescriptionBox(page);
-    const typed = 'hello world ';
+      const description = getDescriptionBox(page);
+      const typed = 'hello world ';
 
-    await description.click();
-    await description.pressSequentially(typed);
+      await description.click();
+      await description.pressSequentially(typed);
 
-    // eslint-disable-next-line playwright/prefer-web-first-assertions
-    expect(await description.textContent()).toBe(typed);
-  });
+      // eslint-disable-next-line playwright/prefer-web-first-assertions
+      expect(await description.textContent()).toBe(typed);
+    }
+  );
 
   test('Create domains and add assets', async ({ page }) => {
     const { assets, assetCleanup } = await setupAssetsForDomain(page);
@@ -3507,231 +3512,256 @@ test.describe('Domain asset dryRun — add confirmation', () => {
       .click();
   };
 
-  test('shows preview modal on cross-domain move and commits on Move Anyway', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domainA = new Domain();
-    const domainB = new Domain();
-    const table = new TableClass();
+  test(
+    'shows preview modal on cross-domain move and commits on Move Anyway',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunAdd_returnsImpactWithoutWriting'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domainA = new Domain();
+      const domainB = new Domain();
+      const table = new TableClass();
 
-    try {
-      await Promise.all([
-        domainA.create(apiContext),
-        domainB.create(apiContext),
-        table.create(apiContext),
-      ]);
-      await addAssetToDomainViaApi(apiContext, domainA, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-
-      await openDomainAssetsAddModal(page, domainB);
-      await pickAssetInModal(page, table);
-
-      const dryRunPromise = waitForDomainAssetsAddDryRun(page);
-      await page.getByTestId('save-btn').click();
-      const dryRunResponse = await dryRunPromise;
-
-      const dryRunBody = JSON.parse(
-        dryRunResponse.request().postData() ?? '{}'
-      );
-
-      expect(dryRunBody.dryRun).toBe(true);
-
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-
-      await expect(warningModal).toBeVisible();
-
-      const warnings = warningModal.getByTestId('add-dry-run-warnings');
-
-      await expect(warnings).toContainText('will be moved from');
-      await expect(warnings).toContainText(
-        domainA.data.fullyQualifiedName ?? ''
-      );
-
-      const commitPromise = waitForDomainAssetsAddCommit(page);
-      await warningModal.getByTestId('save-button').click();
-      const commitResponse = await commitPromise;
-      const commitBody = JSON.parse(
-        commitResponse.request().postData() ?? '{}'
-      );
-
-      expect(commitBody.dryRun).not.toBe(true);
-
-      await expect(warningModal).not.toBeVisible();
-
-      await page.reload();
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 1);
-    } finally {
-      await table.delete(apiContext);
-      await domainA.delete(apiContext);
-      await domainB.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('cancel on preview modal aborts the move', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domainA = new Domain();
-    const domainB = new Domain();
-    const table = new TableClass();
-
-    try {
-      await Promise.all([
-        domainA.create(apiContext),
-        domainB.create(apiContext),
-        table.create(apiContext),
-      ]);
-      await addAssetToDomainViaApi(apiContext, domainA, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-
-      await openDomainAssetsAddModal(page, domainB);
-      await pickAssetInModal(page, table);
-
-      const dryRunPromise = waitForDomainAssetsAddDryRun(page);
-      const commitOnCancel = page
-        .waitForRequest(
-          (req) => {
-            if (
-              req.method() !== 'PUT' ||
-              !/\/api\/v1\/domains\/[^/]+\/assets\/add$/.test(req.url())
-            ) {
-              return false;
-            }
-            const body = JSON.parse(req.postData() ?? '{}');
-
-            return body.dryRun !== true;
-          },
-          { timeout: 2000 }
-        )
-        .catch(() => null);
-
-      await page.getByTestId('save-btn').click();
-      await dryRunPromise;
-
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-
-      await expect(warningModal).toBeVisible();
-      await warningModal.getByTestId('cancel').click();
-      await expect(warningModal).not.toBeVisible();
-
-      expect(await commitOnCancel).toBeNull();
-
-      await page.reload();
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 0);
-    } finally {
-      await table.delete(apiContext);
-      await domainA.delete(apiContext);
-      await domainB.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('preview names affected data products when moving across domains', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domainA = new Domain();
-    const domainB = new Domain();
-    const table = new TableClass();
-    const dataProduct = new DataProduct([domainA]);
-
-    try {
-      await Promise.all([
-        domainA.create(apiContext),
-        domainB.create(apiContext),
-        table.create(apiContext),
-      ]);
-      await addAssetToDomainViaApi(apiContext, domainA, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
+      try {
+        await Promise.all([
+          domainA.create(apiContext),
+          domainB.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domainA, {
           id: table.entityResponseData.id ?? '',
           type: 'table',
-        },
-      ]);
+        });
 
-      await openDomainAssetsAddModal(page, domainB);
-      await pickAssetInModal(page, table);
+        await openDomainAssetsAddModal(page, domainB);
+        await pickAssetInModal(page, table);
 
-      const dryRunPromise = waitForDomainAssetsAddDryRun(page);
-      await page.getByTestId('save-btn').click();
-      await dryRunPromise;
+        const dryRunPromise = waitForDomainAssetsAddDryRun(page);
+        await page.getByTestId('save-btn').click();
+        const dryRunResponse = await dryRunPromise;
 
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-      const warnings = warningModal.getByTestId('add-dry-run-warnings');
+        const dryRunBody = JSON.parse(
+          dryRunResponse.request().postData() ?? '{}'
+        );
 
-      await expect(warnings).toContainText(
-        'data product relationships will be removed'
-      );
-      await expect(warnings).toContainText(
-        dataProduct.responseData.fullyQualifiedName ?? ''
-      );
+        expect(dryRunBody.dryRun).toBe(true);
 
-      const commitPromise = waitForDomainAssetsAddCommit(page);
-      await warningModal.getByTestId('save-button').click();
-      await commitPromise;
-    } finally {
-      await dataProduct.delete(apiContext);
-      await table.delete(apiContext);
-      await domainA.delete(apiContext);
-      await domainB.delete(apiContext);
-      await afterAction();
+        const warningModal = page.getByTestId('domain-dry-run-modal');
+
+        await expect(warningModal).toBeVisible();
+
+        const warnings = warningModal.getByTestId('add-dry-run-warnings');
+
+        await expect(warnings).toContainText('will be moved from');
+        await expect(warnings).toContainText(
+          domainA.data.fullyQualifiedName ?? ''
+        );
+
+        const commitPromise = waitForDomainAssetsAddCommit(page);
+        await warningModal.getByTestId('save-button').click();
+        const commitResponse = await commitPromise;
+        const commitBody = JSON.parse(
+          commitResponse.request().postData() ?? '{}'
+        );
+
+        expect(commitBody.dryRun).not.toBe(true);
+
+        await expect(warningModal).not.toBeVisible();
+
+        await page.reload();
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 1);
+      } finally {
+        await table.delete(apiContext);
+        await domainA.delete(apiContext);
+        await domainB.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('first-time add (no current domain) commits without showing the warning modal', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const table = new TableClass();
+  test(
+    'cancel on preview modal aborts the move',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunAdd_returnsImpactWithoutWriting'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domainA = new Domain();
+      const domainB = new Domain();
+      const table = new TableClass();
 
-    try {
-      await Promise.all([domain.create(apiContext), table.create(apiContext)]);
+      try {
+        await Promise.all([
+          domainA.create(apiContext),
+          domainB.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domainA, {
+          id: table.entityResponseData.id ?? '',
+          type: 'table',
+        });
 
-      await openDomainAssetsAddModal(page, domain);
-      await pickAssetInModal(page, table);
+        await openDomainAssetsAddModal(page, domainB);
+        await pickAssetInModal(page, table);
 
-      const dryRunPromise = waitForDomainAssetsAddDryRun(page);
-      const commitPromise = waitForDomainAssetsAddCommit(page);
-      await page.getByTestId('save-btn').click();
+        const dryRunPromise = waitForDomainAssetsAddDryRun(page);
+        const commitOnCancel = page
+          .waitForRequest(
+            (req) => {
+              if (
+                req.method() !== 'PUT' ||
+                !/\/api\/v1\/domains\/[^/]+\/assets\/add$/.test(req.url())
+              ) {
+                return false;
+              }
+              const body = JSON.parse(req.postData() ?? '{}');
 
-      const dryRunResponse = await dryRunPromise;
-      const dryRunBody = JSON.parse(
-        dryRunResponse.request().postData() ?? '{}'
-      );
+              return body.dryRun !== true;
+            },
+            { timeout: 2000 }
+          )
+          .catch(() => null);
 
-      expect(dryRunBody.dryRun).toBe(true);
+        await page.getByTestId('save-btn').click();
+        await dryRunPromise;
 
-      const commitResponse = await commitPromise;
-      const commitBody = JSON.parse(
-        commitResponse.request().postData() ?? '{}'
-      );
+        const warningModal = page.getByTestId('domain-dry-run-modal');
 
-      expect(commitBody.dryRun).not.toBe(true);
+        await expect(warningModal).toBeVisible();
+        await warningModal.getByTestId('cancel').click();
+        await expect(warningModal).not.toBeVisible();
 
-      const warningModal = page.getByTestId('domain-dry-run-modal');
+        expect(await commitOnCancel).toBeNull();
 
-      await expect(warningModal).not.toBeVisible();
-
-      await page.reload();
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 1);
-    } finally {
-      await table.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await page.reload();
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 0);
+      } finally {
+        await table.delete(apiContext);
+        await domainA.delete(apiContext);
+        await domainB.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
+
+  test(
+    'preview names affected data products when moving across domains',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunAdd_includesDataProductWarning'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domainA = new Domain();
+      const domainB = new Domain();
+      const table = new TableClass();
+      const dataProduct = new DataProduct([domainA]);
+
+      try {
+        await Promise.all([
+          domainA.create(apiContext),
+          domainB.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domainA, {
+          id: table.entityResponseData.id ?? '',
+          type: 'table',
+        });
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: table.entityResponseData.id ?? '',
+            type: 'table',
+          },
+        ]);
+
+        await openDomainAssetsAddModal(page, domainB);
+        await pickAssetInModal(page, table);
+
+        const dryRunPromise = waitForDomainAssetsAddDryRun(page);
+        await page.getByTestId('save-btn').click();
+        await dryRunPromise;
+
+        const warningModal = page.getByTestId('domain-dry-run-modal');
+        const warnings = warningModal.getByTestId('add-dry-run-warnings');
+
+        await expect(warnings).toContainText(
+          'data product relationships will be removed'
+        );
+        await expect(warnings).toContainText(
+          dataProduct.responseData.fullyQualifiedName ?? ''
+        );
+
+        const commitPromise = waitForDomainAssetsAddCommit(page);
+        await warningModal.getByTestId('save-button').click();
+        await commitPromise;
+      } finally {
+        await dataProduct.delete(apiContext);
+        await table.delete(apiContext);
+        await domainA.delete(apiContext);
+        await domainB.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'first-time add (no current domain) commits without showing the warning modal',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunAdd_firstTimeAdd_doesNotFlagSideEffects'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const table = new TableClass();
+
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          table.create(apiContext),
+        ]);
+
+        await openDomainAssetsAddModal(page, domain);
+        await pickAssetInModal(page, table);
+
+        const dryRunPromise = waitForDomainAssetsAddDryRun(page);
+        const commitPromise = waitForDomainAssetsAddCommit(page);
+        await page.getByTestId('save-btn').click();
+
+        const dryRunResponse = await dryRunPromise;
+        const dryRunBody = JSON.parse(
+          dryRunResponse.request().postData() ?? '{}'
+        );
+
+        expect(dryRunBody.dryRun).toBe(true);
+
+        const commitResponse = await commitPromise;
+        const commitBody = JSON.parse(
+          commitResponse.request().postData() ?? '{}'
+        );
+
+        expect(commitBody.dryRun).not.toBe(true);
+
+        const warningModal = page.getByTestId('domain-dry-run-modal');
+
+        await expect(warningModal).not.toBeVisible();
+
+        await page.reload();
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 1);
+      } finally {
+        await table.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });
 
 test.describe('Domain assets — glossary and inherited glossary term', () => {

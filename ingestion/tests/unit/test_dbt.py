@@ -29,6 +29,10 @@ from metadata.generated.schema.entity.data.metric import Language
 from metadata.generated.schema.entity.data.mlmodel import MlModel
 from metadata.generated.schema.entity.data.table import Column, DataModel, DataType, Table
 from metadata.generated.schema.entity.domains.domain import Domain
+from metadata.generated.schema.entity.services.databaseService import (
+    DatabaseService,
+    DatabaseServiceType,
+)
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -44,8 +48,9 @@ from metadata.generated.schema.type.tagLabel import (
     TagSource,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.models.ometa_lineage import OMetaDeleteLineageBySource, OMetaLineageRequest
-from metadata.ingestion.ometa.client import APIError
+from metadata.ingestion.ometa.client import APIError, RestTransportError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.dbt.constants import DbtCommonEnum
@@ -6457,3 +6462,117 @@ class TestDbtSourceIdentifiers:
         assert source.context.get().dbt_tests[self.SOURCE_KEY + "_freshness"][DbtCommonEnum.UPSTREAM.value] == [
             self.PHYSICAL_FQN
         ]
+
+
+class TestLineageDialectWithoutConnection:
+    """
+    The server returns a service connection only to bots and to users who can edit the
+    service, so a dbt run with any other token has no connection to take the SQL dialect from.
+    """
+
+    @pytest.fixture(autouse=True)
+    def clear_service_types(self):
+        database_service_type_cache.clear()
+        yield
+        database_service_type_cache.clear()
+
+    @staticmethod
+    def _source():
+        config = {
+            "type": "dbt",
+            "serviceName": "trino_svc",
+            "sourceConfig": {
+                "config": {
+                    "type": "DBT",
+                    "dbtConfigSource": {"dbtConfigType": "local", "dbtManifestFilePath": "/dbt/manifest.json"},
+                }
+            },
+        }
+        metadata = MagicMock()
+        metadata.es_search_from_fqn.return_value = None
+        return DbtSource.create(config, metadata)
+
+    def test_query_lineage_parses_with_the_dialect_of_the_service_type(self):
+        source = self._source()
+        source.metadata.get_by_name.return_value = SimpleNamespace(serviceType=DatabaseServiceType.Trino)
+        data_model_link = SimpleNamespace(
+            table_entity=Table(
+                id=uuid.uuid4(),
+                name="stg_customers",
+                columns=[],
+                fullyQualifiedName="trino_svc.hive.analytics.stg_customers",
+            ),
+            datamodel=SimpleNamespace(sql=SimpleNamespace(root="select id from hive.raw.customers"), upstream=[]),
+            parse_query_lineage=True,
+            upstream_table_ids={},
+        )
+
+        with patch(
+            "metadata.ingestion.source.database.dbt.metadata.get_lineage_by_query", return_value=[]
+        ) as lineage_by_query:
+            assert list(source.create_dbt_query_lineage(data_model_link)) == []
+
+        assert source.config.serviceConnection is None
+        assert lineage_by_query.call_args.kwargs["dialect"] == Dialect.TRINO
+        source.metadata.get_by_name.assert_called_once_with(entity=DatabaseService, fqn="trino_svc")
+
+    def test_an_unreadable_service_falls_back_to_ansi_and_is_read_once(self):
+        source = self._source()
+        source.metadata.get_by_name.side_effect = APIError({"code": 403, "message": "denied"})
+
+        dialects = [ConnectionTypeDialectMapper.dialect_of(source.lineage_connection_type) for _ in range(2)]
+
+        assert dialects == [Dialect.ANSI, Dialect.ANSI]
+        source.metadata.get_by_name.assert_called_once()
+
+    def test_explicit_connection_dialect_does_not_read_the_service(self):
+        source = self._source()
+        source.config = SimpleNamespace(
+            serviceConnection=SimpleNamespace(
+                root=SimpleNamespace(config=SimpleNamespace(type=DatabaseServiceType.Snowflake))
+            )
+        )
+
+        assert source.lineage_connection_type == "Snowflake"
+        source.metadata.get_by_name.assert_not_called()
+
+    def test_missing_service_falls_back_to_ansi(self):
+        source = self._source()
+        source.metadata.get_by_name.return_value = None
+
+        assert ConnectionTypeDialectMapper.dialect_of(source.lineage_connection_type) == Dialect.ANSI
+
+    def test_transport_timeout_uses_ansi_for_two_models_with_one_lookup(self):
+        from requests.exceptions import Timeout
+
+        source = self._source()
+        source.metadata.get_by_name.side_effect = RestTransportError(
+            "GET", "/services/databaseServices/name/trino_svc", Timeout("timed out")
+        )
+        with patch("metadata.ingestion.source.database.dbt.metadata.get_lineage_by_query", return_value=[]) as parse:
+            for name in ("customers", "orders"):
+                link = SimpleNamespace(
+                    table_entity=Table(
+                        id=uuid.uuid4(), name=name, columns=[], fullyQualifiedName=f"trino_svc.hive.analytics.{name}"
+                    ),
+                    datamodel=SimpleNamespace(sql=SimpleNamespace(root=f"select id from hive.raw.{name}"), upstream=[]),
+                    parse_query_lineage=True,
+                    upstream_table_ids={},
+                )
+                assert list(source.create_dbt_query_lineage(link)) == []
+
+        assert [call.kwargs["dialect"] for call in parse.call_args_list] == [Dialect.ANSI, Dialect.ANSI]
+        source.metadata.get_by_name.assert_called_once_with(entity=DatabaseService, fqn="trino_svc")
+        source.metadata.es_search_from_fqn.assert_called_once()
+
+    def test_table_binding_lookup_is_reused_with_canonical_bigquery_dialect(self):
+        from metadata.entity_resolution.table_search import get_table_binding_resolution
+
+        source = self._source()
+        source.metadata.get_by_name.return_value = SimpleNamespace(serviceType=DatabaseServiceType.BigQuery)
+
+        assert get_table_binding_resolution(source.metadata, "trino_svc").supports_wildcard_tables
+        assert source.lineage_connection_type == "BigQuery"
+        assert ConnectionTypeDialectMapper.dialect_of(source.lineage_connection_type) == Dialect.BIGQUERY
+        source.metadata.get_by_name.assert_called_once()
+        source.metadata.es_search_from_fqn.assert_called_once()

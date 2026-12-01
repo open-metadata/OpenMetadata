@@ -179,6 +179,15 @@ export interface LlmConfigurationGoogle {
     modelId?:        string;
     temperature?:    number;
     timeoutSeconds?: number;
+    /**
+     * Google Cloud location for Vertex AI embedding requests.
+     */
+    vertexLocation?: string;
+    /**
+     * Google Cloud project for Vertex AI embedding requests. When set, Google embeddings use
+     * Vertex AI with Application Default Credentials; chat continues to use the Gemini API.
+     */
+    vertexProject?: string;
 }
 
 export interface LlmConfigurationOpenai {
