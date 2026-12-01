@@ -435,6 +435,7 @@ describe('getTagsTableColumn', () => {
           id: 'sensitive-id',
           type: 'tag',
           name: 'Sensitive',
+          displayName: 'Sensitive Data',
           fullyQualifiedName: 'PII.Sensitive',
         },
       });

@@ -30,7 +30,6 @@ import { OperationPermission } from '../context/PermissionProvider/PermissionPro
 import { Tag } from '../generated/entity/classification/tag';
 import { DeleteTagsType } from '../pages/TagsPage/TagsPage.interface';
 import { getDeleteButtonData } from './ClassificationPureUtils';
-import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
 import { getClassificationTagPath } from './RouterUtils';
 import { descriptionTableObject } from './TableColumn.util';
@@ -113,7 +112,7 @@ export const getCommonColumns = (options?: {
                   to={getClassificationTagPath(
                     record.parent.fullyQualifiedName ?? ''
                   )}>
-                  {getEntityName(record.parent)}
+                  {record.parent.name}
                 </Link>
               </Typography>
             )}
