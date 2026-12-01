@@ -70,21 +70,23 @@
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <mockito.version>5.24.0</mockito.version>
+    <mockito.version>5.25.0</mockito.version>
     <!-- Upgrading slf4j causes dropwizard issues -->
     <slf4j.version>2.0.20</slf4j.version>
     <!-- Version of com.fasterxml.jackson:jackson-bom. Since 2.20 jackson-annotations is
          versioned without a patch digit (2.23), unlike core/databind (2.23.0), so it is
          managed only through the BOM below and must never take this property. -->
     <jackson.version>2.23.0</jackson.version>
-    <!-- fabric8 6.14 is the first 6.x line that serializes with Jackson 2.19+; older clients NPE
-         in MapSerializer on any-getter fields. Keep it in step with jackson.version. -->
-    <fabric8.version>6.14.0</fabric8.version>
+    <!-- fabric8 serializes with Jackson 3 (tools-jackson.version), not jackson.version. Only the
+         k8s operator uses it, through the Java Operator SDK, so move it together with
+         java-operator-sdk.version in openmetadata-k8s-operator/pom.xml
+         (ADR:2026-11-30-omjob-status-carries-only-the-fields-the-chart-crd-declares). -->
+    <fabric8.version>8.0.0</fabric8.version>
     <tools-jackson.version>3.3.0</tools-jackson.version>
     <plexus-utils.version>4.2.0</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
          import below and by openmetadata-service's BOM import. -->
-    <awssdk.version>2.59.7</awssdk.version>
+    <awssdk.version>2.59.10</awssdk.version>
     <dropwizard.version>5.0.2</dropwizard.version>
     <dropwizard-jdbi3.version>5.0.2</dropwizard-jdbi3.version>
     <diffMatch.version>1.0</diffMatch.version>
@@ -515,7 +517,7 @@
       <dependency>
         <groupId>org.awaitility</groupId>
         <artifactId>awaitility</artifactId>
-        <version>4.3.0</version>
+        <version>4.4.0</version>
         <scope>test</scope>
       </dependency>
       <dependency>
@@ -1332,7 +1334,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>versions-maven-plugin</artifactId>
-        <version>2.25.2</version>
+        <version>2.25.3</version>
         <configuration>
           <generateBackupPoms>false</generateBackupPoms>
         </configuration>
