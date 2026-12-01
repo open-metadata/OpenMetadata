@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { AuthProvider } from '../../../../generated/settings/settings';
 import { User } from '../../../../generated/entity/teams/user';
+import { AuthProvider } from '../../../../generated/settings/settings';
 import type { ProfileSecurityRowContribution } from '../../../../utils/ExtensionPointTypes';
 import {
   canUserChangePassword,
