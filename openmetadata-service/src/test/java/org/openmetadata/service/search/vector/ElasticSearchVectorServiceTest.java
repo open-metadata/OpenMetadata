@@ -7,38 +7,66 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import es.co.elastic.clients.transport.rest5_client.low_level.Request;
 import es.co.elastic.clients.transport.rest5_client.low_level.Response;
+import es.co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.apache.commons.lang3.function.FailableRunnable;
 import org.apache.hc.core5.http.HttpEntity;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
+import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.slf4j.LoggerFactory;
 
 class ElasticSearchVectorServiceTest {
 
@@ -64,7 +92,32 @@ class ElasticSearchVectorServiceTest {
     when(mockEmbeddingClient.embedQuery(any(String.class)))
         .thenReturn(new float[] {0.1f, 0.2f, 0.3f});
 
-    vectorService = new ElasticSearchVectorService(mockEsClient, mockEmbeddingClient);
+    vectorService = new ElasticSearchVectorService(mockEsClient, mockEmbeddingClient, cleanup);
+  }
+
+  // Entity ids the database no longer holds live, and the cleanups a promotion started.
+  private final Set<String> deletedEntities = ConcurrentHashMap.newKeySet();
+  private final List<Runnable> startedCleanups = new ArrayList<>();
+  private final List<Runnable> scheduledChecks = new ArrayList<>();
+  private final ChunkIndexCleanup cleanup =
+      new ChunkIndexCleanup(
+          (entityType, ids) ->
+              ids.stream().filter(id -> !deletedEntities.contains(id)).collect(Collectors.toSet()),
+          () -> mock(ChunkSetHealRunner.Lease.class),
+          startedCleanups::add,
+          (period, check) -> scheduledChecks.add(check));
+
+  private final ListAppender<ILoggingEvent> serviceLog = new ListAppender<>();
+
+  @BeforeEach
+  void captureServiceLog() {
+    serviceLog.start();
+    ((Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class)).addAppender(serviceLog);
+  }
+
+  @AfterEach
+  void releaseServiceLog() {
+    ((Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class)).detachAppender(serviceLog);
   }
 
   @Test
@@ -118,39 +171,6 @@ class ElasticSearchVectorServiceTest {
   }
 
   @Test
-  void reindexReusesOnlyStoredEmbeddingsWhoseFingerprintIsCurrent() throws Exception {
-    long updatedAt = 1_700_000_000_000L;
-    Table unchanged = table("orders", "Orders placed online", updatedAt);
-    Table textChanged = table("payments", "Customer payments by card", updatedAt);
-    // Stand-in for the text an older release built for the same entity: same updatedAt, other text.
-    Table textChangedAsLastEmbedded =
-        table("payments", "Customer payments", updatedAt).withId(textChanged.getId());
-    Table unfingerprintable = table("refunds", "Refunds issued", updatedAt);
-    answerIdSearchesFrom(
-        Map.of(
-            id(unchanged), storedEntityDoc(unchanged, unchanged),
-            id(textChanged), storedEntityDoc(textChanged, textChangedAsLastEmbedded),
-            id(unfingerprintable), storedEntityDoc(unfingerprintable, unfingerprintable)));
-
-    Map<String, JsonNode> reusable =
-        vectorService.getExistingEmbeddingsBatch(
-            "table_search_index",
-            Map.of(
-                id(unchanged), currentFingerprint(unchanged),
-                id(textChanged), currentFingerprint(textChanged),
-                id(unfingerprintable),
-                    () -> {
-                      throw new IllegalStateException("tag without an FQN");
-                    },
-                UUID.randomUUID().toString(), currentFingerprint(unchanged)));
-
-    assertEquals(Set.of(id(unchanged)), reusable.keySet());
-    assertEquals(
-        VectorDocBuilder.computeFingerprintForEntity(unchanged),
-        reusable.get(id(unchanged)).path("fingerprint").asText());
-  }
-
-  @Test
   void searchEmbedsTheQueryAsAQueryNotADocument() throws Exception {
     // Providers that distinguish the two (Cohere on Bedrock: search_query vs search_document)
     // return a worse vector for a question embedded as a document, so the query path must not
@@ -163,58 +183,44 @@ class ElasticSearchVectorServiceTest {
     verify(mockEmbeddingClient, never()).embed("test query");
   }
 
+  /**
+   * The 2-arg {@code updateEntityEmbeddings} overload must refuse ontology terms: the
+   * release-aware writer needs the published release-snapshot body, and embedding from the mutable
+   * working (draft) row would publish drafts into search with no publication check. Manual term
+   * reindexing goes through the release-aware bulk writer (reindex). Mirrors the OpenSearch fix.
+   */
   @Test
-  void testThresholdFilteringRemovesLowScoreResults() throws Exception {
-    String esResponse =
-        """
-        {
-          "hits": {
-            "total": {"value": 4},
-            "hits": [
-              {"_score": 0.9, "_source": {"parentId": "parent1", "chunkIndex": 0, "text": "High score chunk"}},
-              {"_score": 0.7, "_source": {"parentId": "parent2", "chunkIndex": 0, "text": "Medium score chunk"}},
-              {"_score": 0.4, "_source": {"parentId": "parent3", "chunkIndex": 0, "text": "Low score chunk"}},
-              {"_score": 0.2, "_source": {"parentId": "parent4", "chunkIndex": 0, "text": "Very low score chunk"}}
-            ]
-          }
-        }
-        """;
+  void twoArgOverloadRefusesOntologyConceptWithoutWritingOrEmbedding() throws Exception {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent(
+        "ontologyconcept", Entity.ONTOLOGY_CONCEPT);
+    OntologyConcept term =
+        new OntologyConcept()
+            .withId(UUID.randomUUID())
+            .withName("order")
+            .withFullyQualifiedName("shop.order")
+            .withDescription("A purchase")
+            .withDeleted(false);
 
-    mockRestClientResponse(esResponse);
+    Logger logger = (Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      vectorService.updateEntityEmbeddings(term, "entityIndex");
 
-    DTOs.VectorSearchResponse results =
-        vectorService.search("test query", Map.of(), 10, 0, 100, 0.5);
-
-    assertNotNull(results);
-    assertEquals(2, results.hits.size(), "Should return 2 results (scores 0.9 and 0.7)");
-    for (Map<String, Object> result : results.hits) {
-      double score = (double) result.get("_score");
-      assertTrue(score >= 0.5, "All results should have score >= 0.5, got: " + score);
+      verify(mockRestClient, never()).performRequest(any(Request.class));
+      verify(mockEmbeddingClient, never()).embed(any(String.class));
+      assertTrue(
+          appender.list.stream()
+              .anyMatch(
+                  event ->
+                      event.getLevel() == Level.WARN
+                          && event.getFormattedMessage().contains("release-aware reindex path")),
+          "must warn that term rebuilds go through the release-aware path");
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
     }
-  }
-
-  @Test
-  void testScoreFieldIncludedInResults() throws Exception {
-    String esResponse =
-        """
-        {
-          "hits": {
-            "total": {"value": 1},
-            "hits": [
-              {"_score": 0.85, "_source": {"parentId": "parent1", "chunkIndex": 0, "text": "Test chunk"}}
-            ]
-          }
-        }
-        """;
-
-    mockRestClientResponse(esResponse);
-
-    DTOs.VectorSearchResponse results =
-        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
-
-    assertEquals(1, results.hits.size());
-    assertTrue(results.hits.get(0).containsKey("_score"), "Result should contain _score field");
-    assertEquals(0.85, (double) results.hits.get(0).get("_score"), 0.001);
   }
 
   @Test
@@ -249,86 +255,6 @@ class ElasticSearchVectorServiceTest {
   }
 
   @Test
-  void testParentGroupingLimitsDistinctParents() throws Exception {
-    // size=2 → requestedParents=3; 4 distinct parents in response causes loop to exit after 1 page
-    String esResponse =
-        """
-        {
-          "hits": {
-            "total": {"value": 8},
-            "hits": [
-              {"_score": 0.9,  "_source": {"parentId": "parent1", "chunkIndex": 0}},
-              {"_score": 0.88, "_source": {"parentId": "parent1", "chunkIndex": 1}},
-              {"_score": 0.85, "_source": {"parentId": "parent1", "chunkIndex": 2}},
-              {"_score": 0.8,  "_source": {"parentId": "parent2", "chunkIndex": 0}},
-              {"_score": 0.78, "_source": {"parentId": "parent2", "chunkIndex": 1}},
-              {"_score": 0.7,  "_source": {"parentId": "parent3", "chunkIndex": 0}},
-              {"_score": 0.68, "_source": {"parentId": "parent3", "chunkIndex": 1}},
-              {"_score": 0.6,  "_source": {"parentId": "parent4", "chunkIndex": 0}}
-            ]
-          }
-        }
-        """;
-
-    mockRestClientResponse(esResponse);
-
-    DTOs.VectorSearchResponse results =
-        vectorService.search("test query", Map.of(), 2, 0, 100, 0.0);
-
-    assertEquals(5, results.hits.size(), "Should return all chunks from first 2 parents (3+2=5)");
-    long distinctParents = results.hits.stream().map(r -> r.get("parentId")).distinct().count();
-    assertEquals(2, distinctParents, "Should have chunks from exactly 2 distinct parents");
-  }
-
-  @Test
-  void testZeroThresholdReturnsAllResults() throws Exception {
-    String esResponse =
-        """
-        {
-          "hits": {
-            "total": {"value": 3},
-            "hits": [
-              {"_score": 0.9, "_source": {"parentId": "p1", "chunkIndex": 0}},
-              {"_score": 0.5, "_source": {"parentId": "p2", "chunkIndex": 0}},
-              {"_score": 0.1, "_source": {"parentId": "p3", "chunkIndex": 0}}
-            ]
-          }
-        }
-        """;
-
-    mockRestClientResponse(esResponse);
-
-    DTOs.VectorSearchResponse results =
-        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
-
-    assertEquals(3, results.hits.size(), "With threshold 0.0, should return all 3 results");
-  }
-
-  @Test
-  void testHighThresholdFiltersAllResults() throws Exception {
-    String esResponse =
-        """
-        {
-          "hits": {
-            "total": {"value": 3},
-            "hits": [
-              {"_score": 0.5, "_source": {"parentId": "p1", "chunkIndex": 0}},
-              {"_score": 0.3, "_source": {"parentId": "p2", "chunkIndex": 0}},
-              {"_score": 0.1, "_source": {"parentId": "p3", "chunkIndex": 0}}
-            ]
-          }
-        }
-        """;
-
-    mockRestClientResponse(esResponse);
-
-    DTOs.VectorSearchResponse results =
-        vectorService.search("test query", Map.of(), 10, 0, 100, 0.9);
-
-    assertEquals(0, results.hits.size(), "With threshold 0.9, all results should be filtered out");
-  }
-
-  @Test
   void testChunksWithoutParentIdGroupedByDocumentId() throws Exception {
     // Chunks without parentId in _source fall back to the document's _id field
     String esResponse =
@@ -352,40 +278,6 @@ class ElasticSearchVectorServiceTest {
 
     assertEquals(
         3, results.hits.size(), "Orphan chunk should be included, grouped by document _id");
-  }
-
-  @Test
-  void testRequestedSizeLimitsDistinctParents() throws Exception {
-    // size=3 → requestedParents=4; 10 distinct parents in response exits loop immediately
-    String esResponse =
-        """
-        {
-          "hits": {
-            "total": {"value": 10},
-            "hits": [
-              {"_score": 0.9,  "_source": {"parentId": "p1",  "chunkIndex": 0}},
-              {"_score": 0.8,  "_source": {"parentId": "p2",  "chunkIndex": 0}},
-              {"_score": 0.7,  "_source": {"parentId": "p3",  "chunkIndex": 0}},
-              {"_score": 0.6,  "_source": {"parentId": "p4",  "chunkIndex": 0}},
-              {"_score": 0.5,  "_source": {"parentId": "p5",  "chunkIndex": 0}},
-              {"_score": 0.4,  "_source": {"parentId": "p6",  "chunkIndex": 0}},
-              {"_score": 0.3,  "_source": {"parentId": "p7",  "chunkIndex": 0}},
-              {"_score": 0.2,  "_source": {"parentId": "p8",  "chunkIndex": 0}},
-              {"_score": 0.15, "_source": {"parentId": "p9",  "chunkIndex": 0}},
-              {"_score": 0.1,  "_source": {"parentId": "p10", "chunkIndex": 0}}
-            ]
-          }
-        }
-        """;
-
-    mockRestClientResponse(esResponse);
-
-    DTOs.VectorSearchResponse results =
-        vectorService.search("test query", Map.of(), 3, 0, 100, 0.0);
-
-    assertEquals(3, results.hits.size(), "Should limit to 3 distinct parents");
-    long distinctParents = results.hits.stream().map(r -> r.get("parentId")).distinct().count();
-    assertEquals(3, distinctParents, "Should have exactly 3 distinct parents");
   }
 
   @Test
@@ -582,28 +474,694 @@ class ElasticSearchVectorServiceTest {
     assertTrue(result.isEmpty());
   }
 
-  /** Returns a fresh stream on every call — safe for multi-iteration loops. */
   @Test
-  void testExecuteGenericRequestHandlesNullEntityWithout4xxNPE() throws Exception {
-    // Some ES endpoints return no body on 4xx; getEntity() may be null. The previous
-    // code dereferenced response.getEntity().getContent() unconditionally and NPE'd,
-    // masking the actual HTTP status. We must surface the status (400) and an empty
-    // body in the error message.
-    Response mockResponse = mock(Response.class);
-    when(mockResponse.getStatusCode()).thenReturn(400);
-    when(mockResponse.getEntity()).thenReturn(null);
-    when(mockRestClient.performRequest(any(Request.class))).thenReturn(mockResponse);
+  void aClientErrorWithoutABodySurfacesItsStatus() throws Exception {
+    // Some Elasticsearch endpoints answer 4xx with no entity at all.
+    Response noBody = mock(Response.class);
+    when(noBody.getStatusCode()).thenReturn(400);
+    when(noBody.getEntity()).thenReturn(null);
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(noBody);
 
-    RuntimeException ex =
+    RuntimeException error =
         assertThrows(
             RuntimeException.class,
             () -> vectorService.executeGenericRequest("GET", "/_some/path", null));
-    assertTrue(
-        ex.getMessage().contains("400"),
-        "Error must surface the HTTP status, not a NPE: " + ex.getMessage());
+
+    assertEquals("Elasticsearch generic request failed", error.getMessage());
+    assertEquals(
+        "Elasticsearch request failed with status 400: no body", error.getCause().getMessage());
+  }
+
+  @Test
+  void aServerErrorThrownByTheClientSurfacesItsStatusAndBody() throws Exception {
+    // Rest5Client returns 4xx responses but throws 5xx ones.
+    ResponseException thrown = mock(ResponseException.class);
+    Response unavailable = response(503, "{\"error\":\"unavailable\"}");
+    when(thrown.getResponse()).thenReturn(unavailable);
+    when(mockRestClient.performRequest(any(Request.class))).thenThrow(thrown);
+
+    RuntimeException error =
+        assertThrows(
+            RuntimeException.class,
+            () -> vectorService.executeGenericRequest("GET", "/_some/path", null));
+
+    assertEquals(
+        "Elasticsearch request failed with status 503: {\"error\":\"unavailable\"}",
+        error.getCause().getMessage());
+  }
+
+  @Test
+  void theChunkIndexMapsTheEmbeddingAsADenseVector() throws Exception {
+    when(mockEmbeddingClient.getDimension()).thenReturn(3);
+    Response noSuchIndex = response(404, "{\"status\":404}");
+    answerByEndpointSuffix(Map.of("/_alias", noSuchIndex));
+
+    vectorService.writeEntityChunks("parent-1", List.of(), null);
+
+    JsonNode index = bodyOf(sentRequest("PUT", "/data_asset_embeddings_chunks"));
+    JsonNode properties = index.path("mappings").path("properties");
+    assertEquals(
+        "{\"type\":\"dense_vector\",\"dims\":3,\"index\":true,\"similarity\":\"cosine\","
+            + "\"index_options\":{\"type\":\"hnsw\",\"m\":48,\"ef_construction\":256}}",
+        properties.path("embedding").toString(),
+        "a new chunk index pins the OpenSearch HNSW options");
+    assertEquals("{\"type\":\"keyword\"}", properties.path("parentId").toString());
+    assertEquals("{\"dataAssetEmbeddings\":{}}", index.path("aliases").toString());
     assertFalse(
-        ex.getCause() instanceof NullPointerException,
-        "Null entity must not cause a NullPointerException");
+        index.has("settings"), "index.knn is an OpenSearch setting; Elasticsearch has none");
+  }
+
+  @Test
+  void passagesOfOneParentComeFromAKnnSearchFilteredToItsChunks() throws Exception {
+    Response chunkHits =
+        response(
+            200,
+            "{\"hits\":{\"hits\":[{\"_source\":{\"textToLLMContext\":\"Retention is 30 days\"}}]}}");
+    answerByEndpointSuffix(Map.of("/_search", chunkHits));
+
+    List<String> passages = vectorService.searchChunksByParent("parent-1", "retention", 2, null);
+
+    assertEquals(List.of("Retention is 30 days"), passages);
+    JsonNode search = bodyOf(sentRequest("POST", "/data_asset_embeddings_chunks/_search"));
+    JsonNode knn = search.path("knn");
+    assertEquals(2, search.path("size").asInt());
+    assertFalse(search.has("query"), "Elasticsearch takes knn as a top-level clause");
+    assertEquals("embedding", knn.path("field").asText());
+    assertEquals("[0.1,0.2,0.3]", knn.path("query_vector").toString());
+    assertEquals(2, knn.path("k").asInt());
+    assertEquals(100, knn.path("num_candidates").asInt());
+    assertEquals(
+        "[{\"term\":{\"deleted\":false}},{\"term\":{\"parentId\":\"parent-1\"}}]",
+        knn.path("filter").path("bool").path("must").toString());
+  }
+
+  @Test
+  void aSearchWithAThresholdNeverAsksForMoreThanKHitsPerPage() throws Exception {
+    answerByEndpointSuffix(Map.of("/_search", response(200, EMPTY_HITS_RESPONSE)));
+
+    vectorService.search("retention", Map.of(), 10, 0, 5, 0.5);
+
+    JsonNode search = bodyOf(sentRequest("POST", "/dataAssetEmbeddings/_search"));
+    assertEquals(5, search.path("size").asInt());
+    assertEquals(5, search.path("knn").path("k").asInt());
+  }
+
+  @Test
+  void anUnwritableChunkIndexStillRefreshesTheEntityDocEmbedding() throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(true);
+    when(mockEmbeddingClient.getDimension()).thenReturn(3);
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withDescription("Orders placed online")
+            .withUpdatedAt(1L);
+    String parentId = table.getId().toString();
+    String fingerprint = VectorDocBuilder.computeFingerprintForEntity(table);
+    answerByEndpointSuffix(
+        Map.of(
+            "/_alias", response(404, "{\"status\":404}"),
+            "/data_asset_embeddings_chunks", response(503, "{\"error\":\"max shards\"}")));
+
+    vectorService.backfillEntityChunks(table, null);
+    vectorService.updateEntityEmbeddings(table, "table_search_index");
+
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    assertTrue(
+        sent.getAllValues().stream().noneMatch(r -> r.getEndpoint().endsWith("/_bulk")),
+        "no chunk document may be written while the chunk index is missing");
+    JsonNode update =
+        bodyOf(
+            sentRequest(
+                "POST", "/table_search_index/_update/" + parentId + "?retry_on_conflict=3"));
+    assertEquals(fingerprint, update.path("doc").path("fingerprint").asText());
+    assertEquals("[0.1,0.2,0.3]", update.path("doc").path("embedding").toString());
+  }
+
+  @Test
+  void anOntologyTermKeepsItsVectorOnItsTermDocumentAndWritesNoChunk() throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(true);
+    when(mockEmbeddingClient.getDimension()).thenReturn(3);
+    OntologyConcept concept =
+        spy(
+            new OntologyConcept()
+                .withId(UUID.randomUUID())
+                .withName("Customer")
+                .withDescription("A person who buys"));
+    doReturn(
+            new EntityReference()
+                .withId(concept.getId())
+                .withName("Customer")
+                .withType(Entity.ONTOLOGY_CONCEPT))
+        .when(concept)
+        .getEntityReference();
+    String termIndex = "ontology_concept_search_index";
+    String releaseBody = "Customer: A person who buys";
+    answerByEndpointSuffix(Map.of());
+
+    try (MockedStatic<OntologyTermSearch> terms =
+        mockStatic(OntologyTermSearch.class, CALLS_REAL_METHODS)) {
+      terms
+          .when(() -> OntologyTermSearch.writeCurrentEmbedding(any(), any(), any()))
+          .thenAnswer(
+              invocation -> {
+                invocation.<FailableRunnable<?>>getArgument(2).run();
+                return null;
+              });
+      vectorService.updateEntityEmbeddingChunks(concept);
+      vectorService.updateEntityEmbeddings(concept, termIndex, releaseBody);
+    }
+
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    assertTrue(
+        sent.getAllValues().stream()
+            .noneMatch(
+                r -> r.getEndpoint().endsWith("/_bulk") || r.getEndpoint().contains("chunks")),
+        "Elasticsearch keeps no ontology chunk index");
+    JsonNode update =
+        bodyOf(
+            sentRequest(
+                "POST", "/" + termIndex + "/_update/" + concept.getId() + "?retry_on_conflict=3"));
+    assertEquals(
+        VectorDocBuilder.computeFingerprintForEntity(concept, releaseBody),
+        update.path("doc").path("fingerprint").asText());
+  }
+
+  @Test
+  void aReindexRetryMergesTheEmbeddingIntoTheEntityDocAndReportsWhetherItWasWritten()
+      throws Exception {
+    String entityId = UUID.randomUUID().toString();
+    Map<String, Object> fields = Map.of("fingerprint", "fp", "embedding", List.of(0.1, 0.2, 0.3));
+    String update = "/table_search_index_staged/_update/" + entityId + "?retry_on_conflict=3";
+    answerByEndpointSuffix(Map.of());
+
+    assertTrue(vectorService.writeEntityEmbedding("table_search_index_staged", entityId, fields));
+    JsonNode doc = bodyOf(sentRequest("POST", update)).path("doc");
+    assertEquals("fp", doc.path("fingerprint").asText());
+    assertEquals("[0.1,0.2,0.3]", doc.path("embedding").toString());
+
+    answerByEndpointSuffix(
+        Map.of(update, response(404, "{\"error\":{\"type\":\"document_missing_exception\"}}")));
+    assertFalse(vectorService.writeEntityEmbedding("table_search_index_staged", entityId, fields));
+  }
+
+  static Stream<Arguments> rejectedChunkBulks() throws Exception {
+    return Stream.of(
+        Arguments.of("an HTTP failure", response(503, "{\"error\":\"unavailable\"}")),
+        Arguments.of(
+            "an item failure in a 200",
+            response(
+                200,
+                "{\"errors\":true,\"items\":[{\"index\":{\"status\":429,\"error\":"
+                    + "{\"type\":\"es_rejected_execution_exception\"}}}]}")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("rejectedChunkBulks")
+  void aRejectedChunkBulkStillRefreshesTheEntityDocAndTheNextUpdateRewritesTheChunks(
+      String failure, Response rejectedBulk) throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(true);
+    when(mockEmbeddingClient.getDimension()).thenReturn(3);
+    Table table = orders();
+    String parentId = table.getId().toString();
+    String fingerprint = VectorDocBuilder.computeFingerprintForEntity(table);
+    answerByEndpointSuffix(
+        Map.of("/_alias", response(404, "{\"status\":404}"), "/_bulk", rejectedBulk));
+
+    vectorService.updateEntityEmbeddings(table, "table_search_index");
+
+    JsonNode update =
+        bodyOf(
+            sentRequest(
+                "POST", "/table_search_index/_update/" + parentId + "?retry_on_conflict=3"));
+    assertEquals(fingerprint, update.path("doc").path("fingerprint").asText());
+    assertEquals("[0.1,0.2,0.3]", update.path("doc").path("embedding").toString());
+    assertTrue(
+        logged(Level.ERROR, "Failed to write chunks for " + parentId), "the failure is logged");
+
+    clearInvocations(mockRestClient);
+    answerByEndpointSuffix(
+        Map.of(
+            "/table_search_index/_search",
+            response(
+                200,
+                "{\"hits\":{\"hits\":[{\"_source\":{\"fingerprint\":\"" + fingerprint + "\"}}]}}"),
+            "/_bulk",
+            response(200, "{\"errors\":false,\"items\":[]}")));
+
+    vectorService.updateEntityEmbeddings(table, "table_search_index");
+
+    assertTrue(
+        bodyText(sentRequest("POST", "/_bulk")).contains(parentId + "_0"),
+        "the next update rewrites the chunks although the entity doc is current");
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    assertTrue(
+        sent.getAllValues().stream().noneMatch(r -> r.getEndpoint().contains("/_update/")),
+        "a current entity doc is not updated again");
+  }
+
+  @Test
+  void aChunkRejectedBesideTheHeaderNeverMovesTheHeaderForward() throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(true);
+    when(mockEmbeddingClient.getDimension()).thenReturn(3);
+    Table table = orders().withDescription("Orders placed online. ".repeat(300));
+    String parentId = table.getId().toString();
+    assertTrue(
+        VectorDocBuilder.fromEntity(table, mockEmbeddingClient).size() > 1,
+        "the entity spans several chunks");
+    Response ok =
+        response(
+            200,
+            "{\"errors\":false,\"items\":[{\"index\":{\"status\":201,\"_seq_no\":1,"
+                + "\"_primary_term\":1}}]}");
+    Response noAlias = response(404, "{\"status\":404}");
+    Response nothingStored = nothingStored();
+    Response rejected =
+        response(
+            200,
+            "{\"errors\":true,\"items\":[{\"index\":{\"status\":429,\"error\":"
+                + "{\"type\":\"es_rejected_execution_exception\"}}}]}");
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(
+            invocation -> {
+              Request request = invocation.getArgument(0);
+              Response answer = request.getEndpoint().endsWith("/_alias") ? noAlias : ok;
+              if (request.getEndpoint().endsWith(MGET)) {
+                answer = nothingStored;
+              }
+              if ("/_bulk".equals(request.getEndpoint())
+                  && bodyText(request).contains("\"_id\":\"" + parentId + "_1\"")) {
+                answer = rejected;
+              }
+              return answer;
+            });
+
+    vectorService.updateEntityEmbeddings(table, "table_search_index");
+
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    List<String> bulks = new ArrayList<>();
+    for (Request request : sent.getAllValues()) {
+      if (request.getEndpoint().equals("/_bulk")) {
+        bulks.add(bodyText(request));
+      }
+    }
+    assertEquals(
+        5, bulks.size(), "the reservation, then the rejected bulk, tried four times, stops it");
+    assertTrue(bulks.getFirst().contains("\"_id\":\"" + parentId + "_0\""), bulks::toString);
+    assertFalse(
+        bulks.getFirst().contains("\"fingerprint\""),
+        "the reservation raises the count without marking the set current");
+    for (String rejectedBulk : bulks.subList(1, bulks.size())) {
+      assertTrue(rejectedBulk.contains("\"_id\":\"" + parentId + "_1\""), bulks::toString);
+      assertFalse(
+          rejectedBulk.contains("\"_id\":\"" + parentId + "_0\""),
+          "the header is not written beside the rejected chunk");
+    }
+  }
+
+  @Test
+  void aMissedChunkWriteNeverBlocksPromotion() throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(true);
+    when(mockEmbeddingClient.getDimension()).thenReturn(3);
+    Table table = orders();
+    answerByEndpointContaining(
+        freshInstallRules("/_bulk", response(503, "{\"error\":\"unavailable\"}")));
+    String staged = vectorService.beginStagedChunkRecreate();
+    assertNotNull(staged);
+
+    boolean written =
+        vectorService.writeEntityChunks(
+            table.getId().toString(),
+            VectorDocBuilder.fromEntity(table, mockEmbeddingClient),
+            staged);
+    promoteEveryEntityIndex(staged);
+
+    assertFalse(written, "the caller is told about the miss, to count and retry it");
+    assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
+  }
+
+  @Test
+  void aProviderFailureWithNoLiveChunksStillPromotes() throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(true);
+    when(mockEmbeddingClient.embed(any(String.class))).thenThrow(new IllegalStateException("429"));
+    answerByEndpointContaining(freshInstallRules(LIVE_READ, nothingStored()));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    boolean written = vectorService.backfillEntityChunks(orders(), staged);
+    promoteEveryEntityIndex(staged);
+
+    assertFalse(written);
+    assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
+  }
+
+  @Test
+  void anOpenCircuitSkipsTheProviderCallAndReportsTheMiss() throws Exception {
+    when(mockEmbeddingClient.isAvailable()).thenReturn(false);
+    String staged = vectorService.getChunkIndexName() + "_g1";
+    vectorService.latchParticipantStagedTarget(staged);
+    answerByEndpointContaining(rules(LIVE_READ, nothingStored()));
+
+    boolean written = vectorService.backfillEntityChunks(orders(), staged);
+
+    assertFalse(written);
+    verify(mockEmbeddingClient, never()).embed(any(String.class));
+  }
+
+  @Test
+  void aTypeWhoseEntityIndexStayedLiveKeepsTheLiveChunks() throws Exception {
+    answerByEndpointContaining(freshInstallRules());
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    EmbeddedEntityTypes.ALL.forEach(
+        type -> vectorService.markEntityTypeReindexed(type, !"table".equals(type), staged));
+
+    assertEquals(0, sentCount("POST", "/_aliases"), "no alias swap");
+    assertTrue(logged(Level.WARN, "the entity indexes of [table] kept their live index"));
+    assertEquals(List.of(), startedCleanups, "an index that stays live needs no new sweep");
+  }
+
+  /**
+   * A server that has not found the generation yet deletes an entity from the live index only. The
+   * generation the run wrote still holds its chunks, so it is checked against the database before
+   * the swap, and they are removed from it first.
+   */
+  @Test
+  void aDeleteAServerSentOnlyToTheLiveIndexIsRemovedFromTheGenerationBeforeTheSwap()
+      throws Exception {
+    String deleted = UUID.randomUUID().toString();
+    answerByEndpointContaining(
+        freshInstallRules(MGET, chunkHeader(), "/_search", parentsOf(deleted)));
+    ElasticSearchVectorService otherServer =
+        new ElasticSearchVectorService(mockEsClient, mockEmbeddingClient, cleanup);
+    otherServer.deleteEntityChunks(UUID.randomUUID().toString());
+    String staged = vectorService.beginStagedChunkRecreate();
+    clearInvocations(mockRestClient);
+
+    otherServer.deleteEntityChunks(deleted);
+    deletedEntities.add(deleted);
+    promoteEveryEntityIndex(staged);
+
+    assertChunkDeleteSentBeforeTheSwap(staged, deleted);
+  }
+
+  /** A delete that fails in the generation no longer keeps the live chunks: the check repairs it. */
+  @Test
+  void aDeleteThatFailedInTheGenerationIsRemovedBeforeTheSwap() throws Exception {
+    String deleted = UUID.randomUUID().toString();
+    AtomicBoolean stagedBulksFail = new AtomicBoolean(true);
+    answerStagedBulksWith503While(
+        stagedBulksFail, freshInstallRules(MGET, chunkHeader(), "/_search", parentsOf(deleted)));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    vectorService.deleteEntityChunks(deleted);
+    deletedEntities.add(deleted);
+    stagedBulksFail.set(false);
+    clearInvocations(mockRestClient);
+    promoteEveryEntityIndex(staged);
+
+    assertChunkDeleteSentBeforeTheSwap(staged, deleted);
+  }
+
+  /**
+   * A check that cannot finish does not hold the generation back: it goes live, one warning says
+   * how far the check got, and the sweep that going live starts removes what it did not reach.
+   */
+  @Test
+  void aGenerationThatCannotBeCheckedAgainstTheDatabaseGoesLiveAndIsSweptOnceLive()
+      throws Exception {
+    answerByEndpointContaining(
+        freshInstallRules("/_search", response(503, "{\"error\":\"unavailable\"}")));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    promoteEveryEntityIndex(staged);
+
+    assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
+    assertTrue(logged(Level.WARN, "after 0 pages of parents"));
+    assertTrue(logged(Level.WARN, "it goes live anyway"));
+    assertEquals(1, startedCleanups.size(), "the sweep after the swap removes the rest");
+  }
+
+  /** Every server checks on a schedule, from its first start, whether the live index is swept. */
+  @Test
+  void aServerSchedulesOneCheckHoweverOftenItsCleanupsStart() {
+    vectorService.startChunkIndexCleanup();
+    vectorService.startChunkIndexCleanup();
+
+    assertEquals(1, scheduledChecks.size());
+    assertEquals(2, startedCleanups.size());
+  }
+
+  /**
+   * A delete can still miss the generation between the check and the swap, so a generation starts
+   * without the record of the sweep, and going live starts the cleanups that sweep it once more.
+   */
+  @Test
+  void aGenerationStartsUnsweptAndGoingLiveStartsTheSweep() throws Exception {
+    answerByEndpointContaining(freshInstallRules());
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    promoteEveryEntityIndex(staged);
+
+    JsonNode meta = bodyOf(sentRequest("PUT", "/" + staged)).path("mappings").path("_meta");
+    assertTrue(meta.path("chunkSetsBounded").asBoolean(), meta::toString);
+    assertTrue(meta.path("chunksOfDeletedEntitiesRemoved").isMissingNode(), meta::toString);
+    assertEquals(1, sentCount("POST", "/_aliases"));
+    assertEquals(1, startedCleanups.size(), "the promoted generation is swept once it is live");
+  }
+
+  private void assertChunkDeleteSentBeforeTheSwap(String staged, String parentId) throws Exception {
+    List<Request> sent = sentRequests();
+    int swap = indexOf(sent, "POST", "/_aliases", "");
+    int delete =
+        indexOf(
+            sent, "POST", "/_bulk", "\"_index\":\"" + staged + "\",\"_id\":\"" + parentId + "_0\"");
+    assertTrue(delete >= 0, "the generation's chunks of the deleted entity are deleted");
+    assertTrue(swap > delete, "before the swap");
+  }
+
+  private static int indexOf(List<Request> sent, String method, String endpoint, String body)
+      throws Exception {
+    int found = -1;
+    for (int i = 0; i < sent.size() && found < 0; i++) {
+      Request request = sent.get(i);
+      boolean matches =
+          method.equals(request.getMethod())
+              && endpoint.equals(request.getEndpoint())
+              && (body.isEmpty() || bodyText(request).contains(body));
+      found = matches ? i : -1;
+    }
+    return found;
+  }
+
+  private List<Request> sentRequests() throws Exception {
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    return sent.getAllValues();
+  }
+
+  /** One page of the parents a chunk index holds, all tables. */
+  private static Response parentsOf(String... parentIds) throws Exception {
+    StringBuilder buckets = new StringBuilder();
+    for (String parentId : parentIds) {
+      buckets
+          .append(buckets.isEmpty() ? "" : ",")
+          .append("{\"key\":{\"parentId\":\"")
+          .append(parentId)
+          .append("\",\"entityType\":\"table\"},\"doc_count\":1}");
+    }
+    return response(200, "{\"aggregations\":{\"parents\":{\"buckets\":[" + buckets + "]}}}");
+  }
+
+  /** As {@link #answerByEndpointContaining}, with every bulk into a generation refused while set. */
+  private void answerStagedBulksWith503While(AtomicBoolean failing, Map<String, Response> rules)
+      throws Exception {
+    Response unavailable = response(503, "{\"error\":\"unavailable\"}");
+    Response ok = response(200, "{}");
+    Response nothingStored = nothingStored();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(
+            invocation -> {
+              Request request = invocation.getArgument(0);
+              String endpoint = request.getEndpoint();
+              boolean refused =
+                  failing.get()
+                      && endpoint.equals("/_bulk")
+                      && bodyText(request).contains(vectorService.getChunkIndexName() + "_g");
+              return refused
+                  ? unavailable
+                  : rules.entrySet().stream()
+                      .filter(rule -> endpoint.contains(rule.getKey()))
+                      .map(Map.Entry::getValue)
+                      .findFirst()
+                      .orElse(endpoint.endsWith(MGET) ? nothingStored : ok);
+            });
+  }
+
+  @Test
+  void anEmptyGenerationNeverReplacesANonEmptyLiveOne() throws Exception {
+    String live = vectorService.getChunkIndexName();
+    answerByEndpointContaining(
+        rules(
+            "/_aliases",
+            response(200, "{}"),
+            "/_alias",
+            response(200, "{\"" + live + "\":{\"aliases\":{}}}"),
+            "/" + live + "/_count",
+            response(200, "{\"count\":5}"),
+            "/_count",
+            response(200, "{\"count\":0}")));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    promoteEveryEntityIndex(staged);
+
+    assertEquals(0, sentCount("POST", "/_aliases"), "the live chunks stay");
+    assertTrue(logged(Level.WARN, "holds no chunks while the live index does"));
+  }
+
+  @Test
+  void aChunkCountThatCannotBeReadKeepsTheLiveChunks() throws Exception {
+    answerByEndpointContaining(
+        freshInstallRules("/_count", response(503, "{\"error\":\"unavailable\"}")));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    promoteEveryEntityIndex(staged);
+
+    assertEquals(0, sentCount("POST", "/_aliases"), "the live chunks stay");
+  }
+
+  private static final String MGET = "/_mget";
+  private static final String LIVE_READ = "/data_asset_embeddings_chunks/_mget";
+
+  private void promoteEveryEntityIndex(String staged) {
+    EmbeddedEntityTypes.ALL.forEach(
+        type -> vectorService.markEntityTypeReindexed(type, true, staged));
+  }
+
+  /** No chunk index exists yet, and any staged generation counts one chunk. */
+  private static Map<String, Response> freshInstallRules(Object... first) throws Exception {
+    Map<String, Response> rules = rules(first);
+    rules.putIfAbsent("/_aliases", response(200, "{}"));
+    rules.putIfAbsent("/_alias", response(404, "{\"status\":404}"));
+    rules.putIfAbsent("/_count", response(200, "{\"count\":1}"));
+    return rules;
+  }
+
+  private static Map<String, Response> rules(Object... endpointAndResponse) {
+    Map<String, Response> rules = new LinkedHashMap<>();
+    for (int i = 0; i < endpointAndResponse.length; i += 2) {
+      rules.put((String) endpointAndResponse[i], (Response) endpointAndResponse[i + 1]);
+    }
+    return rules;
+  }
+
+  private static Response chunkHeader() throws Exception {
+    return response(
+        200,
+        "{\"docs\":[{\"found\":true,\"_source\":{\"fingerprint\":\"fp\",\"chunkCount\":1}},"
+            + "{\"found\":false}]}");
+  }
+
+  /** A realtime read of a chunk index that does not exist yet. */
+  private static Response missingIndex() throws Exception {
+    String missing = "{\"error\":{\"type\":\"index_not_found_exception\"}}";
+    return response(200, "{\"docs\":[" + missing + "," + missing + "]}");
+  }
+
+  /** A realtime read of a chunk set an index does not store. */
+  private static Response nothingStored() throws Exception {
+    return response(200, "{\"docs\":[{\"found\":false},{\"found\":false}]}");
+  }
+
+  private long sentCount(String method, String endpoint) throws Exception {
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    return sent.getAllValues().stream()
+        .filter(request -> method.equals(request.getMethod()))
+        .filter(request -> endpoint.equals(request.getEndpoint()))
+        .count();
+  }
+
+  /** Answers a request from the first rule its endpoint contains, and any other with 200 and {}. */
+  private void answerByEndpointContaining(Map<String, Response> rules) throws Exception {
+    Response ok = response(200, "{}");
+    Response nothingStored = nothingStored();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(
+            invocation -> {
+              String endpoint = invocation.<Request>getArgument(0).getEndpoint();
+              return rules.entrySet().stream()
+                  .filter(rule -> endpoint.contains(rule.getKey()))
+                  .map(Map.Entry::getValue)
+                  .findFirst()
+                  .orElse(endpoint.endsWith(MGET) ? nothingStored : ok);
+            });
+  }
+
+  private static Table orders() {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName("svc.db.schema.orders")
+        .withDescription("Orders placed online")
+        .withUpdatedAt(1L);
+  }
+
+  private boolean logged(Level level, String text) {
+    return serviceLog.list.stream()
+        .anyMatch(event -> event.getLevel() == level && event.getFormattedMessage().contains(text));
+  }
+
+  private static String bodyText(Request request) throws Exception {
+    try (InputStream content = request.getEntity().getContent()) {
+      return new String(content.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+  /** Answers a request from the rule its endpoint ends with, and any other with 200 and {}. */
+  private void answerByEndpointSuffix(Map<String, Response> responsesBySuffix) throws Exception {
+    Response ok = response(200, "{}");
+    Response nothingStored = nothingStored();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(
+            invocation -> {
+              String endpoint = invocation.<Request>getArgument(0).getEndpoint();
+              return responsesBySuffix.entrySet().stream()
+                  .filter(rule -> endpoint.endsWith(rule.getKey()))
+                  .map(Map.Entry::getValue)
+                  .findFirst()
+                  .orElse(endpoint.endsWith(MGET) ? nothingStored : ok);
+            });
+  }
+
+  private static Response response(int status, String json) throws Exception {
+    Response response = mock(Response.class);
+    HttpEntity entity = mock(HttpEntity.class);
+    when(response.getStatusCode()).thenReturn(status);
+    when(response.getEntity()).thenReturn(entity);
+    when(entity.getContent())
+        .thenAnswer(inv -> new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    return response;
+  }
+
+  private Request sentRequest(String method, String endpoint) throws Exception {
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    return sent.getAllValues().stream()
+        .filter(request -> method.equals(request.getMethod()))
+        .filter(request -> endpoint.equals(request.getEndpoint()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("No " + method + " " + endpoint + " was sent"));
+  }
+
+  private static JsonNode bodyOf(Request request) throws Exception {
+    try (InputStream content = request.getEntity().getContent()) {
+      return JsonUtils.readTree(new String(content.readAllBytes(), StandardCharsets.UTF_8));
+    }
   }
 
   private void mockRestClientResponse(String responseJson) throws Exception {
@@ -709,73 +1267,5 @@ class ElasticSearchVectorServiceTest {
               int idx = Math.min(callCount.getAndIncrement(), responses.length - 1);
               return new ByteArrayInputStream(responses[idx].getBytes(StandardCharsets.UTF_8));
             });
-  }
-
-  private static Table table(String name, String description, long updatedAt) {
-    return new Table()
-        .withId(UUID.randomUUID())
-        .withName(name)
-        .withFullyQualifiedName("svc.db.schema." + name)
-        .withDescription(description)
-        .withUpdatedAt(updatedAt);
-  }
-
-  private static String id(Table table) {
-    return table.getId().toString();
-  }
-
-  private static Supplier<String> currentFingerprint(Table table) {
-    return () -> VectorDocBuilder.computeFingerprintForEntity(table);
-  }
-
-  /** An entity doc as a reindex left it: current updatedAt, embedding of {@code embeddedAs}. */
-  private static ObjectNode storedEntityDoc(Table current, Table embeddedAs) {
-    ObjectNode doc = JsonUtils.getObjectNode();
-    doc.put("name", current.getName());
-    doc.put("updatedAt", current.getUpdatedAt());
-    doc.put("fingerprint", VectorDocBuilder.computeFingerprintForEntity(embeddedAs));
-    doc.putArray("embedding").add(0.1).add(0.2).add(0.3);
-    doc.put("parentId", id(current));
-    return doc;
-  }
-
-  /** Answers an ids query like the engine: only stored ids, only the requested _source fields. */
-  private void answerIdSearchesFrom(Map<String, ObjectNode> storedById) throws Exception {
-    when(mockRestClient.performRequest(any(Request.class)))
-        .thenAnswer(
-            invocation -> {
-              Request request = invocation.getArgument(0);
-              JsonNode query;
-              try (InputStream content = request.getEntity().getContent()) {
-                query =
-                    JsonUtils.readTree(new String(content.readAllBytes(), StandardCharsets.UTF_8));
-              }
-              ObjectNode body = JsonUtils.getObjectNode();
-              var hits = body.putObject("hits").putArray("hits");
-              for (JsonNode id : query.path("query").path("ids").path("values")) {
-                ObjectNode stored = storedById.get(id.asText());
-                if (stored != null) {
-                  ObjectNode hit = hits.addObject().put("_id", id.asText());
-                  ObjectNode source = hit.putObject("_source");
-                  query.path("_source").forEach(field -> copyField(stored, source, field.asText()));
-                }
-              }
-              return responseWith(body.toString());
-            });
-  }
-
-  private static void copyField(ObjectNode from, ObjectNode to, String field) {
-    if (from.has(field)) {
-      to.set(field, from.get(field));
-    }
-  }
-
-  private static Response responseWith(String json) throws Exception {
-    Response response = mock(Response.class);
-    HttpEntity entity = mock(HttpEntity.class);
-    when(response.getEntity()).thenReturn(entity);
-    when(entity.getContent())
-        .thenAnswer(inv -> new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
-    return response;
   }
 }

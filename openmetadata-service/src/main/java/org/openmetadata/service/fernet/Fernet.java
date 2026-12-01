@@ -19,14 +19,7 @@ import static org.openmetadata.service.exception.CatalogExceptionMessage.FIELD_N
 
 import com.google.common.annotations.VisibleForTesting;
 import com.macasaet.fernet.Key;
-import com.macasaet.fernet.StringValidator;
 import com.macasaet.fernet.Token;
-import com.macasaet.fernet.Validator;
-import java.security.SecureRandom;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.temporal.TemporalAmount;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import lombok.NonNull;
@@ -37,27 +30,16 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 @Slf4j
 public class Fernet {
   private static final Fernet instance = new Fernet();
-  private static final String KEY_SEPARATOR = ",";
-  private static final String SHIPPED_DEFAULT_KEY = "jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=";
   private static final String DEFAULT_KEY_WARNING =
-      "The first Fernet key is the default shipped with OpenMetadata. Set FERNET_KEY to a new key"
-          + " followed by the current one, FERNET_KEY=<new key>,<current key>, so secrets stored"
-          + " with the current key still decrypt.";
+      "The first Fernet key is the default shipped with OpenMetadata. Put a new key first,"
+          + " FERNET_KEY=<new key>,<current key>, then run 'rotate-fernet-key' so stored secrets"
+          + " move to the new key.";
   private static final String NO_KEY_WARNING =
       "No Fernet key is configured, so secrets stored in the database are not encrypted. Set"
           + " FERNET_KEY to a key of your own.";
-  private String fernetKey;
-  private volatile List<Key> cachedKeys;
-  private final SecureRandom secureRandom = new SecureRandom();
+  private volatile KeyRing keyRing = KeyRing.NONE;
   public static final String FERNET_PREFIX = "fernet:";
   public static final String FERNET_NO_ENCRYPTION = "no_encryption_at_rest";
-  private final Validator<String> validator =
-      new StringValidator() {
-        @Override
-        public TemporalAmount getTimeToLive() {
-          return Duration.ofSeconds(Instant.MAX.getEpochSecond());
-        }
-      };
 
   private Fernet() {
     /* Private constructor for singleton */
@@ -79,50 +61,45 @@ public class Fernet {
   @VisibleForTesting
   public void setFernetKey(String fernetKey) {
     if (fernetKey != null) {
-      this.fernetKey = toBase64Url(fernetKey);
-      this.cachedKeys = buildKeys(this.fernetKey);
+      KeyRing parsed = KeyRing.parse(fernetKey);
+      this.keyRing = parsed;
+      LOG.info("Fernet keys: {}", parsed.describe());
     } else {
-      this.fernetKey = null;
-      this.cachedKeys = null;
+      this.keyRing = KeyRing.NONE;
     }
   }
 
-  private static String toBase64Url(String base64) {
-    return base64.replace("/", "_").replace("+", "-").replace("=", "");
+  KeyRing keyRing() {
+    return keyRing;
   }
 
-  private static List<Key> buildKeys(String fernetKey) {
-    return Arrays.stream(fernetKey.split(KEY_SEPARATOR)).map(Key::new).toList();
-  }
-
+  /** The configured keys, primary first, or null when no key is set. */
   public List<Key> getCachedKeys() {
-    return cachedKeys;
+    KeyRing ring = keyRing;
+    return ring.size() == 0 ? null : ring.keys();
   }
 
   public boolean isKeyDefined() {
-    return fernetKey != null;
+    return keyRing.size() > 0;
   }
 
   /** Why the configured keys do not protect stored secrets, when they do not. */
   public Optional<String> getKeyWarning() {
-    String warning = isKeyDefined() ? null : NO_KEY_WARNING;
-    if (isKeyDefined() && isPrimaryKeyTheShippedDefault()) {
+    KeyRing ring = keyRing;
+    String warning = ring.size() == 0 ? NO_KEY_WARNING : null;
+    if (ring.isPrimaryTheShippedDefault()) {
       warning = DEFAULT_KEY_WARNING;
     }
     return Optional.ofNullable(warning);
-  }
-
-  private boolean isPrimaryKeyTheShippedDefault() {
-    return toBase64Url(SHIPPED_DEFAULT_KEY).equals(fernetKey.split(KEY_SEPARATOR)[0]);
   }
 
   public String encrypt(@NonNull String secret) {
     if (secret.startsWith(FERNET_PREFIX)) {
       throw new IllegalArgumentException(FIELD_ALREADY_TOKENIZED);
     }
-    if (isKeyDefined()) {
-      Key key = cachedKeys.getFirst();
-      return FERNET_PREFIX + Token.generate(secureRandom, key, secret).serialise();
+    KeyRing ring = keyRing;
+    if (ring.size() > 0) {
+      return ring.seal(secret);
     }
     throw new IllegalArgumentException(FERNET_KEY_NULL);
   }
@@ -132,13 +109,14 @@ public class Fernet {
   }
 
   public String decrypt(String tokenized) {
-    if (!isKeyDefined()) {
+    KeyRing ring = keyRing;
+    if (ring.size() == 0) {
       throw new IllegalArgumentException(FERNET_KEY_NULL);
     }
     if (tokenized != null && tokenized.startsWith(FERNET_PREFIX)) {
       String str = tokenized.split(FERNET_PREFIX, 2)[1];
       Token token = Token.fromString(str);
-      return token.validateAndDecrypt(cachedKeys, validator);
+      return token.validateAndDecrypt(ring.keys(), KeyRing.NEVER_EXPIRES);
     }
     throw new IllegalArgumentException(FIELD_NOT_TOKENIZED);
   }
@@ -148,14 +126,15 @@ public class Fernet {
    * with an older key of a rotation list does not decrypt here.
    */
   public String decryptWithPrimaryKey(String tokenized) {
-    if (!isKeyDefined()) {
+    KeyRing ring = keyRing;
+    if (ring.size() == 0) {
       throw new IllegalArgumentException(FERNET_KEY_NULL);
     }
     if (!isTokenized(tokenized)) {
       throw new IllegalArgumentException(FIELD_NOT_TOKENIZED);
     }
     Token token = Token.fromString(tokenized.split(FERNET_PREFIX, 2)[1]);
-    return token.validateAndDecrypt(cachedKeys.getFirst(), validator);
+    return token.validateAndDecrypt(ring.keys().getFirst(), KeyRing.NEVER_EXPIRES);
   }
 
   /** Decrypts value without throwing an Exception in case it is not a Fernet encrypted value */

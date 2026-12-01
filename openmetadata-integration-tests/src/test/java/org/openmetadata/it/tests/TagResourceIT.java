@@ -77,6 +77,12 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     supportsListHistoryByTimestamp = true;
   }
 
+  /** The tag picker searches this index, so a deleted tag must leave it. */
+  @Test
+  void test_hardDeletedTag_leavesTheTagSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
@@ -2680,5 +2686,29 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                       + "' on table search doc but found "
                       + tagFqns);
             });
+  }
+
+  /** Rename, then edit the description in the same session: the rename survives consolidation. */
+  @Test
+  void test_renameAndUpdateDescriptionConsolidation(final TestNamespace ns) {
+    final Tag entity = createEntity(createMinimalRequest(ns));
+    final Tag updated = renameThenUpdateDescription(entity, "renamed_" + ns.uniqueShortId(), 1);
+    assertEquals(
+        updated.getFullyQualifiedName(),
+        getEntityByName(updated.getFullyQualifiedName()).getFullyQualifiedName());
+  }
+
+  /** Three rename + description cycles in one session each resolve by the latest FQN. */
+  @Test
+  void test_multipleRenamesWithUpdatesConsolidation(final TestNamespace ns) {
+    Tag entity = createEntity(createMinimalRequest(ns));
+    for (int cycle = 1; cycle <= 3; cycle++) {
+      final String previousFqn = entity.getFullyQualifiedName();
+      entity =
+          renameThenUpdateDescription(entity, "renamed_" + cycle + "_" + ns.uniqueShortId(), cycle);
+      assertEquals(entity.getName(), getEntityByName(entity.getFullyQualifiedName()).getName());
+      assertThrows(
+          Exception.class, () -> getEntityByName(previousFqn), "Old FQN no longer resolves");
+    }
   }
 }

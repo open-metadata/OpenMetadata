@@ -38,10 +38,12 @@ import static org.openmetadata.service.migration.utils.v210.OntologyConceptBindi
 import static org.openmetadata.service.migration.utils.v210.OntologyMigration.migrateRelationshipTypes;
 import static org.openmetadata.service.migration.utils.v210.SearchAggregationFieldRepair.repairFieldNamesAggregations;
 import static org.openmetadata.service.migration.utils.v210.SearchTermBoostRepair.repairTermBoostSettings;
+import static org.openmetadata.service.migration.utils.v210.ServiceLineagePipelineHopRepairMigration.repairPipelineServiceHopRefcounts;
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v208.DataProductDomainContainmentRepair;
+import org.openmetadata.service.migration.utils.v209.ServiceVersionSecretsMasking;
 import org.openmetadata.service.migration.utils.v210.AlertBacklogMigration;
 import org.openmetadata.service.migration.utils.v210.AppCreatedAlerts;
 import org.openmetadata.service.migration.utils.v210.AuthenticationSecretsEncryptionMigration;
@@ -61,6 +63,7 @@ import org.openmetadata.service.migration.utils.v210.MicroStrategyChartRename;
 import org.openmetadata.service.migration.utils.v210.MigrationUtil;
 import org.openmetadata.service.migration.utils.v210.ODCSCustomPropertiesMigration;
 import org.openmetadata.service.migration.utils.v210.OntologyRolesMigration;
+import org.openmetadata.service.migration.utils.v210.ServiceLineagePipelineHopRepairMigration;
 import org.openmetadata.service.migration.utils.v210.TaskFieldPathMigration;
 import org.openmetadata.service.migration.utils.v210.UnsupportedNotificationTemplates;
 import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
@@ -148,6 +151,17 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         LineageEdgePipelineCleanupMigration.STEP_NAME,
         () -> clearNonPipelineEdgePipelines(handle, POSTGRES));
+    // The v1126/v1131 backfill wrote pipeline-service hop rows with a hard-coded assetEdges=1
+    // instead of the count of contributing child edges, so the first delete of any one contributor
+    // removed the hop while the other children still needed it. The v2.0.3 repair skipped
+    // pipeline-service pairs, so already-upgraded instances keep the wrong count. Recompute it
+    // from the child edges themselves (a fixed point). DB-agnostic, so it also runs on MySQL.
+    // Idempotent.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ServiceLineagePipelineHopRepairMigration.STEP_NAME,
+        () -> repairPipelineServiceHopRefcounts(collectionDAO));
     runOnce(
         migrationDAO,
         getVersion(),
@@ -235,5 +249,12 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         ContextFileFqnRepair.STEP_NAME,
         () -> ContextFileFqnRepair.repairAll(handle, POSTGRES));
+    // A database that recorded 2.1.0 before the 2.0.9 masking step existed never runs 2.0.9's data
+    // migration again, so the plain text secrets in its service version history are masked here.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ServiceVersionSecretsMasking.STEP_NAME,
+        () -> ServiceVersionSecretsMasking.maskPlainTextSecrets(handle, POSTGRES));
   }
 }
