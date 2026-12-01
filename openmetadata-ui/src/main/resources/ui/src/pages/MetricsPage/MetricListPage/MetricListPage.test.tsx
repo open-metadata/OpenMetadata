@@ -19,7 +19,9 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { PAGE_SIZE_BASE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   EntityStatus,
@@ -126,6 +128,19 @@ jest.mock('@openmetadata/ui-core-components', () => {
       onClick={onPress as React.MouseEventHandler<HTMLButtonElement>}>
       {children as React.ReactNode}
     </button>
+  );
+  const ButtonUtility = ({
+    isDisabled,
+    icon: _icon,
+    size: _size,
+    tooltip,
+    ...props
+  }: Record<string, unknown>) => (
+    <button
+      aria-label={tooltip as string | undefined}
+      {...props}
+      disabled={Boolean(isDisabled)}
+    />
   );
   const Card = ({
     children,
@@ -318,6 +333,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
       <nav>{items.map(({ label }) => label).join(' / ')}</nav>
     ),
     Button,
+    ButtonUtility,
     PageLayout: Object.assign(
       ({
         children,
@@ -374,6 +390,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Checkbox: ({
       'aria-label': ariaLabel,
       'data-testid': dataTestId,
+      isDisabled,
       isSelected,
       onChange,
     }: Record<string, unknown>) => (
@@ -381,6 +398,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
         aria-checked={Boolean(isSelected)}
         aria-label={ariaLabel as string}
         data-testid={dataTestId as string}
+        disabled={Boolean(isDisabled)}
         role="checkbox"
         onClick={() =>
           (onChange as ((selected: boolean) => void) | undefined)?.(!isSelected)
@@ -429,6 +447,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     }) => (isOpen ? <>{children}</> : null),
     Skeleton: () => <div data-testid="skeleton" />,
     Dot: () => <span data-testid="dot" />,
+    Divider: () => <div role="separator" />,
     Table,
     FeaturedIcon: ({
       children,
@@ -455,6 +474,36 @@ jest.mock('@openmetadata/ui-core-components', () => {
     ),
   };
 });
+
+jest.mock('../../../components/Explore/ExploreQuickFilters', () => ({
+  __esModule: true,
+  default: ({
+    additionalActions,
+    fields,
+    onFieldValueSelect,
+  }: {
+    additionalActions?: ReactNode;
+    fields: Array<{ key: string; label: string }>;
+    onFieldValueSelect: (field: unknown) => void;
+  }) => (
+    <>
+      {fields.map((field) => (
+        <button
+          data-testid={`quick-filter-${field.key}`}
+          key={field.key}
+          onClick={() =>
+            onFieldValueSelect({
+              ...field,
+              value: [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+            })
+          }>
+          {field.label}
+        </button>
+      ))}
+      {additionalActions}
+    </>
+  ),
+}));
 
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
@@ -548,7 +597,7 @@ const setHierarchy = ({
   mockUseMetricHierarchy.mockImplementation(() => ({
     topLevelNodes,
     buildRows: () => rows,
-    paging: { total, offset: 0, limit: 20 },
+    paging: { total, offset: 0, limit: PAGE_SIZE_BASE },
     isPending,
     isFetching: isPending,
     error,
@@ -991,6 +1040,56 @@ describe('MetricListPage', () => {
     );
   });
 
+  it('filters through the quick filters in the flat view and lists the applied filter', async () => {
+    mockSearchQuery.mockResolvedValue(
+      buildSearchResponse([
+        {
+          id: 'tier-1',
+          name: 'tier_metric',
+          fullyQualifiedName: 'tier_metric',
+        },
+      ])
+    );
+    renderPage();
+    await screen.findByText('net_sales');
+
+    expect(screen.getByTestId('bulk-edit-metric')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('quick-filter-tier.tagFQN'));
+
+    expect(await screen.findByText('tier_metric')).toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        queryFilter: {
+          query: {
+            bool: { must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] },
+          },
+        },
+      })
+    );
+    expect(screen.getByTestId('filter-chip-tier.tagFQN')).toBeInTheDocument();
+    expect(screen.queryByTestId('bulk-edit-metric')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId(`menu-item-${EntityStatus.Rejected}`));
+
+    await waitFor(() =>
+      expect(mockSearchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          queryFilter: {
+            query: {
+              bool: {
+                must: [
+                  { term: { entityStatus: EntityStatus.Rejected } },
+                  { term: { 'tier.tagFQN': 'Tier.Tier1' } },
+                ],
+              },
+            },
+          },
+        })
+      )
+    );
+  });
+
   it('renders full-width group banners, variant controls, and group paging', async () => {
     const groupRow = {
       id: 'group:group-1',
@@ -1060,7 +1159,7 @@ describe('MetricListPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('expands group banners once by default without expanding metric variants or overriding collapse', async () => {
+  it('expands group banners once per page scope without expanding metric variants or overriding collapse', async () => {
     const groupRow = {
       id: 'group:group-1',
       isGroupRow: true,
@@ -1082,7 +1181,7 @@ describe('MetricListPage', () => {
         { row: groupRow, groupId: 'group-1', members: [groupedMetric] },
       ],
     });
-    renderPage();
+    const { rerender } = renderPage();
 
     await waitFor(() =>
       expect(hierarchyActions.expandAll).toHaveBeenCalledTimes(1)
@@ -1108,12 +1207,20 @@ describe('MetricListPage', () => {
         { row: groupRow, groupId: 'group-1', members: [groupedMetric] },
       ],
     });
-    fireEvent.click(cardViewButton);
+    rerender();
 
     expect(hierarchyActions.expandAll).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('metric-group-profitability')).toHaveAttribute(
       'aria-expanded',
       'false'
+    );
+
+    // Card view pages at a different size, and useMetricHierarchy clears expansion when the size
+    // changes, so the default expansion is applied again for the new scope.
+    fireEvent.click(cardViewButton);
+
+    await waitFor(() =>
+      expect(hierarchyActions.expandAll).toHaveBeenCalledTimes(2)
     );
   });
 
@@ -1168,27 +1275,89 @@ describe('MetricListPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('uses normal top-level pagination and clears selection between pages', async () => {
+  it('uses normal top-level pagination and keeps selection between pages', async () => {
+    const pageTwoMetric = {
+      id: 'metric-2',
+      name: 'gross_margin',
+      fullyQualifiedName: 'gross_margin',
+    };
     setHierarchy({ total: 41 });
     renderPage();
     fireEvent.click(await screen.findByTestId('select-metric-1'));
 
     expect(screen.getByText(/1 label.selected-lowercase/)).toBeInTheDocument();
 
+    setHierarchy({
+      rows: [pageTwoMetric],
+      topLevelNodes: [{ row: pageTwoMetric }],
+      total: 41,
+    });
     fireEvent.click(screen.getByTestId('metric-page-next'));
 
     await waitFor(() =>
       expect(mockUseMetricHierarchy).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 2, pageSize: 20, query: '' })
+        expect.objectContaining({
+          page: 2,
+          pageSize: PAGE_SIZE_BASE,
+          query: '',
+        })
       )
     );
 
-    expect(
-      screen.queryByText(/1 label.selected-lowercase/)
-    ).not.toBeInTheDocument();
+    expect(await screen.findByTestId('select-metric-2')).toBeInTheDocument();
+    expect(screen.getByText(/1 label.selected-lowercase/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('select-metric-2'));
+
+    expect(screen.getByText(/2 label.selected-lowercase/)).toBeInTheDocument();
+
+    (getMetricParentIds as jest.Mock).mockResolvedValueOnce(new Map());
+    fireEvent.click(screen.getByTestId('bulk-delete-metric'));
+
+    expect(screen.getAllByText(/2 label.selected-lowercase/)).toHaveLength(2);
+
+    fireEvent.click(screen.getByTestId('confirm-button'));
+
+    await waitFor(() => expect(hierarchyActions.reset).toHaveBeenCalled());
+
+    expect(getMetricParentIds).toHaveBeenCalledWith(['metric-1']);
+    expect(mockDeleteMetric).toHaveBeenCalledTimes(2);
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-1', true);
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-2', true);
   });
 
-  it('prunes hidden child selections when their group is collapsed', async () => {
+  it.each([
+    ['table', 'select-metric-1'],
+    ['card', 'select-metric-card-metric-1'],
+  ])(
+    'does not let stale rows be ticked in %s view while a filtered search is still loading',
+    async (viewMode, checkboxTestId) => {
+      mockSearchQuery.mockResolvedValue(buildSearchResponse([rootMetric]));
+      renderPage();
+      await screen.findByText('net_sales');
+      if (viewMode === 'card') {
+        fireEvent.click(screen.getByTestId('metric-card-view-button'));
+      }
+      fireEvent.click(screen.getByTestId(`menu-item-${EntityStatus.Rejected}`));
+
+      expect(await screen.findByTestId(checkboxTestId)).toBeEnabled();
+
+      mockSearchQuery.mockReturnValue(new Promise(() => undefined));
+      fireEvent.change(screen.getByTestId('metric-search'), {
+        target: { value: 'sales' },
+      });
+
+      await waitFor(() =>
+        expect(mockSearchQuery).toHaveBeenLastCalledWith(
+          expect.objectContaining({ query: 'sales' })
+        )
+      );
+
+      expect(await screen.findByTestId(checkboxTestId)).toBeDisabled();
+    }
+  );
+
+  it('keeps hidden child selections when their group is collapsed', async () => {
     const groupRow = {
       id: 'group:group-1',
       isGroupRow: true,
@@ -1225,12 +1394,13 @@ describe('MetricListPage', () => {
     fireEvent.click(screen.getByTestId('metric-card-view-button'));
 
     await waitFor(() =>
-      expect(
-        screen.queryByText(/1 label.selected-lowercase/)
-      ).not.toBeInTheDocument()
+      expect(mockUseMetricHierarchy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1 })
+      )
     );
 
-    expect(screen.queryByTestId('bulk-delete-metric')).not.toBeInTheDocument();
+    expect(screen.getByText(/1 label.selected-lowercase/)).toBeInTheDocument();
+    expect(screen.getByTestId('bulk-delete-metric')).toBeInTheDocument();
   });
 
   it('passes filtered and selected scopes to bulk edit', async () => {

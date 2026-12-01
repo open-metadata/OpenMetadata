@@ -597,14 +597,17 @@ public class ContainerRepository extends EntityRepository<Container> {
   }
 
   @Override
+  public Fields getPolicyTagFields() {
+    return getOnlySupportedFields("tags,dataModel");
+  }
+
+  @Override
   public List<TagLabel> getAllTags(EntityInterface<?> entity) {
     List<TagLabel> allTags = new ArrayList<>();
     Container container = (Container) entity;
     EntityUtil.mergeTags(allTags, container.getTags());
     if (container.getDataModel() != null) {
-      for (Column column : listOrEmpty(container.getDataModel().getColumns())) {
-        EntityUtil.mergeTags(allTags, column.getTags());
-      }
+      EntityUtil.mergeColumnTags(allTags, container.getDataModel().getColumns());
     }
     return allTags;
   }
@@ -667,7 +670,10 @@ public class ContainerRepository extends EntityRepository<Container> {
     String nameLike = buildNameLikeBind(search);
     boolean hasSearch = !"%".equals(nameLike);
 
-    ChildrenPageCache pageCache = hasSearch ? null : CacheBundle.getChildrenPageCache();
+    ChildrenPageCache pageCache =
+        (!hasSearch && isCacheableEntityType(CONTAINER))
+            ? CacheBundle.getChildrenPageCache()
+            : null;
     if (pageCache != null) {
       ResultList<Container> cached;
       try (var ignored = RequestLatencyContext.phase("listChildrenCacheGet")) {
@@ -777,7 +783,8 @@ public class ContainerRepository extends EntityRepository<Container> {
    * need to issue one parent fetch per breadcrumb level.
    */
   public List<EntityReference> getAncestors(String fqn) {
-    AncestorsCache ancestorsCache = CacheBundle.getAncestorsCache();
+    AncestorsCache ancestorsCache =
+        isCacheableEntityType(CONTAINER) ? CacheBundle.getAncestorsCache() : null;
     if (ancestorsCache != null) {
       List<String> cachedFqns = ancestorsCache.getFqns(CONTAINER, fqn);
       if (cachedFqns != null) {
@@ -838,7 +845,7 @@ public class ContainerRepository extends EntityRepository<Container> {
       return Collections.emptyList();
     }
 
-    var entityCache = CacheBundle.getCachedEntityDao();
+    var entityCache = isCacheableEntityType(CONTAINER) ? CacheBundle.getCachedEntityDao() : null;
     Map<String, EntityReference> byFqn = new HashMap<>();
     List<String> misses = new ArrayList<>();
 
@@ -1302,7 +1309,9 @@ public class ContainerRepository extends EntityRepository<Container> {
 
       daoCollection.containerDAO().updateFqn(oldFqn, newFqn);
 
-      daoCollection.tagUsageDAO().deleteTagsByTarget(oldFqn);
+      // The container's pending labels move with it; its shown labels are written again below.
+      daoCollection.tagUsageDAO().deleteShownTagsByTarget(oldFqn);
+      daoCollection.tagUsageDAO().updateTargetFQNHash(oldFqn, newFqn);
       List<TagLabel> updatedTags = listOrEmpty(updated.getTags());
       if (!updatedTags.isEmpty()) {
         updatedTags = new ArrayList<>(updatedTags);

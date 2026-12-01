@@ -17,7 +17,7 @@ import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { compare, Operation as FastJsonPatchOperation } from 'fast-json-patch';
 import { get, isEmpty, isUndefined } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
@@ -26,6 +26,7 @@ import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { EntityReference, Type } from '../../../generated/entity/type';
 import { PipelineViewMode } from '../../../generated/settings/settings';
 import { TagLabel } from '../../../generated/tests/testCase';
+import { Include } from '../../../generated/type/include';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { LineageData } from '../../../interface/lineage.interface';
 import { EntityData } from '../../../pages/TasksPage/TasksPage.interface';
@@ -87,6 +88,7 @@ import {
   patchStoredProceduresDetails,
 } from '../../../rest/storedProceduresAPI';
 import {
+  getColumnByFQN,
   getTableDetailsByFQN,
   patchTableDetails,
   updateTableColumn,
@@ -112,50 +114,48 @@ import CustomPropertiesSection from './CustomPropertiesSection/CustomPropertiesS
 import DataQualityTab from './DataQualityTab/DataQualityTab';
 import './entity-summary-panel.less';
 import {
+  TRANSPARENT_PANEL_PATHS,
+  USER_ASSETS_PANEL_PATH,
+} from './EntitySummaryPanel.constants';
+import {
   EntitySummaryPanelProps,
   SearchSourceDetails,
 } from './EntitySummaryPanel.interface';
 import LineageTabContent from './LineageTab/LineageTabContent';
 
-type EntityFetchResolution =
-  | { immediate: true }
-  | { immediate: false; promise: Promise<object> | null };
-
 // Picks how to populate the panel for `entityType`: a dedicated fetch-by-fqn
-// call when one is registered, the search-hit data as-is for tableColumn
-// (it has no standalone API), a fields-scoped fetch for knowledge pages, or
+// call when one is registered, the column API for tableColumn (the search hit
+// goes stale after an edit), a fields-scoped fetch for knowledge pages, or
 // the generic `owners,domains,tags,extension` fetch otherwise.
 const resolveEntityFetch = (
   entityType: EntityType,
   fqn: string,
   entityFetchMap: Record<string, (fqn: string) => Promise<object>>
-): EntityFetchResolution => {
+): Promise<object> | null => {
   const fetchFn = entityFetchMap[entityType];
   if (fetchFn) {
-    return { immediate: false, promise: fetchFn(fqn) };
+    return fetchFn(fqn);
   }
   if (entityType === EntityType.TABLE_COLUMN) {
-    return { immediate: true };
+    return getColumnByFQN(fqn, {
+      entityType: EntityType.TABLE,
+      fields: 'tags,extension',
+      include: Include.All,
+    });
   }
   if (entityType === EntityType.KNOWLEDGE_PAGE) {
-    return {
-      immediate: false,
-      promise: entityUtilClassBase.getEntityByFqn(
-        entityType,
-        fqn,
-        'owners,domains,tags'
-      ),
-    };
-  }
-
-  return {
-    immediate: false,
-    promise: entityUtilClassBase.getEntityByFqn(
+    return entityUtilClassBase.getEntityByFqn(
       entityType,
       fqn,
-      'owners,domains,tags,extension'
-    ),
-  };
+      'owners,domains,tags'
+    );
+  }
+
+  return entityUtilClassBase.getEntityByFqn(
+    entityType,
+    fqn,
+    'owners,domains,tags,extension'
+  );
 };
 
 interface FetchedEntityData {
@@ -455,39 +455,49 @@ export default function EntitySummaryPanel({
     };
   }, []);
 
+  const latestFetchFqnRef = useRef<string>();
+
   const fetchEntityData = useCallback(async () => {
     if (!entityDetails?.details?.fullyQualifiedName || !entityType) {
       return;
     }
 
+    const fqn = entityDetails.details.fullyQualifiedName;
+    latestFetchFqnRef.current = fqn;
+    // A slower response for a previously selected entity must not overwrite
+    // the current one; a later edit would be diffed against the wrong data.
+    const isStale = () => latestFetchFqnRef.current !== fqn;
+
     setIsEntityDataLoading(true);
     try {
-      const fqn = entityDetails.details.fullyQualifiedName;
-      const resolution = resolveEntityFetch(entityType, fqn, entityFetchMap);
+      const entityPromise = resolveEntityFetch(entityType, fqn, entityFetchMap);
 
-      if (resolution.immediate) {
+      if (!entityPromise) {
         setEntityData(entityDetails.details as EntityData);
-        setIsEntityDataLoading(false);
 
         return;
       }
 
-      const entityPromise = resolution.promise;
-
-      if (entityPromise) {
-        const data = (await entityPromise) as FetchedEntityData;
-        setEntityData(mergeEntityData(data, entityDetails.details));
-      } else {
-        // For entity types without a dedicated API (like tableColumn),
-        // use the search index data directly. The search index already
-        // contains all necessary fields (service, database, schema, table, etc.)
-        const searchData = entityDetails.details as EntityData;
-        setEntityData(searchData);
+      const data = (await entityPromise) as FetchedEntityData;
+      if (isStale()) {
+        return;
       }
+
+      // The column API returns only the column; the search hit carries its
+      // table/schema/service context, so overlay the fresh column onto it.
+      setEntityData(
+        entityType === EntityType.TABLE_COLUMN
+          ? ({ ...entityDetails.details, ...data } as EntityData)
+          : mergeEntityData(data, entityDetails.details)
+      );
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (!isStale()) {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsEntityDataLoading(false);
+      if (!isStale()) {
+        setIsEntityDataLoading(false);
+      }
     }
   }, [entityDetails?.details?.fullyQualifiedName, entityType, entityFetchMap]);
 
@@ -581,14 +591,24 @@ export default function EntitySummaryPanel({
     <T,>(
       result: Partial<EntityData>,
       entityLabel: string,
-      returnValue?: T
+      returnValue?: T,
+      notifyPartial?: Partial<EntityData>
     ): T | undefined => {
       const newData = {
         ...(entityData || entityDetails.details),
         ...result,
       } as EntityData;
       setEntityData(newData);
-      afterEntityUpdate?.(newData);
+      // Keep the panel's own entityData in sync regardless of onEntityUpdate
+      // being wired up (e.g. the Lineage drawer), and notify the parent host
+      // with the focused, id-free partial (the server-canonical value) so the
+      // Lineage graph node — matched by its scene id, not its entity id —
+      // updates correctly. See updateEntityData for the same contract.
+      if (onEntityUpdate) {
+        onEntityUpdate(notifyPartial ?? result);
+      } else {
+        afterEntityUpdate?.(newData);
+      }
 
       showSuccessToast(
         t('server.update-entity-success', {
@@ -598,17 +618,11 @@ export default function EntitySummaryPanel({
 
       return returnValue;
     },
-    [entityData, entityDetails.details, afterEntityUpdate, t]
+    [entityData, entityDetails.details, onEntityUpdate, afterEntityUpdate, t]
   );
 
   const handleOwnerUpdate = useCallback(
     async (owners: EntityReference[]) => {
-      if (onEntityUpdate) {
-        onEntityUpdate({ owners });
-
-        return;
-      }
-
       const baseData = entityData ?? entityDetails.details;
       const jsonPatch = compare(baseData, { ...baseData, owners });
 
@@ -617,19 +631,22 @@ export default function EntitySummaryPanel({
       }
 
       try {
+        let res: Partial<EntityData> = {};
         const apiFunc =
           entityUpdateMap[entityType] ??
           entityUtilClassBase.getEntityPatchAPI(entityType);
         if (apiFunc && id) {
-          const res = await apiFunc(id, jsonPatch);
-          handleEntityUpdate(res, 'label.owner-plural');
+          res = await apiFunc(id, jsonPatch);
+
+          handleEntityUpdate(res, 'label.owner-plural', undefined, {
+            owners: res.owners ?? owners,
+          });
         }
       } catch (error) {
         showErrorToast(error as AxiosError);
       }
     },
     [
-      onEntityUpdate,
       entityData,
       entityDetails.details,
       entityType,
@@ -648,12 +665,6 @@ export default function EntitySummaryPanel({
 
   const handleTagsUpdate = useCallback(
     async (updatedTags: TagLabel[]) => {
-      if (onEntityUpdate) {
-        onEntityUpdate({ tags: updatedTags });
-
-        return updatedTags;
-      }
-
       const baseData = entityData ?? entityDetails.details;
       const jsonPatch = compare(baseData, {
         ...baseData,
@@ -671,7 +682,9 @@ export default function EntitySummaryPanel({
             tags: updatedTags,
           });
 
-          return handleEntityUpdate(res, 'label.tag-plural', res.tags);
+          return handleEntityUpdate(res, 'label.tag-plural', res.tags, {
+            tags: res.tags ?? updatedTags,
+          });
         } else {
           const apiFunc =
             entityUpdateMap[entityType] ??
@@ -679,7 +692,9 @@ export default function EntitySummaryPanel({
           if (apiFunc && id) {
             res = await apiFunc(id, jsonPatch);
 
-            return handleEntityUpdate(res, 'label.tag-plural', res.tags);
+            return handleEntityUpdate(res, 'label.tag-plural', res.tags, {
+              tags: res.tags ?? updatedTags,
+            });
           }
 
           return updatedTags;
@@ -691,7 +706,6 @@ export default function EntitySummaryPanel({
       }
     },
     [
-      onEntityUpdate,
       entityData,
       entityDetails.details,
       entityType,
@@ -726,12 +740,6 @@ export default function EntitySummaryPanel({
 
   const handleGlossaryTermsUpdate = useCallback(
     async (updatedTags: TagLabel[]) => {
-      if (onEntityUpdate) {
-        onEntityUpdate({ tags: updatedTags });
-
-        return updatedTags;
-      }
-
       const baseData = entityData ?? entityDetails.details;
       const jsonPatch = compare(baseData, {
         ...baseData,
@@ -752,7 +760,8 @@ export default function EntitySummaryPanel({
           return handleEntityUpdate(
             res,
             'label.glossary-term-plural',
-            res.tags
+            res.tags,
+            { tags: res.tags ?? updatedTags }
           );
         } else {
           const apiFunc =
@@ -764,7 +773,8 @@ export default function EntitySummaryPanel({
             return handleEntityUpdate(
               res,
               'label.glossary-term-plural',
-              res.tags
+              res.tags,
+              { tags: res.tags ?? updatedTags }
             );
           }
 
@@ -777,7 +787,6 @@ export default function EntitySummaryPanel({
       }
     },
     [
-      onEntityUpdate,
       entityData,
       entityDetails.details,
       entityType,
@@ -805,55 +814,51 @@ export default function EntitySummaryPanel({
 
   const handleExtensionUpdate = useCallback(
     async (updatedExtension: Record<string, unknown> | undefined) => {
-      if (onEntityUpdate) {
-        onEntityUpdate({ extension: updatedExtension });
-      } else {
-        try {
-          let res: Partial<EntityData> = {};
-          // TableColumn entity has a different API endpoint for updating extension field, so handle it separately
-          if (entityType === EntityType.TABLE_COLUMN) {
-            res = await updateTableColumn(fqn, {
-              extension: {
-                ...(Object.fromEntries(
-                  Object.entries(updatedExtension || {}).map(([key, value]) => [
-                    key,
-                    value ?? null,
-                  ])
-                ) as Record<string, unknown>),
-              },
-            });
+      try {
+        let res: Partial<EntityData> = {};
+        // TableColumn entity has a different API endpoint for updating extension field, so handle it separately
+        if (entityType === EntityType.TABLE_COLUMN) {
+          res = await updateTableColumn(fqn, {
+            extension: {
+              ...(Object.fromEntries(
+                Object.entries(updatedExtension || {}).map(([key, value]) => [
+                  key,
+                  value ?? null,
+                ])
+              ) as Record<string, unknown>),
+            },
+          });
+        } else {
+          const baseData = entityData ?? entityDetails.details;
+          const jsonPatch = compare(baseData, {
+            ...baseData,
+            extension: updatedExtension,
+          });
 
-            handleEntityUpdate(res, 'label.extension');
-          } else {
-            const baseData = entityData ?? entityDetails.details;
-            const jsonPatch = compare(baseData, {
-              ...baseData,
-              extension: updatedExtension,
-            });
-
-            if (isEmpty(jsonPatch) || isUndefined(entityType)) {
-              return;
-            }
-
-            const apiFunc =
-              entityUpdateMap[entityType] ??
-              entityUtilClassBase.getEntityPatchAPI(entityType);
-            if (apiFunc && id) {
-              res = await apiFunc(id, jsonPatch);
-
-              handleEntityUpdate(res, 'label.extension');
-            }
+          if (isEmpty(jsonPatch) || isUndefined(entityType)) {
+            return;
           }
-        } catch (error) {
-          showErrorToast(error as AxiosError);
 
-          throw error;
+          const apiFunc =
+            entityUpdateMap[entityType] ??
+            entityUtilClassBase.getEntityPatchAPI(entityType);
+          if (!apiFunc || !id) {
+            return;
+          }
+          res = await apiFunc(id, jsonPatch);
         }
+
+        handleEntityUpdate(res, 'label.extension', undefined, {
+          extension: res.extension ?? updatedExtension,
+        });
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+
+        throw error;
       }
     },
     [
       entityDetails.details,
-      onEntityUpdate,
       entityType,
       id,
       entityUpdateMap,
@@ -1007,11 +1012,22 @@ export default function EntitySummaryPanel({
     );
   };
 
+  // Drawers and personal-space lists sit on their host's surface; the asset
+  // lists in personal space draw the panel's cards like their own (primary_alt).
+  const containerBgClass = TRANSPARENT_PANEL_PATHS.has(panelPath ?? '')
+    ? 'tw:bg-transparent'
+    : 'tw:bg-canvas';
+  const panelSurfaceClass =
+    panelPath === USER_ASSETS_PANEL_PATH
+      ? 'tw:bg-primary_alt'
+      : 'tw:bg-surface';
+  const titleSectionClassName = classNames('title-section', panelSurfaceClass);
+
   const renderOverviewTab = () => (
     <>
       {!isSideDrawer && (
         <EntityTitleSection
-          className="title-section"
+          className={titleSectionClassName}
           entityDetails={entityDetails.details}
           entityDisplayName={entityData?.displayName}
           entityLink={entityLink}
@@ -1029,7 +1045,7 @@ export default function EntitySummaryPanel({
     <>
       {!isSideDrawer && (
         <EntityTitleSection
-          className="title-section"
+          className={titleSectionClassName}
           entityDetails={entityDetails.details}
           entityLink={entityLink}
         />
@@ -1051,7 +1067,7 @@ export default function EntitySummaryPanel({
     <>
       {!isSideDrawer && (
         <EntityTitleSection
-          className="title-section"
+          className={titleSectionClassName}
           entityDetails={entityDetails.details}
           entityLink={entityLink}
           entityType={entityType}
@@ -1069,7 +1085,7 @@ export default function EntitySummaryPanel({
     <>
       {!isSideDrawer && (
         <EntityTitleSection
-          className="title-section"
+          className={titleSectionClassName}
           entityDetails={entityDetails.details}
           entityLink={entityLink}
         />
@@ -1085,7 +1101,7 @@ export default function EntitySummaryPanel({
     <>
       {!isSideDrawer && (
         <EntityTitleSection
-          className="title-section"
+          className={titleSectionClassName}
           entityDetails={entityDetails.details}
           entityLink={entityLink}
         />
@@ -1136,7 +1152,7 @@ export default function EntitySummaryPanel({
         <>
           {!isSideDrawer && (
             <EntityTitleSection
-              className="title-section"
+              className={titleSectionClassName}
               entityDetails={entityDetails.details}
               entityDisplayName={entityData?.displayName}
               entityLink={entityLink}
@@ -1162,12 +1178,16 @@ export default function EntitySummaryPanel({
 
   return (
     <div
-      className={classNames('entity-summary-panel-container', {
-        explore: panelPath === 'explore',
-        lineage: panelPath === 'lineage',
-        [GLOSSARY_TERM_ASSETS_TAB]: panelPath === GLOSSARY_TERM_ASSETS_TAB,
-        [ONTOLOGY_EXPLORER]: panelPath === ONTOLOGY_EXPLORER,
-      })}
+      className={classNames(
+        'entity-summary-panel-container',
+        containerBgClass,
+        {
+          explore: panelPath === 'explore',
+          lineage: panelPath === 'lineage',
+          [GLOSSARY_TERM_ASSETS_TAB]: panelPath === GLOSSARY_TERM_ASSETS_TAB,
+          [ONTOLOGY_EXPLORER]: panelPath === ONTOLOGY_EXPLORER,
+        }
+      )}
       data-testid="entity-summary-panel-container">
       {isSideDrawer && (
         <div className="d-flex items-center justify-between">
@@ -1185,18 +1205,17 @@ export default function EntitySummaryPanel({
           />
           <ButtonUtility
             aria-label={t('label.close')}
-            className="tw:mr-2 tw:size-9 tw:rounded-lg tw:p-0 tw:text-primary tw:hover:bg-transparent tw:hover:text-primary"
-            color="tertiary"
+            className="tw:mr-2"
             data-testid="drawer-close-icon"
             icon={XClose}
-            size="xs"
+            size="lg"
             onClick={handleClosePanel}
           />
         </div>
       )}
       <div className="d-flex gap-2 w-full h-full">
         <div
-          className={classNames('summary-panel-container tw:bg-surface', {
+          className={classNames('summary-panel-container', panelSurfaceClass, {
             'drawer-summary-panel-container': isSideDrawer,
           })}>
           <div
@@ -1206,6 +1225,7 @@ export default function EntitySummaryPanel({
             <div
               className={classNames(
                 'content-area tw:relative tw:block tw:border tw:border-utility-gray-blue-100 tw:dark:border-subtle',
+                panelSurfaceClass,
                 { 'drawer-content-area': isSideDrawer }
               )}>
               <div className="tw:relative">{renderTabContent()}</div>
@@ -1219,6 +1239,7 @@ export default function EntitySummaryPanel({
             entityType={entityType}
             isSideDrawer={isSideDrawer}
             ontologyExplorerNav={ontologyExplorerMinimalTwoTabNav}
+            verticalNavConatinerclassName={panelSurfaceClass}
             onTabChange={handleTabChange}
           />
         )}

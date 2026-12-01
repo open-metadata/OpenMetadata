@@ -61,7 +61,7 @@ from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.delete import SourceListing, delete_entity_from_source
 from metadata.ingestion.api.models import Either, Entity, StackTraceError
 from metadata.ingestion.api.steps import Source
-from metadata.ingestion.api.topology_runner import C, TopologyRunnerMixin
+from metadata.ingestion.api.topology_runner import C, PerSourceState, TopologyRunnerMixin
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.delete_entity import DeleteEntity
@@ -71,7 +71,6 @@ from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.models.topology import (
     NodeStage,
     ServiceTopology,
-    TopologyContextManager,
     TopologyNode,
 )
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -233,10 +232,9 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
     service_connection: DashboardConnection.model_fields["config"].annotation  # noqa: F821
 
     topology = DashboardServiceTopology()
-    context: TopologyContextManager
-    dashboard_source_state: set = set()  # noqa: RUF012
-    datamodel_source_state: set = set()  # noqa: RUF012
-    chart_source_state: set = set()  # noqa: RUF012
+    dashboard_source_state = PerSourceState(set)
+    datamodel_source_state = PerSourceState(set)
+    chart_source_state = PerSourceState(set)
 
     @property
     def tags_registry(self) -> TagRegistry:
@@ -337,7 +335,6 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         metadata: OpenMetadata,
     ):
         super().__init__()
-        self.context = TopologyContextManager(self.topology)
         self.config = config
         self.metadata = metadata
         self.service_connection = self.config.serviceConnection.root.config
@@ -479,6 +476,16 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         """
         prefix_parts = (db_service_prefix or "").split(".")
         return prefix_parts + ([None] * (4 - len(prefix_parts)))
+
+    @property
+    def include_direct_chart_lineage(self) -> bool:
+        """
+        Whether a connector draws lineage straight from a chart's upstream sources to the chart,
+        on top of the lineage to its dashboard. The Dashboard -> Chart stage ignores it.
+
+        Only an explicit false turns it off, so an unset value keeps the schema's default of true.
+        """
+        return self.source_config.includeDirectChartLineage is not False
 
     def yield_dashboard_chart_lineage(self, _) -> Iterable[Either[OMetaLineageRequest]]:
         """

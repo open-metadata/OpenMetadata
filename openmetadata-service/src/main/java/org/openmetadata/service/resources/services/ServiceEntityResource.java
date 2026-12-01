@@ -13,10 +13,10 @@
 
 package org.openmetadata.service.resources.services;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.json.JsonPatch;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
@@ -27,6 +27,7 @@ import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.ServiceConnectionEntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.services.ServiceType;
@@ -54,12 +55,15 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.JsonPatchUtils;
 
+@Slf4j
 public abstract class ServiceEntityResource<
         T extends ServiceEntityInterface,
         R extends ServiceEntityRepository<T, S>,
         S extends ServiceConnectionEntityInterface>
     extends EntityResource<T, R> {
   private static final String CONNECTION_FIELD = "connection";
+  static final String CONNECTION_COPY_REFUSED =
+      "A patch cannot copy or move a value out of the connection.";
 
   @Getter private final ServiceEntityRepository<T, S> serviceEntityRepository;
 
@@ -73,6 +77,11 @@ public abstract class ServiceEntityResource<
     this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
     serviceEntityRepository =
         (ServiceEntityRepository<T, S>) Entity.getServiceEntityRepository(serviceType);
+  }
+
+  @Override
+  protected List<MetadataOperation> getEntitySpecificOperations() {
+    return List.of(MetadataOperation.TRIGGER);
   }
 
   protected T decryptOrNullify(SecurityContext securityContext, T service) {
@@ -134,8 +143,26 @@ public abstract class ServiceEntityResource<
 
   protected ResultList<T> decryptOrNullify(
       SecurityContext securityContext, ResultList<T> services) {
-    listOrEmpty(services.getData()).forEach(service -> decryptOrNullify(securityContext, service));
+    if (!nullOrEmpty(services.getData())) {
+      services.setData(
+          services.getData().stream()
+              .map(service -> decryptServiceForList(securityContext, service))
+              .toList());
+    }
     return services;
+  }
+
+  // Keep broken services discoverable: ADR:2026-10-17-service-list-connection-fallback.
+  private T decryptServiceForList(SecurityContext securityContext, T service) {
+    try {
+      return decryptOrNullify(securityContext, service);
+    } catch (InvalidServiceConnectionException failure) {
+      LOG.warn(
+          "Failed to decrypt connection for {} service {}; returning it without a connection",
+          serviceType,
+          service.getId());
+      return nullifyConnection(service);
+    }
   }
 
   @Override
@@ -214,10 +241,16 @@ public abstract class ServiceEntityResource<
    */
   static boolean patchMayChangeConnection(JsonPatch patch) {
     return JsonPatchUtils.replacesWholeDocument(patch)
-        || JsonUtils.extractPatchedFields(patch).contains(CONNECTION_FIELD);
+        || JsonUtils.extractPatchedFields(patch).contains(CONNECTION_FIELD)
+        || JsonPatchUtils.readsFrom(patch, "/" + CONNECTION_FIELD);
   }
 
   private void requireSecretsReenteredOnRetarget(T original, JsonPatch patch) {
+    // The caller reads the connection's secrets masked; a copy or move out of it would place a
+    // stored one where it is served as stored.
+    if (JsonPatchUtils.readsFrom(patch, "/" + CONNECTION_FIELD)) {
+      throw new BadRequestException(CONNECTION_COPY_REFUSED);
+    }
     requireSecretsReenteredOnRetarget(original, JsonUtils.applyPatch(original, patch, entityClass));
   }
 
@@ -286,7 +319,9 @@ public abstract class ServiceEntityResource<
         repository.findByNameOrNull(service.getFullyQualifiedName(), Include.NON_DELETED);
     String connectionType = extractServiceType(service);
     try {
-      if (originalService != null && originalService.getConnection() != null) {
+      if (originalService != null
+          && originalService.getConnection() != null
+          && service.getConnection() != null) {
         Object serviceConnectionConfig =
             EntityMaskerFactory.getEntityMasker()
                 .unmaskServiceConnectionConfig(

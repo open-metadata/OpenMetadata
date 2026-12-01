@@ -26,9 +26,7 @@ import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.entityNameAlreadyExists;
 import static org.openmetadata.service.util.EntityUtil.fieldDeleted;
 import static org.openmetadata.service.util.EntityUtil.mergedInheritedEntityRefs;
-import static org.openmetadata.service.util.LineageUtil.addDomainLineage;
-import static org.openmetadata.service.util.LineageUtil.removeDataProductsLineage;
-import static org.openmetadata.service.util.LineageUtil.removeDomainLineage;
+import static org.openmetadata.service.util.LineageUtil.adjustDataProductsLineage;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.Lists;
@@ -97,24 +95,30 @@ import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.EntityWithType;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.IntakeFormValidator;
+import org.openmetadata.service.util.LineageDomainCoordinator;
+import org.openmetadata.service.util.LineageDomainInheritors;
+import org.openmetadata.service.util.LineageDomainRollups;
+import org.openmetadata.service.util.LineageDomainRollups.DomainMove;
 
 @Slf4j
 public class DataProductRepository extends EntityRepository<DataProduct> {
   private static final String UPDATE_FIELDS =
       "experts,domains"; // Domain can now be updated with asset migration
 
+  // Identifies the "Data Product Domain Validation" rule by its operation, not its editable name.
+  private static final String DATA_PRODUCT_DOMAIN_MATCH_OPERATION =
+      "validateDataProductDomainMatch";
   private static final String NOT_A_DATA_PRODUCT_ASSET =
       "An asset of type %s cannot belong to a data product";
-  private static final String DATA_PRODUCT_DOMAIN_VALIDATION_RULE =
-      "Data Product Domain Validation";
   // A change request names a data product's ports as these list fields of the data product.
   private static final String INPUT_PORTS = "inputPorts";
   private static final String OUTPUT_PORTS = "outputPorts";
   private static final Map<String, Relationship> PORT_FIELDS_BY_NAME =
       Map.of(INPUT_PORTS, Relationship.INPUT_PORT, OUTPUT_PORTS, Relationship.OUTPUT_PORT);
 
-  // Max assets whose domains/data-products are hydrated at once while reconciling (a level of
-  // descendants, or the direct assets that inherit their domain).
+  // Max assets read in one batch while reconciling: parents whose children are discovered,
+  // descendants whose domains/data products are hydrated, or direct assets whose inherited domains
+  // are resolved.
   // Bounds peak heap to ~O(chunk * tree-depth) instead of O(widest level) — the same reason
   // bulkHardDeleteSubtree chunks each level (a database with hundreds of thousands of tables would
   // otherwise load the whole level into the heap in one shot).
@@ -189,7 +193,9 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   @Override
   public void prepare(DataProduct entity, boolean update) {
     // Parent, Experts, Owner, Assets are already validated
-    IntakeFormValidator.validate(entity, Entity.DATA_PRODUCT);
+    // A PUT update is found by its fully qualified name, which is otherwise built after prepare.
+    setFullyQualifiedName(entity);
+    IntakeFormValidator.validate(entity, Entity.DATA_PRODUCT, update);
   }
 
   @Override
@@ -203,6 +209,19 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     Set<String> replaced = new HashSet<>(super.getRelationsReplacedByImport());
     replaced.add(Entity.FIELD_EXPERTS);
     return Set.copyOf(replaced);
+  }
+
+  /**
+   * Locking the rows before the relationship sweep makes the delete, direct or through a domain
+   * cascade, wait for a writer that has share-locked a data product to link an asset (see {@code
+   * EntityRepository#lockDataProducts}), so the sweep removes the writer's edge instead of running
+   * before it commits and leaving it behind.
+   */
+  @Override
+  protected void lockRowsForDelete(List<DataProduct> dataProducts) {
+    List<String> ids =
+        dataProducts.stream().map(dataProduct -> dataProduct.getId().toString()).toList();
+    EntityDAO.queryInChunks(ids, chunk -> dao.lockIdsForUpdate(dao.getTableName(), chunk));
   }
 
   @Override
@@ -246,21 +265,17 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
    */
   public void detachFromDeletingDomains(
       UUID dataProductId, List<UUID> deletingDomainIds, String updatedBy) {
+    // Before the domains are read, so no lineage write counts under the ones being removed.
+    LineageDomainCoordinator.lockDomainMoves();
     DataProduct original = loadForDomainDetach(dataProductId);
     List<EntityReference> originalDomains = listOrEmpty(original.getDomains());
     removeDomainContainment(dataProductId, deletingDomainIds);
     List<EntityReference> updatedDomains = getDomains(original, ALL);
     List<EntityReference> removedDomains = subtractById(originalDomains, updatedDomains);
     if (!removedDomains.isEmpty()) {
-      removeDomainLineageForDetached(dataProductId, removedDomains);
+      LineageDomainRollups.move(
+          List.of(new DomainMove(original.getEntityReference(), originalDomains, updatedDomains)));
       persistDomainDetachVersion(original, updatedDomains, removedDomains, updatedBy);
-    }
-  }
-
-  private void removeDomainLineageForDetached(
-      UUID dataProductId, List<EntityReference> removedDomains) {
-    for (EntityReference removedDomain : removedDomains) {
-      removeDomainLineage(dataProductId, DATA_PRODUCT, removedDomain);
     }
   }
 
@@ -294,7 +309,9 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     updated.setDomains(updatedDomains);
     updated.setVersion(EntityUtil.nextVersion(original.getVersion()));
     updated.setUpdatedAt(System.currentTimeMillis());
-    updated.setUpdatedBy(updatedBy != null ? updatedBy : original.getUpdatedBy());
+    if (updatedBy != null) {
+      EntityUtil.recordWriter(updated, updatedBy);
+    }
 
     ChangeDescription change = new ChangeDescription().withPreviousVersion(original.getVersion());
     fieldDeleted(change, FIELD_DOMAINS, JsonUtils.pojoToJson(removedDomains));
@@ -463,15 +480,21 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     return bulkPortsOperation(dataProductName, request, Relationship.OUTPUT_PORT, false, actor);
   }
 
-  @Transaction
   private BulkOperationResult bulkPortsOperation(
-      String dataProductNameOrId,
-      BulkAssets request,
-      Relationship relationship,
-      boolean isAdd,
-      ChangeActor actor) {
-    DataProduct dataProduct = resolveDataProduct(dataProductNameOrId);
-    return executeBulkPortsOperation(dataProduct, request, relationship, isAdd, actor);
+      final String dataProductNameOrId,
+      final BulkAssets request,
+      final Relationship relationship,
+      final boolean isAdd,
+      final ChangeActor actor) {
+    final UUID dataProductId = resolveDataProduct(dataProductNameOrId).getId();
+    return executeInTransaction(
+        () -> {
+          // Lock before the first consistent read so the snapshot includes the prior port edit.
+          if (dao.findJsonByIdForUpdate(dataProductId, NON_DELETED) == null) {
+            throw EntityNotFoundException.byId(dataProductId.toString());
+          }
+          return executeBulkPortsOperation(dataProductId, request, relationship, isAdd, actor);
+        });
   }
 
   private DataProduct resolveDataProduct(String nameOrId) {
@@ -486,22 +509,20 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   // Every eligible port of the request is held, as one change request, when an approval workflow
   // gates the data product's ports for this user; otherwise they are written at once.
   private BulkOperationResult executeBulkPortsOperation(
-      final DataProduct dataProduct,
+      final UUID dataProductId,
       final BulkAssets request,
       final Relationship relationship,
       final boolean isAdd,
       final ChangeActor actor) {
     final List<EntityReference> assets = new ArrayList<>(listOrEmpty(request.getAssets()));
     EntityUtil.populateEntityReferences(assets);
-    final List<PortRow> rows = checkPorts(dataProduct.getId(), assets, relationship, isAdd);
+    final List<PortRow> rows = checkPorts(dataProductId, assets, relationship, isAdd);
     final List<EntityReference> eligible =
         rows.stream().filter(PortRow::eligible).map(PortRow::ref).toList();
     final String held =
-        eligible.isEmpty()
-            ? null
-            : holdPorts(dataProduct.getId(), eligible, relationship, isAdd, actor);
+        eligible.isEmpty() ? null : holdPorts(dataProductId, eligible, relationship, isAdd, actor);
     if (held == null && !eligible.isEmpty()) {
-      writePorts(dataProduct, eligible, relationship, isAdd, actor.userName());
+      writePorts(dataProductId, eligible, relationship, isAdd, actor);
     }
     return portsResult(rows, held);
   }
@@ -647,19 +668,38 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   }
 
   private void writePorts(
-      final DataProduct dataProduct,
+      final UUID dataProductId,
       final List<EntityReference> ports,
       final Relationship relationship,
       final boolean isAdd,
-      final String updatedBy) {
-    linkPorts(dataProduct, ports, relationship, isAdd);
-    final DataProduct stored = get(null, dataProduct.getId(), getFields("*"));
-    recordPortChange(
-        stored,
-        portChangeDescription(
-            stored.getVersion(), Map.of(new PortChange(relationship, isAdd), ports)),
-        updatedBy,
-        false);
+      final ChangeActor actor) {
+    final List<EntityReference> changed = changedPorts(dataProductId, ports, relationship, isAdd);
+    if (!changed.isEmpty()) {
+      final DataProduct stored = get(null, dataProductId, getPutFields(), NON_DELETED, false);
+      linkPorts(stored, changed, relationship, isAdd);
+      recordPortChange(
+          stored,
+          portChangeDescription(
+              stored.getVersion(), Map.of(new PortChange(relationship, isAdd), changed)),
+          new PortWriter(actor.userName(), actor.impersonatedBy()),
+          false);
+    }
+  }
+
+  private List<EntityReference> changedPorts(
+      final UUID productId,
+      final List<EntityReference> ports,
+      final Relationship relationship,
+      final boolean isAdd) {
+    final Set<UUID> existing = relatedIds(productId, relationship);
+    final List<EntityReference> changed = new ArrayList<>();
+    for (final EntityReference port : ports) {
+      final boolean changesSet = isAdd ? existing.add(port.getId()) : existing.remove(port.getId());
+      if (changesSet) {
+        changed.add(port);
+      }
+    }
+    return changed;
   }
 
   private void linkPorts(
@@ -697,16 +737,39 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     return combined;
   }
 
-  // {@code joinsFieldChange}: the same approval has just published field changes at this version,
-  // so the port changes join that version's change description rather than replace it.
+  private record PortWriter(String updatedBy, String impersonatedBy) {}
+
   private void recordPortChange(
       final DataProduct dataProduct,
       final ChangeDescription change,
-      final String updatedBy,
+      final PortWriter writer,
       final boolean joinsFieldChange) {
+    final Double previousVersion = dataProduct.getVersion();
+    if (!joinsFieldChange) {
+      startPortVersion(dataProduct);
+    }
+    joinPortChange(dataProduct, change, joinsFieldChange);
+    dataProduct.setUpdatedBy(writer.updatedBy());
+    dataProduct.setImpersonatedBy(writer.impersonatedBy());
+    storeEntityWithVersion(dataProduct, true, previousVersion);
     final ChangeEvent changeEvent =
-        getChangeEvent(dataProduct, change, DATA_PRODUCT, dataProduct.getVersion(), updatedBy);
+        getChangeEvent(dataProduct, change, DATA_PRODUCT, previousVersion);
     Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
+  }
+
+  private void startPortVersion(final DataProduct dataProduct) {
+    storeVersions(List.of(dataProduct));
+    dataProduct.setVersion(EntityUtil.nextVersion(dataProduct.getVersion()));
+    dataProduct.setUpdatedAt(System.currentTimeMillis());
+    dataProduct.setIncrementalChangeDescription(null);
+  }
+
+  // {@code joinsFieldChange}: the same approval has just published field changes at this version,
+  // so the port changes join that version's change description rather than replace it.
+  private static void joinPortChange(
+      final DataProduct dataProduct,
+      final ChangeDescription change,
+      final boolean joinsFieldChange) {
     final ChangeDescription current = dataProduct.getChangeDescription();
     if (joinsFieldChange && current != null) {
       current.getFieldsAdded().addAll(change.getFieldsAdded());
@@ -714,9 +777,14 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     } else {
       dataProduct.setChangeDescription(change);
     }
-    dataProduct.setUpdatedBy(updatedBy);
-    storeEntity(dataProduct, true);
-    invalidate(dataProduct);
+  }
+
+  private static boolean hasPortChanges(final ChangeDescription change) {
+    return change != null
+        && Stream.concat(
+                listOrEmpty(change.getFieldsAdded()).stream(),
+                listOrEmpty(change.getFieldsDeleted()).stream())
+            .anyMatch(field -> PORT_FIELDS_BY_NAME.containsKey(field.getName()));
   }
 
   private static BulkOperationResult portsResult(final List<PortRow> rows, final String held) {
@@ -824,14 +892,14 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       final String requestedBy,
       final boolean withFieldChanges) {
     validateStagedRelations(entityId, ops);
-    final DataProduct dataProduct = get(null, entityId, getFields("*"));
+    final DataProduct dataProduct = get(null, entityId, getPutFields(), NON_DELETED, false);
     final Map<PortChange, List<EntityReference>> changes = portsByChange(ops);
     changes.forEach(
         (change, ports) -> linkPorts(dataProduct, ports, change.relationship(), change.isAdd()));
     recordPortChange(
         dataProduct,
         portChangeDescription(dataProduct.getVersion(), changes),
-        requestedBy,
+        new PortWriter(requestedBy, null),
         withFieldChanges);
   }
 
@@ -1089,6 +1157,14 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     }
 
     @Override
+    protected boolean consolidateChanges(
+        DataProduct original, DataProduct updated, Operation operation) {
+      // The field updater cannot replay port edits, which live in dedicated relationships.
+      return !hasPortChanges(original.getChangeDescription())
+          && super.consolidateChanges(original, updated, operation);
+    }
+
+    @Override
     protected void resetForRetryAttempt() {
       renameProcessed = false;
       domainChangeProcessed = false;
@@ -1197,7 +1273,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       // Validation" on every later edit. Detach those, mirroring the Domain page cleanup. Only when
       // the rule is enabled; with it off the mismatch is a legal configuration and is left as-is.
       if (!assetRecords.isEmpty()
-          && RuleEngine.getInstance().isRuleEnabled(DATA_PRODUCT_DOMAIN_VALIDATION_RULE)) {
+          && RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)) {
         detachConflictingDataProductsAfterDomainChange(
             findTo(updated.getId(), DATA_PRODUCT, Relationship.HAS, null));
       }
@@ -1239,15 +1315,13 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       for (CollectionDAO.EntityRelationshipRecord record : assetRecords) {
         assetsByType.computeIfAbsent(record.getType(), k -> new ArrayList<>()).add(record.getId());
       }
+      List<DomainMove> domainMoves = assetDomainMoves(assetRecords, oldDomains, newDomains);
+      LineageDomainInheritors inheritors = LineageDomainInheritors.ofMoved(domainMoves);
 
       for (EntityReference oldDomain : oldDomains) {
         for (Map.Entry<String, List<UUID>> entry : assetsByType.entrySet()) {
           String assetType = entry.getKey();
           List<UUID> assetIds = entry.getValue();
-
-          for (UUID assetId : assetIds) {
-            removeDomainLineage(assetId, assetType, oldDomain);
-          }
 
           daoCollection
               .relationshipDAO()
@@ -1265,12 +1339,10 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
               .relationshipDAO()
               .bulkInsertToRelationship(
                   newDomain.getId(), assetIds, DOMAIN, assetType, Relationship.HAS.ordinal());
-
-          for (UUID assetId : assetIds) {
-            addDomainLineage(assetId, assetType, newDomain);
-          }
         }
       }
+      LineageDomainRollups.move(inheritors.followedBy(inheritingWhenBare(domainMoves)));
+      inheritors.recordDriftWhenOverCap();
 
       // Drop every cache layer for each migrated asset - the bundle cache stores domains as a
       // field and would otherwise serve stale data. invalidateCacheForReferencedEntity pulls the
@@ -1279,6 +1351,60 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       for (CollectionDAO.EntityRelationshipRecord record : assetRecords) {
         EntityRepository.invalidateCacheForReferencedEntity(record);
       }
+    }
+
+    // Read before the HAS rewrite below, which the move must not depend on.
+    private List<DomainMove> assetDomainMoves(
+        List<CollectionDAO.EntityRelationshipRecord> assetRecords,
+        List<EntityReference> oldDomains,
+        List<EntityReference> newDomains) {
+      Set<UUID> leaving =
+          oldDomains.stream().map(EntityReference::getId).collect(Collectors.toSet());
+      List<EntityReference> assets =
+          assetRecords.stream()
+              .map(
+                  record -> new EntityReference().withId(record.getId()).withType(record.getType()))
+              .toList();
+      Map<UUID, List<EntityReference>> before = LineageDomainRollups.domainsHeldBy(assets);
+      return assets.stream()
+          .map(
+              asset -> {
+                List<EntityReference> held = before.getOrDefault(asset.getId(), List.of());
+                return new DomainMove(asset, held, domainsAfterMove(held, leaving, newDomains));
+              })
+          .toList();
+    }
+
+    // The rewrite stores the arriving domains as HAS rows, so an inherited domain stops applying:
+    // the asset keeps its own domains that are not leaving and gains the arriving ones.
+    private static List<EntityReference> domainsAfterMove(
+        List<EntityReference> before, Set<UUID> leaving, List<EntityReference> arriving) {
+      return Stream.concat(
+              before.stream()
+                  .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+                  .filter(domain -> !leaving.contains(domain.getId())),
+              arriving.stream())
+          .toList();
+    }
+
+    // Read after the HAS rewrite: an asset a move to no domain leaves bare inherits again.
+    private static List<DomainMove> inheritingWhenBare(List<DomainMove> moves) {
+      Map<UUID, List<EntityReference>> inherited =
+          LineageDomainRollups.domainsHeldBy(
+              moves.stream()
+                  .filter(move -> move.after().isEmpty())
+                  .map(DomainMove::entity)
+                  .toList());
+      return moves.stream()
+          .map(
+              move ->
+                  move.after().isEmpty()
+                      ? new DomainMove(
+                          move.entity(),
+                          move.before(),
+                          inherited.getOrDefault(move.entity().getId(), List.of()))
+                      : move)
+          .toList();
     }
 
     private void updateName(DataProduct updated) {
@@ -1343,7 +1469,10 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     List<EntityReference> reindexQueue = new ArrayList<>();
     Map<UUID, Set<UUID>> directDomains = fetchEffectiveDomainIds(assets);
     reconcileConflicts(assets, directDomains, reindexQueue);
-    reconcileInheritingDescendants(assets, directDomains, reindexQueue);
+    // Roots are reconciled above; seeding them as visited stops a root reached again as another
+    // root's descendant from being re-reconciled against inherited domains it doesn't use.
+    reconcileInheritingDescendants(
+        assets, directDomains, new HashSet<>(directDomains.keySet()), reindexQueue);
     if (searchRepository != null && !reindexQueue.isEmpty()) {
       // This runs inside the domain-change @Transaction. Defer the batched reindex until commit so
       // its re-reads see the committed (post-detach) rows rather than the in-flight transaction
@@ -1358,77 +1487,65 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   }
 
   /**
-   * Walk the containment subtree of {@code roots} one level at a time, reconciling every descendant
-   * that inherits its domain (no domain of its own) against the domains it inherits. A descendant
-   * that carries its own domain is unaffected and prunes its subtree, so the walk stops there. Reads
-   * are batched per level (children, their domains, their data products, and those data products'
-   * domains), so the cost is O(tree depth), not O(node count).
+   * Reconcile every descendant of {@code parents} that inherits its domain (no domain of its own)
+   * against the domains it inherits. A descendant with its own domain is unaffected and prunes its
+   * subtree. Like bulkHardDeleteSubtree, parents are processed in bounded chunks and each chunk
+   * recurses depth-first, so no query or hydration spans a whole tree level (e.g. a database with
+   * hundreds of thousands of tables) — only one chunk's children at a time.
    */
   private void reconcileInheritingDescendants(
-      List<EntityReference> roots,
+      List<EntityReference> parents,
       Map<UUID, Set<UUID>> inheritedByParent,
+      Set<UUID> visited,
       List<EntityReference> reindexQueue) {
-    List<EntityReference> frontier = roots;
-    Map<UUID, Set<UUID>> inherited = inheritedByParent;
-    // Roots are reconciled by the caller; guard against revisiting a node reached by another parent
-    // or via a containment cycle, so the walk always terminates.
-    Set<UUID> visited = new HashSet<>(inheritedByParent.keySet());
-    while (!frontier.isEmpty()) {
-      // Discover this level's children, reduced to lightweight (id, type) refs; the heavy
-      // relationship rows are released before the per-chunk work below.
-      Map<UUID, UUID> parentOf = new HashMap<>();
-      List<EntityReference> candidates = fetchUnvisitedChildren(frontier, visited, parentOf);
-      if (candidates.isEmpty()) {
-        return;
-      }
-      List<EntityReference> nextFrontier = new ArrayList<>();
-      Map<UUID, Set<UUID>> nextInherited = new HashMap<>();
-      // Hydrate domains/data-products and detach in bounded chunks so peak heap stays ~O(chunk),
-      // not O(widest level) — mirroring bulkHardDeleteSubtree's per-level chunking.
-      for (int start = 0; start < candidates.size(); start += RECONCILE_CHUNK_SIZE) {
-        List<EntityReference> chunk =
-            candidates.subList(start, Math.min(start + RECONCILE_CHUNK_SIZE, candidates.size()));
-        Map<UUID, Set<UUID>> chunkOwnDomains = batchFetchDomainIds(refIds(chunk));
-        List<EntityReference> inheritingChunk = new ArrayList<>();
-        Map<UUID, Set<UUID>> chunkEffective = new HashMap<>();
-        for (EntityReference child : chunk) {
-          // A child with its own explicit domain (and its subtree) is unaffected by the move.
-          if (!chunkOwnDomains.getOrDefault(child.getId(), Set.of()).isEmpty()) {
-            continue;
-          }
-          Set<UUID> inheritedSet = inherited.getOrDefault(parentOf.get(child.getId()), Set.of());
-          inheritingChunk.add(child);
-          chunkEffective.put(child.getId(), inheritedSet);
-          nextInherited.put(child.getId(), inheritedSet);
-        }
-        reconcileConflicts(inheritingChunk, chunkEffective, reindexQueue);
-        nextFrontier.addAll(inheritingChunk);
-      }
-      frontier = nextFrontier;
-      inherited = nextInherited;
+    for (List<EntityReference> chunk : Lists.partition(parents, RECONCILE_CHUNK_SIZE)) {
+      Map<UUID, Set<UUID>> inheritedByChild = new HashMap<>();
+      List<EntityReference> children =
+          fetchUnvisitedChildren(chunk, inheritedByParent, visited, inheritedByChild);
+      reconcileInheritingChildren(children, inheritedByChild, visited, reindexQueue);
+    }
+  }
+
+  private void reconcileInheritingChildren(
+      List<EntityReference> children,
+      Map<UUID, Set<UUID>> inheritedByChild,
+      Set<UUID> visited,
+      List<EntityReference> reindexQueue) {
+    for (List<EntityReference> chunk : Lists.partition(children, RECONCILE_CHUNK_SIZE)) {
+      Map<UUID, Set<UUID>> ownDomains = batchFetchDomainIds(refIds(chunk));
+      List<EntityReference> inheriting =
+          chunk.stream()
+              .filter(child -> ownDomains.getOrDefault(child.getId(), Set.of()).isEmpty())
+              .toList();
+      reconcileConflicts(inheriting, inheritedByChild, reindexQueue);
+      reconcileInheritingDescendants(inheriting, inheritedByChild, visited, reindexQueue);
     }
   }
 
   /**
-   * One query for the CONTAINS children of {@code frontier}, returned as lightweight (id, type)
-   * references with each child's parent recorded in {@code parentOf} for inheritance. Children
-   * already in {@code visited} (reached via another parent or a cycle) are skipped. The heavy
-   * relationship rows are consumed inline and not retained.
+   * One query for the CONTAINS children of {@code parents}, returned as lightweight (id, type)
+   * references; each child's inherited domains (its parent's) are recorded in {@code
+   * inheritedByChild}. Children already in {@code visited} (reached via another parent or a cycle)
+   * are skipped, so the walk always terminates.
    */
   private List<EntityReference> fetchUnvisitedChildren(
-      List<EntityReference> frontier, Set<UUID> visited, Map<UUID, UUID> parentOf) {
-    List<EntityReference> candidates = new ArrayList<>();
+      List<EntityReference> parents,
+      Map<UUID, Set<UUID>> inheritedByParent,
+      Set<UUID> visited,
+      Map<UUID, Set<UUID>> inheritedByChild) {
+    List<EntityReference> children = new ArrayList<>();
     for (CollectionDAO.EntityRelationshipObject row :
         daoCollection
             .relationshipDAO()
-            .findToBatchAllTypes(refIds(frontier), Relationship.CONTAINS.ordinal(), NON_DELETED)) {
+            .findToBatchAllTypes(refIds(parents), Relationship.CONTAINS.ordinal(), NON_DELETED)) {
       UUID childId = UUID.fromString(row.getToId());
       if (visited.add(childId)) {
-        candidates.add(new EntityReference().withId(childId).withType(row.getToEntity()));
-        parentOf.put(childId, UUID.fromString(row.getFromId()));
+        children.add(new EntityReference().withId(childId).withType(row.getToEntity()));
+        inheritedByChild.put(
+            childId, inheritedByParent.getOrDefault(UUID.fromString(row.getFromId()), Set.of()));
       }
     }
-    return candidates;
+    return children;
   }
 
   /**
@@ -1585,7 +1702,11 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
             DATA_PRODUCT,
             asset.getType(),
             Relationship.HAS.ordinal());
-    removeDataProductsLineage(asset.getId(), asset.getType(), dataProducts);
+    adjustDataProductsLineage(
+        asset.getId(),
+        asset.getType(),
+        List.of(),
+        dataProducts.stream().map(EntityReference::getId).toList());
     EntityRepository.invalidateCacheForEntity(
         asset.getType(), asset.getId(), asset.getFullyQualifiedName());
     // Reindexed in one batched search write by the caller once reconciliation completes.

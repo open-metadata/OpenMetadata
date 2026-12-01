@@ -1,8 +1,10 @@
 package org.openmetadata.service.governance.workflows.elements.triggers.impl;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_EVENT_TYPE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_OBJECT_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger.PASSES_FILTER_VARIABLE;
@@ -23,6 +25,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
@@ -88,11 +91,13 @@ public class FilterEntityImpl implements JavaDelegate {
       // include/exclude/filter; only that workflow runs it and every other hook workflow on the
       // entity type ignores it.
       passesFilter = mainWorkflowName(execution).equals(changeRequest.workflowName());
+    } else if (!listsBotThatMadeTheChange(varHandler, execution)) {
+      passesFilter = false;
     } else {
       passesFilter =
           passesExcludedFilter(
               entityLinkStr,
-              varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
+              TriggeringEvent.from(varHandler),
               excludedFilter,
               includeFields,
               filterLogic);
@@ -145,6 +150,23 @@ public class FilterEntityImpl implements JavaDelegate {
     return feedback.getTagFQN().equals(entityLink.getEntityFQN());
   }
 
+  /**
+   * A change by a bot that some workflow on the entity type lists in triggeringBots reaches every
+   * workflow on that type. A change has one author, so it carries the one bot that made it; this
+   * workflow runs it only if its triggeringBots list, which may name several bots, contains that bot.
+   * A person's change carries no bot.
+   */
+  private boolean listsBotThatMadeTheChange(
+      WorkflowVariableHandler varHandler, DelegateExecution execution) {
+    // Flowable returns process variables as untyped Object; the consumer stores the bot user's name
+    // as a String.
+    Object changedByBot =
+        varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, CHANGED_BY_BOT_VARIABLE);
+    return !(changedByBot instanceof String botUser)
+        || GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(
+            mainWorkflowName(execution), botUser);
+  }
+
   private String mainWorkflowName(DelegateExecution execution) {
     String key = WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     return key != null && key.endsWith("Trigger")
@@ -154,20 +176,18 @@ public class FilterEntityImpl implements JavaDelegate {
 
   private boolean passesExcludedFilter(
       String entityLinkStr,
-      Object triggeringVersion,
+      TriggeringEvent triggeringEvent,
       List<String> excludedFilter,
       List<String> includeFields,
       String filterLogic) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkStr);
     String entityType = entityLink.getEntityType();
     EntityInterface<?> entity = Entity.getEntity(entityLink, "*", Include.ALL);
-
-    // A null change description means a Create event.
-    ChangeDescription change = TriggeringChange.of(entity, triggeringVersion);
+    ChangeDescription change = TriggeringChange.of(entity, triggeringEvent.version());
 
     boolean fieldBasedFilter;
     if (change == null) {
-      fieldBasedFilter = true;
+      fieldBasedFilter = triggeringEvent.mayCarryNoChange();
     } else {
       List<FieldChange> changedFields = getAllChangedFields(change);
       fieldBasedFilter =
@@ -176,6 +196,24 @@ public class FilterEntityImpl implements JavaDelegate {
     }
 
     return fieldBasedFilter && !TriggerEntityFilter.excludes(filterLogic, entity);
+  }
+
+  /**
+   * The version the triggering event produced and the event's type. Only a create carries no change:
+   * an update that leaves none (an edit undone within its session reverts the entity to a version
+   * without one, and a follow never stores one) has nothing for include/exclude to judge. A run
+   * started before the event type was recorded keeps treating a missing change as a create.
+   */
+  private record TriggeringEvent(Object version, Object type) {
+    static TriggeringEvent from(WorkflowVariableHandler varHandler) {
+      return new TriggeringEvent(
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE));
+    }
+
+    boolean mayCarryNoChange() {
+      return TriggeringChange.mayCarryNoChange(type);
+    }
   }
 
   private List<FieldChange> getAllChangedFields(ChangeDescription changeDescription) {

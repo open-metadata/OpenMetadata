@@ -41,9 +41,11 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -158,6 +160,42 @@ class FilterEntityImplTest {
     assertTrue(passesFilter(), "At the event's version the entity's own change is the event's");
   }
 
+  // ---- No change to judge: only a create may carry none ----
+
+  @Test
+  void eventPath_createWithNoChange_fires() {
+    givenEntity(glossary().withChangeDescription(null));
+    triggeredBy(EventType.ENTITY_CREATED);
+    exclude("description");
+
+    delegate.execute(execution);
+
+    assertTrue(passesFilter(), "A create carries no change and fires");
+  }
+
+  @Test
+  void eventPath_updateThatLeftNoChange_doesNotFire() {
+    // An edit undone within its session reverts the entity to a version with no change, and a
+    // follow never stores one: the update has nothing for include/exclude to judge.
+    givenEntity(glossary().withChangeDescription(null));
+    triggeredBy(EventType.ENTITY_UPDATED);
+    exclude("description");
+
+    delegate.execute(execution);
+
+    assertFalse(passesFilter(), "An update with no change to judge must not fire");
+  }
+
+  @Test
+  void eventPath_runWithoutEventType_keepsPassingWithNoChange() {
+    givenEntity(glossary().withChangeDescription(null));
+    exclude("description");
+
+    delegate.execute(execution);
+
+    assertTrue(passesFilter(), "A run started before the event type was recorded keeps passing");
+  }
+
   // ---- Change-request path: admitted at submission, routed only to the reviewing workflow ----
 
   @Test
@@ -181,6 +219,55 @@ class FilterEntityImplTest {
     delegate.execute(execution);
 
     assertFalse(passesFilter(), "Only the workflow that reviews the request runs it");
+  }
+
+  @Test
+  void botChange_runsInAWorkflowWhoseListContainsTheBot() {
+    givenEntity(glossary().withChangeDescription(changeOf("tags")));
+    when(execution.getVariable("global_changedByBot")).thenReturn("scraperbot");
+    try (MockedStatic<GovernanceApprovalRegistry> registry =
+        mockStatic(GovernanceApprovalRegistry.class)) {
+      registry
+          .when(
+              () ->
+                  GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(
+                      "PendingChangeApprovalWorkflow", "scraperbot"))
+          .thenReturn(true);
+
+      delegate.execute(execution);
+    }
+
+    assertTrue(passesFilter(), "A workflow that lists the bot runs its change");
+  }
+
+  @Test
+  void botChange_isSkippedByAWorkflowThatDoesNotListTheBot() {
+    givenEntity(glossary().withChangeDescription(changeOf("tags")));
+    when(execution.getVariable("global_changedByBot")).thenReturn("scraperbot");
+    try (MockedStatic<GovernanceApprovalRegistry> registry =
+        mockStatic(GovernanceApprovalRegistry.class)) {
+      registry
+          .when(
+              () -> GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(anyString(), anyString()))
+          .thenReturn(false);
+
+      delegate.execute(execution);
+    }
+
+    assertFalse(passesFilter(), "A workflow that does not list the bot skips its change");
+  }
+
+  @Test
+  void personsChange_neverConsultsTheBotLists() {
+    givenEntity(glossary().withChangeDescription(changeOf("tags")));
+    try (MockedStatic<GovernanceApprovalRegistry> registry =
+        mockStatic(GovernanceApprovalRegistry.class)) {
+      delegate.execute(execution);
+
+      registry.verifyNoInteractions();
+    }
+
+    assertTrue(passesFilter(), "A person's change is filtered as before");
   }
 
   @Test
@@ -216,6 +303,10 @@ class FilterEntityImplTest {
     when(execution.getVariable("global_changeRequestId")).thenReturn(UUID.randomUUID().toString());
     when(execution.getVariable("global_changeRequestRevision")).thenReturn(1);
     when(execution.getVariable("global_changeRequestWorkflow")).thenReturn(workflowName);
+  }
+
+  private void triggeredBy(EventType eventType) {
+    when(execution.getVariable("global_triggeringEventType")).thenReturn(eventType.value());
   }
 
   private void exclude(String... fields) {

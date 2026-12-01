@@ -14,6 +14,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.service.Entity.ANNOUNCEMENT;
 import static org.openmetadata.service.Entity.DOMAIN;
@@ -21,11 +22,14 @@ import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.feed.Announcement;
 import org.openmetadata.schema.type.AnnouncementStatus;
 import org.openmetadata.schema.type.AnnouncementType;
@@ -209,6 +213,39 @@ public class AnnouncementRepository extends EntityRepository<Announcement> {
     super.setFieldsInBulk(fields, entities);
   }
 
+  /**
+   * An announcement about an asset is posted on that asset, so its create is decided against the
+   * asset's stored owners and domains, as every create is against its stored container
+   * (ADR:2026-11-03-a-create-is-authorized-against-its-stored-container). Without a parent the
+   * create context has no owners, and isOwner() refuses the asset's own owners.
+   */
+  @Override
+  public EntityInterface<?> getParentEntity(final Announcement announcement, final String fields) {
+    return nullOrEmpty(announcement.getEntityLink())
+        ? null
+        : getAnnouncedAsset(MessageParser.EntityLink.parse(announcement.getEntityLink()), fields);
+  }
+
+  /** A domain has owners but no domains, so the asset is read with only the fields it supports. */
+  private static EntityInterface<?> getAnnouncedAsset(
+      final MessageParser.EntityLink entityLink, final String fields) {
+    final EntityRepository<?> assetRepository =
+        Entity.getEntityRepository(entityLink.getEntityType());
+    return assetRepository.getByName(
+        null, entityLink.getEntityFQN(), assetRepository.getOnlySupportedFields(fields), ALL, true);
+  }
+
+  /**
+   * A read keeps the owners and domains stored on the announcement and never walks to the asset:
+   * the stored entityLink keeps the name a rename leaves behind, and another asset can take that
+   * name (ADR:2026-11-03-reading-an-entity-announcement-needs-view-on-its-asset).
+   */
+  @Override
+  protected boolean requiresParentForInheritance(
+      final Announcement announcement, final Fields fields) {
+    return false;
+  }
+
   @Override
   public void clearFields(Announcement announcement, Fields fields) {
     announcement.setOwners(fields.contains(FIELD_OWNERS) ? announcement.getOwners() : null);
@@ -367,6 +404,36 @@ public class AnnouncementRepository extends EntityRepository<Announcement> {
     }
 
     return null;
+  }
+
+  /** One batch of the announcements {@code filter} matches, without their fields. */
+  public List<Announcement> listBatch(ListFilter filter, int limit, int offset) {
+    return JsonUtils.readObjects(dao.listAfter(filter, limit, offset), Announcement.class);
+  }
+
+  /**
+   * The entity each announcement with an entityLink is about, keyed by announcement id, read from
+   * the edge stored at creation: it follows the entity by id, so it survives a rename that leaves the
+   * stored link behind.
+   */
+  public Map<UUID, EntityReference> getLinkedEntities(List<Announcement> announcements) {
+    List<String> ids =
+        announcements.stream()
+            .filter(announcement -> !nullOrEmpty(announcement.getEntityLink()))
+            .map(announcement -> announcement.getId().toString())
+            .toList();
+    Map<UUID, EntityReference> linked = new HashMap<>();
+    if (!ids.isEmpty()) {
+      for (CollectionDAO.EntityRelationshipObject edge :
+          daoCollection.relationshipDAO().findFromBatch(ids, Relationship.MENTIONED_IN.ordinal())) {
+        linked.put(
+            UUID.fromString(edge.getToId()),
+            new EntityReference()
+                .withId(UUID.fromString(edge.getFromId()))
+                .withType(edge.getFromEntity()));
+      }
+    }
+    return linked;
   }
 
   private EntityReference getAboutEntity(Announcement announcement) {

@@ -450,6 +450,10 @@ configSource:
   confirmProviderChange: ${SECURITY_CONFIG_SOURCE_CONFIRM_PROVIDER_CHANGE:-false}
   watchIntervalSeconds: ${CONFIG_SOURCE_WATCH_INTERVAL_SECONDS:-10}
 
+mcpConfiguration:
+  offeredTools: ${MCP_OFFERED_TOOLS:-[]}
+  # extensions: {}
+
 appConfiguration:
   # Tenant default app mode ("ai" or "classic") for users who have not chosen one.
   # Admins change it at runtime; user and persona app mode still win over it.
@@ -706,8 +710,8 @@ llmConfiguration:
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
-  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey); this section only selects the
-  # embedding provider + model. The embedding provider may differ from the chat provider above.
+  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey). The embedding provider may differ
+  # from the chat provider above.
   embeddings:
     provider: ${EMBEDDING_PROVIDER:-bedrock}  # bedrock | openai | google | djl
     maxConcurrentRequests: ${MAX_CONCURRENT_EMBEDDING_REQUESTS:-10}
@@ -715,6 +719,7 @@ llmConfiguration:
       embeddingModelId: ${AWS_BEDROCK_EMBED_MODEL_ID:-"amazon.titan-embed-text-v2:0"}
       embeddingDimension: ${AWS_BEDROCK_EMBEDDING_DIMENSION:-512}
     openai:
+      deploymentName: ${OPENAI_EMBEDDING_DEPLOYMENT:-""}  # Azure: requires LLM_OPENAI_ENDPOINT when set
       embeddingModelId: ${OPENAI_EMBEDDING_MODEL_ID:-"text-embedding-3-small"}
       embeddingDimension: ${OPENAI_EMBEDDING_DIMENSION:-1536}
     google:
@@ -757,7 +762,6 @@ pipelineServiceClientConfiguration:
     certificatePath: ${PIPELINE_SERVICE_CLIENT_SSL_CERT_PATH:-""} # Local path for the Pipeline Service Client
   logStorageConfiguration:
     type: ${PIPELINE_SERVICE_CLIENT_LOG_TYPE:-"default"} # Possible values are "default", "s3"
-    enabled: ${PIPELINE_SERVICE_CLIENT_LOG_ENABLED:-false} # Enable it for pipelines deployed in the server
     # if type is s3, provide the following configuration
     bucketName: ${PIPELINE_SERVICE_CLIENT_LOG_BUCKET_NAME:-""}
     # optional path within the bucket to store the logs
@@ -810,8 +814,12 @@ pipelineServiceClientConfiguration:
     runAsGroup: ${K8S_RUN_AS_GROUP:-1000}
     fsGroup: ${K8S_FS_GROUP:-1000}
     runAsNonRoot: ${K8S_RUN_AS_NON_ROOT:-"true"}
+    # Set K8S_SECCOMP to '{"type":"RuntimeDefault"}' for restricted PodSecurity,
+    # or '{"type":"Localhost","localhostProfile":"profiles/ingestion.json"}' for a local profile.
+    seccomp: ${K8S_SECCOMP:-null}
     extraEnvVars: ${K8S_EXTRA_ENV_VARS:-[]}
     podAnnotations: ${K8S_POD_ANNOTATIONS:-""}
+    podLabels: ${K8S_POD_LABELS:-""}
     tolerations: ${K8S_TOLERATIONS:-[]}
     useOMJobOperator: ${USE_OMJOB_OPERATOR:-"true"}
 
@@ -884,7 +892,7 @@ alerting:
   # When true, an event waits for the mail server's answer to each of its emails, up to the time
   # left in the tick's budget, and a rejection or a wait that runs out is recorded as a failure.
   # When false an email counts as delivered once it is handed to the mail library.
-  awaitEmailOutcome: ${ALERTING_AWAIT_EMAIL_OUTCOME:-false}
+  awaitEmailOutcome: ${ALERTING_AWAIT_EMAIL_OUTCOME:-true}
   # How many of one event's targets are sent to at the same time, 1 to 8. With 1 they are sent one
   # after another, so an event takes the sum of its targets' waits. The next event never starts
   # before every target of the previous one is done.
@@ -965,6 +973,7 @@ rdf:
   bulkLineageEdgeBatchSize: ${RDF_BULK_LINEAGE_EDGE_BATCH_SIZE:-50}
   maxUpdatePayloadBytes: ${RDF_MAX_UPDATE_PAYLOAD_BYTES:-4194304}
   maxAppendPayloadBytes: ${RDF_MAX_APPEND_PAYLOAD_BYTES:-16777216}
+  graphReplaceChunkBytes: ${RDF_GRAPH_REPLACE_CHUNK_BYTES:-16777216}
   bulkAppendEntityBatchSize: ${RDF_BULK_APPEND_ENTITY_BATCH_SIZE:-1000}
   streamingAppendEnabled: ${RDF_STREAMING_APPEND_ENABLED:-true}
   gzipRequests: ${RDF_GZIP_REQUESTS:-false}
@@ -1003,6 +1012,21 @@ cache:
   entityTtlSeconds: ${CACHE_ENTITY_TTL:-172800}             # 48 hour for entities
   relationshipTtlSeconds: ${CACHE_RELATIONSHIP_TTL:-172800} # 48 hour for relationships
   tagTtlSeconds: ${CACHE_TAG_TTL:-172800}                   # 48 hour for tags
+
+  # Memory & payload controls
+  # Compress entity and read-bundle JSON at/above this UTF-8 byte threshold. Set to 0 to disable
+  # (recommended temporarily during rolling upgrades from pods without om:gz1: decode support).
+  compressionThresholdBytes: ${CACHE_COMPRESSION_THRESHOLD_BYTES:-2048}
+  # Skip caching individual entity/bundle entries larger than this post-compression size (bytes). 0 = unlimited.
+  maxEntrySizeBytes: ${CACHE_MAX_ENTRY_SIZE_BYTES:-0}
+  # Do not populate Redis on createOrUpdate lookup misses (prevents ingestion sweeps filling Redis with cold entities).
+  populateOnUpsert: ${CACHE_POPULATE_ON_UPSERT:-false}
+  # Comma-separated entity types to exclude from Redis entity, read-bundle, tag, owner, domain,
+  # CONTAINS-parent, and warmup caches (e.g. "table,testCase").
+  excludedEntityTypes: ${CACHE_EXCLUDED_ENTITY_TYPES:-}
+  # Session store backend: auto (Redis when provider=redis), jdbc (keep sessions in DB), or redis.
+  # Changing this switches to an empty store: update all pods together and expect one forced sign-in.
+  sessionStore: ${CACHE_SESSION_STORE:-auto}
 
   # Redis configuration
   redis:

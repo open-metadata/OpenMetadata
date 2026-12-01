@@ -6,7 +6,12 @@ user-invocable: true
 
 # Verification Before Completion
 
-No completion claims without fresh verification evidence.
+No completion claims without applicable verification evidence. Reuse results when tested inputs,
+commands and environment remain valid; a new skill invocation is not a reason to rerun.
+Select focused checks for implementation, push and PR creation; full impacted checks for merge
+readiness. Report exactly what passed, failed, was blocked or remains pending. Confirm the
+requested push/PR once, then finish; monitor CI only when requested. Redirect long logs to a file
+and inspect the final summary or failure details rather than repeatedly polling unchanged output.
 
 ## Core Rule
 
@@ -44,7 +49,7 @@ mvn test-compile -pl <module>
 mvn test -pl <module> -Dtest=<TestClass>
 
 # 4. Unit tests + integration tests the diff impacts (PR CI runs no ITs; see java-affected-tests)
-make java_affected_run
+make java_affected_run ARGS="--scope focused"  # --scope full for merge readiness
 ```
 
 ### Python Ingestion Changes
@@ -80,7 +85,10 @@ npx tsc --noEmit
 # 3. Run unit tests
 yarn test <path/to/changed/component>
 
-# 4. For significant UI changes: run Playwright tests
+# 4. For page behaviour: run the browser tests that cover it
+yarn test:ui:run <path/to/X.browser.test.tsx>
+
+# 5. For cross-feature journeys: run Playwright tests
 yarn playwright:run --grep "<relevant test>"
 ```
 
