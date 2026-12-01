@@ -19,7 +19,9 @@ headers a CDN or proxy already sets (Cloudflare, CloudFront, App Engine, or the 
 `X-Forwarded-For`, `X-Real-IP` or any other IP header, so no IP reaches the session store, the API
 or the UI. Without those headers the location is empty. The location is captured once, from the
 request that creates the session: the login POST, the SAML ACS POST or the OIDC callback redirect,
-all of which come from the user's browser.
+all of which come from the user's browser. A session stores at most 512 characters of `User-Agent` and 100
+characters per location part, enough for any real browser string or place name; longer values are
+truncated, not rejected, so an oversized header never blocks a sign-in.
 
 ## Consequences
 No IP is stored, so the feature adds no new class of personal data and needs no GeoIP database or

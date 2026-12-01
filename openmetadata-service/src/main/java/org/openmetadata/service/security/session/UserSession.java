@@ -66,7 +66,10 @@ public class UserSession {
         .withCurrent(id.equals(currentSessionId));
   }
 
-  /** A stable, one-way handle for this session that is safe to show and to revoke by. */
+  /**
+   * A stable, one-way handle for this session that is safe to show and to revoke by
+   * (ADR:2026-12-01-active-sessions-are-identified-by-a-hash-of-the-session-id).
+   */
   @JsonIgnore
   public String publicHandle() {
     return DigestUtils.sha256Hex(id);
