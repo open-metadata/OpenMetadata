@@ -1,8 +1,13 @@
 package org.openmetadata.service.security.policyevaluator;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.openmetadata.schema.type.MetadataOperation.ALL;
 import static org.openmetadata.schema.type.MetadataOperation.EDIT_ALL;
 import static org.openmetadata.schema.type.MetadataOperation.EDIT_CUSTOM_FIELDS;
@@ -20,10 +25,16 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Permission;
 import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.ResourcePermission;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.PolicyDeniedException;
+import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
 
 class PolicyEvaluatorTest {
   @Test
@@ -155,6 +166,56 @@ class PolicyEvaluatorTest {
 
     List<Permission> actual = PolicyEvaluator.trimPermissions(permissions);
     assertEqualsPermissions(expectedOperations, actual);
+  }
+
+  @Test
+  void aCallerAllowedWithoutRulesIsStillRefusedByADenyRule() {
+    SubjectContext subject = subjectWithRules(rule("denyEdit", Rule.Effect.DENY));
+
+    assertThrows(
+        PolicyDeniedException.class,
+        () -> PolicyEvaluator.hasPermission(subject, tableResource(), editAllOnTable(), true));
+  }
+
+  @Test
+  void aCallerAllowedWithoutRulesNeedsNoAllowRule() {
+    SubjectContext subject = subjectWithRules();
+
+    assertDoesNotThrow(
+        () -> PolicyEvaluator.hasPermission(subject, tableResource(), editAllOnTable(), true));
+    assertThrows(
+        AuthorizationException.class,
+        () -> PolicyEvaluator.hasPermission(subject, tableResource(), editAllOnTable()));
+  }
+
+  private static SubjectContext subjectWithRules(CompiledRule... rules) {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.user()).thenReturn(new User().withName("reviewer"));
+    when(subject.getPolicies(any()))
+        .thenAnswer(
+            invocation ->
+                List.of(new PolicyContext(null, null, "role", "policy", List.of(rules)))
+                    .iterator());
+    return subject;
+  }
+
+  private static CompiledRule rule(String name, Rule.Effect effect) {
+    return new CompiledRule(
+        new Rule()
+            .withName(name)
+            .withEffect(effect)
+            .withResources(List.of(Entity.TABLE))
+            .withOperations(List.of(EDIT_ALL)));
+  }
+
+  private static ResourceContextInterface tableResource() {
+    ResourceContextInterface resource = mock(ResourceContextInterface.class);
+    when(resource.getResource()).thenReturn(Entity.TABLE);
+    return resource;
+  }
+
+  private static OperationContext editAllOnTable() {
+    return new OperationContext(Entity.TABLE, EDIT_ALL);
   }
 
   public static void assertEqualsPermissions(

@@ -133,6 +133,7 @@ import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler;
 import org.openmetadata.service.security.Authorizer;
@@ -189,6 +190,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final Set<String> SYSTEM_BOT_TYPES = Set.of(Entity.BOT, Entity.USER);
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
+  private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String OWN_ENCRYPTION_KEY_MESSAGE =
+      "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
   private static final String PATCH_OPERATION = "op";
   private static final String PATCH_PATH = "path";
@@ -218,6 +222,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     JWT_TOKEN("Validate that the ingestion-bot JWT token can be properly decoded."),
     MIGRATION("Validate that all the necessary migrations have been properly executed."),
     LDAP("Validate that the login LDAP directory is reachable and accepts the lookup account."),
+    ENCRYPTION_KEY(
+        "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
+            + " default shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -1170,6 +1177,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
+    addEncryptionKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
@@ -1361,6 +1369,18 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   public void addExtraValidations(
       OpenMetadataApplicationConfig applicationConfig, ValidationResponse validation) {}
+
+  @VisibleForTesting
+  static void addEncryptionKeyValidation(ValidationResponse validation) {
+    StepValidation step =
+        new StepValidation().withDescription(ValidationStepDescription.ENCRYPTION_KEY.key);
+    validation.setAdditionalProperty(
+        ENCRYPTION_KEY_VALIDATION_KEY,
+        Fernet.getInstance()
+            .getKeyWarning()
+            .map(warning -> step.withPassed(false).withMessage(warning))
+            .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
 
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */
   @VisibleForTesting
@@ -1603,15 +1623,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
       LLMConfiguration llmConfig, LLMEmbeddingsConfig embeddings) {
     String message = "Google provider selected but google configuration block is missing";
     if (embeddings.getGoogle() != null) {
-      LLMGoogleConfig googleCreds = llmConfig.getGoogle();
-      String googleEndpoint =
-          googleCreds == null || nullOrEmpty(googleCreds.getEndpoint())
-              ? "generativelanguage.googleapis.com"
-              : googleCreds.getEndpoint();
+      LLMGoogleConfig google = llmConfig.getGoogle();
+      String destination;
+      if (VertexAIEmbeddingClient.isVertexConfigured(google)) {
+        destination =
+            String.format(
+                "Vertex AI project: %s, location: %s (Application Default Credentials)",
+                google.getVertexProject(), google.getVertexLocation());
+      } else {
+        String endpoint =
+            google == null || nullOrEmpty(google.getEndpoint())
+                ? "generativelanguage.googleapis.com"
+                : google.getEndpoint();
+        destination = "endpoint: " + endpoint;
+      }
       message =
           String.format(
-              "Google configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s",
-              googleEndpoint,
+              "Google configuration: %s, embeddingModelId: %s, embeddingDimension: %s",
+              destination,
               embeddings.getGoogle().getEmbeddingModelId(),
               embeddings.getGoogle().getEmbeddingDimension());
     }
