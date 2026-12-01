@@ -83,9 +83,9 @@ import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -289,13 +289,12 @@ class AIContextBuilderTest {
     KnowledgeItem following = knowledgeItem("Tax", "B".repeat(650));
     SearchRepository search = mock(SearchRepository.class);
     when(search.isVectorEmbeddingEnabled()).thenReturn(true);
-    OpenSearchVectorService vectors = mock(OpenSearchVectorService.class);
+    VectorIndexService vectors = mock(VectorIndexService.class);
+    when(search.getVectorIndexService()).thenReturn(vectors);
     when(vectors.searchChunksByParent(page.getId().toString(), "revenue", 1, null))
         .thenReturn(List.of(passage));
 
-    try (MockedStatic<Entity> entities = mockStatic(Entity.class);
-        MockedStatic<OpenSearchVectorService> service = mockStatic(OpenSearchVectorService.class)) {
-      service.when(OpenSearchVectorService::getInstance).thenReturn(vectors);
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
       entities.when(Entity::getSearchRepository).thenReturn(search);
       entities
           .when(
