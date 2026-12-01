@@ -4,6 +4,8 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Expiry;
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -12,6 +14,7 @@ import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
+import org.openmetadata.service.security.policyevaluator.SubjectCache.PolicyStamp;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -19,24 +22,35 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * OpenSearch, and Fuseki/Jena.
  *
  * <p>Every entry is keyed by every input policy compilation reads: service-attribute generation,
- * policy generation, team-membership generation, caller id, sorted roles/domains/teams, and active
- * impersonation principal. Entries also expire with {@link SubjectCache#POLICIES_TTL} so
- * cross-pod updates remain bounded.
+ * policy generation, team-membership generation (for non-SQL engines), caller id, sorted
+ * roles/domains/teams, and active impersonation principal. Each entry's expiry and revision are
+ * also bounded by the source {@link SubjectCache} policy entry and {@link TeamPolicySnapshot} it
+ * was compiled from, so a plan compiled just before a source entry expires never extends the {@link
+ * SubjectCache#POLICIES_TTL} revocation window.
  */
 public final class PolicyPushdownCache {
-  private static volatile Cache<CacheKey, Object> CACHE =
-      buildCache(CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES);
+  private static volatile Ticker ticker = Ticker.systemTicker();
+  private static volatile Cache<CacheKey, TimedEntry> CACHE =
+      buildCache(CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES, ticker);
 
   private record CacheKey(String scope, String subjectKey) {}
+
+  private record TimedEntry(
+      Object value, long userPolicyRevision, long teamSnapshotRevision, long expiresAtNanos) {}
 
   private PolicyPushdownCache() {}
 
   public static void resize(int maxEntries) {
-    CACHE = buildCache(maxEntries);
+    CACHE = buildCache(maxEntries, ticker);
   }
 
   public static void invalidateAll() {
     CACHE.invalidateAll();
+  }
+
+  static void resetForTest(int maxEntries, Ticker activeTicker) {
+    ticker = activeTicker;
+    CACHE = buildCache(maxEntries, activeTicker);
   }
 
   /**
@@ -69,21 +83,47 @@ public final class PolicyPushdownCache {
         || subjectContext.user().getId() == null) {
       result = loader.get();
     } else {
+      String userName = subjectContext.user().getName();
       String keyString =
           includeMembershipGeneration ? subjectKey(subjectContext) : sqlSubjectKey(subjectContext);
       CacheKey key = new CacheKey(scope, keyString);
-      Cache<CacheKey, Object> current = CACHE;
-      Object cached = current.getIfPresent(key);
-      if (cached != null) {
-        result = (T) cached;
+      Cache<CacheKey, TimedEntry> current = CACHE;
+      TimedEntry cached = current.getIfPresent(key);
+      if (cached != null && isStillFresh(cached, userName)) {
+        result = (T) cached.value();
       } else {
-        result = loader.get();
-        if (result != null) {
-          current.put(key, result);
-        }
+        result = loadAndStore(current, key, userName, loader);
       }
     }
     return result;
+  }
+
+  private static <T> T loadAndStore(
+      Cache<CacheKey, TimedEntry> cache, CacheKey key, String userName, Supplier<T> loader) {
+    long startedAt = ticker.read();
+    T result = loader.get();
+    if (result != null) {
+      PolicyStamp userStamp = SubjectCache.cachedPolicyStamp(userName);
+      PolicyStamp teamStamp = TeamPolicySnapshot.cachedSnapshotStamp();
+      long maxExpires = startedAt + SubjectCache.POLICIES_TTL.toNanos();
+      long expiresAt =
+          Math.min(maxExpires, Math.min(userStamp.expiresAtNanos(), teamStamp.expiresAtNanos()));
+      if (expiresAt > ticker.read()) {
+        cache.put(
+            key, new TimedEntry(result, userStamp.revision(), teamStamp.revision(), expiresAt));
+      }
+    }
+    return result;
+  }
+
+  private static boolean isStillFresh(TimedEntry entry, String userName) {
+    boolean userFresh =
+        entry.userPolicyRevision() < 0
+            || SubjectCache.cachedPolicyStamp(userName).revision() == entry.userPolicyRevision();
+    boolean teamFresh =
+        entry.teamSnapshotRevision() < 0
+            || TeamPolicySnapshot.cachedSnapshotStamp().revision() == entry.teamSnapshotRevision();
+    return userFresh && teamFresh && ticker.read() < entry.expiresAtNanos();
   }
 
   /**
@@ -121,10 +161,29 @@ public final class PolicyPushdownCache {
         + impersonationSuffix;
   }
 
-  private static Cache<CacheKey, Object> buildCache(int maxEntries) {
+  private static Cache<CacheKey, TimedEntry> buildCache(int maxEntries, Ticker activeTicker) {
     return Caffeine.newBuilder()
         .maximumSize(Math.max(1, maxEntries))
-        .expireAfterWrite(SubjectCache.POLICIES_TTL)
+        .ticker(activeTicker)
+        .expireAfter(
+            new Expiry<CacheKey, TimedEntry>() {
+              @Override
+              public long expireAfterCreate(CacheKey key, TimedEntry entry, long currentTime) {
+                return Math.max(0L, entry.expiresAtNanos() - currentTime);
+              }
+
+              @Override
+              public long expireAfterUpdate(
+                  CacheKey key, TimedEntry entry, long currentTime, long currentDuration) {
+                return Math.max(0L, entry.expiresAtNanos() - currentTime);
+              }
+
+              @Override
+              public long expireAfterRead(
+                  CacheKey key, TimedEntry entry, long currentTime, long currentDuration) {
+                return currentDuration;
+              }
+            })
         .build();
   }
 

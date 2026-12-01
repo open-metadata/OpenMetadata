@@ -15,6 +15,8 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.listaccess.CallerScope;
+import org.openmetadata.service.security.listaccess.ListAccess;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -65,6 +67,18 @@ class AuditReportAccessTest {
     final ResourceContextInterface type = report(new AuditReport());
     when(type.isEntityTypeLevel()).thenReturn(true);
     assertDoesNotThrow(() -> AuditReportAccess.authorize(requester, type));
+
+    // ListAccess must keep non-admin auditReport listings on per-row checks (even if policy rules
+    // grant unconditional ViewBasic/ViewAll), while admins still short-circuit to AllRows.
+    final CallerScope nonAdminScope =
+        ListAccess.forCaller(requester, Entity.AUDIT_REPORT, List.of(MetadataOperation.VIEW_BASIC));
+    assertFalse(nonAdminScope.exact());
+    final CallerScope adminScope =
+        ListAccess.forCaller(
+            new SubjectContext(user().withIsAdmin(true), null),
+            Entity.AUDIT_REPORT,
+            List.of(MetadataOperation.VIEW_BASIC));
+    assertTrue(adminScope.exact());
   }
 
   private static ResourceContextInterface report(final AuditReport report) {

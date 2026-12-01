@@ -3,24 +3,34 @@ package org.openmetadata.service.security.listaccess;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Ticker;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.queries.OMQueryBuilder;
@@ -231,7 +241,10 @@ class PolicyPushdownSoundnessTest {
   @AfterEach
   void tearDown() {
     ImpersonationContext.clear();
-    PolicyPushdownCache.invalidateAll();
+    SubjectCache.resetPoliciesClockForTest();
+    TeamPolicySnapshot.resetForTest(Ticker.systemTicker());
+    PolicyPushdownCache.resetForTest(
+        CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES, Ticker.systemTicker());
   }
 
   @Test
@@ -358,6 +371,109 @@ class PolicyPushdownSoundnessTest {
             "sql:table:ViewBasic", subject, () -> "sql-pol-" + loads.incrementAndGet());
     assertNotEquals(sqlPlan, sqlAfterPolicyChange);
     assertEquals(6, loads.get());
+  }
+
+  @Test
+  void staggeredExpiryNeverExtendsCachedPlanPastSourcePolicyOrTeamSnapshotTtl() {
+    AtomicLong clockNanos = new AtomicLong(0L);
+    SubjectCache.setPoliciesClockForTest(clockNanos::get);
+    TeamPolicySnapshot.resetForTest(clockNanos::get);
+    PolicyPushdownCache.resetForTest(64, clockNanos::get);
+
+    User alice = new User().withId(CALLER_ID).withName("alice");
+    User bob = new User().withId(COLLEAGUE_ID).withName("bob");
+    SubjectContext aliceSubject = mock(SubjectContext.class);
+    when(aliceSubject.user()).thenReturn(alice);
+    SubjectContext bobSubject = mock(SubjectContext.class);
+    when(bobSubject.user()).thenReturn(bob);
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      eq(Entity.USER), eq("alice"), anyString(), any(Include.class)))
+          .thenReturn(alice);
+      entityMock
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      eq(Entity.USER), eq("bob"), anyString(), any(Include.class)))
+          .thenReturn(bob);
+
+      // t = 0s: Alice's policies are cached (expires at t = 120s).
+      SubjectCache.getPolicies("alice");
+      AtomicInteger loads = new AtomicInteger();
+
+      // t = 119s: plan compiled from Alice's t=0 policy must inherit the remaining 1s lifetime
+      // rather than starting a fresh 120s TTL extending to t = 239s.
+      clockNanos.set(Duration.ofSeconds(119).toNanos());
+      String planAt119 =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "plan-" + loads.incrementAndGet());
+      assertEquals("plan-1", planAt119);
+
+      // t = 119.5s: still within the original 120s window -> cache hit.
+      clockNanos.set(Duration.ofMillis(119_500).toNanos());
+      assertEquals(
+          planAt119,
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "plan-" + loads.incrementAndGet()));
+      assertEquals(1, loads.get());
+
+      // t = 120.1s: source policy cache expired at t = 120s -> plan MUST miss and recompile.
+      clockNanos.set(Duration.ofMillis(120_100).toNanos());
+      String planAt120 =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic",
+              aliceSubject,
+              () -> {
+                SubjectCache.getPolicies("alice");
+                return "plan-" + loads.incrementAndGet();
+              });
+      assertEquals("plan-2", planAt120);
+      assertEquals(2, loads.get());
+
+      // Scenario 2: TeamPolicySnapshot seeded at t = 120.1s (expires at t = 240.1s) while Bob's
+      // policy is loaded at t = 200s (expires at t = 320s). A plan compiled at t = 239.5s must
+      // expire at t = 240.1s when the team snapshot expires, not at t = 320s or t = 359.5s.
+      TeamPolicySnapshot.seedForTest(List.of());
+      clockNanos.set(Duration.ofSeconds(200).toNanos());
+      SubjectCache.getPolicies("bob");
+
+      clockNanos.set(Duration.ofMillis(239_500).toNanos());
+      String bobBeforeTeamExpiry =
+          PolicyPushdownCache.get(
+              "opensearch:test", bobSubject, () -> "bob-" + loads.incrementAndGet());
+      assertEquals("bob-3", bobBeforeTeamExpiry);
+
+      clockNanos.set(Duration.ofMillis(240_200).toNanos());
+      String bobAfterTeamExpiry =
+          PolicyPushdownCache.get(
+              "opensearch:test", bobSubject, () -> "bob-" + loads.incrementAndGet());
+      assertEquals("bob-4", bobAfterTeamExpiry);
+
+      // Scenario 3: Per-user invalidation of Alice drops Alice's cached plan immediately via
+      // userPolicyRevision mismatch without evicting Bob's cached plan.
+      TeamPolicySnapshot.seedForTest(List.of());
+      SubjectCache.getPolicies("alice");
+      String aliceWarm =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "alice-" + loads.incrementAndGet());
+      String bobWarm =
+          PolicyPushdownCache.get(
+              "opensearch:test", bobSubject, () -> "bob-" + loads.incrementAndGet());
+
+      SubjectCache.invalidateUser("alice");
+      String aliceAfterInvalidate =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "alice-" + loads.incrementAndGet());
+      String bobAfterAliceInvalidate =
+          PolicyPushdownCache.get(
+              "opensearch:test", bobSubject, () -> "bob-" + loads.incrementAndGet());
+      assertNotEquals(aliceWarm, aliceAfterInvalidate);
+      assertEquals(bobWarm, bobAfterAliceInvalidate);
+    }
   }
 
   @Test

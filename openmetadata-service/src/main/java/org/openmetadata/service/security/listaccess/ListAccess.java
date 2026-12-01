@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.PolicyPushdown.Bound;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -30,6 +31,10 @@ public final class ListAccess {
     CallerScope scope;
     if (subject.isAdmin()) {
       scope = CallerScope.allRows();
+    } else if (Entity.AUDIT_REPORT.equals(listedType)) {
+      // AuditReportAccess restricts saved audit packs to their requester outside policy rules, so
+      // keep non-admin listings on per-row authorization until that restriction is compiled.
+      scope = CallerScope.eachRowChecked();
     } else {
       String cacheScope = "sql:" + listedType + ":" + operationsKey(operations);
       scope =

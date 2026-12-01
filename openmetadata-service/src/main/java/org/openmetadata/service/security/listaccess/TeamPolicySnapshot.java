@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -41,13 +43,13 @@ final class TeamPolicySnapshot implements TeamTree {
   static final int MAX_SUBTREE_TEAMS = 1000;
   static final int MAX_SUBTREE_USERS = 1000;
 
-  private static final Cache<Long, TeamPolicySnapshot> SNAPSHOTS =
-      Caffeine.newBuilder()
-          .maximumSize(MAX_GENERATIONS)
-          .expireAfterWrite(SubjectCache.POLICIES_TTL)
-          .build();
+  private static final AtomicLong SNAPSHOT_REVISION = new AtomicLong();
+  private static volatile Ticker ticker = Ticker.systemTicker();
+  private static volatile Cache<Long, TeamPolicySnapshot> snapshots = buildSnapshots(ticker);
 
   private final List<TeamDenies> denies;
+  private final long revision;
+  private final long expiresAtNanos;
   private final Cache<UUID, TeamSubtree> subtrees =
       Caffeine.newBuilder().maximumSize(MAX_SUBTREES).build();
   private final Cache<MemberKey, TeamMembers> members =
@@ -57,10 +59,40 @@ final class TeamPolicySnapshot implements TeamTree {
 
   private TeamPolicySnapshot(List<TeamDenies> denies) {
     this.denies = List.copyOf(denies);
+    this.revision = SNAPSHOT_REVISION.incrementAndGet();
+    this.expiresAtNanos = ticker.read() + SubjectCache.POLICIES_TTL.toNanos();
+  }
+
+  private static Cache<Long, TeamPolicySnapshot> buildSnapshots(Ticker activeTicker) {
+    return Caffeine.newBuilder()
+        .maximumSize(MAX_GENERATIONS)
+        .expireAfterWrite(SubjectCache.POLICIES_TTL)
+        .ticker(activeTicker)
+        .build();
   }
 
   static TeamPolicySnapshot current() {
-    return SNAPSHOTS.get(SubjectCache.policyGeneration(), ignored -> load());
+    return snapshots.get(SubjectCache.policyGeneration(), ignored -> load());
+  }
+
+  /**
+   * Returns the revision and expiry deadline of the cached snapshot for the current policy
+   * generation without triggering a DB load, or {@link SubjectCache.PolicyStamp#NONE} if absent.
+   */
+  static SubjectCache.PolicyStamp cachedSnapshotStamp() {
+    TeamPolicySnapshot cached = snapshots.getIfPresent(SubjectCache.policyGeneration());
+    return cached == null
+        ? SubjectCache.PolicyStamp.NONE
+        : new SubjectCache.PolicyStamp(cached.revision, cached.expiresAtNanos);
+  }
+
+  static void resetForTest(Ticker activeTicker) {
+    ticker = activeTicker;
+    snapshots = buildSnapshots(activeTicker);
+  }
+
+  static void seedForTest(List<TeamDenies> testDenies) {
+    snapshots.put(SubjectCache.policyGeneration(), new TeamPolicySnapshot(testDenies));
   }
 
   List<TeamDenies> denies() {

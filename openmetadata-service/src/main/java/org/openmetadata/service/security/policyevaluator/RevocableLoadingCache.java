@@ -98,6 +98,11 @@ final class RevocableLoadingCache<V> {
     return generation == shard.active ? value : null;
   }
 
+  /** Returns the currently cached value without triggering a load, or {@code null} if absent/expired. */
+  V getIfPresent(String key) {
+    return shardFor(key).active.getIfPresent(key);
+  }
+
   /** Retires the shard holding {@code key}, whatever case it was written in. */
   void invalidateUser(String key) {
     Shard<V> shard = shardFor(key);
