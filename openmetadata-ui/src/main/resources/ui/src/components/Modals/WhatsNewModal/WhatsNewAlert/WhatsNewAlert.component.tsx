@@ -163,7 +163,7 @@ const WhatsNewAlert = () => {
                   )}
                 </div>
               </Col>
-              <Col flex="48px">
+              <Col className="tw:mt-3 tw:mr-3" flex="none">
                 <Icon
                   className="whats-new-alert-close"
                   component={CloseIcon}
