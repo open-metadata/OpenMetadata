@@ -132,26 +132,6 @@ jobs:
               "ui": "${{ needs.plan.outputs.ui == 'true' && 'success' || 'skipped' }}"
             }
 
-  # TEMPORARY: the merge-rules ruleset still requires these two names. Remove
-  # both once it requires ui-tests-status instead.
-  ui-checkstyle:
-    name: ui-checkstyle
-    needs: ui-tests-status
-    if: ${{ always() && !github.event.pull_request.draft && (github.event_name == 'pull_request' || inputs.workload == 'ui') }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.ui-tests-status.result }}" = success
-
-  ui-coverage:
-    name: ui-coverage
-    needs: ui-tests-status
-    if: ${{ always() && !github.event.pull_request.draft && (github.event_name == 'pull_request' || inputs.workload == 'ui') }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.ui-tests-status.result }}" = success
-
   # JSON/YAML syntax, the CI rules and the quickstart compose file, each a step
   # that runs only when the planner selects it, and each failing on its own. No
   # status gate needs it: it is not a component's check, and the ruleset does not

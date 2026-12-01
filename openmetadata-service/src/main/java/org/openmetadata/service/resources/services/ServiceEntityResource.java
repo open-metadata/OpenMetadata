@@ -160,6 +160,12 @@ public abstract class ServiceEntityResource<
     return Optional.of(service -> decryptOrNullify(securityContext, service));
   }
 
+  @Override
+  public Response create(UriInfo uriInfo, SecurityContext securityContext, T service) {
+    requireNoEncryptedSecrets(service);
+    return super.create(uriInfo, securityContext, service);
+  }
+
   // Every write that answers with the service shows its connection the way a read does.
 
   @Override
@@ -309,14 +315,12 @@ public abstract class ServiceEntityResource<
         repository.findByNameOrNull(service.getFullyQualifiedName(), Include.NON_DELETED);
     String connectionType = extractServiceType(service);
     try {
-      if (originalService != null
-          && originalService.getConnection() != null
-          && service.getConnection() != null) {
+      if (service.getConnection() != null) {
         Object serviceConnectionConfig =
             EntityMaskerFactory.getEntityMasker()
                 .unmaskServiceConnectionConfig(
                     service.getConnection().getConfig(),
-                    originalService.getConnection().getConfig(),
+                    storedConfig(originalService),
                     connectionType,
                     serviceType);
         service.getConnection().setConfig(serviceConnectionConfig);
@@ -331,6 +335,20 @@ public abstract class ServiceEntityResource<
       throw InvalidServiceConnectionException.byMessage(
           connectionType,
           String.format("Failed to unmask connection instance of %s", connectionType));
+    }
+  }
+
+  private static Object storedConfig(ServiceEntityInterface service) {
+    return service == null || service.getConnection() == null
+        ? null
+        : service.getConnection().getConfig();
+  }
+
+  private void requireNoEncryptedSecrets(T service) {
+    if (service.getConnection() != null) {
+      EntityMaskerFactory.getEntityMasker()
+          .requireNoEncryptedSecrets(
+              service.getConnection().getConfig(), extractServiceType(service), serviceType);
     }
   }
 
