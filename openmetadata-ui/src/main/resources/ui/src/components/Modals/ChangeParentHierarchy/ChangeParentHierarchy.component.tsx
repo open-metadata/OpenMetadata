@@ -48,8 +48,7 @@ import { ChangeParentHierarchyProps } from './ChangeParentHierarchy.interface';
 
 const MAX_BUFFERED_EVENTS = 100;
 
-// The websocket completion event is best-effort (dropped on a socket reconnect or a pod
-// without a relay), so the modal also polls the term and gives up after about a minute.
+// ADR:2026-12-01-a-glossary-move-dialog-polls-when-its-socket-event-is-lost
 export const MOVE_POLL_INTERVAL_MS = 3000;
 export const MOVE_POLL_MAX_ATTEMPTS = 20;
 
