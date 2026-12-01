@@ -295,12 +295,14 @@ public class OntologyGovernanceIT {
     assertTrue(ready.await(10, TimeUnit.SECONDS));
     final String path = "/v1/glossaries/" + glossary.getId() + "/sparql";
     final String body = OBJECT_MAPPER.writeValueAsString(new SparqlQuery().withQuery("ASK {}"));
-    // One worker serves at a time and turns a waiter away after 5s with 429. A loaded runner can
-    // take longer than that to start the worker JVM, so retry the turned-away request.
+    // One worker serves at a time; a waiter queues for at most 5s and is then refused with 429 and
+    // Retry-After (ADR:2026-11-04-ontology-sparql-runs-in-a-bounded-worker). A client retries.
     final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25);
     HttpResponse<String> response = send("POST", path, body, "application/json", token);
     while (response.statusCode() == 429 && System.nanoTime() < deadline) {
-      Thread.sleep(250);
+      final long retryAfterSeconds =
+          response.headers().firstValue("Retry-After").map(Long::parseLong).orElse(1L);
+      Thread.sleep(TimeUnit.SECONDS.toMillis(retryAfterSeconds));
       response = send("POST", path, body, "application/json", token);
     }
     return response;
