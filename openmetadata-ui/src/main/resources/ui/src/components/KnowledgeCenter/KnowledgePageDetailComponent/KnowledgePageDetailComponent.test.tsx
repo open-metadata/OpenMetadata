@@ -209,6 +209,9 @@ jest.mock(
   })
 );
 
+const lastProps = (component: unknown) =>
+  (component as jest.Mock).mock.calls.at(-1)[0];
+
 const renderComponent = (onPageChange = jest.fn()) =>
   render(<KnowledgePageDetailComponent onPageChange={onPageChange} />, {
     wrapper: MemoryRouter,
@@ -484,6 +487,7 @@ describe('KnowledgePageDetailComponent body saves', () => {
     (getKnowledgePageByFqn as jest.Mock).mockImplementation(() =>
       Promise.resolve(MOCK_KNOWLEDGE_PAGE)
     );
+    (patchKnowledgePage as jest.Mock).mockReset();
     (useArticleDraftStore().getDraft as jest.Mock).mockReturnValue(undefined);
   });
 
@@ -630,6 +634,66 @@ describe('KnowledgePageDetailComponent body saves', () => {
         })
       )
     );
+  });
+
+  // Any page change (here Delete) used to recreate the body debounce and orphan
+  // its pending call, which then saved the older text after the newer one.
+  it('saves only the latest body when the page changes between keystrokes', async () => {
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      (_id: string, ops: { value: string }[]) =>
+        Promise.resolve({ ...MOCK_KNOWLEDGE_PAGE, description: ops[0].value })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>a</p>'));
+    act(() => onPageChange.mock.calls.at(-1)?.[0].handlers.onToggleDelete());
+    act(() => lastProps(BlockEditor).onChange('<p>ab</p>'));
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
+    });
+    // Outlast the 3 s body-save delay an orphaned call would fire after.
+    await act(async () => {
+      jest.advanceTimersByTime(3500);
+    });
+
+    expect((patchKnowledgePage as jest.Mock).mock.calls).toEqual([
+      [
+        'kp-id-1',
+        [{ op: 'replace', path: '/description', value: '<p>ab</p>' }],
+      ],
+    ]);
+  });
+
+  // The editor resets to its content prop when they differ, so a response for
+  // text the user has since typed past must not reach it.
+  it('keeps newer typed text when an older body save returns', async () => {
+    let finishSave: ((page: unknown) => void) | undefined;
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSave = resolve;
+        })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>a</p>'));
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
+    });
+    act(() => lastProps(BlockEditor).onChange('<p>ab</p>'));
+    await act(async () => {
+      finishSave?.({
+        ...MOCK_KNOWLEDGE_PAGE,
+        description: '<p>a</p>',
+        version: 0.2,
+      });
+    });
+
+    expect(lastProps(BlockEditor).content).not.toBe('<p>a</p>');
   });
 });
 

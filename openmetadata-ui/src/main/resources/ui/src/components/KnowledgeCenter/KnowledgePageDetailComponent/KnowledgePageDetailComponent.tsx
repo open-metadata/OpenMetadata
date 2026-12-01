@@ -177,6 +177,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const pendingSaveCountByArticleRef = useRef<Map<string, number>>(new Map());
   const extractionStateRequestRef = useRef(0);
   const knowledgePageIdRef = useRef<string | undefined>();
+  const latestContentRef = useRef<string | undefined>();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -512,6 +513,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
           patch
         );
 
+        // description feeds the editor's content, which resets to it when they differ:
+        // a response for text the user has since typed past would wipe the newer text.
+        const isLatest = latestContentRef.current === updatedContent;
         setKnowledgePage((prev) => {
           if (prev?.id !== currentKnowledgePage.id) {
             return prev;
@@ -519,7 +523,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
           return {
             ...(prev ?? currentKnowledgePage),
-            description: response.description,
+            description: isLatest ? response.description : prev.description,
             version: response.version,
           };
         });
@@ -545,9 +549,18 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  const handleContentSave = useCallback(
-    debounce(updatedPageContent, updateDelay),
-    [updatedPageContent, updateDelay, canEditDescription]
+  // The debouncers must outlive knowledgePage changes: one recreated per change
+  // keeps its pending call alive and later saves that older text.
+  const updatedPageContentRef = useRef(updatedPageContent);
+  updatedPageContentRef.current = updatedPageContent;
+
+  const handleContentSave = useMemo(
+    () =>
+      debounce(
+        (content: string) => updatedPageContentRef.current(content),
+        updateDelay
+      ),
+    [updateDelay]
   );
 
   const saveDraftContent = useCallback(
@@ -563,6 +576,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const handleContentOnChange = useCallback(
     (content: string) => {
       const persistableContent = stripPendingUploadNodes(content);
+      latestContentRef.current = persistableContent;
       const isChanged = !isEqual(
         knowledgePage?.description ?? '',
         persistableContent
@@ -710,9 +724,26 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  const handleDisplayNameSave = useCallback(
-    debounce(handleDisplayNameUpdate, updateDelay),
-    [handleDisplayNameUpdate, updateDelay, canEditDisplayName]
+  const handleDisplayNameUpdateRef = useRef(handleDisplayNameUpdate);
+  handleDisplayNameUpdateRef.current = handleDisplayNameUpdate;
+
+  const handleDisplayNameSave = useMemo(
+    () =>
+      debounce(
+        (name: string) => handleDisplayNameUpdateRef.current(name),
+        updateDelay
+      ),
+    [updateDelay]
+  );
+
+  // Send pending text before the delay changes, the article switches (the next
+  // fire would read the new article) or the page unmounts.
+  useEffect(
+    () => () => {
+      handleContentSave.flush();
+      handleDisplayNameSave.flush();
+    },
+    [handleContentSave, handleDisplayNameSave, fqn]
   );
 
   const saveDraftDisplayName = useCallback(
@@ -957,6 +988,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     // Clear eagerly so a stale debounced save from the previous article cannot
     // match this ref and set SAVING state after we've already navigated away.
     knowledgePageIdRef.current = undefined;
+    latestContentRef.current = undefined;
     setContentChangeState(ContentChangeState.SAVED);
   }, [fqn]);
 
