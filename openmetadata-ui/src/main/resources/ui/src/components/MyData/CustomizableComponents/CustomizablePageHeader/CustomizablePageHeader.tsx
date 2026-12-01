@@ -17,7 +17,7 @@ import {
   SaveOutlined,
 } from '@ant-design/icons';
 import { Button, Card, Space, Typography } from 'antd';
-import { kebabCase } from 'lodash';
+import { kebabCase, noop } from 'lodash';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -81,8 +81,11 @@ export const CustomizablePageHeader = ({
 
   const handleSave = useCallback(async () => {
     setSaving(true);
-    await onSave();
-    setSaving(false);
+    try {
+      await onSave();
+    } finally {
+      setSaving(false);
+    }
   }, [onSave]);
 
   const handleResetConfirm = useCallback(() => {
@@ -159,7 +162,7 @@ export const CustomizablePageHeader = ({
             icon={<SaveOutlined />}
             loading={saving}
             type="primary"
-            onClick={handleSave}>
+            onClick={() => handleSave().catch(noop)}>
             {t('label.save')}
           </Button>
           <Button
