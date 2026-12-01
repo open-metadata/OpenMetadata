@@ -19,8 +19,8 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  SuccessfulTests,
   Persona as PersonaIcon,
+  SuccessfulTests,
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
