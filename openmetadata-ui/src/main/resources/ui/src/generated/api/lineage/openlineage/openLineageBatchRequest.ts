@@ -284,9 +284,10 @@ export interface SchemaField {
      */
     name: string;
     /**
-     * The type of the field (e.g., STRING, INTEGER, STRUCT).
+     * The type of the field (e.g., STRING, INTEGER, STRUCT). Optional, as in the OpenLineage
+     * spec: a field without one is mapped to UNKNOWN.
      */
-    type: string;
+    type?: string;
     [property: string]: any;
 }
 
