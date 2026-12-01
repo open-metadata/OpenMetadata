@@ -196,7 +196,8 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             if self._connection is not None:
                 self._connection.close()
         finally:
-            self.engine = None
+            # Released sources clear the active-engine reference so repeated close stays safe.
+            self.engine = None  # pyright: ignore[reportAttributeAccessIssue]
             self.connection_obj = None
             self._connection = None
 
