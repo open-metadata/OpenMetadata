@@ -1337,10 +1337,10 @@ public class SearchRepository {
 
   private void syncTableColumns(Table table, ChangeDescription changeDescription) {
     // A table's tags do not cascade onto column entries, yet its tier (a Tier.* label in tags) is
-    // what a column without its own inherits, so a tags change rebuilds them through
+    // what a column without its own inherits, so a tier change rebuilds them through
     // ColumnSearchIndex. ADR:2026-10-08-column-entries-carry-only-their-own-tags
     boolean columnsChanged =
-        hasColumnsChanged(changeDescription) || hasTagsChanged(changeDescription);
+        hasColumnsChanged(changeDescription) || hasTierChanged(changeDescription);
 
     if (columnsChanged) {
       // Columns were added/removed/modified - do full reindex
@@ -1365,14 +1365,18 @@ public class SearchRepository {
             .anyMatch(field -> field.getName().startsWith(Entity.FIELD_COLUMNS));
   }
 
-  private static boolean hasTagsChanged(ChangeDescription changeDescription) {
+  private static boolean hasTierChanged(ChangeDescription changeDescription) {
     return changeDescription != null
         && Stream.of(
                 listOrEmpty(changeDescription.getFieldsAdded()),
                 listOrEmpty(changeDescription.getFieldsUpdated()),
                 listOrEmpty(changeDescription.getFieldsDeleted()))
             .flatMap(List::stream)
-            .anyMatch(field -> Entity.FIELD_TAGS.equals(field.getName()));
+            .filter(field -> Entity.FIELD_TAGS.equals(field.getName()))
+            .flatMap(field -> Stream.of(field.getOldValue(), field.getNewValue()))
+            .filter(Objects::nonNull)
+            .map(labels -> JsonUtils.readOrConvertValues(labels, TagLabel.class))
+            .anyMatch(labels -> new ParseTags(listOrEmpty(labels)).getTierTag() != null);
   }
 
   private void updateTableColumnsInheritedFields(Table table) {

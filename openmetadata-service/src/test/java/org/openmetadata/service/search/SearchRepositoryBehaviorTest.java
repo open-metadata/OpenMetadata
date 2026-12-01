@@ -1178,6 +1178,57 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void tableClassificationTagOnlyChangeLeavesColumnEntriesInPlace() throws Exception {
+    SearchRepository columnAwareRepository =
+        newRepository(
+            Map.of(
+                Entity.TABLE,
+                TABLE_MAPPING,
+                Entity.TABLE_COLUMN,
+                IndexMapping.builder()
+                    .indexName("column_search_index")
+                    .alias(Entity.TABLE_COLUMN)
+                    .indexMappingFile("/elasticsearch/%s/column_index_mapping.json")
+                    .build()),
+            "cluster");
+    TagLabel tag =
+        new TagLabel()
+            .withTagFQN("PII.Sensitive")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withTags(List.of(tag))
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("id")
+                        .withFullyQualifiedName("svc.db.schema.orders.id")
+                        .withDataType(ColumnDataType.INT)));
+    ChangeDescription tagOnly =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(JsonUtils.pojoToJson(List.of(tag)))),
+            List.of(),
+            List.of());
+
+    invokePrivateMethod(
+        columnAwareRepository,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        table,
+        tagOnly);
+
+    verify(searchClient, never()).createEntities(any(), any());
+    verify(searchClient, never()).deleteEntityByFields(any(), any());
+  }
+
+  @Test
   void propagateInheritedFieldsToChildrenIncludesUnregisteredChildAliases() throws IOException {
     IndexMapping mappingWithUnregisteredChild =
         IndexMapping.builder()
