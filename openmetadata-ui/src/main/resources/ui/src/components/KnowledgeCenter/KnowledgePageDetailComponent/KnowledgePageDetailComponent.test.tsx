@@ -758,6 +758,21 @@ describe('KnowledgePageDetailComponent body saves', () => {
     await screen.findByTestId('title');
 
     act(() => lastProps(BlockEditor).onChange('<p>pending</p>'));
+    // The next article's permissions are still loading, so its flags are all false.
+    const granted = mockUseEntityPermissions.getMockImplementation();
+    mockUseEntityPermissions.mockImplementation(
+      (resource: unknown, fqn: string, options: unknown) =>
+        fqn === 'other.page.fqn'
+          ? {
+              permissions: {},
+              isLoading: false,
+              error: null,
+              refresh: jest.fn(),
+              ...getDerivedPermissionFlags({} as OperationPermission, false),
+              hasViewAccess: true,
+            }
+          : granted?.(resource, fqn, options)
+    );
     (getKnowledgePageByFqn as jest.Mock).mockImplementation(() =>
       Promise.resolve({
         ...MOCK_KNOWLEDGE_PAGE,

@@ -551,10 +551,15 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  // One debouncer per delay, calling the latest handler: a debouncer recreated on
-  // each knowledgePage change would keep its pending call and later save older text.
+  // One debouncer per delay, calling the latest committed handler: a debouncer
+  // recreated on each knowledgePage change would keep its pending call and later
+  // save older text. The ref moves in an effect, not during render, so the flush
+  // cleanup below still runs the previous article's handler on a switch, before the
+  // new article's not-yet-loaded permissions (all false) replace it.
   const updatedPageContentRef = useRef(updatedPageContent);
-  updatedPageContentRef.current = updatedPageContent;
+  useEffect(() => {
+    updatedPageContentRef.current = updatedPageContent;
+  }, [updatedPageContent]);
 
   const handleContentSave = useMemo(
     () =>
@@ -726,7 +731,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   );
 
   const handleDisplayNameUpdateRef = useRef(handleDisplayNameUpdate);
-  handleDisplayNameUpdateRef.current = handleDisplayNameUpdate;
+  useEffect(() => {
+    handleDisplayNameUpdateRef.current = handleDisplayNameUpdate;
+  }, [handleDisplayNameUpdate]);
 
   const handleDisplayNameSave = useMemo(
     () =>
