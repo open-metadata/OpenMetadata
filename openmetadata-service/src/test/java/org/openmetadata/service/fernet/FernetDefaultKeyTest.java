@@ -73,13 +73,13 @@ class FernetDefaultKeyTest {
   }
 
   @Test
-  void theDefaultKeyWarningTellsHowToKeepStoredSecretsReadable() {
+  void theDefaultKeyWarningTellsHowToMoveToANewKey() {
     Fernet.getInstance().setFernetKey(SHIPPED_DEFAULT_KEY);
 
     assertEquals(
-        "The first Fernet key is the default shipped with OpenMetadata. Set FERNET_KEY to a new"
-            + " key followed by the current one, FERNET_KEY=<new key>,<current key>, so secrets"
-            + " stored with the current key still decrypt.",
+        "The first Fernet key is the default shipped with OpenMetadata. Put a new key first,"
+            + " FERNET_KEY=<new key>,<current key>, then run 'rotate-fernet-key' so stored secrets"
+            + " move to the new key.",
         Fernet.getInstance().getKeyWarning().orElseThrow());
   }
 }
