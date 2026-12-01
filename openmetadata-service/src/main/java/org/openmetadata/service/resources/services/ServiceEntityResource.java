@@ -324,18 +324,13 @@ public abstract class ServiceEntityResource<
     T originalService =
         repository.findByNameOrNull(service.getFullyQualifiedName(), Include.NON_DELETED);
     String connectionType = extractServiceType(service);
-    if (originalService == null || originalService.getConnection() == null) {
-      requireNoEncryptedSecrets(service);
-    }
     try {
-      if (originalService != null
-          && originalService.getConnection() != null
-          && service.getConnection() != null) {
+      if (service.getConnection() != null) {
         Object serviceConnectionConfig =
             EntityMaskerFactory.getEntityMasker()
                 .unmaskServiceConnectionConfig(
                     service.getConnection().getConfig(),
-                    originalService.getConnection().getConfig(),
+                    storedConfig(originalService),
                     connectionType,
                     serviceType);
         service.getConnection().setConfig(serviceConnectionConfig);
@@ -351,6 +346,12 @@ public abstract class ServiceEntityResource<
           connectionType,
           String.format("Failed to unmask connection instance of %s", connectionType));
     }
+  }
+
+  private static Object storedConfig(ServiceEntityInterface service) {
+    return service == null || service.getConnection() == null
+        ? null
+        : service.getConnection().getConfig();
   }
 
   private void requireNoEncryptedSecrets(T service) {

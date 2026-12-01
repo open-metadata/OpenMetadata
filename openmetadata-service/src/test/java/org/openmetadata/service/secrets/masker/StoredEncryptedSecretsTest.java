@@ -105,6 +105,22 @@ class StoredEncryptedSecretsTest {
   }
 
   @Test
+  void anUpdateWithNothingStoredRefusesAnyEncryptedValue() {
+    assertRefused(() -> unmaskMysql(mysql(storedToken, "user"), null));
+    assertRefused(() -> masker().unmaskIngestionPipeline(dbt(storedToken), null));
+    assertRefused(() -> masker().unmaskWorkflow(testConnection(storedToken), null));
+  }
+
+  @Test
+  void anUpdateWithNothingStoredTakesItsSecretsAsTyped() {
+    Map<String, Object> typed = mysql("typed-password", "user");
+    assertEquals(typed, unmaskMysql(typed, null));
+    assertDoesNotThrow(() -> masker().unmaskIngestionPipeline(dbt("typed-token"), null));
+    Workflow workflow = testConnection("typed");
+    assertEquals(workflow, masker().unmaskWorkflow(workflow, null));
+  }
+
+  @Test
   void aNewConnectionTakesItsSecretsAsTyped() {
     assertDoesNotThrow(
         () ->

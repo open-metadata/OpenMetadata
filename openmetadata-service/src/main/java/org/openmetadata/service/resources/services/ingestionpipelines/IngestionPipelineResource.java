@@ -1576,9 +1576,6 @@ public class IngestionPipelineResource
     repository.setFullyQualifiedName(ingestionPipeline);
     IngestionPipeline originalIngestionPipeline =
         repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.NON_DELETED);
-    if (originalIngestionPipeline == null) {
-      EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
-    }
     if (originalIngestionPipeline != null
         && !ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(

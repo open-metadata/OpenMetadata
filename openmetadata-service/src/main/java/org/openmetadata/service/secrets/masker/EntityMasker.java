@@ -57,8 +57,9 @@ public abstract class EntityMasker {
 
   /**
    * Refuses an encrypted value in a secret field of a connection that has nothing stored yet. Only
-   * the server encrypts secrets, so a new connection has no stored value one could match. An update
-   * gets the same check from the unmask methods, against the value stored for each field.
+   * the server encrypts secrets, so a new connection has no stored value one could match. The unmask
+   * methods run this check when they are given nothing stored, and otherwise check each field
+   * against the value stored for it.
    */
   public abstract void requireNoEncryptedSecrets(
       Object connectionConfig, String connectionType, ServiceType serviceType);

@@ -364,6 +364,37 @@ public class DatabaseServiceResourceIT
     assertEquals(targetToken, storedPassword(target.getId()));
   }
 
+  @Test
+  void serviceWithNoStoredConnectionAcceptsOnlySecretsAsTyped(TestNamespace ns) {
+    DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_origin"), "origin-pw"));
+    String sourceToken = storedPassword(source.getId());
+
+    DatabaseService bare =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("cipher_bare"))
+                .withServiceType(DatabaseServiceType.Mysql));
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> patchConnection(bare, mysqlService(bare.getName(), sourceToken)))
+            .getStatusCode());
+    assertEquals("", storedPassword(bare.getId()));
+    patchConnection(bare, mysqlService(bare.getName(), "typed-pw"));
+    assertEquals("typed-pw", Fernet.getInstance().decrypt(storedPassword(bare.getId())));
+  }
+
+  private static void patchConnection(DatabaseService service, CreateDatabaseService request) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "add")
+        .put("path", "/connection")
+        .set("value", JsonUtils.valueToTree(request.getConnection()));
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+  }
+
   private static CreateDatabaseService mysqlService(String name, String password) {
     return new CreateDatabaseService()
         .withName(name)

@@ -832,9 +832,6 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
       originalWorkflow =
           repository.findByNameOrNull(workflow.getFullyQualifiedName(), Include.NON_DELETED);
     }
-    if (originalWorkflow == null) {
-      EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(workflow);
-    }
     return EntityMaskerFactory.getEntityMasker().unmaskWorkflow(workflow, originalWorkflow);
   }
 

@@ -126,6 +126,9 @@ public class PasswordEntityMasker extends EntityMasker {
       Object originalConnectionConfig,
       String connectionType,
       ServiceType serviceType) {
+    if (originalConnectionConfig == null) {
+      requireNoEncryptedSecrets(connectionConfig, connectionType, serviceType);
+    }
     if (originalConnectionConfig != null && connectionConfig != null) {
       try {
         Object toUnmaskConfig =
@@ -155,6 +158,9 @@ public class PasswordEntityMasker extends EntityMasker {
 
   public void unmaskIngestionPipeline(
       IngestionPipeline ingestionPipeline, IngestionPipeline originalIngestionPipeline) {
+    if (originalIngestionPipeline == null) {
+      requireNoEncryptedSecrets(ingestionPipeline);
+    }
     if (ingestionPipeline != null && originalIngestionPipeline != null) {
       IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline);
       IngestionPipelineBuilder.addDefinedConfigForRead(originalIngestionPipeline);
@@ -194,6 +200,9 @@ public class PasswordEntityMasker extends EntityMasker {
 
   @Override
   public Workflow unmaskWorkflow(Workflow workflow, Workflow originalWorkflow) {
+    if (originalWorkflow == null) {
+      requireNoEncryptedSecrets(workflow);
+    }
     if (workflow != null && originalWorkflow != null) {
       Workflow workflowConverted =
           (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow);
