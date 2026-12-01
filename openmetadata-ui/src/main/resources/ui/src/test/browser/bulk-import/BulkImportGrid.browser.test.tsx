@@ -53,8 +53,12 @@ const textOf = (locator: Locator) => locator.element().textContent ?? '';
 /** Holds Shift while `action` runs; the grid reads it from the key, not the click. */
 const withShift = async (action: () => Promise<void>) => {
   await userEvent.keyboard('{Shift>}');
-  await action();
-  await userEvent.keyboard('{/Shift}');
+  try {
+    await action();
+  } finally {
+    // Release it even if the action fails, so later tests are not typing with Shift held.
+    await userEvent.keyboard('{/Shift}');
+  }
 };
 
 /**
@@ -89,17 +93,11 @@ const useMemoryClipboard = () => {
     },
   });
 };
-const realClipboard = Object.getOwnPropertyDescriptor(
-  Navigator.prototype,
-  'clipboard'
-);
 
 describe('Bulk import grid editing', suiteTimeout(240_000), () => {
   afterEach(() => {
-    // Drop the in-memory clipboard; the prototype's own is the real one.
-    if (realClipboard) {
-      Reflect.deleteProperty(navigator, 'clipboard');
-    }
+    // Drop the in-memory clipboard, whether or not the prototype has its own.
+    Reflect.deleteProperty(navigator, 'clipboard');
   });
 
   test('edits a row in place and imports it, then clears a column and a row with the keyboard and imports that', async () => {
@@ -279,6 +277,10 @@ describe('Bulk import grid editing', suiteTimeout(240_000), () => {
     await withShift(() => userEvent.click(cell(5, 4)));
 
     await expect.poll(() => selections().elements().length).toBe(12);
+
+    // The grid hands focus back to the anchor on a timer, and the next
+    // Shift+click extends from whichever cell has focus.
+    await isFocused(cell(3, 1));
 
     await withShift(() => userEvent.click(cell(0, 0)));
 

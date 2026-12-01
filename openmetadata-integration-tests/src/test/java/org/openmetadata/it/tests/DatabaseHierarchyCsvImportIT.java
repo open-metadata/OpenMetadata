@@ -21,6 +21,7 @@ import static org.openmetadata.csv.EntityCsv.ENTITY_CREATED;
 import static org.openmetadata.csv.EntityCsv.ENTITY_UPDATED;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -211,6 +212,8 @@ public class DatabaseHierarchyCsvImportIT {
 
     assertImported(importInto(client.tables(), table.getFullyQualifiedName(), csv, true), details);
     assertImported(importInto(client.tables(), table.getFullyQualifiedName(), csv, false), details);
+    assertTableWithColumn(client, table.getFullyQualifiedName(), ns.shortPrefix("c,1"));
+    assertTableWithColumn(client, table.getFullyQualifiedName(), ns.shortPrefix("c,2"));
   }
 
   @Test
@@ -494,8 +497,6 @@ public class DatabaseHierarchyCsvImportIT {
       final OpenMetadataClient client, final Hierarchy hierarchy, final List<String> properties) {
     final Database database = client.databases().getByName(hierarchy.database(), FIELDS);
     assertEveryField(database, "database");
-    assertEquals(RETENTION_PERIOD, database.getRetentionPeriod());
-    assertEquals(SOURCE_URL, database.getSourceUrl());
     assertExtension(database, properties);
     final String schema = hierarchy.schemaInDatabase();
     assertEveryField(client.databaseSchemas().getByName(schema, FIELDS), "databaseSchema");
@@ -542,6 +543,10 @@ public class DatabaseHierarchyCsvImportIT {
             TIER),
         tagsOf(entity));
     assertEquals(CERTIFICATION, entity.getCertification().getTagLabel().getTagFQN());
+    // Not on EntityInterface; every row the grid fills sets both.
+    final JsonNode json = JsonUtils.valueToTree(entity);
+    assertEquals(RETENTION_PERIOD, json.path("retentionPeriod").asText(), "retention period");
+    assertEquals(SOURCE_URL, json.path("sourceUrl").asText(), "source URL");
     assertEquals(
         List.of(shared.DOMAIN.getFullyQualifiedName()),
         orEmpty(entity.getDomains()).stream().map(EntityReference::getFullyQualifiedName).toList());
