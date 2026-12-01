@@ -32,10 +32,7 @@ export const getChangeRequestsForEntity = async (
   statusGroup?: 'open',
   limit = 50
 ): Promise<ChangeRequest[]> => {
-  const params: Record<string, string | number> = { entityId, limit };
-  if (statusGroup) {
-    params.statusGroup = statusGroup;
-  }
+  const params = statusGroup ? { entityId, statusGroup } : { entityId, limit };
   const response = await APIClient.get<PagingResponse<ChangeRequest[]>>(
     BASE_URL,
     { params }

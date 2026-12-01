@@ -22,6 +22,7 @@ import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,6 +45,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
 import org.openmetadata.schema.api.services.CreateMcpService;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
@@ -56,6 +58,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -639,6 +642,60 @@ class ChangeRequestResourceIT {
         50,
         visibleCount(SdkClients.adminClient(), entityId),
         "the unfiltered page is the 50 newest (all closed)");
+  }
+
+  // A plain author (a data steward, not owner, reviewer or task assignee) sees only their own open
+  // request, even when another user's open request on the asset is newer and the requested page
+  // holds one row: the open group is read whole before the visibility check.
+  @Test
+  void plainAuthorSeesOwnOpenRequestBesideNewerOthers(TestNamespace ns) {
+    Glossary glossary = gated(ns);
+    UUID entityId = glossary.getId();
+    OpenMetadataClient author = steward(ns, "author");
+    patchAs(author, entityId, describe("from author"));
+    UUID authorRequest = onlyPendingRequest(entityId).getId();
+    patchAs(steward(ns, "other"), entityId, describe("from other"));
+
+    assertEquals(
+        List.of(authorRequest),
+        openIds(author, entityId, 1),
+        "the author sees exactly their own open request");
+    assertEquals(2, openIds(SdkClients.user2Client(), entityId, 1).size(), "the owner sees both");
+  }
+
+  private static OpenMetadataClient steward(TestNamespace ns, String base) {
+    String userName = ns.shortPrefix(base);
+    String email = "%s@test.om.org".formatted(userName);
+    Role dataSteward = SdkClients.adminClient().roles().getByName("DataSteward");
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(email)
+                .withRoles(List.of(dataSteward.getId())));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  private static String describe(String description) {
+    return "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]"
+        .formatted(description);
+  }
+
+  private static List<UUID> openIds(OpenMetadataClient client, UUID entityId, int limit) {
+    String body =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/changeRequests?entityId=%s&statusGroup=open&limit=%d"
+                    .formatted(entityId, limit),
+                null);
+    List<UUID> ids = new ArrayList<>();
+    JsonUtils.readTree(body)
+        .path("data")
+        .forEach(request -> ids.add(UUID.fromString(request.path("id").asText())));
+    return ids;
   }
 
   private static int visibleCount(OpenMetadataClient client, UUID entityId, String statusGroup) {
