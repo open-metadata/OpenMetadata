@@ -1218,6 +1218,80 @@ class MemorySourceLifecycleTest {
   }
 
   /**
+   * A memory a person decided survives a source's permanent delete (its release is refused, the
+   * link left for cleanup to clear), and {@link MemorySourceLifecycle#settle}'s refresh runs on
+   * every other surviving-memory path. The post-cleanup hook captures the memory the source still
+   * states and reindexes it once the edges are gone, so the document no longer names the deleted
+   * source. A refresh inside {@code hardDeleteAdditionalChildren} would re-embed it before cleanup.
+   */
+  @Test
+  void permanentlyDeletingASourceReindexesAMemoryARefusedReleaseLeft() {
+    EntityReference source = contextFile("Source");
+    ContextMemory decided =
+        anchoredMemory(source)
+            .withSourceType(ContextMemorySourceType.MANUAL)
+            .withEntityStatus(ContextMemoryStatus.APPROVED);
+    UUID memoryId = decided.getId();
+    sourceMentions(source, decided);
+    linkSources(memoryId, source);
+    ContextMemoryRepository memories = deletesRecorded(spy(repository));
+    EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
+
+    try (MockedStatic<EntityLifecycleEventDispatcher> lifecycle =
+            mockStatic(EntityLifecycleEventDispatcher.class);
+        MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      lifecycle.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
+      resolveReferences(entities, source, decided.getEntityReference());
+
+      // The release refuses the decided memory: no DB write, no reindex yet.
+      new MemorySourceLifecycle(memories)
+          .releaseExtractedMemories(source.getId(), source.getType());
+      verify(dispatcher, never()).onEntityUpdated(any(EntityReference.class), any());
+      // The post-cleanup hook captures the memory the source still states and reindexes it once
+      // cleanup has cleared the edges.
+      new MemorySourceLifecycle(memories)
+          .reindexRefusedMemoriesAfterSourceDelete(source.getId(), source.getType())
+          .run();
+    }
+
+    verify(memories, never()).delete(any(), any(UUID.class), anyBoolean(), anyBoolean());
+    ArgumentCaptor<EntityReference> refreshed = ArgumentCaptor.forClass(EntityReference.class);
+    verify(dispatcher).onEntityUpdated(refreshed.capture(), isNull());
+    assertEquals(memoryId, refreshed.getValue().getId());
+    assertEquals(Entity.CONTEXT_MEMORY, refreshed.getValue().getType());
+    verifyNoMoreInteractions(dispatcher);
+  }
+
+  /**
+   * A source with no surviving memories (every release went ahead) captures nothing and reindexes
+   * nothing: the post-cleanup refresh stays a no-op, never touching a memory the release deleted.
+   */
+  @Test
+  void reindexRefusedMemoriesAfterSourceDeleteIsANoopWhenNothingWasRefused() {
+    EntityReference source = contextFile("Source");
+    // The source states no memory after its release: every release went ahead.
+    when(relationshipDAO.findTo(
+            source.getId(),
+            source.getType(),
+            Relationship.MENTIONED_IN.ordinal(),
+            Entity.CONTEXT_MEMORY))
+        .thenReturn(List.of());
+    EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
+
+    Runnable reindex;
+    try (MockedStatic<EntityLifecycleEventDispatcher> lifecycle =
+        mockStatic(EntityLifecycleEventDispatcher.class)) {
+      lifecycle.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
+      reindex =
+          new MemorySourceLifecycle(repository)
+              .reindexRefusedMemoriesAfterSourceDelete(source.getId(), source.getType());
+    }
+
+    reindex.run();
+    verifyNoInteractions(dispatcher);
+  }
+
+  /**
    * The private copy took the anchor when the shared file was archived. Restoring the file gives it
    * the anchor back, because everyone the copy lets read the memory reads the file too.
    */

@@ -140,6 +140,28 @@ public class MemorySourceLifecycle {
   }
 
   /**
+   * Captures the memories whose release {@link #releaseExtractedMemories} refused and returns an
+   * action that reindexes them, to run after the source's hard delete clears its edges. A memory
+   * the source still states at capture is one a decision overtook: a release that went ahead
+   * removed the memory's source edge within its own transaction (a hard-deleted memory's own
+   * cleanup drops it too), and {@code cleanup()} removes what remains once it commits. A refresh
+   * before that would re-embed the source the search document names; this runs once the edges are
+   * gone, mirroring {@link #settle}'s refresh on every other surviving-memory path. Call capture
+   * before {@code cleanup()} deletes the edges (e.g. from {@code preparePostDeleteCleanup}); run
+   * the returned action once it has.
+   */
+  public Runnable reindexRefusedMemoriesAfterSourceDelete(UUID sourceId, String sourceType) {
+    List<UUID> refused =
+        memories
+            .findTo(
+                sourceId, sourceType, Relationship.MENTIONED_IN, Entity.CONTEXT_MEMORY, Include.ALL)
+            .stream()
+            .map(EntityReference::getId)
+            .toList();
+    return refused.isEmpty() ? () -> {} : () -> refused.forEach(memories::refreshSearchDocument);
+  }
+
+  /**
    * Restores what archiving a source took: each memory it took to the Archive comes back, and the
    * shared ones that stayed live show it as a source again. A memory a person deleted stays deleted.
    */
