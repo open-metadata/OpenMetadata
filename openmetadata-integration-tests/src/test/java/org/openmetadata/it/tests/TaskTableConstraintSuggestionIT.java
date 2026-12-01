@@ -817,6 +817,9 @@ public class TaskTableConstraintSuggestionIT {
     assertEquals(
         List.of("Added table constraint: PRIMARY_KEY on [id]"),
         stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+    assertEquals(
+        List.of("admin"),
+        stored.getComments().stream().map(comment -> comment.getAuthor().getName()).toList());
   }
 
   @Test
