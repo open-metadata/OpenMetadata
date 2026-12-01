@@ -22,7 +22,7 @@ from metadata.generated.schema.type.tagLabelRecognizerMetadata import (
     TagLabelRecognizerMetadata,
 )
 from metadata.pii.algorithms import presidio_constants
-from metadata.pii.algorithms.preprocessing import preprocess_values_with_context
+from metadata.pii.algorithms.preprocessing import preprocess_values
 from metadata.pii.algorithms.presidio_utils import (
     load_nlp_engine,
     set_presidio_logger_level,
@@ -57,9 +57,7 @@ class TagScorer:
         run_column_analysis: bool = False,
         _column_data_type: DataType | None = None,
     ) -> list[ScoredTag]:
-        leaves = preprocess_values_with_context(sample_data)
-        str_values = [leaf.text for leaf in leaves]
-        value_contexts = [leaf.mapping_keys for leaf in leaves]
+        str_values = preprocess_values(sample_data)
 
         unique_values = set(str_values)
         has_valid_content = bool(str_values) and (
@@ -74,7 +72,6 @@ class TagScorer:
             analysis = analyzer.analyze(
                 str_values=str_values if has_valid_content else [],
                 run_column_analysis=run_column_analysis,
-                value_contexts=value_contexts if has_valid_content else [],
             )
 
             if analysis.score > self._score_cutoff:

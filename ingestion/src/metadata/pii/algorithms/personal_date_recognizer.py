@@ -8,7 +8,7 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-"""Actual dates qualified by personal meaning in their own column, path or clause."""
+"""Actual dates qualified by personal meaning in their own column or clause."""
 
 import re
 from copy import copy
@@ -20,15 +20,23 @@ from presidio_analyzer.nlp_engine import NlpArtifacts
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 
 from metadata.pii.algorithms import presidio_constants
-from metadata.pii.algorithms.column_patterns import PERSONAL_DATE_PATTERN_FRAGMENTS, normalize_name
 from metadata.pii.algorithms.preprocessing import MAX_NLP_TEXT_LENGTH
 from metadata.pii.algorithms.presidio_patches import spells_out_a_date
 from metadata.pii.algorithms.presidio_utils import ValidatedDateRecognizer
-from metadata.pii.algorithms.sample_context import MappingKeyNlpArtifacts
 
-_PERSONAL_NAME = re.compile("|".join(f"(?:{fragment})" for fragment in PERSONAL_DATE_PATTERN_FRAGMENTS))
-_PERSONAL_PATHS = tuple(
-    re.compile(rf"^(?:.*_)?(?:{fragment})(?:_.*)?$") for fragment in PERSONAL_DATE_PATTERN_FRAGMENTS
+_PERSONAL_DATE_PATTERN_FRAGMENTS: tuple[str, ...] = (
+    r"(?:date|day)_?of_?(?:birth|death)"
+    r"|(?:birth|death)_?(?:date|day|dt|ts|time|timestamp|datetime)"
+    r"|dob|dod",
+    r"hire_?(?:date|dt)|employment_?(?:start_?|end_?)?date|employee_?(?:start|end)_?date"
+    r"|(?:termination|retirement|resignation)_?date",
+    r"(?:admission|discharge|appointment|diagnosis|treatment|medical_?test)_?date",
+    r"(?:registration|sign_?up|account|onboarding|deletion|deactivation)_?date",
+)
+
+_PERSONAL_NAME = re.compile("|".join(f"(?:{fragment})" for fragment in _PERSONAL_DATE_PATTERN_FRAGMENTS))
+_PERSONAL_COLUMN_PATTERNS = tuple(
+    re.compile(rf"^(?:.*_)?(?:{fragment})(?:_.*)?$") for fragment in _PERSONAL_DATE_PATTERN_FRAGMENTS
 )
 _GENERIC_CONTEXT = frozenset(
     {"date", "dates", "time", "times", "datetime", "timestamp", "ts", "dt", "day", "month", "year"}
@@ -44,6 +52,11 @@ _LABEL_TOKENS = re.compile(r"[^\W_]+")
 _LABEL_GAP = re.compile(r"[ \t:=\"'()\-]*(?:(?:is|was|on|at|of|the|as)[ \t:=\"'()\-]+){0,3}", re.IGNORECASE)
 _MAX_LABEL_GAP = 32
 _MAX_LABEL_TOKENS = 5
+
+
+def _normalize_name(text: str) -> str:
+    text = re.sub(r"([a-z])([A-Z])", r"\1_\2", text)
+    return "_".join(re.findall(r"[^\W_]+", text.lower()))
 
 
 class PersonalDateRecognizer(EntityRecognizer):
@@ -79,13 +92,13 @@ class PersonalDateRecognizer(EntityRecognizer):
         return frozenset(
             normalized
             for term in self.context or []
-            if (normalized := normalize_name(term)) and not set(normalized.split("_")) <= _GENERIC_CONTEXT
+            if (normalized := _normalize_name(term)) and not set(normalized.split("_")) <= _GENERIC_CONTEXT
         )
 
     def _personal_name(self, text: str) -> bool:
-        normalized = normalize_name(text)
+        normalized = _normalize_name(text)
         padded = f"_{normalized}_"
-        return any(pattern.fullmatch(normalized) for pattern in _PERSONAL_PATHS) or any(
+        return any(pattern.fullmatch(normalized) for pattern in _PERSONAL_COLUMN_PATTERNS) or any(
             f"_{term}_" in padded for term in self._configured_context()
         )
 
@@ -166,7 +179,7 @@ class PersonalDateRecognizer(EntityRecognizer):
                 label = text[start:end]
                 if len(label) > 128 or re.search(r"[;,\n\r{}\[\]]", label):
                     break
-                normalized = normalize_name(label)
+                normalized = _normalize_name(label)
                 if _PERSONAL_NAME.fullmatch(normalized) or normalized in configured:
                     spans.append((start, end))
         return spans
@@ -191,8 +204,7 @@ class PersonalDateRecognizer(EntityRecognizer):
         nlp_artifacts: NlpArtifacts,
         context: list[str] | None = None,
     ) -> list[RecognizerResult]:
-        keys = nlp_artifacts.mapping_keys if isinstance(nlp_artifacts, MappingKeyNlpArtifacts) else ()
-        if self._personal_name("_".join(context or [])) or self._personal_name("_".join(keys)):
+        if self._personal_name("_".join(context or [])):
             return raw_recognizer_results
         labels = self._label_spans(text)
         return [

@@ -38,7 +38,6 @@ from metadata.pii.algorithms.presidio_utils import (
     explain_recognition_results,
     load_nlp_engine,
 )
-from metadata.pii.algorithms.sample_context import MappingKeyNlpArtifacts
 from metadata.utils.fqn import FQN_SEPARATOR
 
 TARGET_MAP = {
@@ -254,18 +253,20 @@ class TagAnalyzer:
         recognizers: list[EntityRecognizer],
         context: list[str] | None = None,
         result_patcher: PresidioRecognizerResultPatcher | None = None,
-        value_contexts: Sequence[tuple[str, ...]] | None = None,
     ) -> list[_RecognitionEvidence]:
         values = [text_or_values] if isinstance(text_or_values, str) else list(text_or_values)
-        contexts = list(value_contexts) if value_contexts is not None else [()] * len(values)
-        if len(contexts) != len(values):
-            raise ValueError("Each sample value must have exactly one mapping-key context")
         evidence: list[_RecognitionEvidence] = []
 
         if self._language is not ClassificationLanguage.any:
             analyzer = self.build_analyzer_with(recognizers)
-            for value, keys in zip(values, contexts, strict=True):
-                value_results = self._analyze_value(analyzer, value, self._language.value, context, keys)
+            for value in values:
+                value_results = analyzer.analyze(
+                    value,
+                    language=self._language.value,
+                    context=context,
+                    return_decision_process=True,
+                    nlp_artifacts=self._nlp_artifacts(value, self._language.value, self._nlp_engine),
+                )
                 patched_results = result_patcher(value_results, value) if result_patcher else value_results
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
             return evidence
@@ -285,26 +286,17 @@ class TagAnalyzer:
                 nlp_engine=effective_nlp,
                 effective_language=effective_lang,
             )
-            for value, keys in zip(values, contexts, strict=True):
-                value_results = self._analyze_value(analyzer, value, effective_lang, context, keys)
+            for value in values:
+                value_results = analyzer.analyze(
+                    value,
+                    language=effective_lang,
+                    context=context,
+                    return_decision_process=True,
+                    nlp_artifacts=self._nlp_artifacts(value, effective_lang, effective_nlp),
+                )
                 patched_results = result_patcher(value_results, value) if result_patcher else value_results
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
         return evidence
-
-    def _analyze_value(
-        self,
-        analyzer: AnalyzerEngine,
-        value: str,
-        language: str,
-        context: list[str] | None,
-        mapping_keys: tuple[str, ...],
-    ) -> list[RecognizerResult]:
-        artifacts = self._nlp_artifacts(value, language, analyzer.nlp_engine)
-        if mapping_keys:
-            artifacts = MappingKeyNlpArtifacts(artifacts, mapping_keys)
-        return analyzer.analyze(
-            value, language=language, context=context, return_decision_process=True, nlp_artifacts=artifacts
-        )
 
     def _analyze_upper_cased_names(
         self,
@@ -349,7 +341,6 @@ class TagAnalyzer:
         self,
         str_values: Sequence[str],
         run_column_analysis: bool = False,
-        value_contexts: Sequence[tuple[str, ...]] | None = None,
     ) -> TagAnalysis:
         content_results: list[RecognizerResult] = []
         content_score = 0.0
@@ -363,7 +354,6 @@ class TagAnalyzer:
                     content_recognizers,
                     context=context,
                     result_patcher=result_patcher,
-                    value_contexts=value_contexts,
                 )
                 content_evidence += self._analyze_upper_cased_names(
                     str_values, content_recognizers, context, result_patcher

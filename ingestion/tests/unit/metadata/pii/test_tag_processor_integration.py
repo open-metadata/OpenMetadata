@@ -1318,24 +1318,16 @@ def test_shipped_recognizers_tag_only_personal_dates(shipped_pii, column_name, v
 @pytest.mark.parametrize(
     "samples,expected",
     [
-        ([{"dob": "1990-04-12"}], True),
-        ([{"birth": {"date": "1990-04-12"}}], True),
-        ([{"dob": {"updated_at": "1990-04-12"}}], True),
-        ([{"people": [{"dob": "1990-04-12"}]}], True),
-        ([{"dob": None, "created_at": "1990-04-12"}], False),
-        ([{"dob": "unavailable", "created_at": "1990-04-12"}], False),
-        ([{"dob": ""}, {"created_at": "1990-04-12"}], False),
+        ([{"dob": "1990-04-12"}], False),
         (["DOB unavailable", "1990-04-12"], False),
         (["DOB unavailable; created_at: 2025-01-01"], False),
         (['{"dob":null,"created_at":"2025-01-01"}'], False),
         (['{"dob":{"updated_at":"2024-01-01"}}'], False),
-        ([{"created_at": "1990-04-12", "dob": "1990-04-12"}], True),
-        ([{"dob": "1990-04-12", "created_at": "1990-04-12"}], True),
-        ([{"dobby": "1990-04-12"}], False),
+        (['{"dob":"1990-04-12"}'], True),
         (["date of birth: 1990-04-12; created_at: 2025-01-01"], True),
     ],
 )
-def test_default_personal_date_processor_isolates_each_leaf(shipped_pii, samples, expected):
+def test_default_personal_date_processor_requires_own_text_context(shipped_pii, samples, expected):
     classification = _shipped_classification(shipped_pii)
     tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     assert tag.recognizers and tag.recognizers[0].recognizerConfig.root.name == Name.PersonalDateRecognizer
@@ -1373,61 +1365,15 @@ def test_explicit_generic_date_configuration_still_tags_operational_date(classif
 
 
 @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any, ClassificationLanguage.de])
-def test_configured_personal_date_language_reuses_nlp_parse_across_keyed_leaves(shipped_pii, language, monkeypatch):
+def test_configured_personal_date_language_uses_own_column_context(shipped_pii, language):
     classification = _shipped_classification(shipped_pii)
     tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     config = tag.recognizers[0].recognizerConfig.root
     config.supportedLanguage = language
     config.context = ["geburtsdatum"]
-    effective = ClassificationLanguage.en if language is ClassificationLanguage.any else language
-    engine = load_nlp_engine(classification_language=effective)
-    engine_class = type(engine)
-    original = engine_class.process_text
-    calls = []
-
-    def process(self, text, lang):
-        calls.append((text, lang))
-        return original(self, text, lang)
-
-    monkeypatch.setattr(engine_class, "process_text", process)
-    column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
-    processor = _processor(classification, [tag], language)
-    labels = processor.create_column_tag_labels(column, [{"created_at": "1990-04-12", "geburtsdatum": "1990-04-12"}])
+    column = Column(name="geburtsdatum", fullyQualifiedName="db.schema.table.geburtsdatum", dataType=DataType.STRING)
+    labels = _processor(classification, [tag], language).create_column_tag_labels(column, ["1990-04-12"])
     assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
-    assert calls == [("1990-04-12", effective.value)]
-
-
-@pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
-@pytest.mark.parametrize("first_key", ["dob", "created_at"])
-def test_shared_nlp_memo_preserves_each_leaf_personal_context(shipped_pii, language, first_key, monkeypatch):
-    classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
-    tag.recognizers[0].recognizerConfig.root.supportedLanguage = language
-    column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
-    engine = load_nlp_engine(classification_language=ClassificationLanguage.en)
-    engine_class = type(engine)
-    original = engine_class.process_text
-    calls = []
-
-    def process(self, text, lang):
-        calls.append((text, lang))
-        return original(self, text, lang)
-
-    monkeypatch.setattr(engine_class, "process_text", process)
-    memo = {}
-    text = "1990-04-12T01:02:03Z"
-    second_key = "created_at" if first_key == "dob" else "dob"
-    base_trace = None
-    for keys in [(first_key,), (second_key,), (), (first_key,), (second_key,)]:
-        analyzer = TagAnalyzer(tag, column, engine, language, nlp_artifacts_memo=memo)
-        analysis = analyzer.analyze([text], value_contexts=[keys])
-        assert bool(analysis.recognizer_results) == (keys == ("dob",))
-        base = memo[("en", text)]
-        assert not hasattr(base, "mapping_keys")
-        if base_trace is None:
-            base_trace = base.to_json()
-        assert base.to_json() == base_trace
-    assert calls == [(text, "en")]
 
 
 @pytest.mark.parametrize(
@@ -1488,54 +1434,15 @@ def test_custom_spacy_date_configuration_remains_generic():
     assert labels[0].metadata.recognizer.recognizerName == "SpacyRecognizer"
 
 
-@pytest.mark.parametrize("column_name,expected", [("payload", []), ("secret", ["General.Code"])])
-def test_mapping_keys_do_not_enter_other_recognizers_flat_context(column_name, expected):
-    classification = ClassificationFactory.create(
-        fqn="General",
-        autoClassificationConfig__enabled=True,
-        autoClassificationConfig__minimumConfidence=0.8,
-        autoClassificationConfig__requireExplicitMatch=True,
-    )
-    tag = TagFactory.create(
-        tag_name="Code",
-        tag_classification=classification,
-        autoClassificationEnabled=True,
-        recognizers=[
-            RecognizerFactory.create(
-                name="CodePattern",
-                target=Target.content,
-                confidenceThreshold=0.8,
-                recognizerConfig=PatternRecognizerFactory.create(
-                    patterns=[PatternFactory.create(name="code", regex=r"ABC-123", score=0.6)],
-                    context=["secret"],
-                    supportedLanguage=ClassificationLanguage.en,
-                ),
-            )
-        ],
-    )
-    column = Column(name=column_name, fullyQualifiedName=f"db.schema.table.{column_name}", dataType=DataType.JSON)
-    labels = _processor(classification, [tag]).create_column_tag_labels(column, [{"secret": "ABC-123"}])
-    assert [label.tagFQN.root for label in labels] == expected
-
-
-def test_personal_date_keeps_relative_cardinality_projection(shipped_pii):
-    classification = _shipped_classification(shipped_pii)
-    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
-    column = Column(name="dob", fullyQualifiedName="db.schema.table.dob", dataType=DataType.JSON)
-    processor = _processor(classification, [tag])
-    assert processor.create_column_tag_labels(column, [{"dob": "1990-04-12"}] * 101) == []
-    assert processor.create_column_tag_labels(column, ["1990-04-12"] * 101) == []
-
-
 @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
-def test_keyed_dates_preserve_original_spans_and_runtime_identity(shipped_pii, language):
+def test_personal_dates_preserve_original_spans_and_runtime_identity(shipped_pii, language):
     classification = _shipped_classification(shipped_pii)
     tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     tag.recognizers[0].recognizerConfig.root.supportedLanguage = language
-    column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON)
+    column = Column(name="dob", fullyQualifiedName="db.schema.table.dob", dataType=DataType.STRING)
     analyzer = TagAnalyzer(tag, column, load_nlp_engine(), language)
     text = "1990-04-12T01:02:03Z"
-    analysis = analyzer.analyze([text, text], value_contexts=[("created_at",), ("dob",)])
+    analysis = analyzer.analyze([text])
     assert analysis.recognizer_results
     assert {text[r.start : r.end] for r in analysis.recognizer_results} == {text}
     assert {r.recognition_metadata["recognizer_name"] for r in analysis.recognizer_results} == {
@@ -1581,16 +1488,12 @@ def test_invalid_personal_date_entity_configuration_does_not_abort_other_rules()
         "1990-04-12T01:02:dob",
     ],
 )
-@pytest.mark.parametrize("evidence_source", ["label", "column", "mapping"])
+@pytest.mark.parametrize("evidence_source", ["label", "column"])
 def test_default_personal_date_processor_rejects_malformed_timestamp_tokens(shipped_pii, timestamp, evidence_source):
     classification = _shipped_classification(shipped_pii)
     tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
     column_name = "dob" if evidence_source == "column" else "notes"
-    sample = (
-        {"dob": timestamp}
-        if evidence_source == "mapping"
-        else (f"dob: {timestamp}" if evidence_source == "label" else timestamp)
-    )
+    sample = f"dob: {timestamp}" if evidence_source == "label" else timestamp
     column = Column(name=column_name, fullyQualifiedName=f"db.schema.table.{column_name}", dataType=DataType.STRING)
     assert _processor(classification, [tag]).create_column_tag_labels(column, [sample]) == []
 

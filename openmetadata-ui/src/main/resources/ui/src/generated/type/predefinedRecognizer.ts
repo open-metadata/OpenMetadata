@@ -11,9 +11,7 @@
  *  limitations under the License.
  */
 /**
- * Built-in recognizer definition, including OpenMetadata PersonalDateRecognizer and
- * upstream Presidio recognizers. See
- * https://github.com/microsoft/presidio/tree/04920aafbb2958b7359183bf5a72af627cdb2808/presidio-analyzer/presidio_analyzer/predefined_recognizers
+ * Built-in recognizer supplied by OpenMetadata or Presidio.
  */
 export interface PredefinedRecognizer {
     /**

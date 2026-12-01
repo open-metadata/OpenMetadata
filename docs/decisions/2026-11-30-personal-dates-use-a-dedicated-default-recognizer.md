@@ -22,19 +22,23 @@ settings. The same separation between a rule name and its predefined implementat
 already supports the language-specific credit card rules.
 
 Remove `DATE_TIME` from this tag's seeded spaCy entity list, retaining `NRP` and
-`LOCATION`. The generic analyzer transports sample metadata and orchestrates
-recognizers. Generic `DateRecognizer` remains available for configured generic date
-rules, and custom spaCy rules retain their configured entity lists.
+`LOCATION`. The generic analyzer orchestrates the configured recognizers. Generic
+`DateRecognizer` remains available for configured generic date rules, and custom
+spaCy rules retain their configured entity lists.
 
 A candidate must be an actual validated date. Personal meaning comes from normalized
-whole-token column names, the leaf's own mapping-key ancestry, this recognizer's own
-configured personal terms, or a personal label beside that particular date in its own
-clause or key-value pair. Context from another date, row, sibling key or recognizer
-cannot qualify it. Bare `start_date` and generic date/time wording do not qualify.
-Protective DOB ancestry remains meaningful in a real mapping such as
-`{dob: {updated_at: value}}`. Serialized JSON text receives adjacent-label treatment
-without inferred parsed ancestry. Original sample text, spans and recognizer identity
-are preserved. Supported Python runtimes retain the bounded ISO date contract.
+whole-token column names, this recognizer's own configured personal terms, or a personal
+label beside that particular date in its own clause or key-value pair. Context from
+another date, row, sibling field or recognizer cannot qualify it. Bare `start_date` and
+generic date/time wording do not qualify. Name normalization and personal-date policy
+belong to this recognizer.
+
+Native mappings use the existing preprocessing, which analyzes their values. A key
+such as `dob` by itself supplies no personal context. Serialized JSON remains text,
+so `{"dob":"1990-04-12"}` supplies an adjacent label while
+`{"dob":null,"created_at":"2025-01-01"}` does not. Original sample text, spans and
+recognizer identity are preserved. Supported Python runtimes retain the bounded ISO
+date contract.
 
 A native 2.2.0 data migration updates the saved `PII.NonSensitive` defaults on MySQL
 and PostgreSQL. It replaces the stock date implementation in place and independently

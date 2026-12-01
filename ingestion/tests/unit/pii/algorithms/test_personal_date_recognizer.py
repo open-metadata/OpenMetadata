@@ -17,7 +17,6 @@ from spacy.tokens import Span
 
 from metadata.pii.algorithms import presidio_constants
 from metadata.pii.algorithms.personal_date_recognizer import PersonalDateRecognizer
-from metadata.pii.algorithms.sample_context import MappingKeyNlpArtifacts
 
 
 @pytest.fixture
@@ -38,10 +37,8 @@ def artifacts():
     return make
 
 
-def recognize(recognizer, text, artifacts, context=None, keys=()):
+def recognize(recognizer, text, artifacts, context=None):
     nlp = artifacts(text)
-    if keys:
-        nlp = MappingKeyNlpArtifacts(nlp, keys)
     raw = recognizer.analyze(text, ["DATE_TIME"], nlp)
     return recognizer.enhance_using_context(text, raw, [], nlp, context)
 
@@ -120,17 +117,18 @@ def test_valid_numeric_formats(text, artifacts):
 
 
 @pytest.mark.parametrize(
-    "keys,expected",
+    "context,expected",
     [
-        (("profile", "dob"), True),
-        (("birth", "date"), True),
-        (("dob", "updated_at"), True),
-        (("created_at",), False),
-        (("dobby",), False),
+        (["profile", "dob"], True),
+        (["birth", "date"], True),
+        (["dob", "updated", "at"], True),
+        (["created", "at"], False),
+        (["dobby"], False),
+        (["adobe_timestamp"], False),
     ],
 )
-def test_only_own_joined_path_qualifies(keys, expected, artifacts):
-    assert bool(recognize(PersonalDateRecognizer(), "1990-04-12", artifacts, keys=keys)) is expected
+def test_column_context_requires_whole_personal_date_tokens(context, expected, artifacts):
+    assert bool(recognize(PersonalDateRecognizer(), "1990-04-12", artifacts, context=context)) is expected
 
 
 def test_configured_context_excludes_generic_terms(artifacts):
@@ -167,19 +165,6 @@ def test_rejects_non_date_entities():
         PersonalDateRecognizer(supported_entities=["PERSON"])
 
 
-def test_artifact_carrier_preserves_all_base_fields_and_trace(artifacts):
-    base = artifacts("1990-04-12")
-    wrapped = MappingKeyNlpArtifacts(base, ("profile", "dob"))
-    assert isinstance(wrapped, NlpArtifacts)
-    assert set(base.__dict__) == {"entities", "tokens", "lemmas", "tokens_indices", "keywords", "nlp_engine", "scores"}
-    for key, value in base.__dict__.items():
-        assert wrapped.__dict__[key] is value
-    assert wrapped.to_json() == base.to_json()
-    assert wrapped.mapping_keys == ("profile", "dob")
-    with pytest.raises(AttributeError):
-        wrapped.mapping_keys = ("created_at",)
-
-
 def test_no_artifacts_numeric_path_is_supported():
     rec = PersonalDateRecognizer()
     results = rec.analyze("1990-04-12", ["DATE_TIME"])
@@ -195,17 +180,6 @@ def test_delegated_nlp_candidates_do_not_borrow_external_result_context(artifact
     raw = rec.analyze(text, ["DATE_TIME"], nlp)
     assert raw
     assert rec.enhance_using_context(text, raw, raw, nlp, context=["created", "at"]) == []
-
-
-def test_distinct_key_carriers_do_not_change_shared_artifacts(artifacts):
-    base = artifacts("1990-04-12")
-    personal = MappingKeyNlpArtifacts(base, ("dob",))
-    operational = MappingKeyNlpArtifacts(base, ("created_at",))
-    rec = PersonalDateRecognizer()
-    raw = rec.analyze("1990-04-12", ["DATE_TIME"], personal)
-    assert rec.enhance_using_context("1990-04-12", raw, [], personal)
-    assert rec.enhance_using_context("1990-04-12", raw, [], operational) == []
-    assert personal.to_json() == operational.to_json() == base.to_json()
 
 
 @pytest.mark.parametrize("suffix", [":xx", ".abc", ":.abc"])
