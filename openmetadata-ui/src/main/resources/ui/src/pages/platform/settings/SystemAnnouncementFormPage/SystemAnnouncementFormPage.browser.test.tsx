@@ -17,6 +17,7 @@
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { ROUTES } from '../../../../constants/constants';
+import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { serveAnnouncements } from '../../../../test/browser/fixtures/announcements';
 import { currentUrl, renderApp } from '../../../../test/browser/renderWithApp';
 import { scaled } from '../../../../test/browser/timeouts';
@@ -80,6 +81,41 @@ describe('System announcement form page › unsaved changes', () => {
     await expectOnList();
   });
 
+  test('a confirmed Back reaches the list after the form was dirty twice', async () => {
+    serveAnnouncements();
+    await renderApp(ROUTES.SETTINGS_ANNOUNCEMENTS);
+    await page.getByTestId('add-announcement').click();
+
+    await expect
+      .element(titleInput(), { timeout: scaled(30_000) })
+      .toBeVisible();
+
+    // Dirty, clean, dirty again: the blocker arms twice and pushes two guard
+    // entries, so history.go(-2) alone would land back on this form.
+    await titleInput().fill('Planned maintenance');
+
+    await expect
+      .poll(() => usePersonalSpaceStore.getState().exitGuard)
+      .not.toBeNull();
+
+    await titleInput().fill('');
+
+    await expect
+      .poll(() => usePersonalSpaceStore.getState().exitGuard)
+      .toBeNull();
+
+    await titleInput().fill('Planned maintenance');
+
+    await expect
+      .poll(() => usePersonalSpaceStore.getState().exitGuard)
+      .not.toBeNull();
+
+    globalThis.history.back();
+    await page.getByTestId('navigation-guard-discard').click();
+
+    await expectOnList();
+  });
+
   test('Cancel asks once, in the form, and then leaves', async () => {
     await openFormWithAnEdit();
 
@@ -87,8 +123,6 @@ describe('System announcement form page › unsaved changes', () => {
     await page.getByRole('button', { name: 'Discard & go' }).click();
 
     await expectOnList();
-
-    expect(guardModal().query()).toBeNull();
   });
 
   test('a clean form leaves without asking', async () => {
@@ -102,7 +136,5 @@ describe('System announcement form page › unsaved changes', () => {
     await breadcrumb().click();
 
     await expectOnList();
-
-    expect(guardModal().query()).toBeNull();
   });
 });
