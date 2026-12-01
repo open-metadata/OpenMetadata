@@ -169,46 +169,59 @@ const ExplorePageV1: FC<unknown> = () => {
     });
   };
 
-  // Filters that can be common for all the Entities Ex. Tables, Topics, etc.
-  const commonQuickFilters = useMemo(() => {
-    const rawMustField = get(advancedSearchQuickFilters, 'query.bool.must', []);
-    const mustField: QueryFieldInterface[] = Array.isArray(rawMustField)
-      ? (rawMustField as QueryFieldInterface[])
-      : [];
-
-    // Getting the filters that can be common for all the Entities
-    const must = mustField.filter((filterCategory: QueryFieldInterface) => {
-      const rawShouldField = get(filterCategory, 'bool.should', []);
-      const shouldField: QueryFieldInterface[] = Array.isArray(rawShouldField)
-        ? (rawShouldField as QueryFieldInterface[])
+  // Carry a common filter (owner, tag) over only when the target tab offers it as a quick
+  // filter: otherwise its index may lack the field (Columns has no ownerDisplayName) and the
+  // user could neither see nor clear the filter that empties the results.
+  const getCommonQuickFilters = useCallback(
+    (targetIndex: ExploreSearchIndex) => {
+      const targetFilterKeys = new Set(
+        searchClassBase.getDropDownItems(targetIndex).map((item) => item.key)
+      );
+      const rawMustField = get(
+        advancedSearchQuickFilters,
+        'query.bool.must',
+        []
+      );
+      const mustField: QueryFieldInterface[] = Array.isArray(rawMustField)
+        ? (rawMustField as QueryFieldInterface[])
         : [];
 
-      const terms = extractTermKeys(shouldField);
+      // Getting the filters that can be common for all the Entities
+      const must = mustField.filter((filterCategory: QueryFieldInterface) => {
+        const rawShouldField = get(filterCategory, 'bool.should', []);
+        const shouldField: QueryFieldInterface[] = Array.isArray(rawShouldField)
+          ? (rawShouldField as QueryFieldInterface[])
+          : [];
 
-      // check if the filter category is present in the common filters array
-      const isCommonFieldPresent =
-        !isEmpty(shouldField) &&
-        COMMON_FILTERS_FOR_DIFFERENT_TABS.find((value) =>
-          terms.includes(value)
-        );
+        const terms = extractTermKeys(shouldField);
 
-      return isCommonFieldPresent;
-    });
+        // check if the filter category is present in the common filters array
+        const isCommonFieldPresent =
+          !isEmpty(shouldField) &&
+          COMMON_FILTERS_FOR_DIFFERENT_TABS.some(
+            (value) => targetFilterKeys.has(value) && terms.includes(value)
+          );
 
-    return isEmpty(must)
-      ? undefined
-      : {
-          query: {
-            bool: {
-              must,
+        return isCommonFieldPresent;
+      });
+
+      return isEmpty(must)
+        ? undefined
+        : {
+            query: {
+              bool: {
+                must,
+              },
             },
-          },
-        };
-  }, [advancedSearchQuickFilters]);
+          };
+    },
+    [advancedSearchQuickFilters]
+  );
 
   const handleSearchIndexChange: (nSearchIndex: ExploreSearchIndex) => void =
     useCallback(
       (nSearchIndex) => {
+        const commonQuickFilters = getCommonQuickFilters(nSearchIndex);
         navigate(
           getExplorePath({
             tab: tabsInfo[nSearchIndex].path,
@@ -226,7 +239,7 @@ const ExplorePageV1: FC<unknown> = () => {
           })
         );
       },
-      [commonQuickFilters, searchQueryParam]
+      [getCommonQuickFilters, searchQueryParam]
     );
 
   const handleQuickFilterChange = useCallback(

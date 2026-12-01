@@ -25,7 +25,7 @@ import {
   RefreshCcw01,
   XClose,
 } from '@openmetadata/ui-core-components/icons';
-import { kebabCase } from 'lodash';
+import { kebabCase, noop } from 'lodash';
 import { useCallback, useMemo, useState, type Key } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -114,8 +114,11 @@ export const CustomizablePageHeader = ({
 
   const handleSave = useCallback(async () => {
     setSaving(true);
-    await onSave();
-    setSaving(false);
+    try {
+      await onSave();
+    } finally {
+      setSaving(false);
+    }
   }, [onSave]);
 
   const handleResetConfirm = useCallback(() => {
@@ -197,7 +200,7 @@ export const CustomizablePageHeader = ({
         data-testid="save-button"
         isDisabled={disableSave}
         isLoading={saving}
-        onPress={handleSave}>
+        onPress={() => handleSave().catch(noop)}>
         {t('label.save')}
       </Button>
       <ButtonUtility

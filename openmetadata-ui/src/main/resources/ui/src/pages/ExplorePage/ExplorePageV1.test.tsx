@@ -226,11 +226,13 @@ describe('ExplorePageV1', () => {
   });
 
   it.each([
-    ['owner', 'ownerDisplayName', 'admin'],
-    ['tag', 'tags.tagFQN', 'PII.Sensitive'],
+    ['owner', 'ownerDisplayName', 'admin', SearchIndex.TOPIC, true],
+    ['tag', 'tags.tagFQN', 'PII.Sensitive', SearchIndex.TOPIC, true],
+    // The column index has no ownerDisplayName and the Columns tab offers no owner filter
+    ['owner', 'ownerDisplayName', 'admin', SearchIndex.COLUMN, false],
   ])(
-    'carries the %s quick filter over when switching tabs',
-    async (_name, termKey, value) => {
+    'carries the %s quick filter to the %s tab: %s',
+    async (_name, termKey, value, targetIndex, isCarried) => {
       const mockNavigate = jest.fn();
       (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
       mockLocation.search = `?quickFilter=${encodeURIComponent(
@@ -260,12 +262,12 @@ describe('ExplorePageV1', () => {
       await screen.findByText('ExploreV1');
 
       act(() => {
-        changeSearchIndex?.(SearchIndex.TOPIC);
+        changeSearchIndex?.(targetIndex);
       });
 
       const search = decodeURIComponent(mockNavigate.mock.calls.at(-1)[0]);
 
-      expect(search).toContain(`"${termKey}":"${value}"`);
+      expect(search.includes(`"${termKey}":"${value}"`)).toBe(isCarried);
     }
   );
 
