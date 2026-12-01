@@ -196,6 +196,73 @@ describe('ServiceAgentsTab', () => {
     expect(screen.getByTestId('metadata-refresh')).toBeDisabled();
   });
 
+  it('keeps the summary card and the agents list mounted while a refetch is in flight', () => {
+    // The hook flips `isIngestionPipelineLoading` back to true on every refetch — refresh button,
+    // post-delete, run/redeploy/kill/pause. The first-load-only `isLoading` must NOT follow it, or
+    // the populated cards blank into skeletons and the summary card flashes away and back.
+    const { rerender } = renderTab({ isIngestionPipelineLoading: false });
+
+    // Loaded state: summary card up, no skeletons, refresh control enabled.
+    expect(screen.getByText('DeploymentSummaryCard')).toBeInTheDocument();
+    expect(
+      screen.queryByText('MetadataAgentsViewLoading')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('metadata-refresh')).not.toBeDisabled();
+
+    // A refetch begins for the same service.
+    rerender(
+      <ServiceAgentsTab
+        showAddAgent
+        agentsState={{ ...agentsState, isIngestionPipelineLoading: true }}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        serviceDetails={{ fullyQualifiedName: 'test-service' } as ServicesType}
+      />
+    );
+
+    // Populated cards and the summary card stay on screen; only the refresh control spins.
+    expect(screen.getByText('DeploymentSummaryCard')).toBeInTheDocument();
+    expect(
+      screen.queryByText('MetadataAgentsViewLoading')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('metadata-refresh')).toBeDisabled();
+  });
+
+  it("shows the loading skeletons, not the previous service's cards, on a new service's first fetch", () => {
+    // The page reuses this component across FQN changes (no key), so the first-load flag is keyed
+    // on the service FQN: a bare "already loaded" boolean would carry over and hide the skeletons
+    // of the next service's first fetch behind the previous service's list.
+    const { rerender } = render(
+      <ServiceAgentsTab
+        showAddAgent
+        agentsState={{ ...agentsState, isIngestionPipelineLoading: false }}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        serviceDetails={{ fullyQualifiedName: 'first-service' } as ServicesType}
+      />
+    );
+
+    // First service loaded: cards shown, no skeletons.
+    expect(screen.getByText('DeploymentSummaryCard')).toBeInTheDocument();
+    expect(
+      screen.queryByText('MetadataAgentsViewLoading')
+    ).not.toBeInTheDocument();
+
+    // Navigate to a second service: instance reused, first fetch in flight.
+    rerender(
+      <ServiceAgentsTab
+        showAddAgent
+        agentsState={{ ...agentsState, isIngestionPipelineLoading: true }}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        serviceDetails={
+          { fullyQualifiedName: 'second-service' } as ServicesType
+        }
+      />
+    );
+
+    // The new service's first fetch still shows skeletons and hides the summary card.
+    expect(screen.queryByText('DeploymentSummaryCard')).not.toBeInTheDocument();
+    expect(screen.getByText('MetadataAgentsViewLoading')).toBeInTheDocument();
+  });
+
   it('asks for the metadata list only, from the metadata view', () => {
     renderTab();
 

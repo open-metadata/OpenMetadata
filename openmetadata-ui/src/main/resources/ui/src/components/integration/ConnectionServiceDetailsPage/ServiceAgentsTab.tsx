@@ -13,7 +13,7 @@
 
 import { Box, Tabs } from '@openmetadata/ui-core-components';
 import { Code01, Suggestions } from '@openmetadata/ui-core-components/icons';
-import { Key, useCallback, useMemo, useState } from 'react';
+import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ServiceAgentSubTabs,
@@ -40,6 +40,33 @@ interface ServiceAgentsTabProps {
   showAddAgent: boolean;
 }
 
+/**
+ * True only on the first in-flight load for a given `key`, not on refetches.
+ *
+ * The skeleton/empty-placeholder contract of `AgentGroup` treats `isLoading` as "we do not yet
+ * know whether this service has any agents", which stops being true once the first response lands
+ * — even when it lands empty. `loading`, by contrast, is true for *every* fetch, so feeding it in
+ * unqualified blanks a list that is already on screen.
+ *
+ * Held as the key whose response landed, not as a bare flag: `ConnectionServiceDetailsPage` renders
+ * `ServiceAgentsTab` without a key, so React Router reuses the instance across FQN changes and a
+ * bare flag would carry "already loaded" into the next service, showing its first fetch against
+ * the previous service's list instead of the skeletons. A ref, not state: it is only ever read
+ * alongside `loading`, whose change already re-renders. Mirrors the pattern in
+ * `Ingestion.component.tsx` (commit 7c03db7db4).
+ */
+const useFirstLoadOnly = (loading: boolean, key: string) => {
+  const loadedKeyRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!loading) {
+      loadedKeyRef.current = key;
+    }
+  }, [loading, key]);
+
+  return Boolean(loading) && loadedKeyRef.current !== key;
+};
+
 const ServiceAgentsTab = ({
   serviceCategory,
   serviceDetails,
@@ -64,6 +91,15 @@ const ServiceAgentsTab = ({
     metadataAgents,
     refreshAgentsList,
   } = agentsState;
+
+  // `isIngestionPipelineLoading` is true for *every* pipeline fetch, so feeding it in unqualified
+  // blanks a list that is already on screen: killing a run refetches, and every agent disappeared
+  // until the request came back. `isRefreshing` is the prop that reports a refetch, and it leaves
+  // the cards alone.
+  const isAgentsLoading = useFirstLoadOnly(
+    isIngestionPipelineLoading,
+    serviceFqn
+  );
 
   const [AiAgentsWidget] = extensionRegistry
     .getContributions<AiAgentsWidgetContribution>(
@@ -134,7 +170,7 @@ const ServiceAgentsTab = ({
       <Box data-testid="connection-agents-tab" direction="col" gap={4}>
         {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
             Held back until that list is real — its counts read as "0 agents" otherwise. */}
-        {!isIngestionPipelineLoading && (
+        {!isAgentsLoading && (
           <DeploymentSummaryCard
             agents={metadataAgents}
             totalAgents={agentCounts[ServiceAgentSubTabs.METADATA]}
@@ -178,7 +214,7 @@ const ServiceAgentsTab = ({
             }
             agents={metadataAgents}
             ingestionPipelineList={ingestionPipelines}
-            isLoading={isIngestionPipelineLoading}
+            isLoading={isAgentsLoading}
             isRefreshing={isIngestionPipelineLoading}
             renderRunAction={renderRunAction}
             serviceCategory={serviceCategory}
