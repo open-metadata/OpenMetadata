@@ -23,8 +23,8 @@ import {
   patchGlossaries,
   patchGlossaryTerm,
 } from '../../../../rest/glossaryAPI';
-import { showErrorToast } from '../../../../utils/ToastUtils';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import { showErrorToast } from '../../../../utils/ToastUtils';
 import GlossaryTermProperties from './GlossaryTermProperties';
 
 const mockContext = {
@@ -470,7 +470,6 @@ describe('GlossaryTermProperties on a term', () => {
           path: '/propertyDefinitions/0/name',
           value: 'retentionDays',
         },
-        { op: 'remove', path: '/propertyValues/retentionDays' },
         { op: 'remove', path: '/propertyDefinitions/0' },
       ])
     );

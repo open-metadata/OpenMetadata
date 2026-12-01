@@ -8,25 +8,30 @@ import org.junit.jupiter.api.Test;
 
 class GlossaryTermPropertyPassTest {
   @Test
-  void theFirstPassChecksAndPurges() {
+  void theFirstPassChecksRecordsAndPurges() {
     GlossaryTermPropertyPass pass = GlossaryTermPropertyPass.of(false, false);
 
     assertEquals(GlossaryTermPropertyPass.CHECK_AND_PURGE, pass);
     assertTrue(pass.checks());
+    assertTrue(pass.records());
     assertTrue(pass.purges());
   }
 
   @Test
-  void aReplayAfterThePurgeOnlyChecks() {
+  void aReplayAfterTheFirstPassOnlyRecords() {
     GlossaryTermPropertyPass pass = GlossaryTermPropertyPass.of(false, true);
 
-    assertTrue(pass.checks());
+    assertTrue(pass.records());
+    assertFalse(pass.checks());
     assertFalse(pass.purges());
   }
 
   @Test
-  void theRevertToThePreviousVersionNeitherChecksNorPurges() {
-    assertEquals(GlossaryTermPropertyPass.SKIP, GlossaryTermPropertyPass.of(true, false));
-    assertEquals(GlossaryTermPropertyPass.SKIP, GlossaryTermPropertyPass.of(true, true));
+  void theRevertToThePreviousVersionDoesNothing() {
+    for (boolean checked : new boolean[] {false, true}) {
+      GlossaryTermPropertyPass pass = GlossaryTermPropertyPass.of(true, checked);
+      assertEquals(GlossaryTermPropertyPass.SKIP, pass);
+      assertFalse(pass.records());
+    }
   }
 }

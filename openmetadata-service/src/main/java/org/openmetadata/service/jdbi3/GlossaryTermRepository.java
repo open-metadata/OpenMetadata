@@ -58,6 +58,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -104,9 +105,11 @@ import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Edge;
+import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Paging;
@@ -134,6 +137,7 @@ import org.openmetadata.service.glossary.GlossaryTermPropertyGuard.PropertyWrite
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyRules;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.OntologyRelationshipRow;
@@ -1271,8 +1275,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   /** The entities the term's reference values point at, for a caller that filters them by view. */
+  public Map<UUID, List<EntityReference>> getHeldReferences(Collection<UUID> termIds) {
+    return propertyGuard.references().heldReferences(termIds);
+  }
+
   public List<EntityReference> getHeldReferences(UUID termId) {
-    return propertyGuard.references().heldReferences(termId);
+    return getHeldReferences(List.of(termId)).getOrDefault(termId, List.of());
+  }
+
+  /** The names of the properties the term may hold one value of, those it declares or inherits. */
+  public Set<String> getSingleValuedPropertyNames(UUID termId) {
+    GlossaryTerm term =
+        get(null, termId, getFields(PROPERTY_FIELDS + ",effectiveProperties"), Include.ALL, false);
+    return listOrEmpty(term.getEffectiveProperties()).stream()
+        .map(EffectiveGlossaryTermProperty::getProperty)
+        .filter(property -> !Boolean.TRUE.equals(property.getMultiValued()))
+        .map(GlossaryTermProperty::getName)
+        .collect(Collectors.toSet());
   }
 
   public GlossaryTermPropertyImpact getPropertyImpact(UUID termId, String propertyName) {
@@ -2768,6 +2787,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   private static void normalizeEmptyProperties(GlossaryTerm term) {
+    GlossaryTermPropertyRules.removeEmptyValues(term.getPropertyValues());
     if (nullOrEmpty(term.getPropertyDefinitions())) {
       term.setPropertyDefinitions(null);
     }
@@ -2827,7 +2847,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   /** Handles entity updated from PUT and POST operation. */
   public class GlossaryTermUpdater extends EntityUpdater {
     private boolean renameProcessed = false;
-    private boolean entriesPurged = false;
+    private boolean storedEditChecked = false;
 
     public GlossaryTermUpdater(GlossaryTerm original, GlossaryTerm updated, Operation operation) {
       super(original, updated, operation);
@@ -2845,7 +2865,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     @Override
     protected void resetForRetryAttempt() {
       renameProcessed = false;
-      entriesPurged = false;
+      storedEditChecked = false;
     }
 
     @Transaction
@@ -2864,7 +2884,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             updateConceptMappings(original, updated);
           });
       compareAndUpdate("relatedTerms", () -> updateRelatedTerms(original, updated));
-      updateTermProperties(GlossaryTermPropertyPass.of(consolidatingChanges, entriesPurged));
+      updateTermProperties(GlossaryTermPropertyPass.of(consolidatingChanges, storedEditChecked));
       compareAndUpdateAny(() -> updateNameAndParent(updated), "name", "parent", "glossary");
       // Mutually exclusive cannot be updated
       updated.setMutuallyExclusive(original.getMutuallyExclusive());
@@ -2976,20 +2996,25 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
 
     private void updateTermProperties(GlossaryTermPropertyPass pass) {
-      if (!pass.checks()) {
-        return;
+      if (pass.checks()) {
+        checkAndStoreProperties();
       }
+      if (pass.records()) {
+        recordPropertyDefinitionChanges();
+        recordPropertyValueChanges();
+      }
+      if (pass.purges()) {
+        propertyGuard.purgeEntriesBelow(original, updated);
+        storedEditChecked = true;
+      }
+    }
+
+    private void checkAndStoreProperties() {
       applyPutProtocolToProperties();
       PropertyWrite write = propertyGuard.checkEdit(original, updated);
       updated.setEffectiveProperties(null);
       propertyGuard.writeReferences(updated, write);
       normalizeEmptyProperties(updated);
-      recordPropertyDefinitionChanges();
-      recordPropertyValueChanges();
-      if (pass.purges()) {
-        propertyGuard.purgeEntriesBelow(original, updated);
-        entriesPurged = true;
-      }
     }
 
     // The protocol of extension and style: a PUT that omits a field keeps the stored one, a PUT

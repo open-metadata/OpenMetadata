@@ -62,7 +62,9 @@ generic shape.
   The marker keeps them apart from custom-property rows, which use an empty `columnKey`. A hard
   delete of a target removes its rows. Resolution drops ids that have no row, and the term's next
   write removes them. `effectiveProperties` carries the resolved references. Both fields name only
-  targets the caller may view, and a write adds back the stored ids the caller was not shown.
+  targets the caller may view, and a write adds back the stored ids the caller was not shown, except that a value the caller sets
+  for a single-valued property replaces a hidden one, because hiding protects reading the target,
+  not the slot.
 - A create or update of a term whose effective properties include a required property with no value
   returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt,
   because they do not edit the term's content.

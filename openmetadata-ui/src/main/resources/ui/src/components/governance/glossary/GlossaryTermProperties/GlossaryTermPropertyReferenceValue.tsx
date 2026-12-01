@@ -18,9 +18,9 @@ import {
   GlossaryPropertyReferenceOption,
   searchGlossaryPropertyReferences,
 } from '../../../../rest/glossaryAPI';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { GlossaryTermPropertyValueFieldProps } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
 import { toPropertyValues } from '../../../../utils/governance/glossary/GlossaryTermProperties.utils';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
 
 const SEARCH_DEBOUNCE_MS = 250;
 

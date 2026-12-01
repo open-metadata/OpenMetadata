@@ -54,6 +54,7 @@ describe('GlossaryTermPropertyImpactModal', () => {
     );
 
     expect(onConfirm).not.toHaveBeenCalled();
+
     await user.click(screen.getByTestId('property-impact-cancel'));
 
     expect(onCancel).toHaveBeenCalledTimes(1);
