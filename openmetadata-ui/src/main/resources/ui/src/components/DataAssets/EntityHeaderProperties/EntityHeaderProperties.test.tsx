@@ -150,6 +150,27 @@ describe('EntityHeaderProperties', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
+    it('puts the fit marker after the sixth pinned property, even ones this entity leaves empty', async () => {
+      render(
+        <EntityHeaderProperties
+          properties={standardProperties.map((standard, index) =>
+            index === 1 || index === 2
+              ? { ...standard, isEmpty: true, isReadOnly: true }
+              : standard
+          )}
+          onEntityHeaderChange={jest.fn()}
+        />
+      );
+      await user.click(screen.getByTestId('customize-header-button'));
+      const panel = screen.getByRole('dialog');
+
+      expect(
+        within(
+          within(panel).getByTestId('pinned-header-property-p6')
+        ).getByTestId('header-properties-fit-marker')
+      ).toBeVisible();
+    });
+
     it('re-ranks the pinned rows when one is unpinned', async () => {
       const { panel } = await openPanel();
       const rankOf = (id: string) =>

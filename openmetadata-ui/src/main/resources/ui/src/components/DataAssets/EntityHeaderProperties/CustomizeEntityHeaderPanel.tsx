@@ -50,7 +50,6 @@ import { EntityHeader } from '../../../generated/system/ui/page';
 import {
   getDefaultEntityHeader,
   getPinnedHeaderProperties,
-  getShownHeaderProperties,
   isCustomHeaderProperty,
   matchesHeaderPropertyFilter,
   moveHeaderProperties,
@@ -313,10 +312,11 @@ const CustomizeEntityHeaderPanel = ({
     useMemo(() => {
       const pinnedProperties = getPinnedHeaderProperties(properties, draft);
       const pinnedIds = new Set(pinnedProperties.map(({ id }) => id));
-      const shownIds = getShownHeaderProperties(properties, draft).map(
-        ({ id }) => id
-      );
-      const fitting = shownIds.slice(0, COLLAPSED_HEADER_PROPERTY_COUNT);
+      // The persona's header serves every entity of the type, so the fit is
+      // counted on the pinned order, not on which values this preview has.
+      const fitting = pinnedProperties
+        .slice(0, COLLAPSED_HEADER_PROPERTY_COUNT)
+        .map(({ id }) => id);
       const matches = (property: HeaderProperty) =>
         matchesHeaderPropertyFilter(property, filter, query);
 
@@ -331,7 +331,7 @@ const CustomizeEntityHeaderPanel = ({
         rankById: new Map(pinnedProperties.map(({ id }, i) => [id, i + 1])),
         fittingIds: new Set(fitting),
         lastFittingId:
-          shownIds.length > fitting.length ? fitting.at(-1) : undefined,
+          pinnedProperties.length > fitting.length ? fitting.at(-1) : undefined,
       };
     }, [properties, draft, filter, query]);
 
