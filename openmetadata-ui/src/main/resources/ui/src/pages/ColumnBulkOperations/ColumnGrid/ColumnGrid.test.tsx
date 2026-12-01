@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { SOCKET_EVENTS } from '../../../constants/constants';
 import { ColumnGridResponse } from '../../../generated/api/data/columnGridResponse';
@@ -192,5 +192,113 @@ describe('ColumnGrid bulk update', () => {
     expect(showSuccessToast).toHaveBeenCalledWith(
       'server.bulk-update-initiated'
     );
+  });
+});
+
+describe('ColumnGrid column name click', () => {
+  const GRID_WITH_GROUP: ColumnGridResponse = {
+    columns: [
+      ...GRID_RESPONSE.columns,
+      {
+        columnName: 'order_id',
+        hasVariations: false,
+        totalOccurrences: 2,
+        groups: [
+          {
+            groupId: 'order_id-group',
+            dataType: 'INT',
+            occurrenceCount: 2,
+            occurrences: [
+              {
+                columnFQN: 'svc.db.schema.orders.order_id',
+                entityFQN: 'svc.db.schema.orders',
+                entityType: 'table',
+              },
+              {
+                columnFQN: 'svc.db.schema.payments.order_id',
+                entityFQN: 'svc.db.schema.payments',
+                entityType: 'table',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    totalOccurrences: 3,
+    totalUniqueColumns: 2,
+  };
+
+  const getRowCheckbox = (row: HTMLElement) =>
+    row.querySelector('[slot="selection"] input');
+
+  it('opens the edit drawer for the clicked column without checking its row', async () => {
+    mockGetColumnGrid.mockResolvedValue(GRID_RESPONSE);
+
+    renderGrid();
+
+    const row = await screen.findByTestId('column-row-customer_id');
+    fireEvent.click(within(row).getByRole('button', { name: 'customer_id' }));
+
+    expect(await screen.findByTestId('drawer-content')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('column-name-input').querySelector('input')
+    ).toHaveValue('customer_id');
+    expect(getRowCheckbox(row)).not.toBeChecked();
+    expect(screen.getByTestId('edit-button-disabled')).toBeInTheDocument();
+  });
+
+  it('updates only the clicked group and keeps the checked rows checked', async () => {
+    mockGetColumnGrid.mockResolvedValue(GRID_WITH_GROUP);
+    mockBulkUpdateColumnsAsync.mockResolvedValue({
+      jobId: 'job-1',
+      message: '',
+    });
+
+    renderGrid();
+
+    const checkedRow = await screen.findByTestId('column-row-customer_id');
+    fireEvent.click(getRowCheckbox(checkedRow) as Element);
+    const groupRow = screen.getByTestId('column-row-order_id');
+    fireEvent.click(
+      within(groupRow).getByRole('button', { name: 'order_id (2)' })
+    );
+
+    expect(
+      await screen.findByDisplayValue(
+        '2 label.column-lowercase-plural label.selected-lowercase'
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.change(
+      screen
+        .getByTestId('display-name-input')
+        .querySelector('input') as Element,
+      { target: { value: 'Order' } }
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'label.update' }));
+    });
+
+    expect(mockBulkUpdateColumnsAsync).toHaveBeenCalledWith({
+      columnUpdates: [
+        {
+          columnFQN: 'svc.db.schema.orders.order_id',
+          entityType: 'table',
+          displayName: 'Order',
+        },
+        {
+          columnFQN: 'svc.db.schema.payments.order_id',
+          entityType: 'table',
+          displayName: 'Order',
+        },
+      ],
+    });
+    expect(getRowCheckbox(checkedRow)).toBeChecked();
+
+    const orderIdRows = screen.getAllByTestId('column-row-order_id');
+
+    expect(orderIdRows).toHaveLength(3);
+
+    orderIdRows.forEach((row) => expect(getRowCheckbox(row)).not.toBeChecked());
   });
 });
