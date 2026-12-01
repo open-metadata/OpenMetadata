@@ -17,8 +17,8 @@ import { Operation } from 'fast-json-patch';
 import { isEqual } from 'lodash';
 import { useCallback, useState } from 'react';
 import { ClientErrors } from '../../../enums/Axios.enum';
-import { Glossary } from '../../../generated/entity/data/glossary';
 import { TabSpecificField } from '../../../enums/entity.enum';
+import { Glossary } from '../../../generated/entity/data/glossary';
 import {
   getGlossariesById,
   getGlossaryTermsById,

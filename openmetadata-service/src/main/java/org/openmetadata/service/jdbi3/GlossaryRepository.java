@@ -82,6 +82,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.ontology.RelationshipTypeResolver;
@@ -711,6 +712,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   /** Handles entity updated from PUT and POST operation. */
   public class GlossaryUpdater extends EntityUpdater {
     private boolean renameProcessed = false;
+    private boolean storedEditChecked = false;
 
     public GlossaryUpdater(Glossary original, Glossary updated, Operation operation) {
       super(original, updated, operation);
@@ -720,18 +722,41 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     @Override
     protected void resetForRetryAttempt() {
       renameProcessed = false;
+      storedEditChecked = false;
     }
 
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      // The checks and the purge look the terms up under the glossary's stored name, so they run
+      // before a rename moves them.
+      updatePropertyDefinitions(
+          GlossaryTermPropertyPass.of(consolidatingChanges, storedEditChecked));
       compareAndUpdate("name", () -> updateName(updated));
-      updatePropertyDefinitions();
       // Mutually exclusive cannot be updated
       updated.setMutuallyExclusive(original.getMutuallyExclusive());
     }
 
-    private void updatePropertyDefinitions() {
+    private void updatePropertyDefinitions(GlossaryTermPropertyPass pass) {
+      if (pass.checks()) {
+        checkAndNormalizeDefinitions();
+      }
+      if (pass.records()) {
+        recordListChange(
+            PROPERTY_FIELDS,
+            listOrEmpty(original.getPropertyDefinitions()),
+            listOrEmpty(updated.getPropertyDefinitions()),
+            new ArrayList<>(),
+            new ArrayList<>(),
+            Objects::equals);
+      }
+      if (pass.purges()) {
+        propertyGuard.purgeEntries(original, updated);
+        storedEditChecked = true;
+      }
+    }
+
+    private void checkAndNormalizeDefinitions() {
       applyPutProtocolToDefinitions();
       if (!Boolean.TRUE.equals(original.getDeleted())
           && !Boolean.TRUE.equals(updated.getDeleted())) {
@@ -740,14 +765,6 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (nullOrEmpty(updated.getPropertyDefinitions())) {
         updated.setPropertyDefinitions(null);
       }
-      recordListChange(
-          PROPERTY_FIELDS,
-          listOrEmpty(original.getPropertyDefinitions()),
-          listOrEmpty(updated.getPropertyDefinitions()),
-          new ArrayList<>(),
-          new ArrayList<>(),
-          Objects::equals);
-      propertyGuard.purgeEntries(original, updated);
     }
 
     // The protocol of extension and style: a PUT that omits the list keeps the stored one, a PUT

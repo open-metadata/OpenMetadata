@@ -10,6 +10,7 @@ import jakarta.json.JsonPatch;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -69,17 +70,29 @@ final class GlossaryTermPropertyViews {
     return byKey;
   }
 
-  /** A PUT names a list as the caller was shown it, so the stored hidden ids are added back. */
-  static void addBackHidden(final GlossaryTerm sent, final Map<String, List<String>> hiddenByKey) {
+  /**
+   * A PUT names a list as the caller was shown it, so the stored hidden ids are added back. A
+   * single-valued property has one slot: a value the caller sends takes it over from the hidden
+   * one, since hiding protects reading the target, not the slot
+   * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
+   */
+  static void addBackHidden(
+      final GlossaryTerm sent,
+      final GlossaryTerm stored,
+      final Map<String, List<String>> hiddenByKey,
+      final Set<String> singleValued) {
     if (sent.getPropertyValues() == null) {
       return;
     }
     hiddenByKey.forEach(
         (key, hiddenIds) -> {
+          if (replacesHidden(key, singleValued, sent.getPropertyValues().get(key))) {
+            return;
+          }
           final Set<String> merged =
               new LinkedHashSet<>(listOrEmpty(sent.getPropertyValues().get(key)));
           merged.addAll(hiddenIds);
-          sent.getPropertyValues().put(key, new ArrayList<>(merged));
+          sent.getPropertyValues().put(key, inStoredOrder(merged, stored, key));
         });
   }
 
@@ -89,19 +102,29 @@ final class GlossaryTermPropertyViews {
    * hidden ids added back, so an index in the patch means what the caller saw.
    */
   static JsonPatch keepHidden(
-      final GlossaryTerm stored, final JsonPatch patch, final Set<UUID> hidden) {
+      final GlossaryTerm stored,
+      final JsonPatch patch,
+      final Set<UUID> hidden,
+      final Set<String> singleValued) {
     final Map<String, List<String>> hiddenByKey = hiddenByKey(stored, hidden);
-    if (hiddenByKey.isEmpty() || JsonPatchUtils.replacesWholeDocument(patch)) {
+    if (hiddenByKey.isEmpty()) {
       return patch;
     }
     final GlossaryTerm shown = JsonUtils.deepCopy(stored, GlossaryTerm.class);
     removeHidden(shown, hidden);
     final JsonObject intended = JsonUtils.applyPatch(shown, patch).asJsonObject();
     final JsonArrayBuilder operations = Json.createArrayBuilder();
+    // A patch that replaces the document keeps all its operations; the values it wrote are
+    // written again with the hidden ids added back.
+    final boolean wholeDocument = JsonPatchUtils.replacesWholeDocument(patch);
     patch.toJsonArray().stream()
-        .filter(operation -> !touchesValues(operation))
+        .filter(operation -> wholeDocument || !touchesValues(operation))
         .forEach(operations::add);
-    operations.add(writeValues(intended.getJsonObject(VALUES_FIELD), hiddenByKey));
+    operations.add(
+        writeValues(
+            intended.get(VALUES_FIELD) instanceof JsonObject values ? values : null,
+            hiddenByKey,
+            singleValued));
     return Json.createPatch(operations.build());
   }
 
@@ -112,7 +135,9 @@ final class GlossaryTermPropertyViews {
   }
 
   private static JsonObject writeValues(
-      final JsonObject intendedValues, final Map<String, List<String>> hiddenByKey) {
+      final JsonObject intendedValues,
+      final Map<String, List<String>> hiddenByKey,
+      final Set<String> singleValued) {
     final Map<String, Set<String>> merged = new LinkedHashMap<>();
     if (intendedValues != null) {
       intendedValues.forEach(
@@ -124,8 +149,11 @@ final class GlossaryTermPropertyViews {
                       .collect(Collectors.toCollection(LinkedHashSet::new))));
     }
     hiddenByKey.forEach(
-        (key, hiddenIds) ->
-            merged.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).addAll(hiddenIds));
+        (key, hiddenIds) -> {
+          if (!replacesHidden(key, singleValued, listOf(merged.get(key)))) {
+            merged.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).addAll(hiddenIds);
+          }
+        });
     final JsonObjectBuilder values = Json.createObjectBuilder();
     merged.forEach(
         (key, ids) -> {
@@ -138,6 +166,29 @@ final class GlossaryTermPropertyViews {
         .add("path", VALUES_POINTER)
         .add("value", values)
         .build();
+  }
+
+  // Each id goes back where it was stored, so a list returned as shown equals the stored one.
+  private static List<String> inStoredOrder(
+      final Set<String> ids, final GlossaryTerm stored, final String key) {
+    final List<String> storedIds =
+        stored.getPropertyValues() == null
+            ? List.of()
+            : listOrEmpty(stored.getPropertyValues().get(key));
+    final List<String> ordered = new ArrayList<>(ids);
+    ordered.sort(
+        Comparator.comparingInt(
+            id -> storedIds.contains(id) ? storedIds.indexOf(id) : Integer.MAX_VALUE));
+    return ordered;
+  }
+
+  private static boolean replacesHidden(
+      final String key, final Set<String> singleValued, final List<String> sent) {
+    return singleValued.contains(key) && !listOrEmpty(sent).isEmpty();
+  }
+
+  private static List<String> listOf(final Set<String> ids) {
+    return ids == null ? List.of() : List.copyOf(ids);
   }
 
   private static boolean touchesValues(final JsonValue operation) {

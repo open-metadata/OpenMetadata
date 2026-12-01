@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -255,12 +256,22 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
   @Override
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<GlossaryTerm> terms) {
-    if (!fields.contains("propertyValues") && !fields.contains("effectiveProperties")) {
+    boolean values = fields.contains("propertyValues");
+    if (isAdmin(securityContext) || !(values || fields.contains("effectiveProperties"))) {
       return;
     }
+    Map<UUID, List<EntityReference>> held =
+        values
+            ? repository.getHeldReferences(
+                terms.stream()
+                    .filter(term -> !nullOrEmpty(term.getPropertyValues()))
+                    .map(GlossaryTerm::getId)
+                    .toList())
+            : Map.of();
     List<EntityReference> references = new ArrayList<>();
     for (GlossaryTerm term : terms) {
-      references.addAll(referencesOf(term, fields.contains("propertyValues")));
+      references.addAll(held.getOrDefault(term.getId(), List.of()));
+      references.addAll(effectiveReferencesOf(term));
     }
     Set<UUID> hidden = hiddenValueIds(securityContext, references);
     terms.forEach(term -> GlossaryTermPropertyViews.removeHidden(term, hidden));
@@ -268,7 +279,14 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
 
   @Override
   protected GlossaryTerm viewableValues(SecurityContext securityContext, GlossaryTerm term) {
-    Set<UUID> hidden = hiddenValueIds(securityContext, referencesOf(term, true));
+    if (isAdmin(securityContext)) {
+      return term;
+    }
+    List<EntityReference> references = new ArrayList<>(effectiveReferencesOf(term));
+    if (!nullOrEmpty(term.getPropertyValues())) {
+      references.addAll(repository.getHeldReferences(term.getId()));
+    }
+    Set<UUID> hidden = hiddenValueIds(securityContext, references);
     if (hidden.isEmpty()) {
       return term;
     }
@@ -288,8 +306,11 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
             null, stored.getId(), repository.getFields("propertyValues"), Include.ALL, false);
     Set<UUID> hidden =
         hiddenValueIds(securityContext, repository.getHeldReferences(stored.getId()));
-    GlossaryTermPropertyViews.addBackHidden(
-        sent, GlossaryTermPropertyViews.hiddenByKey(current, hidden));
+    Map<String, List<String>> hiddenByKey = GlossaryTermPropertyViews.hiddenByKey(current, hidden);
+    if (!hiddenByKey.isEmpty()) {
+      GlossaryTermPropertyViews.addBackHidden(
+          sent, current, hiddenByKey, repository.getSingleValuedPropertyNames(stored.getId()));
+    }
   }
 
   @Override
@@ -300,14 +321,14 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     }
     GlossaryTerm term = stored.get();
     Set<UUID> hidden = hiddenValueIds(securityContext, repository.getHeldReferences(term.getId()));
-    return GlossaryTermPropertyViews.keepHidden(term, patch, hidden);
+    return hidden.isEmpty()
+        ? patch
+        : GlossaryTermPropertyViews.keepHidden(
+            term, patch, hidden, repository.getSingleValuedPropertyNames(term.getId()));
   }
 
-  private List<EntityReference> referencesOf(GlossaryTerm term, boolean fromStoredValues) {
+  private static List<EntityReference> effectiveReferencesOf(GlossaryTerm term) {
     List<EntityReference> references = new ArrayList<>();
-    if (fromStoredValues && !nullOrEmpty(term.getPropertyValues())) {
-      references.addAll(repository.getHeldReferences(term.getId()));
-    }
     listOrEmpty(term.getEffectiveProperties())
         .forEach(effective -> references.addAll(listOrEmpty(effective.getReferences())));
     return references;
@@ -490,12 +511,10 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
         Entity.GLOSSARY_TERM,
         () -> termListParent(parentTermParam, listGlossaryId, parentTermFQNParam));
 
-    return addPermissions(
-        uriInfo,
-        securityContext,
-        addHref(
-            uriInfo,
-            readableListPage(uriInfo, securityContext, fields, filter, limitParam, before, after)));
+    ResultList<GlossaryTerm> page =
+        readableListPage(uriInfo, securityContext, fields, filter, limitParam, before, after);
+    retainViewableReferences(securityContext, fields, page.getData());
+    return addPermissions(uriInfo, securityContext, addHref(uriInfo, page));
   }
 
   @GET
@@ -602,6 +621,7 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
       result = repository.searchGlossaryTermsByParentFQN(null, search);
     }
     retainReadableRows(securityContext, fields, result);
+    retainViewableReferences(securityContext, fields, result.getData());
     return addPermissions(uriInfo, securityContext, addHref(uriInfo, result));
   }
 
@@ -1091,6 +1111,7 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
               new OperationContext(entityType, MetadataOperation.CREATE);
           limits.enforceLimits(securityContext, context, operation);
           authorizer.authorize(securityContext, operation, context);
+          authorizeCreateOrUpdate(securityContext, term, null);
           return term;
         };
     return Response.ok(

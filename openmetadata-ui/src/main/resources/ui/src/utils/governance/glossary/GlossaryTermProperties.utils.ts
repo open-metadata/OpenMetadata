@@ -548,12 +548,9 @@ export const buildValuePatch = (
 ): Operation[] =>
   buildValueOperations(term, name, values.length > 0 ? values : undefined);
 
-/** Removes the definition together with this term's own entry, which would otherwise name no property. */
+/** Removes the definition; the server drops this term's own entry for it, so deleting needs no value permission. */
 export const buildDeletePropertyPatch = (
-  term: Pick<
-    GlossaryTermWithProperties,
-    'propertyDefinitions' | 'propertyValues'
-  >,
+  term: Pick<GlossaryTermWithProperties, 'propertyDefinitions'>,
   name: string
 ): Operation[] => {
   const index = definitionIndex(term, name);
@@ -563,7 +560,6 @@ export const buildDeletePropertyPatch = (
 
   return [
     guardDefinition(term, index),
-    ...buildValueOperations(term, name, undefined),
     { op: 'remove', path: `/propertyDefinitions/${index}` },
   ];
 };

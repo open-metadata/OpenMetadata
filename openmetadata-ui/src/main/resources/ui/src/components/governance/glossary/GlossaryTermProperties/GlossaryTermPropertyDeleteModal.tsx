@@ -14,7 +14,6 @@
 import { AxiosError } from 'axios';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useGlossaryStore } from '../../../Glossary/useGlossary.store';
 import { GlossaryTermPropertyImpact } from '../../../../generated/api/data/glossaryTermPropertyImpact';
 import { GlossaryTermProperty } from '../../../../generated/type/glossaryTermProperty';
 import { useGlossaryTermPropertyPatch } from '../../../../hooks/governance/glossary/useGlossaryTermPropertyPatch';
@@ -29,6 +28,7 @@ import {
 } from '../../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import DeleteModal from '../../../common/DeleteModal/DeleteModal';
+import { useGlossaryStore } from '../../../Glossary/useGlossary.store';
 
 interface GlossaryTermPropertyDeleteModalProps {
   term: GlossaryTermWithProperties;
