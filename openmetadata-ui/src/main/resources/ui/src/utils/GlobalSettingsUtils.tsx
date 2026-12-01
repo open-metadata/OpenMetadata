@@ -24,8 +24,9 @@ import { getSettingPath } from './RouterUtils';
 export interface SettingMenuItem {
   key: string;
   icon: SvgComponent;
-  // Draws `icon` (a plain core glyph) on a tinted tile, for icons without a baked-in background.
+  // Tile colour for `icon`; without either, the card picks one by grid position.
   iconColor?: 'blue' | 'green' | 'grayBlue';
+  iconClassName?: string;
   description: string;
   category?: string;
   label?: string;

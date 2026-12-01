@@ -20,7 +20,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   SuccessfulTests,
-  User03,
+  Persona as PersonaIcon,
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -360,7 +360,9 @@ export const PersonaDetailsPage = () => {
               <EntityHeaderTitle
                 className="m-t-xs"
                 displayName={personaDetails.displayName}
-                icon={<FeaturedIcon color="brand" icon={User03} size="lg" />}
+                icon={
+                  <FeaturedIcon color="brand" icon={PersonaIcon} size="lg" />
+                }
                 name={personaDetails?.name}
                 serviceName={personaDetails.name}
               />

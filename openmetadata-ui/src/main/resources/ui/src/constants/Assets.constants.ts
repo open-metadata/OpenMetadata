@@ -860,3 +860,14 @@ export const ENTITY_ICON_MAPPER: Record<
     icon: SlashDivider,
   },
 };
+
+// Settings-card tile (glyph + tinted background) for an entity type.
+export const getEntitySettingIcon = (entityType: string) => {
+  const { icon, bgClass, iconClass } =
+    ENTITY_ICON_MAPPER[entityType] ?? ENTITY_ICON_MAPPER.default;
+
+  return {
+    icon: icon as SvgComponent,
+    iconClassName: `${bgClass} ${iconClass}`,
+  };
+};

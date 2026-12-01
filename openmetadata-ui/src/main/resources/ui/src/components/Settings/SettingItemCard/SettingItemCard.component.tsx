@@ -17,9 +17,9 @@ import classNames from 'classnames';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SettingMenuItem } from '../../../utils/GlobalSettingsUtils';
+import { getLandingIconColor } from '../../discovery/personal-space/Profile/components/LandingIcon.constants';
 import './setting-item-card.style.less';
 
-// Sized and tinted to match the 90px tiles baked into the legacy colored SVGs.
 const ICON_TILE_COLORS: Record<
   NonNullable<SettingMenuItem['iconColor']>,
   string
@@ -33,12 +33,15 @@ interface SettingMenuItemProps {
   data: SettingMenuItem;
   onClick: (key: string) => void;
   className?: string;
+  // Position in the grid; picks the tile colour the same way the settings modal landings do.
+  index?: number;
 }
 
 const SettingItemCard = ({
   data,
   onClick,
   className,
+  index = 0,
 }: SettingMenuItemProps) => {
   const { t } = useTranslation();
   const handleOnClick = useCallback(
@@ -55,23 +58,18 @@ const SettingItemCard = ({
       onClick={handleOnClick}>
       <Card.Content className="tw:flex tw:items-center tw:gap-4">
         <div className="setting-card-icon">
-          {data.iconColor ? (
-            <Box
-              align="center"
-              className={classNames(
-                'tw:size-22.5 tw:rounded-[28px]',
-                ICON_TILE_COLORS[data.iconColor]
-              )}
-              justify="center">
-              <SettingIcon className="tw:size-8" />
-            </Box>
-          ) : (
-            /* antd's <Icon> wrapper carried `vertical-align: -0.125em` from
-               `.anticon`. A bare <svg> is baseline-aligned inline, which makes
-               the icon box 2px taller and shifts every settings card down the
-               page, so keep that alignment here. */
-            <SettingIcon className="tw:size-[90px] tw:shrink-0 tw:align-[-0.125em]" />
-          )}
+          <Box
+            align="center"
+            className={classNames(
+              'tw:size-22.5 tw:rounded-[28px]',
+              data.iconClassName ??
+                (data.iconColor
+                  ? ICON_TILE_COLORS[data.iconColor]
+                  : getLandingIconColor(index))
+            )}
+            justify="center">
+            <SettingIcon className="tw:size-8" />
+          </Box>
           {Boolean(data?.isBeta) && (
             <Badge className="service-beta-tag" color="brand" size="sm">
               {t('label.beta')}
