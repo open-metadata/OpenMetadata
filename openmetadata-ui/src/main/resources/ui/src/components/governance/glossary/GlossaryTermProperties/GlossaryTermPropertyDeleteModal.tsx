@@ -14,11 +14,15 @@
 import { AxiosError } from 'axios';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useGlossaryStore } from '../../../Glossary/useGlossary.store';
 import { GlossaryTermPropertyImpact } from '../../../../generated/api/data/glossaryTermPropertyImpact';
 import { GlossaryTermProperty } from '../../../../generated/type/glossaryTermProperty';
 import { useGlossaryTermPropertyPatch } from '../../../../hooks/governance/glossary/useGlossaryTermPropertyPatch';
-import { getGlossaryTermPropertyImpact } from '../../../../rest/glossaryAPI';
-import { GlossaryTermWithProperties } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
+import { getGlossaryPropertyImpact } from '../../../../rest/glossaryAPI';
+import {
+  GlossaryPropertyOwnerType,
+  GlossaryTermWithProperties,
+} from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
 import {
   buildDeletePropertyPatch,
   getPropertyLabel,
@@ -28,22 +32,31 @@ import DeleteModal from '../../../common/DeleteModal/DeleteModal';
 
 interface GlossaryTermPropertyDeleteModalProps {
   term: GlossaryTermWithProperties;
+  ownerType?: GlossaryPropertyOwnerType;
   property: GlossaryTermProperty;
   onClose: () => void;
 }
 
 const GlossaryTermPropertyDeleteModal = ({
   term,
+  ownerType = 'glossaryTerm',
   property,
   onClose,
 }: GlossaryTermPropertyDeleteModalProps) => {
   const { t } = useTranslation();
-  const { applyPatch, isSaving } = useGlossaryTermPropertyPatch(term);
+  const updateActiveGlossary = useGlossaryStore(
+    (state) => state.updateActiveGlossary
+  );
+  const { applyPatch, isSaving } = useGlossaryTermPropertyPatch(
+    term,
+    ownerType,
+    updateActiveGlossary
+  );
   const [impact, setImpact] = useState<GlossaryTermPropertyImpact>();
 
   useEffect(() => {
     let isCurrent = true;
-    getGlossaryTermPropertyImpact(term.id, property.name)
+    getGlossaryPropertyImpact(ownerType, term.id, property.name)
       .then((result) => isCurrent && setImpact(result))
       .catch((error: AxiosError) => {
         if (isCurrent) {
@@ -55,7 +68,7 @@ const GlossaryTermPropertyDeleteModal = ({
     return () => {
       isCurrent = false;
     };
-  }, [term.id, property.name, onClose]);
+  }, [ownerType, term.id, property.name, onClose]);
 
   const handleDelete = async () => {
     const deleted = await applyPatch((current) =>
@@ -70,15 +83,15 @@ const GlossaryTermPropertyDeleteModal = ({
     if (!impact) {
       return t('message.glossary-term-property-checking-impact');
     }
-    if (impact.termsWithEntries === 0) {
+    if (impact.termsWithValues === 0) {
       return t('message.glossary-term-property-delete-no-impact');
     }
-    const terms = impact.sample
+    const terms = impact.termsWithValuesSample
       .map((reference) => reference.fullyQualifiedName ?? reference.name)
       .join(', ');
 
     return t('message.glossary-term-property-delete-impact', {
-      count: impact.termsWithEntries,
+      count: impact.termsWithValues,
       terms,
     });
   };

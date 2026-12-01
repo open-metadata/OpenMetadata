@@ -47,15 +47,15 @@ export interface GlossaryTermFormValues {
   extensionFormValues?: Record<string, unknown>;
   // Properties the new term declares; only collected on create.
   propertyRows: GlossaryTermPropertyRow[];
-  // Values this term overrides on inherited properties, by property name; only collected on create.
-  inheritedPropertyValues: Record<string, string>;
+  // Values for the properties the term gets from its glossary and ancestors, by name; only collected on create.
+  appliedPropertyValues: Record<string, string>;
 }
 
 export interface AddGlossaryTermFormProps {
   editMode: boolean;
   form: UseFormReturn<GlossaryTermFormValues>;
   glossaryTerm?: GlossaryTerm;
-  // What a new term inherits from its parent, shown above the properties it declares.
+  // What a new term gets from its glossary and ancestors, shown above the properties it declares.
   inheritedProperties?: InheritedPropertyEntry[];
   parentName?: string;
   intake: GlossaryTermIntakeFormState;

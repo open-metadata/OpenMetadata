@@ -25,6 +25,7 @@ const GlossaryTermPropertyTextValue = ({
   property,
   value,
   label,
+  isRequired,
   error,
   errorMessage,
   testId,
@@ -44,6 +45,7 @@ const GlossaryTermPropertyTextValue = ({
       inputDataTestId={testId}
       inputMode={isNumeric ? 'decimal' : undefined}
       isInvalid={Boolean(error)}
+      isRequired={isRequired}
       label={label}
       placeholder={PROPERTY_VALUE_PLACEHOLDERS[datatype] ?? t('label.value')}
       value={value}

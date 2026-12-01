@@ -10,18 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
 import {
   Box,
   ButtonUtility,
   Table,
   Typography,
 } from '@openmetadata/ui-core-components';
-import {
-  ClockRewind,
-  Edit01,
-  Trash01,
-} from '@openmetadata/ui-core-components/icons';
+import { Edit01, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { EffectiveGlossaryTermProperty } from '../../../../generated/entity/data/glossaryTerm';
 import { PROPERTY_DATATYPE_LABEL_KEYS } from '../../../../utils/governance/glossary/GlossaryTermProperties.constants';
@@ -36,26 +31,42 @@ import GlossaryTermPropertyValueCell from './GlossaryTermPropertyValueCell';
 
 interface GlossaryTermPropertyRowProps {
   entry: EffectiveGlossaryTermProperty;
-  termId: string;
-  canEdit: boolean;
+  /** A glossary stores no values and every definition is its own, so it shows neither column. */
+  isGlossary: boolean;
+  canEditDefinition: boolean;
+  canDeleteDefinition: boolean;
+  canEditValue: boolean;
   onEdit: (name: string, mode: GlossaryTermPropertyMode) => void;
-  onReset: (name: string) => void;
   onDelete: (name: string) => void;
 }
 
+const getEditMode = (
+  isOwn: boolean,
+  canEditDefinition: boolean,
+  canEditValue: boolean
+): GlossaryTermPropertyMode | undefined => {
+  if (isOwn && canEditDefinition) {
+    return 'edit';
+  }
+
+  return canEditValue ? 'value' : undefined;
+};
+
 const GlossaryTermPropertyRow = ({
   entry,
-  termId,
-  canEdit,
+  isGlossary,
+  canEditDefinition,
+  canDeleteDefinition,
+  canEditValue,
   onEdit,
-  onReset,
   onDelete,
 }: GlossaryTermPropertyRowProps) => {
   const { t } = useTranslation();
   const { property } = entry;
   const label = getPropertyLabel(property);
-  const source = getPropertySource(entry, termId);
-  const isOverridden = source.kind === 'overriddenHere';
+  const isOwn = !entry.inherited;
+  const editMode = getEditMode(isOwn, canEditDefinition, canEditValue);
+  const canDelete = isOwn && canDeleteDefinition;
 
   return (
     <Table.Row
@@ -67,6 +78,15 @@ const GlossaryTermPropertyRow = ({
           <Box direction="col">
             <Typography size="text-sm" weight="medium">
               {label}
+              {property.required && (
+                <span
+                  aria-label={t('label.required')}
+                  className="tw:ml-0.5 tw:text-error-primary"
+                  data-testid={`glossary-term-property-required-${property.name}`}
+                  role="img">
+                  *
+                </span>
+              )}
             </Typography>
             {property.description && (
               <Typography color="secondary" size="text-xs">
@@ -81,48 +101,41 @@ const GlossaryTermPropertyRow = ({
           {t(PROPERTY_DATATYPE_LABEL_KEYS[property.datatype])}
         </Typography>
       </Table.Cell>
+      {!isGlossary && (
+        <>
+          <Table.Cell>
+            <GlossaryTermPropertyValueCell entry={entry} />
+          </Table.Cell>
+          <Table.Cell>
+            <GlossaryTermPropertySourceCell source={getPropertySource(entry)} />
+          </Table.Cell>
+        </>
+      )}
       <Table.Cell>
-        <GlossaryTermPropertyValueCell entry={entry} />
-      </Table.Cell>
-      <Table.Cell>
-        <GlossaryTermPropertySourceCell source={source} />
-      </Table.Cell>
-      <Table.Cell>
-        {canEdit && (
-          <Box align="center" gap={1} justify="end">
+        <Box align="center" gap={1} justify="end">
+          {editMode && (
             <ButtonUtility
               data-testid={`edit-property-${property.name}`}
               icon={Edit01}
               size="sm"
               tooltip={
-                entry.inherited
-                  ? t('label.override-value-for-this-term')
-                  : t('label.edit-property')
+                editMode === 'edit'
+                  ? t('label.edit-property')
+                  : t('label.edit-value')
               }
-              onClick={() =>
-                onEdit(property.name, entry.inherited ? 'override' : 'edit')
-              }
+              onClick={() => onEdit(property.name, editMode)}
             />
-            {isOverridden && (
-              <ButtonUtility
-                data-testid={`reset-property-${property.name}`}
-                icon={ClockRewind}
-                size="sm"
-                tooltip={t('label.reset-to-inherited-value')}
-                onClick={() => onReset(property.name)}
-              />
-            )}
-            {!entry.inherited && (
-              <ButtonUtility
-                data-testid={`delete-property-${property.name}`}
-                icon={Trash01}
-                size="sm"
-                tooltip={t('label.delete-entity', { entity: label })}
-                onClick={() => onDelete(property.name)}
-              />
-            )}
-          </Box>
-        )}
+          )}
+          {canDelete && (
+            <ButtonUtility
+              data-testid={`delete-property-${property.name}`}
+              icon={Trash01}
+              size="sm"
+              tooltip={t('label.delete-entity', { entity: label })}
+              onClick={() => onDelete(property.name)}
+            />
+          )}
+        </Box>
       </Table.Cell>
     </Table.Row>
   );

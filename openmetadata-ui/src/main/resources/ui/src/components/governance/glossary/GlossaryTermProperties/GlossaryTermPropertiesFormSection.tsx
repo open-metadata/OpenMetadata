@@ -23,14 +23,18 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  ClockRewind,
   CornerDownRight,
-  Edit01,
   Plus,
   XClose,
 } from '@openmetadata/ui-core-components/icons';
-import { useMemo, useState } from 'react';
-import { useFieldArray, UseFormReturn, useWatch } from 'react-hook-form';
+import { useMemo } from 'react';
+import {
+  useController,
+  useFieldArray,
+  useFormState,
+  UseFormReturn,
+  useWatch,
+} from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { v4 as uuid } from 'uuid';
 import { GlossaryTermPropertyDatatype } from '../../../../generated/type/glossaryTermProperty';
@@ -41,22 +45,22 @@ import {
   InheritedPropertyEntry,
 } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
 import {
-  fromPropertyValues,
   getPropertyLabel,
   newPropertyRow,
   parseEnumValues,
-  validateInheritedValues,
+  validateAppliedValues,
   validatePropertyRows,
 } from '../../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { GlossaryTermFormValues } from '../../../Glossary/AddGlossaryTermForm/AddGlossaryTermForm.interface';
+import GlossaryTermPropertyEntityTypesField from './GlossaryTermPropertyEntityTypesField';
 import GlossaryTermPropertyTypeTile from './GlossaryTermPropertyTypeTile';
-import GlossaryTermPropertyValueCell from './GlossaryTermPropertyValueCell';
 import GlossaryTermPropertyValueInput from './GlossaryTermPropertyValueInput';
 
 interface GlossaryTermPropertiesFormSectionProps {
   form: UseFormReturn<GlossaryTermFormValues>;
+  /** What the new term gets from its glossary and ancestors, each with a value to fill. */
   inheritedProperties: InheritedPropertyEntry[];
-  /** Name of the term the new one is created under. */
+  /** Name of the glossary or term the new one is created under. */
   parentName?: string;
 }
 
@@ -66,7 +70,6 @@ const GlossaryTermPropertiesFormSection = ({
   parentName,
 }: GlossaryTermPropertiesFormSectionProps) => {
   const { t } = useTranslation();
-  const [editingName, setEditingName] = useState<string>();
   const inheritedNames = useMemo(
     () => inheritedProperties.map((entry) => entry.property.name),
     [inheritedProperties]
@@ -77,47 +80,41 @@ const GlossaryTermPropertiesFormSection = ({
     rules: {
       // Blocks submit; the messages themselves render on each row.
       validate: (value) =>
-        (Object.keys(validatePropertyRows(value, inheritedNames)).length ===
-          0 &&
-          Object.keys(
-            validateInheritedValues(
-              inheritedProperties,
-              form.getValues('inheritedPropertyValues') ?? {}
-            )
-          ).length === 0) ||
+        Object.keys(validatePropertyRows(value, inheritedNames)).length === 0 ||
         t('message.glossary-term-property-rows-invalid'),
     },
   });
-  const rows = useWatch({ control: form.control, name: 'propertyRows' });
-  const watchedOverrides = useWatch({
+  // A controller, unlike the field array, validates on submit even when no row was added.
+  const { field: appliedField } = useController({
     control: form.control,
-    name: 'inheritedPropertyValues',
+    name: 'appliedPropertyValues',
+    rules: {
+      validate: (value) =>
+        Object.keys(validateAppliedValues(inheritedProperties, value ?? {}))
+          .length === 0 || t('message.glossary-term-property-rows-invalid'),
+    },
   });
-  const overrides = useMemo(() => watchedOverrides ?? {}, [watchedOverrides]);
+  const rows = useWatch({ control: form.control, name: 'propertyRows' });
+  const appliedValues = useMemo(
+    () => appliedField.value ?? {},
+    [appliedField.value]
+  );
   const errors = useMemo(
     () => validatePropertyRows(rows ?? [], inheritedNames),
     [rows, inheritedNames]
   );
-  const overrideErrors = useMemo(
-    () => validateInheritedValues(inheritedProperties, overrides),
-    [inheritedProperties, overrides]
+  const appliedErrors = useMemo(
+    () => validateAppliedValues(inheritedProperties, appliedValues),
+    [inheritedProperties, appliedValues]
   );
-  const isSubmitted = form.formState.isSubmitted;
+  const { isSubmitted } = useFormState({ control: form.control });
 
   const getErrors = (rowId: string): GlossaryTermPropertyDraftErrors =>
     isSubmitted ? errors[rowId] ?? {} : {};
 
-  // A blank override is the same as none, so clearing the text reverts to the inherited value.
-  const setOverride = (name: string, text: string) => {
-    const { [name]: _removed, ...rest } = overrides;
-    form.setValue(
-      'inheritedPropertyValues',
-      text === '' ? rest : { ...rest, [name]: text }
-    );
-  };
-  const revertOverride = (name: string) => {
-    setOverride(name, '');
-    setEditingName((current) => (current === name ? undefined : current));
+  const setAppliedValue = (name: string, text: string) => {
+    const { [name]: _removed, ...rest } = appliedValues;
+    appliedField.onChange(text === '' ? rest : { ...rest, [name]: text });
   };
 
   return (
@@ -139,81 +136,43 @@ const GlossaryTermPropertiesFormSection = ({
 
       {inheritedProperties.length > 0 && (
         <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:divide-y tw:divide-secondary tw:rounded-lg tw:border tw:border-secondary tw:p-0">
-          {inheritedProperties.map((entry) => {
-            const { property } = entry;
-            const override = overrides[property.name];
-            const isOverridden = override !== undefined;
-            const isEditing = editingName === property.name;
-            const shown = {
-              property,
-              values: isOverridden ? [override] : entry.values,
-            };
-
-            return (
-              <li
-                className="tw:flex tw:flex-col tw:gap-3 tw:p-3"
-                data-testid={`inherited-property-${property.name}`}
-                key={property.name}>
-                <Box align="center" gap={3} justify="between">
-                  <Box align="center" className="tw:min-w-0" gap={3}>
-                    <GlossaryTermPropertyTypeTile
-                      datatype={property.datatype}
-                    />
-                    <Typography size="text-sm" weight="medium">
-                      {getPropertyLabel(property)}
-                    </Typography>
-                  </Box>
-                  <Box align="center" gap={2} justify="end" wrap="wrap">
-                    <GlossaryTermPropertyValueCell entry={shown} />
-                    <BadgeWithIcon
-                      color="blue"
-                      iconLeading={CornerDownRight}
-                      size="sm"
-                      type="color">
-                      {getEntityName(entry.declaredBy)}
-                    </BadgeWithIcon>
-                    {isOverridden && (
-                      <Badge color="orange" size="sm" type="color">
-                        {t('label.overridden-here')}
-                      </Badge>
-                    )}
-                    <ButtonUtility
-                      data-testid={`override-inherited-${property.name}`}
-                      icon={Edit01}
-                      size="sm"
-                      tooltip={t('label.override-value-for-this-term')}
-                      onClick={() =>
-                        setEditingName(isEditing ? undefined : property.name)
-                      }
-                    />
-                    {isOverridden && (
-                      <ButtonUtility
-                        data-testid={`revert-inherited-${property.name}`}
-                        icon={ClockRewind}
-                        size="sm"
-                        tooltip={t('label.reset-to-inherited-value')}
-                        onClick={() => revertOverride(property.name)}
-                      />
-                    )}
-                  </Box>
+          {inheritedProperties.map(({ property, declaredBy }) => (
+            <li
+              className="tw:flex tw:flex-col tw:gap-3 tw:p-3"
+              data-testid={`inherited-property-${property.name}`}
+              key={property.name}>
+              <Box align="center" gap={3} justify="between">
+                <Box align="center" className="tw:min-w-0" gap={3}>
+                  <GlossaryTermPropertyTypeTile datatype={property.datatype} />
+                  <Typography size="text-sm" weight="medium">
+                    {getPropertyLabel(property)}
+                  </Typography>
                 </Box>
-                {isEditing && (
-                  <GlossaryTermPropertyValueInput
-                    error={
-                      isSubmitted ? overrideErrors[property.name] : undefined
-                    }
-                    label={t('label.value-for-this-term')}
-                    property={property}
-                    testId={`inherited-value-${property.name}`}
-                    value={
-                      override ?? fromPropertyValues(property, entry.values)
-                    }
-                    onChange={(text) => setOverride(property.name, text)}
-                  />
+                {declaredBy.type === 'glossary' ? (
+                  <Badge color="gray" size="sm" type="color">
+                    {t('label.from-glossary')}
+                  </Badge>
+                ) : (
+                  <BadgeWithIcon
+                    color="blue"
+                    iconLeading={CornerDownRight}
+                    size="sm"
+                    type="color">
+                    {getEntityName(declaredBy)}
+                  </BadgeWithIcon>
                 )}
-              </li>
-            );
-          })}
+              </Box>
+              <GlossaryTermPropertyValueInput
+                error={isSubmitted ? appliedErrors[property.name] : undefined}
+                isRequired={property.required}
+                label={t('label.value-for-this-term')}
+                property={property}
+                testId={`inherited-value-${property.name}`}
+                value={appliedValues[property.name] ?? ''}
+                onChange={(text) => setAppliedValue(property.name, text)}
+              />
+            </li>
+          ))}
         </ul>
       )}
 
@@ -223,6 +182,7 @@ const GlossaryTermPropertiesFormSection = ({
         const valueProperty = {
           datatype: row.datatype,
           enumValues: parseEnumValues(row.enumValuesText),
+          entityTypes: row.entityTypes,
         };
 
         return (
@@ -295,7 +255,22 @@ const GlossaryTermPropertiesFormSection = ({
                 }
               />
             )}
-            <div className="tw:[&_label]:sr-only">
+            {row.datatype === GlossaryTermPropertyDatatype.EntityReference && (
+              <GlossaryTermPropertyEntityTypesField
+                error={rowErrors.entityTypes}
+                testId={`property-entity-types-${index}`}
+                value={row.entityTypes}
+                onChange={(entityTypes) => {
+                  form.setValue(
+                    `propertyRows.${index}.entityTypes`,
+                    entityTypes
+                  );
+                  form.setValue(`propertyRows.${index}.value`, '');
+                }}
+              />
+            )}
+            {(row.datatype !== GlossaryTermPropertyDatatype.EntityReference ||
+              row.entityTypes.length > 0) && (
               <GlossaryTermPropertyValueInput
                 error={rowErrors.value}
                 label={t('label.value')}
@@ -306,7 +281,7 @@ const GlossaryTermPropertiesFormSection = ({
                   form.setValue(`propertyRows.${index}.value`, value)
                 }
               />
-            </div>
+            )}
           </Box>
         );
       })}

@@ -12,14 +12,18 @@
  */
 
 import { compare, Operation } from 'fast-json-patch';
-import { isEmpty, isEqual, uniq } from 'lodash';
+import { isEmpty, isEqual, omit, pickBy, uniq } from 'lodash';
 import {
   CreateGlossaryTerm,
   GlossaryTermProperty,
 } from '../../../generated/api/data/createGlossaryTerm';
+import { GlossaryTermPropertyImpact } from '../../../generated/api/data/glossaryTermPropertyImpact';
 import { EffectiveGlossaryTermProperty } from '../../../generated/entity/data/glossaryTerm';
+import { EntityReference } from '../../../generated/entity/type';
 import { GlossaryTermPropertyDatatype } from '../../../generated/type/glossaryTermProperty';
 import {
+  MULTI_VALUED_DATATYPES,
+  PROPERTY_MAX_MARKDOWN_LENGTH,
   PROPERTY_MAX_MULTI_VALUES,
   PROPERTY_MAX_NAME_LENGTH,
   PROPERTY_MAX_VALUE_LENGTH,
@@ -30,6 +34,7 @@ import {
   GlossaryTermPropertyDraft,
   GlossaryTermPropertyDraftErrors,
   GlossaryTermPropertyError,
+  GlossaryTermPropertyImpactItem,
   GlossaryTermPropertyMode,
   GlossaryTermPropertyRow,
   GlossaryTermPropertySource,
@@ -49,8 +54,12 @@ export const EMPTY_PROPERTY_DRAFT: GlossaryTermPropertyDraft = {
   displayName: '',
   datatype: GlossaryTermPropertyDatatype.String,
   enumValuesText: '',
+  entityTypes: [],
   value: '',
   description: '',
+  required: false,
+  inheritable: true,
+  multiValued: false,
 };
 
 /** Derives the stored name from the label: drops what the name pattern rejects and any leading symbol. */
@@ -141,10 +150,14 @@ export const validatePropertyValue = (
   if (value === '') {
     return undefined;
   }
-  if (value.length > PROPERTY_MAX_VALUE_LENGTH) {
+  const maxLength =
+    property.datatype === GlossaryTermPropertyDatatype.Markdown
+      ? PROPERTY_MAX_MARKDOWN_LENGTH
+      : PROPERTY_MAX_VALUE_LENGTH;
+  if (value.length > maxLength) {
     return {
       key: 'message.glossary-term-property-value-too-long',
-      values: { max: PROPERTY_MAX_VALUE_LENGTH },
+      values: { max: maxLength },
     };
   }
   const key = VALUE_ERROR_KEYS[property.datatype];
@@ -194,8 +207,10 @@ interface ValidateDraftParams {
   mode: GlossaryTermPropertyMode;
   /** Names taken by the term's own and inherited properties, compared ignoring case. */
   takenNames: string[];
-  /** The definition being edited or overridden; its datatype and enum win over the draft. */
+  /** The definition being edited; its datatype and enum win over the draft. */
   existing?: GlossaryTermProperty;
+  /** True when the draft's own value must be filled, as for a required property on a term. */
+  requiresValue?: boolean;
 }
 
 const validateDraftName = (
@@ -203,7 +218,7 @@ const validateDraftName = (
   mode: GlossaryTermPropertyMode,
   takenNames: string[]
 ): GlossaryTermPropertyError | undefined => {
-  if (mode === 'override') {
+  if (mode === 'value') {
     return undefined;
   }
   const name = sanitizePropertyName(draft.displayName);
@@ -224,7 +239,7 @@ const validateDraftEnum = (
   enumValues: string[] | undefined,
   mode: GlossaryTermPropertyMode
 ): GlossaryTermPropertyError | undefined => {
-  if (mode === 'override' || datatype !== GlossaryTermPropertyDatatype.Enum) {
+  if (mode === 'value' || datatype !== GlossaryTermPropertyDatatype.Enum) {
     return undefined;
   }
 
@@ -236,118 +251,177 @@ const validateDraftEnum = (
     : undefined;
 };
 
+const validateDraftEntityTypes = (
+  datatype: GlossaryTermPropertyDatatype,
+  entityTypes: string[],
+  mode: GlossaryTermPropertyMode
+): GlossaryTermPropertyError | undefined =>
+  mode !== 'value' &&
+  datatype === GlossaryTermPropertyDatatype.EntityReference &&
+  entityTypes.length === 0
+    ? { key: 'message.glossary-term-property-entity-types-required' }
+    : undefined;
+
 export const validatePropertyDraft = ({
   draft,
   mode,
   takenNames,
   existing,
+  requiresValue = false,
 }: ValidateDraftParams): GlossaryTermPropertyDraftErrors => {
   const datatype = existing?.datatype ?? draft.datatype;
   const enumValues =
-    mode === 'override' && existing
+    mode === 'value' && existing
       ? existing.enumValues
       : parseEnumValues(draft.enumValuesText);
 
-  const errors: GlossaryTermPropertyDraftErrors = {};
   const nameError = validateDraftName(draft, mode, takenNames);
   const enumError = validateDraftEnum(datatype, enumValues, mode);
-  const valueError = validateValues(
-    { datatype, enumValues, multiValued: existing?.multiValued },
-    draft.value
+  const entityTypesError = validateDraftEntityTypes(
+    datatype,
+    draft.entityTypes,
+    mode
   );
-  if (nameError) {
-    errors.displayName = nameError;
-  }
-  if (enumError) {
-    errors.enumValues = enumError;
-  }
-  if (valueError) {
-    errors.value = valueError;
-  }
+  const valueError =
+    requiresValue && draft.value.trim() === ''
+      ? { key: 'message.glossary-term-property-value-required' }
+      : validateValues(
+          {
+            datatype,
+            enumValues,
+            multiValued: existing?.multiValued ?? draft.multiValued,
+          },
+          draft.value
+        );
 
-  return errors;
+  return pickBy({
+    displayName: nameError,
+    enumValues: enumError,
+    entityTypes: entityTypesError,
+    value: valueError,
+  });
 };
 
 /** Builds the definition the server stores; `inheritable` is left to the server default. */
 export const buildPropertyDefinition = (
-  draft: GlossaryTermPropertyDraft
+  draft: GlossaryTermPropertyDraft,
+  isGlossaryDefinition = false
 ): GlossaryTermProperty => {
   const displayName = draft.displayName.trim();
   const description = draft.description.trim();
+  const { datatype } = draft;
 
   return {
     name: sanitizePropertyName(draft.displayName),
     ...(displayName ? { displayName } : {}),
-    datatype: draft.datatype,
-    ...(draft.datatype === GlossaryTermPropertyDatatype.Enum
+    datatype,
+    ...(datatype === GlossaryTermPropertyDatatype.Enum
       ? { enumValues: parseEnumValues(draft.enumValuesText) }
       : {}),
+    ...(datatype === GlossaryTermPropertyDatatype.EntityReference
+      ? { entityTypes: draft.entityTypes }
+      : {}),
+    ...(draft.multiValued && MULTI_VALUED_DATATYPES.includes(datatype)
+      ? { multiValued: true }
+      : {}),
     ...(description ? { description } : {}),
+    ...(draft.required ? { required: true } : {}),
+    // Absent means on, so only the off state is stored; a glossary definition may not carry it.
+    ...(!isGlossaryDefinition && !draft.inheritable
+      ? { inheritable: false }
+      : {}),
   };
 };
 
 export const getPropertyLabel = (property: GlossaryTermProperty): string =>
   property.displayName || property.name;
 
-export const isOverriddenHere = (
-  entry: EffectiveGlossaryTermProperty,
-  termId: string
-): boolean => entry.inherited && entry.valuesFrom?.id === termId;
-
 export const getPropertySource = (
-  entry: EffectiveGlossaryTermProperty,
-  termId: string
+  entry: EffectiveGlossaryTermProperty
 ): GlossaryTermPropertySource => {
-  const from = entry.declaredBy.displayName || entry.declaredBy.name || '';
   if (!entry.inherited) {
     return { kind: 'declared' };
   }
-  if (isOverriddenHere(entry, termId)) {
-    return { kind: 'overriddenHere', from };
-  }
-  const { valuesFrom } = entry;
-  if (valuesFrom && valuesFrom.id !== entry.declaredBy.id) {
-    return {
-      kind: 'overriddenIn',
-      from,
-      in: valuesFrom.displayName || valuesFrom.name || '',
-    };
+  if (entry.declaredBy.type === 'glossary') {
+    return { kind: 'glossary' };
   }
 
-  return { kind: 'inherited', from };
+  return {
+    kind: 'ancestor',
+    from: entry.declaredBy.displayName || entry.declaredBy.name || '',
+  };
 };
+
+export const isMissingRequiredValue = (
+  entry: Pick<EffectiveGlossaryTermProperty, 'property' | 'values'>
+): boolean => Boolean(entry.property.required) && entry.values.length === 0;
 
 export const getPropertyCounts = (
   effectiveProperties: EffectiveGlossaryTermProperty[] = []
 ): GlossaryTermPropertyCounts => {
-  const inherited = effectiveProperties.filter(
-    (entry) => entry.inherited
-  ).length;
+  const counts = { own: 0, fromTerms: 0, fromGlossary: 0, set: 0, missing: 0 };
+  effectiveProperties.forEach((entry) => {
+    const { kind } = getPropertySource(entry);
+    if (kind === 'declared') {
+      counts.own++;
+    } else if (kind === 'glossary') {
+      counts.fromGlossary++;
+    } else {
+      counts.fromTerms++;
+    }
+    if (entry.values.length > 0) {
+      counts.set++;
+    }
+    if (isMissingRequiredValue(entry)) {
+      counts.missing++;
+    }
+  });
 
-  return { own: effectiveProperties.length - inherited, inherited };
+  return counts;
 };
 
-/** Own properties first, each group in the order the server returned. */
+const SOURCE_ORDER: Record<GlossaryTermPropertySource['kind'], number> = {
+  glossary: 0,
+  ancestor: 1,
+  declared: 2,
+};
+
 export const sortEffectiveProperties = (
   effectiveProperties: EffectiveGlossaryTermProperty[] = []
-): EffectiveGlossaryTermProperty[] => [
-  ...effectiveProperties.filter((entry) => !entry.inherited),
-  ...effectiveProperties.filter((entry) => entry.inherited),
-];
+): EffectiveGlossaryTermProperty[] =>
+  [...effectiveProperties].sort(
+    (a, b) =>
+      SOURCE_ORDER[getPropertySource(a).kind] -
+      SOURCE_ORDER[getPropertySource(b).kind]
+  );
 
-/** Properties a new child term would inherit from the parent's effective list. */
+/** The definitions a term created under `effectiveProperties`' owner gets, with no values. */
 export const getInheritableEntries = (
   effectiveProperties: EffectiveGlossaryTermProperty[] = []
 ): InheritedPropertyEntry[] =>
   effectiveProperties
     .filter((entry) => entry.property.inheritable !== false)
-    .map(({ property, declaredBy, values }) => ({
-      property,
-      declaredBy,
-      values,
-    }));
+    .map(({ property, declaredBy }) => ({ property, declaredBy }));
 
-/** The stored values as one display string; undefined when the property has no value here. */
+/** A glossary's definitions in the shape of a term's rows; a glossary stores no values. */
+export const getDefinitionEntries = (
+  glossary: EntityReference,
+  propertyDefinitions: GlossaryTermProperty[] = []
+): EffectiveGlossaryTermProperty[] =>
+  propertyDefinitions.map((property) => ({
+    property,
+    declaredBy: glossary,
+    inherited: false,
+    values: [],
+  }));
+
+/** A top-level term gets exactly the glossary's definitions. */
+export const getGlossaryEntries = (
+  glossary: EntityReference,
+  propertyDefinitions: GlossaryTermProperty[] = []
+): InheritedPropertyEntry[] =>
+  propertyDefinitions.map((property) => ({ property, declaredBy: glossary }));
+
 const getBooleanLabelKey = (value: string): string =>
   value === 'true' ? 'label.true-value' : 'label.false-value';
 
@@ -367,10 +441,16 @@ export const formatPropertyValue = (
   return property.unit ? `${text} ${property.unit}` : text;
 };
 
+/** Names the owner already has: a term counts the definitions it gets from above, a glossary its own. */
 export const getTermPropertyNames = (
-  term: Pick<GlossaryTermWithProperties, 'effectiveProperties'>
+  owner: Pick<
+    GlossaryTermWithProperties,
+    'effectiveProperties' | 'propertyDefinitions'
+  >
 ): string[] =>
-  (term.effectiveProperties ?? []).map((entry) => entry.property.name);
+  owner.effectiveProperties
+    ? owner.effectiveProperties.map((entry) => entry.property.name)
+    : (owner.propertyDefinitions ?? []).map((definition) => definition.name);
 
 const valuePath = (name: string) => `/propertyValues/${name}`;
 
@@ -434,7 +514,8 @@ export const buildEditPropertyPatch = (
   >,
   name: string,
   updated: GlossaryTermProperty,
-  values: string[]
+  /** Undefined leaves the term's stored values alone, for a caller who may not edit them. */
+  values?: string[]
 ): Operation[] => {
   const index = definitionIndex(term, name);
   const current = term.propertyDefinitions?.[index];
@@ -446,10 +527,11 @@ export const buildEditPropertyPatch = (
     path: `/propertyDefinitions/${index}${operation.path}`,
   }));
   const currentValues = term.propertyValues?.[name] ?? [];
-  const nextValues = values.length > 0 ? values : undefined;
-  const valueOps = isEqual(currentValues, values)
-    ? []
-    : buildValueOperations(term, name, nextValues);
+  const nextValues = values && values.length > 0 ? values : undefined;
+  const valueOps =
+    values === undefined || isEqual(currentValues, values)
+      ? []
+      : buildValueOperations(term, name, nextValues);
 
   return [
     ...(definitionOps.length > 0 ? [guardDefinition(term, index)] : []),
@@ -458,20 +540,13 @@ export const buildEditPropertyPatch = (
   ];
 };
 
-/**
- * Override sets this term's own entry. An empty list is an explicit "no value" that the
- * terms below inherit; `reset` removes the entry so the term inherits again.
- */
-export const buildOverridePatch = (
+/** Sets this term's own value; an empty list removes the entry, since values are never inherited. */
+export const buildValuePatch = (
   term: Pick<GlossaryTermWithProperties, 'propertyValues'>,
   name: string,
   values: string[]
-): Operation[] => buildValueOperations(term, name, values);
-
-export const buildResetPatch = (
-  term: Pick<GlossaryTermWithProperties, 'propertyValues'>,
-  name: string
-): Operation[] => buildValueOperations(term, name, undefined);
+): Operation[] =>
+  buildValueOperations(term, name, values.length > 0 ? values : undefined);
 
 /** Removes the definition together with this term's own entry, which would otherwise name no property. */
 export const buildDeletePropertyPatch = (
@@ -504,25 +579,26 @@ export const newPropertyRow = (rowId: string): GlossaryTermPropertyRow => ({
 
 // An untouched row is ignored on submit instead of blocking it.
 const isFilledRow = (row: GlossaryTermPropertyRow): boolean =>
+  row.entityTypes.length > 0 ||
   [row.displayName, row.value, row.enumValuesText, row.description].some(
     (text) => text.trim() !== ''
   );
 
 /**
- * The create request's property fields from the form rows and the values the term overrides
- * on inherited properties; blank rows and blank overrides are dropped.
+ * The create request's property fields from the form rows and the values typed for properties
+ * the term gets from above; blank rows and blank values are dropped.
  */
 export const buildCreatePropertyFields = (
   rows: GlossaryTermPropertyRow[],
-  inheritedValues: Record<string, string> = {},
-  inherited: InheritedPropertyEntry[] = []
+  appliedValues: Record<string, string> = {},
+  applied: InheritedPropertyEntry[] = []
 ): Pick<CreateGlossaryTerm, 'propertyDefinitions' | 'propertyValues'> => {
   const filled = rows.filter(isFilledRow);
-  const propertyDefinitions = filled.map(buildPropertyDefinition);
-  const overriddenValues = inherited.flatMap(({ property }) => {
+  const propertyDefinitions = filled.map((row) => buildPropertyDefinition(row));
+  const appliedEntries = applied.flatMap(({ property }) => {
     const values = toPropertyValues(
       property,
-      inheritedValues[property.name] ?? ''
+      appliedValues[property.name] ?? ''
     );
 
     return values.length > 0 ? [[property.name, values] as const] : [];
@@ -536,10 +612,7 @@ export const buildCreatePropertyFields = (
         ] as const
     )
     .filter(([, values]) => values.length > 0);
-  const propertyValues = Object.fromEntries([
-    ...overriddenValues,
-    ...ownValues,
-  ]);
+  const propertyValues = Object.fromEntries([...appliedEntries, ...ownValues]);
 
   return {
     ...(propertyDefinitions.length > 0 ? { propertyDefinitions } : {}),
@@ -547,7 +620,6 @@ export const buildCreatePropertyFields = (
   };
 };
 
-/** Row-level errors for the create form, keyed by rowId. */
 export const validatePropertyRows = (
   rows: GlossaryTermPropertyRow[],
   inheritedNames: string[]
@@ -570,18 +642,106 @@ export const validatePropertyRows = (
   return errors;
 };
 
-/** Errors for the values a create form overrides on inherited properties, keyed by property name. */
-export const validateInheritedValues = (
-  inherited: InheritedPropertyEntry[],
-  inheritedValues: Record<string, string>
+/** A value that is malformed, or missing for a required property. */
+export const validateAppliedValues = (
+  applied: InheritedPropertyEntry[],
+  appliedValues: Record<string, string>
 ): Record<string, GlossaryTermPropertyError> =>
   Object.fromEntries(
-    inherited.flatMap(({ property }) => {
-      const error = validateValues(
-        property,
-        inheritedValues[property.name] ?? ''
-      );
+    applied.flatMap(({ property }) => {
+      const text = appliedValues[property.name] ?? '';
+      const error =
+        property.required && text.trim() === ''
+          ? { key: 'message.glossary-term-property-value-required' }
+          : validateValues(property, text);
 
       return error ? [[property.name, error] as const] : [];
     })
   );
+
+interface SavePatchParams {
+  current: Pick<
+    GlossaryTermWithProperties,
+    'propertyDefinitions' | 'propertyValues'
+  >;
+  mode: GlossaryTermPropertyMode;
+  existing?: GlossaryTermProperty;
+  definition: GlossaryTermProperty;
+  /** Undefined leaves stored values alone, for a caller who may not edit them. */
+  values?: string[];
+}
+
+/** The patch for one save of the property modal, built against the latest copy of the owner. */
+export const buildPropertySavePatch = ({
+  current,
+  mode,
+  existing,
+  definition,
+  values,
+}: SavePatchParams): Operation[] => {
+  if (mode === 'new') {
+    return buildAddPropertyPatch(current, definition, values ?? []);
+  }
+  if (!existing) {
+    return [];
+  }
+  if (mode === 'value') {
+    return buildValuePatch(current, existing.name, values ?? []);
+  }
+  // Fields the form can clear must not survive from the old definition.
+  const kept = omit(existing, [
+    'description',
+    'displayName',
+    'enumValues',
+    'entityTypes',
+    'required',
+    'inheritable',
+  ]) as GlossaryTermProperty;
+  // A definition stored without a label must not gain one just because the form echoes its name.
+  const { displayName, ...rest } = definition;
+  const keepsNameAsLabel =
+    !existing.displayName && displayName === existing.name;
+
+  return buildEditPropertyPatch(
+    current,
+    existing.name,
+    {
+      ...kept,
+      ...rest,
+      ...(keepsNameAsLabel ? {} : { displayName }),
+      name: existing.name,
+    },
+    values
+  );
+};
+
+interface ImpactParams {
+  impact: GlossaryTermPropertyImpact;
+  turnsRequiredOn: boolean;
+  turnsInheritanceOff: boolean;
+}
+
+/** What the confirmation dialog lists, from the server's counts for the property being changed. */
+export const toImpactItems = ({
+  impact,
+  turnsRequiredOn,
+  turnsInheritanceOff,
+}: ImpactParams): GlossaryTermPropertyImpactItem[] => {
+  const items: GlossaryTermPropertyImpactItem[] = [];
+  if (turnsRequiredOn && impact.termsMissingValue > 0) {
+    items.push({
+      kind: 'required',
+      count: impact.termsMissingValue,
+      sample: impact.termsMissingValueSample,
+    });
+  }
+  if (turnsInheritanceOff && impact.termsWithValues > 0) {
+    items.push({
+      kind: 'inheritance',
+      count: impact.termsWithValues,
+      sample: impact.termsWithValuesSample,
+    });
+  }
+
+  return items;
+};

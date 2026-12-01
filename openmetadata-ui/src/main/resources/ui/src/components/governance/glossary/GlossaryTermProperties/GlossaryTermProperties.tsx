@@ -20,12 +20,17 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Plus } from '@openmetadata/ui-core-components/icons';
 import { useCallback, useMemo, useState } from 'react';
+import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { Glossary } from '../../../../generated/entity/data/glossary';
 import { GlossaryTerm } from '../../../../generated/entity/data/glossaryTerm';
-import { useGlossaryTermPropertyPatch } from '../../../../hooks/governance/glossary/useGlossaryTermPropertyPatch';
-import { GlossaryTermPropertyMode } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
 import {
-  buildResetPatch,
+  GlossaryPropertyOwnerType,
+  GlossaryTermPropertyCounts,
+  GlossaryTermPropertyMode,
+} from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
+import {
+  getDefinitionEntries,
   getPropertyCounts,
   sortEffectiveProperties,
 } from '../../../../utils/governance/glossary/GlossaryTermProperties.utils';
@@ -41,25 +46,77 @@ interface ModalState {
   propertyName?: string;
 }
 
-const GlossaryTermProperties = () => {
+interface GlossaryTermPropertiesProps {
+  /** A glossary lists and edits its own definitions; a term also shows what it gets from above. */
+  ownerType?: GlossaryPropertyOwnerType;
+}
+
+const getOwnerRows = (
+  owner: GlossaryTerm | Glossary,
+  ownerType: GlossaryPropertyOwnerType
+) =>
+  ownerType === 'glossary'
+    ? getDefinitionEntries(
+        {
+          id: owner.id,
+          type: ownerType,
+          name: owner.name,
+          fullyQualifiedName: owner.fullyQualifiedName,
+        },
+        owner.propertyDefinitions
+      )
+    : sortEffectiveProperties((owner as GlossaryTerm).effectiveProperties);
+
+const getSummary = (
+  t: TFunction,
+  isGlossary: boolean,
+  counts: GlossaryTermPropertyCounts
+) => {
+  if (isGlossary) {
+    return t('message.glossary-properties-note');
+  }
+
+  return [
+    t('message.glossary-term-properties-summary', {
+      own: counts.own,
+      terms: counts.fromTerms,
+      glossary: counts.fromGlossary,
+    }),
+    ...(counts.missing > 0
+      ? [
+          t('message.glossary-term-properties-missing', {
+            count: counts.missing,
+          }),
+        ]
+      : []),
+  ].join(' · ');
+};
+
+const GlossaryTermProperties = ({
+  ownerType = 'glossaryTerm',
+}: GlossaryTermPropertiesProps) => {
   const { t } = useTranslation();
   const {
-    data: glossaryTerm,
+    data: owner,
     permissions,
     isVersionView,
-  } = useGenericContext<GlossaryTerm>();
-  const { canEditGlossaryTermProperties } = useMemo(
-    () => getDerivedPermissionFlags(permissions, glossaryTerm.deleted),
-    [permissions, glossaryTerm.deleted]
+  } = useGenericContext<GlossaryTerm | Glossary>();
+  const isGlossary = ownerType === 'glossary';
+  const {
+    canCreateProperty,
+    canEditProperty,
+    canDeleteProperty,
+    canEditPropertyValues,
+  } = useMemo(
+    () => getDerivedPermissionFlags(permissions, owner.deleted),
+    [permissions, owner.deleted]
   );
-  const canEdit = canEditGlossaryTermProperties && !isVersionView;
-  const { applyPatch } = useGlossaryTermPropertyPatch(glossaryTerm);
   const [modal, setModal] = useState<ModalState>();
   const [deleteName, setDeleteName] = useState<string>();
 
   const rows = useMemo(
-    () => sortEffectiveProperties(glossaryTerm.effectiveProperties),
-    [glossaryTerm.effectiveProperties]
+    () => getOwnerRows(owner, ownerType),
+    [owner, ownerType]
   );
   const tableItems = useMemo(
     () => rows.map((entry) => ({ ...entry, id: entry.property.name })),
@@ -69,20 +126,24 @@ const GlossaryTermProperties = () => {
   const deleteTarget = rows.find(
     (entry) => !entry.inherited && entry.property.name === deleteName
   )?.property;
-  const childCount = glossaryTerm.childrenCount ?? 0;
 
   const closeModal = useCallback(() => setModal(undefined), []);
   const closeDelete = useCallback(() => setDeleteName(undefined), []);
-  const handleReset = useCallback(
-    (name: string) => applyPatch((current) => buildResetPatch(current, name)),
-    [applyPatch]
+  const handleEdit = useCallback(
+    (propertyName: string, mode: GlossaryTermPropertyMode) =>
+      setModal({ mode, propertyName }),
+    []
   );
+
+  const summary = getSummary(t, isGlossary, counts);
 
   return (
     <WidgetCard
-      dataTestId="glossary-term-properties"
+      dataTestId={
+        isGlossary ? 'glossary-properties' : 'glossary-term-properties'
+      }
       headerActions={
-        canEdit ? (
+        canCreateProperty && !isVersionView ? (
           <Button
             color="secondary"
             data-testid="add-property-button"
@@ -110,7 +171,11 @@ const GlossaryTermProperties = () => {
           color="secondary"
           data-testid="glossary-term-properties-empty"
           size="text-sm">
-          {t('message.glossary-term-properties-empty')}
+          {t(
+            isGlossary
+              ? 'message.glossary-properties-empty'
+              : 'message.glossary-term-properties-empty'
+          )}
         </Typography>
       ) : (
         <Box direction="col" gap={3}>
@@ -118,19 +183,7 @@ const GlossaryTermProperties = () => {
             color="secondary"
             data-testid="glossary-term-properties-summary"
             size="text-xs">
-            {[
-              t('message.glossary-term-properties-summary', {
-                own: counts.own,
-                inherited: counts.inherited,
-              }),
-              ...(childCount > 0
-                ? [
-                    t('message.child-terms-inherit-these', {
-                      count: childCount,
-                    }),
-                  ]
-                : []),
-            ].join(' · ')}
+            {summary}
           </Typography>
           <Table
             aria-label={t('label.property-plural')}
@@ -139,21 +192,24 @@ const GlossaryTermProperties = () => {
             <Table.Header>
               <Table.Head isRowHeader id="property" label={t('label.name')} />
               <Table.Head id="type" label={t('label.type')} />
-              <Table.Head id="value" label={t('label.value')} />
-              <Table.Head id="source" label={t('label.source')} />
+              {!isGlossary && (
+                <>
+                  <Table.Head id="value" label={t('label.value')} />
+                  <Table.Head id="source" label={t('label.source')} />
+                </>
+              )}
               <Table.Head id="actions" />
             </Table.Header>
             <Table.Body items={tableItems}>
               {(entry) => (
                 <GlossaryTermPropertyRow
-                  canEdit={canEdit}
+                  canDeleteDefinition={canDeleteProperty && !isVersionView}
+                  canEditDefinition={canEditProperty && !isVersionView}
+                  canEditValue={canEditPropertyValues && !isVersionView}
                   entry={entry}
-                  termId={glossaryTerm.id}
+                  isGlossary={isGlossary}
                   onDelete={setDeleteName}
-                  onEdit={(name, mode) =>
-                    setModal({ mode, propertyName: name })
-                  }
-                  onReset={handleReset}
+                  onEdit={handleEdit}
                 />
               )}
             </Table.Body>
@@ -162,16 +218,19 @@ const GlossaryTermProperties = () => {
       )}
       {modal && (
         <GlossaryTermPropertyModal
+          canEditValues={canEditPropertyValues}
           mode={modal.mode}
+          owner={owner}
+          ownerType={ownerType}
           propertyName={modal.propertyName}
-          term={glossaryTerm}
           onClose={closeModal}
         />
       )}
       {deleteTarget && (
         <GlossaryTermPropertyDeleteModal
+          ownerType={ownerType}
           property={deleteTarget}
-          term={glossaryTerm}
+          term={owner}
           onClose={closeDelete}
         />
       )}
