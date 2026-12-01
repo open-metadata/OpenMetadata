@@ -122,6 +122,10 @@ public final class OntologyChangeOperationExecutor {
   private OperationOutcome upsertTerm(
       final UriInfo uriInfo, final String user, final OntologyChangeOperation operation) {
     final GlossaryTerm term = JsonUtils.deepCopy(operation.getTerm(), GlossaryTerm.class);
+    // The change set is authorized as an edit of the glossary, which does not cover properties;
+    // a PUT keeps the stored definitions and values the term leaves out.
+    term.setPropertyDefinitions(null);
+    term.setPropertyValues(null);
     prepareTerm(term, user);
     final boolean isUpdate =
         operation.getOperationType() == OntologyChangeOperationType.UPDATE_TERM;

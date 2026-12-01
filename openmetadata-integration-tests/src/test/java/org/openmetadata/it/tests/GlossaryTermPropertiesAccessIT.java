@@ -23,8 +23,10 @@ import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.withStored;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,12 +41,14 @@ import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -466,6 +470,93 @@ class GlossaryTermPropertiesAccessIT {
     int twoHundred = termStatementsForDeletion(glossary(ns, "del200", null), 200);
 
     assertEquals(two, twoHundred);
+  }
+
+  @Test
+  void listingReferenceValuesIssuesTheSameReferenceStatementsForFiveAndFiftyTerms(
+      TestNamespace ns) {
+    OpenMetadataClient viewer = userClient(ns, "refviewer", null);
+    Team team =
+        ns.trackRoot(
+            Entity.TEAM,
+            admin
+                .teams()
+                .create(
+                    new CreateTeam()
+                        .withName(ns.shortPrefix("refteam"))
+                        .withTeamType(CreateTeam.TeamType.GROUP)));
+    int five = referenceStatements(glossary(ns, "ref5", null), 5, team, viewer);
+    int fifty = referenceStatements(glossary(ns, "ref50", null), 50, team, viewer);
+    int adminFive = referenceStatements(glossary(ns, "refa5", null), 5, team, admin);
+    int adminFifty = referenceStatements(glossary(ns, "refa50", null), 50, team, admin);
+
+    assertEquals(five, fifty);
+    assertTrue(five > 0);
+    assertEquals(adminFive, adminFifty);
+    assertEquals(0, adminFifty);
+  }
+
+  @Test
+  void aUserWithOnlyDeletePropertyDeletesAPropertyItsOwnerHoldsAValueFor(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "deleteheld", null));
+    OpenMetadataClient deleter =
+        clientWithRules(
+            ns, "deleter", rule("d", Rule.Effect.ALLOW, MetadataOperation.DELETE_PROPERTY));
+
+    patch(
+        deleter,
+        fixture.customer(),
+        op("test", "/propertyDefinitions/2/name", "\"retentionDays\""),
+        removeOp("/propertyDefinitions/2"));
+
+    assertNull(withStored(fixture.customer()).getPropertyValues().get("retentionDays"));
+  }
+
+  private int referenceStatements(
+      Glossary glossary, int children, Team team, OpenMetadataClient client) {
+    GlossaryTerm root =
+        term(
+            glossary,
+            null,
+            "Root",
+            List.of(
+                property("steward", GlossaryTermPropertyDatatype.ENTITY_REFERENCE)
+                    .withEntityTypes(new LinkedHashSet<>(Set.of(Entity.TEAM)))
+                    .withMultiValued(true)),
+            null);
+    List<String> termIds = new ArrayList<>();
+    for (int index = 0; index < children; index++) {
+      termIds.add(
+          term(
+                  glossary,
+                  root,
+                  "T" + index,
+                  null,
+                  Map.of("steward", List.of(team.getId().toString())))
+              .getId()
+              .toString());
+    }
+    try (SqlQueryCounter queries =
+        SqlQueryCounter.forRequests(
+            Entity.getJdbi(),
+            "custom_property_reference",
+            context ->
+                termIds.stream().anyMatch(id -> context.getBinding().toString().contains(id)))) {
+      RequestOptions options =
+          RequestOptions.builder()
+              .queryParam("directChildrenOf", root.getFullyQualifiedName())
+              .queryParam("fields", "propertyValues")
+              .queryParam("limit", "100")
+              .build();
+      JsonNode page =
+          JsonUtils.readTree(
+              client
+                  .getHttpClient()
+                  .executeForString(HttpMethod.GET, "/v1/glossaryTerms", null, options));
+      assertEquals(children, page.get("data").size());
+      assertNotNull(page.get("data").get(0).get("propertyValues"), page.toString());
+      return queries.count();
+    }
   }
 
   private int termStatementsForListing(Glossary glossary, int children) {

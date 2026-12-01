@@ -59,20 +59,23 @@ public final class GlossaryTermPropertyReferences {
     return byTerm;
   }
 
-  /** The references of a term, flattened, for a caller that checks which of them it may view. */
-  public List<EntityReference> heldReferences(final UUID termId) {
-    return listOrEmpty(
-            references
-                .readByColumnKey(
-                    List.of(termId), CustomPropertyReferences.GLOSSARY_TERM_PROPERTY_KEY)
-                .get(termId))
-        .stream()
-        .map(
-            row ->
-                new EntityReference()
-                    .withId(UUID.fromString(row.targetId()))
-                    .withType(row.targetType()))
-        .toList();
+  /** The references of each term, flattened, for a caller that checks which of them it may view. */
+  public Map<UUID, List<EntityReference>> heldReferences(final Collection<UUID> termIds) {
+    final Map<UUID, List<EntityReference>> byTerm = new HashMap<>();
+    held(termIds)
+        .forEach(
+            (termId, byProperty) ->
+                byTerm.put(
+                    termId,
+                    byProperty.values().stream()
+                        .flatMap(ids -> ids.entrySet().stream())
+                        .map(
+                            row ->
+                                new EntityReference()
+                                    .withId(UUID.fromString(row.getKey()))
+                                    .withType(row.getValue()))
+                        .toList()));
+    return byTerm;
   }
 
   /** Loads the entities behind the held rows of many terms, in one batch per target type. */
@@ -126,11 +129,21 @@ public final class GlossaryTermPropertyReferences {
                 .filter(id -> heldIds.containsKey(id) || typesOfNew.containsKey(id))
                 .distinct()
                 .collect(Collectors.toCollection(ArrayList::new));
-        term.getPropertyValues().put(property.getName(), kept);
+        storeKept(term, property, kept);
         rows.set(property.getName(), rowsOf(kept, heldIds, typesOfNew));
       }
     }
     return new Typed(rows);
+  }
+
+  // A list the drop emptied is no value: stored as [] it would still count as an entry.
+  private static void storeKept(
+      final GlossaryTerm term, final GlossaryTermProperty property, final List<String> kept) {
+    if (kept.isEmpty()) {
+      term.getPropertyValues().remove(property.getName());
+    } else {
+      term.getPropertyValues().put(property.getName(), kept);
+    }
   }
 
   /** Brings the term's rows in line with {@code typed}; returns ids a concurrent delete removed. */

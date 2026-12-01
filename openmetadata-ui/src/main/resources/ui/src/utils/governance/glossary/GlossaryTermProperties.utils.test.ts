@@ -11,13 +11,15 @@
  *  limitations under the License.
  */
 
-import { InheritedPropertyEntry } from './GlossaryTermProperties.types';
 import { EffectiveGlossaryTermProperty } from '../../../generated/entity/data/glossaryTerm';
 import {
   GlossaryTermProperty,
   GlossaryTermPropertyDatatype,
 } from '../../../generated/type/glossaryTermProperty';
-import { GlossaryTermPropertyRow } from './GlossaryTermProperties.types';
+import {
+  GlossaryTermPropertyRow,
+  InheritedPropertyEntry,
+} from './GlossaryTermProperties.types';
 import {
   buildAddPropertyPatch,
   buildCreatePropertyFields,
@@ -28,16 +30,16 @@ import {
   buildValuePatch,
   EMPTY_PROPERTY_DRAFT,
   formatPropertyValue,
+  getGlossaryEntries,
   getInheritableEntries,
   getPropertyCounts,
-  getGlossaryEntries,
   getPropertySource,
   isMissingRequiredValue,
-  validateAppliedValues,
   parseEnumValues,
-  toImpactItems,
   sanitizePropertyName,
   sortEffectiveProperties,
+  toImpactItems,
+  validateAppliedValues,
   validatePropertyDraft,
   validatePropertyRows,
   validatePropertyValue,
@@ -631,7 +633,7 @@ describe('patch builders', () => {
     ]);
   });
 
-  it('deletes a definition together with its own value entry', () => {
+  it('deletes a definition without touching the values, which the server drops', () => {
     expect(
       buildDeletePropertyPatch(
         {
@@ -646,7 +648,6 @@ describe('patch builders', () => {
         path: '/propertyDefinitions/1/name',
         value: 'retentionDays',
       },
-      { op: 'remove', path: '/propertyValues/retentionDays' },
       { op: 'remove', path: '/propertyDefinitions/1' },
     ]);
   });

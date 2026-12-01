@@ -1552,9 +1552,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
           getResourceContextByName(
               entity.getFullyQualifiedName(), ResourceContextInterface.Operation.PUT);
       authorizer.authorize(securityContext, operationContext, resourceContext);
+      // The hidden entries go back first: authorization diffs what is written against what is
+      // stored, and a PUT that returns what the caller was shown must not look like a change.
+      keepHiddenReferences(securityContext, entity, stored);
       authorizeUpdate(securityContext, entity, stored);
       authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
-      keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1592,9 +1594,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       }
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
+      // The hidden entries go back first: authorization diffs what is written against what is
+      // stored, and a PUT that returns what the caller was shown must not look like a change.
+      keepHiddenReferences(securityContext, entity, stored);
       authorizeUpdate(securityContext, entity, stored);
       authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
-      keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());

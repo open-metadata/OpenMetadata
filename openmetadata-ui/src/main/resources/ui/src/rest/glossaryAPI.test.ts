@@ -14,8 +14,8 @@
 import { Provenance, Status } from '../generated/api/data/updateTermRelation';
 import APIClient from './axiosClient';
 import {
-  getGlossaryTermAssets,
   getGlossaryPropertyImpact,
+  getGlossaryTermAssets,
   getOntologyDataGraph,
   getOntologySummary,
   removeTermRelationById,

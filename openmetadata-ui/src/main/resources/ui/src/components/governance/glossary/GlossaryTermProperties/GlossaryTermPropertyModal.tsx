@@ -18,14 +18,13 @@ import {
   ModalOverlay,
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
+import { TFunction } from 'i18next';
 import { isEmpty } from 'lodash';
 import { useMemo, useState } from 'react';
-import { useGlossaryStore } from '../../../Glossary/useGlossary.store';
-import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { GlossaryTermProperty } from '../../../../generated/type/glossaryTermProperty';
 import { useGlossaryTermPropertyPatch } from '../../../../hooks/governance/glossary/useGlossaryTermPropertyPatch';
 import { getGlossaryPropertyImpact } from '../../../../rest/glossaryAPI';
-import { GlossaryTermProperty } from '../../../../generated/type/glossaryTermProperty';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
   GlossaryPropertyOwnerType,
@@ -49,6 +48,7 @@ import {
   validatePropertyDraft,
 } from '../../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
+import { useGlossaryStore } from '../../../Glossary/useGlossary.store';
 import GlossaryTermPropertyFields from './GlossaryTermPropertyFields';
 import GlossaryTermPropertyImpactModal from './GlossaryTermPropertyImpactModal';
 

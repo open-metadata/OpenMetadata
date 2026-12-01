@@ -647,6 +647,34 @@ class GlossaryTermPropertiesIT {
   }
 
   @Test
+  void aPropertyDeletedAndRedeclaredWithAnotherTypeInOneSessionIsCheckedAgainstTheStoredTerm(
+      TestNamespace ns) {
+    Glossary glossary = glossary(ns, "retype", null);
+    GlossaryTerm term =
+        term(
+            glossary,
+            null,
+            "Typed",
+            List.of(property("size", GlossaryTermPropertyDatatype.INTEGER)),
+            null);
+    patch(
+        admin,
+        term,
+        op("test", "/propertyDefinitions/0/name", "\"size\""),
+        removeOp("/propertyDefinitions/0"));
+
+    GlossaryTerm updated =
+        patch(
+            admin,
+            term,
+            op("add", "/propertyDefinitions", "[{\"name\":\"size\",\"datatype\":\"string\"}]"));
+
+    assertEquals(
+        GlossaryTermPropertyDatatype.STRING,
+        withStored(updated).getPropertyDefinitions().getFirst().getDatatype());
+  }
+
+  @Test
   void aChildWithAnOlderValueCanBePatchedToSupplyANewRequiredValue(TestNamespace ns) {
     Tree tree = tree(ns);
     patch(
