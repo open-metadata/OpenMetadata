@@ -14,7 +14,6 @@ import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
-import { EntityTags } from 'Models';
 import {
   lazy,
   Suspense,
@@ -30,9 +29,7 @@ import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { File } from '../../../generated/entity/data/file';
-import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { PageType } from '../../../generated/system/ui/page';
-import { TagLabel } from '../../../generated/type/tagLabel';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
@@ -47,7 +44,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import {
   fetchEntityActivityCountInto,
   fetchEntityTaskCountsInto,
@@ -57,9 +53,7 @@ import fileClassBase from '../../../utils/FileClassBase';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
-import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import {
-  createTagObject,
   updateCertificationTag,
   updateTierTag,
 } from '../../../utils/TagsPureUtils';
@@ -112,16 +106,11 @@ function FileDetails({
   const {
     owners,
     deleted,
-    description,
     followers = [],
     entityName,
-    fileTags,
-    tier,
   } = useMemo(
     () => ({
       ...fileDetails,
-      tier: getTierTags(fileDetails.tags ?? []),
-      fileTags: getTagsWithoutTier(fileDetails.tags ?? []),
       entityName: getEntityName(fileDetails),
     }),
     [fileDetails]
@@ -144,12 +133,6 @@ function FileDetails({
       displayName: data.displayName,
     };
     await onFileUpdate(updatedData, 'displayName');
-  };
-  const onExtensionUpdate = async (updatedData: File) => {
-    await onFileUpdate(
-      { ...fileDetails, extension: updatedData.extension },
-      'extension'
-    );
   };
 
   const handleRestoreFile = async () => {
@@ -186,20 +169,6 @@ function FileDetails({
       );
     }
   };
-
-  const onDescriptionUpdate = async (updatedHTML: string) => {
-    if (description !== updatedHTML) {
-      const updatedFileDetails = {
-        ...fileDetails,
-        description: updatedHTML,
-      };
-      try {
-        await onFileUpdate(updatedFileDetails, 'description');
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    }
-  };
   const onOwnerUpdate = useCallback(
     async (newOwners?: File['owners']) => {
       const updatedFileDetails = {
@@ -219,29 +188,6 @@ function FileDetails({
     };
 
     return onFileUpdate(updatedFileDetails, 'tags');
-  };
-
-  const handleTagSelection = async (selectedTags: EntityTags[]) => {
-    const updatedTags: TagLabel[] | undefined = createTagObject(selectedTags);
-
-    if (updatedTags && fileDetails) {
-      const updatedTags = [...(tier ? [tier] : []), ...selectedTags];
-      const updatedFile = { ...fileDetails, tags: updatedTags };
-      await onFileUpdate(updatedFile, 'tags');
-    }
-  };
-
-  const onDataProductsUpdate = async (updatedData: DataProduct[]) => {
-    const dataProductsEntity = updatedData?.map((item) => {
-      return getEntityReferenceFromEntity(item, EntityType.DATA_PRODUCT);
-    });
-
-    const updatedFileDetails = {
-      ...fileDetails,
-      dataProducts: dataProductsEntity,
-    };
-
-    await onFileUpdate(updatedFileDetails, 'dataProducts');
   };
 
   const handleFeedCount = useCallback((data: FeedCounts) => {
@@ -284,9 +230,6 @@ function FileDetails({
   // listed, unused, in the tabs useMemo's dependency array) — dead-code precedent
   // (Task 7/8, e.g. CommonWidgets).
   const {
-    canEditTags: editTagsPermission,
-    canEditGlossaryTerms: editGlossaryTermsPermission,
-    canEditDescription: editDescriptionPermission,
     canEditCustomFields: editCustomAttributePermission,
     canEditLineage: editLineagePermission,
     canViewCustomFields: viewCustomPropertiesPermission,
@@ -347,20 +290,12 @@ function FileDetails({
   }, [
     activeTab,
     feedCount.totalCount,
-    fileTags,
     entityName,
     fileDetails,
     decodedFileFQN,
     fetchFile,
     deleted,
     handleFeedCount,
-    onExtensionUpdate,
-    handleTagSelection,
-    onDescriptionUpdate,
-    onDataProductsUpdate,
-    editTagsPermission,
-    editGlossaryTermsPermission,
-    editDescriptionPermission,
     editCustomAttributePermission,
     editLineagePermission,
     viewCustomPropertiesPermission,

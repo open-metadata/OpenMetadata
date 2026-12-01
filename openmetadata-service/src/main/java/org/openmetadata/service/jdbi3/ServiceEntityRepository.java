@@ -207,12 +207,14 @@ public abstract class ServiceEntityRepository<
 
   @Override
   protected T restorePatchSecrets(T original, T updated) {
-    if (original.getConnection() != null && updated.getConnection() != null) {
+    if (updated.getConnection() != null) {
+      Object storedConfig =
+          original.getConnection() == null ? null : original.getConnection().getConfig();
       Object restoredConfig =
           EntityMaskerFactory.getEntityMasker()
               .unmaskServiceConnectionConfig(
                   updated.getConnection().getConfig(),
-                  original.getConnection().getConfig(),
+                  storedConfig,
                   updated.getServiceType().value(),
                   serviceType);
       updated.getConnection().setConfig(restoredConfig);

@@ -18,7 +18,7 @@ import {
 import { TFunction } from 'i18next';
 import { ReactNode } from 'react';
 import { MAX_NAME_LENGTH } from '../../constants/constants';
-import { TAG_NAME_REGEX } from '../../constants/regex.constants';
+import { ENTITY_NAME_REGEX } from '../../constants/regex.constants';
 import { TagFormSelectItem } from './TagsPage.interface';
 
 export const getIconField = (
@@ -57,6 +57,7 @@ export const COLOR_FIELD: FieldProp = {
   type: FieldTypes.COLOR_PICKER,
 };
 
+// ADR:2026-11-19-tag-and-classification-names-follow-the-entity-name-schema
 export const getNameField = (disabled: boolean, t: TFunction): FieldProp => ({
   name: 'name',
   id: 'root/name',
@@ -82,7 +83,7 @@ export const getNameField = (disabled: boolean, t: TFunction): FieldProp => ({
           min: 1,
         }) as string),
       pattern: (value: string) =>
-        TAG_NAME_REGEX.test(value) ||
+        ENTITY_NAME_REGEX.test(value) ||
         (t('message.entity-name-validation') as string),
     },
   },
