@@ -130,7 +130,6 @@ import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
-import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.type.Style;
@@ -1651,8 +1650,9 @@ public class SearchRepository {
     }
   }
 
+  // A query without domains of its own inherits those of the tables it is used in.
   private static final Set<String> QUERY_ACCESS_FIELD_NAMES =
-      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS, Entity.FIELD_TAGS);
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS, Entity.FIELD_TAGS, "queryUsedIn");
 
   private boolean changesQueryAccessFields(ChangeDescription changeDescription) {
     return changeDescription == null
@@ -1660,11 +1660,13 @@ public class SearchRepository {
             .anyMatch(name -> QUERY_ACCESS_FIELD_NAMES.stream().anyMatch(name::startsWith));
   }
 
-  // Each field is assigned on its own: a field the query no longer has is absent from the
-  // parameters and must be cleared, not left as it was.
+  // Each field is assigned on its own: a field the query no longer has is absent from its entry and
+  // must be cleared, not left as it was.
   private static final String RESTAMP_COST_RECORDS_SCRIPT =
-      "ctx._source.owners = params.owners; ctx._source.tags = params.tags;"
-          + " ctx._source.tier = params.tier; ctx._source.domains = params.domains;";
+      "def fields = params.byQuery[ctx._source.query.id];"
+          + " if (fields == null) { ctx.op = 'noop'; } else {"
+          + " ctx._source.owners = fields.owners; ctx._source.tags = fields.tags;"
+          + " ctx._source.tier = fields.tier; ctx._source.domains = fields.domains; }";
 
   /**
    * Copies a query's access fields onto its cost records, which hold the query's SQL and which
@@ -1676,20 +1678,65 @@ public class SearchRepository {
     IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
     if (costIndex != null) {
       try {
-        Query loaded =
-            Entity.getEntity(
-                Entity.QUERY, query.getId(), QueryCostRecordIndex.ACCESS_FIELDS, Include.ALL);
         searchClient.updateChildren(
             List.of(getWriteIndexName(costIndex)),
-            new ImmutablePair<>("query.id", loaded.getId().toString()),
+            new ImmutablePair<>("query.id", query.getId().toString()),
             new ImmutablePair<>(
-                RESTAMP_COST_RECORDS_SCRIPT, QueryCostRecordIndex.accessFields(loaded)));
+                RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(List.of(query.getId()))));
       } catch (IOException | RuntimeException e) {
         // Best effort: the query's own document is written, and must not be retried for this.
         LOG.error(
             "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
       }
     }
+  }
+
+  /**
+   * The bulk writes' counterpart of the restamp above, for queries indexed together, such as those
+   * re-read when a table they inherit their domain from moves: one update by query covers the cost
+   * records of every query written.
+   */
+  private void restampQueryCostRecords(List<EntityInterface<?>> written) {
+    List<UUID> queryIds = queriesWithAccessFieldChanges(written);
+    if (!queryIds.isEmpty()) {
+      restampCostRecordsOf(queryIds);
+    }
+  }
+
+  private void restampCostRecordsOf(List<UUID> queryIds) {
+    IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
+    if (costIndex != null) {
+      try {
+        searchClient.updateChildren(
+            List.of(getWriteIndexName(costIndex)),
+            "query.id",
+            queryIds.stream().map(UUID::toString).toList(),
+            new ImmutablePair<>(RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(queryIds)));
+      } catch (IOException | RuntimeException e) {
+        // Best effort, as for a single query: the queries' own documents are written.
+        LOG.error("Failed to update the cost records of {} queries", queryIds.size(), e);
+      }
+    }
+  }
+
+  private List<UUID> queriesWithAccessFieldChanges(List<EntityInterface<?>> written) {
+    return written.stream()
+        .filter(entity -> Entity.QUERY.equals(entity.getEntityReference().getType()))
+        .filter(entity -> changesQueryAccessFields(getEffectiveChangeDescription(entity)))
+        .map(EntityInterface::getId)
+        .toList();
+  }
+
+  /** The script's parameters: each query's access fields as its cost records copy them, by id. */
+  private static Map<String, Object> costRecordAccessFields(List<UUID> queryIds) {
+    QueryRepository queries = (QueryRepository) Entity.getEntityRepository(Entity.QUERY);
+    Map<String, Object> byQuery = new HashMap<>();
+    queries
+        .get(null, queryIds, queries.getFields(QueryCostRecordIndex.ACCESS_FIELDS), Include.ALL)
+        .forEach(
+            query ->
+                byQuery.put(query.getId().toString(), QueryCostRecordIndex.accessFields(query)));
+    return Map.of("byQuery", byQuery);
   }
 
   private void syncTableColumns(Table table, ChangeDescription changeDescription) {
@@ -2771,6 +2818,7 @@ public class SearchRepository {
     }
 
     propagateEntitiesAfterBulkFlush(propagationCandidates);
+    restampQueryCostRecords(propagationCandidates);
   }
 
   private boolean closeBulkSinkAndCheckQuiescent(BulkSink bulkSink) {

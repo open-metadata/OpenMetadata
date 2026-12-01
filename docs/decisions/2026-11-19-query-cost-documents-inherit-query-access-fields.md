@@ -23,12 +23,16 @@ an in-place mapping update cannot convert a dynamically created object owner fie
 index is rebuilt from the database instead, without an admin step (see the amendment).
 
 ## Amendment (v2, 2026-11-26)
-- A change to a query's owners, tags or domains is copied onto the cost documents already indexed
-  for it, by an asynchronous update by query on `query.id`, as a pipeline's fields are copied onto
-  its runs.
+- A change to a query's owners, tags or domains, or to the tables it is used in, whose domains it
+  inherits when it has none of its own, is copied onto the cost documents already indexed for it
+  by an update by query on `query.id`, as a pipeline's fields are copied onto its runs. Queries
+  written together, such as those re-read when a table they inherit their domains from moves, are
+  covered by one update by query per bulk write.
 - The `migrate` command rebuilds the cost index from the database when the index-mapping version
   table does not record it as built from the current mapping. It fills a staged index with the
   current mapping, 500 records per bulk request, and promotes it as a recreate reindex does: the
   live index serves until the aliases swap in one step, and the promotion records the mapping as
-  current. A rebuild that fails before its index is promoted is not recorded, so the next
-  `migrate` runs it again.
+  current. A cost record without a query, or whose query was deleted, is left out, as it is when it
+  is written. Any other failure, or a document that did not reach the staged index, deletes the
+  staged index instead of promoting it: the live index keeps serving, nothing is recorded, and the
+  next `migrate` runs the rebuild again.
