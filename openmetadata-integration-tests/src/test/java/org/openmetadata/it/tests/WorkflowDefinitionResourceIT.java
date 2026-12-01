@@ -12093,6 +12093,55 @@ public class WorkflowDefinitionResourceIT {
   }
 
   /**
+   * The approval stage of a run records the task it opened, so {@code stage.tasks} on
+   * workflowInstanceStates tells a stage waiting on its task apart from one that opened none.
+   */
+  @Test
+  void test_approvalStageRecordsTheTaskItOpened() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Tag tag = createClassificationWithTags(client, "stageTask", 1).getFirst();
+    String workflowName = periodicWorkflowName("stageTask");
+    createPeriodicTagWorkflow(
+        client,
+        workflowName,
+        tag.getClassification().getId(),
+        TAG_APPROVAL_NODES_AND_EDGES.formatted("ApproveTag"));
+    client.workflowDefinitions().trigger(workflowName);
+    Task task = awaitOpenApprovalTaskForEntity(tag.getFullyQualifiedName());
+
+    await("approval stage to record the task it opened")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(task.getId().toString()),
+                    stageTaskIds(
+                        client, workflowName, task.getWorkflowInstanceId(), "ApproveTag")));
+  }
+
+  private List<String> stageTaskIds(
+      OpenMetadataClient client, String workflowName, UUID runId, String stageName)
+      throws Exception {
+    String statesPath =
+        "/v1/governance/workflowInstanceStates/%s/%s?startTs=0&endTs=%d&limit=100"
+            .formatted(workflowName, runId, System.currentTimeMillis());
+    JsonNode stage =
+        Stream.of(
+                MAPPER.convertValue(
+                    MAPPER
+                        .readTree(executeWorkflowRequest(client, HttpMethod.GET, statesPath, null))
+                        .path("data"),
+                    JsonNode[].class))
+            .map(state -> state.path("stage"))
+            .filter(recorded -> stageName.equals(recorded.path("name").asText()))
+            .findFirst()
+            .orElseThrow();
+    return Stream.of(MAPPER.convertValue(stage.path("tasks"), String[].class)).toList();
+  }
+
+  /**
    * Terminate gives up waiting for database rows a job holds after a bounded wait: with the main
    * workflow's execution rows locked by another transaction, as a job executing on another server
    * locks them, the delete is refused within seconds, the periodic-batch instance keeps running

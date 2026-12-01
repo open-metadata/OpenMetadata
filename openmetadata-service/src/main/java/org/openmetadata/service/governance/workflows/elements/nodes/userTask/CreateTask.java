@@ -17,6 +17,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RECOGNIZER_FEEDBACK;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.STAGE_INSTANCE_STATE_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
@@ -76,6 +77,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
@@ -183,6 +185,7 @@ public class CreateTask implements TaskListener {
       delegateTask.setVariable("approversList", new ArrayList<String>());
       delegateTask.setVariable("rejectersList", new ArrayList<String>());
       delegateTask.setVariable("taskEntityId", task.getId().toString());
+      recordTaskOnStage(varHandler, task.getId());
 
       LOG.info(
           "[CreateTask] Created Task entity: id='{}', taskId='{}', type='{}', workflowInstanceId='{}'",
@@ -199,6 +202,29 @@ public class CreateTask implements TaskListener {
           exc);
       varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
       throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+    }
+  }
+
+  // Link the task to the stage record the stage listener opened for this node, so
+  // workflowInstanceStates shows which task the stage is waiting on. Written inside this command,
+  // like the stage record itself: the user task cannot be completed before the command commits, so
+  // no stage-end write can race this one. A task re-opened inside the same stage under its own id
+  // (an API-created task driven by its lifecycle workflow) is recorded once. No stage record exists
+  // when the workflow does not store stage status.
+  private void recordTaskOnStage(WorkflowVariableHandler varHandler, UUID taskId) {
+    Object stageStateId = varHandler.getNodeVariable(STAGE_INSTANCE_STATE_ID_VARIABLE);
+    // Flowable returns process variables as untyped Object; WorkflowInstanceStageListener stores
+    // the stage record id as a UUID.
+    if (stageStateId instanceof UUID stageId) {
+      try {
+        ((WorkflowInstanceStateRepository)
+                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
+            .updateStageWithTask(taskId, stageId);
+      } catch (RuntimeException e) {
+        // Stage history is diagnostic; failing to link it must not fail the approval itself.
+        LOG.error(
+            "[CreateTask] Failed to record task '{}' on workflow stage '{}'", taskId, stageId, e);
+      }
     }
   }
 

@@ -63,7 +63,7 @@ class QueryByProcedure(BaseModel):
     Query(ies) executed by each stored procedure
     """
 
-    procedure_name: str = Field(None, alias="PROCEDURE_NAME")
+    procedure_name: Optional[str] = Field(None, alias="PROCEDURE_NAME")  # noqa: UP045
     query_type: str = Field(..., alias="QUERY_TYPE")
     query_database_name: Optional[str] = Field(None, alias="QUERY_DATABASE_NAME")  # noqa: UP045
     query_schema_name: Optional[str] = Field(None, alias="QUERY_SCHEMA_NAME")  # noqa: UP045
