@@ -579,7 +579,7 @@ class REST:
             headers=request_headers,
         )
 
-    def delete(self, path, data=None, json=None, headers=None):
+    def delete(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """
         DELETE method
 
@@ -588,11 +588,14 @@ class REST:
             data ():
             json (): Request body for the endpoints that take one (e.g. ``deleteStale``)
             headers (dict): Optional custom headers to override default headers
+            retries (int): Per-call retry budget that overrides the client's; 0 sends it once
 
         Returns:
             Response
         """
-        return self._request("DELETE", path, data, json=json, headers=headers)
+        if retries is None:
+            return self._request("DELETE", path, data, json=json, headers=headers)
+        return self._request("DELETE", path, data, json=json, headers=headers, retries=retries)
 
     def __enter__(self):
         return self
