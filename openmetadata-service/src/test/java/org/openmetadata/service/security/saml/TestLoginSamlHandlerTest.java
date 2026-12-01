@@ -97,7 +97,26 @@ class TestLoginSamlHandlerTest {
     assertEquals(TestLoginStage.TOKEN_RECEIVED, result.getStage());
   }
 
+  /** TLS ends at the load balancer, so the server sees the post to the https ACS arrive over http. */
+  @Test
+  void strictModeAcceptsAResponseThatATlsTerminatingProxyForwardedOverHttp() {
+    TestLoginResult result =
+        TestLoginSamlHandler.complete(
+            candidate(new SamlSecurityConfig().withStrictMode(true)),
+            postedResponse(
+                idp.signedResponse("alice@example.com", ACS_URL, SP_ENTITY_ID),
+                ACS_URL.replaceFirst("^https:", "http:")),
+            mock(HttpServletResponse.class));
+
+    assertEquals(TestLoginResult.Status.SUCCESS, result.getStatus(), String.valueOf(result));
+    assertEquals(TestLoginStageStatus.PASSED, statusOf(result, TestLoginStage.TOKEN_VALIDATED));
+  }
+
   private SamlSSOClientConfig candidateSaml() {
+    return candidateSaml(new SamlSecurityConfig());
+  }
+
+  private SamlSSOClientConfig candidateSaml(SamlSecurityConfig security) {
     return new SamlSSOClientConfig()
         .withIdp(
             new IdentityProviderConfig()
@@ -109,15 +128,19 @@ class TestLoginSamlHandlerTest {
                 .withEntityId(SP_ENTITY_ID)
                 .withAcs(ACS_URL)
                 .withCallback("https://om.example.com/saml/callback"))
-        .withSecurity(new SamlSecurityConfig());
+        .withSecurity(security);
   }
 
   private SecurityConfiguration candidate() {
+    return candidate(new SamlSecurityConfig());
+  }
+
+  private SecurityConfiguration candidate(SamlSecurityConfig security) {
     return new SecurityConfiguration()
         .withAuthenticationConfiguration(
             new AuthenticationConfiguration()
                 .withProvider(AuthProvider.SAML)
-                .withSamlConfiguration(candidateSaml())
+                .withSamlConfiguration(candidateSaml(security))
                 .withJwtPrincipalClaims(List.of("email")))
         .withAuthorizerConfiguration(
             new AuthorizerConfiguration()
@@ -128,6 +151,10 @@ class TestLoginSamlHandlerTest {
 
   /** The request the identity provider's auto-submitting form posts to the ACS. */
   private static HttpServletRequest postedResponse(String base64Response) {
+    return postedResponse(base64Response, ACS_URL);
+  }
+
+  private static HttpServletRequest postedResponse(String base64Response, String requestUrl) {
     HttpServletRequest request = mock(HttpServletRequest.class);
     when(request.getParameter("SAMLResponse")).thenReturn(base64Response);
     when(request.getParameterMap())
@@ -135,7 +162,7 @@ class TestLoginSamlHandlerTest {
             Map.of(
                 "SAMLResponse", new String[] {base64Response},
                 "RelayState", new String[] {MARKER}));
-    when(request.getRequestURL()).thenReturn(new StringBuffer(ACS_URL));
+    when(request.getRequestURL()).thenReturn(new StringBuffer(requestUrl));
     return request;
   }
 
