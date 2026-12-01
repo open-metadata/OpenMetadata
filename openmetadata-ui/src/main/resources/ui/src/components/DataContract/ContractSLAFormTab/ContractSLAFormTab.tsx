@@ -26,7 +26,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
-import { isEmpty } from 'lodash';
+import { isEmpty, isNil } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -93,7 +93,7 @@ const findColumnItem = (
 // tolerates missing *or* null intervals for non-minute units); treat both
 // null and undefined as "no interval" so either legacy shape seeds blank.
 const toNumberString = (value?: number | null) =>
-  value == null ? '' : String(value);
+  isNil(value) ? '' : String(value);
 
 const MIN_REFRESH_INTERVAL = 1;
 const MAX_REFRESH_INTERVAL = 2_147_483_647;
@@ -127,7 +127,7 @@ const matchesStoredLegacyRefreshFrequency = (
   return (
     !interval &&
     Boolean(unit) &&
-    stored?.interval == null &&
+    isNil(stored?.interval) &&
     stored?.unit === unit
   );
 };
