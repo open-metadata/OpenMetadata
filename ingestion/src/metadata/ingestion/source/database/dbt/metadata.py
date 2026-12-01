@@ -2425,7 +2425,7 @@ class DbtSource(DbtServiceSource):
                 entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
                 test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
                 check_test_definition_exists = self.metadata.get_by_name(
-                    fqn=test_definition_name,
+                    fqn=fqn.quote_name(test_definition_name),
                     entity=TestDefinition,
                 )
                 # A TestDefinition is shared by every dbt test of the same type AND
@@ -2498,7 +2498,7 @@ class DbtSource(DbtServiceSource):
                             right=CreateTestCaseRequest(
                                 name=manifest_node.name,
                                 description=description,
-                                testDefinition=FullyQualifiedEntityName(test_definition_name),
+                                testDefinition=FullyQualifiedEntityName(fqn.quote_name(test_definition_name)),
                                 entityLink=entity_link_str,
                                 parameterValues=create_test_case_parameter_values(dbt_test),
                                 displayName=None,

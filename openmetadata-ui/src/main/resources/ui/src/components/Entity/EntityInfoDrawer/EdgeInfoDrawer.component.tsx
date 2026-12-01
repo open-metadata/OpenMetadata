@@ -43,7 +43,10 @@ import {
   Source,
 } from '../../../generated/type/entityLineage';
 import { getRelativeTime } from '../../../utils/date-time/DateTimeUtils';
-import { getLineageDetailsObject } from '../../../utils/EntityLineageEdgeUtils';
+import {
+  getLineageDetailsObject,
+  updateColumnLineageFunction,
+} from '../../../utils/EntityLineageEdgeUtils';
 import { getColumnFunctionValue } from '../../../utils/EntityLineagePureUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
@@ -362,20 +365,15 @@ const EdgeInfoDrawer = ({
     async (updatedFunction: string) => {
       if (edge) {
         const { sourceHandle, targetHandle } = edge;
-        const updatedColumnLineage = [...(edgeEntity.columns || [])];
-
-        // Find and update the function for the specific column connection
-        const columnIndex = updatedColumnLineage.findIndex(
-          (col) =>
-            col.fromColumns.includes(sourceHandle) &&
-            col.toColumn === targetHandle
+        const currentColumnLineage: ColumnLineage[] = edgeEntity.columns ?? [];
+        const updatedColumnLineage = updateColumnLineageFunction(
+          currentColumnLineage,
+          sourceHandle ?? '',
+          targetHandle ?? '',
+          updatedFunction
         );
 
-        if (columnIndex >= 0) {
-          updatedColumnLineage[columnIndex] = {
-            ...updatedColumnLineage[columnIndex],
-            function: updatedFunction,
-          };
+        if (updatedColumnLineage !== currentColumnLineage) {
           const lineageDetails = {
             ...getLineageDetailsObject(edge),
             columnsLineage: updatedColumnLineage,

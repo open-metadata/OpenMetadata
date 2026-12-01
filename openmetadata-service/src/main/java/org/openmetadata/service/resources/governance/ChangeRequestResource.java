@@ -22,6 +22,7 @@ import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
@@ -78,9 +79,19 @@ public class ChangeRequestResource {
       @Parameter(description = "Asset id", schema = @Schema(type = "UUID")) @QueryParam("entityId")
           UUID entityId,
       @Parameter(description = "Requester user name") @QueryParam("requestedBy") String requestedBy,
+      @Parameter(
+              description =
+                  "Group change requests by status. 'open' returns only Pending and Approved"
+                      + " requests for the asset (the asset-page listing); the server owns the"
+                      + " group, so the client does not pin the open statuses. Only with entityId;"
+                      + " combined with requestedBy it is rejected with a 400.")
+          @QueryParam("statusGroup")
+          String statusGroup,
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit) {
+    boolean openOnly = parseStatusGroup(statusGroup);
     return new ResultList<>(
-        ChangeRequestVisibility.list(authorizer, securityContext, entityId, requestedBy, limit)
+        ChangeRequestVisibility.list(
+                authorizer, securityContext, entityId, requestedBy, openOnly, limit)
             .stream()
             .map(McpServerMasker::maskChangeRequest)
             .toList());
@@ -229,5 +240,22 @@ public class ChangeRequestResource {
     return McpServerMasker.maskChangeRequest(
         ChangeRequestService.finish(
             id, null, ChangeRequestStatus.CANCELLED, "Cancelled by %s".formatted(admin), admin));
+  }
+
+  /**
+   * Parses the {@code statusGroup} query param. Null or blank yields {@code false} (the legacy
+   * all-statuses listing). {@code open} yields {@code true} (only Pending and Approved requests,
+   * owned by the service so the client does not pin the set). An unknown token surfaces a 400 so a
+   * caller sees a clear error instead of an opaque empty result.
+   */
+  static boolean parseStatusGroup(String statusGroup) {
+    if (statusGroup == null || statusGroup.isBlank()) {
+      return false;
+    }
+    if ("open".equalsIgnoreCase(statusGroup.trim())) {
+      return true;
+    }
+    throw new BadRequestException(
+        "Invalid 'statusGroup' value '" + statusGroup.trim() + "'. Allowed values: open");
   }
 }
