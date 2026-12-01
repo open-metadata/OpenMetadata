@@ -79,20 +79,14 @@ public class PolicyEvaluator {
     if (!allowedWithoutRules) {
       // Next run through all the ALLOW policies based on the user
       evaluateAllowSubjectPolicies(subjectContext, resourceContext, operationContext);
-      checkAllOperationsAllowed(subjectContext, resourceContext, operationContext);
-    }
-  }
 
-  private static void checkAllOperationsAllowed(
-      SubjectContext subjectContext,
-      ResourceContextInterface resourceContext,
-      OperationContext operationContext) {
-    if (!operationContext
-        .getOperations(resourceContext)
-        .isEmpty()) { // Some operations have not been allowed
-      throw new AuthorizationException(
-          CatalogExceptionMessage.permissionNotAllowed(
-              subjectContext.user().getName(), operationContext.getOperations(resourceContext)));
+      if (!operationContext
+          .getOperations(resourceContext)
+          .isEmpty()) { // Some operations have not been allowed
+        throw new AuthorizationException(
+            CatalogExceptionMessage.permissionNotAllowed(
+                subjectContext.user().getName(), operationContext.getOperations(resourceContext)));
+      }
     }
   }
 
