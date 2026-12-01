@@ -36,7 +36,7 @@ Protective DOB ancestry remains meaningful in a real mapping such as
 without inferred parsed ancestry. Original sample text, spans and recognizer identity
 are preserved. Supported Python runtimes retain the bounded ISO date contract.
 
-A native 2.1.2 data migration updates the saved `PII.NonSensitive` defaults on MySQL
+A native 2.2.0 data migration updates the saved `PII.NonSensitive` defaults on MySQL
 and PostgreSQL. It replaces the stock date implementation in place and independently
 removes `DATE_TIME` from the stock spaCy entity list. It retains rule UUIDs, feedback,
 thresholds, enabled flags, custom presentation, unrelated fields and ordering.

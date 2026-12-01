@@ -24,7 +24,7 @@ import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
-import org.openmetadata.service.migration.utils.v212.PersonalDateRecognizerMigration;
+import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @ExtendWith(ScratchDatabasePerTest.class)
@@ -150,7 +150,7 @@ class PersonalDateRecognizerMigrationIT {
         .upsertServerMigrationSQL(anyString(), anyString(), anyString());
     final MigrationFile file =
         new MigrationFile(
-            repositoryRoot().resolve("bootstrap/sql/migrations/native/2.1.2").toFile(),
+            repositoryRoot().resolve("bootstrap/sql/migrations/native/2.2.0").toFile(),
             migrationDAO,
             connectionType(dialect),
             new OpenMetadataApplicationConfig(),

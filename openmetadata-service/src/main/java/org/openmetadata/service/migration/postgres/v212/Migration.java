@@ -23,7 +23,6 @@ import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopR
 import org.openmetadata.service.migration.utils.v212.DomainLineageDiscoveryIndexes;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
-import org.openmetadata.service.migration.utils.v212.PersonalDateRecognizerMigration;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -33,11 +32,6 @@ public class Migration extends MigrationProcessImpl {
 
   @Override
   public void runDataMigration() {
-    runOnce(
-        migrationDAO,
-        getVersion(),
-        PersonalDateRecognizerMigration.STEP_NAME,
-        () -> PersonalDateRecognizerMigration.migrate(handle, POSTGRES));
     runOnce(
         migrationDAO,
         getVersion(),
