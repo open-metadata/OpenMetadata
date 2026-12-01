@@ -12117,7 +12117,8 @@ public class WorkflowDefinitionResourceIT {
             () ->
                 assertEquals(
                     List.of(task.getId().toString()),
-                    stageTaskIds(client, workflowName, task.getWorkflowInstanceId(), "ApproveTag")));
+                    stageTaskIds(
+                        client, workflowName, task.getWorkflowInstanceId(), "ApproveTag")));
   }
 
   private List<String> stageTaskIds(
