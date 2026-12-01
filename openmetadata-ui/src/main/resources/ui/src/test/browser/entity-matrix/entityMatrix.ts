@@ -31,8 +31,8 @@ import {
   TagLabel,
 } from '../../../generated/entity/data/table';
 import {
-  Topic,
   Field as TopicField,
+  Topic,
 } from '../../../generated/entity/data/topic';
 import { AssetCertification } from '../../../generated/type/assetCertification';
 import { AnnouncementServer } from '../fixtures/announcements';
