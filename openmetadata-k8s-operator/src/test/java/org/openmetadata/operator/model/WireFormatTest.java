@@ -58,9 +58,9 @@ class WireFormatTest {
   private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
 
   /**
-   * The CRDs in src/main/resources/crds are the ones the Helm chart installs. The operator writes
-   * status with server-side apply, which rejects a field the CRD does not declare, and the API
-   * server drops a spec field it does not declare before the operator reads it.
+   * The CRDs in src/main/resources/crds are the ones the Helm chart installs. On this line the
+   * operator writes status with a PUT, so the API server drops a status field the CRD does not
+   * declare, and it drops an undeclared spec field before the operator reads it.
    */
   private static final Map<String, Object> OMJOB_CRD = crdSchema("/crds/omjob-crd.yaml");
 

@@ -1,7 +1,7 @@
 # OMJob status carries only the fields the chart's CRD declares, and fabric8 and JOSDK move together
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-30 (initial) · v2 2026-11-30 (the CRD now lives in the operator module)
+- **Revisions:** v1 2026-11-30 (initial) · v2 2026-11-30 (the CRD now lives in the operator module) · 2.1 line 2026-12-01 (JOSDK 4 and its PUT stay)
 - **Deciders:** Adrià Manero
 - **Guard:** `WireFormatTest.modelsSerializeExactlyTheFieldsTheCrdsDeclare`
   (openmetadata-k8s-operator)
@@ -48,3 +48,9 @@ which the chart installs (ADR:2026-11-30-the-omjob-crds-live-in-the-operator-mod
 reads that file instead of a copied field list, and covers spec fields as well as status. A new
 status field is added to that CRD, and the chart release that carries it ships, before the operator
 writes it.
+
+2.1 line: the 2.1 branch keeps JOSDK 4.9 and fabric8 6. Its operator writes status with a PUT, so
+the API server drops an undeclared status field instead of rejecting the write, and its Dependabot
+config has no fabric8 and JOSDK group. Here the status classes still serialize only the declared
+fields, and the guard alone enforces it. The server-side apply and Dependabot parts of this record
+apply from the release that moves to JOSDK 5.
