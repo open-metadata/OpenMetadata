@@ -27,6 +27,7 @@ import { DataContractResult } from '../../../generated/entity/datacontract/dataC
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { getAllContractResults } from '../../../rest/contractAPI';
 import { processContractExecutionData } from '../../../utils/DataContract/DataContractUtils';
+import { getCurrentMillis } from '../../../utils/date-time/DateTimeUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import ContractExecutionChart from './ContractExecutionChart.component';
 import { DataContractProcessedResultCharts } from './ContractExecutionChart.interface';
@@ -141,7 +142,11 @@ jest.mock('../../common/DatePickerMenu/DatePickerMenu.component', () => {
   return function MockDatePickerMenu({
     handleDateRangeChange,
   }: {
-    handleDateRangeChange: (range: { startTs: number; endTs: number }) => void;
+    handleDateRangeChange: (range: {
+      startTs: number;
+      endTs: number;
+      key?: string;
+    }) => void;
   }) {
     return (
       <div data-testid="date-picker-menu">
@@ -154,6 +159,17 @@ jest.mock('../../common/DatePickerMenu/DatePickerMenu.component', () => {
             })
           }>
           Change Date Range
+        </button>
+        <button
+          data-testid="pick-custom-range"
+          onClick={() =>
+            handleDateRangeChange({
+              startTs: 1640800000000,
+              endTs: 1640900000000,
+              key: 'customRange',
+            })
+          }>
+          Pick Custom Range
         </button>
       </div>
     );
@@ -215,6 +231,7 @@ const dailyRuns = (count: number) =>
 describe('ContractExecutionChart', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (getCurrentMillis as jest.Mock).mockReturnValue(1640995200000);
     (getAllContractResults as jest.Mock).mockResolvedValue({
       data: mockContractResults,
     });
@@ -297,6 +314,68 @@ describe('ContractExecutionChart', () => {
       });
 
       await waitFor(() => expect(lastChartProps().loading).toBe(false));
+    });
+  });
+
+  describe('A new run', () => {
+    const LATER = 1640999999999;
+    const withRun = (resultId: string, status: ContractExecutionStatus) => ({
+      ...mockContract,
+      latestResult: { resultId, status },
+    });
+
+    it('refetches when the latest run changes, moving a preset range up to now', async () => {
+      const { rerender } = render(
+        <ContractExecutionChart
+          contract={withRun('run-1', ContractExecutionStatus.Running)}
+        />
+      );
+      await waitFor(() => expect(getAllContractResults).toHaveBeenCalled());
+      (getCurrentMillis as jest.Mock).mockReturnValue(LATER);
+
+      rerender(
+        <ContractExecutionChart
+          contract={withRun('run-1', ContractExecutionStatus.Success)}
+        />
+      );
+
+      await waitFor(() =>
+        expect(getAllContractResults).toHaveBeenLastCalledWith('contract-1', {
+          startTs: 1640995200000 - 30 * DAY_MS,
+          endTs: LATER,
+          limit: 10000,
+        })
+      );
+
+      expect(getAllContractResults).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps a custom range when the latest run changes', async () => {
+      const { rerender } = render(
+        <ContractExecutionChart
+          contract={withRun('run-1', ContractExecutionStatus.Running)}
+        />
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('pick-custom-range'));
+      });
+      (getCurrentMillis as jest.Mock).mockReturnValue(LATER);
+
+      rerender(
+        <ContractExecutionChart
+          contract={withRun('run-2', ContractExecutionStatus.Running)}
+        />
+      );
+
+      await waitFor(() =>
+        expect(getAllContractResults).toHaveBeenCalledTimes(3)
+      );
+
+      expect(getAllContractResults).toHaveBeenLastCalledWith('contract-1', {
+        startTs: 1640800000000,
+        endTs: 1640900000000,
+        limit: 10000,
+      });
     });
   });
 

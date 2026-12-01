@@ -15,13 +15,20 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { AxiosError } from 'axios';
 // DataContractTabMode imported but used in component implementation
 import { EntityType } from '../../../enums/entity.enum';
-import { DataContract } from '../../../generated/entity/data/dataContract';
+import {
+  ContractExecutionStatus,
+  DataContract,
+} from '../../../generated/entity/data/dataContract';
 import { EntityReference } from '../../../generated/entity/type';
+import { getEntityDataContractQueryKey } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import {
   deleteContractById,
   getContractByEntityId,
 } from '../../../rest/contractAPI';
-import { renderWithQueryClient } from '../../../test/unit/test-utils';
+import {
+  renderWithQueryClient,
+  runQueryNotificationsSynchronously,
+} from '../../../test/unit/test-utils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { ContractTab } from './ContractTab';
 
@@ -488,6 +495,63 @@ describe('ContractTab', () => {
         expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
       });
 
+      expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+    });
+  });
+
+  describe('While a run is polled', () => {
+    runQueryNotificationsSynchronously();
+
+    const contractQueryKey = getEntityDataContractQueryKey(
+      'table-1',
+      EntityType.TABLE
+    );
+
+    it('keeps the contract the editor opened with when a poll brings a newer one', async () => {
+      const { queryClient } = renderWithQueryClient(<ContractTab />);
+      await waitFor(() => {
+        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+      act(() => {
+        queryClient.setQueryData(contractQueryKey, {
+          ...mockContract,
+          name: 'Contract after the run',
+        });
+      });
+
+      expect(screen.getByTestId('add-data-contract')).toHaveTextContent(
+        'Contract: Test Contract'
+      );
+    });
+
+    it('does not fetch permissions again when a poll updates the same contract', async () => {
+      const getEntityPermission = jest.fn().mockResolvedValue({});
+      jest
+        .requireMock('../../../context/PermissionProvider/PermissionProvider')
+        .usePermissionProvider.mockReturnValue({
+          getEntityPermission,
+          getResourcePermission: jest.fn().mockResolvedValue({}),
+        });
+      const { queryClient } = renderWithQueryClient(<ContractTab />);
+      await waitFor(() => {
+        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        queryClient.setQueryData(contractQueryKey, {
+          ...mockContract,
+          latestResult: {
+            resultId: 'result-2',
+            status: ContractExecutionStatus.Success,
+          },
+        });
+      });
+
+      expect(getEntityPermission).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
     });
   });

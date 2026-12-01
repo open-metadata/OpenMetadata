@@ -19,6 +19,7 @@ import { usePermissionProvider } from '../../../context/PermissionProvider/Permi
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { DataContract } from '../../../generated/entity/data/dataContract';
 import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { deleteContractById } from '../../../rest/contractAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -57,6 +58,9 @@ export const ContractTab = () => {
   const [isPermissionLoading, setIsPermissionLoading] = useState(true);
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  // The contract the editor opened with. The live one changes under a running
+  // contract's poll, and the editor resets its form whenever its contract changes.
+  const [editedContract, setEditedContract] = useState<DataContract>();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const { id, name: entityName } = entityData ?? {};
   const {
@@ -165,7 +169,7 @@ export const ContractTab = () => {
             // Only pass the contract if it's a direct (non-inherited) contract being edited
             contract={
               tabMode === DataContractTabMode.EDIT && !isInheritedContract
-                ? contract
+                ? editedContract
                 : undefined
             }
             onCancel={() => {
@@ -191,6 +195,7 @@ export const ContractTab = () => {
             onEdit={() => {
               // If contract is inherited, use ADD mode to create a new contract for this asset
               // Only use EDIT mode for direct (non-inherited) contracts
+              setEditedContract(contract);
               setTabMode(
                 contract && !isInheritedContract
                   ? DataContractTabMode.EDIT
@@ -200,7 +205,14 @@ export const ContractTab = () => {
           />
         );
     }
-  }, [tabMode, contract, entityName, isInheritedContract, hasEditPermission]);
+  }, [
+    tabMode,
+    contract,
+    editedContract,
+    entityName,
+    isInheritedContract,
+    hasEditPermission,
+  ]);
 
   return isContractLoading || isPermissionLoading ? (
     <Loader />

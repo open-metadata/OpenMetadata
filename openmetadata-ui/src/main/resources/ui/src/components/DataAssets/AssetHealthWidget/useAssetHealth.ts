@@ -15,7 +15,7 @@ import { useMemo } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { Table } from '../../../generated/entity/data/table';
 import { PipelineType } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import { getContractByEntityId } from '../../../rest/contractAPI';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { getListTestCaseIncidentStatus } from '../../../rest/incidentManagerAPI';
 import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
@@ -56,13 +56,8 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
     enabled: Boolean(testSuiteId),
   });
 
-  // Uses the same key shape a future React Query contract consumer would, so the
-  // entry is shared by entity id rather than scoped under asset-health.
-  const contractQuery = useQuery({
-    queryKey: ['contract', tableId, EntityType.TABLE],
-    queryFn: () => getContractByEntityId(tableId ?? '', EntityType.TABLE),
-    enabled: Boolean(tableId),
-  });
+  // The header and the Contract tab read this same query, so a run's status stays in step across them.
+  const contractQuery = useEntityDataContract(tableId, EntityType.TABLE);
 
   const pipelineQuery = useQuery({
     queryKey: [ASSET_HEALTH_QUERY_KEY, 'pipeline', serviceFqn],
@@ -84,7 +79,7 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
         Boolean(testSuiteId),
         incidentsQuery.data?.data ?? []
       ),
-      getContractHealthRow(contractQuery.data),
+      getContractHealthRow(contractQuery.data ?? undefined),
     ],
     [
       pipelineQuery.data,
@@ -101,8 +96,8 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
     contractQuery.isLoading ||
     pipelineQuery.isLoading;
 
-  // The contract query is excluded: getContractByEntityId returns a 404 for the
-  // common "no contract" case, which is already handled as the Create CTA row.
+  // The contract query is excluded: an asset without a contract (or whose
+  // contract fails to load) shows the Create CTA row instead.
   const isError =
     pipelineQuery.isError || summaryQuery.isError || incidentsQuery.isError;
 

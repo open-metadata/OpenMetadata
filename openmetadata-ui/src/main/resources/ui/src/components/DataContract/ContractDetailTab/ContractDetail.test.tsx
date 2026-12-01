@@ -280,18 +280,12 @@ jest.mock('../ContractStatusAlert/ContractStatusAlert', () => {
   };
 });
 
-const mockChartMount = jest.fn();
-
 jest.mock('../ContractExecutionChart/ContractExecutionChart.component', () => {
-  const { useEffect } = jest.requireActual('react');
-
   return function MockContractExecutionChart({
     contract,
   }: {
     contract?: DataContract;
   }) {
-    useEffect(() => mockChartMount(), []);
-
     return (
       <div data-testid="contract-execution-chart">
         Chart for {contract?.name}
@@ -1062,30 +1056,6 @@ describe('ContractDetail', () => {
       expect(
         screen.queryByTestId('contract-running-badge')
       ).not.toBeInTheDocument();
-    });
-
-    it('reloads the execution chart when the latest run changes', async () => {
-      const { rerender } = renderWithStatus(ContractExecutionStatus.Running);
-
-      rerender(
-        <ContractDetail
-          contract={{
-            ...mockContract,
-            latestResult: {
-              ...mockContract.latestResult,
-              status: ContractExecutionStatus.Success,
-            },
-          }}
-          entityId="test-entity-id"
-          entityType="table"
-          onDelete={mockOnDelete}
-          onEdit={mockOnEdit}
-        />
-      );
-
-      await waitFor(() => {
-        expect(mockChartMount).toHaveBeenCalledTimes(2);
-      });
     });
   });
 

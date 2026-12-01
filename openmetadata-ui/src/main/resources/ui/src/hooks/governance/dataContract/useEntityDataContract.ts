@@ -20,6 +20,12 @@ import { getContractByEntityId } from '../../../rest/contractAPI';
 
 export const ENTITY_DATA_CONTRACT_QUERY_KEY = 'entity-data-contract';
 export const CONTRACT_RUN_POLL_INTERVAL_MS = 5000;
+export const CONTRACT_RUN_SLOW_POLL_INTERVAL_MS = 30 * 1000;
+const CONTRACT_RUN_FAST_POLL_WINDOW_MS = 5 * 60 * 1000;
+
+// A result can stay Running for good (the DQ pipeline never reports back), so
+// polling gives up after this; a reload still shows whatever it became.
+export const CONTRACT_RUN_POLL_LIMIT_MS = 60 * 60 * 1000;
 
 // The header and the Contract tab read one cached contract, so both ask for the
 // fields the tab shows.
@@ -50,10 +56,30 @@ const fetchEntityDataContract = async (
 export const isContractRunning = (contract?: DataContract | null) =>
   contract?.latestResult?.status === ContractExecutionStatus.Running;
 
+/** How often to re-read a contract: often just after a run starts, rarely later, never once it is old or finished. */
+export const getContractRunPollInterval = (
+  contract: DataContract | null | undefined,
+  now: number
+): number | false => {
+  const startedAt = contract?.latestResult?.timestamp;
+  const runAge = startedAt === undefined ? Infinity : now - startedAt;
+  let interval: number | false = false;
+
+  if (isContractRunning(contract) && runAge < CONTRACT_RUN_POLL_LIMIT_MS) {
+    interval =
+      runAge < CONTRACT_RUN_FAST_POLL_WINDOW_MS
+        ? CONTRACT_RUN_POLL_INTERVAL_MS
+        : CONTRACT_RUN_SLOW_POLL_INTERVAL_MS;
+  }
+
+  return interval;
+};
+
 /**
  * The data contract that applies to an asset. While its latest run is Running
  * (the backend keeps it so until the DQ pipeline reports back) the contract is
- * polled, so every reader sees the run start and finish without a reload.
+ * polled, so every reader of this query sees the run start and finish without
+ * a reload.
  */
 export const useEntityDataContract = (
   entityId?: string,
@@ -65,7 +91,5 @@ export const useEntityDataContract = (
       fetchEntityDataContract(entityId ?? '', entityType ?? EntityType.TABLE),
     enabled: Boolean(entityId && entityType),
     refetchInterval: (query) =>
-      isContractRunning(query.state.data)
-        ? CONTRACT_RUN_POLL_INTERVAL_MS
-        : false,
+      getContractRunPollInterval(query.state.data, Date.now()),
   });

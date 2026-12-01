@@ -752,11 +752,7 @@ const ContractDetail: React.FC<{
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
         </div>
 
-        {/* Remounts with a range ending now, so a run that just started or finished shows up. */}
-        <ContractExecutionChart
-          contract={contractData}
-          key={`${contractData.latestResult.resultId}-${contractData.latestResult.status}`}
-        />
+        <ContractExecutionChart contract={contractData} />
       </div>
     );
 

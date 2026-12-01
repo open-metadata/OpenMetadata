@@ -21,6 +21,9 @@ import { getContractByEntityId } from '../../../rest/contractAPI';
 import { runQueryNotificationsSynchronously } from '../../../test/unit/test-utils';
 import {
   CONTRACT_RUN_POLL_INTERVAL_MS,
+  CONTRACT_RUN_POLL_LIMIT_MS,
+  CONTRACT_RUN_SLOW_POLL_INTERVAL_MS,
+  getContractRunPollInterval,
   useEntityDataContract,
 } from './useEntityDataContract';
 
@@ -30,11 +33,14 @@ jest.mock('../../../rest/contractAPI', () => ({
 
 const mockGetContract = getContractByEntityId as jest.Mock;
 
-const contractWithStatus = (status: ContractExecutionStatus): DataContract =>
+const contractWithStatus = (
+  status: ContractExecutionStatus,
+  timestamp = Date.now()
+): DataContract =>
   ({
     id: 'contract-1',
     name: 'contract',
-    latestResult: { resultId: `result-${status}`, status },
+    latestResult: { resultId: `result-${status}`, status, timestamp },
   } as DataContract);
 
 const renderUseEntityDataContract = (entityId?: string) => {
@@ -119,6 +125,22 @@ describe('useEntityDataContract', () => {
     expect(mockGetContract).toHaveBeenCalledTimes(1);
   });
 
+  it('stops polling a result that has been Running past the limit', async () => {
+    mockGetContract.mockResolvedValue(
+      contractWithStatus(
+        ContractExecutionStatus.Running,
+        Date.now() - CONTRACT_RUN_POLL_LIMIT_MS
+      )
+    );
+
+    renderUseEntityDataContract('table-1');
+    await settle();
+    await advancePollInterval();
+    await advancePollInterval();
+
+    expect(mockGetContract).toHaveBeenCalledTimes(1);
+  });
+
   it('reads an asset without a contract as null, not as an error', async () => {
     mockGetContract.mockRejectedValue(
       new AxiosError('Not found', '404', undefined, undefined, {
@@ -152,5 +174,47 @@ describe('useEntityDataContract', () => {
     await settle();
 
     expect(mockGetContract).not.toHaveBeenCalled();
+  });
+});
+
+describe('getContractRunPollInterval', () => {
+  const now = 10 * CONTRACT_RUN_POLL_LIMIT_MS;
+  const runningFor = (ms: number) =>
+    contractWithStatus(ContractExecutionStatus.Running, now - ms);
+
+  it('polls often just after a run starts', () => {
+    expect(getContractRunPollInterval(runningFor(1000), now)).toBe(
+      CONTRACT_RUN_POLL_INTERVAL_MS
+    );
+  });
+
+  it('backs off once a run has been going for a while', () => {
+    expect(getContractRunPollInterval(runningFor(10 * 60 * 1000), now)).toBe(
+      CONTRACT_RUN_SLOW_POLL_INTERVAL_MS
+    );
+  });
+
+  it('gives up on a run older than the limit', () => {
+    expect(
+      getContractRunPollInterval(runningFor(CONTRACT_RUN_POLL_LIMIT_MS), now)
+    ).toBe(false);
+  });
+
+  it('does not poll a finished run, a run without a start time, or no contract', () => {
+    expect(
+      getContractRunPollInterval(
+        contractWithStatus(ContractExecutionStatus.Success, now),
+        now
+      )
+    ).toBe(false);
+    expect(
+      getContractRunPollInterval(
+        {
+          latestResult: { status: ContractExecutionStatus.Running },
+        } as DataContract,
+        now
+      )
+    ).toBe(false);
+    expect(getContractRunPollInterval(null, now)).toBe(false);
   });
 });

@@ -46,6 +46,7 @@ import {
   getCurrentMillis,
   getEpochMillisForPastDays,
 } from '../../../utils/date-time/DateTimeUtils';
+import { CUSTOM_DATE_RANGE_KEY } from '../../../utils/DatePickerMenuUtils';
 import { translateWithNestedKeys } from '../../../utils/i18next/LocalUtil';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DatePickerMenu from '../../common/DatePickerMenu/DatePickerMenu.component';
@@ -177,9 +178,17 @@ const ContractExecutionChart = ({ contract }: { contract: DataContract }) => {
     }
   };
 
+  const latestRun = `${contract.latestResult?.resultId}-${contract.latestResult?.status}`;
+
+  // A run that starts or finishes lands after the end of a preset range, which
+  // was fixed when the range was picked; a custom range is the user's to keep.
   useEffect(() => {
-    fetchAllContractResults(dateRangeObject);
-  }, [dateRangeObject]);
+    fetchAllContractResults(
+      dateRangeObject.key === CUSTOM_DATE_RANGE_KEY
+        ? dateRangeObject
+        : { ...dateRangeObject, endTs: getCurrentMillis() }
+    );
+  }, [dateRangeObject, latestRun]);
 
   return (
     <div className="contract-execution-chart-container">
