@@ -1338,6 +1338,7 @@
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/DataContract/**",
         "openmetadata-ui/src/main/resources/ui/src/utils/DataContract/**",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/governance/dataContract/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/DataContractRedirectPage/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/contractAPI.ts",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/DataContractRepository.java"
