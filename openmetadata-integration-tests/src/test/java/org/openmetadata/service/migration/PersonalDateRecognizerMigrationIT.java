@@ -200,7 +200,7 @@ class PersonalDateRecognizerMigrationIT {
                 "recognizerConfig":{"type":"predefined","name":"DateRecognizer"}},
                {"id":"00000000-0000-0000-0000-000000000003","name":"SpacyRecognizer","isSystemDefault":true,
                 "recognizerConfig":{"type":"predefined","name":"SpacyRecognizer",
-                  "supportedEntities":["DATE_TIME","NRP","LOCATION"],"context":["city"]}}
+                  "supportedEntities":["DATE_TIME","NRP","LOCATION"]}}
              ]}
             """);
   }

@@ -24,6 +24,12 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.utils.JsonUtils;
 
 class PersonalDateRecognizerMigrationTest {
+  private static final String SHIPPED_SPACY_CONTEXT =
+      """
+      ["city","county","region","province","state_name","stateName","state",
+       "street_address","street","address","birthday","birth_date","date","datetime"]
+      """;
+
   @Test
   void replacesTheDateImplementationAndSpaCyDateEntityInPlace() {
     final ObjectNode stored = tag();
@@ -61,22 +67,40 @@ class PersonalDateRecognizerMigrationTest {
   }
 
   @Test
-  void acceptsMaterializedDefaultsWithoutChangingTheirRepresentation() {
-    final ObjectNode stored = tag();
-    final ObjectNode dateConfig = config(stored, 0);
-    dateConfig.put("supportedLanguage", "en").putArray("context");
-    entry(stored, 0).remove("id");
-    entry(stored, 1).putNull("id");
-    config(stored, 1).put("supportedLanguage", "de");
-    config(stored, 1).set("context", JsonUtils.readTree("[\"city\",\"birthday\"]"));
-    final ObjectNode expected = stored.deepCopy();
-    entry(expected, 0).put("displayName", "Personal Date Recognizer");
-    entry(expected, 0).put("description", "Recognize actual dates with personal-date context.");
-    config(expected, 0).put("name", "PersonalDateRecognizer");
-    config(expected, 1).set("supportedEntities", JsonUtils.readTree("[\"NRP\",\"LOCATION\"]"));
+  void acceptsBothReleasedSpaCyContextsAndMaterializedDefaults() {
+    for (final String context : List.of("[]", SHIPPED_SPACY_CONTEXT)) {
+      final ObjectNode stored = tag();
+      config(stored, 0).put("supportedLanguage", "en").putArray("context");
+      entry(stored, 0).remove("id");
+      entry(stored, 1).putNull("id");
+      config(stored, 1).put("supportedLanguage", "en");
+      config(stored, 1).set("context", JsonUtils.readTree(context));
+      final ObjectNode expected = stored.deepCopy();
+      entry(expected, 0).put("displayName", "Personal Date Recognizer");
+      entry(expected, 0).put("description", "Recognize actual dates with personal-date context.");
+      config(expected, 0).put("name", "PersonalDateRecognizer");
+      config(expected, 1).set("supportedEntities", JsonUtils.readTree("[\"NRP\",\"LOCATION\"]"));
 
-    assertTrue(PersonalDateRecognizerMigration.updateRecognizers(stored));
-    assertEquals(expected, stored);
+      assertTrue(PersonalDateRecognizerMigration.updateRecognizers(stored));
+      assertEquals(expected, stored);
+    }
+  }
+
+  @Test
+  void preservesCustomSpaCyContextLanguageAndFieldsWithTheStockEntityList() {
+    for (final String change :
+        List.of(
+            "\"context\":[\"city\"]", "\"supportedLanguage\":\"de\"", "\"customSetting\":true")) {
+      final ObjectNode stored = tag();
+      config(stored, 1).setAll((ObjectNode) JsonUtils.readTree("{" + change + "}"));
+      final ObjectNode expected = stored.deepCopy();
+      entry(expected, 0).put("displayName", "Personal Date Recognizer");
+      entry(expected, 0).put("description", "Recognize actual dates with personal-date context.");
+      config(expected, 0).put("name", "PersonalDateRecognizer");
+
+      assertTrue(PersonalDateRecognizerMigration.updateRecognizers(stored));
+      assertEquals(expected, stored);
+    }
   }
 
   @Test

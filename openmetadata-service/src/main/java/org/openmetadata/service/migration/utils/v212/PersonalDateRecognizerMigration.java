@@ -47,6 +47,14 @@ public final class PersonalDateRecognizerMigration {
   private static final String ENTITIES = "supportedEntities";
   private static final String ENGLISH = "en";
   private static final Set<String> STOCK_DATE_FIELDS = Set.of(TYPE, NAME, LANGUAGE, CONTEXT);
+  private static final Set<String> STOCK_SPACY_FIELDS =
+      Set.of(TYPE, NAME, LANGUAGE, CONTEXT, ENTITIES);
+  private static final JsonNode STOCK_SPACY_CONTEXT =
+      JsonUtils.readTree(
+          """
+          ["city","county","region","province","state_name","stateName","state",
+           "street_address","street","address","birthday","birth_date","date","datetime"]
+          """);
   private static final JsonNode STOCK_SPACY_ENTITIES =
       JsonUtils.readTree("[\"DATE_TIME\",\"NRP\",\"LOCATION\"]");
 
@@ -125,12 +133,23 @@ public final class PersonalDateRecognizerMigration {
 
   private static boolean removeSpaCyDateEntity(final ObjectNode rule) {
     boolean changed = false;
-    if (isOwnedPredefined(rule, SPACY)
-        && STOCK_SPACY_ENTITIES.equals(rule.path(CONFIG).path(ENTITIES))) {
+    if (isOwnedPredefined(rule, SPACY) && hasStockSpaCyConfig((ObjectNode) rule.path(CONFIG))) {
       ((ArrayNode) rule.path(CONFIG).path(ENTITIES)).remove(0);
       changed = true;
     }
     return changed;
+  }
+
+  private static boolean hasStockSpaCyConfig(final ObjectNode config) {
+    final JsonNode language = config.path(LANGUAGE);
+    final JsonNode context = config.path(CONTEXT);
+    return config.properties().stream()
+            .allMatch(field -> STOCK_SPACY_FIELDS.contains(field.getKey()))
+        && STOCK_SPACY_ENTITIES.equals(config.path(ENTITIES))
+        && (language.isMissingNode() || ENGLISH.equals(language.asText()))
+        && (context.isMissingNode()
+            || context.isArray() && context.isEmpty()
+            || STOCK_SPACY_CONTEXT.equals(context));
   }
 
   private static boolean isOwnedPredefined(final ObjectNode rule, final String name) {
