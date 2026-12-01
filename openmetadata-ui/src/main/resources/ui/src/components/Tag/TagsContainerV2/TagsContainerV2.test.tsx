@@ -115,9 +115,35 @@ const piiSensitiveTag: EntityTags = {
   appliedAt: new Date(APPLIED_AT_ISO),
 };
 
+const tierTag: EntityTags = {
+  tagFQN: TIER_GOLD_FQN,
+  source: TagSource.Classification,
+  labelType: LabelType.Manual,
+  state: State.Confirmed,
+};
+
+const certificationTag: EntityTags = {
+  tagFQN: 'Certification.Gold',
+  source: TagSource.Classification,
+  labelType: LabelType.Manual,
+  state: State.Confirmed,
+};
+
+const mrrTerm: EntityTags = {
+  tagFQN: 'Finance.MRR',
+  source: TagSource.Glossary,
+  labelType: LabelType.Automated,
+  state: State.Suggested,
+  appliedBy: 'bot-glossary',
+  appliedAt: new Date(APPLIED_AT_ISO),
+};
+
+const GLOSSARY_ARR_FQN = 'Finance.ARR';
+
 const renderTagsContainer = (props: {
   selectedTags: EntityTags[];
   onSelectionChange: jest.Mock;
+  tagType?: TagSource;
 }) => {
   capturedOnSubmit = undefined;
 
@@ -129,7 +155,7 @@ const renderTagsContainer = (props: {
         entityFqn="sample.db.schema.table"
         entityType="table"
         selectedTags={props.selectedTags}
-        tagType={TagSource.Classification}
+        tagType={props.tagType ?? TagSource.Classification}
         onSelectionChange={props.onSelectionChange}
       />
     </MemoryRouter>
@@ -348,6 +374,77 @@ describe('TagsContainerV2 handleSave', () => {
     );
     expect(added?.appliedBy).toBeUndefined();
     expect(added?.appliedAt).toBeUndefined();
+  });
+
+  it('keeps the hidden Tier and Certification tags and the glossary terms when tags are saved', async () => {
+    const onSelectionChange = jest.fn().mockResolvedValue(undefined);
+    renderTagsContainer({
+      selectedTags: [personalDataTag, tierTag, certificationTag, mrrTerm],
+      onSelectionChange,
+    });
+
+    await enterEditMode();
+
+    await act(async () => {
+      await capturedOnSubmit?.([
+        { value: PII_SENSITIVE_FQN, data: piiSensitiveTag },
+      ]);
+    });
+
+    expect(onSelectionChange).toHaveBeenCalledWith([
+      expect.objectContaining({ tagFQN: PII_SENSITIVE_FQN }),
+      tierTag,
+      certificationTag,
+      mrrTerm,
+    ]);
+  });
+
+  it('keeps the hidden Tier tag when glossary terms are saved', async () => {
+    const onSelectionChange = jest.fn().mockResolvedValue(undefined);
+    renderTagsContainer({
+      selectedTags: [mrrTerm, tierTag, piiSensitiveTag],
+      onSelectionChange,
+      tagType: TagSource.Glossary,
+    });
+
+    await enterEditMode();
+
+    await act(async () => {
+      await capturedOnSubmit?.([{ value: GLOSSARY_ARR_FQN }]);
+    });
+
+    expect(onSelectionChange).toHaveBeenCalledWith([
+      expect.objectContaining({
+        tagFQN: GLOSSARY_ARR_FQN,
+        source: TagSource.Glossary,
+      }),
+      tierTag,
+      piiSensitiveTag,
+    ]);
+  });
+
+  it('keeps a classification tag that shares its FQN with a removed glossary term', async () => {
+    const sameFqnTerm: EntityTags = {
+      ...piiSensitiveTag,
+      source: TagSource.Glossary,
+    };
+    const onSelectionChange = jest.fn().mockResolvedValue(undefined);
+    renderTagsContainer({
+      selectedTags: [sameFqnTerm, piiSensitiveTag],
+      onSelectionChange,
+      tagType: TagSource.Glossary,
+    });
+
+    await enterEditMode();
+
+    await act(async () => {
+      await capturedOnSubmit?.([{ value: GLOSSARY_ARR_FQN }]);
+    });
+
+    expect(onSelectionChange).toHaveBeenCalledWith([
+      expect.objectContaining({ tagFQN: GLOSSARY_ARR_FQN }),
+      piiSensitiveTag,
+    ]);
   });
 });
 
