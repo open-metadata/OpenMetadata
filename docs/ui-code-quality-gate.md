@@ -254,9 +254,7 @@ The `ui` job (`ui-ci.yml`) runs:
 | `ui / unit` | `.github/actions/ui-unit`, four shards | Jest |
 | `ui / browser` | `ui-browser-tests.yml` | browser tests selected by impact |
 
-`ui / unit` and `ui / browser` start only after `ui / lint` passes. Until the ruleset switches
-to `ui-tests-status`, the entrypoints also report it under the old names `ui-checkstyle` and
-`ui-coverage`.
+`ui / unit` and `ui / browser` start only after `ui / lint` passes.
 
 Do not require `ui-sonar-gate` or SonarCloud's PR check. PR jobs do not receive Sonar credentials,
 including same-repository PRs, under ADR:2026-11-10-pr-jobs-never-receive-credentials.
