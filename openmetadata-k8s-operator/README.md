@@ -117,7 +117,8 @@ openmetadata:
 
 1. **Deploy CRD**:
 ```bash
-kubectl apply -f charts/openmetadata/templates/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/cronomjob-crd.yaml
 ```
 
 2. **Deploy RBAC**:
@@ -193,8 +194,6 @@ status:
   completionTime: "2025-01-09T15:45:00Z"
   message: "Exit handler running"
   mainPodExitCode: 0
-  lastTransitionTime: "2025-01-09T15:32:00Z"
-  observedGeneration: 1
 ```
 
 ## Monitoring and Observability
