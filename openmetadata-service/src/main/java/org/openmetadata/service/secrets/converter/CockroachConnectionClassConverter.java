@@ -23,10 +23,10 @@ public class CockroachConnectionClassConverter extends ClassConverter {
     CockroachConnection cockroachConnection =
         (CockroachConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(cockroachConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", cockroachConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(cockroachConnection::setAuthType);
 
-    tryToConvert(cockroachConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", cockroachConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(cockroachConnection::setSslConfig);
 
     return cockroachConnection;

@@ -41,6 +41,7 @@ import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -262,6 +263,40 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     }
     String prefixPattern = FullyQualifiedName.buildHash(oldPrefix) + ".%";
     return listIdFqnByPrefixHash(getTableName(), getNameHashColumn(), prefixPattern);
+  }
+
+  @SqlQuery(
+      "SELECT e.id FROM <table> e WHERE e.<nameHashColumn> LIKE :prefix AND ("
+          + "EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.fromId = e.id AND r.relation = :relation) "
+          + "OR EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.toId = e.id AND r.relation = :relation)) "
+          + "LIMIT :limit")
+  List<String> listIdsInRelationByPrefixHash(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("relation") int relation,
+      @Bind("limit") int limit);
+
+  /**
+   * Ids of up to {@code limit} descendants of {@code fqn} that are an end of a lineage edge, deleted
+   * ones included as lineage keeps them. Empty for a type whose name-hash column is not {@code
+   * fqnHash}: such a type has no FQN parent.
+   */
+  default List<UUID> listDescendantIdsWithLineage(String fqn, int limit) {
+    if (!getNameHashColumn().equals("fqnHash")) {
+      return List.of();
+    }
+    return listIdsInRelationByPrefixHash(
+            getTableName(),
+            getNameHashColumn(),
+            FullyQualifiedName.buildHash(fqn) + ".%",
+            Relationship.UPSTREAM.ordinal(),
+            limit)
+        .stream()
+        .map(UUID::fromString)
+        .toList();
   }
 
   /**
@@ -628,6 +663,10 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    */
   @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) FOR SHARE")
   List<String> lockExistingIds(@Define("table") String table, @BindList("ids") List<String> ids);
+
+  /** The delete's side of {@link #lockExistingIds}: an exclusive lock on rows about to go. */
+  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
+  List<String> lockIdsForUpdate(@Define("table") String table, @BindList("ids") List<String> ids);
 
   @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond>")
   String findByName(
@@ -1004,8 +1043,20 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @SqlUpdate("DELETE FROM <table> WHERE id = :id")
   int delete(@Define("table") String table, @BindUUID("id") UUID id);
 
-  @SqlUpdate("DELETE FROM <table> WHERE id IN (<ids>)")
-  int deleteByIds(@Define("table") String table, @BindList("ids") List<String> ids);
+  // MySQL plans a full scan when its statistics are stale, as right after a bulk load, and under
+  // REPEATABLE READ that scan next-key locks the rows of a concurrent bulk delete, which holds them
+  // from its own earlier statements while this one holds theirs. The hint pins the primary-key
+  // range so only the rows being deleted are locked. PostgreSQL reads the hint as a comment, and
+  // JDBI does not expand <table> inside a comment, so the hint is defined whole.
+  @SqlUpdate("DELETE <primaryKeyHint> FROM <table> WHERE id IN (<ids>)")
+  int deleteByIds(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  private String primaryKeyHint() {
+    return "/*+ INDEX(" + getTableName() + " PRIMARY) */";
+  }
 
   default int deleteByIds(List<UUID> ids) {
     if (ids == null || ids.isEmpty()) {
@@ -1014,12 +1065,12 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     List<String> stringIds = ids.stream().map(UUID::toString).toList();
     int maxChunkSize = MAX_IN_LIST_CHUNK_SIZE;
     if (stringIds.size() <= maxChunkSize) {
-      return deleteByIds(getTableName(), stringIds);
+      return deleteByIds(getTableName(), primaryKeyHint(), stringIds);
     }
     int deleted = 0;
     for (int i = 0; i < stringIds.size(); i += maxChunkSize) {
       List<String> chunk = stringIds.subList(i, Math.min(i + maxChunkSize, stringIds.size()));
-      deleted += deleteByIds(getTableName(), chunk);
+      deleted += deleteByIds(getTableName(), primaryKeyHint(), chunk);
     }
     return deleted;
   }

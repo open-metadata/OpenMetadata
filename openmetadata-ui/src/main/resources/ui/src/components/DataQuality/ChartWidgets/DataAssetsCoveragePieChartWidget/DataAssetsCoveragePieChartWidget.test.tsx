@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { screen } from '@testing-library/react';
+import { parse } from 'qs';
 import { act } from 'react';
 import {
   fetchEntityCoveredWithDQ,
@@ -69,6 +70,15 @@ jest.mock('../../../Visualisations/Chart/CustomPieChart.component', () =>
       )
     )
 );
+
+const parseExploreUrl = (url: string) => {
+  const [pathname, search] = url.split('?');
+
+  return {
+    pathname,
+    quickFilter: JSON.parse(parse(search).quickFilter as string),
+  };
+};
 
 describe('DataAssetsCoveragePieChartWidget', () => {
   beforeEach(() => {
@@ -148,14 +158,22 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/data-quality/test-suites');
   });
 
-  it('should navigate to Explore on Not covered segment click', async () => {
+  it('should navigate to Explore tables without a test suite, keeping dashboard filters, on Not covered click', async () => {
     const mockNavigate = (
       jest.requireMock('react-router-dom') as {
         __getMockNavigate: () => jest.Mock;
       }
     ).__getMockNavigate();
 
-    renderWithQueryClient(<DataAssetsCoveragePieChartWidget />);
+    renderWithQueryClient(
+      <DataAssetsCoveragePieChartWidget
+        chartFilter={{
+          tier: ['Tier.Tier1'],
+          serviceName: 'mysql',
+          domainFqn: 'Finance',
+        }}
+      />
+    );
 
     await act(async () => {
       await Promise.resolve();
@@ -166,7 +184,25 @@ describe('DataAssetsCoveragePieChartWidget', () => {
       segmentNotCovered.click();
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith('/explore');
+    const { pathname, quickFilter } = parseExploreUrl(
+      mockNavigate.mock.calls[0][0]
+    );
+
+    expect(pathname).toBe('/explore/tables');
+    expect(quickFilter).toEqual({
+      query: {
+        bool: {
+          must: [
+            { bool: { should: [{ term: { 'entityType.keyword': 'table' } }] } },
+            { bool: { should: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] } },
+            { term: { 'service.name.keyword': 'mysql' } },
+            { term: { deleted: false } },
+            { term: { 'domains.fullyQualifiedName': 'Finance' } },
+          ],
+          must_not: [{ exists: { field: 'testSuite.id' } }],
+        },
+      },
+    });
   });
 
   it('should use the supplied navigate function and test suites path', async () => {
@@ -199,7 +235,9 @@ describe('DataAssetsCoveragePieChartWidget', () => {
       notCoveredSegment.click();
     });
 
-    expect(navigate).toHaveBeenCalledWith('/explore');
+    expect(parseExploreUrl(navigate.mock.calls[0][0]).pathname).toBe(
+      '/explore/tables'
+    );
   });
 
   it('should keep the latest chartFilter data when a stale request resolves last', async () => {
@@ -250,6 +288,29 @@ describe('DataAssetsCoveragePieChartWidget', () => {
         data: [
           expect.objectContaining({ value: 100 }),
           expect.objectContaining({ value: 900 }),
+        ],
+      }),
+      expect.anything()
+    );
+  });
+
+  it('should use the exact table count from fetchTotalEntityCount as the coverage denominator', async () => {
+    (fetchEntityCoveredWithDQ as jest.Mock).mockResolvedValue({
+      data: [{ originEntityFQN: '404' }],
+    });
+    (fetchTotalEntityCount as jest.Mock).mockResolvedValue({
+      data: [{ fullyQualifiedName: '10233' }],
+    });
+
+    renderWithQueryClient(<DataAssetsCoveragePieChartWidget />);
+
+    await screen.findByText('CustomPieChart.component');
+
+    expect(CustomPieChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({ value: 404 }),
+          expect.objectContaining({ value: 9829 }),
         ],
       }),
       expect.anything()

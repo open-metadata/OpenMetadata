@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Harness-integrity checks — keep the agent-facing config from silently decaying.
 
-Nine checks, all emitting GitHub Actions **warning** annotations (never failing) unless
+The checks emit GitHub Actions **warning** annotations (never failing) unless
 run with ``--strict``:
 
   1. dead-reference       — a path / make target / yarn script / maven goal named in the
@@ -25,6 +25,9 @@ run with ``--strict``:
   9. decision-records     — a docs/decisions/ record breaking the format, or an ADR citation
                             anywhere in the tree that resolves to no record (the same check
                             fails standalone and as a pre-commit hook)
+ 10. ontology-packs       — a bundled ontology library pack payload, manifest, README or
+                            NOTICE block that no longer matches scripts/ontology-packs/sources.json
+ 11. skill-discovery      — a missing or stale skill directory in the Claude Code plugin manifest
 
 Run locally with ``make harness-check`` or ``python3 scripts/harness/check_harness.py``.
 Stdlib only; deterministic; safe to run anywhere in the tree.
@@ -468,6 +471,21 @@ def check_skill_symlinks():
     return warnings
 
 
+def check_plugin_skills():
+    manifest = "skills/.claude-plugin/plugin.json"
+    declared = set(json.loads(read(manifest)).get("skills", []))
+    root = pathlib.Path(rp("skills"))
+    # Top-level skills are listed individually. One directory entry loads all vendored skills.
+    required = {f"./{path.parent.name}" for path in root.glob("*/SKILL.md")}
+    if any((root / "vendor").glob("*/SKILL.md")):
+        required.add("./vendor")
+    warnings = [Warn("skill-discovery", manifest, 1, f"add {path} so the installed plugin exposes its skills")
+                for path in sorted(required - declared)]
+    for path in sorted(declared - required):
+        warnings.append(Warn("skill-discovery", manifest, 1, f"remove stale skill directory {path}"))
+    return warnings
+
+
 # ------------------------------------------------------------------------- check 4
 
 
@@ -644,6 +662,22 @@ def check_decision_records():
             for file, line, message in guard.check(pathlib.Path(REPO))]
 
 
+# ------------------------------------------------------------------------- check 10
+
+ONTOLOGY_PACKS_GENERATOR = "scripts/ontology-packs/generate.py"
+
+
+def check_ontology_packs():
+    if not os.path.exists(rp(ONTOLOGY_PACKS_GENERATOR)):
+        return []
+    result = subprocess.run([sys.executable, "-I", rp(ONTOLOGY_PACKS_GENERATOR), "--check"],
+                            cwd=REPO, capture_output=True, text=True, check=False)
+    if result.returncode == 0:
+        return []
+    return [Warn("ontology-packs", line.split(" ")[0], 1, line)
+            for line in (result.stdout + result.stderr).splitlines() if line.strip()]
+
+
 # ------------------------------------------------------------------------------ main
 
 
@@ -657,6 +691,8 @@ CHECKS = [
     check_baseline_freshness,
     check_java_impact_map,
     check_decision_records,
+    check_ontology_packs,
+    check_plugin_skills,
 ]
 
 
