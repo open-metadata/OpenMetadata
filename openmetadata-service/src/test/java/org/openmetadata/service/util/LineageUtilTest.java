@@ -1,10 +1,12 @@
 package org.openmetadata.service.util;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -12,11 +14,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -214,65 +219,97 @@ class LineageUtilTest {
   }
 
   @Test
-  void removeDataProductsLineageDeletesRelationshipAndSearchEntryWhenLastEdgeIsRemoved() {
-    UUID entityId = UUID.randomUUID();
-    EntityReference dataProduct = entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.updated");
-    EntityReference downstreamProduct =
-        entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.downstream");
-    CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    CollectionDAO.EntityRelationshipDAO relationshipDAO =
-        mock(CollectionDAO.EntityRelationshipDAO.class);
-    SearchRepository searchRepository = mock(SearchRepository.class);
+  void removeDataProductsLineageDeletesRelationshipAndSearchEntryWhenLastEdgeIsRemoved()
+      throws IOException {
     SearchClient searchClient = mock(SearchClient.class);
-    LineageDetails lineageDetails =
-        new LineageDetails().withAssetEdges(1).withSource(LineageDetails.Source.CHILD_ASSETS);
+    DataProductRemoval removal = new DataProductRemoval(searchClient);
 
-    when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
-    when(relationshipDAO.findDownstreamDataProducts(entityId, Entity.TABLE))
-        .thenReturn(List.of(relationshipObject(downstreamProduct)));
-    when(relationshipDAO.findUpstreamDataProducts(entityId, Entity.TABLE)).thenReturn(List.of());
-    when(relationshipDAO.getRecord(
-            dataProduct.getId(), downstreamProduct.getId(), Relationship.UPSTREAM.ordinal()))
-        .thenReturn(
-            CollectionDAO.EntityRelationshipObject.builder()
-                .json(JsonUtils.pojoToJson(lineageDetails))
-                .build());
-    when(searchRepository.getSearchClient()).thenReturn(searchClient);
+    removal.run();
 
-    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
-      mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
-      mockedEntity.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      mockedEntity
-          .when(
-              () ->
-                  Entity.getEntityReferenceById(
-                      Entity.DATA_PRODUCT, downstreamProduct.getId(), Include.ALL))
-          .thenReturn(downstreamProduct);
+    verify(removal.relationshipDAO)
+        .delete(
+            eq(removal.dataProduct.getId()),
+            eq(Entity.DATA_PRODUCT),
+            eq(removal.downstreamProduct.getId()),
+            eq(Entity.DATA_PRODUCT),
+            eq(Relationship.UPSTREAM.ordinal()));
+    String edgeId = removal.dataProduct.getId() + "--->" + removal.downstreamProduct.getId();
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of("all")),
+            eq("upstreamLineage.docUniqueId"),
+            eq(List.of(edgeId)),
+            eq(Pair.of(SearchClient.REMOVE_LINEAGE_SCRIPT, Map.of("docUniqueId", edgeId))));
+  }
 
-      LineageUtil.removeDataProductsLineage(entityId, Entity.TABLE, List.of(dataProduct));
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void failedDerivedLineageRemovalDoesNotInterruptItsCaller(boolean checkedFailure)
+      throws IOException {
+    Exception failure =
+        checkedFailure
+            ? new IOException("search timeout")
+            : new IllegalStateException("search unavailable");
+    SearchClient searchClient = mock(SearchClient.class);
+    doThrow(failure)
+        .when(searchClient)
+        .updateChildren(any(List.class), any(String.class), any(List.class), any(Pair.class));
+    DataProductRemoval removal = new DataProductRemoval(searchClient);
 
-      verify(relationshipDAO)
-          .delete(
-              eq(dataProduct.getId()),
-              eq(Entity.DATA_PRODUCT),
-              eq(downstreamProduct.getId()),
-              eq(Entity.DATA_PRODUCT),
-              eq(Relationship.UPSTREAM.ordinal()));
+    assertDoesNotThrow(removal::run);
 
-      ArgumentCaptor<Pair<String, String>> fieldCaptor = ArgumentCaptor.forClass(Pair.class);
-      ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
-          ArgumentCaptor.forClass(Pair.class);
-      verify(searchClient)
-          .updateChildren(
-              eq(SearchClient.GLOBAL_SEARCH_ALIAS), fieldCaptor.capture(), updateCaptor.capture());
-      assertEquals("upstreamLineage.docUniqueId", fieldCaptor.getValue().getLeft());
-      assertEquals(
-          dataProduct.getId() + "--->" + downstreamProduct.getId(),
-          fieldCaptor.getValue().getRight());
-      assertEquals(SearchClient.REMOVE_LINEAGE_SCRIPT, updateCaptor.getValue().getLeft());
-      assertEquals(
-          dataProduct.getId() + "--->" + downstreamProduct.getId(),
-          updateCaptor.getValue().getRight().get("docUniqueId"));
+    verify(removal.relationshipDAO)
+        .delete(
+            eq(removal.dataProduct.getId()),
+            eq(Entity.DATA_PRODUCT),
+            eq(removal.downstreamProduct.getId()),
+            eq(Entity.DATA_PRODUCT),
+            eq(Relationship.UPSTREAM.ordinal()));
+  }
+
+  /** A data product whose last lineage edge to a downstream product is removed. */
+  private static final class DataProductRemoval {
+    private final UUID entityId = UUID.randomUUID();
+    private final EntityReference dataProduct =
+        entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.updated");
+    private final EntityReference downstreamProduct =
+        entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.downstream");
+    private final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    private final CollectionDAO.EntityRelationshipDAO relationshipDAO =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    private final SearchRepository searchRepository = mock(SearchRepository.class);
+
+    private DataProductRemoval(SearchClient searchClient) {
+      LineageDetails lineageDetails =
+          new LineageDetails().withAssetEdges(1).withSource(LineageDetails.Source.CHILD_ASSETS);
+      when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
+      when(relationshipDAO.findDownstreamDataProducts(entityId, Entity.TABLE))
+          .thenReturn(List.of(relationshipObject(downstreamProduct)));
+      when(relationshipDAO.findUpstreamDataProducts(entityId, Entity.TABLE)).thenReturn(List.of());
+      when(relationshipDAO.getRecord(
+              dataProduct.getId(), downstreamProduct.getId(), Relationship.UPSTREAM.ordinal()))
+          .thenReturn(
+              CollectionDAO.EntityRelationshipObject.builder()
+                  .json(JsonUtils.pojoToJson(lineageDetails))
+                  .build());
+      when(searchRepository.getSearchClient()).thenReturn(searchClient);
+      when(searchRepository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS))
+          .thenReturn("all");
+    }
+
+    private void run() {
+      try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+        mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+        mockedEntity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+        mockedEntity
+            .when(
+                () ->
+                    Entity.getEntityReferenceById(
+                        Entity.DATA_PRODUCT, downstreamProduct.getId(), Include.ALL))
+            .thenReturn(downstreamProduct);
+
+        LineageUtil.removeDataProductsLineage(entityId, Entity.TABLE, List.of(dataProduct));
+      }
     }
   }
 
