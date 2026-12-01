@@ -379,14 +379,28 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   @Override
   public void setFullyQualifiedName(IngestionPipeline ingestionPipeline) {
-    if (ingestionPipeline.getService() == null) {
-      // Service might not be set when listing with minimal fields
-      EntityReference service = getContainer(ingestionPipeline.getId());
-      ingestionPipeline.withService(service);
-    }
+    EntityReference service = resolveService(ingestionPipeline);
+    ingestionPipeline.withService(service);
     ingestionPipeline.setFullyQualifiedName(
-        FullyQualifiedName.add(
-            ingestionPipeline.getService().getFullyQualifiedName(), ingestionPipeline.getName()));
+        FullyQualifiedName.add(service.getFullyQualifiedName(), ingestionPipeline.getName()));
+  }
+
+  /**
+   * The pipeline's service with its name. Listing with minimal fields leaves the service unset, and
+   * a write may reference it by id alone; the FQN then still finds the stored pipeline, whose
+   * secrets a write sending the masks back keeps.
+   */
+  private EntityReference resolveService(IngestionPipeline ingestionPipeline) {
+    EntityReference service = ingestionPipeline.getService();
+    EntityReference stored = service == null ? getContainer(ingestionPipeline.getId()) : service;
+    return namesServiceByIdOnly(service) ? Entity.getEntityReference(service, Include.ALL) : stored;
+  }
+
+  private static boolean namesServiceByIdOnly(EntityReference service) {
+    return service != null
+        && service.getFullyQualifiedName() == null
+        && service.getId() != null
+        && service.getType() != null;
   }
 
   @Override
