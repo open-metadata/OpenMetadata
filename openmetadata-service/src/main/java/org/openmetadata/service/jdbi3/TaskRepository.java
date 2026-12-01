@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
@@ -751,8 +752,47 @@ public class TaskRepository extends EntityRepository<Task> {
     }
   }
 
+  /**
+   * When set, assignee hydration ({@link #getAssignees}) reads the {@code ASSIGNED_TO} edges with a
+   * locking current read ({@link #findFromRecordsByRelationshipForUpdate}) instead of the plain
+   * consistent read. This makes the cleanup's locked read-modify-write see the latest committed
+   * edges rather than the transaction's REPEATABLE READ snapshot, which a {@code FOR UPDATE} lock on
+   * the task row neither creates nor refreshes (see {@code TaskAssigneeCleanup}). Scoped to the
+   * cleanup path because every other reader is either outside a locking window or already on a fresh
+   * snapshot.
+   */
+  private static final ThreadLocal<Boolean> LOCKING_ASSIGNEE_READ = new ThreadLocal<>();
+
+  /**
+   * Runs {@code action} with {@link #LOCKING_ASSIGNEE_READ} active, so every assignee hydration on
+   * this thread &mdash; including {@link EntityRepository#setFieldsInternal}'s re-hydration of the
+   * baseline inside {@code update} &mdash; reads committed {@code ASSIGNED_TO} edges under the task
+   * row lock. Nesting restores the prior state.
+   */
+  public <R> R runWithLockingAssigneeRead(Supplier<R> action) {
+    Boolean previous = LOCKING_ASSIGNEE_READ.get();
+    LOCKING_ASSIGNEE_READ.set(Boolean.TRUE);
+    try {
+      return action.get();
+    } finally {
+      if (Boolean.TRUE.equals(previous)) {
+        LOCKING_ASSIGNEE_READ.set(previous);
+      } else {
+        LOCKING_ASSIGNEE_READ.remove();
+      }
+    }
+  }
+
+  /** Visible for tests: whether assignee hydration on this thread uses locking reads. */
+  public static boolean isLockingAssigneeReadActive() {
+    return Boolean.TRUE.equals(LOCKING_ASSIGNEE_READ.get());
+  }
+
   private List<EntityReference> getAssignees(Task task) {
-    return findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
+    return isLockingAssigneeReadActive()
+        ? findFromRecordsByRelationshipForUpdate(
+            task.getId(), Entity.TASK, Relationship.ASSIGNED_TO)
+        : findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
   }
 
   private List<EntityReference> getTaskReviewers(Task task) {
@@ -1711,6 +1751,17 @@ public class TaskRepository extends EntityRepository<Task> {
       UUID toId, String toEntity, Relationship relationship) {
     return EntityUtil.getEntityReferences(
         daoCollection.relationshipDAO().findFrom(toId, toEntity, relationship.ordinal()));
+  }
+
+  /**
+   * Locking counterpart of {@link #findFromRecordsByRelationship(UUID, String, Relationship)}: reads
+   * the {@code ASSIGNED_TO} edges with {@code FOR UPDATE} so the latest committed edges are seen and
+   * held against concurrent writers. See {@link #LOCKING_ASSIGNEE_READ}.
+   */
+  public List<EntityReference> findFromRecordsByRelationshipForUpdate(
+      UUID toId, String toEntity, Relationship relationship) {
+    return EntityUtil.getEntityReferences(
+        daoCollection.relationshipDAO().findFromForUpdate(toId, toEntity, relationship.ordinal()));
   }
 
   /**
