@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-11-30 (initial)
 - **Deciders:** harshsoni2024
 - **Guard:** `ingestion/tests/unit/test_ometa_client_resilience.py` (`test_write_is_not_resent_after_its_read_timed_out`, `test_write_on_a_dropped_connection_is_resent`, `test_write_whose_tls_handshake_timed_out_is_resent`), `ingestion/tests/unit/topology/test_delete_stale.py` (`TestStaleDeleteIsSentOnce`)
-- **Related:** ADR:2026-11-20-terminal-ingestion-status-reads-and-writes-retry-transient-failures
+- **Related:** #39361, #39304
 
 ## Context
 
@@ -26,13 +26,15 @@ three more times.
 - Only a 404 to `deleteStale` means an older server and falls back to the legacy client-side delete.
   A call that gets no result fails instead. For example, a gateway error whose body the client
   cannot read returns nothing, and falling back on it would start a second pass, client-side.
-- A caller whose write is safe to repeat retries it itself, as terminal pipeline status writes do.
+- A caller whose write is safe to repeat retries it itself.
 
 ## Consequences
 
 A long write that times out fails once instead of running twice. Whatever a failed `deleteStale`
 left, the next run deletes, since it lists only live entities. There are two costs. A PUT sent over
 a silently severed connection, which the server never received, now fails after the read timeout
-instead of being resent; TCP keepalive makes that rare. And a `deleteStale` that meets a 503 during
-a rolling restart is not retried in the same run. Bounding the work of each `deleteStale` call so a
+instead of being resent; TCP keepalive makes that rare. On this branch that includes the final
+pipeline status write, which retries by itself only on main (#38310): here the run logs the error,
+and the stored status can stay `Running`. And a `deleteStale` that meets a 503 during a rolling
+restart is not retried in the same run. Bounding the work of each `deleteStale` call so a
 large backlog finishes within the timeout is separate work.
