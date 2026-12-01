@@ -98,7 +98,7 @@ export const getCommonColumns = (options?: {
             <Link
               className="m-b-0"
               data-testid={record.name}
-              style={{ color: record.style?.color }}
+              style={{ color: record.style?.color }} // style-guard-allow: user-picked tag colour
               to={getClassificationTagPath(record.fullyQualifiedName ?? '')}>
               {record.name}
             </Link>
@@ -107,8 +107,9 @@ export const getCommonColumns = (options?: {
                 color="secondary"
                 data-testid={`${record.name}-parent`}
                 size="text-xs">
-                {t('label.parent')}:{' '}
+                {t('label.-with-colon', { text: t('label.parent') })}{' '}
                 <Link
+                  data-testid={`${record.name}-parent-link`}
                   to={getClassificationTagPath(
                     record.parent.fullyQualifiedName ?? ''
                   )}>

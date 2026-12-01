@@ -23,6 +23,7 @@ import { ChangeDescription } from '../generated/entity/type';
 import { getClassificationInfo } from './ClassificationPureUtils';
 import { getTagsTableColumn } from './ClassificationUtils';
 import { getEntityVersionByField } from './EntityVersionUtilsPure';
+import { t } from './i18next/LocalUtil';
 // Mock dependencies
 jest.mock('./EntityVersionUtilsPure', () => ({
   getEntityVersionByField: jest.fn(),
@@ -413,6 +414,20 @@ describe('getTagsTableColumn', () => {
   });
 
   describe('tag name column', () => {
+    // The global LocalUtil mock drops options, which would hide the
+    // interpolated label; render them so the assertion pins both keys.
+    beforeEach(() => {
+      jest
+        .mocked(t)
+        .mockImplementation((key, options) =>
+          options ? `${key} - ${JSON.stringify(options)}` : key
+        );
+    });
+
+    afterEach(() => {
+      jest.mocked(t).mockImplementation((key) => key);
+    });
+
     const renderNameCell = (tag: Tag) => {
       const nameColumn = getTagsTableColumn(baseArgs).find(
         ({ key }) => key === 'name'
@@ -441,9 +456,13 @@ describe('getTagsTableColumn', () => {
       });
 
       expect(screen.getByTestId('Email-parent')).toHaveTextContent(
-        'label.parent: Sensitive'
+        'label.-with-colon - {"text":"label.parent"} Sensitive'
       );
       expect(screen.getByRole('link', { name: 'Sensitive' })).toHaveAttribute(
+        'href',
+        '/tag/PII.Sensitive'
+      );
+      expect(screen.getByTestId('Email-parent-link')).toHaveAttribute(
         'href',
         '/tag/PII.Sensitive'
       );
