@@ -473,7 +473,81 @@ class PolicyPushdownSoundnessTest {
               "opensearch:test", bobSubject, () -> "bob-" + loads.incrementAndGet());
       assertNotEquals(aliceWarm, aliceAfterInvalidate);
       assertEquals(bobWarm, bobAfterAliceInvalidate);
+
+      // Scenario 4: Concurrent invalidation + reload while loader.get() is in flight must NOT
+      // store the stale plan stamped with the newer revision.
+      SubjectCache.getPolicies("alice");
+      PolicyPushdownCache.invalidateAll();
+      String staleCompiled =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic",
+              aliceSubject,
+              () -> {
+                // Simulate concurrent revoke + reload to revision B while compiling from A
+                SubjectCache.invalidateUser("alice");
+                SubjectCache.getPolicies("alice");
+                return "stale-A-" + loads.incrementAndGet();
+              });
+      String freshFromB =
+          PolicyPushdownCache.getForSql(
+              "sql:table:ViewBasic", aliceSubject, () -> "fresh-B-" + loads.incrementAndGet());
+      assertNotEquals(
+          staleCompiled,
+          freshFromB,
+          "Plan compiled across a concurrent revision change must not be cached under the new revision");
     }
+  }
+
+  @Test
+  void renamingDomainWithSameIdInvalidatesCachedSqlAndSearchPlans() {
+    UUID domainId = UUID.randomUUID();
+    User beforeRename =
+        new User()
+            .withId(CALLER_ID)
+            .withName("alice")
+            .withDomains(
+                List.of(
+                    new EntityReference()
+                        .withId(domainId)
+                        .withType(Entity.DOMAIN)
+                        .withName("Finance")
+                        .withFullyQualifiedName("Finance")));
+    User afterRename =
+        new User()
+            .withId(CALLER_ID)
+            .withName("alice")
+            .withDomains(
+                List.of(
+                    new EntityReference()
+                        .withId(domainId)
+                        .withType(Entity.DOMAIN)
+                        .withName("Treasury")
+                        .withFullyQualifiedName("Treasury")));
+    SubjectContext beforeSubject = mock(SubjectContext.class);
+    when(beforeSubject.user()).thenReturn(beforeRename);
+    SubjectContext afterSubject = mock(SubjectContext.class);
+    when(afterSubject.user()).thenReturn(afterRename);
+
+    AtomicInteger loads = new AtomicInteger();
+    String sqlBefore =
+        PolicyPushdownCache.getForSql(
+            "sql:table:ViewBasic", beforeSubject, () -> "sql-" + loads.incrementAndGet());
+    String sqlAfter =
+        PolicyPushdownCache.getForSql(
+            "sql:table:ViewBasic", afterSubject, () -> "sql-" + loads.incrementAndGet());
+    assertNotEquals(
+        sqlBefore, sqlAfter, "Renaming a domain with the same UUID must miss SQL pushdown cache");
+
+    String searchBefore =
+        PolicyPushdownCache.get(
+            "opensearch:test", beforeSubject, () -> "os-" + loads.incrementAndGet());
+    String searchAfter =
+        PolicyPushdownCache.get(
+            "opensearch:test", afterSubject, () -> "os-" + loads.incrementAndGet());
+    assertNotEquals(
+        searchBefore,
+        searchAfter,
+        "Renaming a domain with the same UUID must miss Search pushdown cache");
   }
 
   @Test

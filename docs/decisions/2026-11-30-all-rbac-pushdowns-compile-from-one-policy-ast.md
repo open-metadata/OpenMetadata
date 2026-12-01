@@ -1,9 +1,9 @@
 # All RBAC pushdowns compile from one Policy AST and share one generation-keyed cache
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-30 (initial)
+- **Revisions:** v1 2026-11-30 (initial); v2 2026-11-30 (source-stamp TTL/revision invariant, domain FQN keying, and `auditReport` per-row guard)
 - **Deciders:** OpenMetadata backend maintainers
-- **Guard:** `PolicyPushdownTest`, `PolicyPushdownSoundnessTest`, `SearchAccessRulesIT`, `ListRowPolicyConditionsIT`, and `./scripts/run_tla_check.sh` (CI `tla-check`)
+- **Guard:** `PolicyPushdownTest`, `PolicyPushdownSoundnessTest` (`staggeredExpiryNeverExtendsCachedPlanPastSourcePolicyOrTeamSnapshotTtl`, `renamingDomainWithSameIdInvalidatesCachedSqlAndSearchPlans`), `AuditReportAccessTest`, `SearchAccessRulesIT`, `ListRowPolicyConditionsIT`, and `./scripts/run_tla_check.sh` (CI `tla-check`)
 - **Related:** PR #37800, ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies
 
 ## Context
@@ -14,10 +14,10 @@ List endpoints (PR #37800) compiled caller policies through `RowFilterCompiler` 
 
 1. **One compiler and Policy AST IR (`RowFilterCompiler` + `RowPredicate`).** Every RBAC pushdown backend compiles caller policies through `ConditionTranslator` (covering every `RuleEvaluator` `@Function` and every boolean/list/ternary/bare-identifier SpEL construct allowed by `ExpressionValidator`) into `RowPredicate`.
 2. **Pluggable polarity-aware pushdowns (`PolicyPushdown<Q>`).** Backends implement `PolicyPushdown.render(RowPredicate, Bound)`:
-   - SQL listings use `Bound.UPPER_BOUND` (superset of readable rows, never dropping a row; per-row `PolicyEvaluator` checks any inexact leaf).
+   - SQL listings use `Bound.UPPER_BOUND` (superset of readable rows, never dropping a row; per-row `PolicyEvaluator` checks any inexact leaf). Non-admin `Entity.AUDIT_REPORT` listings remain on `CallerScope.eachRowChecked()` so `AuditReportAccess` requester isolation always runs until that restriction is compiled.
    - Search (Elasticsearch/OpenSearch) and Fuseki (`FusekiPolicyAstRenderer`) use `Bound.LOWER_BOUND` (fail-closed subset; never leaks a denied entity).
    - `matchTeam()` expands team subtrees and bounded live members (`TeamPolicySnapshot.MAX_SUBTREE_USERS = 1000`) on the AST for non-SQL engines, falling back to polarity-aware bounds when truncated.
-3. **One bounded cache (`PolicyPushdownCache`).** SQL (`ListAccess.forCaller`), Elasticsearch (`ElasticRbacQueries`), OpenSearch (`OpenSearchRbacQueries`), and Fuseki (`ListAccess.forFuseki`) share one bounded Caffeine cache keyed by `(scope, serviceGen, policyGen, membershipGen, userId, roles, domains, teams, impersonatedBy)` with `SubjectCache.POLICIES_TTL` (SQL omits `membershipGen` via `getForSql` because SQL resolves team membership via live `entity_relationship` subqueries). `SubjectCache` evicts local entries before bumping `policyGeneration()` / `membershipGeneration()`, and user team-membership changes propagate across pods via `CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP`.
+3. **One bounded cache (`PolicyPushdownCache`).** SQL (`ListAccess.forCaller`), Elasticsearch (`ElasticRbacQueries`), OpenSearch (`OpenSearchRbacQueries`), and Fuseki (`ListAccess.forFuseki`) share one bounded Caffeine cache keyed by `(scope, serviceGen, policyGen, membershipGen, userId, roles, domains[id@fqn], teams, impersonatedBy)` (SQL omits `membershipGen` via `getForSql` because SQL resolves team membership via live `entity_relationship` subqueries). A cached pushdown plan expires no later than the `SubjectCache` policy entry and the `TeamPolicySnapshot` it was compiled from (capping Caffeine `Expiry` at `min(now + POLICIES_TTL, userStamp.expiresAt, teamStamp.expiresAt)`), is dropped as soon as either source entry is reloaded under a new revision, and is only stored if source stamps and generations remained unchanged across compilation. `SubjectCache` evicts local entries before bumping `policyGeneration()` / `membershipGeneration()`, and user team-membership changes propagate across pods via `CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP`.
 4. **Formal verification + executable soundness gate.** `specs/tla/rbac/` models the polarity/bound algebra (`PolicyPushdownBounds.tla`), RBAC topology semantics (`RbacAuthorizationModel.tla`), and non-atomic multi-pod cache invalidation (`RbacCacheConsistency.tla`), verified in backend CI via `./scripts/run_tla_check.sh` alongside `PolicyPushdownSoundnessTest` on the real Java classes.
 
 ## Consequences

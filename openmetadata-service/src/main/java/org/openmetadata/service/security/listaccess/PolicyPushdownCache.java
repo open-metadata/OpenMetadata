@@ -92,25 +92,44 @@ public final class PolicyPushdownCache {
       if (cached != null && isStillFresh(cached, userName)) {
         result = (T) cached.value();
       } else {
-        result = loadAndStore(current, key, userName, loader);
+        result = loadAndStore(current, key, userName, includeMembershipGeneration, loader);
       }
     }
     return result;
   }
 
   private static <T> T loadAndStore(
-      Cache<CacheKey, TimedEntry> cache, CacheKey key, String userName, Supplier<T> loader) {
+      Cache<CacheKey, TimedEntry> cache,
+      CacheKey key,
+      String userName,
+      boolean includeMembershipGeneration,
+      Supplier<T> loader) {
     long startedAt = ticker.read();
+    long serviceGenBefore = ServiceAttributeResolver.generation();
+    long policyGenBefore = SubjectCache.policyGeneration();
+    long memberGenBefore = SubjectCache.membershipGeneration();
+    PolicyStamp userBefore = SubjectCache.cachedPolicyStamp(userName);
+    PolicyStamp teamBefore = TeamPolicySnapshot.cachedSnapshotStamp();
+
     T result = loader.get();
     if (result != null) {
-      PolicyStamp userStamp = SubjectCache.cachedPolicyStamp(userName);
-      PolicyStamp teamStamp = TeamPolicySnapshot.cachedSnapshotStamp();
-      long maxExpires = startedAt + SubjectCache.POLICIES_TTL.toNanos();
-      long expiresAt =
-          Math.min(maxExpires, Math.min(userStamp.expiresAtNanos(), teamStamp.expiresAtNanos()));
-      if (expiresAt > ticker.read()) {
-        cache.put(
-            key, new TimedEntry(result, userStamp.revision(), teamStamp.revision(), expiresAt));
+      PolicyStamp userAfter = SubjectCache.cachedPolicyStamp(userName);
+      PolicyStamp teamAfter = TeamPolicySnapshot.cachedSnapshotStamp();
+      boolean sourcesStable =
+          serviceGenBefore == ServiceAttributeResolver.generation()
+              && policyGenBefore == SubjectCache.policyGeneration()
+              && (!includeMembershipGeneration
+                  || memberGenBefore == SubjectCache.membershipGeneration())
+              && (userBefore.revision() < 0 || userBefore.revision() == userAfter.revision())
+              && (teamBefore.revision() < 0 || teamBefore.revision() == teamAfter.revision());
+      if (sourcesStable) {
+        long maxExpires = startedAt + SubjectCache.POLICIES_TTL.toNanos();
+        long expiresAt =
+            Math.min(maxExpires, Math.min(userAfter.expiresAtNanos(), teamAfter.expiresAtNanos()));
+        if (expiresAt > ticker.read()) {
+          cache.put(
+              key, new TimedEntry(result, userAfter.revision(), teamAfter.revision(), expiresAt));
+        }
       }
     }
     return result;
@@ -155,7 +174,7 @@ public final class PolicyPushdownCache {
         + ":"
         + sortedIds(subjectContext.user().getRoles())
         + ":"
-        + sortedIds(subjectContext.user().getDomains())
+        + sortedDomainRefs(subjectContext.user().getDomains())
         + ":"
         + sortedIds(subjectContext.user().getTeams())
         + impersonationSuffix;
@@ -190,6 +209,22 @@ public final class PolicyPushdownCache {
   private static String sortedIds(List<EntityReference> references) {
     return listOrEmpty(references).stream()
         .map(reference -> reference.getId().toString())
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  /**
+   * Includes both domain id and FQN so renaming a domain while preserving its UUID invalidates
+   * cached SQL/Search plans that embed the domain's FQN hash or prefix.
+   */
+  private static String sortedDomainRefs(List<EntityReference> domains) {
+    return listOrEmpty(domains).stream()
+        .map(
+            domain -> {
+              String id = domain.getId() == null ? "" : domain.getId().toString();
+              String fqn = domain.getFullyQualifiedName();
+              return fqn == null || fqn.isEmpty() ? id : id + "@" + fqn;
+            })
         .sorted()
         .collect(Collectors.joining(","));
   }
