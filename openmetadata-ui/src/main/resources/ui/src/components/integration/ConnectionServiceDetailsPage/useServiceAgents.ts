@@ -94,6 +94,7 @@ export const useServiceAgents = ({
   >([]);
   const [isIngestionPipelineLoading, setIsIngestionPipelineLoading] =
     useState(true);
+  const [pipelinesLoadedFqn, setPipelinesLoadedFqn] = useState<string>();
   const [collateAgentsList, setCollateAgentsList] = useState<
     CollateAgentAutomation[]
   >([]);
@@ -150,6 +151,7 @@ export const useServiceAgents = ({
       } finally {
         if (currentFqnRef.current === serviceFqn) {
           setIsIngestionPipelineLoading(false);
+          setPipelinesLoadedFqn(serviceFqn);
         }
       }
     },
@@ -365,6 +367,7 @@ export const useServiceAgents = ({
     collateAgentsList,
     ingestionPipelines,
     isCollateAgentLoading,
+    isIngestionPipelineFirstLoad: pipelinesLoadedFqn !== serviceFqn,
     isIngestionPipelineLoading,
     metadataAgents,
     refreshAgentsList,
