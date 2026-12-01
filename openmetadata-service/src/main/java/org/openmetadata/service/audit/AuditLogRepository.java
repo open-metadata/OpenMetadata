@@ -253,6 +253,12 @@ public class AuditLogRepository {
         appendFieldChanges(joiner, desc.getFieldsUpdated());
         appendFieldChanges(joiner, desc.getFieldsDeleted());
       }
+      // Postgres full-text search reads a dotted FQN (e.g. svc.db.schema.orders) as one or two
+      // words, so the asset's own name never matches. Added last, so the length cap trims it first.
+      String fqn = changeEvent.getEntityFullyQualifiedName();
+      if (!nullOrEmpty(fqn) && fqn.contains(".")) {
+        joiner.add(fqn.replace('.', ' '));
+      }
       String text = joiner.toString();
       if (text.length() > MAX_SEARCH_TEXT_LENGTH) {
         text = text.substring(0, MAX_SEARCH_TEXT_LENGTH);

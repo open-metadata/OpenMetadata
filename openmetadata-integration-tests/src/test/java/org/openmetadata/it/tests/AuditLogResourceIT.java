@@ -2547,6 +2547,36 @@ public class AuditLogResourceIT {
   }
 
   @Test
+  void test_search_byAssetName_findsItsSoftDeleteRow(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    // Short name: MySQL's full-text index skips words longer than innodb_ft_max_token_size (84)
+    String tableName = "orders_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    Table table =
+        TableTestFactory.createSimpleWithName(tableName, ns, schema.getFullyQualifiedName());
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "/v1/tables/" + table.getId(),
+            null,
+            RequestOptions.builder().build());
+    waitForAuditLogEntry(client, table.getFullyQualifiedName(), Entity.TABLE, "entitySoftDeleted");
+
+    Map<String, String> params = new HashMap<>();
+    params.put("q", table.getName());
+    params.put("entityFQN", table.getFullyQualifiedName());
+    params.put("eventType", "entitySoftDeleted");
+    params.put("limit", "10");
+    JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
+
+    assertFalse(
+        data.isEmpty(),
+        "searching the table name '" + table.getName() + "' should find its soft-delete row");
+  }
+
+  @Test
   void test_search_byFieldChangeContent() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 

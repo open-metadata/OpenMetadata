@@ -28,6 +28,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -275,6 +276,41 @@ class AuditLogRepositoryTest {
     assertTrue(searchText.contains("sales glossary.revenue sales glossary revenue"), searchText);
     assertTrue(searchText.contains("finance glossary revenue"), searchText);
     assertFalse(searchText.contains("new  text"), searchText);
+  }
+
+  @Test
+  void searchTextSplitsTheEntityFqnSoTheAssetNameMatches() {
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_SOFT_DELETED)
+            .withEntityFullyQualifiedName("svc.db.schema.orders"));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains("svc.db.schema.orders"), searchText);
+    assertTrue(searchText.endsWith(" svc db schema orders"), searchText);
+  }
+
+  @Test
+  void searchTextCapTrimsTheSplitFqnBeforeAnyFieldValue() {
+    List<FieldChange> fields = new ArrayList<>();
+    for (char c = 'a'; c <= 'i'; c++) {
+      fields.add(new FieldChange().withName("f" + c).withNewValue(String.valueOf(c).repeat(200)));
+    }
+    // 1996 chars without the split FQN: fits the 2000 cap only if the split FQN goes last
+    String lastValue = "j".repeat(60);
+    fields.add(new FieldChange().withName("fj").withNewValue(lastValue));
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityFullyQualifiedName("service_name.database_name.schema_name.table_name")
+            .withChangeDescription(new ChangeDescription().withFieldsUpdated(fields)));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains(lastValue), "len=" + searchText.length());
   }
 
   @ParameterizedTest
