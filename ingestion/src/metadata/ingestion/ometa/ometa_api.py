@@ -61,6 +61,7 @@ from metadata.ingestion.models.custom_pydantic import BaseModel
 from metadata.ingestion.models.topology import get_entity_hierarchy_depth
 from metadata.ingestion.ometa.auth_provider import OpenMetadataAuthenticationProvider
 from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
+from metadata.ingestion.ometa.http_adapter import sent_once
 from metadata.ingestion.ometa.mixins.announcement_mixin import OMetaAnnouncementMixin
 from metadata.ingestion.ometa.mixins.container_mixin import OMetaContainerMixin
 from metadata.ingestion.ometa.mixins.csv_mixin import CSVMixin
@@ -833,7 +834,11 @@ class OpenMetadata(
             request["allowEmptySeenFqns"] = True
         url = f"{self.get_suffix(entity)}/deleteStale"
         try:
-            resp = self.client.delete(url, json=request)
+            # Sent once: the server keeps deleting after a gateway answers 504 or the connection
+            # drops, and the next run resumes whatever a failed call left.
+            # ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
+            with sent_once():
+                resp = self.client.delete(url, json=request, retries=0)
         except APIError as err:
             # A server without the endpoint routes DELETE /<collection>/deleteStale to
             # `deleteById`, whose UUID path param rejects "deleteStale" with a 404.
@@ -844,7 +849,11 @@ class OpenMetadata(
                 )
                 return None
             raise
-        return BulkOperationResult.model_validate(resp) if resp else None
+        if not resp:
+            # Only a 404 means an older server; falling back here would delete client-side while
+            # the server may still be deleting the same rows.
+            raise RuntimeError(f"No result from {url}; the server may still be deleting")
+        return BulkOperationResult.model_validate(resp)
 
     def delete_async(
         self,

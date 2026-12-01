@@ -177,6 +177,13 @@ public class IndexMappingVersionTracker {
     }
   }
 
+  /** Whether the index of {@code entityType} was last rebuilt with the mapping this server ships. */
+  public boolean isCurrent(String entityType) throws IOException {
+    MappingEntry mappingEntry = computeMappingForEntity(entityType);
+    return mappingEntry != null
+        && mappingEntry.hash().equals(indexMappingVersionDAO.getMappingHash(entityType));
+  }
+
   private void persistMappingVersions(Map<String, MappingEntry> mappings) {
     long updatedAt = System.currentTimeMillis();
     for (Map.Entry<String, MappingEntry> entry : mappings.entrySet()) {
