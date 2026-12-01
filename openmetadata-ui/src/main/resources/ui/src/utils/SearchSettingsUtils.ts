@@ -150,6 +150,19 @@ const deriveCloseNameFields = (
   return withFallbackFields(fields, fallbackFields);
 };
 
+const derivePrefixNameFields = (
+  configuredFields: string[],
+  fallbackFields: string[]
+) => {
+  const fields = new Set(
+    configuredFields.filter(
+      (field) => field === 'name' || field === 'displayName'
+    )
+  );
+
+  return withFallbackFields(fields, fallbackFields);
+};
+
 const deriveNgramNameFields = (
   configuredFields: string[],
   fallbackFields: string[]
@@ -188,6 +201,21 @@ const deriveStructuralFields = (
   return withFallbackFields(fields, fallbackFields);
 };
 
+type StageFieldDeriver = (
+  configuredFields: string[],
+  fallbackFields: string[]
+) => string[];
+
+// Order matters and mirrors SearchRankingHelper.deriveFieldsForStage: "prefixName" must hit
+// the prefix deriver before the generic "name" match.
+const STAGE_FIELD_DERIVERS: [string[], StageFieldDeriver][] = [
+  [['exact'], deriveExactNameFields],
+  [['partial', 'ngram'], deriveNgramNameFields],
+  [['prefix'], derivePrefixNameFields],
+  [['close', 'name'], deriveCloseNameFields],
+  [['description'], deriveDescriptionFields],
+];
+
 const deriveRankingStageFields = (
   stage: RankingStage,
   configuredFields: string[]
@@ -199,21 +227,12 @@ const deriveRankingStageFields = (
   }
 
   const stageName = (stage.name ?? '').toLowerCase();
+  const derive =
+    STAGE_FIELD_DERIVERS.find(([keywords]) =>
+      keywords.some((keyword) => stageName.includes(keyword))
+    )?.[1] ?? deriveStructuralFields;
 
-  if (stageName.includes('exact')) {
-    return deriveExactNameFields(configuredFields, fallbackFields);
-  }
-  if (stageName.includes('partial') || stageName.includes('ngram')) {
-    return deriveNgramNameFields(configuredFields, fallbackFields);
-  }
-  if (stageName.includes('close') || stageName.includes('name')) {
-    return deriveCloseNameFields(configuredFields, fallbackFields);
-  }
-  if (stageName.includes('description')) {
-    return deriveDescriptionFields(configuredFields, fallbackFields);
-  }
-
-  return deriveStructuralFields(configuredFields, fallbackFields);
+  return derive(configuredFields, fallbackFields);
 };
 
 export const getEffectiveRankingConfiguration = (

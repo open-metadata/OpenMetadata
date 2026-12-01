@@ -225,6 +225,50 @@ describe('ExplorePageV1', () => {
     );
   });
 
+  it.each([
+    ['owner', 'ownerDisplayName', 'admin'],
+    ['tag', 'tags.tagFQN', 'PII.Sensitive'],
+  ])(
+    'carries the %s quick filter over when switching tabs',
+    async (_name, termKey, value) => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      mockLocation.search = `?quickFilter=${encodeURIComponent(
+        JSON.stringify({
+          query: {
+            bool: {
+              must: [{ bool: { should: [{ term: { [termKey]: value } }] } }],
+            },
+          },
+        })
+      )}`;
+
+      let changeSearchIndex: ((searchIndex: SearchIndex) => void) | undefined;
+      (ExploreV1 as jest.Mock).mockImplementation(
+        ({
+          onChangeSearchIndex,
+        }: {
+          onChangeSearchIndex: (searchIndex: SearchIndex) => void;
+        }) => {
+          changeSearchIndex = onChangeSearchIndex;
+
+          return <p>ExploreV1</p>;
+        }
+      );
+
+      render(<ExplorePageV1 {...mockProps} />);
+      await screen.findByText('ExploreV1');
+
+      act(() => {
+        changeSearchIndex?.(SearchIndex.TOPIC);
+      });
+
+      const search = decodeURIComponent(mockNavigate.mock.calls.at(-1)[0]);
+
+      expect(search).toContain(`"${termKey}":"${value}"`);
+    }
+  );
+
   it('navigates with a pathname built from the route tab, not the current router location, when a quick filter changes', async () => {
     // Regression guard for the bug this fix addresses: a stale/unrelated
     // router location must not leak into the pathname a filter-change
