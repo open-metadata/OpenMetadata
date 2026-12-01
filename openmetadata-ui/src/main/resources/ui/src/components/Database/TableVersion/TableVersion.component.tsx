@@ -50,6 +50,7 @@ import EntityVersionTimeLine from '../../Entity/EntityVersionTimeLine/EntityVers
 import VersionTable from '../../Entity/VersionTable/VersionTable.component';
 import TagsContainerV2 from '../../Tag/TagsContainerV2/TagsContainerV2';
 import { TableVersionProp } from './TableVersion.interface';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 
 const TableVersion: React.FC<TableVersionProp> = ({
   version,
@@ -279,8 +280,8 @@ const TableVersion: React.FC<TableVersionProp> = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />

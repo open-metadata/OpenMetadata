@@ -40,6 +40,7 @@ import DataAssetsVersionHeader from '../../DataAssets/DataAssetsVersionHeader/Da
 import DataProductsContainer from '../../DataProducts/DataProductsContainer/DataProductsContainer.component';
 import EntityVersionTimeLine from '../../Entity/EntityVersionTimeLine/EntityVersionTimeLine';
 import TagsContainerV2 from '../../Tag/TagsContainerV2/TagsContainerV2';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 
 export interface ChartVersionProp {
   version: string;
@@ -244,9 +245,9 @@ const ChartVersion: FC<ChartVersionProp> = ({
                 onUpdate={() => Promise.resolve()}>
                 <Col className="entity-version-page-tabs" span={24}>
                   <Tabs
+                    activeKey={getRenderedActiveTab(tabItems, tab)}
                     className="tabs-new"
                     data-testid="tabs"
-                    defaultActiveKey={tab}
                     items={tabItems}
                     onChange={handleTabChange}
                   />

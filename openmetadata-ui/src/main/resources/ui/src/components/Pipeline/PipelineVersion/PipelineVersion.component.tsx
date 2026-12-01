@@ -50,6 +50,7 @@ import EntityVersionTimeLine from '../../Entity/EntityVersionTimeLine/EntityVers
 import TagsContainerV2 from '../../Tag/TagsContainerV2/TagsContainerV2';
 import TagsViewer from '../../Tag/TagsViewer/TagsViewer';
 import { PipelineVersionProp } from './PipelineVersion.interface';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const PipelineVersion: FC<PipelineVersionProp> = ({
   version,
   currentVersionData,
@@ -296,8 +297,8 @@ const PipelineVersion: FC<PipelineVersionProp> = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />

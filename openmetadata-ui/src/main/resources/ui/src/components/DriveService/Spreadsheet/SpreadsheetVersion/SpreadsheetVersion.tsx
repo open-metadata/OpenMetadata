@@ -54,6 +54,7 @@ import DataProductsContainer from '../../../DataProducts/DataProductsContainer/D
 import EntityVersionTimeLine from '../../../Entity/EntityVersionTimeLine/EntityVersionTimeLine';
 import TagsContainerV2 from '../../../Tag/TagsContainerV2/TagsContainerV2';
 import { SpreadsheetVersionProps } from './SpreadsheetVersion.interface';
+import { getRenderedActiveTab } from '../../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const SpreadsheetVersion = ({
   version,
   currentVersionData,
@@ -308,8 +309,8 @@ const SpreadsheetVersion = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />

@@ -41,6 +41,7 @@ import EntityVersionTimeLine from '../../Entity/EntityVersionTimeLine/EntityVers
 import TagsContainerV2 from '../../Tag/TagsContainerV2/TagsContainerV2';
 import MetricExpression from '../MetricExpression/MetricExpression';
 import { MetricVersionProp } from './MetricVersion.interface';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const MetricVersion: FC<MetricVersionProp> = ({
   version,
   currentVersionData,
@@ -220,8 +221,8 @@ const MetricVersion: FC<MetricVersionProp> = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />

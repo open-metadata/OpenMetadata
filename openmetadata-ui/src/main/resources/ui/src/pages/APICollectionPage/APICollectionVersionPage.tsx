@@ -74,13 +74,14 @@ import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import APIEndpointsTab from './APIEndpointsTab';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const APICollectionVersionPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { getEntityPermissionByFqn } = usePermissionProvider();
   const { version, tab } = useRequiredParams<{
     version: string;
-    tab: string;
+    tab: EntityTabs;
   }>();
 
   const { fqn: decodedEntityFQN } = useFqn();
@@ -412,9 +413,9 @@ const APICollectionVersionPage = () => {
                 onUpdate={() => Promise.resolve()}>
                 <Col className="entity-version-page-tabs" span={24}>
                   <Tabs
+                    activeKey={getRenderedActiveTab(tabs, tab)}
                     className="tabs-new"
                     data-testid="tabs"
-                    defaultActiveKey={tab}
                     items={tabs}
                     onChange={handleTabChange}
                   />
@@ -447,6 +448,7 @@ const APICollectionVersionPage = () => {
     version,
     backHandler,
     tabs,
+    tab,
     versionHandler,
     versionList,
     domainDisplayName,

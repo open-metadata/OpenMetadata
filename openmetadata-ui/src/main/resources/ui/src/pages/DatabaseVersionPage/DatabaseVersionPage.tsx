@@ -59,6 +59,7 @@ import {
 } from '../../utils/PermissionsUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 
 function DatabaseVersionPage() {
   const { t } = useTranslation();
@@ -320,9 +321,9 @@ function DatabaseVersionPage() {
                 onUpdate={() => Promise.resolve()}>
                 <Col className="entity-version-page-tabs" span={24}>
                   <Tabs
+                    activeKey={getRenderedActiveTab(tabs, tab)}
                     className="tabs-new"
                     data-testid="tabs"
-                    defaultActiveKey={tab}
                     items={tabs}
                     onChange={handleTabChange}
                   />
@@ -355,6 +356,7 @@ function DatabaseVersionPage() {
     version,
     backHandler,
     tabs,
+    tab,
     versionHandler,
     versionList,
     domainDisplayName,

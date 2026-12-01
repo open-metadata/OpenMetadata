@@ -40,6 +40,7 @@ import EntityVersionTimeLine from '../../Entity/EntityVersionTimeLine/EntityVers
 import TagsContainerV2 from '../../Tag/TagsContainerV2/TagsContainerV2';
 import APIEndpointSchema from '../APIEndpointSchema/APIEndpointSchema';
 import { APIEndpointVersionProp } from './APIEndpointVersion.interface';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const APIEndpointVersion: FC<APIEndpointVersionProp> = ({
   version,
   currentVersionData,
@@ -216,8 +217,8 @@ const APIEndpointVersion: FC<APIEndpointVersionProp> = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />
