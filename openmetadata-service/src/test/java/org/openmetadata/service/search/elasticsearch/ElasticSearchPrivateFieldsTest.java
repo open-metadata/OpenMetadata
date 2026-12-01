@@ -39,6 +39,8 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.SearchAggregation;
+import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -178,6 +180,26 @@ class ElasticSearchPrivateFieldsTest {
     sent.clear();
     manager.searchWithNLQ(userSearch("users whose email starts with j"), caller(true)).close();
     assertTrue(json(sent.getFirst()).toString().contains("email.keyword"));
+  }
+
+  @Test
+  void treeAggregationsExcludeEmailFromTopHitsForNonAdminCallers() throws Exception {
+    ElasticSearchAggregationManager manager = new ElasticSearchAggregationManager(client);
+    SearchAggregationNode root = SearchAggregation.terms("byName", "name.keyword");
+    root.addChild(SearchAggregation.topHits("sample", 1, "name.keyword", "asc"));
+    SearchAggregation aggregation = SearchAggregation.fromTree(root);
+
+    manager.aggregate("*", USER_INDEX, aggregation, null, caller(false));
+    String nonAdminAgg = json(sent.getLast()).at("/aggregations").toString();
+    assertTrue(nonAdminAgg.contains("\"excludes\":[\"email\"]"), nonAdminAgg);
+
+    manager.genericAggregation("*", USER_INDEX, aggregation, caller(false));
+    String nonAdminGeneric = json(sent.getLast()).at("/aggregations").toString();
+    assertTrue(nonAdminGeneric.contains("\"excludes\":[\"email\"]"), nonAdminGeneric);
+
+    manager.aggregate("*", USER_INDEX, aggregation, null, caller(true));
+    String adminAgg = json(sent.getLast()).at("/aggregations").toString();
+    assertFalse(adminAgg.contains("\"email\""), adminAgg);
   }
 
   private static org.openmetadata.schema.search.SearchRequest userSearch(String query) {

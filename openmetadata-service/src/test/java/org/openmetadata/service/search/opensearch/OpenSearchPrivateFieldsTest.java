@@ -33,15 +33,19 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.SearchAggregation;
+import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 import os.org.opensearch.client.json.JsonData;
+import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch.core.SearchRequest;
 import os.org.opensearch.client.opensearch.core.SearchResponse;
 import os.org.opensearch.client.opensearch.core.search.TotalHitsRelation;
+import os.org.opensearch.client.transport.OpenSearchTransport;
 
 /**
  * A search of users by a caller who may not read emails carries no email in what it returns and
@@ -85,7 +89,10 @@ class OpenSearchPrivateFieldsTest {
     settings
         .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
         .thenReturn(searchSettings);
+    OpenSearchTransport transport = mock(OpenSearchTransport.class);
+    when(transport.jsonpMapper()).thenReturn(new JacksonJsonpMapper());
     client = mock(OpenSearchClient.class);
+    when(client._transport()).thenReturn(transport);
     when(client.search(any(SearchRequest.class), eq(JsonData.class)))
         .thenAnswer(
             invocation -> {
@@ -171,6 +178,26 @@ class OpenSearchPrivateFieldsTest {
     sent.clear();
     manager.searchWithNLQ(userSearch("users whose email starts with j"), caller(true)).close();
     assertTrue(withWrappersDecoded(json(sent.getFirst())).contains("email.keyword"));
+  }
+
+  @Test
+  void treeAggregationsExcludeEmailFromTopHitsForNonAdminCallers() throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client);
+    SearchAggregationNode root = SearchAggregation.terms("byName", "name.keyword");
+    root.addChild(SearchAggregation.topHits("sample", 1, "name.keyword", "asc"));
+    SearchAggregation aggregation = SearchAggregation.fromTree(root);
+
+    manager.aggregate("*", USER_INDEX, aggregation, null, caller(false));
+    String nonAdminAgg = json(sent.getLast()).at("/aggregations").toString();
+    assertTrue(nonAdminAgg.contains("\"excludes\":[\"email\"]"), nonAdminAgg);
+
+    manager.genericAggregation("*", USER_INDEX, aggregation, caller(false));
+    String nonAdminGeneric = json(sent.getLast()).at("/aggregations").toString();
+    assertTrue(nonAdminGeneric.contains("\"excludes\":[\"email\"]"), nonAdminGeneric);
+
+    manager.aggregate("*", USER_INDEX, aggregation, null, caller(true));
+    String adminAgg = json(sent.getLast()).at("/aggregations").toString();
+    assertFalse(adminAgg.contains("\"email\""), adminAgg);
   }
 
   private static org.openmetadata.schema.search.SearchRequest userSearch(String query) {

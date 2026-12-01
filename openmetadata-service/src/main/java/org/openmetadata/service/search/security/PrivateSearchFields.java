@@ -20,8 +20,12 @@ import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.openmetadata.schema.search.AggregationRequest;
@@ -29,6 +33,8 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAggregation;
+import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -40,6 +46,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  */
 public final class PrivateSearchFields {
   public static final String BOUND_ASSETS = "boundAssets";
+  public static final String TOP_HITS_SOURCE_EXCLUDES_PARAM = "source_excludes";
+  private static final String TOP_HITS_TYPE = "top_hits";
   private static final String EMAIL = "email";
   private static final String ALL_INDICES = "_all";
   private static final String REFUSED =
@@ -111,9 +119,141 @@ public final class PrivateSearchFields {
     }
   }
 
+  /**
+   * Refuses a {@link SearchAggregation} tree whose nested aggregation fields, sort fields,
+   * requested {@code top_hits} source fields, filter queries, or scripts reference a private field.
+   */
+  public static void refuseReferences(
+      SubjectContext subject, String index, SearchAggregation aggregation) {
+    if (!matchesPrivateFields(subject, index)
+        && aggregation != null
+        && namesPrivateField(aggregation)) {
+      throw refused();
+    }
+  }
+
+  /**
+   * Returns a copy of {@code aggregation} whose {@code top_hits} nodes carry the private-field
+   * {@code _source} exclusions for {@code subject} and {@code index}, without mutating the caller's
+   * tree.
+   */
+  public static SearchAggregation withTopHitsSourceExcludes(
+      SubjectContext subject, String index, SearchAggregation aggregation) {
+    List<String> excludes = sourceExcludes(subject, index, null);
+    SearchAggregation result = aggregation;
+    if (aggregation != null && aggregation.getAggregationTree() != null && !excludes.isEmpty()) {
+      SearchAggregationNode copiedTree =
+          copyWithTopHitsExcludes(
+              aggregation.getAggregationTree(),
+              excludes,
+              Collections.newSetFromMap(new IdentityHashMap<>()));
+      result = new SearchAggregation(copiedTree, aggregation.getRawAggregationMetadata());
+    }
+    return result;
+  }
+
   /** Whether query DSL the server wrote for {@code subject}, an NLQ translation, names one. */
   public static boolean namesPrivateField(SubjectContext subject, String index, String queryDsl) {
     return !matchesPrivateFields(subject, index) && PrivateFieldReferences.inQueryDsl(queryDsl);
+  }
+
+  private static boolean namesPrivateField(SearchAggregation aggregation) {
+    boolean names =
+        aggregation.getAggregationTree() != null
+            && namesPrivateField(
+                aggregation.getAggregationTree(),
+                Collections.newSetFromMap(new IdentityHashMap<>()));
+    if (!names && aggregation.getRawAggregationMetadata() != null) {
+      for (List<Map<String, String>> path : aggregation.getRawAggregationMetadata()) {
+        if (path != null) {
+          for (Map<String, String> entry : path) {
+            if (entry != null && PrivateFieldReferences.isPrivateField(entry.get("field"))) {
+              names = true;
+            }
+          }
+        }
+      }
+    }
+    return names;
+  }
+
+  private static boolean namesPrivateField(
+      SearchAggregationNode node, Set<SearchAggregationNode> visited) {
+    boolean names = false;
+    if (node != null && visited.add(node)) {
+      names = nodeParamsNamePrivateField(node.getValue());
+      if (!names && node.getChildren() != null) {
+        for (SearchAggregationNode child : node.getChildren()) {
+          if (namesPrivateField(child, visited)) {
+            names = true;
+          }
+        }
+      }
+    }
+    return names;
+  }
+
+  private static boolean nodeParamsNamePrivateField(Map<String, String> params) {
+    boolean names = false;
+    if (params != null) {
+      boolean namedField =
+          PrivateFieldReferences.isPrivateField(params.get("field"))
+              || PrivateFieldReferences.isPrivateField(params.get("path"))
+              || PrivateFieldReferences.isPrivateField(params.get("sort_field"))
+              || csvNamesPrivateField(params.get("source_fields"));
+      String filterQuery = params.get("query");
+      boolean namedInFilter =
+          !nullOrEmpty(filterQuery) && PrivateFieldReferences.inQueryDsl(filterQuery);
+      boolean hasScript = !nullOrEmpty(params.get("script"));
+      names = namedField || namedInFilter || hasScript;
+    }
+    return names;
+  }
+
+  private static boolean csvNamesPrivateField(String csv) {
+    boolean names = false;
+    if (!nullOrEmpty(csv)) {
+      for (String token : csv.split(",")) {
+        if (PrivateFieldReferences.isPrivateField(token.trim())) {
+          names = true;
+        }
+      }
+    }
+    return names;
+  }
+
+  private static SearchAggregationNode copyWithTopHitsExcludes(
+      SearchAggregationNode node, List<String> excludes, Set<SearchAggregationNode> visited) {
+    SearchAggregationNode copy = null;
+    if (node != null && visited.add(node)) {
+      Map<String, String> copiedParams =
+          node.getValue() == null ? null : new HashMap<>(node.getValue());
+      if (TOP_HITS_TYPE.equals(node.getType())) {
+        if (copiedParams == null) {
+          copiedParams = new HashMap<>();
+        }
+        Set<String> merged = new LinkedHashSet<>();
+        String existing = copiedParams.get(TOP_HITS_SOURCE_EXCLUDES_PARAM);
+        if (!nullOrEmpty(existing)) {
+          Arrays.stream(existing.split(","))
+              .map(String::trim)
+              .filter(s -> !s.isEmpty())
+              .forEach(merged::add);
+        }
+        merged.addAll(excludes);
+        copiedParams.put(TOP_HITS_SOURCE_EXCLUDES_PARAM, String.join(",", merged));
+      }
+      copy = new SearchAggregationNode(node.getType(), node.getName(), copiedParams);
+      if (node.getChildren() != null) {
+        for (SearchAggregationNode child : node.getChildren()) {
+          SearchAggregationNode copiedChild = copyWithTopHitsExcludes(child, excludes, visited);
+          if (copiedChild != null) {
+            copy.addChild(copiedChild);
+          }
+        }
+      }
+    }
+    return copy;
   }
 
   private static boolean namesPrivateField(SearchRequest request) {

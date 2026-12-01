@@ -441,8 +441,9 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
     }
 
     try {
+      List<String> sourceExcludes = PrivateSearchFields.sourceExcludes(subjectContext, index, null);
       ElasticAggregationsBuilder aggregationsBuilder =
-          new ElasticAggregationsBuilder(client._transport().jsonpMapper());
+          new ElasticAggregationsBuilder(client._transport().jsonpMapper(), sourceExcludes);
       Map<String, Aggregation> aggregations =
           aggregationsBuilder.buildAggregations(aggregationMetadata.getAggregationTree());
 
@@ -537,8 +538,9 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
     }
 
     try {
+      List<String> sourceExcludes = PrivateSearchFields.sourceExcludes(subjectContext, index, null);
       ElasticAggregationsBuilder aggregationsBuilder =
-          new ElasticAggregationsBuilder(client._transport().jsonpMapper());
+          new ElasticAggregationsBuilder(client._transport().jsonpMapper(), sourceExcludes);
       Map<String, Aggregation> aggregations =
           aggregationsBuilder.buildAggregations(searchAggregation.getAggregationTree());
 

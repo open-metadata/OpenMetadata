@@ -161,14 +161,20 @@ public final class ScopedSearchClient {
     SubjectContext subject = scope.subjectOrNull();
     PrivateSearchFields.refuseQueryReference(subject, index, query);
     PrivateSearchFields.refuseQueryReference(subject, index, filter);
-    return delegate.aggregate(query, index, searchAggregation, filter, subject);
+    PrivateSearchFields.refuseReferences(subject, index, searchAggregation);
+    SearchAggregation safeAggregation =
+        PrivateSearchFields.withTopHitsSourceExcludes(subject, index, searchAggregation);
+    return delegate.aggregate(query, index, safeAggregation, filter, subject);
   }
 
   public DataQualityReport genericAggregation(
       String query, String index, SearchAggregation aggregationMetadata) throws IOException {
     SubjectContext subject = scope.subjectOrNull();
     PrivateSearchFields.refuseQueryReference(subject, index, query);
-    return delegate.genericAggregation(query, index, aggregationMetadata, subject);
+    PrivateSearchFields.refuseReferences(subject, index, aggregationMetadata);
+    SearchAggregation safeAggregation =
+        PrivateSearchFields.withTopHitsSourceExcludes(subject, index, aggregationMetadata);
+    return delegate.genericAggregation(query, index, safeAggregation, subject);
   }
 
   public Response getEntityTypeCounts(SearchRequest request, String index) throws IOException {

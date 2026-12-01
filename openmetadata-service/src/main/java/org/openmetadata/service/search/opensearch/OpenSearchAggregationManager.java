@@ -419,8 +419,9 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
     }
 
     try {
+      List<String> sourceExcludes = PrivateSearchFields.sourceExcludes(subjectContext, index, null);
       OpenAggregationsBuilder aggregationsBuilder =
-          new OpenAggregationsBuilder(client._transport().jsonpMapper());
+          new OpenAggregationsBuilder(client._transport().jsonpMapper(), sourceExcludes);
       Map<String, Aggregation> aggregations =
           aggregationsBuilder.buildAggregations(aggregationMetadata.getAggregationTree());
 
@@ -495,8 +496,9 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
     }
 
     try {
+      List<String> sourceExcludes = PrivateSearchFields.sourceExcludes(subjectContext, index, null);
       OpenAggregationsBuilder aggregationsBuilder =
-          new OpenAggregationsBuilder(client._transport().jsonpMapper());
+          new OpenAggregationsBuilder(client._transport().jsonpMapper(), sourceExcludes);
       Map<String, Aggregation> aggregations =
           aggregationsBuilder.buildAggregations(searchAggregation.getAggregationTree());
 
