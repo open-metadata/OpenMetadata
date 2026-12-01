@@ -153,6 +153,83 @@ class TaskWorkflowHandlerTest {
   }
 
   @Test
+  void anApprovalPostsItsCommentAndThenResolvesTheTask() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenReturn(task);
+
+    resolveStandalone(task, taskRepository, TaskResolutionType.Approved, "An edited description");
+
+    ArgumentCaptor<TaskComment> posted = ArgumentCaptor.forClass(TaskComment.class);
+    var order = Mockito.inOrder(taskRepository);
+    order.verify(taskRepository).addComment(eq(task), posted.capture());
+    order
+        .verify(taskRepository)
+        .resolveTask(eq(task), any(TaskResolution.class), any(), eq("alice"), any());
+    assertEquals(
+        "Resolved with description: An edited description", posted.getValue().getMessage());
+  }
+
+  @Test
+  void aRejectionPostsNoCommentEvenWhenItCarriesAValue() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenReturn(task);
+
+    resolveStandalone(task, taskRepository, TaskResolutionType.Rejected, "An edited description");
+
+    verify(taskRepository, never()).addComment(any(), any());
+    verify(taskRepository)
+        .resolveTask(eq(task), any(TaskResolution.class), any(), eq("alice"), any());
+  }
+
+  @Test
+  void theCommentIsAlreadyPostedWhenTheResolutionThrows() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenThrow(new IllegalStateException("the task could not be saved"));
+
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                resolveStandalone(
+                    task, taskRepository, TaskResolutionType.Approved, "An edited description"));
+
+    assertEquals("the task could not be saved", thrown.getMessage());
+    ArgumentCaptor<TaskComment> posted = ArgumentCaptor.forClass(TaskComment.class);
+    verify(taskRepository).addComment(eq(task), posted.capture());
+    assertEquals(
+        "Resolved with description: An edited description", posted.getValue().getMessage());
+  }
+
+  private static Task standaloneDescriptionTask() {
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withType(TaskEntityType.DescriptionUpdate);
+  }
+
+  private static void resolveStandalone(
+      Task task, TaskRepository taskRepository, TaskResolutionType type, String newValue) {
+    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
+    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("about"));
+    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
+        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+      when(workflowHandler.hasActiveRuntimeTask(task.getId())).thenReturn(false);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      when(taskRepository.getFields(anyString())).thenReturn(fields);
+
+      TaskWorkflowHandler.getInstance()
+          .resolveTask(task, null, type, newValue, null, null, "alice");
+    }
+  }
+
+  @Test
   void testDefaultRuntimeTaskReadinessWaitIsBoundedBelowOneSecond() {
     assertTrue(TaskWorkflowHandler.DEFAULT_RUNTIME_TASK_READINESS_WAIT_MILLIS < 1_000L);
   }

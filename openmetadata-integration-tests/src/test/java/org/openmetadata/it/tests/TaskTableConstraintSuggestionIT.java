@@ -843,6 +843,58 @@ public class TaskTableConstraintSuggestionIT {
   }
 
   @Test
+  void aRejectionStoresNoCommentAndAddsNoConstraint(TestNamespace ns) {
+    Table table = adminTable(ns, "rejectnocomment");
+    Task task =
+        suggest(ns, table, "rejectnocomment", constraint(ConstraintType.UNIQUE, "name"), null);
+    awaitWorkflowTask(task);
+
+    Task rejected =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(TaskEntityStatus.Rejected, stored.getStatus());
+    assertEquals(List.of(), stored.getComments() == null ? List.of() : stored.getComments());
+    assertEquals(List.of(), constraintsOf(table));
+  }
+
+  @Test
+  void approvingADescriptionSuggestionWithAValueStoresItsComment(TestNamespace ns) {
+    Table table = adminTable(ns, "descriptioncomment");
+    Task task =
+        file(
+            ns,
+            table,
+            "descriptioncomment",
+            Map.of(
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", "Orders placed by customers"),
+            null);
+    awaitWorkflowTask(task);
+
+    Task approved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue("An edited description"));
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(
+        List.of("Resolved with value: An edited description"),
+        stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+  }
+
+  @Test
   void theKeysOfAnOpenSuggestionCannotChangeAfterItIsFiled(TestNamespace ns) {
     Table table = ownedTable(ns, "frozen");
     Task task =
