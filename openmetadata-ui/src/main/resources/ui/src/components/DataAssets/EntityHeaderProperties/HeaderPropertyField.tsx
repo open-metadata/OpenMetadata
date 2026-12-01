@@ -55,7 +55,12 @@ const HeaderPropertyField = ({ property }: { property: HeaderProperty }) => {
       gap={1}>
       <Box align="center" className="tw:h-5 tw:min-w-0" gap={1}>
         {isCustomHeaderProperty(property) && (
-          <Dot aria-hidden className="tw:text-utility-purple-500" size="xs" />
+          <Dot
+            aria-hidden
+            className="tw:text-utility-purple-500"
+            data-testid="custom-property-dot"
+            size="xs"
+          />
         )}
         <Typography
           as="span"

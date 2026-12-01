@@ -65,13 +65,17 @@ describe('HeaderPropertyField', () => {
     expect(screen.queryByTestId('edit-owners')).not.toBeInTheDocument();
   });
 
-  it('marks a custom property with a dot', () => {
-    const { container } = render(
+  it('marks only a custom property with a dot', () => {
+    const { rerender } = render(
       <HeaderPropertyField
-        property={property({ customPropertyType: 'String' })}
+        property={property({ customPropertyType: 'String', renderEditor })}
       />
     );
 
-    expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    expect(screen.getByTestId('custom-property-dot')).toBeInTheDocument();
+
+    rerender(<HeaderPropertyField property={property({ renderEditor })} />);
+
+    expect(screen.queryByTestId('custom-property-dot')).not.toBeInTheDocument();
   });
 });
