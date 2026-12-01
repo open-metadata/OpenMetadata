@@ -350,6 +350,42 @@ describe('ContractExecutionChart', () => {
       expect(getAllContractResults).toHaveBeenCalledTimes(2);
     });
 
+    it('shows the results of the latest request when an earlier one resolves after it', async () => {
+      let resolveRunFetch: (value: { data: DataContractResult[] }) => void =
+        jest.fn();
+      const { rerender } = render(
+        <ContractExecutionChart
+          contract={withRun('run-1', ContractExecutionStatus.Running)}
+        />
+      );
+      await waitFor(() => expect(lastChartProps().loading).toBe(false));
+
+      (getAllContractResults as jest.Mock)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveRunFetch = resolve;
+            })
+        )
+        .mockResolvedValueOnce({ data: [mockContractResults[1]] });
+      rerender(
+        <ContractExecutionChart
+          contract={withRun('run-1', ContractExecutionStatus.Success)}
+        />
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('change-date-range'));
+      });
+      await act(async () => {
+        resolveRunFetch({ data: mockContractResults });
+      });
+
+      expect(lastChartProps().data).toEqual(
+        processContractExecutionData([mockContractResults[1]])
+      );
+      expect(lastChartProps().loading).toBe(false);
+    });
+
     it('keeps a custom range when the latest run changes', async () => {
       const { rerender } = render(
         <ContractExecutionChart

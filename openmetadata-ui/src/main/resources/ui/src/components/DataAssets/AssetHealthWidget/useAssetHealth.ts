@@ -96,10 +96,13 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
     contractQuery.isLoading ||
     pipelineQuery.isLoading;
 
-  // The contract query is excluded: an asset without a contract (or whose
-  // contract fails to load) shows the Create CTA row instead.
+  // An asset without a contract is not an error: its query resolves to null
+  // and the contract row offers to create one.
   const isError =
-    pipelineQuery.isError || summaryQuery.isError || incidentsQuery.isError;
+    pipelineQuery.isError ||
+    summaryQuery.isError ||
+    incidentsQuery.isError ||
+    contractQuery.isError;
 
   return { rows, isLoading, isError };
 };

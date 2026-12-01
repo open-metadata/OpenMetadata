@@ -27,6 +27,7 @@ import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
+import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import './contract-tab.less';
@@ -65,6 +66,7 @@ export const ContractTab = () => {
   const { id, name: entityName } = entityData ?? {};
   const {
     data,
+    isError,
     isLoading: isContractLoading,
     refetch,
   } = useEntityDataContract(id, entityType);
@@ -183,7 +185,14 @@ export const ContractTab = () => {
         );
 
       case DataContractTabMode.VIEW:
-        return (
+        // A failed load is not "no contract": offering to add one could create a second.
+        return isError && !contract ? (
+          <div
+            className="tw:relative tw:h-full tw:w-full tw:min-h-90 tw:rounded-xl tw:bg-surface"
+            data-testid="contract-load-error">
+            <SomethingWentWrongPlaceholder onReload={fetchContract} />
+          </div>
+        ) : (
           <ContractDetail
             contract={contract}
             entityId={id ?? ''}
@@ -206,6 +215,7 @@ export const ContractTab = () => {
         );
     }
   }, [
+    isError,
     tabMode,
     contract,
     editedContract,

@@ -25,6 +25,7 @@ const CONTRACT_RUN_FAST_POLL_WINDOW_MS = 5 * 60 * 1000;
 
 // A result can stay Running for good (the DQ pipeline never reports back), so
 // polling gives up after this; a reload still shows whatever it became.
+// ADR:2026-12-01-a-running-data-contract-is-polled-for-at-most-an-hour
 export const CONTRACT_RUN_POLL_LIMIT_MS = 60 * 60 * 1000;
 
 // The header and the Contract tab read one cached contract, so both ask for the

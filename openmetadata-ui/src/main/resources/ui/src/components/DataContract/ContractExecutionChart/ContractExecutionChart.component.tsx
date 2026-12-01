@@ -23,7 +23,7 @@ import {
 import { AxiosError } from 'axios';
 import { isEqual, pick, sortBy } from 'lodash';
 import { DateRangeObject } from 'Models';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ES_MAX_PAGE_SIZE } from '../../../constants/constants';
 import {
@@ -91,19 +91,30 @@ const ContractExecutionChart = ({ contract }: { contract: DataContract }) => {
     defaultRange.initialRange
   );
 
+  // A new run and a range change can each start a fetch; only the latest may land.
+  const latestRequest = useRef(0);
+
   const fetchAllContractResults = async (dateRangeObj: DateRangeObject) => {
+    const request = ++latestRequest.current;
+    const isLatest = () => request === latestRequest.current;
     try {
       setIsLoading(true);
       const results = await getAllContractResults(contract.id, {
         ...pick(dateRangeObj, ['startTs', 'endTs']),
         limit: ES_MAX_PAGE_SIZE,
       });
-      setContractExecutionResultList(sortBy(results.data, 'timestamp'));
+      if (isLatest()) {
+        setContractExecutionResultList(sortBy(results.data, 'timestamp'));
+      }
     } catch (err) {
-      setContractExecutionResultList([]);
-      showErrorToast(err as AxiosError);
+      if (isLatest()) {
+        setContractExecutionResultList([]);
+        showErrorToast(err as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 

@@ -207,7 +207,9 @@ describe('ContractTab', () => {
 
     it('should render no contract state when contract not found', async () => {
       (getContractByEntityId as jest.Mock).mockRejectedValue(
-        new Error('Not found')
+        new AxiosError('Not found', '404', undefined, undefined, {
+          status: 404,
+        } as AxiosError['response'])
       );
 
       renderWithQueryClient(<ContractTab />);
@@ -235,18 +237,19 @@ describe('ContractTab', () => {
       });
     });
 
-    it('should handle API errors gracefully', async () => {
-      const mockError = new Error('API Error');
-      (getContractByEntityId as jest.Mock).mockRejectedValue(mockError);
+    it('shows a load error, not the add-contract state, when the contract fails to load', async () => {
+      (getContractByEntityId as jest.Mock).mockRejectedValue(
+        new AxiosError('Server error', '500', undefined, undefined, {
+          status: 500,
+        } as AxiosError['response'])
+      );
 
       renderWithQueryClient(<ContractTab />);
 
-      await waitFor(() => {
-        expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
-      });
-
-      // Should render empty state without crashing
-      expect(screen.getByText('Contract: No Contract')).toBeInTheDocument();
+      expect(
+        await screen.findByTestId('contract-load-error')
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('contract-detail')).not.toBeInTheDocument();
     });
   });
 
@@ -585,7 +588,9 @@ describe('ContractTab', () => {
   describe('Permissions', () => {
     it('should pass hasEditPermission=false when no contract and dataContract resource lacks Create', async () => {
       (getContractByEntityId as jest.Mock).mockRejectedValue(
-        new Error('Not found')
+        new AxiosError('Not found', '404', undefined, undefined, {
+          status: 404,
+        } as AxiosError['response'])
       );
       jest
         .requireMock('../../../context/PermissionProvider/PermissionProvider')
@@ -607,7 +612,9 @@ describe('ContractTab', () => {
 
     it('should pass hasEditPermission=true when no contract and dataContract resource has Create', async () => {
       (getContractByEntityId as jest.Mock).mockRejectedValue(
-        new Error('Not found')
+        new AxiosError('Not found', '404', undefined, undefined, {
+          status: 404,
+        } as AxiosError['response'])
       );
       jest
         .requireMock('../../../context/PermissionProvider/PermissionProvider')
