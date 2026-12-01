@@ -26,7 +26,7 @@ from typing import Any
 from metadata.data_quality.processor.test_case_runner import resolve_column_path
 from metadata.domain.table_reference import TableReference
 from metadata.entity_resolution.table_binding import TableLookup
-from metadata.entity_resolution.table_search import get_table_binding_resolution
+from metadata.entity_resolution.table_search import get_database_service_type, get_table_binding_resolution
 from metadata.generated.schema.api.data.createMetric import CreateMetricRequest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
@@ -52,6 +52,7 @@ from metadata.generated.schema.entity.data.table import (
     Table,
 )
 from metadata.generated.schema.entity.domains.dataProduct import DataProduct
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -204,6 +205,23 @@ class DbtSource(DbtServiceSource):
             for catalog, database in (self.source_config.catalogMapping or {}).items()
             if catalog and database
         }
+
+    @cached_property
+    def lineage_connection_type(self) -> str:
+        # The server returns a service connection only to bots and to users who can edit the
+        # service, so a run with a personal token may have none; serviceType names the same dialect
+        connection_config = self.config.serviceConnection.root.config if self.config.serviceConnection else None
+        if connection_config is not None and connection_config.type is not None:
+            return str(connection_config.type.value)
+        service_name = self.config.serviceName
+        if not service_name:
+            return ""
+        # Table binding may already have resolved this service. Its cached names are lowercase,
+        # whereas the dialect mapper expects the canonical enum spelling (for example BigQuery).
+        # The shared lookup handles API and transport failures; cache its miss for this dbt source
+        # too, so a failed lookup does not repeat for every model's SQL lineage.
+        service_type = get_database_service_type(self.metadata, service_name)
+        return next((item.value for item in DatabaseServiceType if item.value.lower() == service_type), "")
 
     def _map_catalogs_in_sql(self, sql: str) -> str:
         """
@@ -1675,8 +1693,7 @@ class DbtSource(DbtServiceSource):
                 )
                 query_fqn = ".".join([f'"{i}"' for i in query_fqn.split(".")])
                 query = f"create table {query_fqn} as {self._map_catalogs_in_sql(data_model_link.datamodel.sql.root)}"
-                connection_type = str(self.config.serviceConnection.root.config.type.value)
-                dialect = ConnectionTypeDialectMapper.dialect_of(connection_type)
+                dialect = ConnectionTypeDialectMapper.dialect_of(self.lineage_connection_type)
                 lineages = get_lineage_by_query(
                     self.metadata,
                     query=query,
