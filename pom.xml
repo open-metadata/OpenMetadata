@@ -70,7 +70,7 @@
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <mockito.version>5.24.0</mockito.version>
+    <mockito.version>5.25.0</mockito.version>
     <!-- Upgrading slf4j causes dropwizard issues -->
     <slf4j.version>2.0.20</slf4j.version>
     <!-- Version of com.fasterxml.jackson:jackson-bom. Since 2.20 jackson-annotations is
@@ -86,7 +86,7 @@
     <plexus-utils.version>4.2.0</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
          import below and by openmetadata-service's BOM import. -->
-    <awssdk.version>2.59.7</awssdk.version>
+    <awssdk.version>2.59.10</awssdk.version>
     <dropwizard.version>5.0.2</dropwizard.version>
     <dropwizard-jdbi3.version>5.0.2</dropwizard-jdbi3.version>
     <diffMatch.version>1.0</diffMatch.version>
@@ -525,7 +525,7 @@
       <dependency>
         <groupId>org.awaitility</groupId>
         <artifactId>awaitility</artifactId>
-        <version>4.3.0</version>
+        <version>4.4.0</version>
         <scope>test</scope>
       </dependency>
       <dependency>
@@ -1342,7 +1342,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>versions-maven-plugin</artifactId>
-        <version>2.25.2</version>
+        <version>2.25.3</version>
         <configuration>
           <generateBackupPoms>false</generateBackupPoms>
         </configuration>

@@ -14,6 +14,7 @@
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { Operation } from '../generated/entity/policies/policy';
 import {
+  DEFAULT_ENTITY_PERMISSION,
   getPrioritizedEditPermission,
   getPrioritizedViewPermission,
 } from './PermissionsUtils';
@@ -63,7 +64,7 @@ const isViewOperation = (operation: Operation): boolean =>
  * read-only); view and delete flags are not (delete surfaces restore/purge).
  */
 export const getDerivedPermissionFlags = (
-  permissions: OperationPermission,
+  permissions: OperationPermission = DEFAULT_ENTITY_PERMISSION,
   deleted = false
 ): DerivedPermissionFlags => {
   // Boolean() is load-bearing: getPrioritizedEditPermission returns
