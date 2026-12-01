@@ -11,6 +11,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { EntityFields } from '../enums/AdvancedSearch.enum';
 import {
   LabelType,
   Language,
@@ -162,3 +163,12 @@ export const METRIC_CHILDREN_PAGE_SIZE = 50;
  * the list page is where a large group is actually explored.
  */
 export const METRIC_HIERARCHY_PEER_LIMIT = 25;
+
+export const METRIC_LISTING_FILTERS = [
+  { label: 'label.owner-plural', key: EntityFields.OWNERS },
+  { label: 'label.domain-plural', key: EntityFields.DOMAINS },
+  { label: 'label.tier', key: EntityFields.TIER },
+  { label: 'label.certification', key: EntityFields.CERTIFICATION },
+  { label: 'label.tag-plural', key: EntityFields.CLASSIFICATION_TAGS },
+  { label: 'label.glossary-term-plural', key: EntityFields.GLOSSARY_TERMS },
+];

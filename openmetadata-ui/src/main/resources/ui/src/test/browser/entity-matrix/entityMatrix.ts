@@ -62,7 +62,7 @@ import {
 } from '../fixtures/entityPage';
 import { GLOSSARY_TERMS, serveGlossary } from '../fixtures/glossary';
 import { Persona, servePersona } from '../fixtures/personas';
-import { serveSearch } from '../fixtures/search';
+import { SearchCorpus, serveSearch } from '../fixtures/search';
 import {
   ALL_COLUMNS,
   ColumnLike,
@@ -488,8 +488,11 @@ export const openPicker = async (trigger: Locator, ready: Locator) => {
   throw new Error('Nothing opened after 4 clicks on the trigger');
 };
 
-export const openOwnerPicker = async (tab: 'Users' | 'Teams') => {
-  await userEvent.click(page.getByTestId('edit-owner'));
+export const openOwnerPicker = async (
+  tab: 'Users' | 'Teams',
+  trigger = 'edit-owner'
+) => {
+  await userEvent.click(page.getByTestId(trigger));
   await userEvent.click(
     page.getByTestId('select-owner-tabs').getByRole('tab', { name: tab })
   );
@@ -519,11 +522,15 @@ const searchLanded = (from: number, index: string, term: string) =>
     .toBe(true);
 
 /**
- * Replaces the owners with `users` through the picker, as a user would; with
- * `clear: false`, adds them to the owners already picked.
+ * Replaces the owners with `users` through the picker `trigger` opens, as a
+ * user would; with `clear: false`, adds them to the owners already picked.
  */
-export const setUserOwners = async (users: typeof USERS, clear = true) => {
-  await openOwnerPicker('Users');
+export const setUserOwners = async (
+  users: typeof USERS,
+  clear = true,
+  trigger?: string
+) => {
+  await openOwnerPicker('Users', trigger);
   if (clear) {
     await userEvent.click(usersPanel().getByTestId('clear-all-button'));
   }
@@ -898,13 +905,11 @@ export interface EntityPage {
 }
 
 /**
- * Serves `config`'s entity and everything its page calls, with permissions
- * answered for `persona`, then opens the page signed in as that persona.
+ * Serves what the owner, tag, tier, certification, glossary, domain and data
+ * product pickers read, plus `corpus` (e.g. the page's own search results),
+ * and records every search for the picker steps above to wait on.
  */
-export const mountEntityPage = async (
-  config: PageConfig,
-  persona: Persona
-): Promise<EntityPage> => {
+export const servePickers = (corpus: SearchCorpus = {}) => {
   serveSeededEntityRules();
   serveTiers();
   searches = serveSearch({
@@ -912,10 +917,24 @@ export const mountEntityPage = async (
     team: TEAMS,
     tag: CLASSIFICATION_TAGS,
     dataProduct: DATA_PRODUCTS,
+    ...corpus,
   });
   serveCertifications(searches);
   serveGlossary();
   serveDomains();
+
+  return searches;
+};
+
+/**
+ * Serves `config`'s entity and everything its page calls, with permissions
+ * answered for `persona`, then opens the page signed in as that persona.
+ */
+export const mountEntityPage = async (
+  config: PageConfig,
+  persona: Persona
+): Promise<EntityPage> => {
+  servePickers();
   const server = serveEntity(config.endpoint, config.make(), {
     ...persona.user,
     type: 'user',
@@ -947,16 +966,26 @@ export const mountEntityPage = async (
 const fqns = (refs: EntityReference[] = []) =>
   refs.map((ref) => ref.fullyQualifiedName);
 
+const shownTreeNodes = () =>
+  page
+    .getByCSS('[data-testid^="tree-node-"]')
+    .elements()
+    .map((node) => node.getAttribute('data-testid'));
+
 /** Picks (or, if picked, un-picks) `domain` in the single-select domain picker. */
-const toggleDomain = async (domain: (typeof DOMAINS)[number]) => {
+export const toggleDomain = async (domain: (typeof DOMAINS)[number]) => {
+  const target = `tree-node-${domain.fullyQualifiedName}`;
   await userEvent.click(page.getByTestId('add-domain'));
   await userEvent.fill(
     page.getByTestId('domain-selectable-tree-search'),
     domain.name
   );
-  await userEvent.click(
-    page.getByTestId(`tree-node-${domain.fullyQualifiedName}`)
-  );
+  // The search runs 300 ms after typing and then replaces the tree with its
+  // hits. The target is in the unfiltered tree too, so a click before the hits
+  // land can hit a node that is about to be replaced, and is lost. Wait until
+  // the tree shows only the hit.
+  await expect.poll(shownTreeNodes).toEqual([target]);
+  await userEvent.click(page.getByTestId(target));
 
   await expect
     .element(page.getByTestId('domain-selectable-tree-search'))
