@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.times;
@@ -35,6 +36,7 @@ import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.storages.SpreadsheetService;
 
 /**
@@ -208,6 +210,32 @@ class UpdatePruneBaselineTest {
     assertTrue(
         removedPaths.isEmpty(), "fetch-then-mutate must not emit remove ops, got: " + removedPaths);
     assertTrue(hasOp(patch, "replace", "/description"));
+  }
+
+  @Test
+  void updateWithoutSnapshotRemovesAFieldClearedOnAServerReturnedEntity() {
+    Spreadsheet stored = serverProjection();
+    stubDefaultGet(stored);
+    ArgumentCaptor<JsonNode> patchCaptor = stubPatch(stored);
+
+    when(httpClient.execute(
+            eq(HttpMethod.GET),
+            eq(BASE_PATH + "/" + ID),
+            isNull(),
+            eq(Spreadsheet.class),
+            any(RequestOptions.class)))
+        .thenReturn(stored);
+
+    // An entity returned by create() carries no snapshot, but it is a full server representation.
+    Spreadsheet created = serverProjection();
+    created.setDisplayName(null);
+    spreadsheets.update(ID, created);
+
+    JsonNode patch = patchCaptor.getValue();
+    assertEquals(
+        List.of("/displayName"),
+        collectOps(patch, "remove"),
+        "clearing a field on a server-returned entity must remove it, and nothing else");
   }
 
   private void stubDefaultGet(Spreadsheet stored) {
