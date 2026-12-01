@@ -603,6 +603,16 @@ class QueryLogSource:
             self._config.result_limit,
         )
 
+    def format_query(self, query: object) -> str:
+        """Unescape the ``\\n`` sequences query logs store for newlines.
+
+        Official ``UsageSource.format_query`` does the same on ``str``.
+        Official ``MysqlUsageSource`` overrides this to decode ``bytes``
+        first; that override must stay on the MySQL usage source only —
+        official lineage does not decode.
+        """
+        return format_query_text(str(query))
+
     def _record_from_row(
         self, row: dict[str, Any], *, from_csv: bool = False
     ) -> TableQueryRecord | None:
@@ -614,7 +624,7 @@ class QueryLogSource:
         raw_query = row.get("query_text")
         if raw_query is None:
             raise WorkflowError("query-log row has no query_text")
-        query_text = format_query_text(str(raw_query))
+        query_text = self.format_query(raw_query)
         if not query_text.strip():
             logger.warning("skipping query-log row with empty query text")
             return None

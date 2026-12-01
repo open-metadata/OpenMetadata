@@ -1037,11 +1037,10 @@ def test_reconcile_skips_count_as_sink_warnings_in_writeback(workflow_config) ->
     workflow_config.lineage = []
     workflow_config.workflow.ingestion_pipeline_fqn = "svc.meta"
     workflow_config.workflow.reconcile_stale = True
-    # The fixture narrows schemas (includeSchemas=["public"]): the
-    # service-scoped schema kind is still gate-skipped (+1). Table and
-    # storedProcedure follow official per-schema deleteStale, so they
-    # stay enabled: the listed table is reconciled, and storedProcedure
-    # has an empty listing (+1 empty skip).
+    # The fixture narrows schemas (includeSchemas=["public"]), which
+    # no longer disables schema reconcile: official mark_schemas_as_deleted
+    # still runs, per listed database. The listed table is reconciled
+    # per-schema. storedProcedure has an empty listing (+1 empty skip).
     workflow_config.source.mark_deleted_schemas = True
     client = ReconcileClient(events, statuses)
     workflow = MetadataWorkflow(
@@ -1051,15 +1050,22 @@ def test_reconcile_skips_count_as_sink_warnings_in_writeback(workflow_config) ->
         sink=RecordingSink(events),
     )
     workflow.execute()
-    assert workflow.sink_status.warnings == 2
+    assert workflow.sink_status.warnings == 1
     assert workflow.source_status.warnings == 0
     assert workflow.processor_status.warnings == 0
     sink_step = statuses[-1]["status"][2]
     assert sink_step["name"] == "Sink"
-    assert sink_step["warnings"] == 2
-    assert [call["path"] for call in client.delete_calls] == ["/v1/tables"]
+    assert sink_step["warnings"] == 1
+    assert [call["path"] for call in client.delete_calls] == [
+        "/v1/tables",
+        "/v1/databaseSchemas",
+    ]
     assert client.delete_calls[0]["scope_entity_type"] == "databaseSchema"
     assert client.delete_calls[0]["scope_fqn"] == "warehouse.analytics.public"
+    assert client.delete_calls[1]["scope_entity_type"] == "database"
+    assert client.delete_calls[1]["scope_fqn"] == "warehouse.analytics"
+    assert client.delete_calls[1]["seen_fqns"] == ["warehouse.analytics.public"]
+    assert "allowEmptySeenFqns" not in client.delete_calls[1]
 
 
 def test_reconcile_empty_listing_counts_as_sink_warning_in_writeback(

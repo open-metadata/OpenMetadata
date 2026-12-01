@@ -41,6 +41,8 @@ from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.lineage.dialect import Dialect
 from smartmetadata_ingestion.records import TableQueryRecord
 from smartmetadata_ingestion.usage.query_log import (
+    QueryLogSource,
+    format_query_text,
     get_query_log_spec,
     load_query_log_specs,
     registered_query_log_engines,
@@ -426,3 +428,34 @@ def test_timescale_source_reads_without_a_time_window() -> None:
     assert len(records) == 1
     assert len(cursor.statements) == 1
     assert "pg_stat_statements" in cursor.statements[0]
+
+def test_mysql_usage_decodes_general_log_blob_and_unescapes_newlines() -> None:
+    # Official MysqlUsageSource.format_query decodes bytes then replaces
+    # \\n (mysql.general_log.argument is MEDIUMBLOB).
+    blob = b"SELECT *\\nFROM shop.orders"
+    cursor = FakeCursor([(blob, *ROW[1:])])
+    source = MysqlUsageSource(_config("mysql-usage"), connect=_factory(cursor))
+    records = list(source.produce())
+    assert len(records) == 1
+    assert records[0].query == "SELECT *\nFROM shop.orders"
+    assert records[0].query.startswith("SELECT")
+
+
+def test_mysql_usage_format_query_matches_official_bytes_and_str() -> None:
+    source = MysqlUsageSource(_config("mysql-usage"), connect=_factory(FakeCursor([])))
+    assert source.format_query(b"SELECT *\\nFROM t") == "SELECT *\nFROM t"
+    assert source.format_query(bytearray(b"SELECT *\\nFROM t")) == "SELECT *\nFROM t"
+    # Official decode(errors="ignore") drops undecodable bytes.
+    assert source.format_query(b"SELECT \xff\\nFROM t") == "SELECT \nFROM t"
+    # Official base UsageSource.format_query: str path replaces \\n.
+    assert source.format_query("SELECT *\\nFROM t") == "SELECT *\nFROM t"
+
+
+def test_shared_query_log_source_does_not_invent_usage_bytes_decode() -> None:
+    # Official lineage has no format_query override. The shared
+    # QueryLogSource default must not port the MySQL usage decode.
+    source = MysqlUsageSource(_config("mysql-usage"), connect=_factory(FakeCursor([])))
+    raw = b"SELECT *\\nFROM t"
+    assert QueryLogSource.format_query(source, raw) == format_query_text(str(raw))
+    assert source.format_query(raw) == "SELECT *\nFROM t"
+    assert QueryLogSource.format_query(source, raw) != source.format_query(raw)

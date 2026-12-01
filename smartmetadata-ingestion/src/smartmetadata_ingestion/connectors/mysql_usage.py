@@ -18,7 +18,11 @@ from smartmetadata_ingestion.connectors.mysql_query_log import (
     mysql_query_log_spec_for_connection,
 )
 from smartmetadata_ingestion.connectors.registry import register_source
-from smartmetadata_ingestion.usage.query_log import ConnectFactory, QueryLogSource
+from smartmetadata_ingestion.usage.query_log import (
+    ConnectFactory,
+    QueryLogSource,
+    format_query_text,
+)
 
 
 @register_source("mysql-usage")
@@ -36,6 +40,16 @@ class MysqlUsageSource(QueryLogSource):
             mysql_engines,
             connect=connect,
         )
+
+    def format_query(self, query: object) -> str:
+        # Official MysqlUsageSource.format_query
+        # (ingestion/src/metadata/ingestion/source/database/mysql/usage.py):
+        #     return query.decode(errors="ignore").replace("\\n", "\n")
+        # Official base UsageSource.format_query handles str the same way
+        # as format_query_text. CSV rows and some drivers arrive as str.
+        if isinstance(query, (bytes, bytearray)):
+            return query.decode(errors="ignore").replace("\\n", "\n")
+        return format_query_text(str(query))
 
     def prepare(self) -> None:
         mysql.run_connection_test(self._config.connection or {})

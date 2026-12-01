@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
-from dataclasses import dataclass
 from typing import Any
 
 from smartmetadata_ingestion.client.rest import (
@@ -74,13 +73,13 @@ def service_family_for_source_type(source_type: str) -> str:
 
 
 # Hierarchy level -> (include-list attribute, exclude-list attribute) on
-# SourceConfig. Schema and database kinds still use service-scoped
-# deleteStale, so an include/exclude at their level (or a database
-# ancestor of schema) narrows them and they must not reconcile
-# service-wide. Table and storedProcedure kinds follow official
-# mark_tables_as_deleted / mark_stored_procedures_as_deleted: one
-# deleteStale per filtered-in databaseSchema. Ancestor schema or
-# database patterns therefore do not disable those kinds.
+# SourceConfig. Official mark_tables / mark_stored_procedures /
+# mark_schemas / mark_databases do not skip when a pattern narrows
+# the listing: filtered-out names are simply absent from the seen
+# set and are soft-deleted when the kind-level set is non-empty.
+# Topic / chart / dashboard / container / pipeline kinds still use
+# these patterns as a listing-completeness gate (outside this
+# database-family alignment).
 _LEVEL_PATTERNS: dict[str, tuple[str, str]] = {
     "table": ("include_tables", "exclude_tables"),
     "schema": ("include_schemas", "exclude_schemas"),
@@ -93,132 +92,21 @@ _LEVEL_PATTERNS: dict[str, tuple[str, str]] = {
     "pipeline": ("include_pipelines", "exclude_pipelines"),
 }
 
-# Kind -> ancestor levels whose narrowing also narrows the kind when
-# the kind is still reconciled at service scope. Table and stored
-# procedure are omitted: official scopes them per databaseSchema, so
-# a schema/database filter does not disable the kind.
-_KIND_ANCESTORS: dict[str, tuple[str, ...]] = {
-    "schema": ("database",),
-}
-
-# Official mark_tables_as_deleted / mark_stored_procedures_as_deleted
-# call deleteStale with scopeEntityType=databaseSchema for each
-# filtered-in schema (ingestion/.../database_service.py). Product
-# must use the same parent scope; a service-wide table deleteStale
-# would be unsafe once schema excludes no longer disable the kind.
+# Official markDeleted scopes for the database family:
+# table / storedProcedure -> one deleteStale per filtered-in databaseSchema
+# schema -> one deleteStale per walked database
+# database -> one service-scoped deleteStale
 _PER_SCHEMA_KINDS = frozenset({"table", "storedProcedure"})
+_PER_DATABASE_KINDS = frozenset({"schema"})
+_DATABASE_FAMILY_KINDS = _PER_SCHEMA_KINDS | _PER_DATABASE_KINDS | frozenset({"database"})
 
 
-@dataclass(frozen=True)
-class _ConnectionScope:
-    """How one source type's connection narrows its listing.
+def _level_narrowing(source: Any, level: str) -> str | None:
+    """Why a non-database-family kind's listing is partial, or `None`.
 
-    ``database_keys``/``schema_keys`` name connection keys whose presence
-    restricts that level's listing to one database/schema (a fallback
-    the connector applies when no explicit include pattern is set).
-    ``database_escape_key`` names a connection key whose truthy value
-    cancels the database narrowing (entry-database readers list every
-    database when it is set). ``single_database`` marks connectors
-    that enumerate exactly one database by construction: their database
-    listing is never service-complete, so the database kind never
-    reconciles for them, while schema/table/procedure listings are
-    complete within that one database (see the remainder note on
-    ``enabled_reconcile_kinds``). A source type absent from
-    ``_CONNECTION_SCOPES`` narrows through patterns only: a new
-    database connector whose connection narrows its listing must add
-    its entry here, or the gate will over-permit its runs.
-    """
-
-    database_keys: tuple[str, ...] = ()
-    database_escape_key: str | None = None
-    schema_keys: tuple[str, ...] = ()
-    single_database: bool = False
-
-
-# Base source type -> connection scope, verified against each
-# connector's selection code (not assumed from the connection shape):
-# Snowflake falls back to connection.database for databases;
-# Databricks/UnityCatalog fall back to connection.catalog; the
-# entry-database readers (MSSQL, Greenplum, Timescale, Redshift) list
-# only connection.database unless ingestAllDatabases is set; the
-# databaseSchema fallback for schemas lives in MySQL (which also
-# accepts the database_schema spelling), MariaDB, Doris, MSSQL,
-# Greenplum, Timescale, Redshift, Databricks, and UnityCatalog.
-# Postgres and Snowflake have no schema fallback; Postgres, MySQL,
-# MariaDB, and Doris enumerate a single database.
-_CONNECTION_SCOPES: dict[str, _ConnectionScope] = {
-    "snowflake": _ConnectionScope(database_keys=("database",)),
-    "databricks": _ConnectionScope(
-        database_keys=("catalog",), schema_keys=("databaseSchema",)
-    ),
-    "unitycatalog": _ConnectionScope(
-        database_keys=("catalog",), schema_keys=("databaseSchema",)
-    ),
-    "mssql": _ConnectionScope(
-        database_keys=("database",),
-        database_escape_key="ingestAllDatabases",
-        schema_keys=("databaseSchema",),
-    ),
-    "greenplum": _ConnectionScope(
-        database_keys=("database",),
-        database_escape_key="ingestAllDatabases",
-        schema_keys=("databaseSchema",),
-    ),
-    "timescale": _ConnectionScope(
-        database_keys=("database",),
-        database_escape_key="ingestAllDatabases",
-        schema_keys=("databaseSchema",),
-    ),
-    "redshift": _ConnectionScope(
-        database_keys=("database",),
-        database_escape_key="ingestAllDatabases",
-        schema_keys=("databaseSchema",),
-    ),
-    "mysql": _ConnectionScope(
-        schema_keys=("databaseSchema", "database_schema"), single_database=True
-    ),
-    "mariadb": _ConnectionScope(schema_keys=("databaseSchema",), single_database=True),
-    "doris": _ConnectionScope(schema_keys=("databaseSchema",), single_database=True),
-    "postgres": _ConnectionScope(single_database=True),
-}
-
-
-def _connection_value_present(value: Any) -> bool:
-    if value is None or value is False:
-        return False
-    if isinstance(value, str):
-        return bool(value.strip())
-    return bool(value)
-
-
-def _connection_narrows_level(
-    scope: _ConnectionScope, connection: dict[str, Any], level: str
-) -> bool:
-    """Whether the connection restricts ``level`` to one parent."""
-    if level == "database":
-        keys, escape_key = scope.database_keys, scope.database_escape_key
-    elif level == "schema":
-        keys, escape_key = scope.schema_keys, None
-    else:
-        return False
-    if escape_key is not None and _connection_value_present(connection.get(escape_key)):
-        return False
-    return any(_connection_value_present(connection.get(key)) for key in keys)
-
-
-def _level_narrowing(
-    source: Any,
-    level: str,
-    connection: dict[str, Any],
-    scope: _ConnectionScope | None,
-) -> str | None:
-    """Why ``level``'s listing is partial, or ``None`` when complete.
-
-    An include pattern, an exclude pattern, or a
-    connection-implied scope each narrows the level. There is no
-    default exclusion to carve out: ``SourceConfig.exclude_schemas``
-    defaults to an empty list, so any exclude entry — a system-schema
-    name included — narrows.
+    An include or exclude pattern on that kind narrows it. Database-family
+    kinds do not call this: official mark_* has no listing-completeness
+    gate. `SourceConfig.exclude_schemas` defaults to an empty list.
     """
     include_attr, exclude_attr = _LEVEL_PATTERNS[level]
     if getattr(source, include_attr, None):
@@ -226,72 +114,74 @@ def _level_narrowing(
     excludes = list(getattr(source, exclude_attr, None) or [])
     if excludes:
         return "exclude pattern"
-    if scope is not None and _connection_narrows_level(scope, connection, level):
-        return "connection scope"
     return None
 
 
 def enabled_reconcile_kinds(source: Any, *, skipped: list[str] | None = None) -> frozenset[str]:
-    """The kinds this run may reconcile: flag on AND listing complete.
+    """The kinds this run may reconcile when the official `markDeleted*` flag is on.
 
-    A kind reconciles only when its own ``markDeleted*`` flag is true
-    AND its *own-level* listing is complete enough for the scope
-    ``reconcile_stale`` will use. A toggle that suppresses part of the
-    kind (``includeTables``/``includeViews`` off leaves views or
-    tables out of the seen set) still disables table/procedure
-    reconcile: the seen set would be missing a subset of the kind.
-    The same is true of an include/exclude pattern on the kind
-    itself. Schema and database kinds are still service-scoped, so a
-    schema/database include, exclude, or connection-implied scope
-    still disables those kinds.
+    Table, storedProcedure, schema, and database follow official
+    `mark_tables_as_deleted` / `mark_stored_procedures_as_deleted` /
+    `mark_schemas_as_deleted` / `mark_databases_as_deleted`: those
+    functions run whenever their flag is true. Official listing already
+    omits names that fail the corresponding filter pattern (and tables,
+    views, or procedures excluded by `includeTables` / `includeViews`
+    / `includeStoredProcedures`). Only listed names enter the official
+    source state. Official still calls `deleteStale` with that
+    (possibly partial) seen set, so a filtered-out table, view,
+    procedure, schema, or database is soft-deleted when the kind-level
+    seen set is non-empty. This gate must not invent a skip for those
+    own-level patterns, inclusion toggles, ancestor patterns, connection
+    scope, or single-database connectors.
 
-    Table and storedProcedure follow official
-    ``mark_tables_as_deleted`` / ``mark_stored_procedures_as_deleted``:
-    ``reconcile_stale`` issues one ``deleteStale`` per seen parent
-    ``databaseSchema``. A schema or database filter, or a
-    connection-implied parent scope, therefore must not disable those
-    kinds — official still marks deleted tables inside the schemas
-    the run listed. Flag-on kinds excluded by the gate are appended
-    to ``skipped`` when provided (one entry per kind) so the workflow
-    can count them as sink-step warnings (C-11/B-4); kinds whose flag
-    is off are never reported — reconcile was never requested for
-    them.
+    `reconcile_stale` issues official-scoped calls:
+
+    - table / storedProcedure: one `deleteStale` per listed
+      `databaseSchema` (including a schema with zero children this
+      run), full kind-level seen set.
+    - schema: one `deleteStale` per listed `database` (including a
+      database with zero schemas this run), full kind-level schema seen
+      set, matching official `params={"database": database_fqn}`.
+    - database: one service-scoped `deleteStale`, matching official
+      `mark_databases_as_deleted`.
+
+    An empty kind-level seen set is still a no-op in `reconcile_stale`
+    (official server `allowEmptySeenFqns` defaults to false and is
+    never set).
+
+    Topic / chart / dashboard / container / pipeline kinds still require
+    a complete own-level listing. Flag-on kinds excluded by that gate
+    are appended to `skipped` when provided (one entry per kind) so
+    the workflow can count them as sink-step warnings (C-11/B-4); kinds
+    whose flag is off are never reported — reconcile was never
+    requested for them.
 
     Remainder: connectors also hardcode system exclusions (MySQL-family
     schemas, Doris/MSSQL system schemas, system databases/catalogs on
     Snowflake, MSSQL, the Postgres family, and Databricks). Those
     names are treated as non-catalogable. Because table/procedure
-    reconcile is now per listed schema, an entity under a
-    never-listed system schema is left untouched, matching official
-    per-schema ``delete_entity_from_source``. Schema and database
-    kinds remain service-scoped and stay gated when their listing is
-    partial.
+    reconcile is per listed schema, an entity under a never-listed
+    system schema is left untouched, matching official per-schema
+    `delete_entity_from_source`. Schema reconcile is per listed
+    database, so a schema under a never-listed database is likewise
+    left untouched.
     ADR:2026-11-14-agent-capability-batch1
     """
     # Kind -> (flag attribute, suppressing-toggle attributes that must
-    # all be true). Patterns live in _LEVEL_PATTERNS, ancestors in
-    # _KIND_ANCESTORS.
+    # all be true). Official database-family mark_* functions have no
+    # inclusion-toggle skip, so those toggles stay empty. Own-level
+    # patterns for non-database-family kinds live in _LEVEL_PATTERNS.
     completeness: dict[str, tuple[str, tuple[str, ...]]] = {
-        "table": (
-            "mark_deleted_tables",
-            ("include_tables_enabled", "include_views"),
-        ),
+        "table": ("mark_deleted_tables", ()),
         "schema": ("mark_deleted_schemas", ()),
         "database": ("mark_deleted_databases", ()),
-        "storedProcedure": (
-            "mark_deleted_stored_procedures",
-            ("include_stored_procedures_enabled",),
-        ),
+        "storedProcedure": ("mark_deleted_stored_procedures", ()),
         "topic": ("mark_deleted_topics", ()),
         "chart": ("mark_deleted_charts", ()),
         "dashboard": ("mark_deleted_dashboards", ()),
         "container": ("mark_deleted_containers", ()),
         "pipeline": ("mark_deleted_pipelines", ()),
     }
-    scope = _CONNECTION_SCOPES.get(_base_source_type(getattr(source, "type", "")))
-    connection = getattr(source, "connection", None) or {}
-    if not isinstance(connection, dict):
-        connection = {}
     enabled: set[str] = set()
     for kind, (flag, toggles) in completeness.items():
         if not bool(getattr(source, flag, False)):
@@ -304,31 +194,21 @@ def enabled_reconcile_kinds(source: Any, *, skipped: list[str] | None = None) ->
             if skipped is not None:
                 skipped.append(kind)
             continue
-        if kind == "database" and scope is not None and scope.single_database:
-            logger.info(
-                "reconcile skipped for database: single-database source lists "
-                "one database, never the service scope"
-            )
-            if skipped is not None:
-                skipped.append(kind)
-            continue
-        narrowed: tuple[str, str] | None = None
-        for level in (kind, *_KIND_ANCESTORS.get(kind, ())):
-            reason = _level_narrowing(source, level, connection, scope)
+        # Official database-family mark_* do not skip when the listing
+        # is filtered or connection-narrowed. Other families stay gated
+        # when their own-level listing is partial.
+        if kind not in _DATABASE_FAMILY_KINDS:
+            reason = _level_narrowing(source, kind)
             if reason is not None:
-                narrowed = (level, reason)
-                break
-        if narrowed is not None:
-            level, reason = narrowed
-            logger.info(
-                "reconcile skipped for %s: listing narrowed by %s on %s",
-                kind,
-                reason,
-                level,
-            )
-            if skipped is not None:
-                skipped.append(kind)
-            continue
+                logger.info(
+                    "reconcile skipped for %s: listing narrowed by %s on %s",
+                    kind,
+                    reason,
+                    kind,
+                )
+                if skipped is not None:
+                    skipped.append(kind)
+                continue
         enabled.add(kind)
     return frozenset(enabled)
 
@@ -377,21 +257,49 @@ def _summarize_failed_entries(failed: list[Any], *, limit: int = 3) -> str:
     return "; ".join(parts)
 
 
-def _parent_schema_scopes(seen: SeenSet, kind: str) -> dict[str, list[str]]:
-    """Group seen child FQNs by official databaseSchema parent."""
-    grouped: dict[str, list[str]] = {}
+def _listed_schema_scopes(seen: SeenSet, kind: str) -> list[str]:
+    """Official filtered-in schemas for one per-schema delete kind.
+
+    Official ``mark_tables_as_deleted`` / ``mark_stored_procedures_as_deleted``
+    iterate ``_get_filtered_schema_names``, including a schema that listed
+    zero children this run. Product metadata yields a ``SchemaRecord`` for
+    every selected schema before listing children, so ``seen.fqns("schema")``
+    is that set. Parents of seen children are unioned in so a missing schema
+    record cannot drop a schema that still has children of ``kind``.
+    """
+    scopes: set[str] = set(seen.fqns("schema"))
     for fqn in seen.fqns(kind):
         try:
-            parent = parent_fqn(fqn)
+            scopes.add(parent_fqn(fqn))
         except ValueError:
             logger.warning(
                 "reconcile skipped %s FQN with no parent schema: %r",
                 kind,
                 fqn,
             )
-            continue
-        grouped.setdefault(parent, []).append(fqn)
-    return grouped
+    return sorted(scopes)
+
+
+def _listed_database_scopes(seen: SeenSet) -> list[str]:
+    """Official walked databases for per-database schema deleteStale.
+
+    Official ``mark_schemas_as_deleted`` runs once per walked database,
+    including a database that listed zero schemas this run. Product
+    metadata yields a ``DatabaseRecord`` for every selected database
+    before listing schemas, so ``seen.fqns("database")`` is that set.
+    Parents of seen schemas are unioned in so a missing database
+    record cannot drop a database that still has schemas.
+    """
+    scopes: set[str] = set(seen.fqns("database"))
+    for fqn in seen.fqns("schema"):
+        try:
+            scopes.add(parent_fqn(fqn))
+        except ValueError:
+            logger.warning(
+                "reconcile skipped schema FQN with no parent database: %r",
+                fqn,
+            )
+    return sorted(scopes)
 
 
 def _call_delete_stale(
@@ -463,12 +371,20 @@ def reconcile_stale(
 
     Table and storedProcedure kinds, when the workflow scope is a
     databaseService, use official per-schema deleteStale
-    (``scopeEntityType=databaseSchema``, one call per parent schema
-    that listed at least one child). Other kinds keep one service-
-    scoped call. A kind or parent with no seen FQNs is never
-    reconciled — an empty listing cannot be told apart from a listing
-    that never ran, and the server's ``allowEmptySeenFqns`` default
-    (false) is the backstop, never set here. Empty-listing skips are
+    (``scopeEntityType=databaseSchema``, one call per listed schema,
+    including a schema with zero children this run). Schema kinds use
+    official per-database deleteStale (``scopeEntityType=database``,
+    one call per listed database, including a database with zero
+    schemas this run). Each of those calls sends the full kind-level
+    seen set, matching official ``database_source_state`` /
+    ``stored_procedure_source_state`` / ``schema_entity_source_state``.
+    Database and other families keep one service-scoped call. A kind with no seen
+    FQNs is never reconciled — an empty listing cannot be told apart
+    from a listing that never ran, and the server's
+    ``allowEmptySeenFqns`` default (false) is the backstop, never set
+    here (an empty seen set would otherwise no-op at the server, and
+    must not be widened with ``allowEmptySeenFqns=true``). Empty-listing
+    skips are
     appended to ``skipped`` when provided (one entry per kind) so the
     workflow can count them as sink-step warnings (C-11/B-4). Every
     eligible kind is attempted even when an earlier one fails; any
@@ -486,8 +402,9 @@ def reconcile_stale(
         if expected_scope != scope_entity_type or kind not in enabled:
             continue
         if kind in _PER_SCHEMA_KINDS and scope_entity_type == "databaseService":
-            scopes = _parent_schema_scopes(seen, kind)
-            if not scopes:
+            parent_fqns = _listed_schema_scopes(seen, kind)
+            seen_fqns = seen.fqns(kind)
+            if not seen_fqns:
                 logger.info(
                     "reconcile skipped path=%s scope=%s: empty listing (no %s seen)",
                     path,
@@ -497,14 +414,45 @@ def reconcile_stale(
                 if skipped is not None:
                     skipped.append(kind)
                 continue
-            for schema_fqn, child_fqns in scopes.items():
+            for parent_scope in parent_fqns:
                 _call_delete_stale(
                     client,
                     path=path,
                     kind=kind,
-                    scope_fqn=schema_fqn,
+                    scope_fqn=parent_scope,
                     scope_entity_type="databaseSchema",
-                    seen_fqns=child_fqns,
+                    seen_fqns=seen_fqns,
+                    dry_run=dry_run,
+                    results=results,
+                    failures=failures,
+                )
+            continue
+        if kind in _PER_DATABASE_KINDS and scope_entity_type == "databaseService":
+            parent_fqns = _listed_database_scopes(seen)
+            seen_fqns = seen.fqns(kind)
+            # Official still *calls* delete with an empty source state, but
+            # the server no-ops because allowEmptySeenFqns defaults to false.
+            # Skip that empty-kind case client-side (same deletion outcome).
+            # When the kind-level seen set is non-empty, also iterate
+            # databases that listed zero schemas this run.
+            if not seen_fqns:
+                logger.info(
+                    "reconcile skipped path=%s scope=%s: empty listing (no %s seen)",
+                    path,
+                    scope_fqn,
+                    kind,
+                )
+                if skipped is not None:
+                    skipped.append(kind)
+                continue
+            for database_fqn in parent_fqns:
+                _call_delete_stale(
+                    client,
+                    path=path,
+                    kind=kind,
+                    scope_fqn=database_fqn,
+                    scope_entity_type="database",
+                    seen_fqns=seen_fqns,
                     dry_run=dry_run,
                     results=results,
                     failures=failures,

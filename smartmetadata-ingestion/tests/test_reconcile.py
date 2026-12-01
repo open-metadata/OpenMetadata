@@ -196,36 +196,41 @@ def test_enabled_kinds_follow_schema_defaults() -> None:
     }
 
 
-def test_enabled_kinds_skip_narrowed_listings() -> None:
-    assert "table" not in enabled_reconcile_kinds(
-        _source(include_tables=["^orders$"])
+def test_enabled_kinds_table_filters_do_not_skip_table_reconcile() -> None:
+    # Official mark_* still runs when the corresponding filter pattern
+    # is set. Filtered-out names are absent from the seen set, not
+    # skipped at the kind gate.
+    assert "table" in enabled_reconcile_kinds(_source(include_tables=["^orders$"]))
+    assert "table" in enabled_reconcile_kinds(_source(exclude_tables=["^tmp_"]))
+    assert "storedProcedure" in enabled_reconcile_kinds(
+        _source(include_stored_procedures=["^sp_keep$"])
     )
-    assert "table" not in enabled_reconcile_kinds(_source(exclude_tables=["^tmp_"]))
-    assert "schema" not in enabled_reconcile_kinds(
+    assert "storedProcedure" in enabled_reconcile_kinds(
+        _source(exclude_stored_procedures=["^sp_tmp_"])
+    )
+    assert "schema" in enabled_reconcile_kinds(
         _source(mark_deleted_schemas=True, include_schemas=["public"])
     )
-    assert "database" not in enabled_reconcile_kinds(
+    assert "database" in enabled_reconcile_kinds(
         _source(mark_deleted_databases=True, exclude_databases=["scratch"])
     )
 
 
 def test_enabled_kinds_empty_default_excludes_do_not_narrow() -> None:
-    # P-1: SourceConfig.exclude_schemas defaults to an empty list — the
-    # old default system-schema excludes are gone, so the default run
-    # lists every schema and schemas reconcile under it.
+    # P-1: SourceConfig.exclude_schemas defaults to an empty list.
+    # Official mark_schemas_as_deleted still runs when an explicit
+    # schema exclude is set: schema deleteStale is per listed
+    # database, and excluded names are simply absent from seenFqns.
     source = _source(mark_deleted_schemas=True)
     assert source.exclude_schemas == []
     assert "schema" in enabled_reconcile_kinds(source)
-    # An explicit exclude of exactly the old default names IS a
-    # narrowing now: the run never listed those schemas, so reconciling
-    # them service-wide would delete live entities it never saw.
-    assert "schema" not in enabled_reconcile_kinds(
+    assert "schema" in enabled_reconcile_kinds(
         _source(
             mark_deleted_schemas=True,
             exclude_schemas=["information_schema", "pg_catalog", "pg_toast"],
         )
     )
-    assert "schema" not in enabled_reconcile_kinds(
+    assert "schema" in enabled_reconcile_kinds(
         _source(
             mark_deleted_schemas=True,
             exclude_schemas=["information_schema", "pg_catalog", "pg_toast", "archive"],
@@ -233,23 +238,27 @@ def test_enabled_kinds_empty_default_excludes_do_not_narrow() -> None:
     )
 
 
-def test_enabled_kinds_skip_suppressed_listings() -> None:
-    # includeTables=false leaves tables out of the seen set, and
-    # includeViews=false leaves views (table-kind entities) out: either
-    # makes the table listing partial.
-    assert "table" not in enabled_reconcile_kinds(_source(include_tables_enabled=False))
-    assert "table" not in enabled_reconcile_kinds(_source(include_views=False))
-    assert "storedProcedure" not in enabled_reconcile_kinds(
+def test_enabled_kinds_include_toggles_do_not_skip_table_reconcile() -> None:
+    # Official mark_tables_as_deleted / mark_stored_procedures_as_deleted
+    # do not inspect includeTables / includeViews / includeStoredProcedures.
+    # Omitted names are simply absent from the seen set; an empty listing
+    # is a no-op later in reconcile_stale, not a kind-level skip here.
+    assert "table" in enabled_reconcile_kinds(_source(include_tables_enabled=False))
+    assert "table" in enabled_reconcile_kinds(_source(include_views=False))
+    assert "table" in enabled_reconcile_kinds(
+        _source(include_tables_enabled=False, include_views=False)
+    )
+    assert "storedProcedure" in enabled_reconcile_kinds(
         _source(include_stored_procedures_enabled=False)
     )
 
 
-def test_enabled_kinds_skip_ancestor_pattern_narrowing() -> None:
-    # Schema and database kinds stay gated: they are still
-    # service-scoped. Table and storedProcedure follow official
-    # per-schema deleteStale, so a schema/database include or exclude
-    # (including official MySQL system-schema excludes) must not
-    # disable those kinds.
+def test_enabled_kinds_database_family_filters_do_not_skip_markdeleted() -> None:
+    # Official mark_* still runs when a database or schema include or
+    # exclude is set. Table/procedure stay per-schema; schema is
+    # per-database; database is service-scoped. A schema/database
+    # filter (including official MySQL system-schema excludes) must
+    # not disable any of those kinds.
     narrowed = _source(
         mark_deleted_schemas=True,
         mark_deleted_databases=True,
@@ -257,6 +266,8 @@ def test_enabled_kinds_skip_ancestor_pattern_narrowing() -> None:
     )
     assert enabled_reconcile_kinds(narrowed) == {
         "table",
+        "schema",
+        "database",
         "storedProcedure",
         "topic",
         "chart",
@@ -268,7 +279,7 @@ def test_enabled_kinds_skip_ancestor_pattern_narrowing() -> None:
     assert "storedProcedure" in enabled_reconcile_kinds(
         _source(exclude_databases=["scratch"])
     )
-    assert "schema" not in enabled_reconcile_kinds(
+    assert "schema" in enabled_reconcile_kinds(
         _source(mark_deleted_schemas=True, include_databases=["^db1$"])
     )
     assert "table" in enabled_reconcile_kinds(_source(include_schemas=["^public$"]))
@@ -281,11 +292,10 @@ def test_enabled_kinds_skip_ancestor_pattern_narrowing() -> None:
 
 
 def test_enabled_kinds_narrowing_does_not_flow_downward() -> None:
-    # Narrowing flows from ancestors to descendants only: a schema
-    # pattern leaves the database listing complete, and a table
-    # pattern leaves schemas and procedures complete. The database
-    # case needs a multi-database type: single-database sources gate
-    # the database kind structurally, whatever the patterns say.
+    # A schema pattern must not disable database or table reconcile,
+    # and a table pattern must not disable schema or procedure
+    # reconcile. Official mark_databases_as_deleted still runs on
+    # single-database sources when the flag is on.
     source = _source(
         type="snowflake",
         connection={},
@@ -298,7 +308,7 @@ def test_enabled_kinds_narrowing_does_not_flow_downward() -> None:
         mark_deleted_schemas=True, include_tables=["^orders$"]
     )
     kinds = enabled_reconcile_kinds(source)
-    assert "table" not in kinds
+    assert "table" in kinds
     assert "schema" in kinds
     assert "storedProcedure" in kinds
 
@@ -332,12 +342,14 @@ def test_enabled_kinds_empty_default_excludes_do_not_narrow_descendants() -> Non
         ("mssql", {"database": "db1", "ingestAllDatabases": False}),
     ],
 )
-def test_enabled_kinds_skip_connection_database_narrowing(
+def test_enabled_kinds_connection_database_narrowing_does_not_skip_markdeleted(
     source_type: str, connection: dict
 ) -> None:
-    # The connection restricts the run to one database (a fallback
-    # include or an entry-database reader), so no database-family kind
-    # reconciles at service scope.
+    # Official still runs mark_databases_as_deleted / mark_schemas_as_deleted
+    # when the connection lists one database. Filtered-out or unlisted
+    # sibling databases are absent from seenFqns and are soft-deleted
+    # if the flag is on; schema deleteStale is scoped to the listed
+    # database, so other databases' schemas stay out of scope.
     source = _source(
         type=source_type,
         connection=connection,
@@ -346,6 +358,8 @@ def test_enabled_kinds_skip_connection_database_narrowing(
     )
     assert enabled_reconcile_kinds(source) == {
         "table",
+        "schema",
+        "database",
         "storedProcedure",
         "topic",
         "chart",
@@ -387,12 +401,14 @@ def test_enabled_kinds_entry_database_escape_lists_all_databases(source_type: st
         ("unitycatalog", {"databaseSchema": "default"}),
     ],
 )
-def test_enabled_kinds_skip_connection_schema_narrowing(
+def test_enabled_kinds_connection_schema_narrowing_does_not_skip_markdeleted(
     source_type: str, connection: dict
 ) -> None:
-    # The connection restricts the run to one schema: schemas, tables,
-    # and procedures are partial, while the database listing (for
-    # multi-database types) stays complete.
+    # Official get_raw_database_schema_names yields only
+    # connection.databaseSchema when it is set, then
+    # mark_schemas_as_deleted still runs for the current database.
+    # Other schemas in that database are absent from seenFqns and
+    # are soft-deleted if the flag is on.
     source = _source(
         type=source_type,
         connection=connection,
@@ -400,17 +416,17 @@ def test_enabled_kinds_skip_connection_schema_narrowing(
         mark_deleted_databases=True,
     )
     kinds = enabled_reconcile_kinds(source)
-    assert "schema" not in kinds
+    assert "schema" in kinds
     assert "table" in kinds
     assert "storedProcedure" in kinds
-    if source_type in {"mssql", "greenplum", "timescale", "redshift", "databricks", "unitycatalog"}:
-        assert "database" in kinds
+    assert "database" in kinds
 
 
-def test_enabled_kinds_single_database_sources_never_reconcile_databases() -> None:
-    # Postgres/MySQL/MariaDB/Doris enumerate exactly one database, so
-    # the database listing is never service-complete — but the schema,
-    # table, and procedure listings within that database are complete.
+def test_enabled_kinds_single_database_sources_still_reconcile_databases() -> None:
+    # Official CommonDbSource / Postgres default lists one database,
+    # then mark_databases_as_deleted still runs at service scope when
+    # the flag is on. Sibling databases not listed this run are
+    # soft-deleted. Schema reconcile stays enabled as well.
     for source_type in ("postgres", "mysql", "mariadb", "doris"):
         source = _source(
             type=source_type,
@@ -419,24 +435,23 @@ def test_enabled_kinds_single_database_sources_never_reconcile_databases() -> No
             mark_deleted_databases=True,
         )
         kinds = enabled_reconcile_kinds(source)
-        assert "database" not in kinds
+        assert "database" in kinds
         assert "schema" in kinds
         assert "table" in kinds
         assert "storedProcedure" in kinds
 
 
-def test_enabled_kinds_postgres_connection_database_does_not_narrow() -> None:
-    # Postgres has no database/schema connection fallback: the
-    # connection database names its one database, it does not narrow
-    # a wider listing. Only the database kind stays gated (single
-    # database), never the descendants.
+def test_enabled_kinds_postgres_connection_database_does_not_skip_database_kind() -> None:
+    # Official Postgres yields only connection.database when
+    # ingestAllDatabases is false (the default), then still runs
+    # mark_databases_as_deleted if the flag is on.
     source = _source(
         type="postgres",
         connection={"database": "analytics"},
         mark_deleted_databases=True,
     )
     kinds = enabled_reconcile_kinds(source)
-    assert "database" not in kinds
+    assert "database" in kinds
     assert "table" in kinds
     assert "storedProcedure" in kinds
 
@@ -497,13 +512,13 @@ def test_enabled_kinds_reports_gate_skipped_kinds() -> None:
         ),
         skipped=skipped,
     )
-    assert "table" not in enabled
-    assert "schema" not in enabled
+    assert "table" in enabled
+    assert "schema" in enabled
     assert "storedProcedure" in enabled
-    # include_tables still disables the table kind (own-level
-    # listing is partial). A schema include no longer disables
-    # storedProcedure: official reconciles procedures per schema.
-    assert sorted(skipped) == ["schema", "table"]
+    # Official still reconciles tables, procedures, and schemas when
+    # table or schema includes are set. Schema deleteStale is
+    # per-database, so a schema include is not a kind-level skip.
+    assert skipped == []
 
 
 def test_enabled_kinds_does_not_report_flag_off_kinds() -> None:
@@ -554,8 +569,11 @@ def test_reconcile_stale_tables_use_official_per_schema_scope() -> None:
         "svc.db.aetherforge",
         "svc.db.nova_commerce",
     ]
-    assert calls[0]["seen_fqns"] == ["svc.db.aetherforge.kept"]
-    assert calls[1]["seen_fqns"] == ["svc.db.nova_commerce.orders"]
+    # Official passes the full database_source_state into every
+    # per-schema deleteStale, not a per-parent subset.
+    full_seen = ["svc.db.aetherforge.kept", "svc.db.nova_commerce.orders"]
+    assert calls[0]["seen_fqns"] == full_seen
+    assert calls[1]["seen_fqns"] == full_seen
 
 
 def test_mysql_system_schema_excludes_enable_table_reconcile() -> None:
@@ -574,3 +592,323 @@ def test_mysql_system_schema_excludes_enable_table_reconcile() -> None:
     assert "table" in enabled_reconcile_kinds(source)
     assert "storedProcedure" in enabled_reconcile_kinds(source)
 
+
+
+def test_reconcile_stale_soft_deletes_emptied_schema_when_siblings_have_tables() -> None:
+    # Official mark_tables_as_deleted iterates filtered-in schemas,
+    # including a schema that listed zero tables this run, and passes
+    # the full database_source_state. Sibling tables keep seenFqns
+    # non-empty, so leftover tables in the emptied schema are
+    # soft-deleted. allowEmptySeenFqns is not set.
+    client = FakeClient()
+    seen = _seen(
+        table={"svc.db.nova_commerce.orders"},
+        schema={"svc.db.aetherforge", "svc.db.nova_commerce"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"table"},
+    )
+    assert [item["path"] for item in results] == ["/v1/tables", "/v1/tables"]
+    calls = sorted(client.calls, key=lambda c: c["scope_fqn"])
+    assert [c["scope_entity_type"] for c in calls] == [
+        "databaseSchema",
+        "databaseSchema",
+    ]
+    assert [c["scope_fqn"] for c in calls] == [
+        "svc.db.aetherforge",
+        "svc.db.nova_commerce",
+    ]
+    full_seen = ["svc.db.nova_commerce.orders"]
+    assert calls[0]["seen_fqns"] == full_seen
+    assert calls[1]["seen_fqns"] == full_seen
+    for call in calls:
+        assert "allow_empty_seen_fqns" not in call
+        assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_soft_deletes_emptied_schema_procedures_with_siblings() -> None:
+    # Official mark_stored_procedures_as_deleted uses the same
+    # filtered-schema iteration and full stored_procedure_source_state.
+    client = FakeClient()
+    seen = _seen(
+        storedProcedure={"svc.db.nova_commerce.sp_keep"},
+        schema={"svc.db.aetherforge", "svc.db.nova_commerce"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"storedProcedure"},
+    )
+    assert [item["path"] for item in results] == [
+        "/v1/storedProcedures",
+        "/v1/storedProcedures",
+    ]
+    calls = sorted(client.calls, key=lambda c: c["scope_fqn"])
+    assert [c["scope_fqn"] for c in calls] == [
+        "svc.db.aetherforge",
+        "svc.db.nova_commerce",
+    ]
+    full_seen = ["svc.db.nova_commerce.sp_keep"]
+    assert calls[0]["seen_fqns"] == full_seen
+    assert calls[1]["seen_fqns"] == full_seen
+
+
+def test_reconcile_stale_skips_last_table_in_the_only_schema() -> None:
+    # Official keep: allowEmptySeenFqns stays false. When the only
+    # listed schema has no remaining tables, seenFqns is empty and
+    # the server would no-op. Product skips client-side and must not
+    # set the flag. DROP of one of several tables in the same schema
+    # is still covered by test_reconcile_stale_calls_only_enabled_kinds
+    # and the multi-table per-schema test above.
+    client = FakeClient()
+    skipped: list[str] = []
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=_seen(schema={"svc.db.public"}),
+        enabled_kinds={"table"},
+        skipped=skipped,
+    )
+    assert results == []
+    assert client.calls == []
+    assert skipped == ["table"]
+
+
+def test_reconcile_stale_soft_deletes_tables_filtered_out_by_include_exclude() -> None:
+    # Official mark_tables_as_deleted runs when tableFilterPattern is
+    # set. Only listed tables enter database_source_state; filtered-out
+    # names are absent from seenFqns, so a non-empty kind-level set
+    # soft-deletes them. allowEmptySeenFqns stays unset.
+    source = _source(include_tables=["^orders$"], exclude_tables=["^tmp_"])
+    assert "table" in enabled_reconcile_kinds(source)
+    client = FakeClient()
+    seen = _seen(
+        table={"svc.db.public.orders"},
+        schema={"svc.db.public"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"table"},
+    )
+    assert [item["path"] for item in results] == ["/v1/tables"]
+    assert len(client.calls) == 1
+    call = client.calls[0]
+    assert call["scope_entity_type"] == "databaseSchema"
+    assert call["scope_fqn"] == "svc.db.public"
+    assert call["seen_fqns"] == ["svc.db.public.orders"]
+    assert "svc.db.public.tmp_orders" not in call["seen_fqns"]
+    assert "allow_empty_seen_fqns" not in call
+    assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_soft_deletes_omitted_views_when_tables_were_listed() -> None:
+    # Official includeViews=false omits views from get_tables_name_and_type,
+    # so they never enter database_source_state. mark_tables_as_deleted
+    # still runs; if some tables were listed, omitted views are stale.
+    source = _source(include_views=False)
+    assert "table" in enabled_reconcile_kinds(source)
+    client = FakeClient()
+    seen = _seen(
+        table={"svc.db.public.orders"},
+        schema={"svc.db.public"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"table"},
+    )
+    assert [item["path"] for item in results] == ["/v1/tables"]
+    call = client.calls[0]
+    assert call["scope_entity_type"] == "databaseSchema"
+    assert call["scope_fqn"] == "svc.db.public"
+    assert call["seen_fqns"] == ["svc.db.public.orders"]
+    assert "svc.db.public.orders_v" not in call["seen_fqns"]
+    assert "allow_empty_seen_fqns" not in call
+    assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_empty_listing_when_include_tables_and_views_off_is_noop() -> None:
+    # Official includeTables=false and includeViews=false leaves
+    # database_source_state empty. Official still calls deleteStale;
+    # the server no-ops because allowEmptySeenFqns defaults to false.
+    # Product skips the call client-side and must not set the flag.
+    source = _source(include_tables_enabled=False, include_views=False)
+    assert "table" in enabled_reconcile_kinds(source)
+    client = FakeClient()
+    skipped: list[str] = []
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=_seen(schema={"svc.db.public"}),
+        enabled_kinds={"table"},
+        skipped=skipped,
+    )
+    assert results == []
+    assert client.calls == []
+    assert skipped == ["table"]
+
+
+def test_reconcile_stale_schemas_use_official_per_database_scope() -> None:
+    # Official mark_schemas_as_deleted calls deleteStale once per
+    # walked database, not once for the whole databaseService, and
+    # passes the full schema_entity_source_state.
+    client = FakeClient()
+    seen = _seen(
+        schema={"svc.db1.public", "svc.db2.sales"},
+        database={"svc.db1", "svc.db2"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"schema"},
+    )
+    assert [item["path"] for item in results] == [
+        "/v1/databaseSchemas",
+        "/v1/databaseSchemas",
+    ]
+    calls = sorted(client.calls, key=lambda c: c["scope_fqn"])
+    assert [c["scope_entity_type"] for c in calls] == ["database", "database"]
+    assert [c["scope_fqn"] for c in calls] == ["svc.db1", "svc.db2"]
+    full_seen = ["svc.db1.public", "svc.db2.sales"]
+    assert calls[0]["seen_fqns"] == full_seen
+    assert calls[1]["seen_fqns"] == full_seen
+    for call in calls:
+        assert "allow_empty_seen_fqns" not in call
+        assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_soft_deletes_schemas_filtered_out_by_include_exclude() -> None:
+    # Official mark_schemas_as_deleted runs when schemaFilterPattern
+    # is set. Only listed schemas enter the seen set; filtered-out
+    # names are stale inside each listed database when the kind-level
+    # set is non-empty.
+    source = _source(mark_deleted_schemas=True, include_schemas=["^public$"])
+    assert "schema" in enabled_reconcile_kinds(source)
+    client = FakeClient()
+    seen = _seen(
+        schema={"svc.db.public"},
+        database={"svc.db"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"schema"},
+    )
+    assert [item["path"] for item in results] == ["/v1/databaseSchemas"]
+    call = client.calls[0]
+    assert call["scope_entity_type"] == "database"
+    assert call["scope_fqn"] == "svc.db"
+    assert call["seen_fqns"] == ["svc.db.public"]
+    assert "svc.db.archive" not in call["seen_fqns"]
+    assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_soft_deletes_emptied_database_schemas_when_siblings_have_schemas() -> None:
+    # Official mark_schemas_as_deleted still runs for a walked
+    # database that listed zero schemas this run. Sibling databases
+    # keep the kind-level seen set non-empty, so leftover schemas in
+    # the emptied database are soft-deleted.
+    client = FakeClient()
+    seen = _seen(
+        schema={"svc.db_keep.public"},
+        database={"svc.db_empty", "svc.db_keep"},
+    )
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"schema"},
+    )
+    assert [item["path"] for item in results] == [
+        "/v1/databaseSchemas",
+        "/v1/databaseSchemas",
+    ]
+    calls = sorted(client.calls, key=lambda c: c["scope_fqn"])
+    assert [c["scope_fqn"] for c in calls] == ["svc.db_empty", "svc.db_keep"]
+    assert [c["scope_entity_type"] for c in calls] == ["database", "database"]
+    full_seen = ["svc.db_keep.public"]
+    assert calls[0]["seen_fqns"] == full_seen
+    assert calls[1]["seen_fqns"] == full_seen
+    for call in calls:
+        assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_empty_schema_listing_is_noop() -> None:
+    # Official still calls deleteStale with an empty schema source
+    # state; the server no-ops because allowEmptySeenFqns defaults to
+    # false. Product skips the call client-side and must not set the
+    # flag. A listed database with no schemas, and no sibling schemas
+    # either, is this empty kind-level case.
+    client = FakeClient()
+    skipped: list[str] = []
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=_seen(database={"svc.db"}),
+        enabled_kinds={"schema"},
+        skipped=skipped,
+    )
+    assert results == []
+    assert client.calls == []
+    assert skipped == ["schema"]
+
+
+def test_reconcile_stale_databases_stay_service_scoped_when_filters_set() -> None:
+    # Official mark_databases_as_deleted is service-scoped and still
+    # runs when databaseFilterPattern is set. Only listed databases
+    # enter seenFqns.
+    source = _source(mark_deleted_databases=True, include_databases=["^db_keep$"])
+    assert "database" in enabled_reconcile_kinds(source)
+    client = FakeClient()
+    seen = _seen(database={"svc.db_keep"})
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=seen,
+        enabled_kinds={"database"},
+    )
+    assert [item["path"] for item in results] == ["/v1/databases"]
+    assert len(client.calls) == 1
+    call = client.calls[0]
+    assert call["scope_entity_type"] == "databaseService"
+    assert call["scope_fqn"] == "svc"
+    assert call["seen_fqns"] == ["svc.db_keep"]
+    assert "svc.db_other" not in call["seen_fqns"]
+    assert "allowEmptySeenFqns" not in call
+
+
+def test_reconcile_stale_empty_database_listing_is_noop() -> None:
+    client = FakeClient()
+    skipped: list[str] = []
+    results = reconcile_stale(
+        client,
+        scope_fqn="svc",
+        scope_entity_type="databaseService",
+        seen=_seen(schema={"svc.db.public"}),
+        enabled_kinds={"database"},
+        skipped=skipped,
+    )
+    # A schema record does not fill the database kind seen set.
+    assert results == []
+    assert client.calls == []
+    assert skipped == ["database"]
