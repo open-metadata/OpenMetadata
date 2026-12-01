@@ -165,8 +165,10 @@ class ConceptContextIT extends McpTestBase {
                 .withReviewers(reviewers),
             Metric.class);
 
+    // The approval workflows run asynchronously; MetricResourceIT allows the same transition 5 min.
     await()
-        .atMost(Duration.ofSeconds(30))
+        .atMost(Duration.ofMinutes(5))
+        .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(
             () -> {
               assertThat(

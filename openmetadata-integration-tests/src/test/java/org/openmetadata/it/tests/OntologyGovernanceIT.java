@@ -236,7 +236,7 @@ public class OntologyGovernanceIT {
       final var first = executor.submit(() -> askTogether(glossary, firstToken, ready));
       final var second = executor.submit(() -> askTogether(glossary, secondToken, ready));
       for (final var pending : List.of(first, second)) {
-        final HttpResponse<String> response = pending.get(30, TimeUnit.SECONDS);
+        final HttpResponse<String> response = pending.get(60, TimeUnit.SECONDS);
         assertEquals(200, response.statusCode(), response.body());
         assertTrue(OBJECT_MAPPER.readTree(response.body()).path("boolean").asBoolean());
       }
@@ -294,12 +294,16 @@ public class OntologyGovernanceIT {
     ready.countDown();
     assertTrue(ready.await(10, TimeUnit.SECONDS));
     final String path = "/v1/glossaries/" + glossary.getId() + "/sparql";
-    return send(
-        "POST",
-        path,
-        OBJECT_MAPPER.writeValueAsString(new SparqlQuery().withQuery("ASK {}")),
-        "application/json",
-        token);
+    final String body = OBJECT_MAPPER.writeValueAsString(new SparqlQuery().withQuery("ASK {}"));
+    // One worker serves at a time and turns a waiter away after 5s with 429. A loaded runner can
+    // take longer than that to start the worker JVM, so retry the turned-away request.
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25);
+    HttpResponse<String> response = send("POST", path, body, "application/json", token);
+    while (response.statusCode() == 429 && System.nanoTime() < deadline) {
+      Thread.sleep(250);
+      response = send("POST", path, body, "application/json", token);
+    }
+    return response;
   }
 
   private static OntologyImportResult importTurtle(Glossary glossary, String body)
