@@ -47,6 +47,7 @@ import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.services.connections.database.databricks.PersonalAccessToken;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityMaskException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.secrets.DBSecretsManager;
 import org.openmetadata.service.secrets.SecretsManager;
@@ -60,6 +61,7 @@ class IngestionPipelineBuilderTest {
   private static final String DBT_CA_CERTIFICATE = "dbt-ca-certificate";
   private static final String DBT_CLIENT_CERTIFICATE = "dbt-client-certificate";
   private static final String DBT_CLIENT_KEY = "dbt-client-key";
+  private static final String DBT_S3_SECRET_KEY = "dbt-s3-secret-key";
   private static final String FERNET_KEY = "mFNuF9gyyS4zNItmwvFq8wAf9TUFnNwj6m6pW1P5RjE=";
 
   private List<Key> originalFernetKeys;
@@ -255,6 +257,88 @@ class IngestionPipelineBuilderTest {
     assertTrue(maskedJson.contains(PasswordEntityMasker.PASSWORD_MASK), maskedJson);
     assertEquals(dbtSslConfig(), dbtSslConfig(decrypted));
     assertEquals(dbtSslConfig(), dbtSslConfig(masked));
+  }
+
+  /**
+   * A client that reads a pipeline and writes the same body back sends every source secret as the
+   * mask. Each one must be restored from what is stored, as a PATCH does.
+   */
+  @Test
+  void aPipelineWrittenBackWithItsMasksKeepsEveryStoredSourceSecret() {
+    String testSuite =
+        writtenBackWithItsMasks(testSuitePipeline(mysqlConnection(), databricksConnection()));
+    String dbtHttp = writtenBackWithItsMasks(dbtHttpPipeline());
+    String dbtS3 = writtenBackWithItsMasks(dbtS3Pipeline());
+
+    assertTrue(testSuite.contains(DATABASE_PASSWORD), testSuite);
+    assertTrue(testSuite.contains(DATABRICKS_TOKEN), testSuite);
+    assertTrue(dbtHttp.contains(DBT_CLIENT_KEY), dbtHttp);
+    assertTrue(dbtHttp.contains(DBT_CLIENT_CERTIFICATE), dbtHttp);
+    assertTrue(dbtHttp.contains(DBT_CA_CERTIFICATE), dbtHttp);
+    assertTrue(dbtS3.contains(DBT_S3_SECRET_KEY), dbtS3);
+    for (String written : List.of(testSuite, dbtHttp, dbtS3)) {
+      assertFalse(written.contains(PasswordEntityMasker.PASSWORD_MASK), written);
+    }
+  }
+
+  /** A mask only means "keep the stored secret", so one with nothing stored under it is refused. */
+  @Test
+  void aMaskWithNoStoredSecretToKeepIsRefused() {
+    IngestionPipeline stored = testSuitePipeline(mysqlConnection());
+    dbSecretsManager().encryptIngestionPipeline(stored);
+    Map<String, Object> newConnection = databricksConnection();
+    configOf(newConnection).put("authType", Map.of("token", PasswordEntityMasker.PASSWORD_MASK));
+    IngestionPipeline sentBack = testSuitePipeline(newConnection);
+
+    EntityMaskException refused =
+        assertThrows(
+            EntityMaskException.class,
+            () -> EntityMaskerFactory.getEntityMasker().unmaskIngestionPipeline(sentBack, stored));
+    assertTrue(
+        refused.getMessage().contains("is masked but has no stored value to keep"),
+        refused.getMessage());
+  }
+
+  /**
+   * Stores {@code pipeline}, reads it masked, writes the masked body back as a client would, and
+   * returns what the ingestion bot then reads.
+   */
+  private static String writtenBackWithItsMasks(IngestionPipeline pipeline) {
+    SecretsManager secretsManager = dbSecretsManager();
+    secretsManager.encryptIngestionPipeline(pipeline);
+    String stored = JsonUtils.pojoToJson(pipeline);
+    IngestionPipeline read = JsonUtils.readValue(stored, IngestionPipeline.class);
+    EntityMaskerFactory.getEntityMasker().maskIngestionPipeline(read);
+    IngestionPipeline sentBack =
+        JsonUtils.readValue(JsonUtils.pojoToJson(read), IngestionPipeline.class);
+
+    EntityMaskerFactory.getEntityMasker()
+        .unmaskIngestionPipeline(sentBack, JsonUtils.readValue(stored, IngestionPipeline.class));
+    secretsManager.encryptIngestionPipeline(sentBack);
+    IngestionPipeline botRead =
+        JsonUtils.readValue(JsonUtils.pojoToJson(sentBack), IngestionPipeline.class);
+    secretsManager.decryptIngestionPipeline(botRead);
+    return JsonUtils.pojoToJson(botRead);
+  }
+
+  private static IngestionPipeline dbtS3Pipeline() {
+    Map<String, Object> source = new HashMap<>();
+    source.put("dbtConfigType", "s3");
+    source.put(
+        "dbtSecurityConfig",
+        Map.of(
+            "awsAccessKeyId", "dbt-access-key",
+            "awsSecretAccessKey", DBT_S3_SECRET_KEY,
+            "awsRegion", "us-east-1"));
+    source.put("dbtPrefixConfig", Map.of("dbtBucketName", "dbt-artifacts"));
+    Map<String, Object> config = new HashMap<>();
+    config.put("type", "DBT");
+    config.put("dbtConfigSource", source);
+    return new IngestionPipeline()
+        .withId(UUID.randomUUID())
+        .withName("dbt_s3")
+        .withPipelineType(PipelineType.DBT)
+        .withSourceConfig(new SourceConfig().withConfig(config));
   }
 
   private static SecretsManager dbSecretsManager() {

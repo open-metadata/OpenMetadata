@@ -131,6 +131,7 @@ public class IngestionPipelineResourceIT
   private static final Logger LOG = LoggerFactory.getLogger(IngestionPipelineResourceIT.class);
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
+  private static final String PUT_BACK_DESCRIPTION = "Edited through a PUT of the masked body";
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
   {
@@ -2207,6 +2208,80 @@ public class IngestionPipelineResourceIT
         JsonUtils.convertValue(asBot.getSourceConfig().getConfig(), DbtPipeline.class);
     DbtHttpConfig source = JsonUtils.convertValue(dbt.getDbtConfigSource(), DbtHttpConfig.class);
     return JsonUtils.convertValue(source.getDbtSSLConfig(), ValidateSSLClientConfig.class);
+  }
+
+  /**
+   * A client that reads a pipeline and PUTs the same body back, naming the service by id alone as
+   * SDK clients do, keeps every stored source secret, as a PATCH does.
+   */
+  @Test
+  void test_putOfAPipelineReadMaskedKeepsItsStoredSecrets(final TestNamespace ns) {
+    final String password = "suite-password-" + ns.uniqueShortId();
+    final IngestionPipeline suite =
+        createEntity(testSuitePipelineRequest(ns, mysqlTestSuiteConfig(password)));
+    final ValidateSSLClientConfig sslConfig = dbtSslConfig(ns.uniqueShortId());
+    final IngestionPipeline dbtHttp = createDbtHttpSslPipeline(ns, sslConfig);
+    final String s3Secret = "dbt-s3-secret-" + ns.uniqueShortId();
+    final IngestionPipeline dbtS3 = createDbtPipelineWithSecret(ns, s3Secret);
+
+    for (IngestionPipeline pipeline : List.of(suite, dbtHttp, dbtS3)) {
+      putBackAsRead(pipeline.getId(), readMasked(pipeline.getId()).getSourceConfig());
+    }
+
+    assertTrue(botPipelineJson(suite.getId()).contains(password), "test suite password kept");
+    assertEquals(sslConfig, botDbtSslConfig(dbtHttp.getId()));
+    assertTrue(botPipelineJson(dbtS3.getId()).contains(s3Secret), "dbt S3 secret kept");
+    assertEquals(PUT_BACK_DESCRIPTION, readMasked(dbtS3.getId()).getDescription());
+  }
+
+  /** A PUT sending a mask where nothing is stored is refused rather than storing the mask. */
+  @Test
+  void test_putOfAMaskWithNoStoredSecretIsRefused(final TestNamespace ns) {
+    final IngestionPipeline suite =
+        createEntity(
+            testSuitePipelineRequest(
+                ns, mysqlTestSuiteConfig("suite-password-" + ns.uniqueShortId())));
+    final TestSuitePipeline renamed =
+        JsonUtils.convertValue(
+            readMasked(suite.getId()).getSourceConfig().getConfig(), TestSuitePipeline.class);
+    renamed.getServiceConnections().getFirst().setServiceName("suite_mysql_renamed");
+
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> putBackAsRead(suite.getId(), new SourceConfig().withConfig(renamed)));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(
+        refused.getMessage().contains("is masked but has no stored value to keep"),
+        refused.getMessage());
+  }
+
+  private static IngestionPipeline readMasked(final UUID pipelineId) {
+    return SdkClients.adminClient().ingestionPipelines().get(pipelineId);
+  }
+
+  private static void putBackAsRead(final UUID pipelineId, final SourceConfig sourceConfig) {
+    final IngestionPipeline masked = readMasked(pipelineId);
+    final CreateIngestionPipeline putRequest =
+        new CreateIngestionPipeline()
+            .withName(masked.getName())
+            .withPipelineType(masked.getPipelineType())
+            .withDescription(PUT_BACK_DESCRIPTION)
+            .withService(
+                new EntityReference()
+                    .withId(masked.getService().getId())
+                    .withType(masked.getService().getType()))
+            .withSourceConfig(sourceConfig)
+            .withAirflowConfig(masked.getAirflowConfig());
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, INGESTION_PIPELINES_PATH, putRequest, IngestionPipeline.class);
+  }
+
+  private static String botPipelineJson(final UUID pipelineId) {
+    return SdkClients.ingestionBotClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.GET, INGESTION_PIPELINES_PATH + "/" + pipelineId, null);
   }
 
   private IngestionPipeline createDbtPipelineWithSecret(TestNamespace ns, String secret) {

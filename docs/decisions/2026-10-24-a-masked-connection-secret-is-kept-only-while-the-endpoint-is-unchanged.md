@@ -1,9 +1,9 @@
 # A masked connection secret is restored only while the connection still points at the same endpoint
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-24 (initial); v2 2026-10-24 (fail-closed: exempt known-safe fields rather than enumerate endpoint fields); v3 2026-10-30 (ingestion pipeline sources); v4 2026-10-30 (a storage manifest no schema matches); v5 2026-11-03 (typed-over password-map entries count as retargets); v6 2026-11-06 (declared map keys rotate like scalar secrets); v7 2026-11-25 (test suite service connections: retarget guard, serviceName identity, and fail-closed typing)
+- **Revisions:** v1 2026-10-24 (initial); v2 2026-10-24 (fail-closed: exempt known-safe fields rather than enumerate endpoint fields); v3 2026-10-30 (ingestion pipeline sources); v4 2026-10-30 (a storage manifest no schema matches); v5 2026-11-03 (typed-over password-map entries count as retargets); v6 2026-11-06 (declared map keys rotate like scalar secrets); v7 2026-11-25 (test suite service connections: retarget guard, serviceName identity, and fail-closed typing; a PUT keeps masked pipeline secrets as a PATCH does)
 - **Deciders:** backend security
-- **Guard:** `ConnectionSecretsGuardTest`; `IngestionPipelineBuilderTest`; `ReflectionUtilCollectionKeysTest`; `IngestionPipelineResourceIT.test_dbtTokenMustBeReenteredWhenTheSourceMoves`, `IngestionPipelineResourceIT.test_storageManifestMatchingNoSourceSchemaIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsAreMaskedForReaders`, `IngestionPipelineResourceIT.test_testSuiteConnectionOfNoKnownTypeIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsMustBeReenteredWhenRetargeted`
+- **Guard:** `ConnectionSecretsGuardTest`; `IngestionPipelineBuilderTest`; `ReflectionUtilCollectionKeysTest`; `IngestionPipelineResourceIT.test_dbtTokenMustBeReenteredWhenTheSourceMoves`, `IngestionPipelineResourceIT.test_storageManifestMatchingNoSourceSchemaIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsAreMaskedForReaders`, `IngestionPipelineResourceIT.test_testSuiteConnectionOfNoKnownTypeIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsMustBeReenteredWhenRetargeted`, `IngestionPipelineResourceIT.test_putOfAPipelineReadMaskedKeepsItsStoredSecrets`, `IngestionPipelineResourceIT.test_putOfAMaskWithNoStoredSecretIsRefused`
 - **Related:** open-metadata/openmetadata-collate#7797, open-metadata/OpenMetadata#36016
 
 ## Context
@@ -105,3 +105,9 @@ Test suite pipelines carry per-service connections in `sourceConfig.config.servi
 - **Fail-closed typing:** A test suite pipeline's `serviceConnections` entry whose `config.type`
   names no connection schema is refused with 400 on write. When read back, the entry is omitted, so
   the runner uses the service's stored connection, and a secrets-manager migration drops it.
+- **PUT keeps masked secrets as PATCH does:** every secret in an ingestion pipeline's source config
+  that a PUT sends back as the mask is restored from the stored pipeline, through the same masker
+  call a PATCH uses. A PUT whose `service` reference carries only an id and a type, as SDK clients
+  send it, finds the stored pipeline too: its FQN is built from the service's stored name
+  (`IngestionPipelineRepository.setFullyQualifiedName`). A mask with no stored value under the same
+  key is refused with 400, never stored. A PUT that creates a pipeline is unchanged.
