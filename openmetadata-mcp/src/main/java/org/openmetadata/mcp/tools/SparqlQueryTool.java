@@ -36,6 +36,7 @@ import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Executes bounded, read-only SPARQL queries for MCP clients.
@@ -162,7 +163,13 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
     RdfRepository repository = repository();
     AgentSparqlCaller caller =
         AgentSparqlCaller.of(requirePrincipal(securityContext), serviceActor(securityContext));
-    AgentSparqlResult result = runAgentQuery(repository, caller, parameters, sparql);
+    AgentSparqlResult result =
+        runAgentQuery(
+            repository,
+            caller,
+            AccessScope.forSecurityContext(securityContext),
+            parameters,
+            sparql);
     RdfBody.Bounded body =
         RdfBody.bound(new String(result.body(), StandardCharsets.UTF_8), maxBytes(parameters));
 
@@ -183,6 +190,7 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   private AgentSparqlResult runAgentQuery(
       final RdfRepository repository,
       final AgentSparqlCaller caller,
+      final AccessScope scope,
       final McpToolParameters parameters,
       final String sparql) {
     AgentSparqlService service =
@@ -192,7 +200,7 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
           caller,
           () -> {
             requireAgentProfileOptions(parameters);
-            return service.execute(caller.effectiveUser(), sparql);
+            return service.execute(caller.effectiveUser(), sparql, scope);
           });
     } catch (AgentSparqlException failure) {
       throw AgentSparqlToolErrors.toToolException(failure);

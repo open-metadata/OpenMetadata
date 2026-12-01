@@ -25,6 +25,7 @@ import org.openmetadata.service.rdf.RdfSparqlService;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.SparqlQueryLimits;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Executes agent-authored SELECT queries against the server-configured RDF dataset.
@@ -67,24 +68,37 @@ public final class AgentSparqlService {
   }
 
   /**
+   * @deprecated Prefer {@link #execute(String, String, AccessScope)} so caller Policy AST pushdown
+   *     is always explicit.
+   */
+  @Deprecated
+  public AgentSparqlResult execute(final String effectiveUser, final String sparql) {
+    return execute(effectiveUser, sparql, AccessScope.system("legacy-agent-sparql-caller"));
+  }
+
+  /**
    * @param effectiveUser the validated effective caller, resolved before the guard's thread handoff
    *     so per-user concurrency never keys on the impersonating bot
+   * @param scope explicit caller access scope enforced via Fuseki Policy AST pushdown
    */
-  public AgentSparqlResult execute(final String effectiveUser, final String sparql) {
+  public AgentSparqlResult execute(
+      final String effectiveUser, final String sparql, final AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
     try {
-      return executeValidated(effectiveUser, validator.validate(sparql));
+      return executeValidated(effectiveUser, validator.validate(sparql), scope);
     } catch (RuntimeException exception) {
       throw AgentSparqlFailures.classify(exception);
     }
   }
 
   private AgentSparqlResult executeValidated(
-      final String effectiveUser, final AgentSparqlQueryPlan plan) {
+      final String effectiveUser, final AgentSparqlQueryPlan plan, final AccessScope scope) {
     final RdfSparqlService sparqlService = sparqlServiceSupplier.get();
     requireReadyProjection();
     final String sparqlJson =
         executionGuard.execute(
-            effectiveUser, () -> sparqlService.selectJsonWithoutInference(plan.executableSparql()));
+            effectiveUser,
+            () -> sparqlService.selectJsonWithoutInference(plan.executableSparql(), scope));
     final AgentSparqlResponse response = resultMapper.toResponse(sparqlJson, plan);
     requireReadyProjection();
     return new AgentSparqlResult(

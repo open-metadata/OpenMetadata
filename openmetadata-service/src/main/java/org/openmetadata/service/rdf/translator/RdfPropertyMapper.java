@@ -36,6 +36,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfOwnedResources;
 import org.openmetadata.service.rdf.RdfUtils;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -1533,6 +1534,16 @@ public class RdfPropertyMapper {
     if (entity.getVersion() != null) {
       resource.addProperty(
           model.createProperty(DCAT_NS, "version"), model.createTypedLiteral(entity.getVersion()));
+    }
+
+    // Project the complete canonical policy-tag set (root + nested child tags across all
+    // nested-tag entity types) so Fuseki AuthIndex matches ES/OS/Vector Policy AST evaluation.
+    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
+    if (!policyTags.isEmpty()) {
+      Property policyTagProperty = model.createProperty(OM_NS, "policyTagFQN");
+      for (String tagFqn : policyTags) {
+        resource.addProperty(policyTagProperty, tagFqn);
+      }
     }
   }
 
