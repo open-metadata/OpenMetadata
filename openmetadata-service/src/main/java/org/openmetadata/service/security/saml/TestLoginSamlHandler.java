@@ -150,7 +150,8 @@ public final class TestLoginSamlHandler {
     @Override
     public SamlResponse createSamlResponse(Saml2Settings settings, HttpRequest request)
         throws Exception {
-      response = new VerifiedAssertion(settings, request);
+      response =
+          SamlResponseValidator.atConfiguredAcs(new VerifiedAssertion(settings, request), settings);
       return response;
     }
   }

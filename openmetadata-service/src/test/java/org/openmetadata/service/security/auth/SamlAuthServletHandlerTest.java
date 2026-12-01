@@ -95,6 +95,7 @@ class SamlAuthServletHandlerTest {
   private static final String IDP_ENTITY_ID = "https://mock-idp.openmetadata.test/metadata";
   private static final String SP_ENTITY_ID = "http://localhost:8585/api/v1/saml/metadata";
   private static final String ACS_URL = "http://localhost:8585/api/v1/saml/acs";
+  private static final String PUBLIC_ACS_URL = "https://openmetadata.example.com/api/v1/saml/acs";
   private static final String SUBJECT = "saml.user@openmetadata.test";
   private static final String FERNET_KEY = "jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=";
 
@@ -417,6 +418,54 @@ class SamlAuthServletHandlerTest {
   }
 
   /**
+   * TLS ends at the load balancer, so the server sees the identity provider's post arrive over http
+   * while the response is addressed to the https ACS the provider was given.
+   */
+  @Test
+  void handleCallback_strictModeAcceptsAResponseThatATlsTerminatingProxyForwardedOverHttp()
+      throws Exception {
+    MockSamlIdp idp = new MockSamlIdp(IDP_ENTITY_ID);
+    String signed = idp.signedResponse(SUBJECT, PUBLIC_ACS_URL, SP_ENTITY_ID, "request-id");
+    UserSession login =
+        UserSession.builder()
+            .id("pending-session-id")
+            .status(SessionStatus.PENDING)
+            .redirectUri("https://example.com/callback")
+            .state("request-id")
+            .build();
+    when(request.getParameter("RelayState")).thenReturn(login.getId());
+    when(request.getParameterMap())
+        .thenReturn(
+            Map.of(
+                "SAMLResponse", new String[] {signed}, "RelayState", new String[] {login.getId()}));
+    when(request.getRequestURL())
+        .thenReturn(new StringBuffer(PUBLIC_ACS_URL.replaceFirst("^https:", "http:")));
+    when(request.getContextPath()).thenReturn("");
+    when(sessionService.getPendingSessionById(login.getId())).thenReturn(Optional.of(login));
+    when(sessionService.recordPendingUser(eq(login), any(User.class)))
+        .thenReturn(Optional.of("completion-code"));
+    when(authConfig.getEnableSelfSignup()).thenReturn(true);
+    SecurityConfigurationManager.getInstance().setCurrentAuthzConfig(authorizerConfig);
+    when(authorizerConfig.getAdminPrincipals()).thenReturn(Set.of());
+
+    try (MockedStatic<SamlSettingsHolder> samlSettingsHolder =
+            mockStatic(SamlSettingsHolder.class);
+        MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      samlSettingsHolder
+          .when(SamlSettingsHolder::getSaml2Settings)
+          .thenReturn(settings(idp, PUBLIC_ACS_URL, true, false));
+      stubUserNotFoundAndEchoCreate(mockedEntity);
+
+      handler.handleCallback(request, response);
+    }
+
+    verify(response).setStatus(HttpServletResponse.SC_SEE_OTHER);
+    ArgumentCaptor<User> signedIn = ArgumentCaptor.forClass(User.class);
+    verify(sessionService).recordPendingUser(eq(login), signedIn.capture());
+    assertEquals(SUBJECT, signedIn.getValue().getEmail());
+  }
+
+  /**
    * Servers share the session store but each caches what it read for a few seconds, so the server
    * the browser returns to can hold the login as it was before another server's ACS attached the
    * account.
@@ -733,20 +782,20 @@ class SamlAuthServletHandlerTest {
   }
 
   private static Saml2Settings nonStrictSettings(MockSamlIdp idp) {
-    return settings(idp, false, false);
+    return settings(idp, ACS_URL, false, false);
   }
 
   /** java-saml enforces "want messages signed" in strict mode only. */
   private static Saml2Settings strictSettingsWantingSignedMessages(MockSamlIdp idp) {
-    return settings(idp, true, true);
+    return settings(idp, ACS_URL, true, true);
   }
 
   private static Saml2Settings settings(
-      MockSamlIdp idp, boolean strict, boolean wantMessagesSigned) {
+      MockSamlIdp idp, String acsUrl, boolean strict, boolean wantMessagesSigned) {
     Map<String, Object> values = new HashMap<>();
     values.put(SettingsBuilder.STRICT_PROPERTY_KEY, strict);
     values.put(SettingsBuilder.SP_ENTITYID_PROPERTY_KEY, SP_ENTITY_ID);
-    values.put(SettingsBuilder.SP_ASSERTION_CONSUMER_SERVICE_URL_PROPERTY_KEY, ACS_URL);
+    values.put(SettingsBuilder.SP_ASSERTION_CONSUMER_SERVICE_URL_PROPERTY_KEY, acsUrl);
     values.put(SettingsBuilder.IDP_ENTITYID_PROPERTY_KEY, IDP_ENTITY_ID);
     values.put(
         SettingsBuilder.IDP_SINGLE_SIGN_ON_SERVICE_URL_PROPERTY_KEY,

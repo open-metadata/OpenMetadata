@@ -14,6 +14,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.service.Entity.ANNOUNCEMENT;
 import static org.openmetadata.service.Entity.DOMAIN;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.feed.Announcement;
 import org.openmetadata.schema.type.AnnouncementStatus;
 import org.openmetadata.schema.type.EntityReference;
@@ -110,6 +112,39 @@ public class AnnouncementRepository extends EntityRepository<Announcement> {
         fields.contains(FIELD_OWNERS) ? getOwners(announcement) : announcement.getOwners());
     announcement.setDomains(
         fields.contains(FIELD_DOMAINS) ? getDomains(announcement) : announcement.getDomains());
+  }
+
+  /**
+   * An announcement about an asset is posted on that asset, so its create is decided against the
+   * asset's stored owners and domains, as every create is against its stored container
+   * (ADR:2026-11-03-a-create-is-authorized-against-its-stored-container). Without a parent the
+   * create context has no owners, and isOwner() refuses the asset's own owners.
+   */
+  @Override
+  public EntityInterface getParentEntity(final Announcement announcement, final String fields) {
+    return nullOrEmpty(announcement.getEntityLink())
+        ? null
+        : getAnnouncedAsset(MessageParser.EntityLink.parse(announcement.getEntityLink()), fields);
+  }
+
+  /** A domain has owners but no domains, so the asset is read with only the fields it supports. */
+  private static EntityInterface getAnnouncedAsset(
+      final MessageParser.EntityLink entityLink, final String fields) {
+    final EntityRepository<?> assetRepository =
+        Entity.getEntityRepository(entityLink.getEntityType());
+    return assetRepository.getByName(
+        null, entityLink.getEntityFQN(), assetRepository.getOnlySupportedFields(fields), ALL, true);
+  }
+
+  /**
+   * A read keeps the owners and domains stored on the announcement and never walks to the asset:
+   * the stored entityLink keeps the name a rename leaves behind, and another asset can take that
+   * name.
+   */
+  @Override
+  protected boolean requiresParentForInheritance(
+      final Announcement announcement, final Fields fields) {
+    return false;
   }
 
   @Override

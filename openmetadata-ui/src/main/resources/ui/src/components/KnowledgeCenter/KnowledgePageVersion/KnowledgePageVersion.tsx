@@ -65,7 +65,8 @@ const KnowledgePageVersion: FC<KnowledgePageVersionProps> = ({
   const descriptionDiff = useMemo(() => {
     const fieldDiff = getDiffByFieldName(
       EntityField.DESCRIPTION,
-      knowledgePage.changeDescription ?? {}
+      knowledgePage.changeDescription ?? {},
+      true
     );
     const oldField = getFrontEndFormat(
       toString(getChangedEntityOldValue(fieldDiff))
