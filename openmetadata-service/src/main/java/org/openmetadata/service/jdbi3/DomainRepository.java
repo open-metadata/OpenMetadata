@@ -588,6 +588,10 @@ public class DomainRepository extends EntityRepository<Domain> {
     return message.toString();
   }
 
+  private static DataProductRepository dataProductRepository() {
+    return (DataProductRepository) Entity.getEntityRepository(DATA_PRODUCT);
+  }
+
   @Override
   protected void entitySpecificCleanup(String deletedBy, Domain domain) {
     super.entitySpecificCleanup(deletedBy, domain);

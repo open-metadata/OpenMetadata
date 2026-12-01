@@ -29,8 +29,10 @@ import static org.openmetadata.service.exception.CatalogExceptionMessage.notRevi
 import static org.openmetadata.service.util.EntityUtil.fieldDeleted;
 import static org.openmetadata.service.util.EntityUtil.mergedInheritedEntityRefs;
 import static org.openmetadata.service.util.LineageUtil.addDomainLineage;
+import static org.openmetadata.service.util.LineageUtil.removeDataProductsLineage;
 import static org.openmetadata.service.util.LineageUtil.removeDomainLineage;
 
+import com.google.common.collect.Lists;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -43,6 +45,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
@@ -95,6 +98,18 @@ import org.openmetadata.service.util.LineageUtil;
 public class DataProductRepository extends EntityRepository<DataProduct> {
   private static final String UPDATE_FIELDS =
       "experts,domains"; // Domain can now be updated with asset migration
+
+  // Identifies the "Data Product Domain Validation" rule by its operation, not its editable name.
+  private static final String DATA_PRODUCT_DOMAIN_MATCH_OPERATION =
+      "validateDataProductDomainMatch";
+
+  // Max assets read in one batch while reconciling: parents whose children are discovered,
+  // descendants whose domains/data products are hydrated, or direct assets whose inherited domains
+  // are resolved.
+  // Bounds peak heap to ~O(chunk * tree-depth) instead of O(widest level) — the same reason
+  // bulkHardDeleteSubtree chunks each level (a database with hundreds of thousands of tables would
+  // otherwise load the whole level into the heap in one shot).
+  private static final int RECONCILE_CHUNK_SIZE = 200;
 
   /** The assets a domain move re-homes, and the old subdomains each of them directly holds. */
   private record DomainMovePlan(
@@ -1566,23 +1581,6 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     detachConflictingDataProductsAfterDomainChange(assets);
   }
 
-  /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */
-  List<EntityReference> conflictingDataProducts(
-      List<EntityReference> dataProducts, Set<UUID> domainIds) {
-    if (nullOrEmpty(dataProducts)) {
-      return List.of();
-    }
-    Map<UUID, Set<UUID>> dataProductDomains = batchFetchDataProductDomainIds(refIds(dataProducts));
-    return dataProducts.stream()
-        .filter(
-            dataProduct ->
-                conflicts(
-                    dataProductDomains.getOrDefault(dataProduct.getId(), Set.of()),
-                    domainIds,
-                    Map.of()))
-        .toList();
-  }
-
   /**
    * Mirror of the "Data Product Domain Validation" rule (LogicOps#validateDataProductDomainMatch):
    * an asset with any data product but no domains always fails, so every assignment must go; a data
@@ -1634,9 +1632,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
   private static void putInheritedDomainIds(
       List<EntityReference> sameTypeAssets, Map<UUID, Set<UUID>> domainsByAsset) {
-    List<EntityInterface<?>> entities =
-        Entity.getEntities(sameTypeAssets, FIELD_DOMAINS, NON_DELETED);
-    for (EntityInterface<?> entity : entities) {
+    List<EntityInterface> entities = Entity.getEntities(sameTypeAssets, FIELD_DOMAINS, NON_DELETED);
+    for (EntityInterface entity : entities) {
       domainsByAsset.put(
           entity.getId(),
           listOrEmpty(entity.getDomains()).stream()

@@ -5578,6 +5578,12 @@ public interface CollectionDAO {
     @SqlQuery("SELECT fqnHash FROM domain_entity WHERE fqnHash LIKE :prefix")
     List<String> listFqnHashesByPrefix(@Bind("prefix") String prefix);
 
+    /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
+    @SqlQuery(
+        "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
+    List<String> listSubtreeIds(
+        @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
+
     @SqlQuery("SELECT fqnHash FROM domain_entity")
     List<String> listAllFqnHashes();
 

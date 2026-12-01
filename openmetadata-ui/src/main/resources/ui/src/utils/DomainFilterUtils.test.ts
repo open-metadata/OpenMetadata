@@ -148,4 +148,3 @@ describe('getDomainFqnsWithAncestors', () => {
     expect(getDomainFqnsWithAncestors(['', 'A'])).toEqual(['A']);
   });
 });
-
