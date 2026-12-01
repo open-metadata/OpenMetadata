@@ -324,6 +324,7 @@ describe('Table in the Explore right panel', suiteTimeout(150_000), () => {
   });
 
   test('selecting another hit reloads the panel with it', async () => {
+    forgetPermissions();
     const table = { ...TABLE.make(), entityType: 'table' };
     const dashboard = { ...makeDashboard(), entityType: 'dashboard' };
     servePickers({

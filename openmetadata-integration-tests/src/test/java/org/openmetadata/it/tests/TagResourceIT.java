@@ -69,18 +69,18 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 @Execution(ExecutionMode.CONCURRENT)
 public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
-  /** The tag picker searches this index, so a deleted tag must leave it. */
-  @Test
-  void test_hardDeletedTag_leavesTheTagSearchIndex(TestNamespace ns) {
-    assertHardDeleteRemovesSearchDocument(ns);
-  }
-
   // Disable tests that don't apply to Tags
   {
     supportsFollowers = false; // Tags don't support followers
     supportsTags = false; // Tags don't support tags on themselves
     supportsDataProductAssetsSearch = false;
     supportsListHistoryByTimestamp = true;
+  }
+
+  /** The tag picker searches this index, so a deleted tag must leave it. */
+  @Test
+  void test_hardDeletedTag_leavesTheTagSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
   }
 
   // ===================================================================

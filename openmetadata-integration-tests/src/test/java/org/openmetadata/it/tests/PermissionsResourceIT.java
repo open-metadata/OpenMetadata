@@ -221,8 +221,9 @@ public class PermissionsResourceIT {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("Requires DataConsumer/DataSteward users that may not exist")
   void testDataConsumerPermissionsOnNonOwnedTable() throws Exception {
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(new TestNamespace("PermissionsResourceIT"));
     OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
     OpenMetadataClient adminClient = SdkClients.adminClient();
     TestNamespace ns = new TestNamespace("PermissionsResourceIT");
@@ -258,8 +259,9 @@ public class PermissionsResourceIT {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("Requires DataConsumer/DataSteward users that may not exist")
   void testDataConsumerPermissionsOnOwnedTable() throws Exception {
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(new TestNamespace("PermissionsResourceIT"));
     OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
     OpenMetadataClient adminClient = SdkClients.adminClient();
     TestNamespace ns = new TestNamespace("PermissionsResourceIT");
@@ -295,8 +297,9 @@ public class PermissionsResourceIT {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("Requires DataConsumer/DataSteward users that may not exist")
   void testNonAdminCannotGetAnotherUserPermissions() {
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(new TestNamespace("PermissionsResourceIT"));
     OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
     TestNamespace ns = new TestNamespace("PermissionsResourceIT");
 

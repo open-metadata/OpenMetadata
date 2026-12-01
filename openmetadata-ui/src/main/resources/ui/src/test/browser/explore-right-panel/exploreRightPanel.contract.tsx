@@ -447,7 +447,7 @@ export const openTab = async (testId: string) => {
 
         return tab.element().getAttribute('aria-selected');
       },
-      { timeout: 10_000, interval: 300 }
+      { timeout: scaled(10_000), interval: 300 }
     )
     .toBe('true');
 };
@@ -646,6 +646,9 @@ const TAB_CHECKS: Record<string, TabCheck> = {
         .element(content.getByTestId(`${direction}-button-active`))
         .toBeVisible();
     }
+    // The lineage request is recorded when MSW answers it; wait for it rather
+    // than read an empty list.
+    await expect.poll(() => opened.lineage.length).toBeGreaterThan(0);
     const [request] = opened.lineage;
 
     expect(request.get('fqn')).toBe(config.make().fullyQualifiedName);
@@ -811,7 +814,7 @@ export const describeExploreRightPanel = (label: PanelLabel) => {
         .not.toBeInTheDocument();
       await expect
         .element(section('description-section'))
-        .not.toHaveTextContent(DESCRIPTION);
+        .toHaveTextContent('No description added');
       expect(server.current()).toMatchObject({
         description: '',
         tags: [],
@@ -846,7 +849,7 @@ export const describeExploreRightPanel = (label: PanelLabel) => {
       await visitTabs(config, opened);
     });
 
-    test('Data Consumer, on an ownerless asset, edits description, tags, glossary terms and tier and may claim it, but not domains or data products, and opens every tab', async () => {
+    test('Data Consumer, on an ownerless asset, edits description, tags, glossary terms and tier, gets the owner control, not domains or data products, and opens every tab', async () => {
       const opened = await openPanel(config, DATA_CONSUMER, inDomain(config));
 
       // noOwner() grants EditOwners on an ownerless asset.
