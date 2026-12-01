@@ -7,7 +7,10 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.openmetadata.schema.auth.SessionDeviceType;
 
-/** Browser, operating system and device type read from a User-Agent, to show a session to its user. */
+/**
+ * Browser, operating system and device type read from a User-Agent, to show a session to its user
+ * (ADR:2026-12-01-session-location-comes-from-proxy-geo-headers-and-the-ip-is-never-read).
+ */
 public record UserAgentDescription(String browser, String os, SessionDeviceType deviceType) {
   static final String IOS = "iOS";
   static final String ANDROID = "Android";

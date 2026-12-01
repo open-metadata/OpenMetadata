@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** Rohit Jain, OpenMetadata UI team
-- **Guard:** `SessionDeviceDetailsTest#neverRecordsTheClientIp`, `ActiveSessionsIT#listsSessionsWithDeviceAndLocationButNoIp`
+- **Guard:** `SessionDeviceDetailsTest#neverRecordsTheClientIp`, `ActiveSessionsIT#listsSessionsWithDeviceAndLocationButNoIp`, `UserAgentDescriptionTest`
 - **Related:** open-metadata/openmetadata-collate#7254
 
 ## Context
@@ -22,6 +22,12 @@ request that creates the session: the login POST, the SAML ACS POST or the OIDC 
 all of which come from the user's browser. A session stores at most 512 characters of `User-Agent` and 100
 characters per location part, enough for any real browser string or place name; longer values are
 truncated, not rejected, so an oversized header never blocks a sign-in.
+
+When sessions are listed, the server derives `browser`, `os` and `deviceType` from the stored
+`User-Agent` (`UserAgentDescription`); clients display them and never parse the `User-Agent`
+themselves. `browser` and `os` are display names, left out when not recognised. `deviceType` is
+`Mobile` when the OS is iOS or Android, tablets included, and `Desktop` otherwise, including an
+unrecognised client, because laptops and desktops send the same `User-Agent`.
 
 ## Consequences
 No IP is stored, so the feature adds no new class of personal data and needs no GeoIP database or
