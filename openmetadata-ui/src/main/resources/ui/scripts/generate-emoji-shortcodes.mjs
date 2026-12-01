@@ -14,7 +14,7 @@
 // Writes the GitHub-shortcode → emoji map the markdown renderer uses. emojibase
 // ships it as two files (~250 KiB) that every page rendering a description
 // would otherwise load; the resolved map is ~36 KiB. Re-run after bumping
-// emojibase-data (`yarn emoji:generate`); emojiShortcodes.test.ts fails while
+// emojibase-data (`yarn emoji:generate`); scripts/emoji-shortcodes.test.mjs fails while
 // the committed map is stale.
 import { writeFileSync } from 'node:fs';
 import { buildEmojiShortcodeMap } from './emoji-shortcodes.mjs';
