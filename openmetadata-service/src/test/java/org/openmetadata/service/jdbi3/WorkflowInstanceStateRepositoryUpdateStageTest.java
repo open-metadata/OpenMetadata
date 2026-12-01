@@ -161,7 +161,7 @@ class WorkflowInstanceStateRepositoryUpdateStageTest {
 
   @Test
   void aTaskReopenedInTheSameStageIsRecordedOnce() {
-    // A held change whose review loops back re-creates the user task inside the same stage, with
+    // A partial-decision review that loops back re-opens its user task inside the same stage under
     // the same task id, so the stage is told about that task again.
     UUID taskId = UUID.randomUUID();
 

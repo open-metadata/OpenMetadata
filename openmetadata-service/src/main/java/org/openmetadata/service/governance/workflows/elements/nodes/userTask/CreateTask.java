@@ -265,8 +265,9 @@ public class CreateTask implements TaskListener {
   // Link the task to the stage record the stage listener opened for this node, so
   // workflowInstanceStates shows which task the stage is waiting on. Written inside this command,
   // like the stage record itself: the user task cannot be completed before the command commits, so
-  // no stage-end write can race this one. A retried command reuses the task id, which the stage
-  // records once. No stage record exists when the workflow does not store stage status.
+  // no stage-end write can race this one. A task re-opened inside the same stage under its own id
+  // (a partial-decision review loop, a lifecycle task workflow) is recorded once. No stage record
+  // exists when the workflow does not store stage status.
   private void recordTaskOnStage(WorkflowVariableHandler varHandler, UUID taskId) {
     Object stageStateId = varHandler.getNodeVariable(STAGE_INSTANCE_STATE_ID_VARIABLE);
     // Flowable returns process variables as untyped Object; WorkflowInstanceStageListener stores
