@@ -23,6 +23,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 /** Converter class to get an `GCPCredentials` object. */
 public class GcpCredentialsClassConverter extends ClassConverter {
 
+  private static final String GCP_CONFIG = "gcpConfig";
   private static final List<Class<?>> CONNECTION_CLASSES =
       List.of(GCPValues.class, GCPCredentialsPath.class, GCPExternalAccount.class);
 
@@ -34,7 +35,7 @@ public class GcpCredentialsClassConverter extends ClassConverter {
   public Object convert(Object object) {
     GCPCredentials gcpCredentials = (GCPCredentials) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(gcpCredentials.getGcpConfig(), CONNECTION_CLASSES)
+    tryToConvert(GCP_CONFIG, gcpCredentials.getGcpConfig(), CONNECTION_CLASSES)
         .ifPresent(gcpCredentials::setGcpConfig);
 
     return gcpCredentials;

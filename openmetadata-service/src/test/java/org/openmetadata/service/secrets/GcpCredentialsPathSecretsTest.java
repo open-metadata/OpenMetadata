@@ -100,7 +100,8 @@ class GcpCredentialsPathSecretsTest {
     assertTrue(
         e.getMessage()
             .contains(
-                "matches none of its options [GCPValues, GCPCredentialsPath, GCPExternalAccount]"),
+                "The value of [gcpConfig] matches none of its options"
+                    + " [GCPValues, GCPCredentialsPath, GCPExternalAccount]"),
         e.getMessage());
   }
 

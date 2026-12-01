@@ -64,6 +64,10 @@ class UnmatchedOptionWorkflowSecretsTest {
             InvalidServiceConnectionException.class,
             () -> secretsManager.encryptWorkflow(workflow));
 
+    assertTrue(
+        e.getMessage().contains("The value of [authType] matches none of its options"),
+        e.getMessage());
+    assertTrue(e.getMessage().contains("no option declares [region]"), e.getMessage());
     assertFalse(e.getMessage().contains(TOKEN), e.getMessage());
   }
 

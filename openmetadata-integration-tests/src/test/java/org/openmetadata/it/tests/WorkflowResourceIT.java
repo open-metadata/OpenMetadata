@@ -635,6 +635,8 @@ public class WorkflowResourceIT {
         assertThrows(InvalidRequestException.class, () -> client.workflows().create(createRequest));
 
     assertEquals(400, error.getStatusCode());
+    assertTrue(error.getMessage().contains("[authType]"), error.getMessage());
+    assertTrue(error.getMessage().contains("[region]"), error.getMessage());
     assertFalse(error.getMessage().contains(token), error.getMessage());
   }
 

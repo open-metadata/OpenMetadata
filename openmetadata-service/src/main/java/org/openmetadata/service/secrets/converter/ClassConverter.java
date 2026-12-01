@@ -148,10 +148,11 @@ public abstract class ClassConverter {
   }
 
   /**
-   * A value no candidate accepts is handed to {@link UnmatchedOptions}, which may refuse it. An enum
-   * candidate stands for a string option and is never a conversion target.
+   * A value no candidate accepts is handed to {@link UnmatchedOptions}, which may refuse it and
+   * names {@code property} when it does. An enum candidate stands for a string option and is never
+   * a conversion target.
    */
-  private Optional<Object> tryToConvert(
+  protected Optional<Object> tryToConvert(
       String property, Object object, List<Class<?>> candidateClasses) {
     if (object != null) {
       Optional<Object> converted =
