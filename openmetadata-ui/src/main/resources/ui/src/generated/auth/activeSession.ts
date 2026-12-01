@@ -27,7 +27,7 @@ export interface ActiveSession {
      */
     expiresAt?: number;
     /**
-     * Session id.
+     * Opaque handle of the session, used to revoke it. Never the session cookie.
      */
     id: string;
     /**

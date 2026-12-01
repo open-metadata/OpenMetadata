@@ -6,6 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.auth.ActiveSession;
 import org.openmetadata.schema.auth.SessionLocation;
 
@@ -48,10 +49,14 @@ public class UserSession {
         || (idleExpiresAt != null && idleExpiresAt <= now);
   }
 
-  /** The view a user sees of their own session: device details only, never tokens or state. */
+  /**
+   * The view a user sees of their own session: device details only, never tokens or state. Its id
+   * is {@link #publicHandle()}, because the session id is the session cookie, which refresh accepts
+   * as its only credential.
+   */
   public ActiveSession toActiveSession(String currentSessionId) {
     return new ActiveSession()
-        .withId(id)
+        .withId(publicHandle())
         .withProvider(provider)
         .withCreatedAt(createdAt)
         .withLastAccessedAt(lastAccessedAt)
@@ -59,6 +64,12 @@ public class UserSession {
         .withUserAgent(userAgent)
         .withLocation(location)
         .withCurrent(id.equals(currentSessionId));
+  }
+
+  /** A stable, one-way handle for this session that is safe to show and to revoke by. */
+  @JsonIgnore
+  public String publicHandle() {
+    return DigestUtils.sha256Hex(id);
   }
 
   @JsonIgnore

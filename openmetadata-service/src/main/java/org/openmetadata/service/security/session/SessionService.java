@@ -784,18 +784,19 @@ public class SessionService implements Managed {
   }
 
   /**
-   * Revokes one of the user's own sessions. Returns {@code false} when the session does not exist or
-   * belongs to someone else, so callers cannot tell the two apart.
+   * Revokes one of the user's own live sessions, found by its {@link UserSession#publicHandle()}.
+   * Returns {@code false} when none of the user's sessions has that handle, so callers cannot tell a
+   * stranger's session from a missing one.
    */
-  public boolean revokeUserSession(String userId, String sessionId) {
-    boolean isOwnSession =
-        !nullOrEmpty(userId)
-            && !nullOrEmpty(sessionId)
-            && reloadSession(sessionId).filter(s -> userId.equals(s.getUserId())).isPresent();
-    if (isOwnSession) {
-      revokeSession(sessionId);
-    }
-    return isOwnSession;
+  public boolean revokeUserSession(String userId, String publicHandle) {
+    Optional<UserSession> ownSession =
+        nullOrEmpty(publicHandle)
+            ? Optional.empty()
+            : listActiveSessions(userId).stream()
+                .filter(session -> publicHandle.equals(session.publicHandle()))
+                .findFirst();
+    ownSession.ifPresent(session -> revokeSession(session.getId()));
+    return ownSession.isPresent();
   }
 
   /** Signs the user out everywhere except {@code keepSessionId}, which may be null. */

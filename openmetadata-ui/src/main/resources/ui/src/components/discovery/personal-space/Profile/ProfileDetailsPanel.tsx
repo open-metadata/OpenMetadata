@@ -119,7 +119,6 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
     () => ({ user: userData, isSelf, authConfig }),
     [userData, isSelf, authConfig]
   );
-  // Downstream builds (e.g. Collate) contribute extra SECURITY rows.
   const securityRows = useMemo(
     () =>
       getContributions<ProfileSecurityRowContribution>(

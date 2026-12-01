@@ -2265,7 +2265,7 @@ public class UserResource extends EntityResource<User, UserRepository> {
   }
 
   @DELETE
-  @Path("/security/sessions/{sessionId}")
+  @Path("/security/sessions/{handle}")
   @IdentityEndpoint
   @Operation(
       operationId = "revokeActiveSession",
@@ -2284,12 +2284,12 @@ public class UserResource extends EntityResource<User, UserRepository> {
   public Response revokeActiveSession(
       @Context SecurityContext securityContext,
       @Context HttpServletRequest httpServletRequest,
-      @Parameter(description = "Id of the session to revoke") @PathParam("sessionId")
-          String sessionId) {
+      @Parameter(description = "Id of the session to revoke, as listed") @PathParam("handle")
+          String handle) {
     SessionService sessionService = sessionServiceOf(httpServletRequest);
     boolean isRevoked =
         sessionService != null
-            && sessionService.revokeUserSession(currentUserId(securityContext), sessionId);
+            && sessionService.revokeUserSession(currentUserId(securityContext), handle);
     if (!isRevoked) {
       throw EntityNotFoundException.byMessage("Session not found");
     }

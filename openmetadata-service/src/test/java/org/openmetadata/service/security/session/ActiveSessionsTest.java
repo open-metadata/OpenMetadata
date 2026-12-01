@@ -2,6 +2,7 @@ package org.openmetadata.service.security.session;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -66,6 +67,19 @@ class ActiveSessionsTest {
   }
 
   @Test
+  void theUsersViewNeverCarriesTheSessionCookie() {
+    User user = newUser();
+    UserSession session = login(user, Map.of());
+
+    ActiveSession view = session.toActiveSession(session.getId());
+
+    assertNotEquals(session.getId(), view.getId());
+    assertEquals(session.publicHandle(), view.getId());
+    assertEquals(view.getId(), session.publicHandle(), "the handle is stable");
+    assertTrue(view.getCurrent());
+  }
+
+  @Test
   void listsOnlyTheUsersLiveSessions() {
     User user = newUser();
     UserSession kept = login(user, Map.of());
@@ -86,11 +100,15 @@ class ActiveSessionsTest {
     User owner = newUser();
     UserSession session = login(owner, Map.of());
 
-    assertFalse(sessionService.revokeUserSession(newUser().getId().toString(), session.getId()));
+    String handle = session.publicHandle();
+    assertFalse(sessionService.revokeUserSession(newUser().getId().toString(), handle));
     assertFalse(sessionService.revokeUserSession(owner.getId().toString(), "missing"));
+    assertFalse(sessionService.revokeUserSession(owner.getId().toString(), null));
+    // The raw session id is the cookie; it must not work as a handle.
+    assertFalse(sessionService.revokeUserSession(owner.getId().toString(), session.getId()));
     assertEquals(SessionStatus.ACTIVE, store.findById(session.getId()).orElseThrow().getStatus());
 
-    assertTrue(sessionService.revokeUserSession(owner.getId().toString(), session.getId()));
+    assertTrue(sessionService.revokeUserSession(owner.getId().toString(), handle));
     assertEquals(SessionStatus.REVOKED, store.findById(session.getId()).orElseThrow().getStatus());
   }
 

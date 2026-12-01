@@ -51,7 +51,7 @@ class ActiveSessionsIT {
     List<JsonNode> sessions = sessionsIn(response);
     assertEquals(2, sessions.size());
     JsonNode current = onlyCurrent(sessions);
-    assertEquals(laptop.sessionId(), current.get("id").asText());
+    assertEquals(handleOf(laptop), current.get("id").asText());
     assertEquals("Laptop-Chrome", current.get("userAgent").asText());
     assertEquals("IN", current.get("location").get("country").asText());
     assertTrue(
@@ -66,10 +66,10 @@ class ActiveSessionsIT {
     SignIn phone = signIn(user, password, Map.of());
     assertEquals(200, send(phone, "GET", SESSIONS_PATH).statusCode());
 
-    HttpResponse<String> revoke = send(laptop, "DELETE", SESSIONS_PATH + "/" + phone.sessionId());
+    HttpResponse<String> revoke = send(laptop, "DELETE", SESSIONS_PATH + "/" + handleOf(phone));
 
     assertEquals(200, revoke.statusCode(), revoke.body());
-    assertEquals(List.of(laptop.sessionId()), idsIn(revoke));
+    assertEquals(List.of(handleOf(laptop)), idsIn(revoke));
     assertEquals(401, send(phone, "GET", SESSIONS_PATH).statusCode());
     assertEquals(200, send(laptop, "GET", SESSIONS_PATH).statusCode());
   }
@@ -80,8 +80,7 @@ class ActiveSessionsIT {
     SignIn victim = signIn(createUser(ns, "victim", password), password, Map.of());
     SignIn attacker = signIn(createUser(ns, "attacker", password), password, Map.of());
 
-    HttpResponse<String> revoke =
-        send(attacker, "DELETE", SESSIONS_PATH + "/" + victim.sessionId());
+    HttpResponse<String> revoke = send(attacker, "DELETE", SESSIONS_PATH + "/" + handleOf(victim));
 
     assertEquals(404, revoke.statusCode(), revoke.body());
     assertEquals(200, send(victim, "GET", SESSIONS_PATH).statusCode());
@@ -98,7 +97,7 @@ class ActiveSessionsIT {
     HttpResponse<String> response = send(current, "DELETE", SESSIONS_PATH);
 
     assertEquals(200, response.statusCode(), response.body());
-    assertEquals(List.of(current.sessionId()), idsIn(response));
+    assertEquals(List.of(handleOf(current)), idsIn(response));
     assertEquals(401, send(first, "GET", SESSIONS_PATH).statusCode());
     assertEquals(401, send(second, "GET", SESSIONS_PATH).statusCode());
   }
@@ -111,12 +110,12 @@ class ActiveSessionsIT {
     SignIn apiClient = signIn(user, password, Map.of());
 
     HttpResponse<String> list = sendBearerOnly(apiClient, "GET", SESSIONS_PATH);
-    assertEquals(apiClient.sessionId(), onlyCurrent(sessionsIn(list)).get("id").asText());
+    assertEquals(handleOf(apiClient), onlyCurrent(sessionsIn(list)).get("id").asText());
 
     HttpResponse<String> response = sendBearerOnly(apiClient, "DELETE", SESSIONS_PATH);
 
     assertEquals(200, response.statusCode(), response.body());
-    assertEquals(List.of(apiClient.sessionId()), idsIn(response));
+    assertEquals(List.of(handleOf(apiClient)), idsIn(response));
     assertEquals(401, send(other, "GET", SESSIONS_PATH).statusCode());
     assertEquals(200, sendBearerOnly(apiClient, "GET", SESSIONS_PATH).statusCode());
   }
@@ -143,6 +142,23 @@ class ActiveSessionsIT {
 
     assertEquals(404, send(signIn, "DELETE", SESSIONS_PATH + "/does-not-exist").statusCode());
     assertEquals(200, send(signIn, "GET", SESSIONS_PATH).statusCode());
+  }
+
+  @Test
+  void theListNeverRevealsASessionCookie(TestNamespace ns) throws Exception {
+    String password = passwordFor(ns);
+    User user = createUser(ns, password);
+    SignIn laptop = signIn(user, password, Map.of());
+    SignIn phone = signIn(user, password, Map.of());
+
+    HttpResponse<String> list = send(laptop, "GET", SESSIONS_PATH);
+
+    assertEquals(200, list.statusCode(), list.body());
+    // Refresh accepts the session cookie as its only credential.
+    assertFalse(list.body().contains(phone.sessionId()), list.body());
+    assertFalse(list.body().contains(laptop.sessionId()), list.body());
+    assertEquals(404, send(laptop, "DELETE", SESSIONS_PATH + "/" + phone.sessionId()).statusCode());
+    assertEquals(200, send(phone, "GET", SESSIONS_PATH).statusCode());
   }
 
   private record SignIn(String accessToken, String sessionId) {}
@@ -193,6 +209,11 @@ class ActiveSessionsIT {
                 .method(method, HttpRequest.BodyPublishers.noBody())
                 .build(),
             HttpResponse.BodyHandlers.ofString());
+  }
+
+  /** The id a sign-in's own list gives its session: the handle used to revoke it. */
+  private static String handleOf(SignIn signIn) throws Exception {
+    return onlyCurrent(sessionsIn(send(signIn, "GET", SESSIONS_PATH))).get("id").asText();
   }
 
   private static List<JsonNode> sessionsIn(HttpResponse<String> response) {

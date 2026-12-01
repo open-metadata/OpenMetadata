@@ -7,7 +7,7 @@
   "javaType": "org.openmetadata.schema.auth.ActiveSession",
   "properties": {
     "id": {
-      "description": "Session id.",
+      "description": "Opaque handle of the session, used to revoke it. Never the session cookie.",
       "type": "string"
     },
     "provider": {
