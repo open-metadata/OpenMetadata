@@ -80,7 +80,6 @@ const DataAssetsCoveragePieChartWidget = ({
           getExplorePath({
             tab: ExplorePageTabs.TABLES,
             extraParameters: {
-              page: '1',
               quickFilter: JSON.stringify(
                 getNotCoveredTablesQueryFilter(chartFilter)
               ),
