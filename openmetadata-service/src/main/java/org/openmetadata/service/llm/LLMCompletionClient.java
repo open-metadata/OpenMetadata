@@ -41,7 +41,7 @@ public abstract class LLMCompletionClient {
           "o1",
           "o3",
           "o4-mini",
-          "gpt-5.6",
+          "gpt-5",
           "gpt-6");
   // OpenAI o-series and gpt-5+ models reject `max_tokens` and require `max_completion_tokens`.
   // ADR:2026-11-28-openai-max-completion-tokens-decided-by-model-id

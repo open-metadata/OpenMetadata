@@ -83,6 +83,7 @@ class OpenAICompletionClientTest {
         "o4-mini",
         "gpt-5",
         "gpt-5-mini",
+        "gpt-5-nano",
         "gpt-5.6",
         "gpt-6"
       })
@@ -91,6 +92,7 @@ class OpenAICompletionClientTest {
         MAPPER.readTree(OpenAICompletionClient.buildRequestBody("sys", "user", model, 512, 0.2));
     assertEquals(512, body.get("max_completion_tokens").asInt());
     assertFalse(body.has("max_tokens"));
+    assertFalse(body.has("temperature"));
   }
 
   @ParameterizedTest
@@ -100,11 +102,60 @@ class OpenAICompletionClientTest {
         MAPPER.readTree(OpenAICompletionClient.buildRequestBody("sys", "user", model, 512, 0.2));
     assertEquals(512, body.get("max_tokens").asInt());
     assertFalse(body.has("max_completion_tokens"));
+    assertEquals(0.2, body.get("temperature").asDouble(-1.0));
+  }
+
+  @Test
+  void completeSendsMaxCompletionTokensAndOmitsTemperatureOverHttpForGpt5Mini() throws Exception {
+    AtomicReference<String> capturedBody = new AtomicReference<>();
+    HttpServer server = startCompletionServer(capturedBody);
+    try {
+      String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+      CompletionResult result =
+          new OpenAICompletionClient(openAiConfig("gpt-5-mini", 300, endpoint))
+              .complete("sys", "user");
+      assertEquals("hello", result.text());
+      JsonNode sent = MAPPER.readTree(capturedBody.get());
+      assertEquals("gpt-5-mini", sent.get("model").asText());
+      assertEquals(300, sent.get("max_completion_tokens").asInt());
+      assertFalse(sent.has("max_tokens"));
+      assertFalse(sent.has("temperature"));
+    } finally {
+      server.stop(0);
+    }
   }
 
   @Test
   void completeSendsMaxCompletionTokensOverHttpForGpt5AndMaxTokensForGpt4o() throws Exception {
     AtomicReference<String> capturedBody = new AtomicReference<>();
+    HttpServer server = startCompletionServer(capturedBody);
+    try {
+      String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+
+      CompletionResult gpt5Result =
+          new OpenAICompletionClient(openAiConfig("gpt-5.6", 300, endpoint))
+              .complete("sys", "user");
+      assertEquals("hello", gpt5Result.text());
+      JsonNode gpt5Sent = MAPPER.readTree(capturedBody.get());
+      assertEquals(300, gpt5Sent.get("max_completion_tokens").asInt());
+      assertFalse(gpt5Sent.has("max_tokens"));
+      assertFalse(gpt5Sent.has("temperature"));
+
+      CompletionResult gpt4oResult =
+          new OpenAICompletionClient(openAiConfig("gpt-4o-mini", 300, endpoint))
+              .complete("sys", "user");
+      assertEquals("hello", gpt4oResult.text());
+      JsonNode gpt4oSent = MAPPER.readTree(capturedBody.get());
+      assertEquals(300, gpt4oSent.get("max_tokens").asInt());
+      assertFalse(gpt4oSent.has("max_completion_tokens"));
+      assertEquals(0.0, gpt4oSent.get("temperature").asDouble(-1.0));
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  private static HttpServer startCompletionServer(AtomicReference<String> capturedBody)
+      throws Exception {
     HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
     server.createContext(
         "/v1/chat/completions",
@@ -112,60 +163,43 @@ class OpenAICompletionClientTest {
           String requestBody =
               new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
           capturedBody.set(requestBody);
-          JsonNode parsed = MAPPER.readTree(requestBody);
-          String model = parsed.path("model").asText();
-          boolean requiresCompletionTokens = model.startsWith("gpt-5") || model.startsWith("o3");
-          byte[] responseBytes;
-          int status;
-          if (requiresCompletionTokens && parsed.has("max_tokens")) {
-            status = 400;
-            responseBytes =
-                "{\"error\":{\"message\":\"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.\"}}"
-                    .getBytes(StandardCharsets.UTF_8);
-          } else {
-            status = 200;
-            responseBytes = RESPONSE.getBytes(StandardCharsets.UTF_8);
-          }
+          String errorMessage = validateRequest(MAPPER.readTree(requestBody));
+          int status = errorMessage == null ? 200 : 400;
+          String responseBody =
+              errorMessage == null
+                  ? RESPONSE
+                  : "{\"error\":{\"message\":\"" + errorMessage + "\"}}";
+          byte[] responseBytes = responseBody.getBytes(StandardCharsets.UTF_8);
           exchange.getResponseHeaders().add("Content-Type", "application/json");
           exchange.sendResponseHeaders(status, responseBytes.length);
           exchange.getResponseBody().write(responseBytes);
           exchange.close();
         });
     server.start();
-    try {
-      String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+    return server;
+  }
 
-      LLMConfiguration gpt5Config =
-          new LLMConfiguration()
-              .withOpenai(
-                  new LLMOpenAIConfig()
-                      .withApiKey("test-key")
-                      .withModelId("gpt-5.6")
-                      .withMaxTokens(300)
-                      .withEndpoint(endpoint));
-      CompletionResult gpt5Result = new OpenAICompletionClient(gpt5Config).complete("sys", "user");
-      assertEquals("hello", gpt5Result.text());
-      JsonNode gpt5Sent = MAPPER.readTree(capturedBody.get());
-      assertEquals(300, gpt5Sent.get("max_completion_tokens").asInt());
-      assertFalse(gpt5Sent.has("max_tokens"));
-      assertFalse(gpt5Sent.has("temperature"));
-
-      LLMConfiguration gpt4oConfig =
-          new LLMConfiguration()
-              .withOpenai(
-                  new LLMOpenAIConfig()
-                      .withApiKey("test-key")
-                      .withModelId("gpt-4o-mini")
-                      .withMaxTokens(300)
-                      .withEndpoint(endpoint));
-      CompletionResult gpt4oResult =
-          new OpenAICompletionClient(gpt4oConfig).complete("sys", "user");
-      assertEquals("hello", gpt4oResult.text());
-      JsonNode gpt4oSent = MAPPER.readTree(capturedBody.get());
-      assertEquals(300, gpt4oSent.get("max_tokens").asInt());
-      assertFalse(gpt4oSent.has("max_completion_tokens"));
-    } finally {
-      server.stop(0);
+  private static String validateRequest(JsonNode parsed) {
+    String model = parsed.path("model").asText();
+    boolean isGpt5OrO3 = model.startsWith("gpt-5") || model.startsWith("o3");
+    String error = null;
+    if (isGpt5OrO3 && parsed.has("max_tokens")) {
+      error =
+          "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.";
+    } else if (isGpt5OrO3 && parsed.has("temperature")) {
+      error =
+          "Unsupported value: 'temperature' does not support this value with this model. Only the default (1) value is supported.";
     }
+    return error;
+  }
+
+  private static LLMConfiguration openAiConfig(String modelId, int maxTokens, String endpoint) {
+    return new LLMConfiguration()
+        .withOpenai(
+            new LLMOpenAIConfig()
+                .withApiKey("test-key")
+                .withModelId(modelId)
+                .withMaxTokens(maxTokens)
+                .withEndpoint(endpoint));
   }
 }
