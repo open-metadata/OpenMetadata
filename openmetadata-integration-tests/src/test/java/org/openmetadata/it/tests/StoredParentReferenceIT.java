@@ -40,6 +40,7 @@ import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
 import org.openmetadata.schema.api.data.CreateQuery;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.ai.AIFrameworkControl;
 import org.openmetadata.schema.entity.ai.AIGovernanceFramework;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -54,6 +55,8 @@ import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.DriveService;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityStatus;
@@ -77,11 +80,16 @@ import org.openmetadata.service.Entity;
 public class StoredParentReferenceIT {
   private static final String ONTOLOGY_NAMESPACE = "https://example.org/ontology/";
   private static final String PAGE_LIMIT = "1000";
+  // NamespaceCleanup has no route for these types, so the tests delete them themselves.
+  private static final String ONTOLOGIES = "/v1/ontologies";
+  private static final String AI_FRAMEWORK_CONTROLS = "/v1/aiFrameworkControls";
+  private static final String AI_GOVERNANCE_FRAMEWORKS = "/v1/aiGovernanceFrameworks";
 
   @Test
   void fileShowsRenamedDirectoryAndService(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
-    DriveService service = DriveServiceTestFactory.createGoogleDrive(ns);
+    DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns));
     Directory directory =
         client
             .directories()
@@ -178,72 +186,104 @@ public class StoredParentReferenceIT {
   }
 
   @Test
+  void dataContractUpdateWithoutChangesKeepsItsVersion(TestNamespace ns) {
+    // Reads return the suite's current reference while prepare() rebuilds it from id, FQN and type,
+    // so an unchanged PUT must compare the suite by identity, not record it as changed.
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns);
+    CreateDataContract request =
+        new CreateDataContract()
+            .withName(ns.prefix("contract"))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.APPROVED)
+            .withQualityExpectations(
+                List.of(createRowCountTestCase(ns, table).getEntityReference()));
+    DataContract created = client.dataContracts().createOrUpdate(request);
+    assertNotNull(created.getTestSuite(), "A contract with quality expectations owns a suite");
+
+    DataContract unchanged = client.dataContracts().createOrUpdate(request);
+
+    assertEquals(created.getVersion(), unchanged.getVersion());
+    assertEquals(
+        created.getVersion(), client.dataContracts().get(created.getId().toString()).getVersion());
+  }
+
+  @Test
   void ontologyConceptShowsRenamedOntology(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Ontology ontology = createOntology(ns);
-    OntologyConcept concept =
-        client
-            .ontologyConcepts()
-            .create(
-                new CreateOntologyConcept()
-                    .withName(ns.prefix("concept"))
-                    .withDescription("Concept whose ontology is renamed")
-                    .withIri(
-                        URI.create("%s%s/concept".formatted(ONTOLOGY_NAMESPACE, ns.shortPrefix())))
-                    .withOntology(ontology.getFullyQualifiedName())
-                    .withConceptType(OntologyConceptType.OWL_CLASS));
+    try {
+      OntologyConcept concept =
+          client
+              .ontologyConcepts()
+              .create(
+                  new CreateOntologyConcept()
+                      .withName(ns.prefix("concept"))
+                      .withDescription("Concept whose ontology is renamed")
+                      .withIri(
+                          URI.create(
+                              "%s%s/concept".formatted(ONTOLOGY_NAMESPACE, ns.shortPrefix())))
+                      .withOntology(ontology.getFullyQualifiedName())
+                      .withConceptType(OntologyConceptType.OWL_CLASS));
 
-    String ontologyDisplayName = renameOntology(ns, ontology);
+      String ontologyDisplayName = renameOntology(ns, ontology);
 
-    assertEquals(
-        ontologyDisplayName,
-        client.ontologyConcepts().get(concept.getId().toString()).getOntology().getDisplayName());
-    OntologyConcept listed =
-        client
-            .ontologyConcepts()
-            .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
-            .getData()
-            .getFirst();
-    assertEquals(concept.getId(), listed.getId());
-    assertEquals(ontologyDisplayName, listed.getOntology().getDisplayName());
+      assertEquals(
+          ontologyDisplayName,
+          client.ontologyConcepts().get(concept.getId().toString()).getOntology().getDisplayName());
+      OntologyConcept listed =
+          client
+              .ontologyConcepts()
+              .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
+              .getData()
+              .getFirst();
+      assertEquals(concept.getId(), listed.getId());
+      assertEquals(ontologyDisplayName, listed.getOntology().getDisplayName());
+    } finally {
+      hardDelete(ONTOLOGIES, ontology.getId());
+    }
   }
 
   @Test
   void ontologyChangeSetShowsRenamedOntology(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Ontology ontology = createOntology(ns);
-    OntologyChangeSet changeSet =
-        ns.trackRoot(
-            Entity.ONTOLOGY_CHANGE_SET,
-            client
-                .ontologyChangeSets()
-                .create(
-                    new CreateOntologyChangeSet()
-                        .withName(ns.prefix("changeSet"))
-                        .withDisplayName("Native draft")
-                        .withDescription("Change set whose ontology is renamed")
-                        .withOntology(ontology.getFullyQualifiedName())
-                        .withBaseWorkingRevision(
-                            client.ontologies().state(ontology.getId()).getWorkingRevision())
-                        .withOperations(List.of())));
+    try {
+      OntologyChangeSet changeSet =
+          ns.trackRoot(
+              Entity.ONTOLOGY_CHANGE_SET,
+              client
+                  .ontologyChangeSets()
+                  .create(
+                      new CreateOntologyChangeSet()
+                          .withName(ns.prefix("changeSet"))
+                          .withDisplayName("Native draft")
+                          .withDescription("Change set whose ontology is renamed")
+                          .withOntology(ontology.getFullyQualifiedName())
+                          .withBaseWorkingRevision(
+                              client.ontologies().state(ontology.getId()).getWorkingRevision())
+                          .withOperations(List.of())));
 
-    String ontologyDisplayName = renameOntology(ns, ontology);
+      String ontologyDisplayName = renameOntology(ns, ontology);
 
-    assertEquals(
-        ontologyDisplayName,
-        client
-            .ontologyChangeSets()
-            .get(changeSet.getId().toString())
-            .getOntology()
-            .getDisplayName());
-    OntologyChangeSet listed =
-        client
-            .ontologyChangeSets()
-            .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
-            .getData()
-            .getFirst();
-    assertEquals(changeSet.getId(), listed.getId());
-    assertEquals(ontologyDisplayName, listed.getOntology().getDisplayName());
+      assertEquals(
+          ontologyDisplayName,
+          client
+              .ontologyChangeSets()
+              .get(changeSet.getId().toString())
+              .getOntology()
+              .getDisplayName());
+      OntologyChangeSet listed =
+          client
+              .ontologyChangeSets()
+              .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
+              .getData()
+              .getFirst();
+      assertEquals(changeSet.getId(), listed.getId());
+      assertEquals(ontologyDisplayName, listed.getOntology().getDisplayName());
+    } finally {
+      hardDelete(ONTOLOGIES, ontology.getId());
+    }
   }
 
   @Test
@@ -261,39 +301,46 @@ public class StoredParentReferenceIT {
                     .withName(ns.prefix("control"))
                     .withFramework(framework.getFullyQualifiedName()),
                 AIFrameworkControl.class);
+    try {
+      String frameworkDisplayName = ns.prefix("renamedFramework");
+      writeFramework(
+          HttpMethod.PUT,
+          new CreateAIGovernanceFramework()
+              .withName(frameworkName)
+              .withDisplayName(frameworkDisplayName));
 
-    String frameworkDisplayName = ns.prefix("renamedFramework");
-    writeFramework(
-        HttpMethod.PUT,
-        new CreateAIGovernanceFramework()
-            .withName(frameworkName)
-            .withDisplayName(frameworkDisplayName));
-
-    AIFrameworkControl fetched =
-        SdkClients.adminClient()
-            .getHttpClient()
-            .execute(
-                HttpMethod.GET,
-                "/v1/aiFrameworkControls/%s".formatted(control.getId()),
-                null,
-                AIFrameworkControl.class);
-    assertEquals(frameworkDisplayName, fetched.getFramework().getDisplayName());
-    assertEquals(
-        frameworkDisplayName, listedControl(control.getId()).getFramework().getDisplayName());
+      AIFrameworkControl fetched =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.GET,
+                  "/v1/aiFrameworkControls/%s".formatted(control.getId()),
+                  null,
+                  AIFrameworkControl.class);
+      assertEquals(frameworkDisplayName, fetched.getFramework().getDisplayName());
+      assertEquals(
+          frameworkDisplayName, listedControl(control.getId()).getFramework().getDisplayName());
+    } finally {
+      // No containment relationship cascades a framework delete to its controls.
+      hardDelete(AI_FRAMEWORK_CONTROLS, control.getId());
+      hardDelete(AI_GOVERNANCE_FRAMEWORKS, framework.getId());
+    }
   }
 
   private static Table createTable(TestNamespace ns) {
     final OpenMetadataClient client = SdkClients.adminClient();
     final String shortId = ns.uniqueShortId();
     final DatabaseService service =
-        DatabaseServices.builder()
-            .name("spr_svc_" + shortId)
-            .connection(
-                DatabaseServices.postgresConnection()
-                    .hostPort("localhost:5432")
-                    .username("test")
-                    .build())
-            .create();
+        ns.trackRoot(
+            Entity.DATABASE_SERVICE,
+            DatabaseServices.builder()
+                .name("spr_svc_" + shortId)
+                .connection(
+                    DatabaseServices.postgresConnection()
+                        .hostPort("localhost:5432")
+                        .username("test")
+                        .build())
+                .create());
     final Database database =
         client
             .databases()
@@ -345,7 +392,34 @@ public class StoredParentReferenceIT {
                     .withName(ns.prefix("ontology"))
                     .withIri(URI.create("%s%s".formatted(ONTOLOGY_NAMESPACE, ns.shortPrefix())))
                     .withNamespace(URI.create(ONTOLOGY_NAMESPACE)));
-    return ns.trackRoot(Entity.ONTOLOGY, ontology);
+    return ontology;
+  }
+
+  private static TestCase createRowCountTestCase(TestNamespace ns, Table table) {
+    return SdkClients.adminClient()
+        .testCases()
+        .create(
+            new CreateTestCase()
+                .withName(ns.prefix("rowCount"))
+                .withEntityLink("<#E::table::%s>".formatted(table.getFullyQualifiedName()))
+                .withTestDefinition("tableRowCountToBeBetween")
+                .withParameterValues(
+                    List.of(
+                        new TestCaseParameterValue().withName("minValue").withValue("0"),
+                        new TestCaseParameterValue().withName("maxValue").withValue("100"))));
+  }
+
+  private static void hardDelete(String collectionPath, UUID id) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "%s/%s".formatted(collectionPath, id),
+            null,
+            RequestOptions.builder()
+                .queryParam("hardDelete", "true")
+                .queryParam("recursive", "true")
+                .build());
   }
 
   private static String renameOntology(TestNamespace ns, Ontology ontology) {

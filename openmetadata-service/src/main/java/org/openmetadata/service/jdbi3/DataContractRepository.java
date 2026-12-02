@@ -1612,7 +1612,13 @@ public class DataContractRepository extends EntityRepository<DataContract> {
               recordChange("latestResult", original.getLatestResult(), updated.getLatestResult()));
       compareAndUpdate(
           FIELD_TEST_SUITE,
-          () -> recordChange(FIELD_TEST_SUITE, original.getTestSuite(), updated.getTestSuite()));
+          () ->
+              recordChange(
+                  FIELD_TEST_SUITE,
+                  original.getTestSuite(),
+                  updated.getTestSuite(),
+                  false,
+                  EntityUtil.entityReferenceMatch));
       compareAndUpdate(
           "termsOfUse",
           () -> recordChange("termsOfUse", original.getTermsOfUse(), updated.getTermsOfUse()));
