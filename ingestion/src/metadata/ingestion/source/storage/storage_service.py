@@ -180,6 +180,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         self.metadata = metadata
         # Set when a bucket listing failed or was truncated mid-run. The container
         # source state then misses live containers, so deletion must be skipped.
+        # Every listing path sets it on failure: ADR:2026-12-02-a-storage-run-with-an-incomplete-listing-deletes-no-containers
         self._listing_incomplete: bool = False
         self.service_connection = self.config.serviceConnection.root.config
         self.source_config: StorageServiceMetadataPipeline = self.config.sourceConfig.config
@@ -549,10 +550,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
         if not matched:
             logger.info(
-                f"No files matched glob '{pattern}' in bucket "
-                f"'{bucket_name}'. If this is unexpected, verify that "
-                f"glob dataPath is supported on your storage provider "
-                f"(S3 and GCS only)."
+                "No files matched glob '%s' in bucket '%s'. If this is unexpected, verify that "
+                "glob dataPath is supported on your storage provider (S3 and GCS only).",
+                pattern,
+                bucket_name,
             )
             return
 

@@ -744,7 +744,9 @@ class GcsSource(StorageServiceSource):
         Load the metadata template file from the root of the bucket, if it exists
         """
         try:
-            logger.info(f"Looking for metadata template file at - gs://{bucket_name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
+            logger.info(
+                "Looking for metadata template file at - gs://%s/%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME
+            )
             reader = self.gcs_readers.get(self._bucket_projects[bucket_name])
             response_object = reader.read(
                 path=OPENMETADATA_TEMPLATE_FILE_NAME,
@@ -755,8 +757,10 @@ class GcsSource(StorageServiceSource):
             metadata_config = StorageContainerConfig.model_validate(content)
             return metadata_config  # noqa: RET504, TRY300
         except ReadException:
-            logger.warning(f"No metadata file found at gs://{bucket_name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
+            logger.warning("No metadata file found at gs://%s/%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME)
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Failed loading metadata file gs://{bucket_name}/{OPENMETADATA_TEMPLATE_FILE_NAME}-{exc}")
+            logger.warning(
+                "Failed loading metadata file gs://%s/%s-%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME, exc
+            )
         return None
