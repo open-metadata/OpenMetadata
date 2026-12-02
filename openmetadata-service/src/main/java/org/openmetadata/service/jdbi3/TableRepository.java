@@ -195,7 +195,9 @@ public class TableRepository extends EntityRepository<Table> {
       MutationRead<Table> read, Table updated, boolean importMode, Supplier<R> work) {
     final List<EntityReference> written =
         importMode
-            ? EntityUpdater.getEntityReferences(updated.getDomains())
+            ? listOrEmpty(updated.getDomains()).stream()
+                .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+                .toList()
             : writtenDomains(
                 read.entity(),
                 updated,
