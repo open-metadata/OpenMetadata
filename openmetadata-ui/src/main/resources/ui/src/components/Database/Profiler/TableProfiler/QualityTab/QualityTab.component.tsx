@@ -493,7 +493,10 @@ export const QualityTab = () => {
         )}
 
         {qualityTab === EntityTabs.PIPELINE && (
-          <TestSuitePipelineTab testSuite={testSuite} />
+          <TestSuitePipelineTab
+            className="m-l-0 m-r-0 m-t-md m-b-md"
+            testSuite={testSuite}
+          />
         )}
       </div>
     </div>
