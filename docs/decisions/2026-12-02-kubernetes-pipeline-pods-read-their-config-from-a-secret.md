@@ -16,15 +16,13 @@
 ## Context
 
 The Kubernetes pipeline client hands each pod a `config` env var: the ingestion workflow YAML, the
-automation workflow JSON or the application JSON. Each of them carries the OpenMetadata server
-connection, including the bot's JWT. Scheduled runs read it from a per-pipeline ConfigMap; one-off
-runs (on-demand ingestion, automation workflows, applications) had it as a literal env value in
-the Job or OMJob spec. The per-pipeline Secret the client also wrote held only a copy of the
-security config, and no pod read it.
+automation workflow JSON or the application JSON, each with the OpenMetadata server connection the
+run uses. Scheduled runs read it from a per-pipeline ConfigMap and one-off runs (on-demand
+ingestion, automation workflows, applications) from their Job or OMJob spec, while the client also
+wrote a per-pipeline Secret.
 
-Kubernetes gives Secrets the handling meant for credentials (their own RBAC verbs, optional
-encryption at rest, kept out of `describe` output), and gives ConfigMaps and pod specs none of it.
-The ingestion entrypoints (`main.py`, `exit_handler.py`, `run_automation.py`, the applications
+Kubernetes Secrets are the object meant for connection settings: they have their own RBAC verbs,
+optional encryption at rest, and are kept out of `describe` output. The ingestion entrypoints (`main.py`, `exit_handler.py`, `run_automation.py`, the applications
 runner) read the whole config from the `config` env var, and the ingestion image is versioned
 separately from the server.
 
@@ -40,7 +38,7 @@ separately from the server.
   TTL removes only its pods). Pods that start before the
   Secret exists wait for it. If the Secret cannot be created, the client deletes the run and the
   trigger fails.
-- The config itself is unchanged, token included, so the ingestion image needs no change and any
+- The config itself is unchanged, so the ingestion image needs no change and any
   image version works with this server.
 - Killing a run orphans its Job, which also drops the Secret's owner reference, so the kill deletes
   the run's Secret itself, unless a pod of the Job is still Pending and so still needs it. Deleting

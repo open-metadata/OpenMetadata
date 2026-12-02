@@ -33,7 +33,7 @@ Deployment Flow (deployPipeline)
 
 Secrets: role and usage
 -----------------------
-- Purpose: the workflow config carries the OpenMetadata server connection with the bot's JWT, so it is kept in a
+- Purpose: the workflow config carries the OpenMetadata server connection, so it is kept in a
   Secret and every pod reads it with `valueFrom.secretKeyRef`. No ConfigMap, Job, CronJob, OMJob or CronOMJob spec
   holds it (ADR:2026-12-02-kubernetes-pipeline-pods-read-their-config-from-a-secret).
 - Scheduled runs: one Secret per pipeline named `om-secret-<pipelineName>` with key `config`, written on each deploy,
