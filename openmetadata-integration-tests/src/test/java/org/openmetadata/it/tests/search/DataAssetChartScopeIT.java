@@ -44,6 +44,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.testcontainers.containers.GenericContainer;
 
 /**
@@ -63,6 +64,7 @@ import org.testcontainers.containers.GenericContainer;
  */
 @Isolated("replaces the static Entity search repository for the class")
 class DataAssetChartScopeIT {
+  private static final AccessScope CHART_SCOPE = AccessScope.system("DataAssetChartScopeIT");
 
   private static final long TIMESTAMP = 1_700_000_000_000L;
   private static final long ONE_DAY = 24L * 60 * 60 * 1000;
@@ -185,9 +187,10 @@ class DataAssetChartScopeIT {
   @Test
   void summaryCardCountsOnlyWhatTheBreakdownCharts() throws Exception {
     double cardTotal =
-        onlyCount(osClient.buildDIChart(totalDataAssetsSummaryCard(), START, END, false));
+        onlyCount(
+            osClient.buildDIChart(totalDataAssetsSummaryCard(), START, END, false, CHART_SCOPE));
     List<DataInsightCustomChartResult> breakdown =
-        osClient.buildDIChart(totalDataAssets(), START, END, false).getResults();
+        osClient.buildDIChart(totalDataAssets(), START, END, false, CHART_SCOPE).getResults();
 
     double breakdownTotal =
         breakdown.stream().mapToDouble(DataInsightCustomChartResult::getCount).sum();
@@ -205,7 +208,10 @@ class DataAssetChartScopeIT {
   @Test
   void breakdownOmitsGovernanceArtifacts() throws Exception {
     Set<String> groups =
-        osClient.buildDIChart(totalDataAssets(), START, END, false).getResults().stream()
+        osClient
+            .buildDIChart(totalDataAssets(), START, END, false, CHART_SCOPE)
+            .getResults()
+            .stream()
             .map(DataInsightCustomChartResult::getGroup)
             .collect(Collectors.toSet());
 
@@ -215,7 +221,7 @@ class DataAssetChartScopeIT {
   @Test
   void liveChartCountsTestCasesPerTable() throws Exception {
     List<DataInsightCustomChartResult> perTable =
-        osClient.buildDIChart(testCasesByTable(), START, END, true).getResults();
+        osClient.buildDIChart(testCasesByTable(), START, END, true, CHART_SCOPE).getResults();
 
     Map<String, Double> countsByTable =
         perTable.stream()
@@ -229,7 +235,9 @@ class DataAssetChartScopeIT {
   @Test
   void shareOfTablesWithoutTestsMatchesTheSeededDataset() throws Exception {
     List<DataInsightCustomChartResult> results =
-        osClient.buildDIChart(tablesWithoutTestsShare(), START, END, true).getResults();
+        osClient
+            .buildDIChart(tablesWithoutTestsShare(), START, END, true, CHART_SCOPE)
+            .getResults();
     assertEquals(1, results.size(), "Tables and test cases of one service must share its bucket");
     double share = results.getFirst().getCount();
 

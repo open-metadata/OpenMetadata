@@ -55,10 +55,13 @@ import org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils;
 import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.DataAssetsWorkflow;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 @ExtendWith(TestNamespaceExtension.class)
 @Isolated("Recreates AI asset snapshot streams and runs the Data Insights workflow")
 class DataInsightAiAssetCoverageIT {
+  private static final AccessScope CHART_SCOPE = AccessScope.system("DataInsightAiAssetCoverageIT");
+
   private static final List<String> AI_TYPES =
       List.of(Entity.LLM_MODEL, Entity.MCP_SERVER, Entity.AI_APPLICATION);
   private static final Set<String> FIXTURE_TYPES =
@@ -281,7 +284,9 @@ class DataInsightAiAssetCoverageIT {
             .withName("ai_asset_counts")
             .withChartDetails(JsonUtils.getMap(details)),
         day,
-        TimestampUtils.getEndOfDayTimestamp(day));
+        TimestampUtils.getEndOfDayTimestamp(day),
+        false,
+        CHART_SCOPE);
   }
 
   private void assertSnapshotFields(EntityInterface<?> asset, long day) throws IOException {
