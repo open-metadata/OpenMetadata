@@ -19,6 +19,9 @@ import pytest
 
 from smartmetadata_ingestion.client.rest import STORED_PROCEDURES_PATH, TABLES_PATH
 from smartmetadata_ingestion.config import SourceConfig
+from smartmetadata_ingestion.connectors.databricks_lineage import (
+    DatabricksLineageSource,
+)
 from smartmetadata_ingestion.connectors.mariadb_common import (
     SchemaRow as MariaSchemaRow,
 )
@@ -32,6 +35,8 @@ from smartmetadata_ingestion.connectors.mariadb_common import (
     ViewRow as MariaViewRow,
 )
 from smartmetadata_ingestion.connectors.mariadb_lineage import MariaDBLineageSource
+from smartmetadata_ingestion.connectors.mssql_lineage import MssqlLineageSource
+from smartmetadata_ingestion.connectors.mysql_lineage import MysqlLineageSource
 from smartmetadata_ingestion.connectors.postgres_common import (
     DatabaseRow,
     SchemaRow,
@@ -40,7 +45,14 @@ from smartmetadata_ingestion.connectors.postgres_common import (
     ViewRow,
 )
 from smartmetadata_ingestion.connectors.postgres_lineage import PostgresLineageSource
+from smartmetadata_ingestion.connectors.redshift_lineage import RedshiftLineageSource
 from smartmetadata_ingestion.connectors.snowflake_lineage import SnowflakeLineageSource
+from smartmetadata_ingestion.connectors.timescale_lineage import (
+    TimescaleLineageSource,
+)
+from smartmetadata_ingestion.connectors.unitycatalog_lineage import (
+    UnityCatalogLineageSource,
+)
 from smartmetadata_ingestion.errors import RestError, WorkflowError
 from smartmetadata_ingestion.lineage.dialect import Dialect
 from smartmetadata_ingestion.lineage.procedure_lineage import (
@@ -568,3 +580,53 @@ def test_snowflake_connector_wires_procedure_provider() -> None:
     assert len(records) == 4
     assert source.summary.procedure_queries == 1
     assert SnowflakeProcedureProvider.engine_key == "snowflake"
+
+
+@pytest.mark.parametrize(
+    "engine_key, source_cls",
+    [
+        ("databricks", DatabricksLineageSource),
+        ("mssql", MssqlLineageSource),
+        ("mysql", MysqlLineageSource),
+        ("redshift", RedshiftLineageSource),
+        ("snowflake", SnowflakeLineageSource),
+        ("unitycatalog", UnityCatalogLineageSource),
+    ],
+)
+def test_lineage_query_log_source_reads_single_window(engine_key, source_cls) -> None:
+    # L1: every Lineage query-log read is one statement over the
+    # whole window with one resultLimit; per-day batching is Usage
+    # only. Postgres/Timescale are excluded here on purpose — their
+    # specs already read a single statement (uses_time_window=False)
+    # and their wiring is untouched by this lane.
+    config = SourceConfig(
+        type=f"{engine_key}-lineage",
+        service_name=SERVICE,
+        connection={},
+    )
+    source = source_cls(config)
+    query_log = source._build_query_log_source()
+    assert query_log.single_window is True
+
+
+@pytest.mark.parametrize(
+    "engine_key, source_cls",
+    [
+        ("postgres", PostgresLineageSource),
+        ("timescale", TimescaleLineageSource),
+    ],
+)
+def test_lineage_query_log_source_single_statement_engines_unchanged(
+    engine_key, source_cls
+) -> None:
+    # Postgres/Timescale already issue a single statement with no
+    # time window (uses_time_window=False, pin-consistent); this
+    # lane leaves their wiring alone.
+    config = SourceConfig(
+        type=f"{engine_key}-lineage",
+        service_name=SERVICE,
+        connection={},
+    )
+    source = source_cls(config)
+    query_log = source._build_query_log_source()
+    assert query_log.spec.uses_time_window is False

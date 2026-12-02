@@ -72,4 +72,8 @@ class UnityCatalogLineageSource(LineageSource):
             unitycatalog_connect_builder,
             unitycatalog_engines,
             connect=self._query_log_connect,
+            # L1: Lineage reads the whole window in one statement
+            # with one resultLimit (official LineageSource); the
+            # per-day batching is Usage-only.
+            single_window=True,
         )

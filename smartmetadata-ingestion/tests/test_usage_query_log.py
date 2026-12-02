@@ -530,3 +530,92 @@ def test_postgres_spec_registered() -> None:
     assert POSTGRES_QUERY_LOG_SPEC.engine_key == "postgres"
     assert POSTGRES_QUERY_LOG_SPEC.dialect is Dialect.POSTGRES
     assert POSTGRES_QUERY_LOG_SPEC.uses_time_window is False
+
+
+def test_single_window_issues_one_statement_for_whole_window() -> None:
+    # L1: official Lineage reads the whole queryLogDuration window
+    # with ONE query and ONE resultLimit (pin lineage_source.py
+    # yield_table_query loops over engines only); the per-day loop
+    # is Usage-only (pin usage_source.py yield_table_queries).
+    cursor = FakeCursor(
+        {
+            "history": [
+                ("SELECT 1", "alice", None, None, None, None),
+                ("SELECT 2", "bob", None, None, None, None),
+            ]
+        },
+        COLUMNS,
+    )
+    source = QueryLogSource(
+        _config(queryLogDuration=1),
+        _generic_spec(),
+        lambda connection: _factory(cursor),
+        single_engine_provider,
+        connect=_factory(cursor),
+        single_window=True,
+    )
+    records = list(source.produce())
+    assert len(records) == 2  # one statement, rows read once
+    assert len(cursor.statements) == 1
+    start, end = query_window(1)
+    statement = cursor.statements[0]
+    assert start.strftime("%Y-%m-%d %H:%M:%S") in statement
+    assert end.strftime("%Y-%m-%d %H:%M:%S") in statement
+    assert statement.count("LIMIT 1000") == 1
+
+
+def test_default_mode_still_batches_per_day() -> None:
+    # Usage keeps the per-day batching: duration 1 covers two
+    # calendar days, so two statements, each with its own day
+    # bounds and its own full resultLimit.
+    cursor = FakeCursor(
+        {
+            "history": [
+                ("SELECT 1", "alice", None, None, None, None),
+                ("SELECT 2", "bob", None, None, None, None),
+            ]
+        },
+        COLUMNS,
+    )
+    source = QueryLogSource(
+        _config(queryLogDuration=1),
+        _generic_spec(),
+        lambda connection: _factory(cursor),
+        single_engine_provider,
+        connect=_factory(cursor),
+    )
+    records = list(source.produce())
+    assert len(records) == 4  # two days, two rows each
+    assert len(cursor.statements) == 2
+    assert sum(s.count("LIMIT 1000") for s in cursor.statements) == 2
+    assert cursor.statements[0] != cursor.statements[1]
+
+
+def test_single_window_truncation_warning_counts_whole_read_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cursor = FakeCursor(
+        {
+            "history": [
+                ("SELECT 1", "alice", None, None, None, None),
+                ("SELECT 2", "bob", None, None, None, None),
+            ]
+        },
+        COLUMNS,
+    )
+    source = QueryLogSource(
+        _config(queryLogDuration=1, resultLimit=2),
+        _generic_spec(),
+        lambda connection: _factory(cursor),
+        single_engine_provider,
+        connect=_factory(cursor),
+        single_window=True,
+    )
+    with caplog.at_level(logging.WARNING, logger="smartmetadata_ingestion.usage.query_log"):
+        records = list(source.produce())
+    assert len(records) == 2
+    assert len(cursor.statements) == 1
+    warnings = [r for r in caplog.records if "resultLimit" in r.message]
+    assert len(warnings) == 1
+    assert "in the window" in warnings[0].message
+    assert "in a batch" not in warnings[0].message

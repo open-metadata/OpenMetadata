@@ -12,8 +12,9 @@ One base, per-engine DATA: each engine module supplies a
 :class:`QueryLogSpec` (history SQL template, filters, dialect,
 lifecycle predicate, window shape) plus a connect builder and an
 engine provider, and the base implements the shared contract —
-window math, statement formatting, per-day batching, row
-normalization, the CSV log-file path, and the failure semantics of
+window math, statement formatting, the per-day (Usage) or
+single-window (Lineage) read shape, row normalization, the CSV
+log-file path, and the failure semantics of
 design-sql-parsing §3.3. No engine branches live here.
 
 Failure semantics: a per-row problem warns and skips the row; a
@@ -322,6 +323,15 @@ class QueryLogSource:
     zero-arg DB-API factory used as the single engine, bypassing the
     provider — so tests exercise the real SQL formatting and row
     conversion instead of a pre-aggregated reader.
+
+    ``single_window`` selects the read shape: False (default) reads
+    the window in per-day batches — the Usage shape, matching
+    official ``UsageSource.yield_table_queries``; True issues one
+    statement over the whole window with one ``resultLimit`` — the
+    Lineage shape, matching official
+    ``LineageSource.yield_table_query``, which loops over engines
+    only. Specs with ``uses_time_window=False`` already read a
+    single statement either way.
     """
 
     def __init__(
@@ -332,12 +342,14 @@ class QueryLogSource:
         engine_provider: EngineProvider,
         *,
         connect: ConnectFactory | None = None,
+        single_window: bool = False,
     ) -> None:
         self._config = config
         self._spec = spec
         self._connect_builder = connect_builder
         self._engine_provider = engine_provider
         self._connect_override = connect
+        self._single_window = single_window
         if config.result_limit < 1:
             raise WorkflowError("resultLimit must be >= 1")
         if config.query_log_duration < 0:
@@ -348,6 +360,11 @@ class QueryLogSource:
     @property
     def spec(self) -> QueryLogSpec:
         return self._spec
+
+    @property
+    def single_window(self) -> bool:
+        """Whether this source reads the whole window in one statement."""
+        return self._single_window
 
     @property
     def engine_failures(self) -> list[str]:
@@ -539,13 +556,25 @@ class QueryLogSource:
             max_duration_days=self._spec.max_duration_days,
         )
         if self._spec.uses_time_window:
-            batches = day_batches(start, end)
-            for batch_start, batch_end in batches:
+            if self._single_window:
+                # Lineage shape (official LineageSource.yield_table_query):
+                # one statement over the whole window, one resultLimit.
                 statement = self.format_statement(
-                    start_time=batch_start.strftime(_STATEMENT_TIME_FORMAT),
-                    end_time=batch_end.strftime(_STATEMENT_TIME_FORMAT),
+                    start_time=start.strftime(_STATEMENT_TIME_FORMAT),
+                    end_time=end.strftime(_STATEMENT_TIME_FORMAT),
                 )
                 yield from self._produce_batch(label, factory, statement)
+            else:
+                # Usage shape (official UsageSource.yield_table_queries):
+                # one statement per calendar day, each with the full
+                # resultLimit.
+                batches = day_batches(start, end)
+                for batch_start, batch_end in batches:
+                    statement = self.format_statement(
+                        start_time=batch_start.strftime(_STATEMENT_TIME_FORMAT),
+                        end_time=batch_end.strftime(_STATEMENT_TIME_FORMAT),
+                    )
+                    yield from self._produce_batch(label, factory, statement)
         else:
             statement = self.format_statement()
             yield from self._produce_batch(label, factory, statement)
@@ -596,6 +625,17 @@ class QueryLogSource:
         if self._truncation_warned:
             return
         self._truncation_warned = True
+        # The warning counts the whole read, once per run — the
+        # single-window read has one batch, so it names the window,
+        # not a batch.
+        if self._single_window:
+            logger.warning(
+                "query log for engine %s filled resultLimit=%s in the window; "
+                "older queries may be missing",
+                label,
+                self._config.result_limit,
+            )
+            return
         logger.warning(
             "query log for engine %s filled resultLimit=%s in a batch; "
             "older queries in the window may be missing",

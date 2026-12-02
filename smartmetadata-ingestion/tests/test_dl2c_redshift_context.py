@@ -758,7 +758,12 @@ def test_lineage_prepare_missing_serverless_view_fails_loud() -> None:
     assert not any("FROM SYS_QUERY_HISTORY" in s for s in cursor.statements)
 
 
-def test_lineage_probe_runs_once_per_run_despite_two_day_batches() -> None:
+def test_lineage_probe_runs_once_per_run_with_single_window_history() -> None:
+    # L1: Lineage reads the whole queryLogDuration window in ONE
+    # statement with one resultLimit, so a two-day window issues
+    # one history statement (the Usage twin below still issues two
+    # — per-day batching is Usage-only). The instance probe and the
+    # privilege preflight still run once per run.
     cursor = _FakeCursor(
         [_row(query_id=7, database="db", schema="public", query_text=SQL_3PART)],
         privilege_row=(True, True, True, True),
@@ -771,7 +776,7 @@ def test_lineage_probe_runs_once_per_run_despite_two_day_batches() -> None:
     history = [s for s in cursor.statements if "FROM STL_QUERYTEXT t" in s]
     assert len(probe_statements) == 1
     assert len(privilege_statements) == 1
-    assert len(history) == 2
+    assert len(history) == 1
 
 
 # --- Lineage file mode --------------------------------------------------------
