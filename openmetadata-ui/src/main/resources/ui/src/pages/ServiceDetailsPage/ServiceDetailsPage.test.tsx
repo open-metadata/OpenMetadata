@@ -30,7 +30,10 @@ import { DataAssetsHeaderProps } from '../../components/DataAssets/DataAssetsHea
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { ServiceInsightsTabProps } from '../../components/ServiceInsights/ServiceInsightsTab.interface';
 import { ROUTES } from '../../constants/constants';
-import { OPEN_METADATA } from '../../constants/Services.constant';
+import {
+  LEGACY_INGESTIONS_TAB,
+  OPEN_METADATA,
+} from '../../constants/Services.constant';
 import { useAirflowStatus } from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../enums/Axios.enum';
@@ -68,6 +71,7 @@ import {
 } from '../../test/unit/enUsTranslation';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getPrioritizedViewPermission } from '../../utils/PermissionsUtils';
+import { getServiceDetailsPath } from '../../utils/RouterUtils';
 import {
   getCountLabel,
   getEntityTypeFromServiceCategory,
@@ -701,6 +705,51 @@ describe('ServiceDetailsPage', () => {
       );
     });
   };
+
+  describe('Legacy ingestions tab', () => {
+    afterEach(() => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+    });
+
+    it('replaces an /ingestions link with the agents metadata tab', async () => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: LEGACY_INGESTIONS_TAB,
+      });
+
+      await renderComponent();
+
+      expect(getServiceDetailsPath).toHaveBeenCalledWith(
+        'test-service',
+        ServiceCategory.DATABASE_SERVICES,
+        EntityTabs.AGENTS,
+        ServiceAgentSubTabs.METADATA
+      );
+      expect(mockNavigate).toHaveBeenCalledWith('/service-details', {
+        replace: true,
+      });
+    });
+
+    it('does not redirect a current tab', async () => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+
+      await renderComponent();
+
+      expect(mockNavigate).not.toHaveBeenCalledWith(expect.anything(), {
+        replace: true,
+      });
+    });
+  });
 
   describe('Agents refresh', () => {
     beforeEach(() => {
