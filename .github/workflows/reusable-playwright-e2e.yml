@@ -1153,7 +1153,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -1722,7 +1722,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ matrix.lane != 'visual' }}
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
         continue-on-error: true
         timeout-minutes: 10
         with:

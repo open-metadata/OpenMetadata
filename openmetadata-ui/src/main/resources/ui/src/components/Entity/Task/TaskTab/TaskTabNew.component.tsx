@@ -97,10 +97,6 @@ import {
   TaskResolutionType,
 } from '../../../../rest/tasksAPI';
 import {
-  getReadableText,
-  isHTMLString,
-} from '../../../../utils/BlockEditorPureUtils';
-import {
   formatDate,
   formatIsoDuration,
 } from '../../../../utils/date-time/DateTimeUtils';
@@ -109,6 +105,12 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
 import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
+import {
+  extractProposedChanges,
+  getProposedChangeText,
+  getProposedFieldLeaf,
+  isPlainRecord,
+} from '../../../../utils/ProposedChangesUtils';
 import {
   getClassificationTagPath,
   getDomainDetailsPath,
@@ -200,8 +202,6 @@ const MetadataCompletionTask = withSuspenseFallback(
   lazy(() => import('../MetadataCompletionTask/MetadataCompletionTask'))
 );
 
-type ProposedChanges = Record<string, { added: string[]; removed: string[] }>;
-
 const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   tags: (fqn) => getClassificationTagPath(fqn),
   tier: (fqn) => getClassificationTagPath(fqn),
@@ -210,66 +210,9 @@ const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   domains: (fqn) => getDomainDetailsPath(fqn),
 };
 
-// Field names can be nested (`columns.customer_id.description`), so match on the last segment.
-const fieldLeaf = (field: string) => field.split('.').pop() ?? field;
-
 // Free-text fields: a replaced value arrives whole on both sides, so it is shown as a word diff.
 // Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
 const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
-
-// Descriptions are rich text (Markdown from imports, HTML from the editor), and so is any editor
-// HTML such as a markdown custom property (`extension.<name>`). Plain values such as
-// "# of Orders" must not go through the Markdown parser.
-const toProposedChangeText = (field: string, value: string) =>
-  fieldLeaf(field) === 'description' || isHTMLString(value)
-    ? getReadableText(value)
-    : value;
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const toStringArray = (value: unknown): string[] =>
-  Array.isArray(value)
-    ? (value as unknown[]).filter((v): v is string => typeof v === 'string')
-    : [];
-
-const normalizeProposedChangeEntry = (
-  value: unknown
-): { added: string[]; removed: string[] } | null => {
-  if (!isPlainRecord(value)) {
-    return null;
-  }
-
-  const added = toStringArray(value.added);
-  const removed = toStringArray(value.removed);
-
-  if (added.length === 0 && removed.length === 0) {
-    return null;
-  }
-
-  return { added, removed };
-};
-
-const extractProposedChanges = (payload: unknown): ProposedChanges | null => {
-  if (!isPlainRecord(payload)) {
-    return null;
-  }
-
-  const raw = payload.proposedChanges;
-  if (!isPlainRecord(raw)) {
-    return null;
-  }
-
-  const normalized: ProposedChanges = Object.create(null) as ProposedChanges;
-  for (const [field, value] of Object.entries(raw)) {
-    const entry = normalizeProposedChangeEntry(value);
-    if (entry) {
-      normalized[field] = entry;
-    }
-  }
-
-  return Object.keys(normalized).length > 0 ? normalized : null;
-};
 
 // A task that reviews a change request names it in its payload.
 const changeRequestIdOf = (payload: unknown): string | undefined =>
@@ -1893,12 +1836,12 @@ export const TaskTabNew = ({
               ([field, { added, removed }]) => {
                 const getUrl = FIELD_ROUTE_MAP[field];
                 const isTextEdit =
-                  TEXT_DIFF_FIELDS.has(fieldLeaf(field)) &&
+                  TEXT_DIFF_FIELDS.has(getProposedFieldLeaf(field)) &&
                   removed.length === 1 &&
                   added.length === 1 &&
                   !isMostlyRewritten(
-                    toProposedChangeText(field, removed[0]),
-                    toProposedChangeText(field, added[0])
+                    getProposedChangeText(field, removed[0]),
+                    getProposedChangeText(field, added[0])
                   );
 
                 return (
@@ -1913,8 +1856,8 @@ export const TaskTabNew = ({
                         data-testid={`proposed-changes-${field}-diff`}
                         size="text-sm">
                         {getTextDiffElements(
-                          toProposedChangeText(field, removed[0]),
-                          toProposedChangeText(field, added[0])
+                          getProposedChangeText(field, removed[0]),
+                          getProposedChangeText(field, added[0])
                         )}
                       </Typography>
                     ) : (
@@ -1931,7 +1874,7 @@ export const TaskTabNew = ({
                             <span
                               className="task-proposed-changes-chip task-proposed-changes-chip--removed"
                               key={`${field}-removed-${val}`}>
-                              {toProposedChangeText(field, val)}
+                              {getProposedChangeText(field, val)}
                             </span>
                           )
                         )}
@@ -1947,7 +1890,7 @@ export const TaskTabNew = ({
                             <span
                               className="task-proposed-changes-chip task-proposed-changes-chip--added"
                               key={`${field}-added-${val}`}>
-                              {toProposedChangeText(field, val)}
+                              {getProposedChangeText(field, val)}
                             </span>
                           )
                         )}

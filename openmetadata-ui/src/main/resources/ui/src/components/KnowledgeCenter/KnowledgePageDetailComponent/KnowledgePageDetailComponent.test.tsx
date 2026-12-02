@@ -21,6 +21,7 @@ import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import {
   getKnowledgePageByFqn,
   patchKnowledgePage,
+  updateKnowledgePageVote,
 } from '../../../rest/knowledgeCenterAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -51,6 +52,7 @@ const MOCK_KNOWLEDGE_PAGE = {
 
 const mockUseEntityPermissions = jest.fn();
 let mockRouteTab: string | undefined;
+let mockRouteFqn = 'test.page.fqn';
 
 const setMockPermissions = (
   overrides: Partial<OperationPermission> = {},
@@ -76,7 +78,7 @@ jest.mock('../../../hooks/useEntityPermissions/useEntityPermissions', () => ({
 }));
 
 jest.mock('../../../utils/useRequiredParams', () => ({
-  useRequiredParams: () => ({ fqn: 'test.page.fqn', tab: mockRouteTab }),
+  useRequiredParams: () => ({ fqn: mockRouteFqn, tab: mockRouteTab }),
 }));
 
 jest.mock('../../../hooks/useApplicationStore', () => ({
@@ -208,6 +210,9 @@ jest.mock(
     ),
   })
 );
+
+const lastProps = (component: unknown) =>
+  (component as jest.Mock).mock.calls.at(-1)[0];
 
 const renderComponent = (onPageChange = jest.fn()) =>
   render(<KnowledgePageDetailComponent onPageChange={onPageChange} />, {
@@ -484,6 +489,7 @@ describe('KnowledgePageDetailComponent body saves', () => {
     (getKnowledgePageByFqn as jest.Mock).mockImplementation(() =>
       Promise.resolve(MOCK_KNOWLEDGE_PAGE)
     );
+    (patchKnowledgePage as jest.Mock).mockReset();
     (useArticleDraftStore().getDraft as jest.Mock).mockReturnValue(undefined);
   });
 
@@ -630,6 +636,203 @@ describe('KnowledgePageDetailComponent body saves', () => {
         })
       )
     );
+  });
+
+  // A page change (here a vote) between keystrokes must not leave an older
+  // pending body save to fire after the newer one.
+  it('saves only the latest body when the page changes between keystrokes', async () => {
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      (_id: string, ops: { value: string }[]) =>
+        Promise.resolve({ ...MOCK_KNOWLEDGE_PAGE, description: ops[0].value })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>a</p>'));
+    (updateKnowledgePageVote as jest.Mock).mockResolvedValue({
+      entity: {
+        votes: { upVotes: 1, downVotes: 0, upVoters: [], downVoters: [] },
+      },
+    });
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onVoteChange({
+        updatedVoteType: 'votedUp',
+      });
+    });
+    act(() => lastProps(BlockEditor).onChange('<p>ab</p>'));
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
+    });
+    // Outlast the 3 s body-save delay an orphaned call would fire after.
+    await act(async () => {
+      jest.advanceTimersByTime(3500);
+    });
+
+    expect((patchKnowledgePage as jest.Mock).mock.calls).toEqual([
+      [
+        'kp-id-1',
+        [{ op: 'replace', path: '/description', value: '<p>ab</p>' }],
+      ],
+    ]);
+  });
+
+  // The editor resets to its content prop when they differ, so a save response
+  // must not reach it while the user keeps typing.
+  it('keeps newer typed text when an older body save returns', async () => {
+    let finishSave: ((page: unknown) => void) | undefined;
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSave = resolve;
+        })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>a</p>'));
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
+    });
+    act(() => lastProps(BlockEditor).onChange('<p>ab</p>'));
+    await act(async () => {
+      finishSave?.({
+        ...MOCK_KNOWLEDGE_PAGE,
+        description: '<p>a</p>',
+        version: 0.2,
+      });
+    });
+
+    expect(lastProps(BlockEditor).content).toBe(
+      MOCK_KNOWLEDGE_PAGE.description
+    );
+  });
+
+  // Undoing back to the saved text while a save is in flight must still be saved.
+  it('saves a revert typed while the previous save was in flight', async () => {
+    let finishSave: ((page: unknown) => void) | undefined;
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      (_id: string, ops: { value: string }[]) =>
+        new Promise((resolve) => {
+          finishSave = () =>
+            resolve({ ...MOCK_KNOWLEDGE_PAGE, description: ops[0].value });
+        })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>edited</p>'));
+    await act(async () => {
+      onPageChange.mock.calls.at(-1)?.[0].handlers.onSave();
+    });
+    act(() => lastProps(BlockEditor).onChange(MOCK_KNOWLEDGE_PAGE.description));
+    await act(async () => {
+      finishSave?.(undefined);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(3500);
+    });
+
+    expect((patchKnowledgePage as jest.Mock).mock.calls.at(-1)).toEqual([
+      'kp-id-1',
+      [
+        {
+          op: 'replace',
+          path: '/description',
+          value: MOCK_KNOWLEDGE_PAGE.description,
+        },
+      ],
+    ]);
+  });
+
+  // Leaving the Content tab unmounts the editor; it must come back with what was
+  // typed, not the text from page load.
+  it('restores the typed body when the Content tab is shown again', async () => {
+    (patchKnowledgePage as jest.Mock).mockImplementation(
+      (_id: string, ops: { value: string }[]) =>
+        Promise.resolve({ ...MOCK_KNOWLEDGE_PAGE, description: ops[0].value })
+    );
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>typed</p>'));
+    act(() =>
+      onPageChange.mock.calls.at(-1)?.[0].onTabChange(EntityTabs.ACTIVITY_FEED)
+    );
+    act(() =>
+      onPageChange.mock.calls.at(-1)?.[0].onTabChange(EntityTabs.OVERVIEW)
+    );
+
+    expect(lastProps(BlockEditor).content).toBe('<p>typed</p>');
+  });
+
+  it('sends a pending body save when the page unmounts', async () => {
+    (patchKnowledgePage as jest.Mock).mockResolvedValue(MOCK_KNOWLEDGE_PAGE);
+    const { unmount } = renderComponent();
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>pending</p>'));
+    unmount();
+
+    expect(patchKnowledgePage).toHaveBeenCalledWith('kp-id-1', [
+      { op: 'replace', path: '/description', value: '<p>pending</p>' },
+    ]);
+  });
+
+  // The debouncer is shared across articles, so a pending save must go to the
+  // article it was typed in before the next one loads.
+  it('sends a pending body save to the previous article on article switch', async () => {
+    (patchKnowledgePage as jest.Mock).mockResolvedValue(MOCK_KNOWLEDGE_PAGE);
+    const { rerender } = renderComponent();
+    await screen.findByTestId('title');
+
+    act(() => lastProps(BlockEditor).onChange('<p>pending</p>'));
+    // The next article's permissions are still loading, so its flags are all false.
+    const granted = mockUseEntityPermissions.getMockImplementation();
+    mockUseEntityPermissions.mockImplementation(
+      (resource: unknown, fqn: string, options: unknown) =>
+        fqn === 'other.page.fqn'
+          ? {
+              permissions: {},
+              isLoading: false,
+              error: null,
+              refresh: jest.fn(),
+              ...getDerivedPermissionFlags({} as OperationPermission, false),
+              hasViewAccess: true,
+            }
+          : granted?.(resource, fqn, options)
+    );
+    (getKnowledgePageByFqn as jest.Mock).mockImplementation(() =>
+      Promise.resolve({
+        ...MOCK_KNOWLEDGE_PAGE,
+        id: 'kp-id-2',
+        fullyQualifiedName: 'other.page.fqn',
+      })
+    );
+    mockRouteFqn = 'other.page.fqn';
+    try {
+      rerender(<KnowledgePageDetailComponent onPageChange={jest.fn()} />);
+      await screen.findByTestId('title');
+      await act(async () => {
+        jest.advanceTimersByTime(3500);
+      });
+
+      expect(
+        (patchKnowledgePage as jest.Mock).mock.calls.filter(
+          ([, ops]) => ops[0].path === '/description'
+        )
+      ).toEqual([
+        [
+          'kp-id-1',
+          [{ op: 'replace', path: '/description', value: '<p>pending</p>' }],
+        ],
+      ]);
+    } finally {
+      mockRouteFqn = 'test.page.fqn';
+    }
   });
 });
 

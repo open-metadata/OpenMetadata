@@ -895,6 +895,7 @@ class OpenlineageSource(PipelineServiceSource):
 
     @staticmethod
     def _column_function(input_field: dict, field_spec: dict) -> str | None:
+        # The lineage UI parses this format back (columnTransformation.utils.ts); keep them in step.
         def text(value: object) -> str:
             return value.strip() if isinstance(value, str) else ""
 

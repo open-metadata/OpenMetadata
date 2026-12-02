@@ -423,7 +423,7 @@ class REST:
 
         return None
 
-    def get(self, path, data=None, headers=None):
+    def get(self, path, data=None, headers=None, *, retries: int | None = None):
         """
         GET method
 
@@ -435,7 +435,9 @@ class REST:
         Returns:
             Response
         """
-        return self._request("GET", path, data, headers=headers)
+        if retries is None:
+            return self._request("GET", path, data, headers=headers)
+        return self._request("GET", path, data, headers=headers, retries=retries)
 
     def get_raw(
         self,
@@ -540,7 +542,7 @@ class REST:
             headers = {**headers, **extra_headers}
         return headers
 
-    def put(self, path, data=None, json=None, headers=None):
+    def put(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """
         PUT method
 
@@ -553,7 +555,9 @@ class REST:
         Returns:
             Response
         """
-        return self._request("PUT", path, data, json=json, headers=headers)
+        if retries is None:
+            return self._request("PUT", path, data, json=json, headers=headers)
+        return self._request("PUT", path, data, json=json, headers=headers, retries=retries)
 
     def patch(self, path, data=None, headers=None):
         """
@@ -579,7 +583,7 @@ class REST:
             headers=request_headers,
         )
 
-    def delete(self, path, data=None, json=None, headers=None):
+    def delete(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """
         DELETE method
 
@@ -588,11 +592,14 @@ class REST:
             data ():
             json (): Request body for the endpoints that take one (e.g. ``deleteStale``)
             headers (dict): Optional custom headers to override default headers
+            retries (int): Per-call retry budget that overrides the client's; 0 sends it once
 
         Returns:
             Response
         """
-        return self._request("DELETE", path, data, json=json, headers=headers)
+        if retries is None:
+            return self._request("DELETE", path, data, json=json, headers=headers)
+        return self._request("DELETE", path, data, json=json, headers=headers, retries=retries)
 
     def __enter__(self):
         return self
