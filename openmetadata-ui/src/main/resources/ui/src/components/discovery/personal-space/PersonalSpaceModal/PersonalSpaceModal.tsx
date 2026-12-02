@@ -17,13 +17,16 @@ import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { useSettingsHash } from '../../../../hooks/useSettingsHash';
-import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../../AppRouter/withSuspenseFallback';
 import PersonalSpaceGate from '../PersonalSpaceGate/PersonalSpaceGate';
 import './personal-space-modal.less';
 
 // The modal is mounted with the app shell, so Profile and My Data load only when opened.
 const ProfilePage = withSuspenseFallback(
-  React.lazy(() => import('../Profile/ProfilePage'))
+  React.lazy(() => import('../Profile/ProfilePage')),
+  TAB_CONTENT_FALLBACK
 );
 
 const MyData = withSuspenseFallback(

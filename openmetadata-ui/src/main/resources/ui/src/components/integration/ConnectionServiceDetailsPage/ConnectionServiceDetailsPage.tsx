@@ -133,7 +133,12 @@ import {
 type StaticTabKey = typeof DATA_ASSETS_TAB_KEY | 'connection';
 type TabKey = StaticTabKey | string;
 
-// Data assets is the default tab; the others load when opened.
+// Tab bodies other than data assets load when opened. Services with data assets open on that
+// eager tab. Metadata services have no data assets and open on Agents, so they show the tab
+// loader for one chunk request; that is accepted because an eager Agents tab would put the
+// ingestion workflow schemas and the log viewer back on every service page. Security services
+// open on Connection, whose body is eager (only the test-connection button loads lazily). A
+// plugin tab that sorts first renders the plugin's own component, which this file does not load.
 const ServiceInsightsTab = withSuspenseFallback(
   lazy(() => import('../../ServiceInsights/ServiceInsightsTab')),
   TAB_CONTENT_FALLBACK
