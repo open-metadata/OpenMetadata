@@ -91,6 +91,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         shared_connection = kwargs.get("connection")
         # A caller sampling many tables passes one engine for all of them and disposes it
         # itself; disposing it here would open a new warehouse session for every table.
+        # A subclass replacing self.connection sets _owns_connection = True (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database).
         self._owns_connection = shared_connection is None
         self.connection = shared_connection or self.build_connection(self.service_connection_config)
         self.include_columns: list[ColumnProfilerConfig] = db_config.include_columns or []
@@ -560,7 +561,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         return list(inspect(self.raw_dataset).c)
 
     def close(self):
-        """Close the connection"""
+        """Dispose the engine only if this sampler built it (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database)."""
         if self._owns_connection:
             try:
                 self.connection.pool.dispose()

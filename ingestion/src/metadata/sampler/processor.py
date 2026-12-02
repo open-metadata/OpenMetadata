@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 
 logger = profiler_logger()
 
-# One shared connection per database the run touches; runs span a handful of databases.
+# One shared connection per database the run touches; see ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database.
 MAX_SHARED_CONNECTIONS = 32
 
 
