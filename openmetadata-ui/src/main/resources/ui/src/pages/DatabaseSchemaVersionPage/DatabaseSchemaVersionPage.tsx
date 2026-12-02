@@ -52,6 +52,7 @@ import {
   getDatabaseSchemaVersions,
 } from '../../rest/databaseAPI';
 import { getTableList, TableListParams } from '../../rest/tableAPI';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getBasicEntityInfoFromVersionData,
   getCommonDiffsFromVersionData,
@@ -63,7 +64,6 @@ import {
 } from '../../utils/PermissionsUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
-import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 
 function DatabaseSchemaVersionPage() {
   const { t } = useTranslation();

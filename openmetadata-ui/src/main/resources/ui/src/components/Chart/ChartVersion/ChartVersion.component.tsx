@@ -22,6 +22,7 @@ import { Operation } from '../../../generated/entity/policies/policy';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { VersionData } from '../../../pages/EntityVersionPage/EntityVersionPage.component';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getCommonExtraInfoForVersionDetails,
   getEntityVersionByField,
@@ -40,7 +41,6 @@ import DataAssetsVersionHeader from '../../DataAssets/DataAssetsVersionHeader/Da
 import DataProductsContainer from '../../DataProducts/DataProductsContainer/DataProductsContainer.component';
 import EntityVersionTimeLine from '../../Entity/EntityVersionTimeLine/EntityVersionTimeLine';
 import TagsContainerV2 from '../../Tag/TagsContainerV2/TagsContainerV2';
-import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 
 export interface ChartVersionProp {
   version: string;

@@ -23,6 +23,7 @@ import { EntityTabs, EntityType } from '../../../../enums/entity.enum';
 import { ChangeDescription } from '../../../../generated/entity/data/file';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import { TagSource } from '../../../../generated/type/tagLabel';
+import { getRenderedActiveTab } from '../../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getCommonExtraInfoForVersionDetails,
   getConstraintChanges,
@@ -42,7 +43,6 @@ import DataProductsContainer from '../../../DataProducts/DataProductsContainer/D
 import EntityVersionTimeLine from '../../../Entity/EntityVersionTimeLine/EntityVersionTimeLine';
 import TagsContainerV2 from '../../../Tag/TagsContainerV2/TagsContainerV2';
 import { FileVersionProps } from './FileVersion.interface';
-import { getRenderedActiveTab } from '../../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const FileVersion = ({
   version,
   currentVersionData,

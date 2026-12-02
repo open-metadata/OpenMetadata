@@ -60,6 +60,7 @@ import {
   getApiEndPoints,
   GetApiEndPointsType,
 } from '../../rest/apiEndpointsAPI';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import {
   getBasicEntityInfoFromVersionData,
@@ -74,7 +75,6 @@ import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import APIEndpointsTab from './APIEndpointsTab';
-import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const APICollectionVersionPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();

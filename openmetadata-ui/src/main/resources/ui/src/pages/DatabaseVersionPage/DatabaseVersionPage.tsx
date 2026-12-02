@@ -48,6 +48,7 @@ import {
   getDatabaseVersionData,
   getDatabaseVersions,
 } from '../../rest/databaseAPI';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getBasicEntityInfoFromVersionData,
   getCommonDiffsFromVersionData,
@@ -59,7 +60,6 @@ import {
 } from '../../utils/PermissionsUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
-import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 
 function DatabaseVersionPage() {
   const { t } = useTranslation();

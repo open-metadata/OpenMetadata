@@ -28,6 +28,7 @@ import { EntityTabs, EntityType, FqnPart } from '../../enums/entity.enum';
 import { ChangeDescription } from '../../generated/entity/data/searchIndex';
 import { Operation } from '../../generated/entity/policies/policy';
 import { TagSource } from '../../generated/type/tagLabel';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getCommonExtraInfoForVersionDetails,
   getEntityVersionByField,
@@ -44,7 +45,6 @@ import { GenericProvider } from '../Customization/GenericProvider/GenericProvide
 import DataProductsContainer from '../DataProducts/DataProductsContainer/DataProductsContainer.component';
 import VersionTable from '../Entity/VersionTable/VersionTable.component';
 import { SearchIndexVersionProps } from './SearchIndexVersion.interface';
-import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 const SearchIndexVersion: React.FC<SearchIndexVersionProps> = ({
   version,
   currentVersionData,
