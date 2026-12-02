@@ -135,6 +135,29 @@ class ChangeEventsTest {
   }
 
   @Test
+  void storedEventsKeepTheirPreviousVersion() {
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.3)
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withPreviousVersion(0.2)
+                    .withFieldsAdded(
+                        List.of(new FieldChange().withName("description").withNewValue("e"))));
+
+    ChangeEvent updated =
+        ChangeEventHandler.entityChangeEvent("admin", EventType.ENTITY_UPDATED, glossary);
+    ChangeEvent deleted =
+        ChangeEventHandler.entityChangeEvent("admin", EventType.ENTITY_DELETED, glossary);
+
+    assertEquals(0.2, updated.getPreviousVersion());
+    assertEquals(0.3, deleted.getPreviousVersion());
+  }
+
+  @Test
   void getUpdatedFieldNormalizesNestedFieldsAndExtensions() {
     ChangeDescription description =
         new ChangeDescription()
