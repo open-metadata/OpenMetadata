@@ -26,6 +26,9 @@ public class GenericBackgroundWorker implements Managed {
   private static final int INITIAL_BACKOFF_SECONDS = 1;
   private static final int MAX_BACKOFF_SECONDS = 600; // 10 minutes
   public static final int NO_JOB_SLEEP_SECONDS = 10; // Sleep if no jobs are available
+  // An idle poller would otherwise leave a job a user just started queued for up to
+  // NO_JOB_SLEEP_SECONDS. At most one permit is held, so repeated signals cannot accumulate.
+  private static final Semaphore JOB_QUEUED = new Semaphore(0);
   // A single long-running job (e.g. a recursive CSV export of a large service)
   // must not head-of-line-block every other queued job, so jobs execute on a
   // small pool. Jobs are claimed atomically before submission, which also
@@ -181,7 +184,7 @@ public class GenericBackgroundWorker implements Managed {
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
-        sleep(NO_JOB_SLEEP_SECONDS);
+        awaitQueuedJob();
       }
       // A present-but-unclaimed job was taken by another worker/server; loop
       // again immediately to pick up the next pending job.
@@ -293,6 +296,24 @@ public class GenericBackgroundWorker implements Managed {
         job.getMethodName(),
         e.getMessage(),
         e);
+  }
+
+  /**
+   * Wakes this server's idle poller so a job runs now instead of after the idle sleep. Call it only
+   * after the transaction that inserted the job has committed, or the poller finds nothing and goes
+   * back to sleep. Jobs queued without a signal, or on another server, still run within {@link
+   * #NO_JOB_SLEEP_SECONDS}.
+   */
+  public static void signalJobQueued() {
+    if (JOB_QUEUED.availablePermits() == 0) {
+      JOB_QUEUED.release();
+    }
+  }
+
+  private static void awaitQueuedJob() throws InterruptedException {
+    if (JOB_QUEUED.tryAcquire(NO_JOB_SLEEP_SECONDS, TimeUnit.SECONDS)) {
+      JOB_QUEUED.drainPermits();
+    }
   }
 
   private void sleep(int seconds) throws InterruptedException {

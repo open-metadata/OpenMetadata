@@ -31,6 +31,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jobs.BackgroundJobLog;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
 
@@ -189,6 +190,7 @@ public final class CsvAsyncJobManager {
             0,
             message);
     addLog(jobId, CsvAsyncJobLog.Level.INFO, message);
+    GenericBackgroundWorker.signalJobQueued();
     return findJobOfType(String.valueOf(jobId), jobType);
   }
 

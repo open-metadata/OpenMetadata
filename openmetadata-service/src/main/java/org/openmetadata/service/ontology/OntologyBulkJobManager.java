@@ -28,6 +28,7 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 
 public final class OntologyBulkJobManager implements OntologyBulkExecutionService.JobScheduler {
@@ -56,6 +57,7 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
             .withRequest(request)
             .withGlossary(glossary.getEntityReference());
     final long id = insert(arguments, totalRows, user);
+    GenericBackgroundWorker.signalJobQueued();
     return get(id);
   }
 

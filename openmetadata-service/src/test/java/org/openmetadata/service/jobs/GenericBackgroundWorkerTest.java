@@ -228,6 +228,55 @@ class GenericBackgroundWorkerTest {
     assertEquals(BackgroundJob.Status.FAILED, statuses.get(job.getId()));
   }
 
+  @Test
+  void aSignalledJobRunsWithoutWaitingOutTheIdleSleep() throws InterruptedException {
+    JobDAO jobDao = mock(JobDAO.class);
+    BackgroundJob install = job(5L, BackgroundJobTypes.ONTOLOGY_PACK_INSTALL);
+    CountDownLatch polledEmptyQueue = new CountDownLatch(1);
+    AtomicBoolean queued = new AtomicBoolean();
+    AtomicBoolean offered = new AtomicBoolean();
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenAnswer(
+            ignored -> {
+              boolean offer = queued.get() && offered.compareAndSet(false, true);
+              if (!queued.get()) {
+                polledEmptyQueue.countDown();
+              }
+              return offer ? Optional.of(install) : Optional.<BackgroundJob>empty();
+            });
+    when(jobDao.claimPendingJob(anyLong())).thenReturn(1);
+    when(jobDao.fetchJobById(anyLong())).thenReturn(Optional.empty());
+    CountDownLatch ran = new CountDownLatch(1);
+    GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(jobDao, registry(countingDown(ran)));
+
+    worker.start();
+    try {
+      assertTrue(polledEmptyQueue.await(5, TimeUnit.SECONDS));
+      queued.set(true);
+      GenericBackgroundWorker.signalJobQueued();
+      assertTrue(
+          ran.await(GenericBackgroundWorker.NO_JOB_SLEEP_SECONDS / 2, TimeUnit.SECONDS),
+          "a signalled job must not wait for the idle poll");
+    } finally {
+      worker.stop();
+    }
+  }
+
+  private static JobHandler countingDown(CountDownLatch ran) {
+    return new JobHandler() {
+      @Override
+      public void runJob(BackgroundJob job) {
+        ran.countDown();
+      }
+
+      @Override
+      public boolean sendStatusToWebSocket() {
+        return false;
+      }
+    };
+  }
+
   /** Runs {@code job} until its handler blocks, stops the worker, and returns the stored status. */
   private BackgroundJob.Status statusAfterStop(
       BackgroundJob job, Function<InterruptedException, RuntimeException> failure)

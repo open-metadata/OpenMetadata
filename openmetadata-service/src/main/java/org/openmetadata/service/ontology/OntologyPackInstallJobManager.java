@@ -33,6 +33,7 @@ import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.OntologyPackModule;
 import org.openmetadata.schema.type.OntologyPackSource;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 
 /** Persists a library install job on the background job table and reads its progress back. */
@@ -102,6 +103,9 @@ public final class OntologyPackInstallJobManager {
             QUEUED_MESSAGE);
     if (enqueued == null) {
       throw new NotFoundException("Ontology '" + arguments.getOntologyId() + "' was not found");
+    }
+    if (enqueued.inserted()) {
+      GenericBackgroundWorker.signalJobQueued();
     }
     return enqueued.inserted() ? get(enqueued.jobId()) : sameInstall(arguments, enqueued.jobId());
   }
