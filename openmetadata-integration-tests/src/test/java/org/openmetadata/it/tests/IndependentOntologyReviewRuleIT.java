@@ -490,7 +490,7 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
                 .withVersionBump(CaptureOntologyRelease.VersionBump.fromValue("minor")));
   }
 
-  /** The SDK wraps a refused update; the HTTP status and message sit on the cause. */
+  /** The server's error, also when a helper reported it as the cause of its own failure. */
   private static OpenMetadataException httpError(OpenMetadataException wrapped) {
     return wrapped.getCause() instanceof OpenMetadataException cause ? cause : wrapped;
   }

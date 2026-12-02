@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.bootstrap.SharedEntities.*;
-import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -86,7 +85,6 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -1071,10 +1069,10 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     forged.setDataProducts(List.of(product.getEntityReference()));
 
     // The rule must judge the asset's domain by its stored FQN, not the one in the request.
-    OpenMetadataException rejected =
-        assertBadRequest(
-            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged),
-            "A forged domain FQN must not let the data product through");
+    InvalidRequestException rejected =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
     assertTrue(
         rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
     assertFalse(
