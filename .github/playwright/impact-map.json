@@ -160,6 +160,7 @@
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Lineage/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Entity/EntityLineage/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/Entity/EntityInfoDrawer/EdgeInfoDrawer*",
         "openmetadata-ui/src/main/resources/ui/src/components/LineageTable/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/Lineage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/PlatformLineage/**",
@@ -368,6 +369,18 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/ServiceAgentsStatusDegradation.spec.ts"
+      ]
+    },
+    {
+      "_comment": "The AI-mode service page's Agents tab: which fetch of the agent list blanks it for the loading state, and which only marks a refresh. The spec stubs the status and progress endpoints, so chromium alone is enough.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/ConnectionServiceDetailsPage/ServiceAgentsTab*",
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/ConnectionServiceDetailsPage/useServiceAgents*",
+        "openmetadata-ui/src/main/resources/ui/src/components/ServiceAgents/**"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/AIMode/ServiceAgentsTabRefetch.spec.ts"
       ]
     },
     {
@@ -1354,8 +1367,11 @@
       ]
     },
     {
-      "_comment": "The ESLint suppressions baseline is read only by the linter: it ships in neither the server nor the UI bundle, so no change to it can alter a spec outcome. Mapped to no specs rather than left unmapped, so pruning it does not escalate to a full-suite run.",
-      "sources": ["openmetadata-ui/src/main/resources/ui/eslint-suppressions.json"],
+      "_comment": "The ESLint suppressions baseline and the ESLint config are read only by the linter: they ship in neither the server nor the UI bundle, so no change to them can alter a spec outcome. Mapped to no specs rather than left unmapped, so editing them does not escalate to a full-suite run.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/eslint-suppressions.json",
+        "openmetadata-ui/src/main/resources/ui/eslint.config.mjs"
+      ],
       "projects": [],
       "specs": []
     },
@@ -1755,6 +1771,7 @@
       "_comment": "The navbar domain scope applied to every request (withDomainFilter, also read by the batched Data Quality report) and the subdomain glyph in the scope picker. The DomainIsolation specs select a domain and check each surface narrows to it.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.test.tsx",
         "openmetadata-ui/src/main/resources/ui/src/assets/svg/ic-subdomain.svg"
       ],
       "projects": ["DomainIsolation"],

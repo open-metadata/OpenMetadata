@@ -827,8 +827,12 @@ pipelineServiceClientConfiguration:
     useOMJobOperator: ${USE_OMJOB_OPERATOR:-"true"}
 
 
-# no_encryption_at_rest is the default value, and it does what it says. Please read the manual on how
-# to secure your instance of OpenMetadata with TLS and encryption at rest.
+# Fernet key that encrypts the secrets stored in the database. Set FERNET_KEY to a key of your own,
+# for example the output of `openssl rand -base64 32`. While the keys include the default below, the
+# server logs an error on every start and the Health Check page reports it. To change the key of a
+# deployment that already stores secrets, follow docs/fernet-key-rotation.md: the servers learn the
+# new key, `rotate-fernet-key --apply` re-encrypts the stored secrets, then the old key is removed.
+# no_encryption_at_rest turns encryption off.
 fernetConfiguration:
   fernetKey: ${FERNET_KEY:-jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=}
 

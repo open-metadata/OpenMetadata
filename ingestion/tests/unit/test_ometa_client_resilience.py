@@ -22,13 +22,15 @@ import threading
 import time
 
 import pytest
+from urllib3.connection import HTTPConnection
+from urllib3.exceptions import NewConnectionError
 from urllib3.util.retry import Retry
 
 from metadata.ingestion.connections.source_api_client import TrackedREST
 from metadata.ingestion.ometa.client import REST, ClientConfig, RestTransportError
-from metadata.ingestion.ometa.http_adapter import KeepAliveRetryAdapter
+from metadata.ingestion.ometa.http_adapter import KeepAliveRetryAdapter, build_transport_retry, sent_once
 
-_HANG_SECONDS = 1.3  # > client read timeout below
+_HANG_SECONDS = 3  # well past the client's 1 s timeouts below, so the client always gives up first
 _CLIENT_TIMEOUT = (2, 1)  # (connect, read) — read=1s keeps the hang test fast
 
 
@@ -132,6 +134,60 @@ def test_connection_abort_is_retried_and_recovers():
         out = _rest(srv.port).get("/anything")
     assert out == {"ok": True}
     assert srv.attempts >= 2
+
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_write_is_not_resent_after_its_read_timed_out(method):
+    with FlakyServer(["hang", "ok"]) as srv, pytest.raises(RestTransportError):
+        getattr(_rest(srv.port), method)("/anything", data="{}")
+    assert srv.attempts == 1
+
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_write_on_a_dropped_connection_is_resent(method):
+    with FlakyServer(["close", "ok"]) as srv:
+        out = getattr(_rest(srv.port), method)("/anything", data="{}")
+    assert out == {"ok": True}
+    assert srv.attempts >= 2
+
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_write_whose_tls_handshake_timed_out_is_resent(method):
+    # urllib3 reports a TLS handshake timeout as a read timeout, though no request was sent.
+    with FlakyServer([], tail="hang") as srv, pytest.raises(RestTransportError):
+        client = REST(ClientConfig(base_url=f"https://127.0.0.1:{srv.port}", timeout=(1, 1)))
+        getattr(client, method)("/anything", data="{}")
+    assert srv.attempts == 2
+
+
+@pytest.mark.parametrize("behavior", ["close", "hang"])
+def test_request_sent_once_is_not_resent_after_it_went_out(behavior):
+    # A GET is resent after either failure; inside sent_once() no method is.
+    with FlakyServer([behavior, "ok"]) as srv, sent_once(), pytest.raises(RestTransportError):
+        _rest(srv.port).get("/anything")
+    assert srv.attempts == 1
+
+
+def test_request_sent_once_whose_tls_handshake_timed_out_is_resent():
+    with FlakyServer([], tail="hang") as srv, sent_once(), pytest.raises(RestTransportError):
+        REST(ClientConfig(base_url=f"https://127.0.0.1:{srv.port}", timeout=(1, 1))).delete("/anything", data="{}")
+    assert srv.attempts == 2
+
+
+def test_request_sent_once_whose_connection_never_opened_is_retried():
+    refused = NewConnectionError(HTTPConnection("127.0.0.1", 9), "Connection refused")
+    with sent_once():
+        retry = build_transport_retry().increment(method="DELETE", url="/anything", error=refused)
+    assert retry.connect == 1
+
+
+def test_tracked_rest_delete_honors_a_per_call_retry_budget():
+    with FlakyServer(["504", "ok"]) as srv:
+        client = TrackedREST(
+            ClientConfig(base_url=f"http://127.0.0.1:{srv.port}", timeout=_CLIENT_TIMEOUT, retry_wait=0)
+        )
+        client.delete("/anything", retries=0)
+    assert srv.attempts == 1
 
 
 def test_connection_failure_exhausts_to_transport_error():

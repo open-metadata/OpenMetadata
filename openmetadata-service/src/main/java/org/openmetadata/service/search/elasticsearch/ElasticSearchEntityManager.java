@@ -736,9 +736,12 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     List<FieldValue> fieldValues = values.stream().map(FieldValue::of).toList();
     List<Query> matches = new ArrayList<>(nestedTermsQueries(nestedPaths, field, values));
     for (String path : objectPaths) {
-      matches.add(
-          Query.of(
-              q -> q.terms(t -> t.field(path + "." + field).terms(tv -> tv.value(fieldValues)))));
+      // A copy no mapping declares, such as a subdomain's parent, is mapped dynamically as text,
+      // which splits an id into tokens; its keyword sub-field holds the whole id.
+      for (String idField : List.of(path + "." + field, path + "." + field + ".keyword")) {
+        matches.add(
+            Query.of(q -> q.terms(t -> t.field(idField).terms(tv -> tv.value(fieldValues)))));
+      }
     }
     updateAnyMatchInBackground(indexNames, matches, updates);
   }
@@ -896,8 +899,26 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   public void updateByFqnPrefix(
       String indexName, String oldParentFQN, String newParentFQN, String prefixFieldCondition) {
     try {
+      // The entity itself or one under it: a bare prefix also matches a sibling whose name merely
+      // starts with the same text ("svc.raw" would match "svc.rawdata").
       Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldParentFQN)));
+          Query.of(
+              q ->
+                  q.bool(
+                      b ->
+                          b.should(
+                                  s ->
+                                      s.term(
+                                          t ->
+                                              t.field(prefixFieldCondition)
+                                                  .value(FieldValue.of(oldParentFQN))))
+                              .should(
+                                  s ->
+                                      s.prefix(
+                                          p ->
+                                              p.field(prefixFieldCondition)
+                                                  .value(oldParentFQN + Entity.SEPARATOR)))
+                              .minimumShouldMatch("1")));
 
       Map<String, JsonData> params =
           Map.of(
@@ -917,7 +938,10 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                                   .params(params))
                       .refresh(true));
 
-      runReconciled("updateByFqnPrefix", request, !newParentFQN.contains(oldParentFQN));
+      runReconciled(
+          "updateByFqnPrefix",
+          request,
+          UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldParentFQN, newParentFQN));
 
       LOG.info("Successfully propagated FQN updates for parent FQN: {}", oldParentFQN);
 
