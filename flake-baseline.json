@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-01T03:33:07Z",
+  "generatedAt": "2026-12-02T03:31:52Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "44976793294",
-      "sourceSha": "78e4716b17be950e79e3634c49f0b52323d6732a",
-      "recordedAt": "2026-11-22T03:10:10Z"
-    },
     {
       "runId": "45101283550",
       "sourceSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
@@ -53,6 +48,11 @@
       "runId": "46563430920",
       "sourceSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
       "recordedAt": "2026-12-01T03:33:07Z"
+    },
+    {
+      "runId": "46797462641",
+      "sourceSha": "df1fdcdc27e790a4b18b36e61047c04177f09401",
+      "recordedAt": "2026-12-02T03:31:52Z"
     }
   ],
   "entries": {
@@ -89,7 +89,6 @@
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "44976793294",
         "45101283550",
         "45313589314"
       ],
@@ -111,7 +110,6 @@
     },
     "Ingestion :: Features/DataQuality/DataQuality.spec.ts :: Data Quality \u203a shows every section for a scheduled failed test case run": {
       "observations": [
-        "44976793294",
         "45101283550"
       ],
       "project": "Ingestion",
@@ -122,7 +120,6 @@
     },
     "Ingestion :: Features/IncidentManager.spec.ts :: Incident Manager \u203a Complete Incident lifecycle with table owner": {
       "observations": [
-        "44976793294",
         "45101283550"
       ],
       "project": "Ingestion",
@@ -173,7 +170,6 @@
     },
     "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
       "observations": [
-        "44976793294",
         "46342111798"
       ],
       "project": "Knowledge Graph",
@@ -205,7 +201,6 @@
     },
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog": {
       "observations": [
-        "44976793294",
         "45101283550"
       ],
       "project": "chromium",
@@ -216,7 +211,6 @@
     },
     "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason": {
       "observations": [
-        "44976793294",
         "45101283550"
       ],
       "project": "chromium",
@@ -227,7 +221,6 @@
     },
     "chromium :: Features/AIMode/InboxTasks.spec.ts :: Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count": {
       "observations": [
-        "44976793294",
         "45101283550"
       ],
       "project": "chromium",
@@ -238,7 +231,6 @@
     },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
       "observations": [
-        "44976793294",
         "46563430920"
       ],
       "project": "chromium",
@@ -300,6 +292,16 @@
       "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
       "hardFailure": false
     },
+    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for mlModel -> dashboardDataModel": {
+      "observations": [
+        "46797462641"
+      ],
+      "project": "chromium",
+      "file": "Pages/Lineage/DataAssetLineage.spec.ts",
+      "title": "Column Level Lineage \u203a Column lineage for mlModel -> dashboardDataModel",
+      "lastSeenSha": "df1fdcdc27e790a4b18b36e61047c04177f09401",
+      "hardFailure": false
+    },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for searchIndex -> searchIndex": {
       "observations": [
         "45592637810"
@@ -324,25 +326,13 @@
   "stableIds": [
     "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown",
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
-    "Ingestion :: Features/DataQuality/DataQuality.spec.ts :: Data Quality \u203a shows every section for a scheduled failed test case run",
-    "Ingestion :: Features/IncidentManager.spec.ts :: Incident Manager \u203a Complete Incident lifecycle with table owner",
-    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
     "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
-    "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog",
-    "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason",
-    "chromium :: Features/AIMode/InboxTasks.spec.ts :: Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count",
-    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
   ],
   "hardFailureStableIds": [
     "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown",
-    "Ingestion :: Features/DataQuality/DataQuality.spec.ts :: Data Quality \u203a shows every section for a scheduled failed test case run",
-    "Ingestion :: Features/IncidentManager.spec.ts :: Incident Manager \u203a Complete Incident lifecycle with table owner",
     "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
-    "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog",
-    "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason",
-    "chromium :: Features/AIMode/InboxTasks.spec.ts :: Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count",
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches"
   ]
 }
