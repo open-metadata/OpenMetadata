@@ -463,6 +463,38 @@ jest.mock(
   }
 );
 
+// The edit modal's form (the one with `onChange`) as a plain comment field the
+// tests can type in; the read-only payload details render for real.
+jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
+  const Actual = jest.requireActual(
+    '../../../../pages/TasksPage/shared/TaskPayloadSchemaFields'
+  ).default;
+
+  return {
+    __esModule: true,
+    default: (props: {
+      payload?: Record<string, unknown>;
+      onChange?: (payload: Record<string, unknown>) => void;
+    }) =>
+      props.onChange ? (
+        <textarea
+          aria-label="comment"
+          data-testid="transition-comment"
+          value={
+            typeof props.payload?.comment === 'string'
+              ? props.payload.comment
+              : ''
+          }
+          onChange={(event) =>
+            props.onChange?.({ ...props.payload, comment: event.target.value })
+          }
+        />
+      ) : (
+        <Actual {...props} />
+      ),
+  };
+});
+
 jest.mock('../../../common/InlineEdit/InlineEdit.component', () => ({
   __esModule: true,
   default: jest.fn().mockImplementation(({ children }) => children),
@@ -1460,6 +1492,113 @@ describe('TaskTabNew Component', () => {
       screen.getByTestId('workflow-task-action-primary')
     ).toBeInTheDocument();
     expect(screen.getByTestId('comments-input-field')).toBeInTheDocument();
+  });
+
+  describe('a transition that needs a comment', () => {
+    const transition = (
+      id: string,
+      resolutionType: TaskResolutionType,
+      targetTaskStatus: TaskEntityStatus
+    ) => ({
+      id,
+      label: id,
+      targetStageId: id,
+      targetTaskStatus,
+      resolutionType,
+      requiresComment: true,
+    });
+    const APPROVE = transition(
+      'approve',
+      TaskResolutionType.Approved,
+      TaskEntityStatus.Approved
+    );
+    const REJECT = transition(
+      'reject',
+      TaskResolutionType.Rejected,
+      TaskEntityStatus.Rejected
+    );
+
+    const renderWorkflowTask = async (
+      availableTransitions: Task['availableTransitions']
+    ) => {
+      const { useAuth } = require('../../../../hooks/authHooks');
+      useAuth.mockReturnValue({ isAdminUser: true });
+
+      await act(async () => {
+        render(
+          <TaskTabNew
+            {...mockProps}
+            task={{ ...MOCK_WORKFLOW_TASK, availableTransitions }}
+          />,
+          { wrapper: MemoryRouter }
+        );
+      });
+    };
+
+    const pressOk = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'label.ok' }));
+      });
+
+    it('is not submitted until a comment is written', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWorkflowTask([REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+      expect(mockShowErrorToast).toHaveBeenCalledWith(
+        'message.field-text-is-required'
+      );
+
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p></p>' },
+      });
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p>Not a real change</p>' },
+      });
+      await pressOk();
+
+      await waitFor(() =>
+        expect(resolveTask).toHaveBeenCalledWith(
+          MOCK_WORKFLOW_TASK.id,
+          expect.objectContaining({
+            transitionId: 'reject',
+            resolutionType: TaskResolutionType.Rejected,
+            comment: '<p>Not a real change</p>',
+          })
+        )
+      );
+    });
+
+    // The edit modal's Reject used to resolve straight away, with no comment.
+    it("opens the reject's form from the modal's Reject instead of rejecting", async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWorkflowTask([APPROVE, REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'label.reject' }));
+      });
+
+      expect(resolveTask).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole('button', { name: 'label.reject' })
+      ).not.toBeInTheDocument();
+
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+    });
   });
 
   it('leads an assigned incident with Resolve, not its return to New', async () => {

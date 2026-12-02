@@ -183,7 +183,7 @@
     "tailwindcss": "^4.1.18",
     "tailwindcss-animate": "^1.0.7",
     "tailwindcss-react-aria-components": "^2.0.1",
-    "terser": "^5.0.0",
+    "terser": "^5.51.3",
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.73.0",

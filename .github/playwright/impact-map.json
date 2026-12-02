@@ -1367,8 +1367,11 @@
       ]
     },
     {
-      "_comment": "The ESLint suppressions baseline is read only by the linter: it ships in neither the server nor the UI bundle, so no change to it can alter a spec outcome. Mapped to no specs rather than left unmapped, so pruning it does not escalate to a full-suite run.",
-      "sources": ["openmetadata-ui/src/main/resources/ui/eslint-suppressions.json"],
+      "_comment": "The ESLint suppressions baseline and the ESLint config are read only by the linter: they ship in neither the server nor the UI bundle, so no change to them can alter a spec outcome. Mapped to no specs rather than left unmapped, so editing them does not escalate to a full-suite run.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/eslint-suppressions.json",
+        "openmetadata-ui/src/main/resources/ui/eslint.config.mjs"
+      ],
       "projects": [],
       "specs": []
     },
