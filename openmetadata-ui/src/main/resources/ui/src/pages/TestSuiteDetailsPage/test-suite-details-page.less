@@ -47,24 +47,10 @@
 }
 
 .test-suite-details-tabs {
-  // The pipeline tab's Row brings vertical margins needed in the table
-  // profiler QualityTab; the pane wrapper's padding already covers it here.
-  .ant-tabs-tabpane {
-    .test-suite-pipeline-tab {
-      margin-top: 0;
-      margin-bottom: 0;
-    }
-  }
-
   // AI-side renderer (TestSuiteDetailAi) keeps this wrapper.
   .test-suite-details-tab-panel {
     // 1px horizontal inset so the table card's ring (a box-shadow drawn
     // outside its box) isn't clipped by the page column's overflow-x.
     padding: 20px 1px;
-
-    .test-suite-pipeline-tab {
-      margin-top: 0;
-      margin-bottom: 0;
-    }
   }
 }

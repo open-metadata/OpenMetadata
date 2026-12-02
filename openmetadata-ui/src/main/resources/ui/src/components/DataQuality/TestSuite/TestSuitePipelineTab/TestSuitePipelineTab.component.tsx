@@ -23,6 +23,7 @@ import {
 import { Dataflow03, HelpCircle, Plus } from '@untitledui/icons';
 import { Button, Col, Row } from 'antd';
 import { AxiosError } from 'axios';
+import classNames from 'classnames';
 import { sortBy } from 'lodash';
 import QueryString from 'qs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -78,6 +79,9 @@ import PipelineActions from '../../../Settings/Services/Ingestion/IngestionListT
 import { IngestionRecentRuns } from '../../../Settings/Services/Ingestion/IngestionRecentRun/IngestionRecentRuns.component';
 
 interface Props {
+  // Hosts own the outer spacing. Without margin classes the Row's gutter
+  // margins cancel its columns' padding, so the table sits flush.
+  className?: string;
   testSuite: TableType['testSuite'] | TestSuite;
   isLogicalTestSuite?: boolean;
 }
@@ -95,6 +99,7 @@ interface PipelineTableRow extends IngestionPipeline {
 }
 
 const TestSuitePipelineTab = ({
+  className,
   testSuite,
   isLogicalTestSuite = false,
 }: Props) => {
@@ -418,7 +423,7 @@ const TestSuitePipelineTab = ({
 
   return (
     <Row
-      className="test-suite-pipeline-tab m-l-0 m-r-0 m-t-md m-b-md"
+      className={classNames('test-suite-pipeline-tab', className)}
       gutter={[16, 16]}>
       {dataSource.length > 0 && (
         <Col className="d-flex justify-end" span={24}>
