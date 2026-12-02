@@ -222,7 +222,9 @@ class AirflowLineageRunner:
             return self.metadata.patch(
                 entity=Pipeline,
                 source=pipeline,
-                destination=pipeline.model_copy(update=pipeline_request.__dict__),
+                destination=pipeline.model_copy(
+                    update={**pipeline_request.__dict__, "airflowDetails": pipeline.airflowDetails}
+                ),
                 allowed_fields=ALLOWED_COMMON_PATCH_FIELDS,
                 restrict_update_fields=RESTRICT_UPDATE_LIST,
             )

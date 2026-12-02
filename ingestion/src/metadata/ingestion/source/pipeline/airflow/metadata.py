@@ -196,6 +196,14 @@ class AirflowSource(PipelineServiceSource):
         logger.info(f"Detected remote Airflow version: {'3.x' if self._is_remote_airflow_3 else '2.x'}")
         return self._is_remote_airflow_3
 
+    def _remote_dag_columns(self) -> set[str]:
+        try:
+            return {col["name"] for col in inspect(self.session.get_bind()).get_columns(DagModel.__tablename__)}
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning(f"Failed to read the remote Airflow dag table columns - {exc}")
+            return set()
+
     @property
     def execution_date_column(self):
         """
@@ -549,8 +557,9 @@ class AirflowSource(PipelineServiceSource):
             else literal(None)
         )
 
+        remote_dag_columns = self._remote_dag_columns()
         bundle_columns = [
-            getattr(DagModel, attr) if hasattr(DagModel, attr) else literal(None)
+            getattr(DagModel, attr) if attr in remote_dag_columns and hasattr(DagModel, attr) else literal(None)
             for attr in ("bundle_name", "bundle_version", "relative_fileloc")
         ]
 

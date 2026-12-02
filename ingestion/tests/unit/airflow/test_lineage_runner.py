@@ -33,6 +33,14 @@ from sqlalchemy.orm import Session
 
 from airflow_provider_openmetadata.lineage import runner as runner_module
 from airflow_provider_openmetadata.lineage.runner import AirflowLineageRunner
+from metadata.generated.schema.entity.data.pipeline import AirflowDetails, Pipeline
+from metadata.generated.schema.entity.services.pipelineService import PipelineService
+from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.models.patch_request import (
+    ALLOWED_COMMON_PATCH_FIELDS,
+    RESTRICT_UPDATE_LIST,
+    build_patch,
+)
 from metadata.utils.helpers import datetime_to_ts
 
 DAG_ID = "status_dag"
@@ -136,6 +144,35 @@ def test_statuses_are_sent_to_openmetadata(dag, airflow_session):
     assert [kwargs["status"].timestamp.root for kwargs in sent] == [
         datetime_to_ts(FIRST_RUN + timedelta(days=day)) for day in (4, 3)
     ]
+
+
+def test_dag_update_keeps_the_bundle_details_the_connector_ingested(dag):
+    service_reference = EntityReference(id=uuid4(), type="pipelineService", fullyQualifiedName="airflow")
+    stored = Pipeline(
+        id=uuid4(),
+        name=DAG_ID,
+        fullyQualifiedName=f"airflow.{DAG_ID}",
+        service=service_reference,
+        sourceHash="connector-hash",
+        airflowDetails=AirflowDetails(bundleName="repo", bundleVersion="4f2c9e1", relativeFileloc="dags/etl.py"),
+    )
+    runner = build_runner(dag, max_status=0)
+    runner.metadata.get_by_name.return_value = stored
+    service = PipelineService(
+        id=service_reference.id, name="airflow", fullyQualifiedName="airflow", serviceType="Airflow"
+    )
+
+    runner.create_or_update_pipeline_entity(service)
+
+    sent = runner.metadata.patch.call_args.kwargs
+    patch_ops = build_patch(
+        source=sent["source"],
+        destination=sent["destination"],
+        allowed_fields=ALLOWED_COMMON_PATCH_FIELDS,
+        restrict_update_fields=RESTRICT_UPDATE_LIST,
+    ).patch
+    assert patch_ops
+    assert not [op for op in patch_ops if op["path"].startswith("/airflowDetails")]
 
 
 def test_manually_triggered_runs_are_reported_at_their_start_date(dag, airflow_session):

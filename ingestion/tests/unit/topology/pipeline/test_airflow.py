@@ -192,6 +192,7 @@ class Airflow2DagModel(Airflow2Base):
 
     dag_id = Column(String(250), primary_key=True)
     is_paused = Column(Boolean)
+    fileloc = Column(String(2000))
 
 
 class Airflow3Base(DeclarativeBase):
@@ -720,6 +721,46 @@ class TestAirflow(TestCase):
             ("git_dag", "/opt/airflow/bundles/repo/dags/etl.py", "repo", "4f2c9e1", "dags/etl.py"),
             ("local_dag", "/opt/airflow/dags/local.py", "dags-folder", None, "local.py"),
         ]
+
+    def test_airflow_3_library_reads_airflow_2_database_without_bundle_columns(self):
+        engine = create_engine("sqlite://")
+        Airflow2Base.metadata.create_all(engine)
+        timestamp = datetime(2026, 1, 1)
+
+        with Session(engine) as session:
+            session.add_all(
+                [
+                    Airflow2DagModel(dag_id="legacy_dag", is_paused=False, fileloc="/dags/legacy.py"),
+                    Airflow2SerializedDagModel(
+                        dag_id="legacy_dag",
+                        fileloc="/dags/legacy.py",
+                        _data=SERIALIZED_DAG,
+                        last_updated=timestamp,
+                    ),
+                ]
+            )
+            session.commit()
+            self.airflow._session = session
+            self.airflow.source_config.includeUnDeployedPipelines = True
+
+            with (
+                patch(
+                    "metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel",
+                    Airflow3SerializedDagModel,
+                ),
+                patch(
+                    "metadata.ingestion.source.pipeline.airflow.metadata.DagModel",
+                    Airflow3DagModel,
+                ),
+            ):
+                pipelines = list(self.airflow.get_pipelines_list())
+
+        assert self.airflow._dag_listing_complete
+        assert [(pipeline.dag_id, pipeline.fileloc) for pipeline in pipelines] == [("legacy_dag", "/dags/legacy.py")]
+        self.airflow.context.get().pipeline_service = "test_airflow"
+        with patch.object(self.airflow, "get_tag_by_fqn", return_value=None):
+            request = next(iter(self.airflow.yield_pipeline(pipelines[0]))).right
+        assert request.airflowDetails is None
 
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel")
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
