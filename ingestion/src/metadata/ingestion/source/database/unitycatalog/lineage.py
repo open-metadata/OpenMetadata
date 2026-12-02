@@ -134,6 +134,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
             resolve_table_by_fqn=self._get_table_by_fqn,
             resolve_metric_by_name=self._get_metric_by_name,
             list_databases=self._list_databases,
+            report_filtered=self._report_filtered,
         )
         with close_on_failure(self._connection):
             self.test_connection()
@@ -292,19 +293,23 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
         Only the catalogs ingested in this service and kept by the catalog filter are
         read: a target is always one of this service's tables, so the targets of any
-        other catalog have nothing to draw an edge to. Excluded catalogs are not
-        reported here, the metric-view pass reports them from the same listing.
+        other catalog have nothing to draw an edge to.
+
+        Targets named by path alone are read first, as the single read ordered them
+        (NULL target names sort first): an edge reported both by path and by name is
+        sent twice, `addLineage` keeps the last request's details, and the named rows
+        are the ones that carry the column mappings. Without an external table to
+        resolve such a path to there is nothing to read them for.
         """
-        catalogs = sorted(model_str(database.name) for database in self._list_databases())
-        scopes = [
-            (catalog, native_lineage_target_in_catalog(catalog))
-            for catalog in catalogs
-            if not filter_by_database(self.source_config.databaseFilterPattern, catalog)
-        ]
-        # A target named by path alone resolves only to an external table declared over
-        # that path, so without one there is nothing to read those rows for.
+        scopes = []
         if self.path_to_table_map:
             scopes.append(("targets named by path", UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH))
+        for database in sorted(self._list_databases(), key=lambda database: model_str(database.name)):
+            catalog = model_str(database.name)
+            if filter_by_database(self.source_config.databaseFilterPattern, catalog):
+                self._report_filtered(model_str(database.fullyQualifiedName), "Catalog Filtered Out")
+            else:
+                scopes.append((catalog, native_lineage_target_in_catalog(catalog)))
         return scopes
 
     def _stream_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
@@ -364,8 +369,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
             logger.info("Native lineage of %s: emitted %s edges over %s targets", scope, emitted, targets)
         except Exception as exc:
-            # ponytail: one dropped read still loses the rest of its catalog; paging a
-            # catalog's targets is the upgrade if a single catalog outlives the warehouse.
             yield Either(
                 left=StackTraceError(
                     name=f"Native lineage of {scope}",

@@ -1199,9 +1199,9 @@ class TestLineageDrivenIteration:
 
         assert table_edges(results, tables) == [("cat.schema.src", "cat.schema.tgt")]
         assert lineage_source.status.filtered == [
+            {"local_unitycatalog.excluded_cat": "Catalog Filtered Out"},
             {"local_unitycatalog.cat.excluded_schema.tgt": "Schema Filtered Out"},
             {"local_unitycatalog.cat.schema.excluded_table": "Table Filtered Out"},
-            {"local_unitycatalog.excluded_cat": "Catalog Filtered Out"},
         ]
 
     def test_a_filtered_table_is_reported_once(self, lineage_source):
@@ -1348,6 +1348,16 @@ class TestNativeLineageIsReadPerCatalog:
         edges = table_edges([result for result in results if result.right], tables)
         assert edges == [("a.s.src", "a.s.tgt1"), ("reporting.s.src", "reporting.s.mv")]
 
+    def test_catalogs_that_cannot_be_listed_fail_the_run_instead_of_reading_nothing(self, lineage_source):
+        executed = stub_rows(lineage_source, [table_row("cat.s.src", "cat.s.tgt")])
+        resolve_tables(lineage_source, {})
+        lineage_source.metadata.list_all_entities.side_effect = ConnectionError("OpenMetadata unreachable")
+
+        results = list(lineage_source._iter())
+
+        assert native_reads(executed) == []
+        assert [result.left.name for result in results if result.left] == ["Native lineage"]
+
     def test_targets_named_by_path_are_read_when_an_external_table_can_take_them(self, lineage_source):
         executed = stub_rows(
             lineage_source,
@@ -1358,7 +1368,48 @@ class TestNativeLineageIsReadPerCatalog:
 
         list(lineage_source._iter())
 
-        assert UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH in native_reads(executed)[-1]
+        assert UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH in native_reads(executed)[0]
+
+    def test_an_edge_named_by_path_and_by_table_keeps_the_column_mappings_of_the_named_rows(self, lineage_source):
+        """
+        `addLineage` keeps the details of the last request for a pair. The single read
+        ordered path-only targets first (NULL names sort first), so the named rows,
+        which carry the column mappings, landed last; split reads must keep that.
+        """
+        tables = {
+            "cat.s.src": a_table("src", columns=[a_column("col_a", "svc.src.col_a")]),
+            "cat.s.ext": a_table("ext", columns=[a_column("col_x", "svc.ext.col_x")]),
+        }
+
+        results = run(
+            lineage_source,
+            [
+                table_row("cat.s.src", "cat.s.ext", column_pairs=[("col_a", "col_x")]),
+                table_row("cat.s.src", target_path="s3://bucket/ext"),
+            ],
+            tables,
+            external_rows=[ExternalRow("cat", "s", "ext", "s3://bucket/ext")],
+        )
+
+        sent = [
+            result.right.edge for result in results if result.right and result.right.edge.fromEntity.type == "table"
+        ]
+        assert len(sent) == 2
+        assert sent[0].lineageDetails.columnsLineage in (None, [])
+        assert [(pair.fromColumns[0].root, pair.toColumn.root) for pair in sent[-1].lineageDetails.columnsLineage] == [
+            ("svc.src.col_a", "svc.ext.col_x")
+        ]
+
+    def test_an_excluded_catalog_is_reported_even_without_the_metric_view_pass(self, lineage_source):
+        lineage_source.service_connection.includeMetricViews = False
+        lineage_source.source_config.databaseFilterPattern = FilterPattern(excludes=["a"])
+
+        run(lineage_source, [table_row("a.s.src", "a.s.tgt"), table_row("b.s.src", "b.s.tgt")])
+
+        assert lineage_source.status.filtered == [{"local_unitycatalog.a": "Catalog Filtered Out"}]
+
+    def test_a_catalog_name_is_escaped_inside_its_string_literal(self):
+        assert native_lineage_target_in_catalog("o'brien\\x") == "AND target_table_catalog = 'o\\'brien\\\\x'"
 
     def test_targets_named_by_path_are_not_read_without_an_external_table(self, lineage_source):
         executed = stub_rows(lineage_source, [table_row("cat.s.src", "cat.s.tgt")])
