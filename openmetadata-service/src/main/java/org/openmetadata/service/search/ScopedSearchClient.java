@@ -83,7 +83,13 @@ public final class ScopedSearchClient {
       throws IOException {
     SubjectContext subject = scope.subjectOrNull();
     PrivateSearchFields.refuseReferences(subject, request);
-    return delegate.previewSearch(request, subject, searchSettings);
+    Response response;
+    if (disabledIndexCheck.test(request.getIndex())) {
+      response = emptyResponseSupplier.get();
+    } else {
+      response = delegate.previewSearch(request, subject, searchSettings);
+    }
+    return response;
   }
 
   public Response searchBySourceUrl(String sourceUrl) throws IOException {

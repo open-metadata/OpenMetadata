@@ -295,6 +295,11 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       AccessScope scope)
       throws IOException {
     Objects.requireNonNull(scope, "scope");
+    SubjectContext subject = scope.subjectOrNull();
+    PrivateSearchFields.refuseFieldReference(subject, index, fieldName);
+    if (!nullOrEmpty(requiredExistsField)) {
+      PrivateSearchFields.refuseFieldReference(subject, index, requiredExistsField);
+    }
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available");
     }
@@ -355,6 +360,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       AccessScope scope)
       throws IOException {
     Objects.requireNonNull(scope, "scope");
+    PrivateSearchFields.refuseFieldReference(scope.subjectOrNull(), index, fieldName);
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available");
     }

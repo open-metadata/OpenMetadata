@@ -24,6 +24,7 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
@@ -193,6 +194,50 @@ class OpenSearchFieldQueryTest {
           () ->
               policyAware.searchByTerms(
                   "id", List.of("u1"), Entity.USER, false, 0, 5, List.of(), true, null));
+
+      request.set(null);
+      assertThrows(
+          SearchException.class,
+          () ->
+              policyAware.searchByFieldWithOptions(
+                  "email",
+                  "a*",
+                  Entity.USER,
+                  false,
+                  0,
+                  5,
+                  List.of("id"),
+                  null,
+                  true,
+                  AccessScope.forUser(nonAdmin)));
+      assertThrows(
+          SearchException.class,
+          () ->
+              policyAware.searchByFieldWithOptions(
+                  "name",
+                  "a*",
+                  Entity.USER,
+                  false,
+                  0,
+                  5,
+                  List.of("id"),
+                  "email",
+                  true,
+                  AccessScope.forUser(nonAdmin)));
+      assertThrows(
+          SearchException.class,
+          () ->
+              policyAware.searchByTerms(
+                  "email",
+                  List.of("a@b.com"),
+                  Entity.USER,
+                  false,
+                  0,
+                  5,
+                  List.of(),
+                  true,
+                  AccessScope.forUser(nonAdmin)));
+      assertNull(request.get(), "Private field rejection must happen before querying OpenSearch");
 
       policyAware
           .searchByFieldWithOptions(

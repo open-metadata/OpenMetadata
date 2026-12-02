@@ -41,6 +41,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
@@ -68,11 +69,17 @@ class SearchClientAccessBoundaryTest {
       Pattern.compile("\\.(getHighLevelClient|getLowLevelClient|rawSearchRequest)\\(");
 
   private static final Pattern SCOPED_CLIENT_DECLARATION =
-      Pattern.compile("\\bScopedSearchClient\\s+([A-Za-z_]\\w*)");
+      Pattern.compile("\\bScopedSearchClient\\s+([A-Za-z_]\\w*)(?!\\s*\\()");
+
+  private static final Pattern UNSCOPED_CLIENT_DECLARATION =
+      Pattern.compile("\\bSearchClient\\s+([A-Za-z_]\\w*)(?!\\s*\\()");
 
   private static final Pattern SCOPED_VAR_DECLARATION =
       Pattern.compile(
           "\\bvar\\s+([A-Za-z_]\\w*)\\s*=\\s*[^;]*(?:\\.forScope\\(|new\\s+ScopedSearchClient\\()");
+
+  private static final Pattern ANY_VAR_DECLARATION =
+      Pattern.compile("\\bvar\\s+([A-Za-z_]\\w*)\\s*=");
 
   private static final Pattern READ_METHOD_CALL =
       Pattern.compile(
@@ -295,6 +302,51 @@ class SearchClientAccessBoundaryTest {
     ReadBoundaryViolations cleanFindings = findReadBoundaryViolations(cleanAndCommentedFile);
     assertTrue(cleanFindings.literalNullCalls().isEmpty(), () -> cleanFindings.toString());
     assertTrue(cleanFindings.legacySubjectlessCalls().isEmpty(), () -> cleanFindings.toString());
+
+    // Same-named ScopedSearchClient in one method must not exempt an unscoped SearchClient in
+    // another method or block, nor a shadowing parameter over a ScopedSearchClient field.
+    String sameNamedAcrossScopes =
+        """
+        class SameNameAcrossMethods {
+          private final ScopedSearchClient fieldClient;
+
+          void scopedMethod(ScopedSearchClient client, AggregationRequest req) throws Exception {
+            client.aggregate(req);
+            if (req != null) {
+              ScopedSearchClient local = client;
+              local.aggregate(req);
+            }
+            SearchClient local = getClient();
+            local.aggregate(req);
+          }
+
+          void unscopedMethod(SearchClient client, AggregationRequest req) throws Exception {
+            client.aggregate(req);
+          }
+
+          void shadowingMethod(SearchClient fieldClient, AggregationRequest req) throws Exception {
+            this.fieldClient.aggregate(req);
+            fieldClient.aggregate(req);
+          }
+        }
+        """;
+    ReadBoundaryViolations scopeFindings = findReadBoundaryViolations(sameNamedAcrossScopes);
+    assertTrue(scopeFindings.literalNullCalls().isEmpty(), () -> scopeFindings.toString());
+    assertEquals(
+        3,
+        scopeFindings.legacySubjectlessCalls().size(),
+        () ->
+            "Expected unscoped local, method param, and shadowed param to be flagged: "
+                + scopeFindings);
+    assertTrue(
+        scopeFindings.legacySubjectlessCalls().stream()
+            .anyMatch(s -> s.contains("local.aggregate")));
+    assertTrue(
+        scopeFindings.legacySubjectlessCalls().stream()
+            .anyMatch(s -> s.contains("client.aggregate")));
+    assertTrue(
+        scopeFindings.legacySubjectlessCalls().stream()
+            .anyMatch(s -> s.contains("fieldClient.aggregate")));
   }
 
   @Test
@@ -462,6 +514,13 @@ class SearchClientAccessBoundaryTest {
           scoped.aggregate(
               new AggregationRequest().withIndex(Entity.TABLE_COLUMN).withFieldName("name"));
       assertEquals(200, disabledAgg.getStatus());
+
+      Response disabledPreview =
+          scoped.previewSearch(
+              new SearchRequest().withIndex(Entity.TABLE_COLUMN).withQuery("*"),
+              new SearchSettings());
+      assertEquals(200, disabledPreview.getStatus());
+      assertEquals("{\"hits\":{\"hits\":[]}}", disabledPreview.getEntity());
       verifyNoInteractions(delegate);
 
       // Safe aggregation tree with top_hits passes through with email excluded without mutating
@@ -506,9 +565,12 @@ class SearchClientAccessBoundaryTest {
     }
   }
 
+  private record ClientVarDecl(
+      String name, boolean scoped, int scopeStart, int scopeEnd, boolean classField) {}
+
   static ReadBoundaryViolations findReadBoundaryViolations(String source) {
     String stripped = stripCommentsAndLiterals(source);
-    Set<String> scopedVars = collectScopedClientVars(stripped);
+    List<ClientVarDecl> declarations = collectClientVarDeclarations(stripped);
     List<String> literalNullCalls = new ArrayList<>();
     List<String> legacySubjectlessCalls = new ArrayList<>();
 
@@ -522,7 +584,7 @@ class SearchClientAccessBoundaryTest {
         continue;
       }
       String receiver = extractReceiver(stripped, dotIndex);
-      boolean scopedReceiver = isScopedReceiver(receiver, scopedVars);
+      boolean scopedReceiver = isScopedReceiver(receiver, dotIndex, declarations);
       int arity = args.size();
 
       int subjectIndex = subjectArgumentIndex(method, arity);
@@ -536,17 +598,161 @@ class SearchClientAccessBoundaryTest {
     return new ReadBoundaryViolations(literalNullCalls, legacySubjectlessCalls);
   }
 
-  private static Set<String> collectScopedClientVars(String stripped) {
-    Set<String> vars = new HashSet<>();
-    Matcher explicit = SCOPED_CLIENT_DECLARATION.matcher(stripped);
-    while (explicit.find()) {
-      vars.add(explicit.group(1));
+  private static List<ClientVarDecl> collectClientVarDeclarations(String stripped) {
+    List<ClientVarDecl> decls = new ArrayList<>();
+    Set<Integer> scopedVarPositions = new HashSet<>();
+
+    Matcher explicitScoped = SCOPED_CLIENT_DECLARATION.matcher(stripped);
+    while (explicitScoped.find()) {
+      decls.add(buildDeclaration(stripped, explicitScoped.group(1), true, explicitScoped.start()));
     }
-    Matcher inferred = SCOPED_VAR_DECLARATION.matcher(stripped);
-    while (inferred.find()) {
-      vars.add(inferred.group(1));
+    Matcher inferredScoped = SCOPED_VAR_DECLARATION.matcher(stripped);
+    while (inferredScoped.find()) {
+      scopedVarPositions.add(inferredScoped.start());
+      decls.add(buildDeclaration(stripped, inferredScoped.group(1), true, inferredScoped.start()));
     }
-    return vars;
+    Matcher explicitUnscoped = UNSCOPED_CLIENT_DECLARATION.matcher(stripped);
+    while (explicitUnscoped.find()) {
+      decls.add(
+          buildDeclaration(stripped, explicitUnscoped.group(1), false, explicitUnscoped.start()));
+    }
+    Matcher anyVar = ANY_VAR_DECLARATION.matcher(stripped);
+    while (anyVar.find()) {
+      if (!scopedVarPositions.contains(anyVar.start())) {
+        decls.add(buildDeclaration(stripped, anyVar.group(1), false, anyVar.start()));
+      }
+    }
+    return decls;
+  }
+
+  private static ClientVarDecl buildDeclaration(
+      String source, String name, boolean scoped, int declStart) {
+    int enclosingParen = findEnclosingOpenParen(source, declStart);
+    ClientVarDecl decl;
+    if (enclosingParen >= 0) {
+      int closeParen = findMatchingCloseChar(source, enclosingParen, '(', ')');
+      int scopeEnd = closeParen >= 0 ? findParameterScopeEnd(source, closeParen) : source.length();
+      decl = new ClientVarDecl(name, scoped, declStart, scopeEnd, false);
+    } else {
+      int[] enclosingBlock = findEnclosingBraceSpan(source, declStart);
+      boolean isClassField = enclosingBlock[0] >= 0 && isClassLikeBlock(source, enclosingBlock[0]);
+      int scopeStart = isClassField ? enclosingBlock[0] : declStart;
+      int scopeEnd = enclosingBlock[1];
+      decl = new ClientVarDecl(name, scoped, scopeStart, scopeEnd, isClassField);
+    }
+    return decl;
+  }
+
+  private static int findEnclosingOpenParen(String source, int pos) {
+    int parenDepth = 0;
+    int braceDepth = 0;
+    int found = -1;
+    for (int i = pos - 1; i >= 0 && found < 0; i--) {
+      char c = source.charAt(i);
+      if (c == ')') {
+        parenDepth++;
+      } else if (c == '(') {
+        if (parenDepth == 0 && braceDepth == 0) {
+          found = i;
+        } else {
+          parenDepth = Math.max(0, parenDepth - 1);
+        }
+      } else if (c == '}') {
+        braceDepth++;
+      } else if (c == '{') {
+        if (braceDepth == 0) {
+          break;
+        }
+        braceDepth--;
+      } else if (c == ';' && parenDepth == 0 && braceDepth == 0) {
+        break;
+      }
+    }
+    return found;
+  }
+
+  private static int findParameterScopeEnd(String source, int closeParen) {
+    int result = closeParen;
+    boolean sawArrow = false;
+    int parenDepth = 0;
+    for (int i = closeParen + 1; i < source.length(); i++) {
+      char c = source.charAt(i);
+      if (c == '{' && parenDepth == 0) {
+        int closeBrace = findMatchingCloseChar(source, i, '{', '}');
+        result = closeBrace >= 0 ? closeBrace : source.length();
+        break;
+      } else if (c == '-' && i + 1 < source.length() && source.charAt(i + 1) == '>') {
+        sawArrow = true;
+        i++;
+      } else if (c == ';') {
+        result = sawArrow ? i : closeParen;
+        break;
+      } else if (c == '(') {
+        parenDepth++;
+      } else if (c == ')') {
+        if (parenDepth == 0) {
+          result = sawArrow ? i : closeParen;
+          break;
+        }
+        parenDepth--;
+      } else if (c == ',' && parenDepth == 0 && sawArrow) {
+        result = i;
+        break;
+      }
+    }
+    return result;
+  }
+
+  private static int[] findEnclosingBraceSpan(String source, int pos) {
+    int braceDepth = 0;
+    int openBrace = -1;
+    for (int i = pos - 1; i >= 0 && openBrace < 0; i--) {
+      char c = source.charAt(i);
+      if (c == '}') {
+        braceDepth++;
+      } else if (c == '{') {
+        if (braceDepth == 0) {
+          openBrace = i;
+        } else {
+          braceDepth--;
+        }
+      }
+    }
+    int closeBrace =
+        openBrace >= 0 ? findMatchingCloseChar(source, openBrace, '{', '}') : source.length();
+    if (closeBrace < 0) {
+      closeBrace = source.length();
+    }
+    return new int[] {openBrace, closeBrace};
+  }
+
+  private static int findMatchingCloseChar(String source, int openIndex, char open, char close) {
+    int depth = 0;
+    int result = -1;
+    for (int i = openIndex; i < source.length() && result < 0; i++) {
+      char c = source.charAt(i);
+      if (c == open) {
+        depth++;
+      } else if (c == close) {
+        depth--;
+        if (depth == 0) {
+          result = i;
+        }
+      }
+    }
+    return result;
+  }
+
+  private static boolean isClassLikeBlock(String source, int openBrace) {
+    int i = openBrace - 1;
+    while (i >= 0
+        && source.charAt(i) != ';'
+        && source.charAt(i) != '{'
+        && source.charAt(i) != '}') {
+      i--;
+    }
+    String header = source.substring(i + 1, openBrace);
+    return Pattern.compile("\\b(class|interface|enum|record)\\b").matcher(header).find();
   }
 
   private static int subjectArgumentIndex(String method, int arity) {
@@ -601,7 +807,8 @@ class SearchClientAccessBoundaryTest {
     return depth == 0 && !closesBeforeEnd;
   }
 
-  private static boolean isScopedReceiver(String receiver, Set<String> scopedVars) {
+  private static boolean isScopedReceiver(
+      String receiver, int callOffset, List<ClientVarDecl> declarations) {
     String trimmed = receiver.trim();
     boolean scoped = false;
     if (trimmed.endsWith(")")) {
@@ -614,9 +821,24 @@ class SearchClientAccessBoundaryTest {
                 || beforeParen.endsWith("new ScopedSearchClient");
       }
     } else {
+      boolean thisQualified = trimmed.startsWith("this.");
       int lastDot = trimmed.lastIndexOf('.');
       String trailingId = lastDot >= 0 ? trimmed.substring(lastDot + 1).trim() : trimmed;
-      scoped = scopedVars.contains(trailingId);
+      ClientVarDecl best = null;
+      for (ClientVarDecl decl : declarations) {
+        boolean matchesName = decl.name().equals(trailingId);
+        boolean inScope = callOffset >= decl.scopeStart() && callOffset <= decl.scopeEnd();
+        boolean matchesQualifier = !thisQualified || decl.classField();
+        if (matchesName && inScope && matchesQualifier) {
+          if (best == null
+              || (decl.scopeEnd() - decl.scopeStart()) < (best.scopeEnd() - best.scopeStart())
+              || ((decl.scopeEnd() - decl.scopeStart()) == (best.scopeEnd() - best.scopeStart())
+                  && decl.scopeStart() > best.scopeStart())) {
+            best = decl;
+          }
+        }
+      }
+      scoped = best != null && best.scoped();
     }
     return scoped;
   }
