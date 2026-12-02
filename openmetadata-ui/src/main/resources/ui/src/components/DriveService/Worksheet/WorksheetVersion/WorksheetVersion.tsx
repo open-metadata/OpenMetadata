@@ -27,6 +27,7 @@ import {
 } from '../../../../generated/entity/data/worksheet';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import { TagSource } from '../../../../generated/type/tagLabel';
+import { getRenderedActiveTab } from '../../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getColumnsDataWithVersionChanges,
   getCommonExtraInfoForVersionDetails,
@@ -266,8 +267,8 @@ const WorksheetVersion = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />

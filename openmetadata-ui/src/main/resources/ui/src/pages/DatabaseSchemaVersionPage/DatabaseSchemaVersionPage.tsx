@@ -52,6 +52,7 @@ import {
   getDatabaseSchemaVersions,
 } from '../../rest/databaseAPI';
 import { getTableList, TableListParams } from '../../rest/tableAPI';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getBasicEntityInfoFromVersionData,
   getCommonDiffsFromVersionData,
@@ -385,9 +386,9 @@ function DatabaseSchemaVersionPage() {
                 onUpdate={() => Promise.resolve()}>
                 <Col className="entity-version-page-tabs" span={24}>
                   <Tabs
+                    activeKey={getRenderedActiveTab(tabs, tab)}
                     className="tabs-new"
                     data-testid="tabs"
-                    defaultActiveKey={tab}
                     items={tabs}
                     onChange={handleTabChange}
                   />
@@ -420,6 +421,7 @@ function DatabaseSchemaVersionPage() {
     version,
     backHandler,
     tabs,
+    tab,
     versionHandler,
     versionList,
     domainDisplayName,
