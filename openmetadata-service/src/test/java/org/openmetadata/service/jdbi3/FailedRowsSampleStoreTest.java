@@ -20,10 +20,10 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.cache.SettingsCache;
 import org.openmetadata.service.jdbi3.ClassificationTagDAOs.TagUsageDAO;
 import org.openmetadata.service.jdbi3.ClassificationTagDAOs.TagUsageDAO.TagLabelWithFQNHash;
 import org.openmetadata.service.jdbi3.EntityDataDAOs.TableDAO;
+import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
 import org.openmetadata.service.util.FullyQualifiedName;
 
