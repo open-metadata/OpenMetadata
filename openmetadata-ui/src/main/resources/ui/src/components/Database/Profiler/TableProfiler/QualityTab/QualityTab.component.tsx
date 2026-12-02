@@ -578,6 +578,7 @@ export const QualityTab = () => {
 
         {qualityTab === EntityTabs.PIPELINE && (
           <TestSuitePipelineTab
+            className="tw:my-4 tw:px-2"
             deleted={isTableDeleted}
             key={pipelineListKey}
             showAddPipelineButton={false}
