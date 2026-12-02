@@ -12,6 +12,17 @@ import org.junit.jupiter.api.Test;
 class PrivateFieldReferencesTest {
 
   @Test
+  void modifiersEndBeforeAdjacentBooleanOperators() {
+    for (String modifier : List.of("^2", "~1")) {
+      for (String operator : List.of("&&", "||")) {
+        String prefix = "name:alpha" + modifier + operator;
+        assertTrue(PrivateFieldReferences.hasUnqualifiedLuceneClause(prefix + "beta"));
+        assertFalse(PrivateFieldReferences.hasUnqualifiedLuceneClause(prefix + "name:beta"));
+      }
+    }
+  }
+
+  @Test
   void emailFieldsAndPatternsThatMatchThemArePrivate() {
     for (String field :
         List.of("email", "email.keyword", "Email", "email^5", "email*", "em*", "*", "*.keyword")) {

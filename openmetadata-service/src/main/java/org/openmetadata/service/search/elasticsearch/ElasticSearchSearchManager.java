@@ -429,7 +429,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
 
     if (!nullOrEmpty(q)) {
-      ElasticSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
+      ElasticSearchSourceBuilderFactory searchBuilderFactory =
+          getSearchBuilderFactory(PrivateSearchFields.matchesPrivateFields(subjectContext, index));
       // freeText: the */search/list endpoints document `q` as a term to match, unlike
       // /v1/search/query whose `q` is a Lucene expression. Only the data quality branches
       // read the flag today, so this does not change any other index's behaviour.
@@ -936,10 +937,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     // Handle query building
     if (!nullOrEmpty(query)) {
-      SearchSettings searchSettings =
-          SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
       ElasticSearchSourceBuilderFactory searchBuilderFactory =
-          new ElasticSearchSourceBuilderFactory(searchSettings, matchesPrivateFields);
+          getSearchBuilderFactory(matchesPrivateFields);
       requestBuilder = searchBuilderFactory.getSearchSourceBuilderV2(index, query, 0, size);
     }
 
@@ -1482,9 +1481,13 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
   }
 
   private ElasticSearchSourceBuilderFactory getSearchBuilderFactory() {
+    return getSearchBuilderFactory(true);
+  }
+
+  private ElasticSearchSourceBuilderFactory getSearchBuilderFactory(boolean matchesPrivateFields) {
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
-    return new ElasticSearchSourceBuilderFactory(searchSettings);
+    return new ElasticSearchSourceBuilderFactory(searchSettings, matchesPrivateFields);
   }
 
   private void addAggregationsToNLQQuery(

@@ -550,7 +550,8 @@ final class PrivateFieldReferences {
         position++;
         while (position < query.length()
             && !Character.isWhitespace(query.charAt(position))
-            && DELIMITERS.indexOf(query.charAt(position)) < 0) {
+            && DELIMITERS.indexOf(query.charAt(position)) < 0
+            && !isDoubleBooleanOperator(position)) {
           position++;
         }
       }

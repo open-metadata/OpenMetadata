@@ -141,6 +141,27 @@ class ElasticSearchPrivateFieldsTest {
   }
 
   @Test
+  void offsetUserSearchSelectsFieldsAccordingToTheReader() throws Exception {
+    ElasticSearchSearchManager manager = new ElasticSearchSearchManager(client, null, "", null);
+    for (boolean admin : List.of(false, true)) {
+      manager.listWithOffset(
+          null,
+          10,
+          0,
+          USER_INDEX,
+          new SearchSortFilter(null, null, null, null),
+          "reader",
+          null,
+          AccessScope.forUser(caller(admin)),
+          List.of());
+      var fields = queryFields(json(sent.getLast())).toList();
+      assertFalse(fields.isEmpty());
+      assertEquals(
+          admin, fields.stream().anyMatch(field -> field.startsWith(EMAIL)), fields.toString());
+    }
+  }
+
+  @Test
   void aFieldQueryOnUsersLeavesEmailOutForCallersWhoMayNotReadIt() throws Exception {
     ElasticSearchSearchManager manager = new ElasticSearchSearchManager(client, null, "", null);
 
