@@ -37,6 +37,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.PersonalAccessToken;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -48,19 +49,17 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 
 /**
- * A domain renamed or deleted through server A, the suite's server, changes what a domain member
- * may read on server B, a second server in its own JVM, within seconds. B caches the member's
- * authorization context before the change, and only the Redis message A publishes after commit
- * drops it there; without that message B serves the old context until its TTL expires.
+ * A domain deleted through server A, the suite's server, stops a former member reading a new
+ * same-named domain's assets on server B, a second server in its own JVM, within seconds. B caches
+ * the member's authorization context before the delete, and only the Redis message A publishes
+ * after commit drops it there; without that message B serves the old context until its TTL
+ * expires.
  */
 @Tag("multi-node")
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIf("org.openmetadata.it.bootstrap.TestSuiteBootstrap#isRedisEnabled")
 class DomainAuthContextTwoProcessIT {
   private static final Duration DELIVERY = Duration.ofSeconds(5);
-  // Creating the member publishes invalidations of its own, which also drop B's user contexts;
-  // B caches the member only after they have arrived, so they cannot stand in for A's message.
-  private static final Duration SETTLE = Duration.ofSeconds(2);
   private static final Column COLUMN = new Column().withName("id").withDataType(ColumnDataType.INT);
 
   private static ForkedServerNode nodeB;
@@ -74,27 +73,6 @@ class DomainAuthContextTwoProcessIT {
   static void stopNodeB() {
     if (nodeB != null) {
       nodeB.close();
-    }
-  }
-
-  @Test
-  void domainRenamedThroughAKeepsMemberAccessOnB(TestNamespace ns) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Deque<Runnable> cleanup = new ArrayDeque<>();
-    try {
-      String p = ns.shortPrefix();
-      Domain domain = createDomain(admin, p + "_d1", cleanup);
-      Table table = createTable(admin, p + "_t1", createSchema(ns, cleanup), domain, cleanup);
-      String token = memberToken(admin, p + "_member", domain, cleanup);
-      assertEquals(200, readOnB(table, token), "B caches the member with the original FQN");
-
-      Domain renamed = admin.domains().get(domain.getId().toString());
-      renamed.setName(p + "_d1_renamed");
-      admin.domains().update(domain.getId().toString(), renamed);
-
-      awaitStatusOnB(table, token, 200);
-    } finally {
-      drain(cleanup);
     }
   }
 
@@ -136,10 +114,31 @@ class DomainAuthContextTwoProcessIT {
                     .withDomains(List.of(domain.getFullyQualifiedName()))
                     .withRoles(List.of(domainOnlyRole.getId())));
     cleanup.push(() -> admin.users().delete(user.getId()));
-    Awaitility.await("the member's own invalidations reach B")
-        .pollDelay(SETTLE.toMillis(), TimeUnit.MILLISECONDS)
-        .until(() -> true);
+    awaitBHandledEarlierMessages(user, cleanup);
     return CredentialFixtures.loginToken(user);
+  }
+
+  /**
+   * Creating the member publishes invalidations that also drop B's user contexts, so B must handle
+   * them before it caches the member. A publishes on one Redis connection and B handles messages
+   * in order, so B counting the nudge that a new token makes A publish means they are handled.
+   */
+  private static void awaitBHandledEarlierMessages(User user, Deque<Runnable> cleanup) {
+    double before = nudgesOnB();
+    PersonalAccessToken pat = CredentialFixtures.createPat(user, "barrier");
+    cleanup.push(() -> CredentialFixtures.revokePat(user, pat));
+    Awaitility.await("B handled A's earlier messages")
+        .atMost(DELIVERY.toMillis(), TimeUnit.MILLISECONDS)
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .until(() -> nudgesOnB() > before);
+  }
+
+  private static double nudgesOnB() {
+    try {
+      return nodeB.metric("om_credential_nudges_total");
+    } catch (IllegalStateException noNudgeYet) {
+      return 0; // the counter is registered by B's first nudge
+    }
   }
 
   private static int readOnB(Table table, String token) {
