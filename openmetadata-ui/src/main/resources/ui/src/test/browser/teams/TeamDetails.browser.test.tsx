@@ -18,8 +18,12 @@ import { CreateTeam } from '../../../generated/api/teams/createTeam';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { Team, TeamType } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
-// Registers the `getByCSS` locator.
-import '../entity-matrix/entityMatrix';
+import {
+  servePickers,
+  setUserOwners,
+  USERS,
+} from '../entity-matrix/entityMatrix';
+import { DOMAINS } from '../fixtures/domains';
 import { serveSearch } from '../fixtures/paging';
 import {
   ADMIN,
@@ -171,6 +175,88 @@ describe('Teams › Organization', suiteTimeout(150_000), () => {
   });
 });
 
+describe('Teams › Add Team form', suiteTimeout(150_000), () => {
+  const openAddTeam = async (parent?: Team) => {
+    serveTeamTree(parent ? [parent] : [DEPARTMENT]);
+    const creates: CreateTeam[] = [];
+    worker.use(
+      http.post('/api/v1/teams', async ({ request }) => {
+        creates.push((await request.json()) as CreateTeam);
+
+        return HttpResponse.json({ code: 400 }, { status: 400 });
+      })
+    );
+    const trigger = parent ? 'add-placeholder-button' : 'add-team';
+    await mount(
+      `/settings/members/teams/${parent?.name ?? 'Organization'}`,
+      page.getByTestId(trigger)
+    );
+    await userEvent.click(page.getByTestId(trigger));
+
+    await expect.element(page.getByTestId('add-team-modal')).toBeVisible();
+
+    return creates;
+  };
+
+  test.each([
+    [
+      'Organization',
+      undefined,
+      ['BusinessUnit', 'Division', 'Department', 'Group'],
+    ],
+    [
+      'BusinessUnit',
+      TeamType.BusinessUnit,
+      ['Division', 'Department', 'Group'],
+    ],
+    ['Division', TeamType.Division, ['Division', 'Department', 'Group']],
+    ['Department', TeamType.Department, ['Department', 'Group']],
+  ])(
+    'under a %s offers only the team types it may hold',
+    async (_, parentType, types) => {
+      await openAddTeam(
+        parentType &&
+          childTeam(`pw_parent_${parentType}`, parentType, undefined, 40)
+      );
+      await userEvent.click(
+        page
+          .getByTestId('team-selector')
+          .getByCSS('button[aria-haspopup="listbox"]')
+      );
+
+      await expect
+        .poll(() =>
+          [...document.querySelectorAll('[role="option"]')].map((o) =>
+            o.textContent?.trim()
+          )
+        )
+        .toEqual(types);
+    }
+  );
+
+  test.each([
+    ['an empty name', '', 'Name is required'],
+    [
+      'a name over 128 characters',
+      'name'.repeat(33),
+      'Name size must be between 1 and 128',
+    ],
+  ])('rejects %s without sending it', async (_, value, error) => {
+    const creates = await openAddTeam();
+    await userEvent.fill(page.getByTestId('name'), 'pw');
+    await userEvent.fill(page.getByTestId('name'), value);
+    await userEvent.click(
+      page.getByTestId('add-team-modal').getByRole('button', { name: 'Save' })
+    );
+
+    await expect.element(page.getByText(error, { exact: true })).toBeVisible();
+
+    await networkIdle();
+
+    expect(creates).toEqual([]);
+  });
+});
+
 describe('Teams › team details', suiteTimeout(150_000), () => {
   afterEach(() => {
     toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
@@ -287,6 +373,58 @@ const mountAs = async (persona: Persona, stored: Team, others: Team[] = []) => {
   return server;
 };
 
+/**
+ * Sets a domain, adds a user owner and changes the email from the header, and
+ * checks each reached the stored team.
+ */
+const ownerEditsHeader = async (
+  server: ReturnType<typeof serveTeamTree>,
+  name: string
+) => {
+  // A team takes several domains, so its picker stages the pick until Apply.
+  const node = `tree-node-${DOMAINS[0].fullyQualifiedName}`;
+  await userEvent.click(page.getByTestId('add-domain'));
+  await userEvent.fill(
+    page.getByTestId('domain-selectable-tree-search'),
+    DOMAINS[0].name
+  );
+
+  // The debounced search replaces the tree with its hits; a click before they
+  // land can hit a node that is about to be replaced.
+  await expect
+    .poll(() =>
+      [...document.querySelectorAll('[data-testid^="tree-node-"]')].map((n) =>
+        n.getAttribute('data-testid')
+      )
+    )
+    .toEqual([node]);
+
+  await userEvent.click(page.getByTestId(node));
+  await userEvent.click(
+    page.getByTestId('domain-selectable-tree-popover').getByTestId('update-btn')
+  );
+
+  await expect
+    .poll(() => server.current(name)?.domains?.map((d) => d.id))
+    .toEqual([DOMAINS[0].id]);
+
+  await setUserOwners([USERS[0]], false);
+
+  await expect
+    .poll(() => server.current(name)?.owners?.map((o) => o.id))
+    .toEqual([DATA_CONSUMER.user.id, USERS[0].id]);
+
+  await userEvent.click(page.getByTestId('edit-email'));
+  await userEvent.fill(page.getByTestId('email-input'), 'pw_owner@example.com');
+  await userEvent.click(page.getByTestId('save-edit-email'));
+
+  await expect
+    .element(page.getByTestId('email-value'))
+    .toHaveTextContent('pw_owner@example.com');
+
+  expect(server.current(name)?.email).toBe('pw_owner@example.com');
+};
+
 describe('Teams › team details permissions', suiteTimeout(150_000), () => {
   afterEach(() => {
     toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
@@ -392,13 +530,14 @@ describe('Teams › team details permissions', suiteTimeout(150_000), () => {
   });
 
   test.each([TeamType.BusinessUnit, TeamType.Department, TeamType.Division])(
-    'the owner of a %s can edit it and add a child team',
+    'the owner of a %s edits its domain, owners and email, and adds a child team',
     async (teamType) => {
       const owned = ownedBy(
         childTeam(`pw_owned_${teamType}`, teamType, undefined, 23),
         DATA_CONSUMER.user
       );
-      await mountAs(DATA_CONSUMER, owned);
+      servePickers();
+      const server = await mountAs(DATA_CONSUMER, owned);
       const creates: CreateTeam[] = [];
       worker.use(
         http.post('/api/v1/teams', async ({ request }) => {
@@ -413,11 +552,11 @@ describe('Teams › team details permissions', suiteTimeout(150_000), () => {
         'manage-button',
         'edit-team-subscription',
         'edit-team-type-icon',
-        'edit-owner',
-        'edit-email',
       ]) {
         await expect.element(page.getByTestId(visible)).toBeVisible();
       }
+
+      await ownerEditsHeader(server, owned.name);
 
       await userEvent.click(page.getByTestId('add-placeholder-button'));
       const modal = page.getByTestId('add-team-modal');
@@ -441,32 +580,43 @@ describe('Teams › team details permissions', suiteTimeout(150_000), () => {
     }
   );
 
-  test('the owner of a Group can edit it but not change its type', async () => {
-    await mountAs(
-      DATA_CONSUMER,
-      ownedBy(
-        childTeam('pw_owned_group', TeamType.Group, undefined, 24),
-        DATA_CONSUMER.user
-      )
+  test('the owner of a Group edits it and adds a member, but cannot change its type', async () => {
+    const owned = ownedBy(
+      childTeam('pw_owned_group', TeamType.Group, undefined, 24),
+      DATA_CONSUMER.user
     );
+    servePickers();
+    const server = await mountAs(DATA_CONSUMER, owned);
 
     await expect
       .element(
         page.getByTestId('team-details-collapse').getByTestId('manage-button')
       )
       .toBeVisible();
-
-    for (const visible of [
-      'edit-team-subscription',
-      'edit-email',
-      'add-new-user',
-    ]) {
-      await expect.element(page.getByTestId(visible)).toBeVisible();
-    }
-
+    await expect
+      .element(page.getByTestId('edit-team-subscription'))
+      .toBeVisible();
     await expect
       .element(page.getByTestId('edit-team-type-icon'))
       .not.toBeInTheDocument();
+
+    await ownerEditsHeader(server, owned.name);
+
+    await userEvent.click(page.getByTestId('add-new-user'));
+    const option = page
+      .getByTestId('selectable-list')
+      .getByCSS('.selectable-list-item')
+      .filter({ hasText: member(1).displayName });
+    await userEvent.click(option);
+
+    await expect.element(option).toHaveClass('active');
+
+    await userEvent.click(page.getByTestId('selectable-list-update-btn'));
+
+    await expect.element(row(member(1).name)).toBeVisible();
+    await expect
+      .poll(() => server.current(owned.name)?.users?.map((u) => u.id))
+      .toEqual([member(1).id]);
   });
 });
 

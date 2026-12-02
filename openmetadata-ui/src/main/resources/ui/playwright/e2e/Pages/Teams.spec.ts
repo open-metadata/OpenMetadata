@@ -635,48 +635,42 @@ test.describe('Teams Page', () => {
     }
   });
 
-  test(
-    'Export team',
-    migratedTo.javaIT(
-      'TeamResourceIT#test_exportListsEachTeamOfAMultiParentHierarchyOnce'
-    ),
-    async ({ page }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const id = uuid();
-      const team = new TeamClass({
-        name: `pw%team.export-${id}`,
-        displayName: `pw team export ${id}`,
-        description: 'playwright team export description',
-        teamType: 'Department',
-      });
+  test('Export team', async ({ page }) => {
+    const { apiContext, afterAction } = await getApiContext(page);
+    const id = uuid();
+    const team = new TeamClass({
+      name: `pw%team.export-${id}`,
+      displayName: `pw team export ${id}`,
+      description: 'playwright team export description',
+      teamType: 'Department',
+    });
 
-      await team.create(apiContext);
+    await team.create(apiContext);
 
-      try {
-        await settingClick(page, GlobalSettingOptions.TEAMS);
+    try {
+      await settingClick(page, GlobalSettingOptions.TEAMS);
 
-        await searchTeam(page, team.responseData?.['displayName']);
+      await searchTeam(page, team.responseData?.['displayName']);
 
-        await page
-          .locator(`[data-row-key="${team.data.name}"]`)
-          .getByRole('link')
-          .click();
+      await page
+        .locator(`[data-row-key="${team.data.name}"]`)
+        .getByRole('link')
+        .click();
 
-        await expect(page.getByTestId('team-heading')).toHaveText(
-          team.data.displayName
-        );
+      await expect(page.getByTestId('team-heading')).toHaveText(
+        team.data.displayName
+      );
 
-        const csvContent = await exportActiveTeamCsv(page, apiContext);
+      const csvContent = await exportActiveTeamCsv(page, apiContext);
 
-        expect(csvContent).toContain(
-          'name*,displayName,description,teamType*,parents*,Owner,isJoinable,defaultRoles,policies'
-        );
-      } finally {
-        await team.delete(apiContext);
-        await afterAction();
-      }
+      expect(csvContent).toContain(
+        'name*,displayName,description,teamType*,parents*,Owner,isJoinable,defaultRoles,policies'
+      );
+    } finally {
+      await team.delete(apiContext);
+      await afterAction();
     }
-  );
+  });
 
   test(
     'Team assets should',

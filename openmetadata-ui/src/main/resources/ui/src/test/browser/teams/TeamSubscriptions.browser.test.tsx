@@ -103,8 +103,8 @@ describe('Team details › subscription', suiteTimeout(150_000), () => {
       expect(subscriptionOf(server.current())).toEqual({
         [key]: { endpoint: url },
       });
-      // The endpoint is a secret the server masks, so the page never links it.
-      expect(document.querySelector(`a[href="${url}"]`)).toBeNull();
+      // The endpoint is a secret the server masks, so the page never shows it.
+      await expect.element(section()).not.toHaveTextContent(url);
     }
   );
 

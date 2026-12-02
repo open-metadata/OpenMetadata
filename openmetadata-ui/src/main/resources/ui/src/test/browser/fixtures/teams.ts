@@ -206,10 +206,8 @@ export const serveTeamTree = (
       }
       const userId = String(params.userId);
       removedMembers.push(userId);
-      const next = {
-        ...current,
-        users: current.users?.filter((u) => u.id !== userId),
-      };
+      const users = current.users?.filter((u) => u.id !== userId) ?? [];
+      const next = { ...current, users, userCount: users.length };
       byId.set(next.id, next);
 
       return HttpResponse.json(withCounts(next));
@@ -227,7 +225,7 @@ export const serveTeamTree = (
         ? HttpResponse.json(found)
         : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
-    // `?team=` lists that team's members; without it, every user.
+    // `?team=` lists that team's current members; without it, every user.
     http.get('/api/v1/users', ({ request }) => {
       const url = new URL(request.url);
       const teamName = url.searchParams.get('team');
@@ -237,9 +235,7 @@ export const serveTeamTree = (
 
       return HttpResponse.json(
         cursorPage(
-          members.filter(
-            (m) => memberIds.includes(m.id) && !removedMembers.includes(m.id)
-          ),
+          members.filter((m) => memberIds.includes(m.id)),
           url
         )
       );
@@ -251,6 +247,12 @@ export const serveTeamTree = (
     patches,
     deletes,
     removedMembers,
+    /** The team as the server holds it now, after every write so far. */
+    current: (name: string) => {
+      const found = byName(name);
+
+      return found && withCounts(found);
+    },
     parentOf: (name: string) => {
       const found = byName(name);
       const id = found && parentId(found);
