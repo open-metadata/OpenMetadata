@@ -307,9 +307,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     def _seed_table_total(self, database: Database, db_fqn: str) -> None:
         """Seed this database's server-side-filtered table count so % and ETA
         have an immediate denominator. A failure only skips the seed — the
-        scope still reconciles to the observed count."""
+        scope still reconciles to the observed count. The optional estimate opts
+        out of GET-only gateway retries to avoid delaying discovery."""
         try:
-            total = self.metadata.list_entities(entity=Table, params=self._build_table_params(database), limit=1).total
+            total = self.metadata.list_entities(
+                entity=Table, params=self._build_table_params(database), limit=1, retry_safe_get=False
+            ).total
         except Exception as exc:
             logger.debug(f"Could not seed table total for `{db_fqn}`: {exc}")
             total = None

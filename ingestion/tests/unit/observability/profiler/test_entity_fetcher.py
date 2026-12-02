@@ -1221,10 +1221,18 @@ class TestDatabaseFetcherProgress:
 
 
 @pytest.mark.parametrize(
-    "faults,seed_fails,expected_count,incomplete",
-    [(1, False, 7, False), (10, False, 4, True), (10, True, 4, True), (0, True, 7, False)],
+    "faults,seed_status,expected_count,incomplete",
+    [
+        (1, None, 7, False),
+        (10, None, 4, True),
+        (10, 502, 4, True),
+        (0, 502, 7, False),
+        (0, 503, 7, False),
+        (0, 504, 7, False),
+        (0, None, 7, False),
+    ],
 )
-def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_fails, expected_count, incomplete):
+def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status, expected_count, incomplete):
     """Use the real paginator and response retry loop across two databases."""
     fetcher = TestFetchTableBatches._snowflake_fetcher(batch_size=10)
     metadata = OpenMetadata(
@@ -1268,13 +1276,13 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_fails, 
                 "data": [db.model_dump(mode="json", exclude_none=True) for db in [PROD_DB, STAGING_DB]],
                 "paging": {"total": 2},
             }
-        elif (limit == 1 and seed_fails) or (
+        elif (limit == 1 and seed_status) or (
             database == "my_service.prod" and cursor == "cursor-2" and remaining_faults > 0
         ):
             if limit != 1:
                 remaining_faults -= 1
-            result.status_code = 502
-            result._content = b"<html><body>Bad Gateway: error code 502</body></html>"
+            result.status_code = seed_status if limit == 1 else 502
+            result._content = f"<html><body>Bad Gateway: error code {result.status_code}</body></html>".encode()
             return result
         else:
             rows = tables[database]
@@ -1336,4 +1344,9 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_fails, 
         assert registry.eta_seconds() is None
     else:
         assert not source.status.failures
-    assert sleep.call_count == (3 if incomplete else faults) + (6 if seed_fails else 0)
+    seed_attempts = 4 if seed_status in {503, 504} else 1
+    for db in tables:
+        assert len([request for request in trace if request[1] == db and request[2] == 1]) == seed_attempts
+    seed_delays = [30, 60, 90] if seed_status in {503, 504} else []
+    page_delays = [30, 60, 90] if incomplete else [30 * attempt for attempt in range(1, faults + 1)]
+    assert [call.args[0] for call in sleep.call_args_list] == seed_delays + page_delays + seed_delays
