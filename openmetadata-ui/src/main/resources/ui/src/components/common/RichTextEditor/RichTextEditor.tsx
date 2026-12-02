@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  forwardRef,
-  lazy,
-  Suspense,
-  useImperativeHandle,
-  useRef,
-} from 'react';
+import { forwardRef, lazy, Suspense, useImperativeHandle, useRef } from 'react';
 import {
   EditorContentRef,
   RichTextEditorProp,

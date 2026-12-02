@@ -103,6 +103,7 @@ import {
 import { searchQuery } from '../../rest/searchAPI';
 import { deleteTag, patchTag } from '../../rest/tagAPI';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
+import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponents';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
@@ -122,7 +123,6 @@ import {
   getQueryFilterToExcludeTermsAndEntities,
   getTagAssetsQueryFilter,
 } from '../../utils/TagsPureUtils';
-import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponents';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './tag-page.less';

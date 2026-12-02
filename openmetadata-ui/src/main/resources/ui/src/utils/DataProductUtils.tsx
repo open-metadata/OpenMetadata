@@ -30,7 +30,6 @@ import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
 import { DataProductDomainWidget } from '../components/DataProducts/DataProductDomainWidget/DataProductDomainWidget';
 import { EntityDetailsObjectInterface } from '../components/Explore/ExplorePage.interface';
-import { LazyDataQualityDashboard } from './Domain/LazyDomainComponents';
 import type { AssetsTabRef } from '../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { AssetsOfEntity } from '../enums/Assets.enum';
@@ -42,6 +41,7 @@ import { Operation } from '../generated/entity/policies/policy';
 import { PageType } from '../generated/system/ui/page';
 import { FeedCounts } from '../interface/feed.interface';
 import { WidgetConfig } from '../pages/CustomizablePage/CustomizablePage.interface';
+import { LazyDataQualityDashboard } from './Domain/LazyDomainComponents';
 import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
 import {
