@@ -578,9 +578,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         """List (key, size_bytes) pairs for files under prefix.
 
         Must be overridden by each provider to enable glob-style
-        ``dataPath`` expansion. Currently implemented for **S3 only**.
-        GCS and Azure support are tracked as follow-ups — until then,
-        glob patterns on those providers will log a warning and match
+        ``dataPath`` expansion. Implemented for S3 and GCS; on providers
+        without an override, glob patterns log a warning and match
         nothing (literal paths still work).
 
         Returns an empty iterable by default so providers that have
@@ -629,8 +628,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 f"No files matched glob '{pattern}' in bucket "
                 f"'{bucket_name}'. If this is unexpected, verify that "
                 f"glob dataPath is supported on your storage provider "
-                f"(currently S3 only — GCS/Azure require a list_keys "
-                f"override)."
+                f"(S3 and GCS only)."
             )
             return
 

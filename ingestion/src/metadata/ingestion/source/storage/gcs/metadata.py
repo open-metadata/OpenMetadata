@@ -72,6 +72,7 @@ from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.schema_inference import InferenceReport
+from metadata.utils.storage_utils import is_excluded_artifact
 
 logger = ingestion_logger()
 
@@ -96,6 +97,7 @@ class GcsSource(StorageServiceSource):
             for project_id, client in self.gcs_clients.storage_client.clients.items()
         }
         self._bucket_cache: dict[str, Container] = {}
+        self._bucket_projects: dict[str, str] = {}
         self._unstructured_container_cache: dict[str, tuple[str, str]] = {}
 
     @classmethod
@@ -129,36 +131,19 @@ class GcsSource(StorageServiceSource):
                 parent_entity: EntityReference = EntityReference(
                     id=self._bucket_cache[bucket_name].id.root, type="container"
                 )
-                if self.global_manifest:
-                    manifest_entries_for_current_bucket = self._manifest_entries_to_metadata_entries_by_container(
-                        container_name=bucket_name, manifest=self.global_manifest
-                    )
-                    # Check if we have entries in the manifest file belonging to this bucket
-                    if manifest_entries_for_current_bucket:
-                        # ingest all the relevant valid paths from it
-                        yield from self._generate_structured_containers(
-                            bucket_response=bucket_response,
-                            entries=manifest_entries_for_current_bucket,
-                            parent=parent_entity,
-                        )
-                        yield from self._generate_unstructured_containers(
-                            bucket_response=bucket_response,
-                            entries=manifest_entries_for_current_bucket,
-                            parent=parent_entity,
-                        )
-                        # nothing else do to for the current bucket, skipping to the next
-                        continue
-                # If no global file, or no valid entries in the manifest, check for bucket level metadata file
-                metadata_config = self._load_metadata_file(bucket=bucket_response)
-                if metadata_config:
+                self._bucket_projects[bucket_name] = bucket_response.project_id
+                manifest_entries = self._resolve_manifest_entries(bucket_name)
+                if manifest_entries:
+                    expanded_entries = self.expand_entries(bucket_name=bucket_name, entries=manifest_entries)
+                    filtered_entries = self.filter_manifest_entries(bucket_name=bucket_name, entries=expanded_entries)
                     yield from self._generate_structured_containers(
                         bucket_response=bucket_response,
-                        entries=metadata_config.entries,
+                        entries=filtered_entries,
                         parent=parent_entity,
                     )
                     yield from self._generate_unstructured_containers(
                         bucket_response=bucket_response,
-                        entries=metadata_config.entries,
+                        entries=filtered_entries,
                         parent=parent_entity,
                     )
 
@@ -558,9 +543,14 @@ class GcsSource(StorageServiceSource):
                     prefix=prefix,
                     max_results=1000,
                 )
-                candidate_keys = [
-                    entry.name for entry in response if entry.name.endswith(metadata_entry.structureFormat)
+                all_keys = [
+                    entry.name
+                    for entry in response
+                    if entry.name and not entry.name.endswith(KEY_SEPARATOR) and not is_excluded_artifact(entry.name)
                 ]
+                # A glob-inferred format is the base one ("json" for *.json.gz), so fall back to any file
+                fmt = metadata_entry.structureFormat.strip().lower()
+                candidate_keys = [key for key in all_keys if key.lower().endswith(f".{fmt}")] or all_keys
                 # pick a random key out of the candidates if any were returned
                 if candidate_keys:
                     result_key = secrets.choice(candidate_keys)
@@ -743,24 +733,32 @@ class GcsSource(StorageServiceSource):
                     ),
                 )
 
-    def _load_metadata_file(self, bucket: GCSBucketResponse) -> StorageContainerConfig | None:
+    def list_keys(self, bucket_name: str, prefix: str) -> Iterable[tuple[str, int]]:
+        """List (key, size_bytes) for all files under prefix, skipping Spark/Delta artifacts."""
+        client = self.gcs_clients.storage_client.clients[self._bucket_projects[bucket_name]]
+        for blob in client.list_blobs(bucket_name, prefix=prefix):
+            key = blob.name
+            if key and not key.endswith(KEY_SEPARATOR) and not is_excluded_artifact(key):
+                yield key, blob.size or 0
+
+    def _load_metadata_file(self, bucket_name: str) -> StorageContainerConfig | None:
         """
         Load the metadata template file from the root of the bucket, if it exists
         """
         try:
-            logger.info(f"Looking for metadata template file at - gs://{bucket.name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
-            reader = self.gcs_readers.get(bucket.project_id)
+            logger.info(f"Looking for metadata template file at - gs://{bucket_name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
+            reader = self.gcs_readers.get(self._bucket_projects[bucket_name])
             response_object = reader.read(
                 path=OPENMETADATA_TEMPLATE_FILE_NAME,
-                bucket_name=bucket.name,
+                bucket_name=bucket_name,
                 verbose=False,
             )
             content = json.loads(response_object)
             metadata_config = StorageContainerConfig.model_validate(content)
             return metadata_config  # noqa: RET504, TRY300
         except ReadException:
-            logger.warning(f"No metadata file found at gs://{bucket.name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
+            logger.warning(f"No metadata file found at gs://{bucket_name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Failed loading metadata file gs://{bucket.name}/{OPENMETADATA_TEMPLATE_FILE_NAME}-{exc}")
+            logger.warning(f"Failed loading metadata file gs://{bucket_name}/{OPENMETADATA_TEMPLATE_FILE_NAME}-{exc}")
         return None
