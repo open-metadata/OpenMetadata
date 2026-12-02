@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.V1ConfigMap;
@@ -162,6 +163,17 @@ public class K8sIngestionPipelineResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
     String path = "/v1/services/ingestionPipelines/toggleIngestion/" + pipeline.getId();
     return client.getHttpClient().execute(HttpMethod.POST, path, null, IngestionPipeline.class);
+  }
+
+  private List<String> podPhases(String sanitizedPipelineName) throws ApiException {
+    return coreApi
+        .listNamespacedPod(K8S_NAMESPACE)
+        .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
+        .execute()
+        .getItems()
+        .stream()
+        .map(pod -> pod.getStatus() == null ? null : pod.getStatus().getPhase())
+        .toList();
   }
 
   private PipelineServiceClientResponse killPipeline(IngestionPipeline pipeline)
@@ -375,23 +387,12 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Wait for job to be created
+    // Wait for the run's pod, so the kill has a pod to stop
     Awaitility.await()
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
-        .until(
-            () -> {
-              try {
-                V1JobList jobs =
-                    batchApi
-                        .listNamespacedJob(K8S_NAMESPACE)
-                        .labelSelector("app.kubernetes.io/pipeline=" + sanitizedName)
-                        .execute();
-                return !jobs.getItems().isEmpty();
-              } catch (Exception e) {
-                return false;
-              }
-            });
+        .ignoreExceptions()
+        .until(() -> !podPhases(sanitizedName).isEmpty());
 
     PipelineServiceClientResponse response = killPipeline(pipeline);
     assertEquals(200, response.getCode());
@@ -415,6 +416,16 @@ public class K8sIngestionPipelineResourceIT {
                               && job.getStatus().getActive() != null
                               && job.getStatus().getActive() > 0);
             });
+
+    // The killed run's pod must stop too, not keep running without its Job
+    Awaitility.await()
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(2, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .until(
+            () ->
+                podPhases(sanitizedName).stream()
+                    .noneMatch(phase -> "Pending".equals(phase) || "Running".equals(phase)));
 
     LOG.info("Pipeline kill tested successfully with K8s backend");
   }

@@ -167,7 +167,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   // Kubernetes resource values
   private static final String RESTART_POLICY_NEVER = "Never";
-  private static final String PROPAGATION_POLICY_ORPHAN = "Orphan";
   private static final String PROPAGATION_POLICY_BACKGROUND = "Background";
   private static final String CONCURRENCY_POLICY_FORBID = "Forbid";
   private static final String CONFIG_MAP_KEY_CONFIG = "config";
@@ -903,13 +902,13 @@ public class K8sPipelineClient extends PipelineServiceClient {
           if (isJobActive(job)) {
             String jobName = job.getMetadata().getName();
 
-            // Delete the job but orphan the pods for debugging - TTL will clean them up
-            // later
+            // Background deletes the run's pod with the Job. An orphaned pod keeps running with
+            // no owner, so neither the Job TTL nor the garbage collector would ever remove it.
             executeWithRetry(
                 () ->
                     batchApi
                         .deleteNamespacedJob(jobName, k8sConfig.getNamespace())
-                        .propagationPolicy(PROPAGATION_POLICY_ORPHAN)
+                        .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
                         .execute());
             killedCount++;
             LOG.info("Killed job: {} [correlationId={}]", jobName, correlationId);

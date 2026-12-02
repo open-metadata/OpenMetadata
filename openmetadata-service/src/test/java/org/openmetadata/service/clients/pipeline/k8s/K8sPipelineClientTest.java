@@ -537,6 +537,7 @@ class K8sPipelineClientTest {
     assertEquals(200, response.getCode());
     assertTrue(response.getReason().contains("1"));
     verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
+    verify(deleteJobRequest).propagationPolicy("Background");
   }
 
   @Test
