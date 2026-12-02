@@ -1396,8 +1396,9 @@ class DbtSource(DbtServiceSource):
                 columns.append(
                     Column(
                         name=column_name,
-                        # If the catalog description is present, use it, else use the manifest description
-                        description=column_description if column_description else manifest_column.description,
+                        # If the catalog description is present, use it, else use the manifest description.
+                        # dbt writes "" for a declared column it has no description for.
+                        description=column_description or manifest_column.description or None,
                         dataType=ColumnTypeParser.get_column_type(
                             catalog_column.type if catalog_column else manifest_column.data_type
                         ),
@@ -2336,7 +2337,9 @@ class DbtSource(DbtServiceSource):
                 # Patch column descriptions from DBT
                 column_descriptions = []
                 for column in data_model.columns:
-                    if column.description:
+                    # Markdown is a root model and always truthy, so test its text: an empty
+                    # description would otherwise be stored on an undescribed column as "".
+                    if column.description and column.description.root:
                         column_descriptions.append(  # noqa: PERF401
                             ColumnDescription(
                                 column_fqn=fqn.build(
