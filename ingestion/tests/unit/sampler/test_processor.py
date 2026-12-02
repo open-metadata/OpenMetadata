@@ -11,6 +11,7 @@
 
 """Tests for sampler processor execution and status handling."""
 
+import sqlite3
 import uuid
 from unittest.mock import MagicMock, Mock, patch
 
@@ -18,10 +19,13 @@ import pytest
 from sqlalchemy import Column as SqaColumn
 from sqlalchemy import Integer, create_engine, event
 from sqlalchemy.orm import declarative_base
-from sqlalchemy.pool import Pool
+from sqlalchemy.pool import Pool, QueuePool
 
 from metadata.generated.schema.entity.data.container import Container, ContainerDataModel
 from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType, Table, TableData
+from metadata.generated.schema.entity.services.connections.database.databricksConnection import (
+    DatabricksConnection,
+)
 from metadata.generated.schema.entity.services.connections.database.sqliteConnection import (
     SQLiteConnection,
     SQLiteScheme,
@@ -47,6 +51,7 @@ from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 from metadata.sampler.processor import SamplerProcessor
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
+from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
 from metadata.sampler.sqlalchemy.sampler import SQASampler
 
 
@@ -413,47 +418,49 @@ def test_sample_data_store_flag_respected(container_entity, workflow_config):
         assert result.right.sample_data.store is False
 
 
-def test_sampler_processor_opens_one_connection_per_database_across_tables(monkeypatch, tmp_path, workflow_config):
-    """Every table used to get its own engine and a disposed pool, i.e. a new warehouse
-    session per table; on Databricks that alone cost ~1.6s per table."""
+TWO_TABLES = ("first_table", "second_table")
+
+
+@pytest.fixture
+def two_table_db(tmp_path):
+    """A SQLite file holding two tables of two rows each, and their ORM classes."""
     base = declarative_base()
     orm_tables = {
         name: type(name, (base,), {"__tablename__": name, "id": SqaColumn(Integer, primary_key=True)})
-        for name in ("first_table", "second_table")
+        for name in TWO_TABLES
     }
-    sqlite_conn = SQLiteConnection(
-        scheme=SQLiteScheme.sqlite_pysqlite,
-        databaseMode=f"{tmp_path / 'shared.db'}?check_same_thread=False",
-    )
-    seed_engine = create_engine(f"sqlite:///{tmp_path / 'shared.db'}")
+    path = tmp_path / "shared.db"
+    seed_engine = create_engine(f"sqlite:///{path}")
     base.metadata.create_all(seed_engine)
     with seed_engine.begin() as conn:
         for orm in orm_tables.values():
             conn.execute(orm.__table__.insert(), [{"id": 1}, {"id": 2}])
     seed_engine.dispose()
+    return path, orm_tables
 
-    adapter = MagicMock()
-    adapter.build_sampler_kwargs.side_effect = lambda _config, metadata, entity, *_: {
-        "service_connection_config": sqlite_conn.model_copy(deep=True),
-        "ometa_client": metadata,
-        "entity": entity,
-        "config": DatabaseSamplerConfig(sample_data_count=10),
-    }
-    monkeypatch.setattr("metadata.sampler.processor.adapter_for", lambda entity: adapter)
-    monkeypatch.setattr("metadata.sampler.processor.import_sampler_class", lambda *args, **kwargs: SQASampler)
-    monkeypatch.setattr(SQASampler, "build_table_orm", lambda self, entity, *_: orm_tables[entity.name.root])
-    metadata = MagicMock()
-    metadata.get_profiler_config_settings.return_value = None
-    processor = SamplerProcessor(
-        config=workflow_config, metadata=metadata, profiler_config_class=ProfilerProcessorConfig
-    )
 
-    opened, closed = [], []
-    on_connect = lambda dbapi_conn, record: opened.append(dbapi_conn)  # noqa: E731
-    on_close = lambda dbapi_conn, record: closed.append(dbapi_conn)  # noqa: E731
-    event.listen(Pool, "connect", on_connect)
-    event.listen(Pool, "close", on_close)
-    try:
+@pytest.fixture
+def sample_two_tables(monkeypatch, workflow_config, two_table_db):
+    """Run the processor over both tables with `sampler_class`, one fresh config copy per table
+    as `build_database_service_conn_config` does, then close it; return the sampled ids."""
+    _, orm_tables = two_table_db
+
+    def run(sampler_class, service_connection_config) -> list[list[int]]:
+        adapter = MagicMock()
+        adapter.build_sampler_kwargs.side_effect = lambda _config, metadata, entity, *_: {
+            "service_connection_config": service_connection_config.model_copy(deep=True),
+            "ometa_client": metadata,
+            "entity": entity,
+            "config": DatabaseSamplerConfig(sample_data_count=10),
+        }
+        monkeypatch.setattr("metadata.sampler.processor.adapter_for", lambda entity: adapter)
+        monkeypatch.setattr("metadata.sampler.processor.import_sampler_class", lambda *args, **kwargs: sampler_class)
+        monkeypatch.setattr(SQASampler, "build_table_orm", lambda self, entity, *_: orm_tables[entity.name.root])
+        metadata = MagicMock()
+        metadata.get_profiler_config_settings.return_value = None
+        processor = SamplerProcessor(
+            config=workflow_config, metadata=metadata, profiler_config_class=ProfilerProcessorConfig
+        )
         responses = [
             processor.run(
                 ProfilerSourceAndEntity(
@@ -461,19 +468,71 @@ def test_sampler_processor_opens_one_connection_per_database_across_tables(monke
                     entity=Table(
                         id=uuid.uuid4(),
                         name=name,
-                        fullyQualifiedName=FullyQualifiedEntityName(f"sqlite.main.main.{name}"),
+                        fullyQualifiedName=FullyQualifiedEntityName(f"service.db.schema.{name}"),
                         columns=[Column(name="id", dataType=DataType.INT)],
                     ),
                 )
             )
-            for name in orm_tables
+            for name in TWO_TABLES
         ]
-        opened_while_sampling, closed_while_sampling = len(opened), len(closed)
         processor.close()
+        return [sorted(row[0] for row in response.sample_data.data.rows) for response in responses]
+
+    return run
+
+
+def test_sampler_processor_opens_one_connection_per_database_across_tables(two_table_db, sample_two_tables):
+    """Every table used to get its own engine and a disposed pool, i.e. a new warehouse
+    session per table."""
+    path, _ = two_table_db
+    opened, closed = [], []
+    on_connect = lambda dbapi_conn, record: opened.append(dbapi_conn)  # noqa: E731
+    on_close = lambda dbapi_conn, record: closed.append((len(opened), dbapi_conn))  # noqa: E731
+    event.listen(Pool, "connect", on_connect)
+    event.listen(Pool, "close", on_close)
+    try:
+        sampled = sample_two_tables(
+            SQASampler,
+            SQLiteConnection(scheme=SQLiteScheme.sqlite_pysqlite, databaseMode=f"{path}?check_same_thread=False"),
+        )
     finally:
         event.remove(Pool, "connect", on_connect)
         event.remove(Pool, "close", on_close)
 
-    assert [sorted(row[0] for row in response.sample_data.data.rows) for response in responses] == [[1, 2], [1, 2]]
-    assert (opened_while_sampling, closed_while_sampling) == (1, 0)
-    assert closed == opened
+    assert sampled == [[1, 2], [1, 2]]
+    assert len(opened) == 1
+    assert [conn for _, conn in closed] == opened
+
+
+def test_databricks_sampler_sets_the_catalog_once_per_connection(monkeypatch, two_table_db, sample_two_tables):
+    """USE CATALOG ran on every session begin, i.e. one warehouse round trip per table."""
+    path, _ = two_table_db
+    use_catalog_statements = []
+
+    class RecordingCursor(sqlite3.Cursor):
+        def execute(self, sql, *args):
+            if sql.startswith("USE CATALOG"):
+                use_catalog_statements.append(sql)
+                return self
+            return super().execute(sql, *args)
+
+    class RecordingConnection(sqlite3.Connection):
+        def cursor(self, factory=RecordingCursor):
+            return super().cursor(factory)
+
+    monkeypatch.setattr(
+        "metadata.sampler.sqlalchemy.databricks.sampler.databricks_get_connection",
+        lambda _config: create_engine(
+            "sqlite://",
+            creator=lambda: sqlite3.connect(path, factory=RecordingConnection, check_same_thread=False),
+            poolclass=QueuePool,
+        ),
+    )
+
+    sampled = sample_two_tables(
+        DatabricksSamplerInterface,
+        DatabricksConnection(hostPort="host:443", httpPath="/sql/1", catalog="sales", authType={"token": "t"}),
+    )
+
+    assert sampled == [[1, 2], [1, 2]]
+    assert use_catalog_statements == ["USE CATALOG sales"]
