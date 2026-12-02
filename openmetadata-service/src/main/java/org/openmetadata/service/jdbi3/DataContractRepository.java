@@ -103,9 +103,7 @@ import org.openmetadata.service.util.ValidatorUtil;
 @Repository
 public class DataContractRepository extends EntityRepository<DataContract> {
   private static final List<StoredParentReference<DataContract>> STORED_PARENT_REFERENCES =
-      List.of(
-          new StoredParentReference<>(DataContract::getEntity, DataContract::setEntity),
-          new StoredParentReference<>(DataContract::getTestSuite, DataContract::setTestSuite));
+      List.of(new StoredParentReference<>(DataContract::getEntity, DataContract::setEntity, true));
 
   private static final String DATA_CONTRACT_UPDATE_FIELDS =
       "entity,owners,reviewers,entityStatus,schema,qualityExpectations,contractUpdates,semantics,termsOfUse,security,sla,latestResult,extension,odcsQualityRules,odcsElementExtensions,odcsPreservedFields";
@@ -1612,13 +1610,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
               recordChange("latestResult", original.getLatestResult(), updated.getLatestResult()));
       compareAndUpdate(
           FIELD_TEST_SUITE,
-          () ->
-              recordChange(
-                  FIELD_TEST_SUITE,
-                  original.getTestSuite(),
-                  updated.getTestSuite(),
-                  false,
-                  EntityUtil.entityReferenceMatch));
+          () -> recordChange(FIELD_TEST_SUITE, original.getTestSuite(), updated.getTestSuite()));
       compareAndUpdate(
           "termsOfUse",
           () -> recordChange("termsOfUse", original.getTermsOfUse(), updated.getTermsOfUse()));

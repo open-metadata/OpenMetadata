@@ -242,8 +242,9 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   public void setFieldsInBulk(Fields fields, List<Table> entities) {
     // Bulk fetch and set default fields for all tables
+    // The page's schemas are already loaded, so only the database copy still needs a query.
     fetchAndSetDefaultFields(entities);
-    refreshStoredParentReferences(entities);
+    refreshStoredReferences(entities, Table::getDatabase, Table::setDatabase);
 
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
@@ -522,7 +523,10 @@ public class TableRepository extends EntityRepository<Table> {
             serviceRef = servicesByDatabase.get(databaseRef.getId());
           }
 
-          table.withDatabaseSchema(schemaRef).withDatabase(databaseRef).withService(serviceRef);
+          table
+              .withDatabaseSchema(schema.getEntityReference())
+              .withDatabase(databaseRef)
+              .withService(serviceRef);
           if (table.getServiceType() == null) {
             table.withServiceType(schema.getServiceType());
           }

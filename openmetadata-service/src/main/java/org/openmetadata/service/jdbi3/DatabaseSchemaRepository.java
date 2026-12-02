@@ -235,7 +235,6 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   public void setFieldsInBulk(Fields fields, List<DatabaseSchema> entities) {
     // Bulk fetch and set default fields for all schemas
     fetchAndSetDefaultFields(entities);
-    refreshStoredParentReferences(entities);
 
     // Fetch common fields like owners, tags, domain, etc.
     fetchAndSetFields(entities, fields);

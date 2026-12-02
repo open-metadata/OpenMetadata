@@ -1,10 +1,10 @@
 # Parent references kept in a child's stored JSON are resolved on read
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial) · v2 2026-12-02 (every entity declares its stored parent references)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-12-02 (every entity declares its stored parent references) · v3 2026-12-03 (reference-row lookup for large parents; listed scope)
 - **Deciders:** #38950 author and reviewers
 - **Guard:** `DatabaseHierarchyIT#childrenShowRenamedParentDisplayNames`, `StoredParentReferenceIT`,
-  `EntityRepositoryCurrentReferenceTest`
+  `EntityRepositoryCurrentReferenceTest`, `StoredParentReferenceCoverageTest`
 - **Related:** #38939, #38950
 
 ## Context
@@ -29,13 +29,22 @@ the bulk method without calling the default calls `refreshStoredParentReferences
 that can point at several entity types (a data contract's `entity`) is refreshed with one query
 per type.
 
+The single-entity path reads a parent from the entity cache, which holds JSON, so rebuilding the
+reference deserializes the whole parent. A declaration whose parent can be large (a data contract's
+`entity`, usually a table) reads it with the reference-only query instead. A repository that
+overrides the bulk method keeps its references current on that path, and
+`StoredParentReferenceCoverageTest` lists each such repository with the test that covers it.
+
 ## Consequences
 
 A rename stays a single-row write, and rows that are already stale are correct on read without a
 migration. Each read pays one cached lookup per stored parent ref, and each bulk page one small
 query per parent type. Declared today: Table (`databaseSchema`, `database`),
 DatabaseSchema (`database`), File (`directory`, `service`), Query (`service`), DataContract
-(`entity`, `testSuite`), ontology definitions and OntologyChangeSet (`ontology`) and
+(`entity`), ontology definitions and OntologyChangeSet (`ontology`) and
 AIFrameworkControl (`framework`). A new entity that keeps a parent reference in stored JSON
-declares it instead of cascading on write. Revisit if the stored copies are removed from storage JSON
+declares it instead of cascading on write. A contract's `testSuite` is not declared: the contract owns
+its suite rather than living under it. The rule covers the entities listed here; stored references
+not declared yet include `TestSuite.basicEntityReference`, `AuditReport.framework`,
+`PromptTemplate.parentTemplate` and `ContextFileContent.contextFile`. Revisit if the stored copies are removed from storage JSON
 altogether.

@@ -7266,16 +7266,27 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /**
    * A parent reference an entity keeps in its stored JSON
-   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read).
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read). {@code readsReferenceRow} reads
+   * a single entity's parent with the reference-only query instead of the entity cache, for parents
+   * whose JSON can be large (a data contract's table): the cache holds JSON, and rebuilding the
+   * reference from it deserializes the whole parent.
    */
   public record StoredParentReference<E>(
-      Function<E, EntityReference> getter, BiConsumer<E, EntityReference> setter) {}
+      Function<E, EntityReference> getter,
+      BiConsumer<E, EntityReference> setter,
+      boolean readsReferenceRow) {
+    public StoredParentReference(
+        Function<E, EntityReference> getter, BiConsumer<E, EntityReference> setter) {
+      this(getter, setter, false);
+    }
+  }
 
   /**
    * The parent references this entity keeps in its stored JSON. Every read replaces them with the
    * parent's current reference: {@link #setFieldsInternal} for one entity and the default {@link
    * #setFieldsInBulk(Fields, List)} for a page. A repository that overrides the bulk method without
-   * calling it must call {@link #refreshStoredParentReferences(List)} itself.
+   * calling it keeps the declared references current itself (StoredParentReferenceCoverageTest
+   * lists those repositories and the test that covers each).
    */
   protected List<StoredParentReference<T>> getStoredParentReferences() {
     return List.of();
@@ -7288,9 +7299,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   private void refreshStoredParentReferences(T entity) {
     for (StoredParentReference<T> parent : getStoredParentReferences()) {
-      final EntityReference stored = parent.getter().apply(entity);
-      if (isResolvableReference(stored)) {
-        parent.setter().accept(entity, currentReference(stored));
+      if (parent.readsReferenceRow()) {
+        refreshStoredReferences(List.of(entity), parent.getter(), parent.setter());
+      } else if (isResolvableReference(parent.getter().apply(entity))) {
+        parent.setter().accept(entity, currentReference(parent.getter().apply(entity)));
       }
     }
   }
