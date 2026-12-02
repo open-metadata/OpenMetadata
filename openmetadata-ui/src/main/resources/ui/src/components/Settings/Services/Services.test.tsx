@@ -172,6 +172,7 @@ jest.mock('../../../utils/EntitySearchUtils', () => ({
 
 jest.mock('../../../utils/PermissionsUtils', () => ({
   checkPermission: jest.fn().mockReturnValue(true),
+  isForbiddenError: jest.fn().mockReturnValue(false),
 }));
 
 jest.mock('../../../utils/ServicePureUtils', () => ({
