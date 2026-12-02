@@ -42,7 +42,9 @@ entity reads, a user's email, is masked in search and in the event listings too.
   a certification rename reaches the runs, and a domain's relabel reaches both. A tag rename or
   delete rewrites `policyTags` in the same write as the labels. A tag a glossary term gains is added
   to the `policyTags` holding the term; one it loses stays there until the table's next write, as
-  the list cannot tell whether the table still carries that tag another way. The run and cost
+  the list cannot tell whether the table still carries that tag another way. Only a change to a
+  glossary term's own tags is sent to the documents holding the term, and one it leaves as they
+  were is not rewritten. The run and cost
   mappings declare the classification and glossary lists the cascades write.
 - Live Data Insights charts aggregate under the caller's search access policies and honor the
   caller's filter. Charts and previews that read from snapshots are not covered by those policies:
@@ -78,5 +80,3 @@ entity reads, a user's email, is masked in search and in the event listings too.
 - A new index that copies part of an entity copies the fields that entity's rules read, is
   registered as its child for search access control, and joins `ACCESS_FIELD_COPIES` with the tag
   lists mapped.
-- While a glossary term's lost tag stays in `policyTags`, a rule allowing that tag still shows the
-  table's column entries, as it did before; a deny on it still hides them.

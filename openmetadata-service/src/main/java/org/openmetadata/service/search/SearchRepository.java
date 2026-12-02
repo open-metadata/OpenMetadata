@@ -3655,29 +3655,15 @@ public class SearchRepository {
         updates);
   }
 
+  /**
+   * Gives the documents holding a glossary term the tags it gains and takes away the ones it loses.
+   * Only a change to the term's own tags is sent: every other change would rewrite each of those
+   * documents, every column of every table using the term among them, and change none of them.
+   */
   public void propagateGlossaryTags(
       String entityType, String glossaryFQN, ChangeDescription changeDescription) {
-    if (!SettingsCache.isGlossaryTagPropagationEnabled()) {
-      return;
-    }
-    Map<String, Object> fieldData = new HashMap<>();
-    if (changeDescription != null && entityType.equalsIgnoreCase(Entity.GLOSSARY_TERM)) {
-      for (FieldChange field : changeDescription.getFieldsAdded()) {
-        if (propagateFields.contains(field.getName())) {
-          List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getNewValue(), TagLabel.class);
-          tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
-          fieldData.put("tagAdded", tagLabels);
-        }
-      }
-      for (FieldChange field : changeDescription.getFieldsDeleted()) {
-        if (propagateFields.contains(field.getName())) {
-          List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getOldValue(), TagLabel.class);
-          tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
-          fieldData.put("tagDeleted", tagLabels);
-        }
-      }
+    Map<String, Object> fieldData = glossaryTermTagChanges(entityType, changeDescription);
+    if (!fieldData.isEmpty() && SettingsCache.isGlossaryTagPropagationEnabled()) {
       fieldData.put("glossaryFQN", glossaryFQN);
       searchClient.updateChildrenHoldingAny(
           ACCESS_FIELD_COPIES,
@@ -3685,6 +3671,31 @@ public class SearchRepository {
           glossaryFQN,
           new ImmutablePair<>(UPDATE_GLOSSARY_TERM_TAGS_SCRIPT, fieldData));
     }
+  }
+
+  /** The tags a glossary term gains ({@code tagAdded}) and loses ({@code tagDeleted}). */
+  private Map<String, Object> glossaryTermTagChanges(
+      String entityType, ChangeDescription changeDescription) {
+    Map<String, Object> fieldData = new HashMap<>();
+    if (changeDescription != null && entityType.equalsIgnoreCase(Entity.GLOSSARY_TERM)) {
+      for (FieldChange field : changeDescription.getFieldsAdded()) {
+        if (propagateFields.contains(field.getName())) {
+          fieldData.put("tagAdded", derivedTags((String) field.getNewValue()));
+        }
+      }
+      for (FieldChange field : changeDescription.getFieldsDeleted()) {
+        if (propagateFields.contains(field.getName())) {
+          fieldData.put("tagDeleted", derivedTags((String) field.getOldValue()));
+        }
+      }
+    }
+    return fieldData;
+  }
+
+  private static List<TagLabel> derivedTags(String tagLabelsJson) {
+    List<TagLabel> tagLabels = JsonUtils.readObjects(tagLabelsJson, TagLabel.class);
+    tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
+    return tagLabels;
   }
 
   private static final String CERTIFICATION_FIELD = "certification";
