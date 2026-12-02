@@ -454,6 +454,25 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     memorySourceLifecycle().releaseExtractedMemories(fileId, CONTEXT_FILE_ENTITY);
   }
 
+  /**
+   * A permanent delete that leaves a memory a person decided (its release was refused) still drops
+   * the memory's source edge when cleanup() runs. Capture such memories while that edge stands, and
+   * reindex them once cleanup has committed, so the search document no longer names the deleted
+   * file. A refresh inside {@link #hardDeleteAdditionalChildren} would re-embed the file before the
+   * edge is gone.
+   */
+  @Override
+  protected Runnable preparePostDeleteCleanup(List<ContextFile> files) {
+    List<Runnable> reindexRefused =
+        files.stream()
+            .map(
+                file ->
+                    memorySourceLifecycle()
+                        .reindexRefusedMemoriesAfterSourceDelete(file.getId(), CONTEXT_FILE_ENTITY))
+            .toList();
+    return () -> reindexRefused.forEach(Runnable::run);
+  }
+
   // Runs for a single restore and for each file of a restored folder, once the file is live again.
   @Override
   @Transaction

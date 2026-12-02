@@ -19,7 +19,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
@@ -114,6 +116,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlossaryTerm> {
+
   // Disable tests that don't apply to GlossaryTerm
   {
     supportsFollowers = false; // GlossaryTerm doesn't support followers directly
@@ -124,6 +127,12 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     supportsImportExport = false;
     supportsDataProductAssetsSearch = false;
     supportsListHistoryByTimestamp = true;
+  }
+
+  /** The glossary term picker searches this index, so a deleted glossary term must leave it. */
+  @Test
+  void test_hardDeletedGlossaryTerm_leavesTheGlossaryTermSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
   }
 
   private Glossary lastCreatedGlossary;
@@ -3692,6 +3701,71 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
     assertEquals(
         2, ourMultiStatusTerms.size(), "Both terms should be returned with multi-status filter");
+  }
+
+  /**
+   * What the glossary page's terms table asks for: a level by {@code directChildrenOf} filtered
+   * by status, and a text search matching nested terms in any case, scoped to the glossary or
+   * term the page shows and filtered by status.
+   */
+  @Test
+  void test_termsTable_statusFilterAndSearchCoverNestedTermsInScope(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = GlossaryTestFactory.createForStatusTests(ns);
+    String glossaryFqn = glossary.getFullyQualifiedName();
+    GlossaryTerm parent =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("TableParent"))
+                .withGlossary(glossaryFqn)
+                .withDescription("Approved parent"));
+    GlossaryTerm child =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("TableChild"))
+                .withGlossary(glossaryFqn)
+                .withParent(parent.getFullyQualifiedName())
+                .withDescription("Draft child"));
+    child.setEntityStatus(EntityStatus.DRAFT);
+    child = patchEntity(child.getId().toString(), child);
+    GlossaryTerm sibling =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("TableChildSibling"))
+                .withGlossary(glossaryFqn)
+                .withDescription("Top-level term named like the child"));
+
+    ListParams level = new ListParams();
+    level.setLimit(100);
+    level.addQueryParam("directChildrenOf", glossaryFqn);
+    level.addQueryParam("entityStatus", EntityStatus.APPROVED.value());
+    assertEquals(
+        Set.of(parent.getName(), sibling.getName()),
+        names(client.glossaryTerms().list(level).getData()),
+        "a status-filtered level lists that level only");
+
+    String childName = child.getName();
+    for (String q :
+        List.of(childName.toLowerCase(Locale.ROOT), childName.toUpperCase(Locale.ROOT))) {
+      assertEquals(
+          Set.of(childName),
+          names(searchGlossaryTerms(client, q, glossaryFqn, "Draft", 50, 0).getData()),
+          "a search finds a nested term in any case, filtered by status: " + q);
+    }
+    assertEquals(
+        Set.of(sibling.getName()),
+        names(searchGlossaryTerms(client, "TableChild", glossaryFqn, "Approved", 50, 0).getData()),
+        "the nested Draft term is left out of an Approved search");
+    assertEquals(
+        Set.of(childName),
+        names(
+            searchGlossaryTerms(client, "TableChild", parent.getFullyQualifiedName(), null, 50, 0)
+                .getData()),
+        "a search from a term stays under that term");
+  }
+
+  private static Set<String> names(List<GlossaryTerm> terms) {
+    return terms.stream().map(GlossaryTerm::getName).collect(Collectors.toSet());
   }
 
   // ===================================================================
