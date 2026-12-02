@@ -32,6 +32,14 @@ import openMetadataPlaywright from './eslint-rules/openmetadata-playwright.mjs';
 import openMetadataUiPatterns from './eslint-rules/openmetadata-ui-patterns.mjs';
 import omPlaywright from './playwright/eslint-rules/index.mjs';
 
+// Flat config replaces a rule's options wholesale, so every block that sets
+// `@typescript-eslint/no-restricted-imports` must list this again.
+const REFLEX_STYLESHEET_RESTRICTION = {
+  group: ['react-reflex/styles.css'],
+  message:
+    'Its global splitter rules paint every ResizablePanels splitter grey. Import common/ResizablePanels/resizable-panels.less instead.',
+};
+
 export default [
   // Base recommended configs
   js.configs.recommended,
@@ -470,6 +478,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -533,6 +542,7 @@ export default [
               message:
                 'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -587,6 +597,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
