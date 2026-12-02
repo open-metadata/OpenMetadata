@@ -29,11 +29,8 @@ import { TestConnectionProps } from '../../components/common/TestConnection/Test
 import { DataAssetsHeaderProps } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { ServiceInsightsTabProps } from '../../components/ServiceInsights/ServiceInsightsTab.interface';
-import { ROUTES } from '../../constants/constants';
-import {
-  LEGACY_INGESTIONS_TAB,
-  OPEN_METADATA,
-} from '../../constants/Services.constant';
+import { LEGACY_INGESTIONS_TAB, ROUTES } from '../../constants/constants';
+import { OPEN_METADATA } from '../../constants/Services.constant';
 import { useAirflowStatus } from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../enums/Axios.enum';

@@ -30,8 +30,6 @@
 export * from './ServiceType.constant';
 export * from './ServiceUISchema.constant';
 
-export const LEGACY_INGESTIONS_TAB = 'ingestions';
-
 export const DEPRECATED_SSO_PROPERTIES = [
   'adminPrincipals',
   'principalDomain',
