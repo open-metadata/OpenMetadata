@@ -17,6 +17,7 @@ import {
   checkRouteBudgets,
   formatChain,
   importChain,
+  routeChunks,
   routeCost,
 } from './bundle-route-budget.mjs';
 
@@ -155,7 +156,7 @@ test('a route over budget names the chunk and the chain that pulled it in', () =
     failures[0],
     /assets\/editor.js \(3 KiB\), via\n\s+src\/pages\/UserPage.tsx\n\s+→ src\/components\/index.ts\n\s+→ src\/components\/Editor.tsx$/m
   );
-  assert.match(failures[1], /GonePage.tsx is no longer a lazy page chunk/);
+  assert.match(failures[1], /GonePage.tsx is no longer a lazy route chunk/);
 });
 
 test('an allowlisted page may reach a banned library', () => {
@@ -204,4 +205,58 @@ test('a chunk reached only through chunk grouping says so instead of a chain', (
     formatChain(undefined),
     /^\(no static import path: chunk grouping placed it in a chunk the page imports/
   );
+});
+
+// AI mode: lazy chunks mounted by a `*.module.tsx` file or the ai-shell count
+// as routes; other lazy components, and pages already listed, do not add one.
+const withAppMode = {
+  ...regressed,
+  pages: [graph.pages[0]],
+  lazyEntries: [
+    {
+      module: 'src/components/discovery/Space.tsx',
+      file: 'assets/user.js',
+      importers: ['src/components/platform/ai-shell/AppShell.tsx'],
+    },
+    {
+      module: 'src/components/integration/Connections.tsx',
+      file: 'assets/shell.js',
+      importers: ['src/components/integration/connections.module.tsx'],
+    },
+    {
+      module: 'src/components/Editor.tsx',
+      file: 'assets/editor.js',
+      importers: ['src/components/index.ts'],
+    },
+    {
+      module: 'src/pages/ArticlePage.tsx',
+      file: 'assets/article.js',
+      importers: ['src/components/discovery/context.module.tsx'],
+    },
+  ],
+};
+
+test('AI-mode module and ai-shell lazy chunks are route chunks', () => {
+  assert.deepEqual(
+    routeChunks(withAppMode).map(({ module }) => module),
+    [
+      'src/pages/ArticlePage.tsx',
+      'src/components/discovery/Space.tsx',
+      'src/components/integration/Connections.tsx',
+    ]
+  );
+});
+
+test('both checks cover an AI-mode route chunk', () => {
+  const reach = checkBannedReach(withAppMode, EDITOR_RULE);
+  const { failures } = checkRouteBudgets(withAppMode, {
+    'src/components/discovery/Space.tsx': 50,
+  });
+
+  assert.equal(reach.length, 1);
+  assert.match(
+    reach[0],
+    /^src\/components\/discovery\/Space.tsx statically loads editor/
+  );
+  assert.match(failures[0], /Space.tsx loads 3050 bytes .*maximum 50/);
 });

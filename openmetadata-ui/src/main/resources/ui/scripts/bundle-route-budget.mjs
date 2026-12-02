@@ -84,8 +84,31 @@ export const formatChain = (chain) =>
         .join('\n      → ')
     : '(no static import path: chunk grouping placed it in a chunk the page imports; see vite/chunks.ts)';
 
+// AI mode mounts its routes from `*.module.tsx` files and the ai-shell, and
+// most of those route components live under src/components/.
+const APP_MODE_ROUTE_IMPORTER =
+  /\.module\.tsx$|\/components\/platform\/ai-shell\//;
+
+/**
+ * The route chunks both checks cover: the lazy page chunks under src/pages/,
+ * plus every lazy chunk an AI-mode module or the ai-shell imports.
+ */
+export const routeChunks = (graph) => {
+  const pageFiles = new Set(graph.pages.map((page) => page.file));
+  const appModeRoutes = (graph.lazyEntries ?? []).filter(
+    ({ file, importers }) =>
+      !pageFiles.has(file) &&
+      importers.some((importer) => APP_MODE_ROUTE_IMPORTER.test(importer))
+  );
+
+  return [
+    ...graph.pages,
+    ...appModeRoutes.map(({ module, file }) => ({ module, file })),
+  ];
+};
+
 const pageFor = (graph, module) =>
-  graph.pages.find((page) => page.module === module);
+  routeChunks(graph).find((page) => page.module === module);
 
 const kib = (bytes) => `${(bytes / 1024).toFixed(0)} KiB`;
 
@@ -100,7 +123,7 @@ export const checkRouteBudgets = (graph, budgets) => {
     const page = pageFor(graph, module);
     if (!page) {
       failures.push(
-        `${module} is no longer a lazy page chunk; update the route budgets`
+        `${module} is no longer a lazy route chunk; update the route budgets`
       );
       continue;
     }
@@ -135,15 +158,15 @@ export const checkRouteBudgets = (graph, budgets) => {
 };
 
 /**
- * Fails when a page in `graph.pages` (the lazy page chunks under src/pages/)
- * outside a library's allowlist statically loads a chunk holding that library, and when an allowlisted page no longer does (so the
- * allowlist only shrinks). `banned` maps a library label to the module path
+ * Fails when a route chunk (see `routeChunks`) outside a library's allowlist
+ * statically loads a chunk holding that library, and when an allowlisted one
+ * no longer does (so the allowlist only shrinks). `banned` maps a library label to the module path
  * fragment that identifies it and the page modules allowed to reach it.
  */
 export const checkBannedReach = (graph, banned) => {
   const failures = [];
   const boot = new Set(graph.bootFiles);
-  const closures = graph.pages.map((page) => ({
+  const closures = routeChunks(graph).map((page) => ({
     page,
     files: staticClosure(graph.chunks, [page.file]),
   }));

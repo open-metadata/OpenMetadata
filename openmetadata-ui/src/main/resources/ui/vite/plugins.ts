@@ -266,6 +266,19 @@ export const bundleGraphReport = (): Plugin => ({
       }
     }
 
+    // Every lazy chunk with the modules that import it lazily, so the checks
+    // can select route chunks that do not live under src/pages/.
+    const lazyEntries = chunks
+      .filter((chunk) => chunk.isDynamicEntry && chunk.facadeModuleId)
+      .map((chunk) => ({
+        module: moduleKey(chunk.facadeModuleId as string),
+        file: chunk.fileName,
+        importers: (
+          this.getModuleInfo(chunk.facadeModuleId as string)
+            ?.dynamicImporters ?? []
+        ).map(moduleKey),
+      }));
+
     mkdirSync(path.dirname(BUNDLE_GRAPH_REPORT), { recursive: true });
     writeFileSync(
       BUNDLE_GRAPH_REPORT,
@@ -277,6 +290,7 @@ export const bundleGraphReport = (): Plugin => ({
           pages,
           chunks: chunkGraph,
           modules: moduleGraph,
+          lazyEntries,
         },
         null,
         2

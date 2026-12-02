@@ -22,17 +22,22 @@ check, the next static import puts them back.
   `node_modules/.cache/bundle-graph.json`. It runs in `writeBundle`, so the chunks and byte counts
   are those of the files in `dist` (in `generateBundle`, Vite has not yet dropped CSS-only chunks
   or injected preload lists). It runs on every production build; it costs under a second.
-- A route's cost is the minified bytes of its page chunk's static chunk closure minus the
-  bootstrap's. MyData, Explore, Table, Database and Service details, Glossary and the user profile
+- A route chunk is a lazy page chunk under `src/pages/`, or a lazy chunk that an AI-mode
+  `*.module.tsx` file or the ai-shell (`components/platform/ai-shell/`) imports: AI mode mounts its
+  routes from those, and most of its route components live under `src/components/`.
+- A route's cost is the minified bytes of its route chunk's static chunk closure minus the
+  bootstrap's. MyData, Explore, Table, Database and Service details, Glossary and the user profile,
+  and in AI mode the personal space, Connections, connection service details and entity detail,
   each carry a budget about 7 % above the measured cost, rounded up to 10 KiB. A route over budget
   fails `bundle:check` with its five largest chunks and the shortest static import chain from the
-  page module to each.
+  route module to each.
 - tiptap, katex, `@react-awesome-query-builder`, echarts, `@melloware/react-logviewer` and
-  `emojibase-data` may be statically reached only from the lazy page chunks under `src/pages/`
-  listed for each; any other such page fails with the chain to the library. Lazy components
-  outside `src/pages/` are not checked: many are the lazy boundary around the library itself, and
-  listing them would make the allowlist about 50 entries of noise. The lists are measured, and an entry that stops reaching its
-  library fails too, so they only shrink.
+  `emojibase-data` may be statically reached only from the route chunks listed for each; any other
+  route chunk fails with the chain to the library. Other lazy components are not checked: many are
+  the lazy boundary around the library itself, and listing them would make the allowlist about 50
+  entries of noise. The lists are measured, and an entry that stops reaching its library fails
+  too, so they only shrink. An eagerly imported secondary tab that is on a list today says which
+  change makes it lazy, and that change removes the entry.
 
 ## Consequences
 A PR that makes a key route heavier, or pulls a heavy library into a page eagerly, is told which

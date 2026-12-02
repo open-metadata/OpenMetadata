@@ -84,15 +84,25 @@ const ROUTE_BEYOND_BOOT_BYTES = {
   'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2800 * 1024,
   // 1572472 bytes, 183 chunks.
   'src/pages/UserPage/UserPage.component.tsx': 1650 * 1024,
+  // AI mode. 5359319 bytes, 403 chunks.
+  'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx':
+    5610 * 1024,
+  // AI mode. 3361958 bytes, 259 chunks.
+  'src/components/integration/ConnectionServiceDetailsPage/index.tsx':
+    3520 * 1024,
+  // AI mode. 1070846 bytes, 95 chunks.
+  'src/components/integration/ConnectionsPage/ConnectionsPage.tsx': 1120 * 1024,
+  // AI mode. 404569 bytes, 41 chunks.
+  'src/components/discovery/entity/EntityDetailPage.tsx': 430 * 1024,
 };
-// Libraries too heavy for any page that does not need them up front: of the
-// lazy page chunks under src/pages/, only those listed may load them through
-// static imports; every other page must reach them behind React.lazy /
-// import(). Lazy components outside src/pages/ are not checked: many are the
+// Libraries too heavy for any route that does not need them up front: of the
+// route chunks (the lazy page chunks under src/pages/ plus the lazy routes
+// AI-mode `*.module.tsx` files and the ai-shell mount), only those listed may
+// load them through static imports; every other route must reach them behind
+// React.lazy / import(). Other lazy components are not checked: many are the
 // lazy boundary around the library itself. Measured, so an entry that stops
-// matching fails too and the list only shrinks. ServiceDetailsPage,
-// ServicesPage, OmHealthPage and TestSuiteDetailsPage still load the log
-// viewer eagerly through the ingestion-run and agent log modals.
+// matching fails too and the list only shrinks. Entries marked #39560 are
+// eagerly imported secondary tabs that it makes lazy; that PR must drop them.
 const BANNED_STATIC_REACH = {
   'the rich-text editor (tiptap)': {
     match: 'node_modules/@tiptap/',
@@ -118,6 +128,8 @@ const BANNED_STATIC_REACH = {
       'src/pages/ExplorePage/ExplorePageV1.component.tsx',
       'src/pages/platform/persona/PersonaAppLayoutPage/PersonaAppLayoutPage.tsx',
       'src/pages/WorkflowDefinitions/WorkflowBuilder/WorkflowBuilder.tsx',
+      // #39560: the Data asset rules panel of the profile.
+      'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx',
     ],
   },
   echarts: {
@@ -125,15 +137,23 @@ const BANNED_STATIC_REACH = {
     allowed: [
       'src/pages/DataInsightPage/DataInsightPage.component.tsx',
       'src/pages/DataQuality/DataQualityPage.tsx',
+      'src/components/observability/IncidentManager/IncidentManagerPage.tsx',
     ],
   },
   'the log viewer (@melloware/react-logviewer)': {
     match: 'node_modules/@melloware/react-logviewer/',
     allowed: [
+      // The ingestion-run log modals of the health and pipeline tabs.
       'src/pages/OmHealth/OmHealthPage.tsx',
+      'src/pages/TestSuiteDetailsPage/TestSuiteDetailsPage.component.tsx',
+      'src/components/observability/TestSuiteDetail/TestSuiteDetail.tsx',
+      // #39560: the Agents and Pipelines tabs.
       'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx',
       'src/pages/ServicesPage/ServicesPage.tsx',
-      'src/pages/TestSuiteDetailsPage/TestSuiteDetailsPage.component.tsx',
+      // #39560: the Agents tab.
+      'src/components/integration/ConnectionServiceDetailsPage/index.tsx',
+      // #39560: the Applications panel of the profile.
+      'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx',
     ],
   },
   // Not bundled at all: the shortcode map is generated into the source tree.
