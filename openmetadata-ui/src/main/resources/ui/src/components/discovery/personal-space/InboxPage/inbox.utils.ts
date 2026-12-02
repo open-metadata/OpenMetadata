@@ -73,6 +73,9 @@ export const formatActivityTime = (timestamp?: number): string => {
 /** What an activity changed, as display values for the card's change panel. */
 export interface ActivityChange {
   labelKey: string;
+  // Already translated; wins over labelKey for a field with no key of its own,
+  // such as an approval's `extension.<name>`.
+  label?: string;
   before: string[];
   after: string[];
   // Descriptions are prose, not a set of chips.
