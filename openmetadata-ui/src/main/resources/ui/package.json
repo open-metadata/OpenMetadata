@@ -289,7 +289,7 @@
     "prosemirror-state": "1.4.4",
     "prosemirror-transform": "1.12.4",
     "prosemirror-view": "1.42.6",
-    "ws": "8.21.1",
+    "ws": "8.23.0",
     "micromatch": "4.0.8",
     "minimatch": "3.1.5",
     "rollup": "4.59.0",
