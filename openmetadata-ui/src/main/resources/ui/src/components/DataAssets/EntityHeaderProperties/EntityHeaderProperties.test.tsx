@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EntityHeader } from '../../../generated/system/ui/page';
 import EntityHeaderProperties from './EntityHeaderProperties';
@@ -267,7 +267,9 @@ describe('EntityHeaderProperties', () => {
       );
 
       expect(
-        within(panel).getByText('message.no-matching-properties-in-header')
+        await within(panel).findByText(
+          'message.no-matching-properties-in-header'
+        )
       ).toBeVisible();
       expect(
         within(panel).getByText('message.every-matching-property-in-header')
@@ -294,12 +296,15 @@ describe('EntityHeaderProperties', () => {
         'P5'
       );
 
+      await waitFor(() =>
+        expect(
+          within(panel).queryByTestId('pinned-header-property-p1')
+        ).not.toBeInTheDocument()
+      );
+
       expect(
         within(panel).getByTestId('pinned-header-property-p5')
       ).toBeVisible();
-      expect(
-        within(panel).queryByTestId('pinned-header-property-p1')
-      ).not.toBeInTheDocument();
       expect(
         within(panel).queryByTestId('header-properties-fit-marker')
       ).not.toBeInTheDocument();

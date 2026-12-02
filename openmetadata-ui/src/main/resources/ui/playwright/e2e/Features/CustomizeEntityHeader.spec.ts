@@ -264,6 +264,7 @@ test.describe(
         await setInHeader(panel, customId, propertyName, true);
         await panel.getByTestId('header-property-search').fill('');
 
+        await expect(pinned('owners')).toBeVisible();
         await expect(pinned(customId)).toContainText(/^12(?!\d)/);
       });
 

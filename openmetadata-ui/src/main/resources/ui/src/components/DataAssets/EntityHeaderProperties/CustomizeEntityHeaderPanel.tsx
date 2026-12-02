@@ -29,7 +29,7 @@ import {
   Sliders02,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { ReactNode, useId, useMemo, useState } from 'react';
+import { memo, ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import {
   Button as AriaButton,
   DropIndicator,
@@ -44,9 +44,11 @@ import {
   COLLAPSED_HEADER_PROPERTY_COUNT,
   ENUM_CUSTOM_PROPERTY_TYPE,
   HEADER_CUSTOM_PROPERTY_TYPES,
+  HEADER_PROPERTY_SEARCH_DEBOUNCE_MS,
   HeaderPropertyFilter,
 } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityHeader } from '../../../generated/system/ui/page';
+import { useDebouncedValue } from '../../../hooks/common/useDebouncedValue';
 import {
   getDefaultEntityHeader,
   getPinnedHeaderProperties,
@@ -71,6 +73,9 @@ const FILTER_LABEL_KEYS: Record<HeaderPropertyFilter, string> = {
 
 const ROW_CLASS_NAME =
   'tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:border tw:border-secondary tw:py-1.5';
+
+const OFFSCREEN_ROW_CLASS_NAME =
+  'tw:[content-visibility:auto] tw:[contain-intrinsic-size:auto_22px]';
 
 const ListHeading = ({
   title,
@@ -158,61 +163,89 @@ const PropertyToggle = ({
   );
 };
 
-const UnsupportedPropertyRow = ({
-  property,
-  supportedTypes,
-}: {
-  property: HeaderProperty;
-  supportedTypes: string;
-}) => {
-  const { t } = useTranslation();
-
-  return (
+const UnpinnedPropertyRow = memo(
+  ({
+    property,
+    onToggle,
+  }: {
+    property: HeaderProperty;
+    onToggle: (id: string) => void;
+  }) => (
     <li
       className={classNames(
         ROW_CLASS_NAME,
-        'tw:border-dashed tw:bg-disabled_subtle tw:pr-2 tw:pl-3'
+        OFFSCREEN_ROW_CLASS_NAME,
+        'tw:bg-secondary_subtle tw:pr-2 tw:pl-3'
       )}
-      data-testid={`unsupported-header-property-${property.id}`}>
-      <Lock01
-        aria-hidden
-        className="tw:shrink-0 tw:text-fg-disabled"
-        size={16}
+      data-testid={`unpinned-header-property-${property.id}`}>
+      <PropertyLabel isPinned={false} property={property} />
+      <PropertyToggle
+        isPinned={false}
+        property={property}
+        onToggle={onToggle}
       />
-      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
-        <Typography
-          as="span"
-          className="tw:text-disabled"
-          ellipsis={{ tooltip: true }}
-          size="text-sm"
-          weight="medium">
-          {property.label}
-        </Typography>
-        <Badge color="gray" size="sm" type="color">
-          {property.customPropertyType}
-        </Badge>
-      </span>
-      <Tooltip
-        arrow
-        description={t('message.header-supported-property-types', {
-          types: supportedTypes,
-        })}
-        title={t('message.entity-cant-be-shown-in-header', {
-          entity: property.customPropertyType,
-        })}>
-        <Toggle
-          isDisabled
-          aria-label={t('label.show-entity-in-header', {
-            entity: property.label,
-          })}
-          data-testid={`header-property-toggle-${property.id}`}
-          isSelected={false}
-          size="sm"
-        />
-      </Tooltip>
     </li>
-  );
-};
+  )
+);
+
+const UnsupportedPropertyRow = memo(
+  ({
+    property,
+    supportedTypes,
+  }: {
+    property: HeaderProperty;
+    supportedTypes: string;
+  }) => {
+    const { t } = useTranslation();
+
+    return (
+      <li
+        className={classNames(
+          ROW_CLASS_NAME,
+          OFFSCREEN_ROW_CLASS_NAME,
+          'tw:border-dashed tw:bg-disabled_subtle tw:pr-2 tw:pl-3'
+        )}
+        data-testid={`unsupported-header-property-${property.id}`}>
+        <Lock01
+          aria-hidden
+          className="tw:shrink-0 tw:text-fg-disabled"
+          size={16}
+        />
+        <span className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
+          <Typography
+            as="span"
+            className="tw:text-disabled"
+            ellipsis={{ tooltip: true }}
+            size="text-sm"
+            weight="medium">
+            {property.label}
+          </Typography>
+          <Badge color="gray" size="sm" type="color">
+            {property.customPropertyType}
+          </Badge>
+        </span>
+        <Tooltip
+          arrow
+          description={t('message.header-supported-property-types', {
+            types: supportedTypes,
+          })}
+          title={t('message.entity-cant-be-shown-in-header', {
+            entity: property.customPropertyType,
+          })}>
+          <Toggle
+            isDisabled
+            aria-label={t('label.show-entity-in-header', {
+              entity: property.label,
+            })}
+            data-testid={`header-property-toggle-${property.id}`}
+            isSelected={false}
+            size="sm"
+          />
+        </Tooltip>
+      </li>
+    );
+  }
+);
 
 const FitMarker = () => {
   const { t } = useTranslation();
@@ -288,8 +321,13 @@ const CustomizeEntityHeaderPanel = ({
   const [draft, setDraft] = useState<EntityHeader>(entityHeader);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState(HeaderPropertyFilter.All);
+  const debouncedQuery = useDebouncedValue(
+    query,
+    HEADER_PROPERTY_SEARCH_DEBOUNCE_MS
+  );
 
-  const isFiltered = filter !== HeaderPropertyFilter.All || query.trim() !== '';
+  const isFiltered =
+    filter !== HeaderPropertyFilter.All || debouncedQuery.trim() !== '';
 
   const supportedTypes = useMemo(
     () =>
@@ -318,7 +356,7 @@ const CustomizeEntityHeaderPanel = ({
         .slice(0, COLLAPSED_HEADER_PROPERTY_COUNT)
         .map(({ id }) => id);
       const matches = (property: HeaderProperty) =>
-        matchesHeaderPropertyFilter(property, filter, query);
+        matchesHeaderPropertyFilter(property, filter, debouncedQuery);
 
       const others = properties.filter(
         (property) => !pinnedIds.has(property.id) && matches(property)
@@ -333,7 +371,7 @@ const CustomizeEntityHeaderPanel = ({
         lastFittingId:
           pinnedProperties.length > fitting.length ? fitting.at(-1) : undefined,
       };
-    }, [properties, draft, filter, query]);
+    }, [properties, draft, filter, debouncedQuery]);
 
   const filterCounts = useMemo(
     () =>
@@ -350,8 +388,10 @@ const CustomizeEntityHeaderPanel = ({
     entity: t('label.property-plural'),
   });
 
-  const handleToggle = (id: string) =>
-    setDraft((current) => toggleHeaderProperty(current, id));
+  const handleToggle = useCallback(
+    (id: string) => setDraft((current) => toggleHeaderProperty(current, id)),
+    []
+  );
 
   const { dragAndDropHooks } = useDragAndDrop({
     getItems: (keys) =>
@@ -514,20 +554,11 @@ const CustomizeEntityHeaderPanel = ({
           className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0"
           data-testid="unpinned-header-properties">
           {unpinned.map((property) => (
-            <li
-              className={classNames(
-                ROW_CLASS_NAME,
-                'tw:bg-secondary_subtle tw:pr-2 tw:pl-3'
-              )}
-              data-testid={`unpinned-header-property-${property.id}`}
-              key={property.id}>
-              <PropertyLabel isPinned={false} property={property} />
-              <PropertyToggle
-                isPinned={false}
-                property={property}
-                onToggle={handleToggle}
-              />
-            </li>
+            <UnpinnedPropertyRow
+              key={property.id}
+              property={property}
+              onToggle={handleToggle}
+            />
           ))}
         </ul>
         {unpinned.length === 0 && (

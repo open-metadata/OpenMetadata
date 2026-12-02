@@ -14,6 +14,8 @@
 // ADR:2026-11-27-entity-header-shows-six-properties-behind-show-more
 export const COLLAPSED_HEADER_PROPERTY_COUNT = 6;
 
+export const HEADER_PROPERTY_SEARCH_DEBOUNCE_MS = 300;
+
 export const CUSTOM_PROPERTY_HEADER_ID_PREFIX = 'extension.';
 
 /**
