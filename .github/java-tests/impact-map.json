@@ -511,6 +511,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Lineage*",
         "openmetadata-service/src/main/java/org/openmetadata/service/openlineage/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/util/Lineage*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/util/DomainLineage*",
         "openmetadata-service/src/main/java/org/openmetadata/service/search/lineage/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/search/*Lineage*",
         "openmetadata-service/src/main/resources/json/data/lineage/**",
@@ -631,6 +632,7 @@
       ],
       "tests": [
         "*Secret*IT",
+        "*Fernet*IT",
         "*ServiceResourceIT",
         "*IngestionPipeline*IT",
         "*Bot*IT",
@@ -1114,6 +1116,7 @@
         "org/openmetadata/it/tests/migration/**",
         "*SeedData*IT",
         "*Operations*IT",
+        "Ops*IT",
         "*DbTune*IT"
       ]
     },
