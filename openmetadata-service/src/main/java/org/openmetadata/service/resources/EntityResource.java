@@ -167,9 +167,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   private static final List<MetadataOperation> CUSTOM_PROPERTY_VALUES =
       List.of(MetadataOperation.VIEW_CUSTOM_FIELDS);
   private static final String EXTENSION_PATH = "/" + Entity.FIELD_EXTENSION;
-  private static final String PATCH_OP = "op";
-  private static final String PATCH_PATH = "path";
-  private static final String PATCH_VALUE = "value";
 
   /** Pages a filtered listing reads to fill one page, the first included. */
   private static final int MAX_FILTERED_PAGE_READS = 5;
@@ -355,52 +352,24 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
-   * The patch to write for a caller shown no values: an operation that writes the whole extension
-   * is written over the stored values and a remove of the whole extension is dropped, so a PATCH
-   * never deletes what the caller was not shown. Operations on one property run as sent.
+   * A caller not shown the custom property values may not write them either, so a write never
+   * replaces or removes values it could not see.
    */
-  private JsonPatch patchKeepingValues(boolean hideValues, JsonPatch patch, Supplier<T> stored) {
-    JsonArray operations = patch.toJsonArray();
-    if (!hideValues || operations.stream().noneMatch(EntityResource::writesWholeExtension)) {
-      return patch;
+  private void requireShownValues(SecurityContext securityContext, boolean writesHiddenValues) {
+    if (writesHiddenValues) {
+      throw new AuthorizationException(
+          CatalogExceptionMessage.permissionNotAllowed(
+              securityContext.getUserPrincipal().getName(), CUSTOM_PROPERTY_VALUES));
     }
-    Object storedValues = stored.get().getExtension();
-    JsonArrayBuilder kept = Json.createArrayBuilder();
-    for (JsonValue operation : operations) {
-      String op =
-          writesWholeExtension(operation) ? operation.asJsonObject().getString(PATCH_OP) : "";
-      switch (op) {
-        case "add", "replace" -> kept.add(keptValues(operation.asJsonObject(), storedValues));
-        case "remove" -> {}
-        default -> kept.add(operation);
-      }
-    }
-    return Json.createPatch(kept.build());
   }
 
-  private static boolean writesWholeExtension(JsonValue operation) {
-    return operation.getValueType() == JsonValue.ValueType.OBJECT
-        && EXTENSION_PATH.equals(operation.asJsonObject().getString(PATCH_PATH, null));
-  }
-
-  private static JsonObject keptValues(JsonObject operation, Object storedValues) {
-    Object sent = JsonUtils.readValue(operation.get(PATCH_VALUE).toString(), Object.class);
-    Object merged = EntityRepository.EntityUpdater.mergedOverStoredExtension(storedValues, sent);
-    return Json.createObjectBuilder(operation)
-        .add(PATCH_VALUE, JsonUtils.readJson(JsonUtils.pojoToJson(merged)))
-        .build();
-  }
-
-  /** A PUT from a caller shown no values writes its values over the stored ones. */
-  private void keepHiddenValues(boolean hideValues, T entity, T stored) {
-    if (hideValues && entity.getExtension() != null) {
-      Fields extension = repository.getFields(Entity.FIELD_EXTENSION);
-      Object storedValues =
-          repository.get(null, stored.getId(), extension, Include.ALL, false).getExtension();
-      entity.setExtension(
-          EntityRepository.EntityUpdater.mergedOverStoredExtension(
-              storedValues, entity.getExtension()));
-    }
+  /**
+   * Whether an operation reads or writes the extension: its path or from is at or under it, or is
+   * the document root, which holds it (e.g. a copy out of {@code /extension/p}, a root replace).
+   */
+  private static boolean touchesCustomPropertyValues(JsonPatch patch) {
+    return JsonPatchUtils.touchedLocations(patch).stream()
+        .anyMatch(location -> JsonPatchUtils.isAtOrUnder(location, EXTENSION_PATH));
   }
 
   /** The write response as a GET shows it; the written entity itself is left as it is. */
@@ -1454,8 +1423,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       authorizer.authorize(securityContext, operationContext, resourceContext);
       authorizeUpdate(securityContext, entity, stored);
       boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
+      requireShownValues(securityContext, hideValues && entity.getExtension() != null);
       keepHiddenReferences(securityContext, entity, stored);
-      keepHiddenValues(hideValues, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1496,8 +1465,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       T stored = entityClass.cast(resourceContext.getEntity());
       authorizeUpdate(securityContext, entity, stored);
       boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
+      requireShownValues(securityContext, hideValues && entity.getExtension() != null);
       keepHiddenReferences(securityContext, entity, stored);
-      keepHiddenValues(hideValues, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1542,14 +1511,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         getResourceContextById(id, ResourceContextInterface.Operation.PATCH);
     authorizer.authorize(securityContext, operationContext, resourceContext);
     boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
-    Supplier<T> stored = () -> storedForPatch(id);
+    requireShownValues(securityContext, hideValues && touchesCustomPropertyValues(patch));
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     PatchResponse<T> response =
         repository.patch(
             uriInfo,
             id,
             securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patchKeepingValues(hideValues, patch, stored), stored),
+            patchAsShown(securityContext, patch, () -> storedForPatch(id)),
             changeSource,
             ifMatchHeader,
             impersonatedBy);
@@ -1579,7 +1548,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     boolean hideValues =
         customPropertyValuesHidden(
             securityContext, getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
-    Supplier<T> stored = () -> storedForPatch(id);
+    requireShownValues(securityContext, hideValues && touchesCustomPropertyValues(patch));
     String ifMatchHeader =
         org.openmetadata.service.resources.filters.ETagRequestFilter.getIfMatchHeader();
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
@@ -1588,7 +1557,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             uriInfo,
             id,
             securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patchKeepingValues(hideValues, patch, stored), stored),
+            patchAsShown(securityContext, patch, () -> storedForPatch(id)),
             null,
             ifMatchHeader,
             impersonatedBy);
@@ -1626,6 +1595,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH);
     authorizer.authorize(securityContext, operationContext, resourceContext);
     boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
+    requireShownValues(securityContext, hideValues && touchesCustomPropertyValues(patch));
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     Supplier<T> stored =
         () ->
@@ -1636,7 +1606,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             uriInfo,
             fqn,
             securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patchKeepingValues(hideValues, patch, stored), stored),
+            patchAsShown(securityContext, patch, stored),
             changeSource,
             ifMatchHeader,
             impersonatedBy);

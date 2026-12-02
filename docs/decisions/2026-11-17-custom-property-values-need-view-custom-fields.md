@@ -7,7 +7,6 @@
 - **Related:** open-metadata/OpenMetadata#37845, ADR:2026-11-12-a-column-read-leaves-out-fields-the-caller-may-not-view,
   ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read,
   ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view,
-  ADR:2026-10-16-a-force-sync-merges-connector-supplied-custom-properties,
   ADR:2026-10-26-service-connection-visibility-follows-edit-permission
 
 ## Context
@@ -31,19 +30,21 @@ for `extension` on every entity page load.
   fields (the trim clears fields a rule reads, such as owners), and a listing loads its rows once
   with their authorization fields and checks them together.
 - A version is decided as the entity is now, like the version itself.
-- Values a caller was not shown are not visible to it, never cleared by it, as a hidden reference
-  or a withheld service connection is. A PUT or a PATCH that writes the whole `extension` from such
-  a caller is written over the stored values, so the properties it sends win and the others are
-  kept, as for a connector's force sync; a PATCH that removes the whole `extension` is dropped. An
-  operation on one property (`/extension/<property>`) runs as sent.
+- A caller that may not view the values may not write them either: a PUT that carries `extension`,
+  or a PATCH with an operation whose `path` or `from` is at or under `/extension` or is the document
+  root, is refused with 403, whatever its edit permissions. A write that leaves `extension` alone
+  goes through, and a PUT without `extension` keeps the stored values as it does for any caller.
+  Merging such a write over the stored values was considered and dropped: every patch shape
+  (`null`, operation order, a copy out of `/extension`) needed its own rule to keep a value it
+  could not see from being cleared or read back.
 
 ## Consequences
 
 - A denied caller keeps every entity page; the Custom Properties tab and its values are empty.
 - A custom role granting `ViewBasic` without `ViewCustomFields` no longer receives values; the
   seeded roles grant `ViewAll` and are unaffected.
-- Such a caller can still set a property it may edit, but cannot remove values it was not shown
-  except one property at a time.
+- A role that denies `ViewCustomFields` but grants `EditCustomFields` (or `EditAll`) can no longer
+  write custom property values; it can still edit every other field.
 - Not yet covered: bulk and CSV writes, glossary term listings with their own helpers, column-level
   values, search hits, CSV export, lineage hydrate, MCP and change events. Each needs the same
   per-entity decision on its own path.

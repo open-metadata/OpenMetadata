@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.ApiAssertions.assertForbidden;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
@@ -44,7 +45,7 @@ import org.openmetadata.service.Entity;
 /**
  * A caller denied ViewCustomFields on an asset still reads the asset, but never its custom
  * property values: not in the entity, its change description, a list row, a stored version or a
- * write response. A write from such a caller keeps the values it was not shown.
+ * write response. Such a caller cannot write the values either.
  * ADR:2026-11-17-custom-property-values-need-view-custom-fields
  */
 @Execution(ExecutionMode.CONCURRENT)
@@ -115,10 +116,9 @@ class CustomPropertyValueAccessIT {
     }
   }
 
-  /** A caller shown no values sends only the one it sets; the others are kept, not deleted. */
+  /** A caller shown no values may edit the asset, but not the values it cannot see. */
   @Test
-  void aWriteFromACallerShownNoValuesKeepsTheValuesItWasNotShown(TestNamespace ns)
-      throws Exception {
+  void aCallerShownNoValuesCannotWriteThem(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     String hidden = registerProperty(admin);
     String written = registerProperty(admin);
@@ -127,12 +127,24 @@ class CustomPropertyValueAccessIT {
       DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
       Table table = table(admin, schema, "cpv_kept", Map.of(hidden, "KEEP-1"), List.of(), null);
 
-      assertNoValue(patch(editor, table, "add", "/extension", Map.of(written, "SET-1")), "PATCH");
-      assertValues(admin, table, "KEEP-1", "SET-1");
+      for (Map<String, Object> operation :
+          List.of(
+              Map.<String, Object>of("op", "add", "path", "/extension", "value", Map.of()),
+              Map.<String, Object>of("op", "add", "path", "/extension/" + written, "value", "S"),
+              Map.<String, Object>of("op", "remove", "path", "/extension"),
+              Map.<String, Object>of(
+                  "op", "copy", "from", "/extension/" + hidden, "path", "/description"))) {
+        assertForbidden(() -> patch(editor, table, operation), "PATCH " + operation);
+      }
+      CreateTable put = create(schema, "cpv_kept", Map.of(written, "S"), List.of(), null);
+      assertForbidden(
+          () -> send(editor, HttpMethod.PUT, "/v1/tables", JsonUtils.pojoToJson(put)), "PUT");
 
-      CreateTable put = create(schema, "cpv_kept", Map.of(written, "SET-2"), List.of(), null);
-      assertNoValue(send(editor, HttpMethod.PUT, "/v1/tables", JsonUtils.pojoToJson(put)), "PUT");
-      assertValues(admin, table, "KEEP-1", "SET-2");
+      Map<String, Object> describe = Map.of("op", "add", "path", "/description", "value", "edited");
+      assertNoValue(patch(editor, table, describe), "PATCH description");
+      String unchanged = JsonUtils.pojoToJson(put.withExtension(null).withDescription("put"));
+      assertNoValue(send(editor, HttpMethod.PUT, "/v1/tables", unchanged), "PUT without values");
+      assertValues(admin, table, "KEEP-1", "put");
     } finally {
       CustomPropertyTestSupport.removeProperty(admin, Entity.TABLE, hidden);
       CustomPropertyTestSupport.removeProperty(admin, Entity.TABLE, written);
@@ -211,7 +223,12 @@ class CustomPropertyValueAccessIT {
   private static String patch(
       OpenMetadataClient client, Table table, String op, String path, Object value)
       throws Exception {
-    String patch = JsonUtils.pojoToJson(List.of(Map.of("op", op, "path", path, "value", value)));
+    return patch(client, table, Map.of("op", op, "path", path, "value", value));
+  }
+
+  private static String patch(OpenMetadataClient client, Table table, Map<String, ?> operation)
+      throws Exception {
+    String patch = JsonUtils.pojoToJson(List.of(operation));
     return client
         .getHttpClient()
         .executeForString(HttpMethod.PATCH, byId(table, ""), patch, JSON_PATCH);
