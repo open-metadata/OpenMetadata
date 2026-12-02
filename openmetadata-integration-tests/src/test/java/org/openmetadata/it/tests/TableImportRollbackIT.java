@@ -16,6 +16,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -30,8 +31,6 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.EntityRepository.ImportMutation;
@@ -200,18 +199,9 @@ public class TableImportRollbackIT {
     return new ImportMutation<>(read, updated);
   }
 
-  private static JsonNode indexedLineage(Table table) throws Exception {
-    final String query = "{\"query\":{\"term\":{\"id\":\"" + table.getId() + "\"}}}";
-    final RequestOptions options =
-        RequestOptions.builder()
-            .queryParam("index", Entity.getSearchRepository().getIndexOrAliasName(Entity.TABLE))
-            .build();
-    final String result =
-        SdkClients.adminClient()
-            .getHttpClient()
-            .executeForString(HttpMethod.POST, "/v1/test-support/search/search", query, options);
-    final JsonNode hits = JsonUtils.readTree(result).path("hits").path("hits");
-    assertEquals(1, hits.size(), result);
-    return hits.get(0).path("_source").path("upstreamLineage");
+  private static JsonNode indexedLineage(Table table) {
+    return SearchDocs.awaitDoc(
+            "table_search_index", table.getId(), doc -> doc.has("upstreamLineage"))
+        .path("upstreamLineage");
   }
 }
