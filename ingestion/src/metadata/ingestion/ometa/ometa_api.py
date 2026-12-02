@@ -337,7 +337,7 @@ class OpenMetadata(
             # The OpenMetadata API never answers HTML, so a page here means the
             # request reached the UI or a proxy instead of the API.
             raise_on_html=True,
-            **(additional_client_config_arguments or {}),
+            **{"get_retry_codes": [502], **(additional_client_config_arguments or {})},
         )
 
         self.client = REST(client_config)
@@ -659,9 +659,14 @@ class OpenMetadata(
         skip_on_failure: bool = False,
         include: str | None = None,
         on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
+        *,
+        retry_safe_get: bool = True,
     ) -> EntityList[T]:
         """
         Helps us paginate over the collection
+
+        Best-effort callers can disable GET-only status retries with
+        ``retry_safe_get=False``; shared response and transport retries remain.
         """
 
         suffix = self.get_suffix(entity)
@@ -673,6 +678,7 @@ class OpenMetadata(
         resp = self.client.get(
             path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
             data=params,
+            retry_safe_get=retry_safe_get,
         )
 
         if self._use_raw_data:
@@ -762,7 +768,7 @@ class OpenMetadata(
         Service listing does not implement paging
         """
 
-        resp = self.client.get(self.get_suffix(entity))
+        resp = self.client.get(self.get_suffix(entity), retry_safe_get=True)
         if self._use_raw_data:
             return resp
 

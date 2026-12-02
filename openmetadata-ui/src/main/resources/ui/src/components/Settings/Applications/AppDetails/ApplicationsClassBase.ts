@@ -61,7 +61,6 @@ import type { RJSFSchema } from '@rjsf/utils';
 import type { AxiosError } from 'axios';
 import type { ComponentType, FC } from 'react';
 import { lazy } from 'react';
-import { ReactComponent as DefaultAppLogo } from '../../../../assets/svg/application-colored.svg';
 import { SEARCH_INDEXING_APPLICATION } from '../../../../constants/explore.constants';
 import { AppType } from '../../../../generated/entity/applications/app';
 import { getSearchEntityTypes } from '../../../../rest/searchAPI';
@@ -228,12 +227,12 @@ class ApplicationsClassBase {
     const key = `../../../../assets/svg/${appName}.svg`;
     const loader = appLogoLoaders[key];
     if (!loader) {
-      return { ReactComponent: DefaultAppLogo };
+      return { ReactComponent: LayoutGrid01 };
     }
     try {
       return await loader();
     } catch {
-      return { ReactComponent: DefaultAppLogo };
+      return { ReactComponent: LayoutGrid01 };
     }
   }
   /**

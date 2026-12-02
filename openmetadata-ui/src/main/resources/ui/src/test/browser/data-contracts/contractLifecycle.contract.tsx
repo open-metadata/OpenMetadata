@@ -313,7 +313,7 @@ export const describeContractLifecycle = (label: EntityLabel) => {
     });
 
     test('a run shows the semantics status on the tab and in the header', async () => {
-      const { reload } = await mount((e) => savedContract(e));
+      await mount((e) => savedContract(e));
       server.setLatestResult(
         contractResult(
           `${entity.fullyQualifiedName}.dataContract_orders_contract`,
@@ -325,16 +325,31 @@ export const describeContractLifecycle = (label: EntityLabel) => {
 
       await expect.poll(() => server.validations).toEqual([CONTRACT_ID]);
 
-      // The header reads the contract once, so reload as the spec does.
-      await reload();
-      await openContractTab();
-
+      // No reload: the header reads the same contract query the tab refreshes.
       await expect
         .element(page.getByTestId('contract-status-card-item-semantics-status'))
         .toHaveTextContent('Failed');
       await expect
         .element(page.getByTestId('data-contract-latest-result-btn'))
         .toHaveTextContent('Contract Failed');
+    });
+
+    test('a run still going shows Running on the tab and in the header', async () => {
+      await mount((e) => savedContract(e));
+      server.setLatestResult(
+        contractResult(
+          `${entity.fullyQualifiedName}.dataContract_orders_contract`,
+          ContractExecutionStatus.Running
+        )
+      );
+      await pickAction('contract-run-now-button');
+
+      await expect
+        .element(page.getByTestId('contract-running-badge'))
+        .toHaveTextContent('Contract Running');
+      await expect
+        .element(page.getByTestId('data-contract-latest-result-btn'))
+        .toHaveTextContent('Contract Running');
     });
 
     test('YAML view and the native and ODCS exports', async () => {
