@@ -15,6 +15,7 @@ Helper module to handle data sampling for the profiler
 from typing import Any, cast
 
 from sqlalchemy import Column, event, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.schema import Table
 from sqlalchemy.sql.selectable import TableSample
@@ -33,10 +34,12 @@ class DatabricksSamplerInterface(SQASampler):
     def is_skippable_sampling_error(cls, exc: Exception) -> bool:
         return UC_DEPENDENCY_DOES_NOT_EXIST in str(exc).upper()
 
+    @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Engine:
+        return databricks_get_connection(service_connection_config)
+
     def __init__(self, *args, **kwargs):
-        """Initialize with a single Databricks connection"""
         super().__init__(*args, **kwargs)
-        self.connection = databricks_get_connection(self.service_connection_config)
         session_maker = sessionmaker(bind=self.connection)
 
         @event.listens_for(session_maker, "after_begin")

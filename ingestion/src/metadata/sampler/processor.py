@@ -15,7 +15,10 @@ Data Sampler for the PII Workflow
 from __future__ import annotations
 
 import traceback
-from typing import TYPE_CHECKING, cast
+from collections import OrderedDict
+from typing import TYPE_CHECKING, Any, cast
+
+from pydantic import BaseModel
 
 from metadata.generated.schema.configuration.profilerConfiguration import (
     ProfilerConfiguration,
@@ -56,6 +59,9 @@ if TYPE_CHECKING:
 
 logger = profiler_logger()
 
+# One shared connection per database the run touches; runs span a handful of databases.
+MAX_SHARED_CONNECTIONS = 32
+
 
 class SamplerProcessor(Processor):
     """Use the profiler interface to fetch the sample data"""
@@ -94,6 +100,7 @@ class SamplerProcessor(Processor):
         self.service_type = _adapter.service_type
 
         self.sampler_class = import_sampler_class(self.service_type, source_type=self._interface_type)
+        self._connections: OrderedDict[str, Any] = OrderedDict()
 
         self._sample_data_config = None
         settings = self.metadata.get_profiler_config_settings()
@@ -152,7 +159,9 @@ class SamplerProcessor(Processor):
                     ),
                     right=None,
                 )
-            sampler_interface: SamplerInterface = self.sampler_class.create(**sampler_kwargs)
+            sampler_interface: SamplerInterface = self.sampler_class.create(
+                **self._with_shared_connection(sampler_kwargs)
+            )
             sample_data = SampleData(
                 data=sampler_interface.generate_sample_data(self._sample_data_config),
                 store=bool(
@@ -193,5 +202,22 @@ class SamplerProcessor(Processor):
         config = parse_workflow_config_gracefully(config_dict)
         return cls(config=config, metadata=metadata)
 
+    def _with_shared_connection(self, sampler_kwargs: dict) -> dict:
+        """Reuse one connection per database across entities: building one per entity
+        costs an engine, a credential lookup and a new warehouse session every time."""
+        config = sampler_kwargs.get("service_connection_config")
+        if not isinstance(config, BaseModel):
+            return sampler_kwargs
+        key = config.model_dump_json()
+        connection = self._connections.pop(key, None) or self.sampler_class.build_connection(config)
+        if connection is None:
+            return sampler_kwargs
+        self._connections[key] = connection
+        if len(self._connections) > MAX_SHARED_CONNECTIONS:
+            self._connections.popitem(last=False)[1].dispose()
+        return {**sampler_kwargs, "connection": connection}
+
     def close(self) -> None:
-        """Nothing to close"""
+        for connection in self._connections.values():
+            connection.dispose()
+        self._connections.clear()

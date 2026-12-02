@@ -15,9 +15,17 @@ import uuid
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from sqlalchemy import Column as SqaColumn
+from sqlalchemy import Integer, create_engine, event
+from sqlalchemy.orm import declarative_base
+from sqlalchemy.pool import Pool
 
 from metadata.generated.schema.entity.data.container import Container, ContainerDataModel
 from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType, Table, TableData
+from metadata.generated.schema.entity.services.connections.database.sqliteConnection import (
+    SQLiteConnection,
+    SQLiteScheme,
+)
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
     OpenMetadataConnection,
 )
@@ -38,6 +46,8 @@ from metadata.profiler.api.models import ProfilerProcessorConfig
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 from metadata.sampler.processor import SamplerProcessor
+from metadata.sampler.sampler_config import DatabaseSamplerConfig
+from metadata.sampler.sqlalchemy.sampler import SQASampler
 
 
 @pytest.fixture
@@ -401,3 +411,69 @@ def test_sample_data_store_flag_respected(container_entity, workflow_config):
         result = processor._run(record)
 
         assert result.right.sample_data.store is False
+
+
+def test_sampler_processor_opens_one_connection_per_database_across_tables(monkeypatch, tmp_path, workflow_config):
+    """Every table used to get its own engine and a disposed pool, i.e. a new warehouse
+    session per table; on Databricks that alone cost ~1.6s per table."""
+    base = declarative_base()
+    orm_tables = {
+        name: type(name, (base,), {"__tablename__": name, "id": SqaColumn(Integer, primary_key=True)})
+        for name in ("first_table", "second_table")
+    }
+    sqlite_conn = SQLiteConnection(
+        scheme=SQLiteScheme.sqlite_pysqlite,
+        databaseMode=f"{tmp_path / 'shared.db'}?check_same_thread=False",
+    )
+    seed_engine = create_engine(f"sqlite:///{tmp_path / 'shared.db'}")
+    base.metadata.create_all(seed_engine)
+    with seed_engine.begin() as conn:
+        for orm in orm_tables.values():
+            conn.execute(orm.__table__.insert(), [{"id": 1}, {"id": 2}])
+    seed_engine.dispose()
+
+    adapter = MagicMock()
+    adapter.build_sampler_kwargs.side_effect = lambda _config, metadata, entity, *_: {
+        "service_connection_config": sqlite_conn.model_copy(deep=True),
+        "ometa_client": metadata,
+        "entity": entity,
+        "config": DatabaseSamplerConfig(sample_data_count=10),
+    }
+    monkeypatch.setattr("metadata.sampler.processor.adapter_for", lambda entity: adapter)
+    monkeypatch.setattr("metadata.sampler.processor.import_sampler_class", lambda *args, **kwargs: SQASampler)
+    monkeypatch.setattr(SQASampler, "build_table_orm", lambda self, entity, *_: orm_tables[entity.name.root])
+    metadata = MagicMock()
+    metadata.get_profiler_config_settings.return_value = None
+    processor = SamplerProcessor(
+        config=workflow_config, metadata=metadata, profiler_config_class=ProfilerProcessorConfig
+    )
+
+    opened, closed = [], []
+    on_connect = lambda dbapi_conn, record: opened.append(dbapi_conn)  # noqa: E731
+    on_close = lambda dbapi_conn, record: closed.append(dbapi_conn)  # noqa: E731
+    event.listen(Pool, "connect", on_connect)
+    event.listen(Pool, "close", on_close)
+    try:
+        responses = [
+            processor.run(
+                ProfilerSourceAndEntity(
+                    profiler_source=MagicMock(spec=ProfilerSourceInterface),
+                    entity=Table(
+                        id=uuid.uuid4(),
+                        name=name,
+                        fullyQualifiedName=FullyQualifiedEntityName(f"sqlite.main.main.{name}"),
+                        columns=[Column(name="id", dataType=DataType.INT)],
+                    ),
+                )
+            )
+            for name in orm_tables
+        ]
+        opened_while_sampling, closed_while_sampling = len(opened), len(closed)
+        processor.close()
+    finally:
+        event.remove(Pool, "connect", on_connect)
+        event.remove(Pool, "close", on_close)
+
+    assert [sorted(row[0] for row in response.sample_data.data.rows) for response in responses] == [[1, 2], [1, 2]]
+    assert (opened_while_sampling, closed_while_sampling) == (1, 0)
+    assert closed == opened
