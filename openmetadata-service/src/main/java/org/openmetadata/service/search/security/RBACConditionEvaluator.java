@@ -555,6 +555,14 @@ public class RBACConditionEvaluator {
       for (EntityReference domain : user.getDomains()) {
         String domainId = domain.getId().toString();
         domainQueries.add(queryBuilderFactory.termQuery("domains.id", domainId));
+        // Entity-level hasDomain() grants a parent domain's users its sub-domains' assets
+        // (SubjectContext.hasDomains); match them by FQN prefix so a new sub-domain is covered
+        // without re-resolving ids.
+        if (!nullOrEmpty(domain.getFullyQualifiedName())) {
+          domainQueries.add(
+              queryBuilderFactory.prefixQuery(
+                  "domains.fullyQualifiedName", domain.getFullyQualifiedName() + Entity.SEPARATOR));
+        }
         userDomainIds.add(domainId);
       }
       // A Domain entity is not itself domain-tagged, so the domains.id clauses never match a Domain

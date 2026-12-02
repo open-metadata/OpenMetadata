@@ -495,8 +495,13 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
             ? "testCase.domains.fullyQualifiedName"
             : "domains.fullyQualifiedName";
 
+    String escapedDomain = escapeDoubleQuotes(domain);
+    // A domain covers its sub-domains, as the test case list's navbar domain filter does.
     String domainFilterStr =
-        String.format("{\"term\": {\"%s\": \"%s\"}}", domainField, escapeDoubleQuotes(domain));
+        String.format(
+            "{\"bool\": {\"should\": [{\"term\": {\"%1$s\": \"%2$s\"}},"
+                + " {\"prefix\": {\"%1$s\": \"%2$s%3$s\"}}], \"minimum_should_match\": 1}}",
+            domainField, escapedDomain, Entity.SEPARATOR);
 
     if (nullOrEmpty(query)) {
       return String.format("{\"query\": {\"bool\": {\"filter\": [%s]}}}", domainFilterStr);
@@ -522,11 +527,13 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
       if (boolObj != null) {
         for (String key : boolObj.keySet()) {
           if ("filter".equals(key)) {
-            JsonArray existingFilters = boolObj.getJsonArray("filter");
-            if (existingFilters != null) {
-              for (JsonValue value : existingFilters) {
-                filterBuilder.add(value);
-              }
+            // A bool filter may be a single clause or an array; reading only arrays threw and
+            // dropped the domain filter.
+            JsonValue existingFilters = boolObj.get("filter");
+            if (existingFilters instanceof JsonArray filterArray) {
+              filterArray.forEach(filterBuilder::add);
+            } else if (existingFilters != null) {
+              filterBuilder.add(existingFilters);
             }
           } else {
             newBoolBuilder.add(key, boolObj.get(key));

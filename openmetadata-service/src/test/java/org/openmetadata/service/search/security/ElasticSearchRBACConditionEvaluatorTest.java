@@ -485,6 +485,30 @@ class ElasticSearchRBACConditionEvaluatorTest {
   }
 
   @Test
+  void testHasDomainCoversSubDomainsOfTheUsersDomain() {
+    setupMockPolicies("hasDomain()", "ALLOW");
+
+    EntityReference domain = new EntityReference();
+    domain.setId(UUID.randomUUID());
+    domain.setName("Finance");
+    domain.setFullyQualifiedName("Finance");
+    when(mockUser.getDomains()).thenReturn(List.of(domain));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(serializeQueryToJson(((ElasticQueryBuilder) finalQuery).build()));
+
+    assertFieldExists(
+        jsonContext,
+        "$.bool.should[?(@.term['domains.id'].value=='" + domain.getId() + "')]",
+        "assets of the user's own domain must match by id");
+    assertFieldExists(
+        jsonContext,
+        "$.bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='Finance.')]",
+        "assets of a sub-domain (Finance.Payments) must match, as entity-level hasDomain() allows");
+  }
+
+  @Test
   void testHasDomainRestrictsDomainIndexToOwnDomains() {
     setupMockPolicies("hasDomain()", "ALLOW");
 

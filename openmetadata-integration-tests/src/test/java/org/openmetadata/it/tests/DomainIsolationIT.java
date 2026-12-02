@@ -62,6 +62,8 @@ import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.tests.DataQualityReport;
+import org.openmetadata.schema.tests.Datum;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.Severity;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -1060,6 +1062,59 @@ public class DomainIsolationIT {
     return fqns;
   }
 
+  @Test
+  void test_subDomain_parentDomainUserSeesSubDomainAssetsAndDataQualityCounts(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain parent = createDomain(admin, p + "_parent", cleanup);
+      Domain child = createSubDomain(admin, p + "_child", parent, cleanup);
+      Domain foreign = createDomain(admin, p + "_foreign", cleanup);
+      DatabaseSchema schema = createShortNamedSchema(admin, p, cleanup);
+      Table parentTable = createTable(admin, p + "_tp", schema, parent, cleanup);
+      Table childTable = createTable(admin, p + "_tc", schema, child, cleanup);
+      Table foreignTable = createTable(admin, p + "_tf", schema, foreign, cleanup);
+      List<Table> tables = List.of(parentTable, childTable, foreignTable);
+      for (Table table : tables) {
+        createTestCase(admin, table, table.getName() + "_dq");
+      }
+      OpenMetadataClient restricted = createRestrictedUserClient(admin, p, parent, cleanup);
+
+      // Sub-domain coverage in search is applied through search RBAC, which is gated on the global
+      // enableAccessControl setting.
+      boolean originalAccessControl = enableSearchAccessControl(admin);
+      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
+
+      Set<String> parentAndChild =
+          Set.of(parentTable.getFullyQualifiedName(), childTable.getFullyQualifiedName());
+      Set<String> childOnly = Set.of(childTable.getFullyQualifiedName());
+      Awaitility.await("Parent-domain user sees its sub-domain's assets and their test counts")
+          .atMost(Duration.ofSeconds(90))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                assertEquals(
+                    parentAndChild, tableSearchFqns(restricted, p), "table search, restricted");
+                assertEquals(
+                    parentAndChild,
+                    testedTableFqns(restricted, tables, null),
+                    "DQ report, restricted");
+                assertEquals(
+                    parentAndChild,
+                    testedTableFqns(admin, tables, parent.getFullyQualifiedName()),
+                    "DQ report, admin, parent domain filter");
+                assertEquals(
+                    childOnly,
+                    testedTableFqns(admin, tables, child.getFullyQualifiedName()),
+                    "DQ report, admin, child domain filter");
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   private Domain createDomain(OpenMetadataClient admin, String name, Deque<Runnable> cleanup) {
     CreateDomain create =
         new CreateDomain()
@@ -1069,6 +1124,71 @@ public class DomainIsolationIT {
     Domain domain = admin.domains().create(create);
     cleanup.push(() -> admin.domains().delete(domain.getId().toString()));
     return domain;
+  }
+
+  private Domain createSubDomain(
+      OpenMetadataClient admin, String name, Domain parent, Deque<Runnable> cleanup) {
+    Domain domain =
+        admin
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(name)
+                    .withParent(parent.getFullyQualifiedName())
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Domain isolation test sub-domain"));
+    cleanup.push(() -> admin.domains().delete(domain.getId().toString()));
+    return domain;
+  }
+
+  private void createTestCase(OpenMetadataClient admin, Table table, String name) {
+    admin
+        .testCases()
+        .create(
+            new CreateTestCase()
+                .withName(name)
+                .withEntityLink("<#E::table::" + table.getFullyQualifiedName() + "::columns::id>")
+                .withTestDefinition("columnValuesToBeNotNull"));
+  }
+
+  /**
+   * Tables among {@code tables} that the Data Quality summary aggregation counts test cases for, as
+   * {@code client} sees it, optionally narrowed by the dashboard's {@code domain} filter.
+   */
+  private Set<String> testedTableFqns(OpenMetadataClient client, List<Table> tables, String domain)
+      throws Exception {
+    List<String> fqns = tables.stream().map(Table::getFullyQualifiedName).toList();
+    String scope =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "query",
+                Map.of(
+                    "bool", Map.of("filter", Map.of("terms", Map.of("originEntityFQN", fqns))))));
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("q", scope)
+            .queryParam("index", "testCase")
+            .queryParam(
+                "aggregationQuery", "bucketName=tables:aggType=terms:field=originEntityFQN");
+    if (domain != null) {
+      options.queryParam("domain", domain);
+    }
+    DataQualityReport report =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/dataQuality/testSuites/dataQualityReport",
+                null,
+                DataQualityReport.class,
+                options.build());
+    Set<String> counted = new HashSet<>();
+    for (Datum row : report.getData()) {
+      fqns.stream()
+          .filter(fqn -> fqn.equalsIgnoreCase(row.getAdditionalProperties().get("originEntityFQN")))
+          .forEach(counted::add);
+    }
+    return counted;
   }
 
   /**
