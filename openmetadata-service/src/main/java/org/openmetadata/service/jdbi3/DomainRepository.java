@@ -85,7 +85,8 @@ public class DomainRepository extends EntityRepository<Domain> {
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
   private final ThreadLocal<DomainHardDeleteContext> domainHardDeleteSubtree = new ThreadLocal<>();
   // Domain id -> its direct assets, from entitySpecificCleanup to postDelete of the same delete.
-  // Holds at most the domains of one in-flight hard delete per thread; postDelete removes each.
+  // Holds at most the domains of one in-flight hard delete per thread; postDelete removes each,
+  // and a new top-level delete drops what a failed one left behind (see preDelete).
   private final ThreadLocal<Map<UUID, List<EntityReference>>> assetsToReconcileByDeletedDomain =
       ThreadLocal.withInitial(HashMap::new);
 
@@ -590,6 +591,16 @@ public class DomainRepository extends EntityRepository<Domain> {
 
   private static DataProductRepository dataProductRepository() {
     return (DataProductRepository) Entity.getEntityRepository(DATA_PRODUCT);
+  }
+
+  @Override
+  protected void preDelete(Domain domain, String deletedBy) {
+    super.preDelete(domain, deletedBy);
+    // Runs before anything is captured; a delete that failed after capturing never reached
+    // postDelete. Sub-domains of a cascade skip it so entries of the same cascade stay intact.
+    if (domainHardDeleteSubtree.get() == null) {
+      assetsToReconcileByDeletedDomain.get().clear();
+    }
   }
 
   @Override
