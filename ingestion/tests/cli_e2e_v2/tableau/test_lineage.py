@@ -30,6 +30,8 @@ from . import baseline
 from .baseline import normalized_sql
 from .connector import redshift_invocation
 
+pytestmark = pytest.mark.usefixtures("redshift_credentials")
+
 
 def _ingest_tables(cli, template, service_name: str) -> list[tuple[str, str]]:
     cli.run(redshift_invocation(service_name=service_name, server=template.server))

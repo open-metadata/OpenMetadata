@@ -16,6 +16,8 @@ import pytest
 
 from metadata.generated.schema.entity.services.dashboardService import DashboardService
 
+from ..runtime.ci import mask_secrets
+from ..server import Env
 from . import baseline
 from .connector import TableauContext
 from .source import owned_project, verify_template
@@ -28,6 +30,15 @@ def tableau_template(ci_output):
     """The pre-provisioned template, checked once per session; drift is an error, never a skip."""
     with ci_output():
         return verify_template()
+
+
+@pytest.fixture(scope="session")
+def redshift_credentials(ci_output) -> None:
+    """Register the Redshift password lineage ingests with, before any CLI run can print it."""
+    with ci_output():
+        for key in ("E2E_REDSHIFT_HOST_PORT", "E2E_REDSHIFT_USERNAME", "E2E_REDSHIFT_DB"):
+            Env(key)
+        mask_secrets(Env("E2E_REDSHIFT_PASSWORD").get())
 
 
 @pytest.fixture
