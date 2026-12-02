@@ -349,6 +349,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
             self._seed_table_total(database, db_fqn)
             observed = 0
+            listing_started = False
             try:
                 profiler_source = profiler_source_factory.create(
                     self.config.source.type.lower(),
@@ -358,6 +359,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     self.global_profiler_config,
                 )
 
+                listing_started = True
                 for batch in self._batched(self._get_table_entities(database)):
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
@@ -376,10 +378,17 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     finally:
                         TABLE_BATCH_WINDOW.discard(registered_batch)
             except Exception as exc:
+                if listing_started:
+                    self.progress.mark_inventory_incomplete(Table.__name__)
+                    error = (
+                        f"Incomplete table discovery for database `{db_fqn}` after emitting {observed} tables: [{exc}]"
+                    )
+                else:
+                    error = f"Error listing source and entities for database due to [{exc}]"
                 yield Either(
                     left=StackTraceError(
                         name=db_fqn,
-                        error=f"Error listing source and entities for database due to [{exc}]",
+                        error=error,
                         stackTrace=traceback.format_exc(),
                     ),
                     right=None,

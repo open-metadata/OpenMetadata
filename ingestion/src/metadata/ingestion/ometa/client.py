@@ -17,7 +17,7 @@ import traceback
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 import requests
 from requests.exceptions import HTTPError, JSONDecodeError
@@ -176,6 +176,17 @@ class APIError(Exception):
         return None
 
 
+def _raise_get_response_error(resp: requests.Response, http_error: HTTPError) -> NoReturn:
+    """Keep the HTTP cause when a gateway's error body is not an API error."""
+    try:
+        error = resp.json()
+    except ValueError:
+        raise http_error from None
+    if isinstance(error, dict) and "code" in error:
+        raise APIError(error, http_error) from http_error
+    raise http_error
+
+
 class ClientConfig(ConfigModel):
     """
     :param raw_data: should we return api response raw or wrap it with
@@ -188,6 +199,7 @@ class ClientConfig(ConfigModel):
     retry_wait: int | None = 30
     limit_codes: list[int] = [429]  # noqa: RUF012
     retry_codes: list[int] = [503, 504]  # noqa: RUF012
+    get_retry_codes: list[int] = []  # noqa: RUF012
     auth_token: Callable | None = None
     access_token: str | None = None
     expires_in: int | None = None
@@ -388,13 +400,17 @@ class REST:
                 return _decode_body(resp, url, self.config.raise_on_html)
 
         except HTTPError as http_error:
+            resp = cast("requests.Response", http_error.response)
+            get_retry_status = method.upper() == "GET" and resp.status_code in self.config.get_retry_codes
             # retry if we hit Rate Limit
-            if resp.status_code in retry_codes and retry > 0:
+            if (resp.status_code in retry_codes or get_retry_status) and retry > 0:
                 raise RetryException() from http_error
             if resp.status_code in limit_codes:
                 raise LimitsException() from http_error
             if raw:
                 return http_error.response
+            if get_retry_status:
+                _raise_get_response_error(resp, http_error)
             if "code" in resp.text:
                 error = resp.json()
                 if "code" in error:

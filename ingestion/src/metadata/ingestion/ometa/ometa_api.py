@@ -337,7 +337,7 @@ class OpenMetadata(
             # The OpenMetadata API never answers HTML, so a page here means the
             # request reached the UI or a proxy instead of the API.
             raise_on_html=True,
-            **(additional_client_config_arguments or {}),
+            **{"get_retry_codes": [502], **(additional_client_config_arguments or {})},
         )
 
         self.client = REST(client_config)
