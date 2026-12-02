@@ -13,11 +13,14 @@
 Validate entity fetcher filtering strategies
 """
 
+import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import (
@@ -41,9 +44,12 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.tagLabel import TagLabel
 from metadata.ingestion.api.status import Status
+from metadata.ingestion.api.step import Step
+from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import ManualProgress
 from metadata.ingestion.progress.registry import ProgressRegistry
 from metadata.profiler.source.fetcher.fetcher_strategy import DatabaseFetcherStrategy
+from metadata.profiler.source.metadata import OpenMetadataSource
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 
 VIEW = Table(
@@ -906,3 +912,134 @@ class TestDatabaseFetcherProgress:
         assert "connection failed for db1" in errors[0].left.error
         assert registry.global_counters() == [("Table", 2, 2)]
         assert registry.assets_ingested() == 2
+
+
+@pytest.mark.parametrize(
+    "faults,seed_status,expected_count,incomplete",
+    [
+        (1, None, 7, False),
+        (10, None, 4, True),
+        (10, 502, 4, True),
+        (0, 502, 7, False),
+        (0, 503, 7, False),
+        (0, 504, 7, False),
+        (0, None, 7, False),
+    ],
+)
+def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status, expected_count, incomplete):
+    """Use the real paginator and response retry loop across two databases."""
+    fetcher = _make_fetcher()
+    metadata = OpenMetadata(
+        OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            enableVersionValidation=False,
+            securityConfig={"jwtToken": "fake.jwt.token"},
+        ),
+    )
+    fetcher.metadata = metadata
+    registry = ProgressRegistry()
+    fetcher.progress = ManualProgress(registry)
+    trace = []
+    tables = {
+        db.fullyQualifiedName.root: [
+            Table(
+                id=uuid.uuid4(),
+                name=f"t{i}",
+                fullyQualifiedName=f"{db.fullyQualifiedName.root}.public.t{i}",
+                columns=[],
+            )
+            for i in range(count)
+        ]
+        for db, count in [(PROD_DB, 5), (STAGING_DB, 2)]
+    }
+    remaining_faults = faults
+
+    def response(method, url, **opts):
+        nonlocal remaining_faults
+        query = parse_qs(urlsplit(str(url)).query)
+        database = (opts.get("params") or {}).get("database")
+        limit = int(query["limit"][0])
+        cursor = query.get("after", [None])[0]
+        fields = query.get("fields", [None])[0]
+        trace.append((method, database, limit, fields, cursor))
+        result = requests.Response()
+        result.url = str(url)
+        result.status_code = 200
+        if urlsplit(str(url)).path.endswith("/databases"):
+            payload = {
+                "data": [db.model_dump(mode="json", exclude_none=True) for db in [PROD_DB, STAGING_DB]],
+                "paging": {"total": 2},
+            }
+        elif (limit == 1 and seed_status) or (
+            database == "my_service.prod" and cursor == "cursor-2" and remaining_faults > 0
+        ):
+            if limit != 1:
+                remaining_faults -= 1
+            result.status_code = seed_status if limit == 1 else 502
+            result._content = f"<html><body>Bad Gateway: error code {result.status_code}</body></html>".encode()
+            return result
+        else:
+            rows = tables[database]
+            offset = {None: 0, "cursor-2": 2, "cursor-3": 4}[cursor]
+            page = rows[:1] if limit == 1 else rows[offset : offset + 2]
+            paging = {"total": len(rows)}
+            if limit != 1 and offset + 2 < len(rows):
+                paging["after"] = "cursor-2" if offset == 0 else "cursor-3"
+            payload = {"data": [t.model_dump(mode="json", exclude_none=True) for t in page], "paging": paging}
+        result._content = json.dumps(payload).encode()
+        return result
+
+    source = OpenMetadataSource.__new__(OpenMetadataSource)
+    Step.__init__(source)
+
+    def inventory():
+        for result in fetcher.fetch():
+            if result.left is not None:
+                assert registry.global_counters() == [("Table", 2, None)]
+                assert registry.eta_seconds() is None
+            yield result
+
+    source._iter = inventory
+    fetcher.status = source.status
+    with (
+        patch.object(metadata.client._session, "request", side_effect=response),
+        patch("metadata.ingestion.ometa.client.time.sleep") as sleep,
+        patch(
+            "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+            return_value=MagicMock(spec=ProfilerSourceInterface),
+        ),
+    ):
+        records = [record for record in source.run() if record is not None]
+
+    expected = tables["my_service.prod"][:2] if incomplete else tables["my_service.prod"]
+    expected += tables["my_service.staging"]
+    assert [r.entity.id for r in records] == [t.id for t in expected]
+    assert len({r.entity.id.root for r in records}) == expected_count
+    assert len(source.status.records) == expected_count
+    assert registry.assets_ingested() == expected_count
+    assert registry.global_counters() == [("Table", expected_count, None if incomplete else expected_count)]
+    full_requests = [request for request in trace if request[1] == "my_service.prod" and request[2] != 1]
+    assert [request[4] for request in full_requests] == (
+        [None] + ["cursor-2"] * (4 if incomplete else faults + 1) + ([] if incomplete else ["cursor-3"])
+    )
+    assert all(
+        r[:4] == ("GET", "my_service.prod", 100, "tableProfilerConfig,columns,customMetrics,tags")
+        for r in full_requests
+    )
+    if incomplete:
+        assert len(source.status.failures) == 1
+        error = source.status.failures[0]
+        assert error.name == "my_service.prod"
+        assert "incomplete" in error.error.lower()
+        assert "after emitting 2 tables" in error.error
+        assert "502" in error.error
+        assert "Table 4/" not in registry.render_cli()
+        assert registry.eta_seconds() is None
+    else:
+        assert not source.status.failures
+    seed_attempts = 4 if seed_status == 504 else 1
+    for db in tables:
+        assert len([request for request in trace if request[1] == db and request[2] == 1]) == seed_attempts
+    seed_delays = [30, 60, 90] if seed_status == 504 else []
+    page_delays = [30, 60, 90] if incomplete else [30 * attempt for attempt in range(1, faults + 1)]
+    assert [call.args[0] for call in sleep.call_args_list] == seed_delays + page_delays + seed_delays
