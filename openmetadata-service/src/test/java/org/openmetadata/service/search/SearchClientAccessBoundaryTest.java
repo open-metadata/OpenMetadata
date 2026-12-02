@@ -503,6 +503,89 @@ class SearchClientAccessBoundaryTest {
               new SearchRequest().withIndex(Entity.TABLE_COLUMN).withQuery("*"),
               new SearchSettings());
       assertEquals(200, disabledPreview.getStatus());
+
+      assertEquals(
+          200, scoped.searchByField("name", "*", Entity.TABLE_COLUMN, false, 0, 10).getStatus());
+      assertEquals(
+          200,
+          scoped
+              .searchByFieldWithOptions(
+                  "name", "*", Entity.TABLE_COLUMN, false, 0, 10, List.of("name"), null, false)
+              .getStatus());
+      assertEquals(
+          200,
+          scoped
+              .searchByTerms(
+                  "name",
+                  List.of("col1"),
+                  Entity.TABLE_COLUMN,
+                  false,
+                  0,
+                  10,
+                  List.of("name"),
+                  false)
+              .getStatus());
+      assertEquals(
+          200,
+          scoped
+              .getEntityTypeCounts(new SearchRequest().withQuery("*"), Entity.TABLE_COLUMN)
+              .getStatus());
+      assertTrue(
+          scoped
+              .searchForExport(new SearchRequest().withIndex(Entity.TABLE_COLUMN).withQuery("*"))
+              .getResults()
+              .isEmpty());
+      assertTrue(
+          scoped
+              .listWithOffset(
+                  "{}",
+                  10,
+                  0,
+                  Entity.TABLE_COLUMN,
+                  new SearchSortFilter(null, null, null, null),
+                  "*",
+                  null)
+              .getResults()
+              .isEmpty());
+      assertTrue(
+          scoped
+              .listWithDeepPagination(
+                  Entity.TABLE_COLUMN,
+                  "*",
+                  null,
+                  null,
+                  new SearchSortFilter(null, null, null, null),
+                  10,
+                  null)
+              .getResults()
+              .isEmpty());
+      assertTrue(
+          scoped
+              .aggregate(
+                  "*",
+                  Entity.TABLE_COLUMN,
+                  SearchAggregation.fromTree(SearchAggregation.terms("byName", "name.keyword")),
+                  null)
+              .isEmpty());
+      assertTrue(
+          scoped
+              .genericAggregation(
+                  "*",
+                  Entity.TABLE_COLUMN,
+                  SearchAggregation.fromTree(SearchAggregation.terms("byName", "name.keyword")))
+              .getData()
+              .isEmpty());
+      DataInsightCustomChart disabledColumnChart =
+          new DataInsightCustomChart()
+              .withName("column_count")
+              .withChartDetails(
+                  JsonUtils.convertValue(
+                      new LineChart()
+                          .withSearchIndex(Entity.TABLE_COLUMN)
+                          .withxAxisField("name.keyword")
+                          .withMetrics(List.of(new LineChartMetric().withFormula("count(k='id')"))),
+                      LinkedHashMap.class));
+      assertTrue(scoped.buildDIChart(disabledColumnChart, 0L, 1000L, true).getResults().isEmpty());
       verifyNoInteractions(delegate);
 
       // Safe aggregation tree with top_hits passes through with email excluded without mutating

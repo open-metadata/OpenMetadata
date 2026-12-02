@@ -2,6 +2,7 @@ package org.openmetadata.service.resources.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
@@ -37,6 +39,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.PreviewSearchRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.ScopedSearchClient;
@@ -144,7 +147,11 @@ class SearchResourceTest {
               try (var gen = mapper.jsonProvider().createGenerator(sw)) {
                 req.serialize(gen, mapper);
               }
-              boolean policyPresent = sw.toString().contains(allowedOwnerId.toString());
+              JsonNode requestJson = JsonUtils.readTree(sw.toString());
+              boolean policyPresent =
+                  requestJson.findValues("owners.id").stream()
+                      .anyMatch(
+                          node -> allowedOwnerId.toString().equals(node.path("value").asText()));
               List<Hit<JsonData>> hits =
                   policyPresent
                       ? List.of(
@@ -241,6 +248,16 @@ class SearchResourceTest {
           resource.searchByField(null, securityContext, "name", "*", Entity.TABLE, false, 0, 10);
 
       assertEquals(200, response.getStatus());
+      assertNotNull(captured.get(), "Search request must reach Elasticsearch");
+      StringWriter serialized = new StringWriter();
+      try (var gen = mapper.jsonProvider().createGenerator(serialized)) {
+        captured.get().serialize(gen, mapper);
+      }
+      JsonNode sentJson = JsonUtils.readTree(serialized.toString());
+      assertTrue(
+          sentJson.findValues("owners.id").stream()
+              .anyMatch(node -> allowedOwnerId.toString().equals(node.path("value").asText())),
+          "Expected owners.id RBAC policy clause in serialized request: " + sentJson);
       String body = String.valueOf(response.getEntity());
       assertTrue(body.contains("allowed-table"), body);
       assertFalse(body.contains("denied-payroll"), "Denied asset must be absent: " + body);

@@ -13,8 +13,10 @@ import es.co.elastic.clients.elasticsearch.core.search.Highlight;
 import es.co.elastic.clients.elasticsearch.core.search.SourceConfig;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
@@ -194,6 +196,32 @@ public class ElasticSearchRequestBuilder {
     List<String> excludeList = excludes != null ? Arrays.asList(excludes) : new ArrayList<>();
     this.sourceConfig =
         SourceConfig.of(s -> s.filter(f -> f.includes(includeList).excludes(excludeList)));
+    return this;
+  }
+
+  public ElasticSearchRequestBuilder mergeSourceExcludes(List<String> requiredExcludes) {
+    if (requiredExcludes != null && !requiredExcludes.isEmpty()) {
+      boolean fetchDisabled =
+          sourceConfig != null
+              && sourceConfig.isFetch()
+              && Boolean.FALSE.equals(sourceConfig.fetch());
+      if (!fetchDisabled) {
+        List<String> includeList = new ArrayList<>();
+        Set<String> excludeSet = new LinkedHashSet<>();
+        if (sourceConfig != null && sourceConfig.isFilter() && sourceConfig.filter() != null) {
+          if (sourceConfig.filter().includes() != null) {
+            includeList.addAll(sourceConfig.filter().includes());
+          }
+          if (sourceConfig.filter().excludes() != null) {
+            excludeSet.addAll(sourceConfig.filter().excludes());
+          }
+        }
+        excludeSet.addAll(requiredExcludes);
+        List<String> mergedExcludes = new ArrayList<>(excludeSet);
+        this.sourceConfig =
+            SourceConfig.of(s -> s.filter(f -> f.includes(includeList).excludes(mergedExcludes)));
+      }
+    }
     return this;
   }
 

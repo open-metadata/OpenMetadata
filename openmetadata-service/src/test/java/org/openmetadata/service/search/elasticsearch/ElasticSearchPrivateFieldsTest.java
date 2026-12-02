@@ -47,7 +47,9 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchAggregation;
 import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.nlq.NLQService;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 
@@ -275,13 +277,83 @@ class ElasticSearchPrivateFieldsTest {
                                     .withFormula("count(k='id', q='alice@example.com')"))),
                     java.util.LinkedHashMap.class));
 
+    DataInsightCustomChart mixedClauseFormulaChart =
+        new DataInsightCustomChart()
+            .withName("user_email_mixed_clause_probe")
+            .withChartDetails(
+                JsonUtils.convertValue(
+                    new LineChart()
+                        .withSearchIndex(USER_INDEX)
+                        .withxAxisField("name.keyword")
+                        .withMetrics(
+                            List.of(
+                                new LineChartMetric()
+                                    .withFormula(
+                                        "count(k='id', q='name:unlikely OR \"target@example.com\"')"))),
+                    java.util.LinkedHashMap.class));
+    DataInsightCustomChart quotedColonFormulaChart =
+        new DataInsightCustomChart()
+            .withName("user_email_quoted_colon_probe")
+            .withChartDetails(
+                JsonUtils.convertValue(
+                    new LineChart()
+                        .withSearchIndex(USER_INDEX)
+                        .withxAxisField("name.keyword")
+                        .withMetrics(
+                            List.of(
+                                new LineChartMetric()
+                                    .withFormula(
+                                        "count(k='id', q='\"mailto:target@example.com\"')"))),
+                    java.util.LinkedHashMap.class));
+    DataInsightCustomChart spacelessOrFormulaChart =
+        new DataInsightCustomChart()
+            .withName("user_email_spaceless_or_probe")
+            .withChartDetails(
+                JsonUtils.convertValue(
+                    new LineChart()
+                        .withSearchIndex(USER_INDEX)
+                        .withxAxisField("name.keyword")
+                        .withMetrics(
+                            List.of(
+                                new LineChartMetric()
+                                    .withFormula(
+                                        "count(k='id', q='name:unlikely||target@example.com')"))),
+                    java.util.LinkedHashMap.class));
+    DataInsightCustomChart qualifiedFormulaChart =
+        new DataInsightCustomChart()
+            .withName("user_qualified_count")
+            .withChartDetails(
+                JsonUtils.convertValue(
+                    new LineChart()
+                        .withSearchIndex(USER_INDEX)
+                        .withxAxisField("name.keyword")
+                        .withMetrics(
+                            List.of(
+                                new LineChartMetric()
+                                    .withFormula(
+                                        "count(k='id', q='deleted:false AND name:(alice OR \"bob:1\")')"))),
+                    java.util.LinkedHashMap.class));
+
     assertThrows(
         SearchException.class,
         () -> manager.buildDIChart(privateAxisChart, 0L, 1000L, true, caller(false)));
     assertThrows(
         SearchException.class,
         () -> manager.buildDIChart(unqualifiedFormulaChart, 0L, 1000L, true, caller(false)));
+    assertThrows(
+        SearchException.class,
+        () -> manager.buildDIChart(mixedClauseFormulaChart, 0L, 1000L, true, caller(false)));
+    assertThrows(
+        SearchException.class,
+        () -> manager.buildDIChart(quotedColonFormulaChart, 0L, 1000L, true, caller(false)));
+    assertThrows(
+        SearchException.class,
+        () -> manager.buildDIChart(spacelessOrFormulaChart, 0L, 1000L, true, caller(false)));
     assertTrue(sent.isEmpty(), "Refused DI charts must not query Elasticsearch");
+
+    // Fully field-qualified formula query on non-private fields is allowed for non-admin
+    manager.buildDIChart(qualifiedFormulaChart, 0L, 1000L, true, caller(false));
+    assertEquals(1, sent.size());
 
     // Admin and bot callers preserve exemption
     manager.buildDIChart(privateAxisChart, 0L, 1000L, true, caller(true));
@@ -289,7 +361,33 @@ class ElasticSearchPrivateFieldsTest {
     when(bot.isAdmin()).thenReturn(false);
     when(bot.isBot()).thenReturn(true);
     manager.buildDIChart(privateAxisChart, 0L, 1000L, true, bot);
-    assertEquals(2, sent.size());
+    assertEquals(3, sent.size());
+  }
+
+  @Test
+  void deepPaginationMergesMandatorySourceExcludesAfterFilterOverridesSource() throws Exception {
+    ElasticSearchSearchManager manager = new ElasticSearchSearchManager(client, null, "", null);
+    String overrideFilter = "{\"_source\":{\"include\":[\"*\"],\"exclude\":[\"description\"]}}";
+
+    manager.listWithDeepPagination(
+        USER_INDEX,
+        null,
+        overrideFilter,
+        new String[] {"name"},
+        new SearchSortFilter(null, null, null, null),
+        10,
+        null,
+        AccessScope.forUser(caller(false)));
+
+    SearchRequest request = sent.getLast();
+    assertEquals(List.of("*"), request.source().filter().includes());
+    assertTrue(
+        request.source().filter().excludes().contains("description"),
+        "Caller excludes must be preserved: " + request.source().filter().excludes());
+    assertTrue(
+        request.source().filter().excludes().contains(EMAIL),
+        "Mandatory email exclusion must survive filter _source override: "
+            + request.source().filter().excludes());
   }
 
   private static AggregationRequest userAggregation() {

@@ -176,7 +176,7 @@ public final class PrivateSearchFields {
       if (LineChart.Type.LINE_CHART.value().equals(chartType) || details instanceof LineChart) {
         LineChart lineChart =
             details instanceof LineChart lc ? lc : JsonUtils.convertValue(details, LineChart.class);
-        String resolvedIndex = resolveChartIndex(lineChart.getSearchIndex(), live);
+        String resolvedIndex = resolveChartIndexName(lineChart.getSearchIndex(), live);
         if (!matchesPrivateFields(subject, resolvedIndex) && namesPrivateField(lineChart)) {
           throw refused();
         }
@@ -186,13 +186,13 @@ public final class PrivateSearchFields {
             details instanceof SummaryCard sc
                 ? sc
                 : JsonUtils.convertValue(details, SummaryCard.class);
-        String resolvedIndex = resolveChartIndex(null, live);
+        String resolvedIndex = resolveChartIndexName(null, live);
         if (!matchesPrivateFields(subject, resolvedIndex) && namesPrivateField(summaryCard)) {
           throw refused();
         }
       } else if (details instanceof Map<?, ?> mapDetails) {
         String rawIndex = mapDetails.get("searchIndex") instanceof String s ? s : null;
-        String resolvedIndex = resolveChartIndex(rawIndex, live);
+        String resolvedIndex = resolveChartIndexName(rawIndex, live);
         if (!matchesPrivateFields(subject, resolvedIndex)
             && PrivateFieldReferences.inQueryDsl(JsonUtils.pojoToJson(mapDetails))) {
           throw refused();
@@ -213,7 +213,25 @@ public final class PrivateSearchFields {
     return type;
   }
 
-  private static String resolveChartIndex(String configuredSearchIndex, boolean live) {
+  /** Resolves the target search index for a Data Insight chart (live or snapshot). */
+  public static String resolveChartIndex(DataInsightCustomChart diChart, boolean live) {
+    String configured = null;
+    if (diChart != null && diChart.getChartDetails() != null) {
+      Object details = diChart.getChartDetails();
+      String chartType = chartTypeOf(details);
+      if (LineChart.Type.LINE_CHART.value().equals(chartType) || details instanceof LineChart) {
+        LineChart lineChart =
+            details instanceof LineChart lc ? lc : JsonUtils.convertValue(details, LineChart.class);
+        configured = lineChart.getSearchIndex();
+      } else if (details instanceof Map<?, ?> mapDetails
+          && mapDetails.get("searchIndex") instanceof String idx) {
+        configured = idx;
+      }
+    }
+    return resolveChartIndexName(configured, live);
+  }
+
+  private static String resolveChartIndexName(String configuredSearchIndex, boolean live) {
     SearchRepository repository = Entity.getSearchRepository();
     String resolved;
     if (repository != null) {
@@ -264,7 +282,8 @@ public final class PrivateSearchFields {
       names =
           filter.trim().startsWith("{")
               ? PrivateFieldReferences.inQueryDsl(filter)
-              : PrivateFieldReferences.inLuceneQuery(filter);
+              : PrivateFieldReferences.inLuceneQuery(filter)
+                  || PrivateFieldReferences.hasUnqualifiedLuceneClause(filter);
     }
     if (!names && !nullOrEmpty(formula)) {
       Matcher matcher = FORMULA_FUNC_PATTERN.matcher(formula);
@@ -275,18 +294,13 @@ public final class PrivateSearchFields {
         boolean badQuery =
             !nullOrEmpty(formulaQuery)
                 && (PrivateFieldReferences.inLuceneQuery(formulaQuery)
-                    || isUnqualifiedFormulaQuery(formulaQuery));
+                    || PrivateFieldReferences.hasUnqualifiedLuceneClause(formulaQuery));
         if (badField || badQuery) {
           names = true;
         }
       }
     }
     return names;
-  }
-
-  private static boolean isUnqualifiedFormulaQuery(String formulaQuery) {
-    String trimmed = formulaQuery.trim();
-    return !trimmed.isEmpty() && !"*".equals(trimmed) && !trimmed.contains(":");
   }
 
   /** Whether query DSL the server wrote for {@code subject}, an NLQ translation, names one. */

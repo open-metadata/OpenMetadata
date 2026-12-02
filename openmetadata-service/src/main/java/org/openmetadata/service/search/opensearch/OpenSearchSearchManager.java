@@ -586,6 +586,11 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       applySearchFilter(filter, requestBuilder);
     }
 
+    if (subjectContext != null) {
+      requestBuilder.mergeSourceExcludes(
+          PrivateSearchFields.sourceExcludes(subjectContext, index, null));
+    }
+
     // Apply RBAC query
     if (shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
       Query rbacQuery =
@@ -761,15 +766,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       requestBuilder = searchBuilderFactory.getSearchSourceBuilderV2(index, query, 0, size, false);
     }
 
-    // Handle field filtering and private-field exclusions
-    List<String> sourceExcludes =
-        subjectContext == null
-            ? List.of()
-            : PrivateSearchFields.sourceExcludes(subjectContext, index, null);
-    if ((fields != null && fields.length > 0) || !sourceExcludes.isEmpty()) {
-      requestBuilder.fetchSource(
-          fields != null && fields.length > 0 ? fields : new String[0],
-          sourceExcludes.toArray(String[]::new));
+    // Handle field filtering before applying caller filter
+    if (fields != null && fields.length > 0) {
+      requestBuilder.fetchSource(fields, new String[0]);
     }
 
     // Apply filter
@@ -777,7 +776,11 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       applySearchFilter(filter, requestBuilder);
     }
 
+    // Merge mandatory private-field exclusions after applySearchFilter so caller _source overrides
+    // cannot strip email / boundAssets exclusions while preserving caller includes and excludes
     if (subjectContext != null) {
+      requestBuilder.mergeSourceExcludes(
+          PrivateSearchFields.sourceExcludes(subjectContext, index, null));
       Query policyScoped =
           OpenSearchRbacQueries.withAccessPolicies(
               requestBuilder.query(), subjectContext, rbacConditionEvaluator);
