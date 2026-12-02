@@ -162,10 +162,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
   DotsVertical: () => null,
   Edit01: () => null,
-}));
-
-jest.mock('../../../assets/svg/workflow.svg', () => ({
-  ReactComponent: () => null,
+  Workflow: () => null,
 }));
 
 jest.mock('./WorkflowControls', () => ({

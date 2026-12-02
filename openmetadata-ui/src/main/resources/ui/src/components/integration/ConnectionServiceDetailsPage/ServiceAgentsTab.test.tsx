@@ -141,6 +141,7 @@ const agentsState = {
   ] as CollateAgentAutomation[],
   ingestionPipelines: [{ id: 'pipeline-1' }] as IngestionPipeline[],
   isCollateAgentLoading: false,
+  isIngestionPipelineFirstLoad: false,
   isIngestionPipelineLoading: false,
   metadataAgents: [],
   refreshAgentsList: jest.fn(),
@@ -189,10 +190,23 @@ describe('ServiceAgentsTab', () => {
   });
 
   it('hides the summary card until the pipeline list is real', () => {
-    renderTab({ isIngestionPipelineLoading: true });
+    renderTab({
+      isIngestionPipelineFirstLoad: true,
+      isIngestionPipelineLoading: true,
+    });
 
     expect(screen.queryByText('DeploymentSummaryCard')).not.toBeInTheDocument();
     expect(screen.getByText('MetadataAgentsViewLoading')).toBeInTheDocument();
+    expect(screen.getByTestId('metadata-refresh')).toBeDisabled();
+  });
+
+  it('keeps the summary card and the agents list mounted while a refetch is in flight', () => {
+    renderTab({ isIngestionPipelineLoading: true });
+
+    expect(screen.getByText('DeploymentSummaryCard')).toBeInTheDocument();
+    expect(
+      screen.queryByText('MetadataAgentsViewLoading')
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('metadata-refresh')).toBeDisabled();
   });
 

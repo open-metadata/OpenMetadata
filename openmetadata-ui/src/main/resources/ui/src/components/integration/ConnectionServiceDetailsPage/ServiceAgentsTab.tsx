@@ -60,6 +60,7 @@ const ServiceAgentsTab = ({
     collateAgentsList,
     ingestionPipelines,
     isCollateAgentLoading,
+    isIngestionPipelineFirstLoad,
     isIngestionPipelineLoading,
     metadataAgents,
     refreshAgentsList,
@@ -134,7 +135,7 @@ const ServiceAgentsTab = ({
       <Box data-testid="connection-agents-tab" direction="col" gap={4}>
         {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
             Held back until that list is real — its counts read as "0 agents" otherwise. */}
-        {!isIngestionPipelineLoading && (
+        {!isIngestionPipelineFirstLoad && (
           <DeploymentSummaryCard
             agents={metadataAgents}
             totalAgents={agentCounts[ServiceAgentSubTabs.METADATA]}
@@ -178,7 +179,7 @@ const ServiceAgentsTab = ({
             }
             agents={metadataAgents}
             ingestionPipelineList={ingestionPipelines}
-            isLoading={isIngestionPipelineLoading}
+            isLoading={isIngestionPipelineFirstLoad}
             isRefreshing={isIngestionPipelineLoading}
             renderRunAction={renderRunAction}
             serviceCategory={serviceCategory}

@@ -40,10 +40,8 @@ import {
   DataContract,
   SemanticsRule,
 } from '../../../generated/entity/data/dataContract';
-import {
-  getSematicRuleFields,
-  semanticRuleValidator,
-} from '../../../utils/DataContract/DataContractUtils';
+import { getSematicRuleFields } from '../../../utils/DataContract/DataContractSemanticRuleUtils';
+import { semanticRuleValidator } from '../../../utils/DataContract/DataContractUtils';
 import jsonLogicSearchClassBase from '../../../utils/JSONLogicSearchClassBase';
 import ExpandableCard from '../../common/ExpandableCard/ExpandableCard';
 import QueryBuilder from '../../common/QueryBuilder/QueryBuilder';
