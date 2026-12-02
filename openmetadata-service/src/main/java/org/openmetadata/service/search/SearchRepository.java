@@ -42,8 +42,8 @@ import static org.openmetadata.service.search.SearchClient.REMOVE_PROPAGATED_ENT
 import static org.openmetadata.service.search.SearchClient.REMOVE_PROPAGATED_FIELD_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.REMOVE_TAGS_CHILDREN_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.REMOVE_TEST_SUITE_CHILDREN_SCRIPT;
-import static org.openmetadata.service.search.SearchClient.UPDATE_ADDED_DELETE_GLOSSARY_TAGS;
 import static org.openmetadata.service.search.SearchClient.UPDATE_CERTIFICATION_SCRIPT;
+import static org.openmetadata.service.search.SearchClient.UPDATE_GLOSSARY_TERM_TAGS_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.UPDATE_PROPAGATED_ENTITY_REFERENCE_FIELD_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.UPDATE_TAGS_FIELD_SCRIPT;
 import static org.openmetadata.service.search.SearchConstants.DATABASE_ID;
@@ -1238,16 +1238,27 @@ public class SearchRepository {
         index, managedIndexMappings(), aliasIndexMap, clusterAlias);
   }
 
+  private static final String PIPELINE_RUN_INDEX = "pipelineStatus";
+
+  /**
+   * The indexes outside the global alias whose documents copy another entity's access fields for
+   * search access control: a query's onto its cost records, a pipeline's onto its runs.
+   */
+  private static final List<String> ACCESS_FIELD_COPY_INDEXES =
+      List.of(Entity.QUERY_COST_RECORD, PIPELINE_RUN_INDEX);
+
   /**
    * Where the cascades that rewrite another entity's tags or domains across the global alias, on a
-   * rename, a move or a delete, also go: the indexes outside it whose documents copy those fields
-   * for search access control. One comma-separated target, which the search clients resolve
-   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields).
+   * rename, a move or a delete, also go: the access-field copies outside it. One comma-separated
+   * target, which the search clients resolve
+   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
    */
   public static final String ACCESS_FIELD_COPIES =
-      GLOBAL_SEARCH_ALIAS + "," + Entity.QUERY_COST_RECORD;
+      GLOBAL_SEARCH_ALIAS + "," + String.join(",", ACCESS_FIELD_COPY_INDEXES);
 
-  private static final String PIPELINE_RUN_INDEX = "pipelineStatus";
+  /** The tag lists a tag cascade rewrites: each document's labels, and the access-only list. */
+  private static final List<String> TAG_COPY_FIELDS =
+      List.of(TAGS_FQN, ColumnSearchIndex.POLICY_TAGS_FIELD);
 
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
   // records too; they are indexed separately, so search RBAC treats them as a child of the query.
@@ -3679,10 +3690,12 @@ public class SearchRepository {
           fieldData.put("tagDeleted", tagLabels);
         }
       }
-      searchClient.updateChildren(
+      fieldData.put("glossaryFQN", glossaryFQN);
+      searchClient.updateChildrenHoldingAny(
           ACCESS_FIELD_COPIES,
-          new ImmutablePair<>(TAGS_FQN, glossaryFQN),
-          new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
+          TAG_COPY_FIELDS,
+          glossaryFQN,
+          new ImmutablePair<>(UPDATE_GLOSSARY_TERM_TAGS_SCRIPT, fieldData));
     }
   }
 
@@ -3729,8 +3742,9 @@ public class SearchRepository {
     paramMap.put("description", tagEntity.getDescription());
     paramMap.put("tagFQN", tagEntity.getFullyQualifiedName());
     paramMap.put("style", tagEntity.getStyle());
+    // A pipeline's runs copy its certification, outside the data asset alias.
     searchClient.updateChildren(
-        DATA_ASSET_SEARCH_ALIAS,
+        DATA_ASSET_SEARCH_ALIAS + "," + PIPELINE_RUN_INDEX,
         new ImmutablePair<>(CERTIFICATION_TAG_FQN_FIELD, oldFQN),
         new ImmutablePair<>(UPDATE_CERTIFICATION_SCRIPT, paramMap));
   }
@@ -4644,8 +4658,10 @@ public class SearchRepository {
 
   /**
    * The global alias, plus the indexes outside it whose entities have one of {@code fields} (user
-   * and team documents hold domains, teams and owners), or whose documents copy them from another
-   * entity (query cost records hold their query's owners and domains), each with its staged index.
+   * and team documents hold domains, teams and owners), each with its staged index. A domain's
+   * relabel also reaches the access-field copies, as domain rules match a domain by name. Owner
+   * rules match an owner by id, and an index built before the copies existed maps their owners as
+   * an object, on which the nested owner match fails, so an owner's relabel leaves them out.
    */
   private List<String> referenceCopyTargets(List<String> fields) {
     return globalAliasAndIndexesOutsideIt(
@@ -4653,12 +4669,9 @@ public class SearchRepository {
             (Entity.hasEntityRepository(entityType)
                     && !Entity.isTimeSeriesEntity(entityType)
                     && fields.stream().anyMatch(field -> Entity.entityHasField(entityType, field)))
-                || (Entity.QUERY_COST_RECORD.equals(entityType)
-                    && fields.stream().anyMatch(COST_RECORD_REFERENCE_COPIES::contains)));
+                || (ACCESS_FIELD_COPY_INDEXES.contains(entityType)
+                    && fields.contains(Entity.FIELD_DOMAINS)));
   }
-
-  private static final Set<String> COST_RECORD_REFERENCE_COPIES =
-      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS);
 
   private List<String> globalAliasAndIndexesOutsideIt(Predicate<String> entityTypeFilter) {
     Set<String> targets =
@@ -4719,9 +4732,10 @@ public class SearchRepository {
               REMOVE_DATA_PRODUCTS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
-      case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildren(
+      case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildrenHoldingAny(
           ACCESS_FIELD_COPIES,
-          new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
+          TAG_COPY_FIELDS,
+          entity.getFullyQualifiedName(),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));

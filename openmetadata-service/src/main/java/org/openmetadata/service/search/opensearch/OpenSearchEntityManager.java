@@ -60,6 +60,7 @@ import org.openmetadata.service.search.SearchRetryUtil;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
 import org.openmetadata.service.search.UpdateByQueryReconciler;
+import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.json.JsonData;
@@ -566,6 +567,30 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   }
 
   @Override
+  public void updateChildrenHoldingAny(
+      String indexName,
+      List<String> fields,
+      String value,
+      Pair<String, Map<String, Object>> updates) {
+    if (isClientAvailable) {
+      try {
+        client.updateByQuery(
+            buildUpdateChildrenRequest(
+                List.of(Entity.getSearchRepository().getIndexOrAliasName(indexName)),
+                holdingAnyQuery(fields, value),
+                updates));
+        LOG.info("Successfully submitted child update in OpenSearch for index: {}", indexName);
+      } catch (IOException | OpenSearchException e) {
+        SearchIndexRetryQueue.enqueue(
+            null, value, SearchIndexRetryQueue.failureReason("updateChildrenHoldingAny", e));
+        LOG.error("Failed to update children in OpenSearch for index: {}", indexName, e);
+      }
+    } else {
+      LOG.error("OpenSearch client is not available. Cannot update children.");
+    }
+  }
+
+  @Override
   public void updateChildren(
       List<String> indexNames,
       Pair<String, String> fieldAndValue,
@@ -658,12 +683,24 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       List<String> indexNames,
       Pair<String, String> fieldAndValue,
       Pair<String, Map<String, Object>> updates) {
+    return buildUpdateChildrenRequest(indexNames, exactFieldQuery(fieldAndValue), updates);
+  }
+
+  /** The documents holding {@code value} in any of {@code fields}. */
+  private Query holdingAnyQuery(List<String> fields, String value) {
+    List<Query> holdings =
+        fields.stream().map(field -> exactFieldQuery(Pair.of(field, value))).toList();
+    return Query.of(q -> q.bool(b -> b.should(holdings).minimumShouldMatch("1")));
+  }
+
+  private UpdateByQueryRequest buildUpdateChildrenRequest(
+      List<String> indexNames, Query selection, Pair<String, Map<String, Object>> updates) {
     Map<String, JsonData> params =
         convertToJsonDataMap(updates.getValue() == null ? Map.of() : updates.getValue());
     return UpdateByQueryRequest.of(
         u ->
             u.index(indexNames)
-                .query(exactFieldQuery(fieldAndValue))
+                .query(selection)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.calculation(SlicesCalculation.Auto))
@@ -1305,125 +1342,128 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     return indices.size() < MAX_MATCHING_INDICES ? indices : List.copyOf(indexNames);
   }
 
+  /**
+   * The documents holding a tag under {@code fqnPrefix} in {@code tagField} or in {@code
+   * policyTags}, both of which the tag rename scripts rewrite.
+   */
+  private static Query tagPrefixQuery(String tagField, String fqnPrefix) {
+    return Query.of(
+        q ->
+            q.bool(
+                b ->
+                    b.should(s -> s.prefix(p -> p.field(tagField).value(fqnPrefix)))
+                        .should(
+                            s ->
+                                s.prefix(
+                                    p ->
+                                        p.field(ColumnSearchIndex.POLICY_TAGS_FIELD)
+                                            .value(fqnPrefix)))
+                        .minimumShouldMatch("1")));
+  }
+
   @Override
   public void updateGlossaryTermByFqnPrefix(
       String indexName, String oldFqnPrefix, String newFqnPrefix, String prefixFieldCondition) {
-    if (!isClientAvailable) {
-      LOG.error("OpenSearch client is not available. Cannot update glossary term by FQN prefix.");
-      return;
-    }
-
-    try {
-      Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldFqnPrefix)));
-
-      List<String> indices =
-          indicesHoldingMatches(
-              List.of(Entity.getSearchRepository().getIndexOrAliasName(indexName)), prefixQuery);
-      if (indices.isEmpty()) {
-        LOG.info("No search documents are tagged under {}; nothing to rewrite", oldFqnPrefix);
-        return;
+    if (isClientAvailable) {
+      try {
+        Query prefixQuery = tagPrefixQuery(prefixFieldCondition, oldFqnPrefix);
+        List<String> indices =
+            indicesHoldingMatches(
+                List.of(Entity.getSearchRepository().getIndexOrAliasName(indexName)), prefixQuery);
+        if (indices.isEmpty()) {
+          LOG.info("No search documents are tagged under {}; nothing to rewrite", oldFqnPrefix);
+        } else {
+          UpdateByQueryOutcome outcome =
+              renameTagPrefix(
+                  "updateGlossaryTermByFqnPrefix",
+                  indices,
+                  prefixQuery,
+                  UPDATE_GLOSSARY_TERM_TAG_FQN_BY_PREFIX_SCRIPT,
+                  Pair.of(oldFqnPrefix, newFqnPrefix));
+          LOG.info(
+              "Successfully updated glossary term FQN for index: {}, updated: {}",
+              indexName,
+              outcome.updatedDocuments());
+        }
+      } catch (IOException | RuntimeException e) {
+        SearchIndexRetryQueue.enqueue(
+            null,
+            newFqnPrefix,
+            SearchIndexRetryQueue.failureReason("updateGlossaryTermByFqnPrefix", e));
+        LOG.error("Error while updating glossary term FQN: {}", e.getMessage(), e);
       }
-
-      Map<String, JsonData> params =
-          Map.of(
-              "oldParentFQN", JsonData.of(oldFqnPrefix),
-              "newParentFQN", JsonData.of(newFqnPrefix));
-
-      UpdateByQueryRequest request =
-          UpdateByQueryRequest.of(
-              req ->
-                  req.index(indices)
-                      .query(prefixQuery)
-                      .conflicts(Conflicts.Proceed)
-                      .script(
-                          s ->
-                              s.inline(
-                                  i ->
-                                      i.lang(
-                                              l ->
-                                                  l.builtin(
-                                                      os.org.opensearch.client.opensearch._types
-                                                          .BuiltinScriptLanguage.Painless))
-                                          .source(UPDATE_GLOSSARY_TERM_TAG_FQN_BY_PREFIX_SCRIPT)
-                                          .params(params)))
-                      .refresh(Refresh.True));
-
-      UpdateByQueryOutcome outcome =
-          runReconciled(
-              "updateGlossaryTermByFqnPrefix",
-              request,
-              UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldFqnPrefix, newFqnPrefix));
-
-      LOG.info(
-          "Successfully updated glossary term FQN for index: {}, updated: {}",
-          indexName,
-          outcome.updatedDocuments());
-
-    } catch (Exception e) {
-      SearchIndexRetryQueue.enqueue(
-          null,
-          newFqnPrefix,
-          SearchIndexRetryQueue.failureReason("updateGlossaryTermByFqnPrefix", e));
-      LOG.error("Error while updating glossary term FQN: {}", e.getMessage(), e);
+    } else {
+      LOG.error("OpenSearch client is not available. Cannot update glossary term by FQN prefix.");
     }
   }
 
   @Override
   public void updateClassificationTagByFqnPrefix(
       String indexName, String oldFqnPrefix, String newFqnPrefix, String prefixFieldCondition) {
-    if (!isClientAvailable) {
+    if (isClientAvailable) {
+      try {
+        UpdateByQueryOutcome outcome =
+            renameTagPrefix(
+                "updateClassificationTagByFqnPrefix",
+                List.of(Entity.getSearchRepository().getIndexOrAliasName(indexName)),
+                tagPrefixQuery(prefixFieldCondition, oldFqnPrefix),
+                UPDATE_CLASSIFICATION_TAG_FQN_BY_PREFIX_SCRIPT,
+                Pair.of(oldFqnPrefix, newFqnPrefix));
+        LOG.info(
+            "Successfully updated classification tag FQN for index: {}, updated: {}",
+            indexName,
+            outcome.updatedDocuments());
+      } catch (IOException | RuntimeException e) {
+        SearchIndexRetryQueue.enqueue(
+            null,
+            newFqnPrefix,
+            SearchIndexRetryQueue.failureReason("updateClassificationTagByFqnPrefix", e));
+        LOG.error("Error while updating classification tag FQN: {}", e.getMessage(), e);
+      }
+    } else {
       LOG.error(
           "OpenSearch client is not available. Cannot update classification tag by FQN prefix.");
-      return;
     }
+  }
 
-    try {
-      Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldFqnPrefix)));
-
-      Map<String, JsonData> params =
-          Map.of(
-              "oldParentFQN", JsonData.of(oldFqnPrefix),
-              "newParentFQN", JsonData.of(newFqnPrefix));
-
-      UpdateByQueryRequest request =
-          UpdateByQueryRequest.of(
-              req ->
-                  req.index(Entity.getSearchRepository().getIndexOrAliasName(indexName))
-                      .query(prefixQuery)
-                      .conflicts(Conflicts.Proceed)
-                      .script(
-                          s ->
-                              s.inline(
-                                  i ->
-                                      i.lang(
-                                              l ->
-                                                  l.builtin(
-                                                      os.org.opensearch.client.opensearch._types
-                                                          .BuiltinScriptLanguage.Painless))
-                                          .source(UPDATE_CLASSIFICATION_TAG_FQN_BY_PREFIX_SCRIPT)
-                                          .params(params)))
-                      .refresh(Refresh.True));
-
-      UpdateByQueryOutcome outcome =
-          runReconciled(
-              "updateClassificationTagByFqnPrefix",
-              request,
-              UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldFqnPrefix, newFqnPrefix));
-
-      LOG.info(
-          "Successfully updated classification tag FQN for index: {}, updated: {}",
-          indexName,
-          outcome.updatedDocuments());
-
-    } catch (Exception e) {
-      SearchIndexRetryQueue.enqueue(
-          null,
-          newFqnPrefix,
-          SearchIndexRetryQueue.failureReason("updateClassificationTagByFqnPrefix", e));
-      LOG.error("Error while updating classification tag FQN: {}", e.getMessage(), e);
-    }
+  /**
+   * Runs a tag rename {@code script} on the documents {@code selection} matches in {@code
+   * indices}, renaming the left FQN prefix of {@code renaming} to its right one, and runs it again
+   * after version conflicts when running it twice is safe.
+   */
+  private UpdateByQueryOutcome renameTagPrefix(
+      String operation,
+      List<String> indices,
+      Query selection,
+      String script,
+      Pair<String, String> renaming)
+      throws IOException {
+    Map<String, JsonData> params =
+        Map.of(
+            "oldParentFQN", JsonData.of(renaming.getLeft()),
+            "newParentFQN", JsonData.of(renaming.getRight()));
+    UpdateByQueryRequest request =
+        UpdateByQueryRequest.of(
+            req ->
+                req.index(indices)
+                    .query(selection)
+                    .conflicts(Conflicts.Proceed)
+                    .script(
+                        s ->
+                            s.inline(
+                                i ->
+                                    i.lang(
+                                            l ->
+                                                l.builtin(
+                                                    os.org.opensearch.client.opensearch._types
+                                                        .BuiltinScriptLanguage.Painless))
+                                        .source(script)
+                                        .params(params)))
+                    .refresh(Refresh.True));
+    return runReconciled(
+        operation,
+        request,
+        UpdateByQueryReconciler.prefixRenameIsReplaySafe(renaming.getLeft(), renaming.getRight()));
   }
 
   @Override

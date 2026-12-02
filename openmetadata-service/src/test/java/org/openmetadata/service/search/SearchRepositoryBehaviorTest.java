@@ -1670,8 +1670,11 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchRepository.ACCESS_FIELD_COPIES), any(Pair.class), updateCaptor.capture());
+        .updateChildrenHoldingAny(
+            eq(SearchRepository.ACCESS_FIELD_COPIES),
+            eq(List.of("tags.tagFQN", "policyTags")),
+            eq("Glossary.Term"),
+            updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> propagated = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagAdded");
     assertEquals(TagLabel.LabelType.DERIVED, propagated.getFirst().getLabelType());
@@ -1699,15 +1702,18 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> updateCaptor =
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
-        .updateChildren(
-            eq(SearchRepository.ACCESS_FIELD_COPIES), any(Pair.class), updateCaptor.capture());
+        .updateChildrenHoldingAny(
+            eq(SearchRepository.ACCESS_FIELD_COPIES),
+            eq(List.of("tags.tagFQN", "policyTags")),
+            eq("Glossary.Term"),
+            updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> deleted = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagDeleted");
     assertEquals(TagLabel.LabelType.DERIVED, deleted.getFirst().getLabelType());
   }
 
   @Test
-  void propagateCertificationTagsUpdatesDataAssetsForCertificationTags() {
+  void propagateCertificationTagsUpdatesDataAssetsAndPipelineRunsForCertificationTags() {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())
         .thenReturn(new EntityReference().withFullyQualifiedName("Certification"));
@@ -1720,7 +1726,10 @@ class SearchRepositoryBehaviorTest {
         Entity.TAG, tag, changeDescription(List.of(), List.of(), List.of()));
 
     verify(searchClient)
-        .updateChildren(eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), any(Pair.class), any(Pair.class));
+        .updateChildren(
+            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS + ",pipelineStatus"),
+            any(Pair.class),
+            any(Pair.class));
   }
 
   @Test
@@ -1817,7 +1826,9 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, String>> keyCaptor = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), keyCaptor.capture(), any(Pair.class));
+            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS + ",pipelineStatus"),
+            keyCaptor.capture(),
+            any(Pair.class));
     assertEquals("Certification.Gold", keyCaptor.getValue().getRight());
   }
 
@@ -1934,7 +1945,9 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, String>> keyCaptor = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS), keyCaptor.capture(), any(Pair.class));
+            eq(SearchClient.DATA_ASSET_SEARCH_ALIAS + ",pipelineStatus"),
+            keyCaptor.capture(),
+            any(Pair.class));
     assertEquals("OldName", keyCaptor.getValue().getRight());
   }
 
@@ -1975,9 +1988,10 @@ class SearchRepositoryBehaviorTest {
     repository.deleteEntityIndex(tag);
 
     verify(searchClient)
-        .updateChildren(
+        .updateChildrenHoldingAny(
             SearchRepository.ACCESS_FIELD_COPIES,
-            new org.apache.commons.lang3.tuple.ImmutablePair<>("tags.tagFQN", "Glossary.Revenue"),
+            List.of("tags.tagFQN", "policyTags"),
+            "Glossary.Revenue",
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 SearchClient.REMOVE_TAGS_CHILDREN_SCRIPT, Map.of("fqn", "Glossary.Revenue")));
   }
