@@ -456,5 +456,60 @@ test.describe.serial(
         )
       ).toBeVisible();
     });
+
+    // ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups
+    test('Architecture Layer overlay tags nodes with their configured layer', async ({
+      page,
+    }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const settingsUrl = '/api/v1/system/settings/lineageSettings';
+      const stored = await (await apiContext.get(settingsUrl)).json();
+      const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
+      const topicFqn = topic.entityResponseData.fullyQualifiedName ?? '';
+
+      try {
+        // The table feeds the topic, which sits two layers later: a skipped layer.
+        await apiContext.put('/api/v1/system/settings', {
+          data: {
+            config_type: 'lineageSettings',
+            config_value: {
+              ...stored.config_value,
+              architectureLayers: [
+                { name: 'bronze', fqnPatterns: [tableFqn] },
+                { name: 'silver', fqnPatterns: ['pw-no-such-asset.*'] },
+                { name: 'gold', fqnPatterns: [topicFqn] },
+              ],
+            },
+          },
+        });
+
+        // The layers are read when the app loads.
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await visitLineageTab(page);
+
+        await page.getByTestId('lineage-layer-btn').click();
+        const architectureLayer = page.getByTestId(
+          'lineage-layer-architecture-btn'
+        );
+        await architectureLayer.click();
+        await expect(architectureLayer).toHaveAttribute('data-selected');
+        await clickOutside(page);
+
+        await expect(
+          page
+            .getByTestId(`lineage-node-${tableFqn}`)
+            .getByTestId('architecture-layer-tag')
+        ).toHaveText('bronze');
+        await expect(
+          page
+            .getByTestId(`lineage-node-${topicFqn}`)
+            .getByTestId('architecture-layer-tag')
+        ).toHaveText('gold');
+      } finally {
+        await apiContext.put('/api/v1/system/settings', { data: stored });
+        await afterAction();
+      }
+    });
   }
 );
