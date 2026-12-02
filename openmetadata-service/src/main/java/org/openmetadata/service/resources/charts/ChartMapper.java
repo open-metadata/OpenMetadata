@@ -1,9 +1,12 @@
 package org.openmetadata.service.resources.charts;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.util.EntityUtil.getEntityReferences;
 
+import java.util.List;
 import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.entity.data.Chart;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.mapper.EntityMapper;
 import org.openmetadata.service.util.EntityUtil;
@@ -16,6 +19,13 @@ public class ChartMapper implements EntityMapper<Chart, CreateChart> {
         .withChartType(create.getChartType())
         .withSourceUrl(create.getSourceUrl())
         .withSourceHash(create.getSourceHash())
-        .withDashboards(getEntityReferences(Entity.DASHBOARD, create.getDashboards()));
+        .withDashboards(dashboards(create.getDashboards()));
+  }
+
+  /** Null when the request names no dashboards, so an update keeps the chart's links. */
+  private static List<EntityReference> dashboards(List<String> fullyQualifiedNames) {
+    return fullyQualifiedNames == null
+        ? null
+        : listOrEmpty(getEntityReferences(Entity.DASHBOARD, fullyQualifiedNames));
   }
 }
