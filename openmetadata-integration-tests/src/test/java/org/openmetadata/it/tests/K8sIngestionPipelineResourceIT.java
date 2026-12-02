@@ -27,11 +27,15 @@ import io.kubernetes.client.openapi.models.V1ConfigMap;
 import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobList;
 import io.kubernetes.client.openapi.models.V1JobList;
+import io.kubernetes.client.openapi.models.V1OwnerReference;
+import io.kubernetes.client.openapi.models.V1Pod;
 import io.kubernetes.client.util.Config;
 import java.io.StringReader;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
@@ -165,15 +169,40 @@ public class K8sIngestionPipelineResourceIT {
     return client.getHttpClient().execute(HttpMethod.POST, path, null, IngestionPipeline.class);
   }
 
-  private List<String> podPhases(String sanitizedPipelineName) throws ApiException {
+  private List<V1Pod> pipelinePods(String sanitizedPipelineName) throws ApiException {
     return coreApi
         .listNamespacedPod(K8S_NAMESPACE)
         .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
         .execute()
-        .getItems()
-        .stream()
-        .map(pod -> pod.getStatus() == null ? null : pod.getStatus().getPhase())
-        .toList();
+        .getItems();
+  }
+
+  /**
+   * Pods of the pipeline that lost their Job and are not being deleted. A deleted pod still pulling
+   * its image stays listed until the pull ends, so the deletion mark is what shows it will stop.
+   */
+  private long orphanedPods(String sanitizedPipelineName) throws ApiException {
+    Set<String> jobNames =
+        batchApi
+            .listNamespacedJob(K8S_NAMESPACE)
+            .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
+            .execute()
+            .getItems()
+            .stream()
+            .filter(job -> job.getMetadata().getDeletionTimestamp() == null)
+            .map(job -> job.getMetadata().getName())
+            .collect(Collectors.toSet());
+    return pipelinePods(sanitizedPipelineName).stream()
+        .filter(pod -> pod.getMetadata().getDeletionTimestamp() == null)
+        .filter(pod -> !ownedByAnyJob(pod, jobNames))
+        .count();
+  }
+
+  private static boolean ownedByAnyJob(V1Pod pod, Set<String> jobNames) {
+    List<V1OwnerReference> owners = pod.getMetadata().getOwnerReferences();
+    return owners != null
+        && owners.stream()
+            .anyMatch(owner -> "Job".equals(owner.getKind()) && jobNames.contains(owner.getName()));
   }
 
   private PipelineServiceClientResponse killPipeline(IngestionPipeline pipeline)
@@ -392,10 +421,11 @@ public class K8sIngestionPipelineResourceIT {
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
         .ignoreExceptions()
-        .until(() -> !podPhases(sanitizedName).isEmpty());
+        .until(() -> !pipelinePods(sanitizedName).isEmpty());
 
     PipelineServiceClientResponse response = killPipeline(pipeline);
     assertEquals(200, response.getCode());
+    assertTrue(response.getReason().startsWith("Killed 1 running job(s)"));
 
     // Verify jobs are deleted or no longer active
     Awaitility.await()
@@ -417,15 +447,12 @@ public class K8sIngestionPipelineResourceIT {
                               && job.getStatus().getActive() > 0);
             });
 
-    // The killed run's pod must stop too, not keep running without its Job
+    // The killed run's pod is deleted with its Job instead of running on without an owner
     Awaitility.await()
-        .atMost(90, TimeUnit.SECONDS)
+        .atMost(60, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
         .ignoreExceptions()
-        .until(
-            () ->
-                podPhases(sanitizedName).stream()
-                    .noneMatch(phase -> "Pending".equals(phase) || "Running".equals(phase)));
+        .until(() -> orphanedPods(sanitizedName) == 0);
 
     LOG.info("Pipeline kill tested successfully with K8s backend");
   }
