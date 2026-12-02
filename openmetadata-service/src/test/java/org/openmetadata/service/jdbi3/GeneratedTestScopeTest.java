@@ -116,6 +116,43 @@ class GeneratedTestScopeTest {
     }
   }
 
+  @Test
+  void aChangeToAnyOneOfTheFourFrozenParametersIsRefused() {
+    UUID definition = UUID.randomUUID();
+    for (String name : List.of("sqlExpression", "strategy", "operator", "threshold")) {
+      TestCase original = counted(definition, "0");
+      TestCase updated = counted(definition, "0");
+      updated.getParameterValues().stream()
+          .filter(value -> name.equals(value.getName()))
+          .forEach(value -> value.setValue("changed"));
+      BadRequestException e =
+          assertThrows(
+              BadRequestException.class,
+              () -> GeneratedTestScope.requireUnchanged(original, updated),
+              name);
+      assertEquals(GeneratedTestScope.FROM_A_SHAPE, e.getMessage(), name);
+    }
+  }
+
+  @Test
+  void theSameFourParametersAreAcceptedUnchanged() {
+    UUID definition = UUID.randomUUID();
+    assertDoesNotThrow(
+        () ->
+            GeneratedTestScope.requireUnchanged(
+                counted(definition, "0"), counted(definition, "0").withDescription("words")));
+  }
+
+  private static TestCase counted(final UUID definition, final String threshold) {
+    return generated(definition, "SELECT 1")
+        .withParameterValues(
+            List.of(
+                new TestCaseParameterValue().withName("sqlExpression").withValue("SELECT 1"),
+                new TestCaseParameterValue().withName("strategy").withValue("COUNT"),
+                new TestCaseParameterValue().withName("operator").withValue("<="),
+                new TestCaseParameterValue().withName("threshold").withValue(threshold)));
+  }
+
   private static TestCase plain(final UUID definition, final String statement) {
     return new TestCase()
         .withEntityLink("<#E::table::svc.db.schema.t>")

@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.data.OntologyShapeCheck;
@@ -51,6 +52,7 @@ import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TestCaseProposal;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -65,7 +67,9 @@ import org.openmetadata.service.ontology.OntologyCheckReconciliation.Held;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Proposed;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Refused;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.ReplaceTask;
+import org.openmetadata.service.ontology.OntologyCheckReconciliation.RestoreTest;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.TaskState;
+import org.openmetadata.service.ontology.OntologyCheckReconciliation.TestState;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.UpdateTest;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Wanted;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Write;
@@ -102,6 +106,7 @@ public final class OntologyCheckReconciler {
   private static final String NAME_PREFIX = "shapeCheck_";
   private static final int NAME_IDENTITY_LENGTH = 16;
   private static final int NAME_SUFFIX_LENGTH = 8;
+  private static final String DELETE_AS = WorkflowEventConsumer.GOVERNANCE_BOT;
 
   private final CollectionDAO dao;
   private final OntologyConceptBindingStore store;
@@ -151,14 +156,14 @@ public final class OntologyCheckReconciler {
   }
 
   /** What one class compiled to, with what a task or a test needs to be written from it. */
-  private record Planned(
+  record Planned(
       Wanted wanted,
       Generated generated,
       EntityReference classReference,
       EntityReference shapeReference,
       URI classIri) {}
 
-  private record Found(Compiled decision, Map<String, Planned> byIdentity) {}
+  record Found(Compiled decision, Map<String, Planned> byIdentity) {}
 
   Outcome run(final UUID ontologyId, final Scope scope, final String user) {
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
@@ -208,13 +213,24 @@ public final class OntologyCheckReconciler {
             new Held(
                 test.getId(),
                 by.getClass_().getId(),
+                test.getName(),
                 by.getIdentity(),
                 by.getContentDigest(),
                 bindings(by.getReadBindings()),
-                Boolean.TRUE.equals(test.getDeleted())));
+                testState(test)));
       }
     }
     return held;
+  }
+
+  /** The reconcile deletes as the governance bot, so a delete by anyone else is a person's. */
+  private static TestState testState(final TestCase test) {
+    if (!Boolean.TRUE.equals(test.getDeleted())) {
+      return TestState.LIVE;
+    }
+    return DELETE_AS.equals(test.getUpdatedBy())
+        ? TestState.DELETED_BY_RECONCILE
+        : TestState.DELETED_BY_PERSON;
   }
 
   private Map<UUID, Proposed> suggestions() {
@@ -236,7 +252,8 @@ public final class OntologyCheckReconciler {
                           by.getIdentity(),
                           by.getContentDigest(),
                           bindings(by.getReadBindings()),
-                          stateOf(task)));
+                          stateOf(task),
+                          proposal.getTestCase().getName()));
                 });
       }
     }
@@ -256,6 +273,7 @@ public final class OntologyCheckReconciler {
     return switch (task.getStatus()) {
       case Open, InProgress, Pending -> TaskState.OPEN;
       case Rejected -> TaskState.REJECTED;
+      case Approved, Completed -> TaskState.APPROVED;
       default -> TaskState.OTHER;
     };
   }
@@ -350,8 +368,13 @@ public final class OntologyCheckReconciler {
   // ---- the compile -------------------------------------------------------------------------
 
   private Found compile(final UUID ontologyId, final Release active, final UUID classId) {
+    return attempt(classId, () -> compiled(ontologyId, active, classId));
+  }
+
+  /** Runs one compile, and turns a refusal or a failure into an answer that changes nothing. */
+  static Found attempt(final UUID classId, final Supplier<Found> compile) {
     try {
-      return compiled(ontologyId, active, classId);
+      return compile.get();
     } catch (final WebApplicationException refusal) {
       LOG.warn(
           "[OntologyChecks] The compile of class {} was refused, so nothing changes for it: {}",
@@ -425,7 +448,7 @@ public final class OntologyCheckReconciler {
       final Map<UUID, Found> found,
       final Map<UUID, Held> tests,
       final Map<UUID, Proposed> tasks) {
-    final int[] counts = new int[6];
+    final int[] counts = new int[7];
     for (final Write write : writes) {
       try {
         switch (write) {
@@ -447,8 +470,12 @@ public final class OntologyCheckReconciler {
             counts[3]++;
           }
           case DeleteTest delete -> {
-            deleteTest(user, delete.testId());
+            deleteTest(delete.testId());
             counts[4]++;
+          }
+          case RestoreTest restore -> {
+            restoreTest(restore.testId());
+            counts[6]++;
           }
         }
       } catch (final RuntimeException failed) {
@@ -459,7 +486,8 @@ public final class OntologyCheckReconciler {
     found.values().stream()
         .filter(one -> one.decision() instanceof Refused)
         .forEach(one -> counts[5]++);
-    return new Outcome(counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
+    return new Outcome(
+        counts[0], counts[1], counts[2], counts[3] + counts[6], counts[4], counts[5]);
   }
 
   private static Planned planned(
@@ -583,10 +611,17 @@ public final class OntologyCheckReconciler {
         user);
   }
 
-  private void deleteTest(final String user, final UUID testId) {
+  /** Deletes as the governance bot, which is how a later run tells this delete from a person's. */
+  private void deleteTest(final UUID testId) {
     final TestCaseRepository tests =
         (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
-    tests.delete(user, testId, false, false);
+    tests.delete(DELETE_AS, testId, false, false);
+  }
+
+  private void restoreTest(final UUID testId) {
+    final TestCaseRepository tests =
+        (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    tests.restoreEntity(DELETE_AS, testId);
   }
 
   // ---- who is asked ------------------------------------------------------------------------
@@ -628,15 +663,13 @@ public final class OntologyCheckReconciler {
     }
     final ChangeActor actor = ChangeActor.user(name, null);
     final ResourceContext<?> resource = new ResourceContext<>(Entity.TABLE, table.getId(), null);
-    for (final MetadataOperation operation :
-        List.of(MetadataOperation.CREATE_TESTS, MetadataOperation.EDIT_ALL)) {
-      try {
-        authorizer.authorizeActor(actor, new OperationContext(Entity.TABLE, operation), resource);
-        return true;
-      } catch (final AuthorizationException denied) {
-        LOG.debug("[OntologyChecks] {} may not {} on {}", name, operation, table.getId());
-      }
+    try {
+      authorizer.authorizeActor(
+          actor, new OperationContext(Entity.TABLE, MetadataOperation.CREATE_TESTS), resource);
+      return true;
+    } catch (final AuthorizationException denied) {
+      LOG.debug("[OntologyChecks] {} may not create tests on {}", name, table.getId());
+      return false;
     }
-    return false;
   }
 }

@@ -14,6 +14,7 @@
 package org.openmetadata.service.ontology;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,37 +56,57 @@ final class OntologyCheckReconciliation {
   /** The compile refused, so nothing can be said about the class. */
   record Refused(String reason) implements Compiled {}
 
+  /** Whether a test case is live, and who deleted it when it is not. */
+  enum TestState {
+    LIVE,
+    DELETED_BY_PERSON,
+    DELETED_BY_RECONCILE
+  }
+
   /** A test case that was generated from a check. */
   record Held(
       UUID id,
       UUID classId,
+      String name,
       String identity,
       String digest,
       List<Binding> readBindings,
-      boolean deleted) {}
+      TestState state) {
+    boolean live() {
+      return state == TestState.LIVE;
+    }
+  }
 
   /** Where a suggestion task of a check stands. */
   enum TaskState {
     OPEN,
     REJECTED,
+    APPROVED,
     OTHER
   }
 
-  /** A suggestion task that proposes a check. */
+  /**
+   * A suggestion task that proposes a check. {@code testName} is the name of the test the proposal
+   * creates, which is how an approved task finds the test it made.
+   */
   record Proposed(
       UUID id,
       UUID classId,
       String identity,
       String digest,
       List<Binding> readBindings,
-      TaskState state) {}
+      TaskState state,
+      String testName) {}
 
   /** One write the reconcile makes. */
-  sealed interface Write permits UpdateTest, DeleteTest, ReplaceTask, CancelTask, CreateTask {}
+  sealed interface Write
+      permits UpdateTest, DeleteTest, RestoreTest, ReplaceTask, CancelTask, CreateTask {}
 
   record UpdateTest(UUID testId, UUID classId, String identity) implements Write {}
 
   record DeleteTest(UUID testId) implements Write {}
+
+  record RestoreTest(UUID testId) implements Write {}
 
   record ReplaceTask(UUID taskId, UUID classId, String identity) implements Write {}
 
@@ -133,7 +154,7 @@ final class OntologyCheckReconciliation {
       }
     }
     tests.stream()
-        .filter(test -> !test.deleted() && !wanted.contains(test.identity()))
+        .filter(test -> test.live() && !wanted.contains(test.identity()))
         .forEach(test -> writes.add(new DeleteTest(test.id())));
     tasks.stream()
         .filter(task -> task.state() == TaskState.OPEN && !claimed.contains(task.id()))
@@ -147,7 +168,7 @@ final class OntologyCheckReconciliation {
       return NO_LONGER_CHECKED;
     }
     final boolean tested =
-        tests.stream().anyMatch(test -> !test.deleted() && test.identity().equals(task.identity()));
+        tests.stream().anyMatch(test -> test.live() && test.identity().equals(task.identity()));
     return tested ? ALREADY_TESTED : ANOTHER_OPEN;
   }
 
@@ -157,13 +178,10 @@ final class OntologyCheckReconciliation {
       final List<Held> tests,
       final List<Proposed> tasks,
       final Set<UUID> claimed) {
-    final List<Held> mine =
-        tests.stream().filter(test -> test.identity().equals(check.identity())).toList();
-    final List<Held> live = mine.stream().filter(test -> !test.deleted()).toList();
+    final List<Held> mine = byId(tests.stream().filter(t -> t.identity().equals(check.identity())));
+    final List<Held> live = mine.stream().filter(Held::live).toList();
     if (!live.isEmpty()) {
-      return changed(check, live.getFirst().digest(), live.getFirst().readBindings())
-          ? List.of(new UpdateTest(live.getFirst().id(), classId, check.identity()))
-          : List.of();
+      return keepOne(classId, check, live);
     }
     final List<Proposed> open =
         tasks.stream()
@@ -176,21 +194,74 @@ final class OntologyCheckReconciliation {
           ? List.of(new ReplaceTask(open.getFirst().id(), classId, check.identity()))
           : List.of();
     }
-    return alreadyAnswered(check, mine, tasks)
-        ? List.of()
-        : List.of(new CreateTask(classId, check.identity()));
+    final Set<String> personAnswered = answeredByPerson(check, mine, tasks, tests);
+    if (personAnswered.contains(check.digest()) || rejectedWith(check, tasks)) {
+      return List.of();
+    }
+    final List<Held> reconcileDeleted =
+        mine.stream().filter(test -> test.state() == TestState.DELETED_BY_RECONCILE).toList();
+    if (personAnswered.isEmpty() && !reconcileDeleted.isEmpty()) {
+      return restore(classId, check, reconcileDeleted.getFirst());
+    }
+    return List.of(new CreateTask(classId, check.identity()));
   }
 
-  /** A person rejected this content, or deleted the test generated from it. */
-  private static boolean alreadyAnswered(
-      final Wanted check, final List<Held> mine, final List<Proposed> tasks) {
-    return mine.stream().anyMatch(test -> test.deleted() && test.digest().equals(check.digest()))
-        || tasks.stream()
-            .anyMatch(
-                task ->
-                    task.identity().equals(check.identity())
-                        && task.state() == TaskState.REJECTED
-                        && task.digest().equals(check.digest()));
+  /** Keeps the live test with the lowest id, updates it when it is stale, and deletes the rest. */
+  private static List<Write> keepOne(
+      final UUID classId, final Wanted check, final List<Held> live) {
+    final Held kept = live.getFirst();
+    final List<Write> writes = new ArrayList<>();
+    if (changed(check, kept.digest(), kept.readBindings())) {
+      writes.add(new UpdateTest(kept.id(), classId, check.identity()));
+    }
+    live.stream().skip(1).forEach(extra -> writes.add(new DeleteTest(extra.id())));
+    return writes;
+  }
+
+  private static List<Write> restore(final UUID classId, final Wanted check, final Held deleted) {
+    final List<Write> writes = new ArrayList<>();
+    writes.add(new RestoreTest(deleted.id()));
+    if (changed(check, deleted.digest(), deleted.readBindings())) {
+      writes.add(new UpdateTest(deleted.id(), classId, check.identity()));
+    }
+    return writes;
+  }
+
+  /** The tests of one identity, lowest id first, so two servers choose the same one. */
+  private static List<Held> byId(final java.util.stream.Stream<Held> tests) {
+    return tests.sorted(Comparator.comparing(test -> test.id().toString())).toList();
+  }
+
+  /**
+   * The digests of what a person deleted for this check: a test they soft deleted, and an approved
+   * task whose test has no row left, which a hard delete leaves behind.
+   */
+  private static Set<String> answeredByPerson(
+      final Wanted check,
+      final List<Held> mine,
+      final List<Proposed> tasks,
+      final List<Held> allTests) {
+    final Set<String> names = new HashSet<>();
+    allTests.forEach(test -> names.add(test.name()));
+    final Set<String> digests = new HashSet<>();
+    mine.stream()
+        .filter(test -> test.state() == TestState.DELETED_BY_PERSON)
+        .forEach(test -> digests.add(test.digest()));
+    tasks.stream()
+        .filter(task -> task.identity().equals(check.identity()))
+        .filter(task -> task.state() == TaskState.APPROVED && !names.contains(task.testName()))
+        .forEach(task -> digests.add(task.digest()));
+    return digests;
+  }
+
+  /** A person rejected this content. */
+  private static boolean rejectedWith(final Wanted check, final List<Proposed> tasks) {
+    return tasks.stream()
+        .anyMatch(
+            task ->
+                task.identity().equals(check.identity())
+                    && task.state() == TaskState.REJECTED
+                    && task.digest().equals(check.digest()));
   }
 
   private static boolean changed(
