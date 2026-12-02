@@ -168,11 +168,12 @@ const moduleKey = (id: string) =>
  * package in them with the import chain that brought it in), each page chunk,
  * and the chunk and module graphs (static imports only) for
  * `yarn bundle:check` and `yarn bundle:runtime`. Kept outside dist so it never
- * ships.
+ * ships. Runs in `writeBundle`, after Vite has dropped CSS-only chunks and
+ * injected preload lists, so every chunk and byte count matches dist.
  */
 export const bundleGraphReport = (): Plugin => ({
   name: 'bundle-graph-report',
-  generateBundle(_opts, bundle) {
+  writeBundle(_opts, bundle) {
     const chunks = Object.values(bundle).flatMap((file) =>
       file.type === 'chunk' ? [file] : []
     );

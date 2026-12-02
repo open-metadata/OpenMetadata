@@ -96,6 +96,25 @@ test('a route costs its static chunk closure minus the startup bundle', () => {
   });
 });
 
+test('an import of a chunk that was never written counts nothing', () => {
+  // A CSS-only chunk Vite removed after the import list was taken.
+  const withDroppedChunk = {
+    ...graph,
+    chunks: {
+      ...graph.chunks,
+      'assets/user.js': {
+        ...graph.chunks['assets/user.js'],
+        imports: ['assets/shell.js', 'assets/user-styles.js'],
+      },
+    },
+  };
+
+  assert.deepEqual(routeCost(withDroppedChunk, 'assets/user.js'), {
+    files: ['assets/user.js'],
+    bytes: 50,
+  });
+});
+
 test('the import chain is the shortest static path, or undefined', () => {
   const modules = {
     a: ['b', 'c'],

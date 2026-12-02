@@ -70,20 +70,20 @@ const ROUTE_FIRST_VIEW_BROTLI_BYTES = {
 // and the import chain that reaches each.
 // ADR:2026-12-02-ui-routes-carry-a-byte-budget-and-heavy-libraries-a-reach-allowlist
 const ROUTE_BEYOND_BOOT_BYTES = {
-  // 451919 bytes, 25 chunks.
-  'src/pages/MyDataPage/MyDataPage.component.tsx': 480 * 1024,
-  // 1926675 bytes, 156 chunks.
-  'src/pages/ExplorePage/ExplorePageV1.component.tsx': 2020 * 1024,
-  // 1834613 bytes, 221 chunks.
-  'src/pages/TableDetailsPageV1/TableDetailsPageV1.tsx': 1920 * 1024,
-  // 2078668 bytes, 223 chunks.
-  'src/pages/DatabaseDetailsPage/DatabaseDetailsPage.tsx': 2180 * 1024,
-  // 3362676 bytes, 294 chunks.
-  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 3520 * 1024,
-  // 2508181 bytes, 222 chunks.
-  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2630 * 1024,
-  // 1493807 bytes, 184 chunks.
-  'src/pages/UserPage/UserPage.component.tsx': 1570 * 1024,
+  // 462117 bytes, 25 chunks.
+  'src/pages/MyDataPage/MyDataPage.component.tsx': 490 * 1024,
+  // 1982169 bytes, 154 chunks.
+  'src/pages/ExplorePage/ExplorePageV1.component.tsx': 2080 * 1024,
+  // 1988245 bytes, 220 chunks.
+  'src/pages/TableDetailsPageV1/TableDetailsPageV1.tsx': 2080 * 1024,
+  // 2232300 bytes, 222 chunks.
+  'src/pages/DatabaseDetailsPage/DatabaseDetailsPage.tsx': 2340 * 1024,
+  // 3523910 bytes, 293 chunks.
+  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 3690 * 1024,
+  // 2679021 bytes, 221 chunks.
+  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2800 * 1024,
+  // 1572472 bytes, 183 chunks.
+  'src/pages/UserPage/UserPage.component.tsx': 1650 * 1024,
 };
 // Libraries too heavy for any page that does not need them up front: only the
 // pages listed may load them through static imports; every other page must
@@ -255,6 +255,16 @@ if (!existsSync(bundleGraphPath)) {
   );
 }
 const bundleGraph = JSON.parse(readFileSync(bundleGraphPath, 'utf8'));
+const staleChunks = Object.keys(bundleGraph.chunks).filter(
+  (fileName) => !existsSync(path.join(distDirectory, fileName))
+);
+if (staleChunks.length > 0) {
+  throw new Error(
+    `Bundle graph report lists chunks missing from dist (${staleChunks
+      .slice(0, 3)
+      .join(', ')}). Run \`yarn build\` to regenerate both.`
+  );
+}
 const allowedBootPackages = new Set(
   JSON.parse(readFileSync(bootPackagesPath, 'utf8'))
 );

@@ -19,8 +19,9 @@ check, the next static import puts them back.
 ## Decision
 - The `bundle-graph-report` build plugin also writes the chunk graph (each JS chunk's static chunk
   imports, minified bytes and modules) and the module graph (each module's static imports) to
-  `node_modules/.cache/bundle-graph.json`. It runs on every production build; it costs under a
-  second.
+  `node_modules/.cache/bundle-graph.json`. It runs in `writeBundle`, so the chunks and byte counts
+  are those of the files in `dist` (in `generateBundle`, Vite has not yet dropped CSS-only chunks
+  or injected preload lists). It runs on every production build; it costs under a second.
 - A route's cost is the minified bytes of its page chunk's static chunk closure minus the
   bootstrap's. MyData, Explore, Table, Database and Service details, Glossary and the user profile
   each carry a budget about 7 % above the measured cost, rounded up to 10 KiB. A route over budget
