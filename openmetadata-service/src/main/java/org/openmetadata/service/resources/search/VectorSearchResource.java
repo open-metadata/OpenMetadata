@@ -98,9 +98,8 @@ public class VectorSearchResource {
       // fail-closed LOWER_BOUND query compiled from the unified RowPredicate AST
       // (ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast) so HNSW traversal avoids
       // unauthorized neighbors. Retain the batched ViewPermissionFilter check on the final page
-      // until ancestor owner propagation (SearchRepository.propagateToEntityChildren) and
-      // parent-owner authorization sets (ResourceContext.getOwners for GlossaryTerm/DataProduct)
-      // are also materialized and restamped on chunk documents.
+      // because parent domain and owner changes propagate to entity indices independently of
+      // chunk restamping. Some entity types also authorize against additional parent owners.
       VectorSearchResponse response =
           vectorService.search(
               request.query,
@@ -187,8 +186,8 @@ public class VectorSearchResource {
 
   /**
    * Batched canonical authorization check on the final returned page
-   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads): catches stale inherited
-   * owners not yet propagated to chunk docs and parent-owner denies resolved by {@code
+   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads): checks current inherited
+   * domains and owners, including parent-owner denies resolved by {@code
    * ResourceContext.getOwners()}.
    */
   private List<Map<String, Object>> viewableHits(

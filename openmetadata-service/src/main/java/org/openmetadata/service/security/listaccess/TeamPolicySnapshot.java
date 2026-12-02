@@ -39,7 +39,7 @@ final class TeamPolicySnapshot implements TeamTree {
   private static final int POLICY_PAGE_SIZE = 100;
   private static final int MAX_GENERATIONS = 4;
   private static final int MAX_SUBTREES = 256;
-  // A larger subtree is approximated, and each row it reaches is checked after the query.
+  // SQL can check live membership. Search can omit allowed hits when expansion is incomplete.
   static final int MAX_SUBTREE_TEAMS = 1000;
   static final int MAX_SUBTREE_USERS = 1000;
 
