@@ -94,6 +94,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.CSVExportException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
@@ -1947,7 +1948,7 @@ public class LineageRepository {
       if (requiresExtendedLineageSync(original, updated)) {
         buildExtendedLineage(from, to, updated, original, true);
       }
-      var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
+      var cachedLineage = CacheBundle.getCachedLineage();
       if (cachedLineage != null) {
         cachedLineage.invalidateEdge(from.getId(), to.getId());
       }

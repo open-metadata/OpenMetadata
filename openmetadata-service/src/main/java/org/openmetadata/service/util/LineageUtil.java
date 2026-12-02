@@ -256,11 +256,23 @@ public class LineageUtil {
   }
 
   private static void insertLineage(int count, EntityReference fromRef, EntityReference toRef) {
+    insertLineage(count, null, fromRef, toRef);
+  }
+
+  private static void insertLineage(
+      int count, Integer indirectCount, EntityReference fromRef, EntityReference toRef) {
     // Two assets of one domain or data product give it no edge to itself.
     if (fromRef.getId().equals(toRef.getId())) {
       return;
     }
     if (count > 0) {
+      Integer clampedIndirect =
+          indirectCount == null ? null : Math.max(0, Math.min(indirectCount, count));
+      DependencyType dependencyType =
+          clampedIndirect == null
+              ? null
+              : resolveContainerDependencyType(
+                  LineageDetails.Source.CHILD_ASSETS, null, null, count, clampedIndirect);
       LineageDetails domainLineageDetails =
           new LineageDetails()
               .withCreatedAt(System.currentTimeMillis())
@@ -268,7 +280,9 @@ public class LineageUtil {
               .withCreatedBy(ADMIN_USER_NAME)
               .withUpdatedBy(ADMIN_USER_NAME)
               .withSource(LineageDetails.Source.CHILD_ASSETS)
-              .withAssetEdges(count);
+              .withAssetEdges(count)
+              .withIndirectAssetEdges(clampedIndirect)
+              .withDependencyType(dependencyType);
       Entity.getCollectionDAO()
           .relationshipDAO()
           .insert(
@@ -342,12 +356,33 @@ public class LineageUtil {
     }
   }
 
+  private record EdgeCounts(long total, long indirect) {}
+
+  private static boolean isIndirectLineageJson(String json) {
+    if (nullOrEmpty(json)) {
+      return false;
+    }
+    try {
+      LineageDetails details = JsonUtils.readValue(json, LineageDetails.class);
+      return details != null && details.getDependencyType() == DependencyType.INDIRECT;
+    } catch (Exception e) {
+      LOG.debug("Unable to parse child lineage JSON while counting indirect edges", e);
+      return false;
+    }
+  }
+
   private static void recountDataProductLineage(EntityReference from, EntityReference to) {
-    int count =
-        Entity.getCollectionDAO()
-            .relationshipDAO()
-            .countDataProductsChildAssets(from.getId(), to.getId());
-    storeDataProductCount(from, to, storedLineage(from, to), count);
+    CollectionDAO.EntityRelationshipDAO dao = Entity.getCollectionDAO().relationshipDAO();
+    int count = dao.countDataProductsChildAssets(from.getId(), to.getId());
+    Integer indirectCount = null;
+    if (count > 0) {
+      List<String> childJsons = dao.findDataProductsChildAssetLineageJson(from.getId(), to.getId());
+      if (!nullOrEmpty(childJsons)) {
+        indirectCount =
+            (int) childJsons.stream().filter(LineageUtil::isIndirectLineageJson).count();
+      }
+    }
+    storeDataProductCount(from, to, storedLineage(from, to), count, indirectCount);
   }
 
   /**
@@ -359,30 +394,50 @@ public class LineageUtil {
       UUID entityId, String entityType, Collection<UUID> gained, Collection<UUID> lost) {
     if (!gained.isEmpty() || !lost.isEmpty()) {
       CollectionDAO.EntityRelationshipDAO dao = Entity.getCollectionDAO().relationshipDAO();
-      Map<UUID, Long> downstream =
+      Map<UUID, EdgeCounts> downstream =
           edgesPerDataProduct(dao.findDownstreamDataProducts(entityId, entityType));
-      Map<UUID, Long> upstream =
+      Map<UUID, EdgeCounts> upstream =
           edgesPerDataProduct(dao.findUpstreamDataProducts(entityId, entityType));
       gained.forEach(product -> adjustAgainstNeighbours(product, downstream, upstream, 1));
       lost.forEach(product -> adjustAgainstNeighbours(product, downstream, upstream, -1));
     }
   }
 
-  private static Map<UUID, Long> edgesPerDataProduct(
+  private static Map<UUID, EdgeCounts> edgesPerDataProduct(
       List<CollectionDAO.EntityRelationshipObject> has) {
-    return has.stream()
-        .collect(
-            Collectors.groupingBy(row -> UUID.fromString(row.getFromId()), Collectors.counting()));
+    Map<UUID, long[]> counts = new HashMap<>();
+    for (CollectionDAO.EntityRelationshipObject row : has) {
+      UUID productId = UUID.fromString(row.getFromId());
+      long[] pair = counts.computeIfAbsent(productId, ignored -> new long[2]);
+      pair[0] += 1;
+      if (isIndirectLineageJson(row.getJson())) {
+        pair[1] += 1;
+      }
+    }
+    Map<UUID, EdgeCounts> result = new HashMap<>(counts.size());
+    counts.forEach((productId, pair) -> result.put(productId, new EdgeCounts(pair[0], pair[1])));
+    return result;
   }
 
   private static void adjustAgainstNeighbours(
-      UUID product, Map<UUID, Long> downstream, Map<UUID, Long> upstream, int sign) {
+      UUID product,
+      Map<UUID, EdgeCounts> downstream,
+      Map<UUID, EdgeCounts> upstream,
+      int sign) {
     downstream.forEach(
         (neighbour, edges) ->
-            adjustDataProductLineage(product, neighbour, sign * Math.toIntExact(edges)));
+            adjustDataProductLineage(
+                product,
+                neighbour,
+                sign * Math.toIntExact(edges.total()),
+                sign * Math.toIntExact(edges.indirect())));
     upstream.forEach(
         (neighbour, edges) ->
-            adjustDataProductLineage(neighbour, product, sign * Math.toIntExact(edges)));
+            adjustDataProductLineage(
+                neighbour,
+                product,
+                sign * Math.toIntExact(edges.total()),
+                sign * Math.toIntExact(edges.indirect())));
   }
 
   /** Adds {@code delta} asset edges to a pair's rollup. A pair of one product is never written. */
@@ -432,18 +487,13 @@ public class LineageUtil {
    * (ADR:2026-11-26-data-product-lineage-rollups-move-by-exact-deltas-and-drawn-edges-stay).
    */
   private static void storeDataProductCount(
-      EntityReference from, EntityReference to, LineageDetails stored, int count) {
-    storeDataProductCount(from, to, stored, count, null);
-  }
-
-  private static void storeDataProductCount(
       EntityReference from,
       EntityReference to,
       LineageDetails stored,
       int count,
       Integer indirectCount) {
     if (stored == null) {
-      insertLineage(count, from, to);
+      insertLineage(count, indirectCount, from, to);
     } else if (count <= 0 && stored.getSource() == LineageDetails.Source.CHILD_ASSETS) {
       Entity.getCollectionDAO()
           .relationshipDAO()

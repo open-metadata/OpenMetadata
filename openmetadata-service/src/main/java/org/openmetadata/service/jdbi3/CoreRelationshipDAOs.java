@@ -1151,13 +1151,13 @@ public interface CoreRelationshipDAOs {
         @BindUUID("fromDomainId") UUID fromDomainId, @BindUUID("toDomainId") UUID toId);
 
     @SqlQuery(
-        "SELECT * FROM entity_relationship er1 JOIN entity_relationship er2  ON er1.toId = er2.toId WHERE er1.relation = 10 AND er1.fromEntity = 'dataProduct' AND er2.fromId = :fromId AND er2.fromEntity = :fromEntity AND er2.relation = 13")
+        "SELECT er1.fromId, er1.toId, er1.fromEntity, er1.toEntity, er1.relation, er2.json, er2.jsonSchema FROM entity_relationship er1 JOIN entity_relationship er2 ON er1.toId = er2.toId WHERE er1.relation = 10 AND er1.fromEntity = 'dataProduct' AND er2.fromId = :fromId AND er2.fromEntity = :fromEntity AND er2.relation = 13")
     @RegisterRowMapper(RelationshipObjectMapper.class)
     List<EntityRelationshipObject> findDownstreamDataProducts(
         @BindUUID("fromId") UUID fromId, @Bind("fromEntity") String fromEntity);
 
     @SqlQuery(
-        "SELECT * FROM entity_relationship er1 JOIN entity_relationship er2  ON er1.toId = er2.fromId WHERE er1.relation = 10 AND er1.fromEntity = 'dataProduct' AND er2.toId = :toId AND er2.toEntity = :toEntity AND er2.relation = 13")
+        "SELECT er1.fromId, er1.toId, er1.fromEntity, er1.toEntity, er1.relation, er2.json, er2.jsonSchema FROM entity_relationship er1 JOIN entity_relationship er2 ON er1.toId = er2.fromId WHERE er1.relation = 10 AND er1.fromEntity = 'dataProduct' AND er2.toId = :toId AND er2.toEntity = :toEntity AND er2.relation = 13")
     @RegisterRowMapper(RelationshipObjectMapper.class)
     List<EntityRelationshipObject> findUpstreamDataProducts(
         @BindUUID("toId") UUID toId, @Bind("toEntity") String toEntity);
@@ -1165,6 +1165,12 @@ public interface CoreRelationshipDAOs {
     @SqlQuery(
         "select count(*) from entity_relationship where fromId in (select toId from entity_relationship where fromId = :fromDataProductId and fromEntity = 'dataProduct' and relation = 10) AND toId in (select toId from entity_relationship where fromId = :toDataProductId and fromEntity = 'dataProduct' and relation = 10) and relation = 13")
     Integer countDataProductsChildAssets(
+        @BindUUID("fromDataProductId") UUID fromDataProductId,
+        @BindUUID("toDataProductId") UUID toDataProductId);
+
+    @SqlQuery(
+        "SELECT json FROM entity_relationship WHERE fromId IN (SELECT toId FROM entity_relationship WHERE fromId = :fromDataProductId AND fromEntity = 'dataProduct' AND relation = 10) AND toId IN (SELECT toId FROM entity_relationship WHERE fromId = :toDataProductId AND fromEntity = 'dataProduct' AND relation = 10) AND relation = 13")
+    List<String> findDataProductsChildAssetLineageJson(
         @BindUUID("fromDataProductId") UUID fromDataProductId,
         @BindUUID("toDataProductId") UUID toDataProductId);
 

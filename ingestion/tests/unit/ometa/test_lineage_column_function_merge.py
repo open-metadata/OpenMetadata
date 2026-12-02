@@ -239,6 +239,33 @@ def test_merge_column_lineage_preserves_direct_and_indirect_for_same_pair(direct
     )
 
 
+def test_merge_column_lineage_folds_legacy_function_only_line_into_typed_incoming():
+    """Upgrading a legacy function-only column line folds it into the typed entry instead of duplicating."""
+    legacy_stored = [ColumnLineage(fromColumns=[FLAG], toColumn=TOTAL, function="INDIRECT/FILTER").model_dump()]
+    typed_incoming = [
+        ColumnLineage(
+            fromColumns=[FLAG],
+            toColumn=TOTAL,
+            function="INDIRECT/FILTER",
+            transformationType="INDIRECT",
+            transformationSubtype="FILTER",
+        )
+    ]
+
+    merged = OMetaLineageMixin._merge_column_lineage(None, legacy_stored, typed_incoming)
+
+    assert merged == [
+        {
+            "fromColumns": [FLAG],
+            "toColumn": TOTAL,
+            "function": "INDIRECT/FILTER",
+            "transformationType": "INDIRECT",
+            "transformationSubtype": "FILTER",
+        }
+    ]
+    assert OMetaLineageMixin._merge_dependency_type(None, DependencyType.INDIRECT, merged) == DependencyType.INDIRECT
+
+
 def test_add_lineage_patch_classifies_legacy_untyped_row_as_indirect():
     class StubLineageClient(OMetaLineageMixin):
         def __init__(self, client):

@@ -258,7 +258,16 @@ class OMetaLineageMixin(Generic[T]):
                         continue
                     norm_type = OMetaLineageMixin._normalized_transformation_type(data.get("transformationType"))
                     key = (pair_key, norm_type)
-                    prev = merged_result.get(key, (None, None, None))
+                    legacy_key = (pair_key, None)
+                    if (
+                        norm_type is not None
+                        and key not in merged_result
+                        and legacy_key in original_result
+                        and legacy_key in merged_result
+                    ):
+                        prev = merged_result.pop(legacy_key)
+                    else:
+                        prev = merged_result.get(key, (None, None, None))
                     merged_meta = (
                         data.get("function") or prev[0],
                         data.get("transformationType") or prev[1],

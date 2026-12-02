@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.type.DependencyType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LayerPaging;
@@ -444,6 +445,104 @@ class LineageUtilTest {
       assertEquals(2, written(relationshipDAO, gained, downstream).getAssetEdges());
       assertEquals(1, written(relationshipDAO, upstream, gained).getAssetEdges());
       verify(relationshipDAO, never()).countDataProductsChildAssets(any(), any());
+    }
+  }
+
+  @Test
+  void adjustDataProductsLineageTracksIndirectCountsAndDependencyType() {
+    UUID entityId = UUID.randomUUID();
+    EntityReference gained = entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.gained");
+    EntityReference downstream = entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.down");
+    EntityReference upstream = entityRef(Entity.DATA_PRODUCT, UUID.randomUUID(), "dp.up");
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    CollectionDAO.EntityRelationshipDAO relationshipDAO =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
+    when(searchRepository.getSearchClient()).thenReturn(mock(SearchClient.class));
+    when(searchRepository.getIndexMapping(Entity.DATA_PRODUCT))
+        .thenReturn(IndexMapping.builder().indexName("data_product_search").build());
+    String indirectJson =
+        JsonUtils.pojoToJson(
+            new LineageDetails().withDependencyType(DependencyType.INDIRECT));
+    String directJson =
+        JsonUtils.pojoToJson(new LineageDetails().withDependencyType(DependencyType.DIRECT));
+    when(relationshipDAO.findDownstreamDataProducts(entityId, Entity.TABLE))
+        .thenReturn(
+            List.of(
+                CollectionDAO.EntityRelationshipObject.builder()
+                    .fromId(downstream.getId().toString())
+                    .fromEntity(Entity.DATA_PRODUCT)
+                    .json(indirectJson)
+                    .build(),
+                CollectionDAO.EntityRelationshipObject.builder()
+                    .fromId(downstream.getId().toString())
+                    .fromEntity(Entity.DATA_PRODUCT)
+                    .json(indirectJson)
+                    .build()));
+    when(relationshipDAO.findUpstreamDataProducts(entityId, Entity.TABLE))
+        .thenReturn(
+            List.of(
+                CollectionDAO.EntityRelationshipObject.builder()
+                    .fromId(upstream.getId().toString())
+                    .fromEntity(Entity.DATA_PRODUCT)
+                    .json(indirectJson)
+                    .build(),
+                CollectionDAO.EntityRelationshipObject.builder()
+                    .fromId(upstream.getId().toString())
+                    .fromEntity(Entity.DATA_PRODUCT)
+                    .json(directJson)
+                    .build()));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      mockedEntity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      for (EntityReference ref : List.of(gained, downstream, upstream)) {
+        mockedEntity
+            .when(
+                () -> Entity.getEntityReferenceById(Entity.DATA_PRODUCT, ref.getId(), Include.ALL))
+            .thenReturn(ref);
+      }
+
+      LineageUtil.adjustDataProductsLineage(
+          entityId, Entity.TABLE, List.of(gained.getId()), List.of());
+
+      LineageDetails downRollup = written(relationshipDAO, gained, downstream);
+      assertEquals(2, downRollup.getAssetEdges());
+      assertEquals(2, downRollup.getIndirectAssetEdges());
+      assertEquals(DependencyType.INDIRECT, downRollup.getDependencyType());
+
+      LineageDetails upRollup = written(relationshipDAO, upstream, gained);
+      assertEquals(2, upRollup.getAssetEdges());
+      assertEquals(1, upRollup.getIndirectAssetEdges());
+      assertEquals(DependencyType.DIRECT, upRollup.getDependencyType());
+    }
+  }
+
+  @Test
+  void recountDataProductsLineageUpdatesIndirectAssetEdgesAndDependencyType() {
+    DataProductPair pair =
+        new DataProductPair(
+            2,
+            new LineageDetails()
+                .withSource(LineageDetails.Source.CHILD_ASSETS)
+                .withDependencyType(DependencyType.DIRECT)
+                .withAssetEdges(2)
+                .withIndirectAssetEdges(0));
+    String indirectJson =
+        JsonUtils.pojoToJson(
+            new LineageDetails().withDependencyType(DependencyType.INDIRECT));
+    when(pair.relationshipDAO.findDataProductsChildAssetLineageJson(
+            pair.from.getId(), pair.to.getId()))
+        .thenReturn(List.of(indirectJson, indirectJson));
+
+    try (MockedStatic<Entity> mockedEntity = pair.mockEntity()) {
+      LineageUtil.recountDataProductsLineage(Set.of(pair.ids()));
+
+      LineageDetails written = pair.writtenDetails();
+      assertEquals(2, written.getAssetEdges());
+      assertEquals(2, written.getIndirectAssetEdges());
+      assertEquals(DependencyType.INDIRECT, written.getDependencyType());
     }
   }
 
