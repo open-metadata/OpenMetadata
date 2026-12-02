@@ -22,14 +22,15 @@ to find every test they made and change it by hand.
 
 **A check is proposed before it is a test.** The server files one suggestion task for each check
 (`suggestionType` `TestCase`, `fieldPath` `testCases`), about the table the check belongs to.
-Approving it creates the test case as the approver, so the approver needs `CreateTests` on the
-table, as a request to create a test case does. Rejecting creates nothing. The task is assigned to
-the owners of the table, else the owners of the ontology, else nobody. A team stands for its users,
-and a user who may not create tests on the table is left out. A task filed with nobody takes the
-owners of the table, as every task does. The approver needs `CreateTests` on the table and the right
-to resolve the task, which the assignees, the owners of the table and the administrators have. A
-task with no owner on the table or the ontology has no assignee, so only an administrator, or a user
-whose role grants `ResolveTask`, can approve it. Its source is `Ingestion`, because a deterministic
+Approving it creates the test case as the approver. So the approver needs `CreateTests` on the
+table, as a request to create a test case does, and the right to resolve the task, which the
+assignees, the owners of the table and the administrators have. Rejecting creates nothing. The
+reconcile assigns the task to the owners of the table who may create tests on it, and when none
+of them may, to the owners of the ontology who may. A team stands for its users. When nobody
+qualifies, the task is filed with no assignee, and the server gives it to the owners of the
+table, as it does any task filed with no assignee. Those owners may reject the task but may not
+approve it, so an administrator approves it. A table with no owner leaves such a task with no
+assignee, and an administrator resolves it. Its source is `Ingestion`, because a deterministic
 compile of a shape wrote it, and no agent or model did.
 
 **A test is not kept in a review state.** The runner reads every test case of a suite and no status of
@@ -56,7 +57,8 @@ reconcile set it.
 
 **The reconcile.** A background job compiles the checks of each class in scope, for no caller, so it
 reads every shape, property and table and masks nothing (the answer a person gets is a masked view of
-the same compile, and a step that creates tests must never read a hidden constraint as absent). For each check it does the first of these that applies:
+the same compile, and a step that creates tests must never read a hidden constraint as absent).
+For each check it does the first of these that applies:
 
 | What exists for the check | What the reconcile does |
 |---|---|

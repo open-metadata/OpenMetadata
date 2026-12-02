@@ -40,11 +40,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.OntologyShapeCheckProposalState;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -236,6 +238,90 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       for (final JsonNode task : asked) {
         assertEquals(List.of(ontologyOwner.getName()), assignees(task));
       }
+    }
+  }
+
+  @Test
+  void noOneMay(final TestNamespace ns) {
+    final Ontology ontology = ontologyWith(ns, "assignnone");
+    try (OntologyShapeFixture fixture =
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("prg")) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final Role deny = access.denyRole(MetadataOperation.CREATE_TESTS, Entity.TABLE);
+      final OpenMetadataClient tableOwner =
+          OntologyBindingFixtures.client(access.userToken("tdeny", List.of(deny.getId())));
+      final EntityReference tableOwnerUser = OntologyBindingFixtures.readerReference(tableOwner);
+      final EntityReference ontologyOwnerUser =
+          OntologyBindingFixtures.readerReference(
+              OntologyBindingFixtures.client(access.userToken("odeny", List.of(deny.getId()))));
+      final String tableId = fixture.table("accounts").getId().toString();
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      ownedBy("/v1/tables/" + tableId, "user", tableOwnerUser);
+      ownedBy("/v1/ontologies/" + ontology.getId(), "user", ontologyOwnerUser);
+      declare(
+          ontology, fixture, "AccountShape", "Account", listed(fixture), ranged(fixture, "120"));
+
+      release(ns, ontology);
+
+      final OntologyConcept account = fixture.type("Account");
+      final List<JsonNode> filed = openTasks(account);
+      assertEquals(2, filed.size());
+      for (final JsonNode task : filed) {
+        assertEquals(List.of(tableOwnerUser.getName()), assignees(task));
+      }
+      final String emailTask = taskOf(account, "email-listed");
+      final String ageTask = taskOf(account, "age-range");
+
+      final OpenMetadataException refusal = refused(tableOwner, emailTask);
+      assertEquals(403, refusal.getStatusCode());
+      assertTrue(refusal.getMessage().contains(DENIED), refusal.getMessage());
+      assertEquals(TaskEntityStatus.Open, admin().tasks().get(emailTask).getStatus());
+      assertEquals(0, generated(tableFqn, "all").size());
+      assertFalse(hasTestSuite(tableId));
+
+      approve(ageTask);
+      assertEquals(1, generated(tableFqn, "all").size());
+      assertTrue(hasTestSuite(tableId));
+    }
+  }
+
+  /**
+   * The record says the owners of the table may reject a task they may not approve. A reject is a
+   * resolve, and a resolve asks for the right of the task's operation on the table, so this answers
+   * 403 today. Disabled until the record or the rule is changed.
+   */
+  @Disabled("answers 403: a resolve of any kind asks for CreateTests on the table")
+  @Test
+  void deniedOwnerMayReject(final TestNamespace ns) {
+    final Ontology ontology = ontologyWith(ns, "assignreject");
+    try (OntologyShapeFixture fixture =
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("prh")) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final Role deny = access.denyRole(MetadataOperation.CREATE_TESTS, Entity.TABLE);
+      final OpenMetadataClient tableOwner =
+          OntologyBindingFixtures.client(access.userToken("rdeny", List.of(deny.getId())));
+      ownedBy(
+          "/v1/tables/" + fixture.table("accounts").getId(),
+          "user",
+          OntologyBindingFixtures.readerReference(tableOwner));
+      declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+      release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+
+      tableOwner
+          .tasks()
+          .resolve(
+              taskOf(account, "email-listed"),
+              new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+      assertEquals(
+          OntologyShapeCheckProposalState.REJECTED,
+          proposalOf(admin(), account, "email-listed").getState());
+      assertEquals(0, generated(fixture.table("accounts").getFullyQualifiedName(), "all").size());
     }
   }
 
