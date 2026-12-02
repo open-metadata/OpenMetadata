@@ -260,10 +260,9 @@ public class GetEntityTool implements McpTool {
     }
     // Authorize by FQN so entity-scoped tag/owner/domain policies are evaluated, not just the
     // resource-type permission.
+    final ResourceContext<?> resourceContext = new ResourceContext<>(entityType, null, fqn);
     authorizer.authorize(
-        securityContext,
-        new OperationContext(entityType, VIEW_ALL),
-        new ResourceContext<>(entityType, null, fqn));
+        securityContext, new OperationContext(entityType, VIEW_ALL), resourceContext);
     LOG.info("Getting details for entity type: {}, FQN: {}", entityType, fqn);
     int columnOffset =
         Math.max(0, McpParams.getInt(params, COLUMN_OFFSET_PARAM, DEFAULT_COLUMN_OFFSET));
@@ -272,7 +271,8 @@ public class GetEntityTool implements McpTool {
     // a second time for that would be the same fetch twice in one request.
     EntityInterface<?> entity =
         CommonUtils.withVisibleEvidence(
-            CommonUtils.readEntityForCaller(entityType, fqn, "*", null, securityContext),
+            CommonUtils.readEntityDetailsForCaller(
+                entityType, fqn, authorizer, securityContext, resourceContext),
             authorizer,
             securityContext);
     if (entity instanceof User user) {
@@ -394,6 +394,7 @@ public class GetEntityTool implements McpTool {
     }
     AIContext context =
         new AIContextBuilder(ctx.entityType(), ctx.fqn())
+            .withMetricSemantics(ctx.options().asJson())
             .withQuery(ctx.options().query())
             .withSecurity(ctx.authorizer(), ctx.securityContext())
             .build();

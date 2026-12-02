@@ -1,7 +1,8 @@
 # CI components share one status gate that always runs
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (the PR backend status runs its checks as steps)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (the PR backend status runs its checks as steps) ·
+  v3 2026-12-01 (the `ui-checkstyle` and `ui-coverage` aliases are removed)
 - **Deciders:** Adrià Manero
 - **Guard:** `.github/scripts/tests/test_ci_speed_status_gates.py`
 - **Related:** PR #38801, ADR:2026-11-26-ui-ci-runs-from-the-event-entrypoints-behind-one-required-check,
@@ -58,3 +59,10 @@ steps of one job in both entrypoints. It stays outside every status gate. It is 
 backend check, the ruleset does not require it, and feeding it into `backend-checks-status` would
 make a JSON-only change fail the backend status. Making it required would be a new decision with
 its own status name.
+
+## Amendment: the UI aliases are removed (2026-12-01)
+
+The `merge-rules` ruleset requires `ui-tests-status`, so the `ui-checkstyle` and `ui-coverage`
+aliases are deleted from both entrypoints. `.github/ci/required-checks.txt` lists
+`backend-checks-status`, `py-tests-status` and `ui-tests-status`. See
+ADR:2026-11-26-ui-ci-runs-from-the-event-entrypoints-behind-one-required-check.

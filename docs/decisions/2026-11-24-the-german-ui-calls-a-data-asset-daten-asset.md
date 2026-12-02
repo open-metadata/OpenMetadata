@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance")
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -136,3 +136,57 @@ rendered it as "Regierungsführung" (political governance of a state) and "Verwa
   "Governance-Richtlinie", "Governance-Einstellungen", "Data-Governance-Workflows".
 - The navigation label "Govern" (`label.govern`) is also "Governance", not "Verwalten". "Verwalten"
   stays reserved for "manage".
+
+## Amendment — 2026-11-30: an @mention is "erwähnen"
+
+Follow-up to #38630, tracked in #39301. The v7 amendment kept "tag" in the sense of an @mention
+out of the tag rule; this amendment settles it.
+
+- "mention" and "tag" in the sense of an @mention are "erwähnen" ("Erwähnungen", "hat Sie erwähnt"),
+  not "markieren" or "kennzeichnen". "Markieren" stays reserved for "mark" and "check".
+- The trigger characters stay as they are, without a word after them: "mit @", "mit #". "#" links a
+  data asset and is "verweisen auf", not "erwähnen".
+
+## Amendment — 2026-11-30: alert, topic, edge, conversation, health, insight and application
+
+Second round of terms after #38630, tracked in #39383. Each was rendered with two to four German
+words, some with a different meaning.
+
+- "alert" is "Alarm", masculine ("der Alarm", plural "Alarme"), not "Warnung", "Benachrichtigung"
+  or "Alert". Compounds are closed: "Alarmtyp", "Alarmdetails", "Benachrichtigungsalarm"; with an
+  English word hyphenated: "Observability-Alarm". "Warnung" stays reserved for "warning",
+  "Benachrichtigung" for "notification".
+- "topic" in the messaging sense (Kafka, Pulsar, Kinesis) is "Topic", neuter ("das Topic"), not
+  "Thema". "Thema" stays for a subject ("Themen zum Nachholen", "nach Thema gruppieren").
+- "edge" is "Verbindung", as in "Lineage-Verbindung" (v7), not "Kante".
+- "conversation" is "Unterhaltung", not "Konversation" or "Gespräch".
+- "health" is "Zustand" ("Datenzustand", "Clusterzustand"), not "Gesundheit". "Datenqualität"
+  stays reserved for "data quality". Not affected: "Systemprüfung" for "Health Check" and "Status"
+  where a value already says so.
+- "Data Insight(s)" is the name of a feature and stays English; compounds are hyphenated
+  ("Data-Insight-Bericht"). Otherwise "insight" is "Erkenntnis", not "Einblick" or "Datenüberblick".
+- "application" is "Anwendung", not "Applikation". "app" stays "App".
+
+
+## Amendment — 2026-12-01: clear, assignee, stage and words that keep their product meaning
+
+Follow-up to #38630, tracked in #39484. Several base labels were translated with the everyday
+meaning of the English word instead of its meaning in the product.
+
+- "clear" (a search field, a filter, a selection, a date range) is "zurücksetzen" ("Alle
+  zurücksetzen", "Domäne zurücksetzen"), not "löschen". "Löschen" stays reserved for "delete" and
+  "entfernen" for "remove"; clearing finished jobs or formatting removes them ("entfernen").
+- "assignee" is "Zuständig" as a field name, plural "Zuständige"; in a sentence "zuständige Person".
+  Not "Zuweiser" (the person who assigns) or "Beauftragte".
+- "stage" (lifecycle, workflow, search ranking) is "Phase". "Stufe" stays reserved for "tier" (v6).
+  Snowflake's "stage" is a product name and stays "Stage".
+- These stay English, as German software uses them: "Port", "Boost" ("Begriffs-Boost"),
+  "Messaging" ("Messaging-Dienst"), "Drive" ("Drive-Dienst"), "Thread", "Tab", "Limit",
+  "Details" (not "Einzelheiten"), "Standard" (not "Norm") and "Operation" (not "Betrieb").
+  "ML model" is "ML-Modell", not "KI-Modell".
+- "layer" is "Schicht" ("Lineage-Schicht", "Knoten pro Schicht", "Datenschicht", "API-Schicht"),
+  so that it stays distinct from "level", which is "Ebene" (v6). In the lineage map, "Dienst" is a
+  layer and "Dienst-Ebene" a level. The Shift and Return keys are "Umschalt" and "Eingabe", not
+  "Schicht" and "Zurück".
+- SKOS "broader" and "narrower" are "Oberbegriff" and "Unterbegriff", the terms of German thesaurus
+  practice (DIN 1463).

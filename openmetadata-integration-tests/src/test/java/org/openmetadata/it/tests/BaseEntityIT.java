@@ -16,9 +16,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
@@ -1163,27 +1167,60 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   }
 
   @Test
-  void get_entityListWithInvalidPaginationCursors_4xx(TestNamespace ns) {
+  void get_entityListWithNonBase64Cursor_400() {
+    assertListCursorRejected("invalid-cursor-string");
+  }
 
-    // Test with invalid after cursor
+  /** A base64 cursor the server did not issue (not a JSON object of strings) is a client error. */
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "[1,2]", "null", "{\"name\":1}"})
+  void get_entityListWithInvalidPaginationCursors_400(String decodedCursor) {
+    assertListCursorRejected(encodeCursor(decodedCursor));
+  }
+
+  /** A history cursor is {@code <updatedAt>:<id>}; anything else the server did not issue. */
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "123:"})
+  void get_entityHistoryWithInvalidCursor_400(String decodedCursor) {
+    Assumptions.assumeTrue(
+        supportsListHistoryByTimestamp,
+        "Entity does not support listEntityHistoryByTimestamp endpoint");
+    OpenMetadataClient client = SdkClients.adminClient();
+    for (String direction : List.of("after", "before")) {
+      String path =
+          "%shistory?startTs=0&endTs=%d&limit=2&%s=%s"
+              .formatted(
+                  getResourcePath(),
+                  System.currentTimeMillis(),
+                  direction,
+                  encodeCursor(decodedCursor));
+      ApiAssertions.assertBadRequest(
+          () -> client.getHttpClient().executeForString(HttpMethod.GET, path, null),
+          "History of %s with %s cursor %s should be a bad request"
+              .formatted(getEntityType(), direction, decodedCursor));
+    }
+  }
+
+  private void assertListCursorRejected(String cursor) {
     org.openmetadata.sdk.models.ListParams paramsAfter =
         new org.openmetadata.sdk.models.ListParams();
-    paramsAfter.setAfter("invalid-cursor-string");
-
-    assertThrows(
-        Exception.class,
+    paramsAfter.setAfter(cursor);
+    ApiAssertions.assertBadRequest(
         () -> listEntities(paramsAfter),
-        "Listing with invalid after cursor should fail");
+        "Listing %s with after cursor %s should be a bad request"
+            .formatted(getEntityType(), cursor));
 
-    // Test with invalid before cursor
     org.openmetadata.sdk.models.ListParams paramsBefore =
         new org.openmetadata.sdk.models.ListParams();
-    paramsBefore.setBefore("invalid-cursor-string");
-
-    assertThrows(
-        Exception.class,
+    paramsBefore.setBefore(cursor);
+    ApiAssertions.assertBadRequest(
         () -> listEntities(paramsBefore),
-        "Listing with invalid before cursor should fail");
+        "Listing %s with before cursor %s should be a bad request"
+            .formatted(getEntityType(), cursor));
+  }
+
+  private static String encodeCursor(String decodedCursor) {
+    return Base64.getUrlEncoder().encodeToString(decodedCursor.getBytes(StandardCharsets.UTF_8));
   }
 
   @Test
@@ -6635,6 +6672,25 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   protected String searchEntities() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     return client.search().query("*").index(getSearchIndexName()).execute();
+  }
+
+  /**
+   * Hard deletes an indexed entity and waits for its search document to go: the pickers that
+   * search this index (owners, tags, glossary terms) must stop offering it.
+   */
+  protected void assertHardDeleteRemovesSearchDocument(TestNamespace ns) {
+    final String entityId = createEntity(createSearchRequest(ns)).getId().toString();
+    awaitSearchDocument(entityId, true);
+    hardDeleteEntity(entityId);
+    awaitSearchDocument(entityId, false);
+  }
+
+  private void awaitSearchDocument(String entityId, boolean isIndexed) {
+    Awaitility.await("search document " + entityId + (isIndexed ? " indexed" : " removed"))
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(120))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(isIndexed, searchForEntity(entityId).contains(entityId)));
   }
 
   // ===================================================================

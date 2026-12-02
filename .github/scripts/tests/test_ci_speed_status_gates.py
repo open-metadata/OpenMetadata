@@ -54,8 +54,6 @@ OWN_GATE_RULES = (
 # Keys each entrypoint sets for itself in a job the two workflows share.
 ENTRYPOINT_OWNED = {
     "plan": {"with"},
-    "ui-checkstyle": {"if"},
-    "ui-coverage": {"if"},
 }
 
 

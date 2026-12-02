@@ -36,7 +36,7 @@
     "lastRunTime": {
       "$ref": "basic.json#/definitions/timestamp",
       "default": null,
-      "description": "Timestamp of last pipeline execution"
+      "description": "When the last pipeline execution ran: its `endTime`, else the latest task `endTime`, else the latest task `startTime`, else the execution's `timestamp` key."
     },
     "lastRunStatus": {
       "type": ["string", "null"],

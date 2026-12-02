@@ -651,6 +651,7 @@ public class IngestionPipelineResource
       @Valid CreateIngestionPipeline create) {
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
     Response response = create(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
     decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);

@@ -31,7 +31,7 @@ runs:
             -name "$project_version" -prune -exec rm -rf -- {} +
         fi
 
-        mvn -B -T 1C -DskipTests -DskipITs -Dspring-boot.repackage.skip=true \
+        mvn -B -T 1C -DskipTests -DskipITs -DskipBootJar=true \
           clean install -pl :openmetadata-integration-tests -am
 
         staging="$RUNNER_TEMP/java-it-reactor-repository"

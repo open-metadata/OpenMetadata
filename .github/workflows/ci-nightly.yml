@@ -339,7 +339,7 @@ jobs:
       - name: Notify ingestion on-duty of nightly failures
         if: ${{ steps.summary.outputs.slack_ingestion != '' }}
         continue-on-error: true
-        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa
         with:
           method: chat.postMessage
           token: ${{ secrets.COLLATE_BOT_SLACK_TOKEN }}
@@ -348,7 +348,7 @@ jobs:
       - name: Notify Platform on-duty of nightly failures
         if: ${{ steps.summary.outputs.slack_platform != '' }}
         continue-on-error: true
-        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa
         with:
           method: chat.postMessage
           token: ${{ secrets.COLLATE_BOT_SLACK_TOKEN }}
