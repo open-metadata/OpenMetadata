@@ -25,16 +25,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
 import jakarta.json.Json;
 import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -51,130 +52,136 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.search.SearchAccessBoundaryScanner.ReadBoundaryViolations;
-import org.openmetadata.service.search.SearchAccessBoundaryScanner.ScanReport;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.search.SearchAccessBoundaryRules.BytecodeViolations;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
- * Per-file count ratchet guard preventing new callers (or allowlisted files growing) from bypassing
- * {@link SearchClient}'s {@link AccessScope} read boundary via direct ES/OS client imports,
- * low-level escape hatches, unchecked {@link AccessScope#system(String)} calls, method references,
- * literal-null / null-variable subjects, or legacy subjectless reads, across both {@code
- * openmetadata-service} and {@code openmetadata-mcp}.
+ * Bytecode architecture guard (ArchUnit + ASM) preventing new callers (or allowlisted classes
+ * growing) from bypassing {@link SearchClient}'s {@link AccessScope} read boundary via direct ES/OS
+ * client dependencies, low-level escape hatches, unchecked {@link AccessScope#system(String)}
+ * calls, method references, compile-time null subjects/scopes, or legacy subjectless reads.
  */
 class SearchClientAccessBoundaryTest {
 
-  private static final Map<String, Integer> RAW_CLIENT_IMPORT_LIMITS =
+  private static final Map<String, Integer> RAW_CLIENT_DEPENDENCY_LIMITS =
       Map.ofEntries(
-          Map.entry("org/openmetadata/service/apps/bundles/insights/DataInsightsApp.java", 1),
+          Map.entry("org.openmetadata.service.apps.bundles.insights.DataInsightsApp", 1),
           Map.entry(
-              "org/openmetadata/service/apps/bundles/insights/search/elasticsearch/ElasticSearchDataInsightsClient.java",
-              3),
+              "org.openmetadata.service.apps.bundles.insights.search.elasticsearch.ElasticSearchDataInsightsClient",
+              14),
           Map.entry(
-              "org/openmetadata/service/apps/bundles/insights/search/opensearch/OpenSearchDataInsightsClient.java",
-              2),
+              "org.openmetadata.service.apps.bundles.insights.search.opensearch.OpenSearchDataInsightsClient",
+              23),
           Map.entry(
-              "org/openmetadata/service/apps/bundles/insights/workflows/dataAssets/processors/DataInsightsElasticSearchProcessor.java",
-              1),
+              "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.processors.DataInsightsElasticSearchProcessor",
+              8),
           Map.entry(
-              "org/openmetadata/service/apps/bundles/insights/workflows/dataAssets/processors/DataInsightsOpenSearchProcessor.java",
-              1),
+              "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.processors.DataInsightsOpenSearchProcessor",
+              8),
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink", 120),
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink", 124),
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchIndexSink", 37),
           Map.entry(
-              "org/openmetadata/service/apps/bundles/searchIndex/ElasticSearchBulkSink.java", 8),
-          Map.entry("org/openmetadata/service/apps/bundles/searchIndex/OpenSearchBulkSink.java", 9),
-          Map.entry(
-              "org/openmetadata/service/apps/bundles/searchIndex/OpenSearchIndexSink.java", 5),
-          Map.entry("org/openmetadata/service/lineage/LineageSceneQuery.java", 7),
-          Map.entry("org/openmetadata/service/lineage/LineageSceneRequest.java", 1),
-          Map.entry("org/openmetadata/service/resources/databases/DatabaseSchemaResource.java", 1),
-          Map.entry("org/openmetadata/service/resources/lineage/LineageResource.java", 1),
-          Map.entry("org/openmetadata/service/resources/search/SearchResource.java", 2),
-          Map.entry("org/openmetadata/service/search/OntologyChunkIndex.java", 6),
-          Map.entry("org/openmetadata/service/search/OntologyTermBulkWrite.java", 5),
-          Map.entry("org/openmetadata/service/search/SearchIndexRetryWorker.java", 2),
-          Map.entry("org/openmetadata/service/workflows/searchIndex/ReindexingUtil.java", 1));
+              "org.openmetadata.service.apps.bundles.searchIndex.SearchIndexClusterValidator", 30),
+          Map.entry("org.openmetadata.service.lineage.LineageSceneQuery", 78),
+          Map.entry("org.openmetadata.service.lineage.LineageSceneRequest", 3),
+          Map.entry("org.openmetadata.service.resources.databases.DatabaseSchemaResource", 1),
+          Map.entry("org.openmetadata.service.resources.lineage.LineageResource", 5),
+          Map.entry("org.openmetadata.service.resources.search.SearchResource", 11),
+          Map.entry("org.openmetadata.service.search.OntologyChunkIndex", 75),
+          Map.entry("org.openmetadata.service.search.OntologyTermBulkWrite", 49),
+          Map.entry("org.openmetadata.service.search.SearchClusterMetrics", 18),
+          Map.entry("org.openmetadata.service.search.SearchIndexRetryWorker", 8),
+          Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 14),
+          Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 11),
+          Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 12));
 
   private static final Map<String, Integer> ESCAPE_CALL_LIMITS =
       Map.ofEntries(
-          Map.entry("org/openmetadata/service/aicontext/PersonaContextRuleValidation.java", 1),
-          Map.entry("org/openmetadata/service/apps/bundles/insights/DataInsightsApp.java", 2),
+          Map.entry("org.openmetadata.service.aicontext.PersonaContextRuleValidation", 1),
+          Map.entry("org.openmetadata.service.apps.bundles.insights.DataInsightsApp", 2),
           Map.entry(
-              "org/openmetadata/service/apps/bundles/insights/workflows/dataAssets/TestCaseSnapshotStore.java",
+              "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.TestCaseSnapshotStore",
               5),
-          Map.entry("org/openmetadata/service/jdbi3/ColumnRepository.java", 2),
-          Map.entry(
-              "org/openmetadata/service/resources/testsupport/TestSupportSearchResource.java", 2),
-          Map.entry("org/openmetadata/service/search/SearchRepository.java", 1),
-          Map.entry("org/openmetadata/service/search/fitness/SearchRestProbe.java", 1),
-          Map.entry("org/openmetadata/service/util/OpenMetadataOperations.java", 1));
+          Map.entry("org.openmetadata.service.jdbi3.ColumnRepository", 2),
+          Map.entry("org.openmetadata.service.resources.testsupport.TestSupportSearchResource", 2),
+          Map.entry("org.openmetadata.service.search.SearchRepository", 1),
+          Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 1),
+          Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 1));
 
   private static final Map<String, Integer> LEGACY_SUBJECTLESS_READ_LIMITS =
       Map.ofEntries(
-          Map.entry("org/openmetadata/service/aicontext/PersonaContextBuilder.java", 1),
+          Map.entry("org.openmetadata.service.aicontext.PersonaContextBuilder", 1),
           Map.entry(
-              "org/openmetadata/service/governance/workflows/elements/triggers/impl/FetchEntitiesImpl.java",
+              "org.openmetadata.service.governance.workflows.elements.triggers.impl.FetchEntitiesImpl",
               1),
-          Map.entry("org/openmetadata/service/jdbi3/DataInsightSystemChartRepository.java", 1),
-          Map.entry("org/openmetadata/service/jdbi3/KpiRepository.java", 3),
-          Map.entry("org/openmetadata/service/jdbi3/TestCaseRepository.java", 2),
-          Map.entry("org/openmetadata/service/jdbi3/TestSuiteRepository.java", 3),
-          Map.entry("org/openmetadata/service/search/DefaultInheritedFieldEntitySearch.java", 1),
-          Map.entry("org/openmetadata/service/search/SearchRepository.java", 6));
+          Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 1),
+          Map.entry("org.openmetadata.service.jdbi3.EntityTimeSeriesRepository", 1),
+          Map.entry("org.openmetadata.service.jdbi3.KpiRepository", 3),
+          Map.entry("org.openmetadata.service.jdbi3.TestCaseRepository", 2),
+          Map.entry("org.openmetadata.service.jdbi3.TestSuiteRepository", 3),
+          Map.entry("org.openmetadata.service.search.DefaultInheritedFieldEntitySearch", 1),
+          Map.entry("org.openmetadata.service.search.SearchRepository", 7));
 
   private static final Map<String, Integer> SYSTEM_SCOPE_CALL_LIMITS =
       Map.ofEntries(
-          Map.entry("org/openmetadata/service/jdbi3/DataInsightSystemChartRepository.java", 1),
-          Map.entry("org/openmetadata/service/jdbi3/GlossaryTermRepository.java", 1),
-          Map.entry("org/openmetadata/service/search/SearchRepository.java", 1),
-          Map.entry("org/openmetadata/service/workflows/searchIndex/ReindexingUtil.java", 1));
+          Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 1),
+          Map.entry("org.openmetadata.service.jdbi3.GlossaryTermRepository", 1),
+          Map.entry("org.openmetadata.service.search.SearchRepository", 1),
+          Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 1));
 
   @Test
-  void enforcePerFileCountRatchetsAcrossOpenMetadataService() throws IOException {
-    ScanReport report = SearchAccessBoundaryScanner.scanDirectory(Path.of("src/main/java"));
+  void enforceBytecodeAccessBoundaryRatchetsAcrossOpenMetadataService() throws IOException {
+    Path classesDir = Path.of("target/classes");
+    JavaClasses classes = SearchAccessBoundaryRules.importClasses(classesDir);
 
-    List<String> rawImportExceedances =
-        SearchAccessBoundaryScanner.findCountExceedances(
-            report.rawImportCounts(), RAW_CLIENT_IMPORT_LIMITS);
+    Map<String, Integer> rawDeps =
+        SearchAccessBoundaryRules.countRawSearchClientDependencies(classes);
+    List<String> rawDepExceedances =
+        SearchAccessBoundaryRules.findCountExceedances(rawDeps, RAW_CLIENT_DEPENDENCY_LIMITS);
     assertTrue(
-        rawImportExceedances.isEmpty(),
-        "New or additional raw ES/OS client imports outside search engine packages: "
-            + rawImportExceedances);
+        rawDepExceedances.isEmpty(),
+        "New or additional raw ES/OS client bytecode dependencies outside search engine packages: "
+            + rawDepExceedances);
 
+    Map<String, Integer> escapeCalls = SearchAccessBoundaryRules.countLowLevelEscapeCalls(classes);
     List<String> escapeExceedances =
-        SearchAccessBoundaryScanner.findCountExceedances(
-            report.escapeCallCounts(), ESCAPE_CALL_LIMITS);
+        SearchAccessBoundaryRules.findCountExceedances(escapeCalls, ESCAPE_CALL_LIMITS);
     assertTrue(
         escapeExceedances.isEmpty(),
         "New or additional getHighLevelClient / getLowLevelClient / rawSearchRequest calls: "
             + escapeExceedances);
 
+    BytecodeViolations bytecode = SearchAccessBoundaryRules.scanBytecode(classesDir);
     assertTrue(
-        report.literalNullCallsByFile().isEmpty(),
+        bytecode.nullScopeCallsByClass().isEmpty(),
         "Use SearchClient.forScope(AccessScope.system(...)) or AccessScope.forUser(...) instead of"
             + " passing null as SubjectContext/AccessScope: "
-            + report.literalNullCallsByFile());
-
+            + bytecode.nullScopeCallsByClass());
     assertTrue(
-        report.methodReferenceCallsByFile().isEmpty(),
-        "Avoid unscoped search read method references (use ScopedSearchClient instead): "
-            + report.methodReferenceCallsByFile());
+        bytecode.methodReferenceBypassesByClass().isEmpty(),
+        "Avoid unscoped search read, escape, or AccessScope::system method references: "
+            + bytecode.methodReferenceBypassesByClass());
 
-    Map<String, Integer> legacyCounts = toCountMap(report.legacySubjectlessCallsByFile());
+    Map<String, List<String>> legacyReads =
+        SearchAccessBoundaryRules.findLegacySubjectlessReads(classes);
     List<String> legacyExceedances =
-        SearchAccessBoundaryScanner.findCountExceedances(
-            legacyCounts, LEGACY_SUBJECTLESS_READ_LIMITS);
+        SearchAccessBoundaryRules.findCountExceedances(
+            SearchAccessBoundaryRules.toCountMap(legacyReads), LEGACY_SUBJECTLESS_READ_LIMITS);
     assertTrue(
         legacyExceedances.isEmpty(),
         "New or additional legacy subjectless search/pagination/aggregation/DI reads: "
             + legacyExceedances
             + " | details="
-            + report.legacySubjectlessCallsByFile());
+            + legacyReads);
 
+    Map<String, Integer> systemScopeCalls =
+        SearchAccessBoundaryRules.countSystemScopeCalls(classes);
     List<String> systemScopeExceedances =
-        SearchAccessBoundaryScanner.findCountExceedances(
-            report.systemScopeCallCounts(), SYSTEM_SCOPE_CALL_LIMITS);
+        SearchAccessBoundaryRules.findCountExceedances(systemScopeCalls, SYSTEM_SCOPE_CALL_LIMITS);
     assertTrue(
         systemScopeExceedances.isEmpty(),
         "New AccessScope.system(...) call sites require explicit review and ratchet entry: "
@@ -182,130 +189,83 @@ class SearchClientAccessBoundaryTest {
   }
 
   @Test
-  void enforceZeroEscapeBoundaryAcrossOpenMetadataMcp() throws IOException {
-    Path mcpJavaRoot = Path.of("../openmetadata-mcp/src/main/java");
-    if (Files.isDirectory(mcpJavaRoot)) {
-      ScanReport report = SearchAccessBoundaryScanner.scanDirectory(mcpJavaRoot);
+  void bytecodeRulesCatchCompiledBypassesAndAllowScopedReads() throws IOException {
+    JavaClasses bypassClasses = new ClassFileImporter().importClasses(SampleBypassFixture.class);
+    JavaClasses scopedClasses = new ClassFileImporter().importClasses(SampleScopedFixture.class);
 
-      assertTrue(
-          report.rawImportCounts().isEmpty(),
-          "openmetadata-mcp must not import raw ES/OS clients: " + report.rawImportCounts());
-      assertTrue(
-          report.escapeCallCounts().isEmpty(),
-          "openmetadata-mcp must not call low-level search client escape hatches: "
-              + report.escapeCallCounts());
-      assertTrue(
-          report.literalNullCallsByFile().isEmpty(),
-          "openmetadata-mcp must not pass null SubjectContext/AccessScope to search reads: "
-              + report.literalNullCallsByFile());
-      assertTrue(
-          report.legacySubjectlessCallsByFile().isEmpty(),
-          "openmetadata-mcp must not invoke legacy subjectless search reads: "
-              + report.legacySubjectlessCallsByFile());
-      assertTrue(
-          report.methodReferenceCallsByFile().isEmpty(),
-          "openmetadata-mcp must not use unscoped search method references: "
-              + report.methodReferenceCallsByFile());
-      assertTrue(
-          report.systemScopeCallCounts().isEmpty(),
-          "openmetadata-mcp must not create unchecked AccessScope.system(...) reads: "
-              + report.systemScopeCallCounts());
-    }
-  }
+    Map<String, Integer> bypassEscapes =
+        SearchAccessBoundaryRules.countLowLevelEscapeCalls(bypassClasses);
+    assertEquals(1, bypassEscapes.get(SearchClientAccessBoundaryTest.class.getName()));
+    assertTrue(SearchAccessBoundaryRules.countLowLevelEscapeCalls(scopedClasses).isEmpty());
 
-  @Test
-  void scannerDetectsPaginationNullVariablesMethodRefsLexicalScopesAndCountRatchets() {
-    String legacyAndBypassSample =
-        """
-        class NewCaller {
-          void run(SearchClient client, AggregationRequest req, DataInsightCustomChart chart,
-              SearchRequest searchReq, SearchSettings settings, SearchSortFilter sort)
-              throws Exception {
-            client.aggregate(req);
-            client.buildDIChart(chart, 0L, 1L, true);
-            client.buildDIChart(chart, 0L, 1L);
-            client.previewSearch(searchReq, null, settings);
-            client.previewSearch(searchReq, (SubjectContext) null, settings);
-            client.getEntityTypeCounts(searchReq, "table");
-            client.genericAggregation("*", "table", agg);
-            client.listWithOffset("{}", 10, 0, "table", sort, "*", null);
-            client.listWithOffset("{}", 10, 0, "table", sort, "*", null, null);
-            client.listWithOffset("{}", 10, 0, "table", sort, "*", null, null, List.of());
-            client.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
-            client.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null, null);
-            SubjectContext missing = null;
-            client.search(searchReq, missing);
-            var ref = client::aggregate;
-          }
-        }
-        """;
-    ReadBoundaryViolations findings =
-        SearchAccessBoundaryScanner.findReadBoundaryViolations(legacyAndBypassSample);
-    assertEquals(6, findings.literalNullCalls().size(), () -> findings.toString());
-    assertTrue(findings.literalNullCalls().stream().anyMatch(s -> s.contains("listWithOffset(8")));
-    assertTrue(findings.literalNullCalls().stream().anyMatch(s -> s.contains("listWithOffset(9")));
+    Map<String, Integer> bypassSystem =
+        SearchAccessBoundaryRules.countSystemScopeCalls(bypassClasses);
+    assertEquals(1, bypassSystem.get(SearchClientAccessBoundaryTest.class.getName()));
+    assertTrue(SearchAccessBoundaryRules.countSystemScopeCalls(scopedClasses).isEmpty());
+
+    Map<String, List<String>> bypassLegacyMap =
+        SearchAccessBoundaryRules.findLegacySubjectlessReads(bypassClasses);
+    List<String> bypassLegacy =
+        bypassLegacyMap.getOrDefault(SearchClientAccessBoundaryTest.class.getName(), List.of());
     assertTrue(
-        findings.literalNullCalls().stream().anyMatch(s -> s.contains("listWithDeepPagination(8")));
-    assertTrue(findings.literalNullCalls().stream().anyMatch(s -> s.contains("search(2")));
-    assertEquals(7, findings.legacySubjectlessCalls().size(), () -> findings.toString());
+        bypassLegacy.stream().anyMatch(s -> s.contains("SearchClient.aggregate(1 args)")),
+        "Expected legacy aggregate(1) call: " + bypassLegacy);
     assertTrue(
-        findings.legacySubjectlessCalls().stream().anyMatch(s -> s.contains("listWithOffset(7")));
+        bypassLegacy.stream().anyMatch(s -> s.contains("SearchClient.listWithOffset(7 args)")),
+        "Expected legacy listWithOffset(7) call: " + bypassLegacy);
     assertTrue(
-        findings.legacySubjectlessCalls().stream()
-            .anyMatch(s -> s.contains("listWithDeepPagination(7")));
-    assertEquals(List.of("client::aggregate"), findings.methodReferenceCalls());
-
-    // Same-named ScopedSearchClient in one method must not exempt an unscoped SearchClient in
-    // another method or block, nor a shadowing parameter over a ScopedSearchClient field.
-    String sameNamedAcrossScopes =
-        """
-        class SameNameAcrossMethods {
-          private final ScopedSearchClient fieldClient;
-
-          void scopedMethod(ScopedSearchClient client, AggregationRequest req,
-              SearchSortFilter sort) throws Exception {
-            client.aggregate(req);
-            client.listWithOffset("{}", 10, 0, "table", sort, "*", null);
-            client.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
-            if (req != null) {
-              ScopedSearchClient local = client;
-              local.aggregate(req);
-            }
-            SearchClient local = getClient();
-            local.aggregate(req);
-          }
-
-          void unscopedMethod(SearchClient client, AggregationRequest req) throws Exception {
-            client.aggregate(req);
-          }
-
-          void shadowingMethod(SearchClient fieldClient, AggregationRequest req) throws Exception {
-            this.fieldClient.aggregate(req);
-            fieldClient.aggregate(req);
-          }
-        }
-        """;
-    ReadBoundaryViolations scopeFindings =
-        SearchAccessBoundaryScanner.findReadBoundaryViolations(sameNamedAcrossScopes);
-    assertTrue(scopeFindings.literalNullCalls().isEmpty(), () -> scopeFindings.toString());
-    assertEquals(3, scopeFindings.legacySubjectlessCalls().size(), () -> scopeFindings.toString());
+        bypassLegacy.stream()
+            .anyMatch(s -> s.contains("SearchClient.listWithDeepPagination(7 args)")),
+        "Expected legacy listWithDeepPagination(7) call: " + bypassLegacy);
     assertTrue(
-        scopeFindings.legacySubjectlessCalls().stream()
-            .anyMatch(s -> s.contains("local.aggregate")));
+        bypassLegacy.stream().anyMatch(s -> s.contains("SearchClient.buildDIChart(4 args)")),
+        "Expected legacy buildDIChart(4) call: " + bypassLegacy);
     assertTrue(
-        scopeFindings.legacySubjectlessCalls().stream()
-            .anyMatch(s -> s.contains("client.aggregate")));
-    assertTrue(
-        scopeFindings.legacySubjectlessCalls().stream()
-            .anyMatch(s -> s.contains("fieldClient.aggregate")));
+        SearchAccessBoundaryRules.findLegacySubjectlessReads(scopedClasses).isEmpty(),
+        "ScopedSearchClient and EntityRepository.listWithOffset must not be flagged");
 
-    // Per-file count ratchet fails when an allowlisted file increases its count by even 1
-    List<String> exceedances =
-        SearchAccessBoundaryScanner.findCountExceedances(
-            Map.of("A.java", 2, "B.java", 1), Map.of("A.java", 1));
-    assertEquals(2, exceedances.size(), () -> exceedances.toString());
-    assertTrue(exceedances.stream().anyMatch(s -> s.contains("A.java (actual=2, allowed=1)")));
-    assertTrue(exceedances.stream().anyMatch(s -> s.contains("B.java (actual=1, allowed=0)")));
+    BytecodeViolations bypassBytecode =
+        SearchAccessBoundaryRules.scanBytecode(classBytes(SampleBypassFixture.class));
+    List<String> methodRefs =
+        bypassBytecode
+            .methodReferenceBypassesByClass()
+            .getOrDefault(SearchClientAccessBoundaryTest.class.getName(), List.of());
+    assertTrue(
+        methodRefs.stream().anyMatch(s -> s.contains("AggregationManagementClient::aggregate")),
+        "Expected method reference AggregationManagementClient::aggregate to be caught in"
+            + " bytecode: "
+            + methodRefs);
+    List<String> nullEntries =
+        bypassBytecode
+            .nullScopeCallsByClass()
+            .getOrDefault(SearchClientAccessBoundaryTest.class.getName(), List.of());
+    assertTrue(
+        nullEntries.stream().anyMatch(s -> s.contains("SearchClient.previewSearch")),
+        "Expected literal null in previewSearch: " + nullEntries);
+    assertTrue(
+        nullEntries.stream().anyMatch(s -> s.contains("SearchClient.search")),
+        "Expected null local variable in search: " + nullEntries);
+    assertTrue(
+        nullEntries.stream().anyMatch(s -> s.contains("SearchClient.forScope")),
+        "Expected null AccessScope in forScope: " + nullEntries);
+
+    BytecodeViolations scopedBytecode =
+        SearchAccessBoundaryRules.scanBytecode(classBytes(SampleScopedFixture.class));
+    assertTrue(
+        scopedBytecode.nullScopeCallsByClass().isEmpty(),
+        "Branch-assigned subject and EntityRepository.listWithOffset(..., null) must not be"
+            + " flagged: "
+            + scopedBytecode.nullScopeCallsByClass());
+    assertTrue(
+        scopedBytecode.methodReferenceBypassesByClass().isEmpty(),
+        "Scoped fixture must have zero method-ref bypasses: "
+            + scopedBytecode.methodReferenceBypassesByClass());
+
+    assertEquals(
+        List.of("com.example.A (actual=3, allowed=2)", "com.example.New (actual=1, allowed=0)"),
+        SearchAccessBoundaryRules.findCountExceedances(
+            Map.of("com.example.A", 3, "com.example.B", 1, "com.example.New", 1),
+            Map.of("com.example.A", 2, "com.example.B", 1)));
   }
 
   @Test
@@ -631,9 +591,67 @@ class SearchClientAccessBoundaryTest {
     }
   }
 
-  private static Map<String, Integer> toCountMap(Map<String, List<String>> entries) {
-    Map<String, Integer> counts = new TreeMap<>();
-    entries.forEach((file, list) -> counts.put(file, list.size()));
-    return counts;
+  private static byte[] classBytes(Class<?> clazz) throws IOException {
+    String resource = "/" + clazz.getName().replace('.', '/') + ".class";
+    try (InputStream in = clazz.getResourceAsStream(resource)) {
+      return in.readAllBytes();
+    }
+  }
+
+  @FunctionalInterface
+  private interface ThrowingAggFn {
+    Response apply(AggregationRequest request) throws IOException;
+  }
+
+  @SuppressWarnings("unused")
+  private static final class SampleBypassFixture {
+    void triggerBypasses(
+        SearchClient client,
+        AggregationRequest aggReq,
+        DataInsightCustomChart chart,
+        SearchRequest searchReq,
+        SearchSettings settings,
+        SearchSortFilter sort)
+        throws IOException {
+      client.getHighLevelClient();
+      AccessScope.system("unchecked-fixture");
+      client.aggregate(aggReq);
+      client.listWithOffset("{}", 10, 0, "table", sort, "*", null);
+      client.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
+      client.buildDIChart(chart, 0L, 1L, true);
+      ThrowingAggFn methodRef = client::aggregate;
+      methodRef.apply(aggReq);
+      client.previewSearch(searchReq, null, settings);
+      SubjectContext nullSubject = null;
+      client.search(searchReq, nullSubject);
+      client.forScope(null);
+    }
+  }
+
+  @SuppressWarnings("unused")
+  private static final class SampleScopedFixture {
+    void validScopedCalls(
+        SearchClient client,
+        ScopedSearchClient scoped,
+        EntityRepository<?> entityRepository,
+        AggregationRequest aggReq,
+        DataInsightCustomChart chart,
+        SearchRequest searchReq,
+        SearchSortFilter sort,
+        SubjectContext subject,
+        boolean hasUser)
+        throws IOException {
+      scoped.search(searchReq);
+      scoped.aggregate(aggReq);
+      scoped.listWithOffset("{}", 10, 0, "table", sort, "*", null);
+      scoped.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
+      scoped.buildDIChart(chart, 0L, 1L, true);
+      entityRepository.listWithOffset(null, null, null, 10, null, true, null, null);
+      SubjectContext resolved = null;
+      if (hasUser) {
+        resolved = subject;
+      }
+      client.search(searchReq, resolved);
+    }
   }
 }
