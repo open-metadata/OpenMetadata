@@ -35,6 +35,7 @@ from typing import Any
 
 from smartmetadata_ingestion.config import ProfileSampleConfig, SourceConfig
 from smartmetadata_ingestion.connectors.profile_sql import (
+    DEFAULT_COLUMN_METRICS,
     METRIC_TYPE_NAMES,
     SYSTEM_METRIC,
     TABLE_METRIC_NAMES,
@@ -269,6 +270,13 @@ def resolve_table_plan(
     table_config = _table_profiler_config(entity)
     entity_columns = _entity_columns(entity)
     metrics = validate_pipeline_metrics(source.metrics)
+    if metrics is None:
+        # Pin DefaultProfiler (processor/default.py): with no named list
+        # only the 17 default column metrics + the 3 table metrics run —
+        # not the full 33-name vocabulary. The named list still wins
+        # outright when one is given; the global/table filters below
+        # intersect this base set, as pin's MetricFilter does.
+        metrics = DEFAULT_COLUMN_METRICS | TABLE_METRIC_NAMES
     per_column_metrics = {
         name: _resolve_column_metrics(
             name,
@@ -401,8 +409,10 @@ def _resolve_column_metrics(
 ) -> frozenset[str] | None:
     """One column's effective metric set: pipeline set, restricted to
     column metrics, filtered by the global config first and the table's
-    per-column config second (the pin MetricFilter order). ``None`` means
-    "all column metrics"."""
+    per-column config second (the pin MetricFilter order). The plan
+    layer passes pin's default 17 when no list is named, so ``None``
+    here only arises from a direct call — it still means "all column
+    metrics" for that caller."""
     current = (
         frozenset(pipeline_metrics & _COLUMN_METRIC_NAMES)
         if pipeline_metrics is not None

@@ -28,6 +28,7 @@ from smartmetadata_ingestion.config import (
     SparkEngineConfig,
     StaticSamplingConfig,
 )
+from smartmetadata_ingestion.connectors.profile_sql import DEFAULT_COLUMN_METRICS
 from smartmetadata_ingestion.data_quality.sampling import StaticSampleConfig
 from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.profiler_plan import (
@@ -75,7 +76,7 @@ def test_global_disabled_entry_empties_only_its_data_type() -> None:
     }
     plan = _plan(source=_source(metrics=[]), entity=_entity(), settings=settings)
     assert plan.per_column_metrics["id"] == frozenset()
-    assert plan.per_column_metrics["name"] is None
+    assert plan.per_column_metrics["name"] == DEFAULT_COLUMN_METRICS
 
 
 def test_global_entry_intersects_pipeline_set() -> None:
@@ -182,10 +183,36 @@ def test_column_sets_drop_table_metrics_and_system() -> None:
     assert plan.metrics == frozenset({"mean", "rowCount", "columnCount", "system"})
 
 
-def test_empty_pipeline_metrics_means_all() -> None:
+def test_empty_pipeline_metrics_means_pin_default() -> None:
+    # Pin DefaultProfiler (processor/default.py): with no named list,
+    # only the 17 default column metrics + the 3 table metrics run —
+    # not the full 33-name vocabulary.
     plan = _plan(source=_source(metrics=[]), entity=_entity())
-    assert plan.metrics is None
-    assert plan.per_column_metrics["id"] is None
+    assert plan.metrics == DEFAULT_COLUMN_METRICS | frozenset(
+        {"rowCount", "columnCount", "columnNames"}
+    )
+    assert plan.per_column_metrics["id"] == frozenset(
+        {
+            "median",
+            "firstQuartile",
+            "thirdQuartile",
+            "mean",
+            "valuesCount",
+            "distinctCount",
+            "distinctProportion",
+            "min",
+            "max",
+            "nullCount",
+            "nullProportion",
+            "stddev",
+            "sum",
+            "uniqueCount",
+            "uniqueProportion",
+            "interQuartileRange",
+            "nonParametricSkew",
+        }
+    )
+    assert plan.per_column_metrics["name"] == DEFAULT_COLUMN_METRICS
 
 
 def test_untyped_column_passes_global_filter() -> None:
@@ -196,7 +223,7 @@ def test_untyped_column_passes_global_filter() -> None:
     }
     entity = {"columns": [{"name": "payload"}]}
     plan = _plan(source=_source(metrics=[]), entity=entity, settings=settings)
-    assert plan.per_column_metrics["payload"] is None
+    assert plan.per_column_metrics["payload"] == DEFAULT_COLUMN_METRICS
 
 
 # --- column membership ----------------------------------------------------

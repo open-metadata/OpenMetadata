@@ -273,6 +273,33 @@ METRIC_TYPE_NAMES: frozenset[str] = frozenset(
 # the column listing, stays on the table stat row.
 TABLE_METRIC_NAMES: frozenset[str] = frozenset({"rowCount", "columnCount", "columnNames"})
 
+# Pin's default column metrics (processor/default.py
+# ``get_default_metrics``): the 17 that run when no metric list is
+# named. The plan layer substitutes this set for an empty pipeline list;
+# a reader called directly with ``metrics=None`` keeps the legacy
+# all-metrics behavior.
+DEFAULT_COLUMN_METRICS: frozenset[str] = frozenset(
+    {
+        "median",
+        "firstQuartile",
+        "thirdQuartile",
+        "mean",
+        "valuesCount",
+        "distinctCount",
+        "distinctProportion",
+        "min",
+        "max",
+        "nullCount",
+        "nullProportion",
+        "stddev",
+        "sum",
+        "uniqueCount",
+        "uniqueProportion",
+        "interQuartileRange",
+        "nonParametricSkew",
+    }
+)
+
 # ``system`` is not a column metric: it selects system profiles, which no
 # dialect has a wired computer for (bounded residual — requesting it fails
 # loud at workflow prepare). ``valueRank`` never lands as a metric of its
@@ -327,8 +354,11 @@ def metric_closure(selected: frozenset[str] | None) -> frozenset[str] | None:
 
 
 def validate_pipeline_metrics(metrics: Sequence[str]) -> frozenset[str] | None:
-    """Validate the pipeline ``metrics`` list: empty means "compute all"
-    (the schema's rule), otherwise every name must be a known metric."""
+    """Validate the pipeline ``metrics`` list: empty means "no list
+    named" and returns ``None``; otherwise every name must be a known
+    metric. ``None`` is the reader-level "compute all" contract — the
+    plan layer (``profiler_plan.resolve_table_plan``) substitutes pin's
+    default 17 before the reader ever sees it."""
     if not metrics:
         return None
     return metric_closure(frozenset(metrics))
@@ -376,8 +406,11 @@ class ProfileOptions:
 
     Built by ``profiler_plan`` from the pipeline knobs, the table entity's
     ``tableProfilerConfig``/``customMetrics``, and the global
-    ``ProfilerConfiguration``. ``metrics=None`` means "all metrics" (the
-    schema's empty-list rule); per-column entries of ``None`` likewise.
+    ``ProfilerConfiguration``. ``metrics=None`` means "all metrics" for a
+    reader called directly (the legacy behavior); the plan layer never
+    passes ``None`` — it substitutes pin's default 17
+    (``DEFAULT_COLUMN_METRICS``) when no list is named. Per-column
+    entries of ``None`` likewise.
     A reader called without options keeps the legacy behavior: every
     metric, both toggles on, no sampling/partition/query beyond the
     explicit ``sample_config`` argument.
@@ -425,37 +458,68 @@ MSSQL_TABLE_STATS_SQL = (
     "WHERE s.name = {ph} AND t.name = {ph}"
 )
 
-# Substrings that mark a column type as numeric (AVG applies). Matched
-# case-insensitively against the ``data_type`` reported by information_schema.
-_NUMERIC_TOKENS = (
-    "int",
-    "bigint",
-    "smallint",
-    "tinyint",
-    "decimal",
-    "numeric",
-    "float",
-    "double",
-    "real",
-    "number",
-    "money",
-    "serial",
+# Words that mark a column type as numeric (AVG applies) / string-like
+# (LIKE / ILIKE / REGEXP / LENGTH apply). Matched as whole words against
+# the ``data_type`` reported by information_schema: substring matching
+# misread INTERVAL and POINT as numeric via "int", and ENUM as string.
+# Pin's registry (orm/registry.py): QUANTIFIABLE_SET is the integer /
+# decimal family; CONCATENABLE_SET is STRING/TEXT only, so ENUM is
+# neither quantifiable nor concatenable.
+_NUMERIC_WORDS = frozenset(
+    {
+        "int",
+        "integer",
+        "bigint",
+        "smallint",
+        "tinyint",
+        "mediumint",
+        "decimal",
+        "numeric",
+        "float",
+        "double",
+        "real",
+        "number",
+        "money",
+        "smallmoney",
+        "serial",
+        "bigserial",
+        "smallserial",
+    }
+)
+_STRING_WORDS = frozenset(
+    {
+        "char",
+        "varchar",
+        "character",
+        "text",
+        "string",
+        "clob",
+        "nchar",
+        "nvarchar",
+        "ntext",
+        "mediumtext",
+        "longtext",
+        "tinytext",
+    }
 )
 
-# Substrings that mark a column type as string-like (LIKE / ILIKE / REGEXP /
-# LENGTH apply). Matched case-insensitively against information_schema.
-_STRING_TOKENS = (
-    "char",
-    "text",
-    "string",
-    "enum",
-    "clob",
-)
-
-# MSSQL deprecated types that cannot appear in a GROUP BY (official
-# UniqueCount keeps a dedicated MSSQL branch for them); uniqueCount is
-# skipped for these instead of failing the column query.
+# MSSQL deprecated types that cannot appear in a GROUP BY: pin's
+# UniqueCount keeps a dedicated MSSQL branch for them (group by
+# CONVERT(cast, col), count CAST(col AS [nvarchar]/[varbinary])), and
+# DistinctCount's CountFn casts them the same way.
 _MSSQL_UNGROUPABLE_TYPES = frozenset({"text", "ntext", "image"})
+# GROUP BY conversion per deprecated type (pin converter/mssql cast_dict).
+_MSSQL_UNIQUE_COUNT_CONVERT = {
+    "text": "VARCHAR(max)",
+    "ntext": "NVARCHAR(max)",
+    "image": "VARBINARY(max)",
+}
+# COUNT/COUNT(DISTINCT) cast per deprecated type (pin CountFn MSSQL compile).
+_MSSQL_DEPRECATED_CAST = {
+    "text": "[nvarchar]",
+    "ntext": "[nvarchar]",
+    "image": "[varbinary]",
+}
 
 # Characters that must never appear in an identifier: statement terminator,
 # NUL and line breaks. The quote character itself is escaped by doubling.
@@ -500,14 +564,128 @@ def quote_clickzetta(name: str) -> str:
     return f"`{name}`"
 
 
-def is_numeric_type(data_type: str | None) -> bool:
+def _type_words(data_type: str | None) -> frozenset[str]:
+    """The ``data_type`` spelling split into lowercase words
+    (``"double precision"`` -> {"double", "precision"})."""
+    return frozenset(
+        word
+        for word in re.split(r"[^a-z0-9]+", (data_type or "").lower())
+        if word
+    )
+
+
+def _is_complex_type(data_type: str | None) -> bool:
+    """Container types: ARRAY / MAP / STRUCT, including Postgres ``[]``
+    array spellings. Their payloads can name numeric/string words
+    (``array<string>``), so they must be excluded before the word checks
+    below — pin's NOT_COMPUTE treats them as non-scalar throughout."""
     lowered = (data_type or "").lower()
-    return any(token in lowered for token in _NUMERIC_TOKENS)
+    if "[]" in lowered:
+        return True
+    return bool(_type_words(data_type) & {"array", "map", "struct"})
+
+
+def is_numeric_type(data_type: str | None) -> bool:
+    if _is_complex_type(data_type):
+        return False
+    return bool(_type_words(data_type) & _NUMERIC_WORDS)
 
 
 def is_string_type(data_type: str | None) -> bool:
-    lowered = (data_type or "").lower()
-    return any(token in lowered for token in _STRING_TOKENS)
+    if _is_complex_type(data_type):
+        return False
+    return bool(_type_words(data_type) & _STRING_WORDS)
+
+
+def is_enum_type(data_type: str | None) -> bool:
+    """MySQL ENUM: ``data_type`` is ``"enum"`` (the value list lives in
+    ``column_type``). ENUM is neither quantifiable nor concatenable in
+    pin — only ``cardinalityDistribution`` explicitly allows it."""
+    lowered = (data_type or "").lower().strip()
+    return lowered == "enum" or lowered.startswith("enum(")
+
+
+def is_datetime_type(data_type: str | None) -> bool:
+    """DATE / TIME / TIMESTAMP family, including MSSQL ``datetime2`` and
+    ``smalldatetime`` (matched by the ``datetime`` substring)."""
+    words = _type_words(data_type)
+    if words & {"date", "time", "timestamp"}:
+        return True
+    return any("datetime" in word for word in words)
+
+
+def is_time_type(data_type: str | None) -> bool:
+    """Exactly TIME (``"time"``, ``"time without/with time zone``) — not
+    DATETIME or TIMESTAMP, which merely contain the word. Drives pin's
+    MySQL ``TIME_TO_SEC`` compile for min/max."""
+    base = (data_type or "").lower().split("(")[0].strip()
+    return base in {"time", "time without time zone", "time with time zone"}
+
+
+def _can_hold_empty_string(data_type: str | None) -> bool:
+    """Pin ``can_hold_empty_string`` (null_missing_count.py): False for
+    quantifiable and date-time columns, and for the
+    NON_EMPTY_STRING_TYPES — Boolean, UUID, IP, Time, Interval, Enum,
+    JSON, ARRAY. Every other type, including unrecognized ones, counts
+    empty strings. ``bit`` reads as MSSQL BIT (Boolean); Postgres BIT is
+    the rare miss here, and ``''`` against it is meaningless either way.
+    """
+    if is_numeric_type(data_type) or is_datetime_type(data_type):
+        return False
+    if _is_complex_type(data_type):
+        return False
+    return not bool(
+        _type_words(data_type)
+        & {
+            "bool",
+            "boolean",
+            "bit",
+            "uuid",
+            "uniqueidentifier",
+            "inet",
+            "cidr",
+            "interval",
+            "enum",
+            "set",
+            "json",
+            "jsonb",
+        }
+    )
+
+
+def _is_not_compute_type(data_type: str | None) -> bool:
+    """Pin UniqueCount gate (orm/registry.py NOT_COMPUTE): an untyped
+    column (NullType / UndeterminedType) and the container/special types
+    — ARRAY, JSON, MAP, STRUCT, SET, UNION, GEOMETRY, GEOGRAPHY, XML and
+    range types — return None instead of running the grouped query."""
+    if data_type is None:
+        return True
+    if _is_complex_type(data_type):
+        return True
+    words = _type_words(data_type)
+    if words & {"json", "jsonb", "geometry", "geography", "xml", "set", "union"}:
+        return True
+    return any(word.endswith("range") for word in words)
+
+
+def _min_max_sql(
+    fn: str,
+    column: str,
+    data_type: str | None,
+    dialect: SqlDialect,
+    length: str,
+) -> str:
+    """Pin Min/Max.fn: a concatenable column aggregates its length; a
+    quantifiable or date-time column aggregates the raw value (MySQL /
+    MariaDB TIME in seconds via TIME_TO_SEC); anything else resolves to
+    NULL instead of failing the column query."""
+    if is_string_type(data_type):
+        return f"{fn}({length})"
+    if is_numeric_type(data_type) or is_datetime_type(data_type):
+        if dialect in {"mysql", "mariadb"} and is_time_type(data_type):
+            return f"{fn}(TIME_TO_SEC({column}))"
+        return f"{fn}({column})"
+    return "NULL"
 
 
 def _validate_column_params(
@@ -951,17 +1129,33 @@ class SqlProfileReader:
         if wanted("nullCount"):
             add("null_count", f"COUNT(*) - COUNT({column})")
         if wanted("distinctCount"):
-            add("distinct_count", f"COUNT(DISTINCT {column})")
+            if (
+                self._dialect == "mssql"
+                and (data_type or "").lower() in _MSSQL_UNGROUPABLE_TYPES
+            ):
+                # Pin distinct_count.py: COUNT(DISTINCT CountFn(col));
+                # the MSSQL CountFn compile casts TEXT/NTEXT to
+                # [nvarchar], IMAGE to [varbinary].
+                cast = _MSSQL_DEPRECATED_CAST[(data_type or "").lower()]
+                add("distinct_count", f"COUNT(DISTINCT CAST({column} AS {cast}))")
+            else:
+                add("distinct_count", f"COUNT(DISTINCT {column})")
         if wanted("min"):
-            add("min_value", f"MIN({column})")
+            add("min_value", _min_max_sql("MIN", column, data_type, self._dialect, length))
         if wanted("max"):
-            add("max_value", f"MAX({column})")
+            add("max_value", _min_max_sql("MAX", column, data_type, self._dialect, length))
         if wanted("mean"):
-            add("mean", f"AVG({column})" if numeric else "NULL")
+            if numeric:
+                add("mean", f"AVG({column})")
+            elif string:
+                # Pin mean.py: a concatenable column averages its length.
+                add("mean", f"AVG({length})")
+            else:
+                add("mean", "NULL")
         if wanted("valuesCount"):
             add("values_count", f"COUNT({column})")
         if wanted("nullMissingCount"):
-            if string:
+            if _can_hold_empty_string(data_type):
                 add(
                     "null_missing_count",
                     f"SUM(CASE WHEN {column} IS NULL THEN 1 WHEN {column} = '' THEN 1 ELSE 0 END)",
@@ -1088,6 +1282,13 @@ class SqlProfileReader:
         stddev_value = _as_float(got.get("stddev"))
         min_value = _typed_value(got.get("min_value"))
         max_value = _typed_value(got.get("max_value"))
+        # Pin NullMissingCount.name() == "nullCount": when it runs, its
+        # value overwrites the nullCount field (registry order puts it
+        # last), and NullRatio reads the overwritten value.
+        null_count = _as_int(got.get("null_count"))
+        null_missing_count = _as_int(got.get("null_missing_count"))
+        if null_missing_count is not None:
+            null_count = null_missing_count
         median = _as_float(got.get("median"))
         first_quartile = _as_float(got.get("first_quartile"))
         third_quartile = _as_float(got.get("third_quartile"))
@@ -1123,12 +1324,12 @@ class SqlProfileReader:
             self._cardinality_distribution(
                 dataset, dataset_params, column, values_count, distinct_count
             )
-            if string and wanted("cardinalityDistribution")
+            if (string or is_enum_type(data_type)) and wanted("cardinalityDistribution")
             else None
         )
         return self._stat_row(
             column_name=column_name,
-            null_count=_as_int(got.get("null_count")),
+            null_count=null_count,
             distinct_count=distinct_count,
             min_value=min_value,
             max_value=max_value,
@@ -1145,10 +1346,10 @@ class SqlProfileReader:
             stddev=stddev_value,
             sum_value=_as_float(got.get("sum_value")),
             unique_count=unique_count,
-            null_missing_count=_as_int(got.get("null_missing_count")),
+            null_missing_count=null_missing_count,
             distinct_proportion=_proportion(distinct_count, values_count),
             unique_proportion=_capped_proportion(unique_count, values_count),
-            null_proportion=_null_proportion(values_count, _as_int(got.get("null_count"))),
+            null_proportion=_null_proportion(values_count, null_count),
             duplicate_count=_difference(values_count, distinct_count),
             like_ratio=_proportion(_as_int(got.get("like_count")), values_count),
             ilike_ratio=_proportion(_as_int(got.get("ilike_count")), values_count),
@@ -1167,15 +1368,31 @@ class SqlProfileReader:
     ) -> int | None:
         """Count of values appearing exactly once (official UniqueCount).
 
-        One grouped subquery: ``SELECT COUNT(*) FROM (SELECT col ... GROUP BY
-        col HAVING COUNT(*) = 1)``. NULLs group together like any other value,
-        matching the official SQL shape.
+        One grouped subquery, pin's shape
+        (orm/functions/unique_count.py): ``SELECT COUNT(*) FROM
+        (SELECT COUNT(col) ... GROUP BY col HAVING COUNT(col) = 1)``.
+        COUNT(col) — not COUNT(*) — so the NULL group (COUNT(col) = 0)
+        is excluded: a lone NULL row is not a unique value. Types in
+        pin's NOT_COMPUTE return None without running the query. MSSQL
+        TEXT/NTEXT/IMAGE group by CONVERT(cast, col) and count
+        CAST(col AS [nvarchar]/[varbinary]).
         """
-        if self._dialect == "mssql" and (data_type or "").lower() in (_MSSQL_UNGROUPABLE_TYPES):
+        if _is_not_compute_type(data_type):
             return None
+        lowered = (data_type or "").lower()
+        if self._dialect == "mssql" and lowered in _MSSQL_UNGROUPABLE_TYPES:
+            cast = _MSSQL_DEPRECATED_CAST[lowered]
+            convert = _MSSQL_UNIQUE_COUNT_CONVERT[lowered]
+            row = self._fetch_one(
+                f"SELECT COUNT(*) FROM (SELECT COUNT(CAST({column} AS {cast})) "
+                f"FROM {dataset} GROUP BY CONVERT({convert}, {column}) "
+                f"HAVING COUNT(CAST({column} AS {cast})) = 1) AS only_once",
+                dataset_params,
+            )
+            return _as_int(row[0]) if row else None
         row = self._fetch_one(
-            f"SELECT COUNT(*) FROM (SELECT {column} FROM {dataset} "
-            f"GROUP BY {column} HAVING COUNT(*) = 1) AS only_once",
+            f"SELECT COUNT(*) FROM (SELECT COUNT({column}) FROM {dataset} "
+            f"GROUP BY {column} HAVING COUNT({column}) = 1) AS only_once",
             dataset_params,
         )
         return _as_int(row[0]) if row else None
@@ -1371,14 +1588,15 @@ def _difference(values_count: int | None, distinct_count: int | None) -> int | N
 # ColumnProfile schema keys (openmetadata-spec/.../entity/data/table.json,
 # ``columnProfile`` definition; ``additionalProperties: false``). The column
 # entry may carry ONLY these keys: the server converts the posted dict with
-# strict Jackson deserialization, so any extra key (``executionSource``,
-# ``countInSet``, ``likeCount``, ...) fails the conversion and the write dies
-# (C-7 live: every column post 500'd ``LinkedHashMap cannot be cast to
-# ColumnProfile``). The runner still computes the non-schema metrics
-# in-memory — the stat rows keep the attributes and ``metric_closure`` still
-# pulls them in — they are just never written to the column payload, and are
-# deliberately NOT mapped into ``customMetrics`` (that would invent a storage
-# convention).
+# strict Jackson deserialization, so any extra key (``countInSet``,
+# ``likeCount``, ...) fails the conversion and the write dies (C-7 live:
+# every column post 500'd ``LinkedHashMap cannot be cast to
+# ColumnProfile``). ``executionSource`` IS a schema key (pin table.json,
+# 31 properties) and is written per column, as pin's processor does. The
+# runner still computes the non-schema metrics in-memory — the stat rows
+# keep the attributes and ``metric_closure`` still pulls them in — they
+# are just never written to the column payload, and are deliberately NOT
+# mapped into ``customMetrics`` (that would invent a storage convention).
 _COLUMN_PROFILE_SCHEMA_KEYS: frozenset[str] = frozenset(
     {
         "cardinalityDistribution",
@@ -1386,6 +1604,7 @@ _COLUMN_PROFILE_SCHEMA_KEYS: frozenset[str] = frozenset(
         "distinctCount",
         "distinctProportion",
         "duplicateCount",
+        "executionSource",
         "firstQuartile",
         "histogram",
         "interQuartileRange",
@@ -1499,16 +1718,19 @@ def build_profile_record(
     to PERCENTAGE when nothing was sampled, as the pin's does), sizeInByte,
     createDateTime, and customMetrics; rowCount/columnCount appear only
     when computed (table metrics on and the metric selected). Column
-    profiles carry name, timestamp, and the effective metric set — the
-    selected names plus the derivation prerequisites the closure pulled
-    in, so selecting distinctProportion also writes distinctCount and
-    valuesCount (the pin writes every computed result without filtering
-    back to the requested names) — restricted to ColumnProfile-schema keys
-    (``_COLUMN_PROFILE_SCHEMA_KEYS``): ``executionSource`` and the
+    profiles carry name, timestamp, executionSource (the same physical
+    target, as pin's processor sets it per column), and the effective
+    metric set — the selected names plus the derivation prerequisites the
+    closure pulled in, so selecting distinctProportion also writes
+    distinctCount and valuesCount (the pin writes every computed result
+    without filtering back to the requested names) — restricted to
+    ColumnProfile-schema keys (``_COLUMN_PROFILE_SCHEMA_KEYS``): the
     non-schema metrics (``countInSet``, ``likeCount``, ...) are computed
     in-memory but never written to the column payload, because the server
     strictly deserializes the posted dict and any extra key fails the
-    write. Names outside the effective set are omitted, never written as
+    write. ``nullCount`` also lands when only ``nullMissingCount`` was
+    selected: pin's NullMissingCount writes under the name "nullCount".
+    Names outside the effective set are omitted, never written as
     ``None`` — plus customMetrics when the column has any conforming ones.
     ``columnNames`` is deliberately not written: no TableProfile field
     exists for it in either schema copy and the pin's write-back never
@@ -1549,11 +1771,17 @@ def build_profile_record(
         entry: dict[str, Any] = {
             "name": stat.column_name,
             "timestamp": timestamp,
+            "executionSource": execution_source,
         }
         for metric, attr in _COLUMN_FIELD_BY_METRIC.items():
-            if metric in _COLUMN_PROFILE_SCHEMA_KEYS and (
-                selected is None or metric in selected
-            ):
+            if metric not in _COLUMN_PROFILE_SCHEMA_KEYS:
+                continue
+            if selected is None or metric in selected:
+                entry[metric] = getattr(stat, attr)
+            elif metric == "nullCount" and "nullMissingCount" in selected:
+                # Pin NullMissingCount.name() == "nullCount": the stat's
+                # null_count IS the nullMissing value, so it lands under
+                # "nullCount" even when only nullMissingCount was named.
                 entry[metric] = getattr(stat, attr)
         conforming_custom_metrics = _conforming_custom_metrics(
             getattr(stat, "custom_metrics", None)

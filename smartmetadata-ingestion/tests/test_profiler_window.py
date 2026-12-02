@@ -122,9 +122,9 @@ def _postgres_script(
 def test_percentile_slots_numeric_and_string() -> None:
     # Slot order: null, distinct, min, max, mean, values, nullMissing,
     # sum, stddev, median, firstQuartile, thirdQuartile, maxLength,
-    # minLength.
+    # minLength. String-column min/max/mean are LENGTH values.
     score_row = (0, 5, 1, 9, 5.0, 5, 0, 25, 3.0, 5, 3, 7, None, None)
-    label_row = (0, 4, "a", "zz", None, 4, 0, 8, 1.0, 2, 1, 3, 2, 1)
+    label_row = (0, 4, 1, 2, 2.0, 4, 0, 8, 1.0, 2, 1, 3, 2, 1)
     cursor = FakeCursor(_postgres_script(score_row=score_row, label_row=label_row))
     reader = postgres_common.CursorProfileReader(_connect(cursor))
     stats = reader.profile_table("analytics", "public", "orders")
@@ -139,13 +139,16 @@ def test_percentile_slots_numeric_and_string() -> None:
         "frequencies": [3, 2],
     }
     assert score.cardinality_distribution is None
-    # String column: median over the length, mean stays None (pre-existing
-    # deviation), so NPS is None; all values unique, no CTE query runs.
+    # String column: median over the length, mean over the length too,
+    # so NPS is (2.0 - 2) / 1.0; all values unique, no CTE query runs.
+    assert label.min_value == 1
+    assert label.max_value == 2
+    assert label.mean == 2.0
     assert label.median == 2
     assert label.first_quartile == 1
     assert label.third_quartile == 3
     assert label.inter_quartile_range == 2
-    assert label.non_parametric_skew is None
+    assert label.non_parametric_skew == 0.0
     assert label.histogram is None
     assert label.cardinality_distribution == {"allValuesUnique": True}
     assert not any("WITH value_counts" in sql for sql, _ in cursor.executed)

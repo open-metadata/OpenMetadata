@@ -108,7 +108,8 @@ class EntityProfileRepositoryTest {
 
   @Test
   void malformedColumnProfileFails400AndIsNotStored() {
-    // The exact live shape: the old sink posted executionSource on every column.
+    // The unknown key used to be executionSource (C-7 live shape: the old sink posted it on every
+    // column), but it is a legal ColumnProfile field now, so use a bogus key instead.
     Map<String, Object> data = malformedColumnData();
 
     BadRequestException thrown =
@@ -116,7 +117,7 @@ class EntityProfileRepositoryTest {
             BadRequestException.class,
             () -> repository.addProfileData(uriInfo(), table(), columnCreate(data)));
 
-    assertTrue(thrown.getMessage().contains("executionSource"));
+    assertTrue(thrown.getMessage().contains("bogusUnknownKey"));
     verify(profiles, never()).insert(anyString(), anyString(), anyString(), anyString());
   }
 
@@ -210,7 +211,7 @@ class EntityProfileRepositoryTest {
             () -> EntityProfileRepository.deserializeProfileDataOrThrow(entity));
 
     assertTrue(thrown.getMessage().contains("ColumnProfile"));
-    assertTrue(thrown.getMessage().contains("executionSource"));
+    assertTrue(thrown.getMessage().contains("bogusUnknownKey"));
   }
 
   @Test
@@ -337,9 +338,7 @@ class EntityProfileRepositoryTest {
 
   private static Map<String, Object> malformedColumnData() {
     Map<String, Object> data = new LinkedHashMap<>(conformantColumnData());
-    data.put(
-        "executionSource",
-        Map.of("databaseName", "analytics", "schemaName", "public", "tableName", "orders"));
+    data.put("bogusUnknownKey", "bogus");
     return data;
   }
 

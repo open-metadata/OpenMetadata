@@ -88,11 +88,12 @@ def _script(
     # values, nullMissing, sum, stddev, median, firstQuartile,
     # thirdQuartile, maxLength, minLength. MariaDB has no official
     # percentile compile, so its rows omit the three percentile slots.
+    # String-column min/max/mean are LENGTH values (pin min/max/mean).
     id_row = (0, 10, 1, 10, 5.5, 10, 0, 55, 2.87, 5.5, 3, 8, None, None)
-    name_row = (1, 9, "a", "z", None, 9, 1, 27, 1.5, 3, 2, 4, 5, 1)
+    name_row = (1, 9, 1, 5, 3.0, 9, 1, 27, 1.5, 3, 2, 4, 5, 1)
     if not percentiles:
         id_row = (0, 10, 1, 10, 5.5, 10, 0, 55, 2.87, None, None)
-        name_row = (1, 9, "a", "z", None, 9, 1, 27, 1.5, 5, 1)
+        name_row = (1, 9, 1, 5, 3.0, 9, 1, 27, 1.5, 5, 1)
     # Table-stats queries, first so no other needle can shadow them; the
     # row proves size + creation time land on the table stat row (dialects
     # without a stats query never execute these and stay None).
@@ -154,7 +155,9 @@ def _assert_profile(
     assert stats[1].duplicate_count == 0
     assert stats[1].like_ratio is None
     assert stats[2].column_name == "name"
-    assert stats[2].mean is None
+    assert stats[2].min_value == 1
+    assert stats[2].max_value == 5
+    assert stats[2].mean == 3.0
     assert stats[2].values_count == 9
     assert stats[2].null_missing_count == 1
     assert stats[2].sum_value == 27
@@ -169,7 +172,7 @@ def _assert_profile(
     if window:
         # Window family: median/Q1/Q3, IQR, NPS, histogram on the numeric
         # column; length-median family and allValuesUnique cardinality on
-        # the string column (mean is None there, so NPS is None).
+        # the string column (mean over length is 3.0, so NPS is 0.0).
         assert stats[1].median == 5.5
         assert stats[1].first_quartile == 3
         assert stats[1].third_quartile == 8
@@ -184,7 +187,7 @@ def _assert_profile(
         assert stats[2].first_quartile == 2
         assert stats[2].third_quartile == 4
         assert stats[2].inter_quartile_range == 2
-        assert stats[2].non_parametric_skew is None
+        assert stats[2].non_parametric_skew == 0.0
         assert stats[2].histogram is None
         assert stats[2].cardinality_distribution == {"allValuesUnique": True}
     else:

@@ -55,7 +55,16 @@ from smartmetadata_ingestion.connectors.postgres_common import (
 from smartmetadata_ingestion.connectors.postgres_profiler import (
     PostgresProfilerInterface,
 )
-from smartmetadata_ingestion.connectors.profile_sql import _typed_value
+from smartmetadata_ingestion.connectors.profile_sql import (
+    _can_hold_empty_string,
+    _is_not_compute_type,
+    _typed_value,
+    is_datetime_type,
+    is_enum_type,
+    is_numeric_type,
+    is_string_type,
+    is_time_type,
+)
 from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.runner import run_workflow
 
@@ -117,15 +126,16 @@ def _connect(cursor: FakeCursor):
 
 # Base selects, in slot order: null, distinct, min, max, mean, values,
 # nullMissing, sum, stddev, median, firstQuartile, thirdQuartile,
-# maxLength, minLength.
+# maxLength, minLength. String-column min/max/mean are LENGTH values
+# (pin min/max/mean: concatenable aggregates its length).
 ID_ROW = (0, 10, 1, 10, 5.5, 10, 0, 55, 2.87, 5.5, 3, 8, None, None)
-NAME_ROW = (1, 9, "a", "z", None, 9, 1, 27, 1.5, 3, 2, 4, 5, 1)
+NAME_ROW = (1, 9, 1, 5, 3.0, 9, 1, 27, 1.5, 3, 2, 4, 5, 1)
 # With all six parameterized metrics, in slot order: like, ilike, notLike,
 # regex, notRegex, countInSet. (nullMissing 2 here: 1 null + 1 empty string.)
-NAME_ROW_PARAMS = (1, 9, "a", "z", None, 9, 2, 27, 1.5, 3, 2, 4, 5, 1, 3, 3, 3, 3, 3, 3)
+NAME_ROW_PARAMS = (1, 9, 1, 5, 3.0, 9, 2, 27, 1.5, 3, 2, 4, 5, 1, 3, 3, 3, 3, 3, 3)
 # MSSQL has no regex operator, so its SELECT has no regex/notRegex slots:
 # 14 base + like, ilike, notLike, countInSet.
-NAME_ROW_PARAMS_MSSQL = (1, 9, "a", "z", None, 9, 2, 27, 1.5, 3, 2, 4, 5, 1, 3, 3, 3, 3)
+NAME_ROW_PARAMS_MSSQL = (1, 9, 1, 5, 3.0, 9, 2, 27, 1.5, 3, 2, 4, 5, 1, 3, 3, 3, 3)
 NAME_PARAMS = ("J%", "j%", "J%", "^J.*", "^J.*", "John", "Jane")
 
 
@@ -154,7 +164,18 @@ def _assert_name_full(stats) -> None:
     name = stats[2]
     assert name.column_name == "name"
     assert name.values_count == 9
+    # Pin NullMissingCount.name() == "nullCount": the nullMissing value
+    # (2: 1 null + 1 empty string) overwrites the nullCount field, and
+    # NullRatio reads the overwritten value: 2 / (9 + 2).
+    assert name.null_count == 2
     assert name.null_missing_count == 2
+    assert name.null_proportion == pytest.approx(2 / 11)
+    # String column: min/max/mean are length values (shortest/longest/
+    # average length), so NPS is (3.0 - 3) / 1.5.
+    assert name.min_value == 1
+    assert name.max_value == 5
+    assert name.mean == 3.0
+    assert name.non_parametric_skew == 0.0
     assert name.sum_value == 27
     assert name.stddev == 1.5
     assert name.max_length == 5
@@ -169,7 +190,6 @@ def _assert_name_full(stats) -> None:
     assert name.unique_count == 2
     assert name.distinct_proportion == 1.0
     assert name.unique_proportion == pytest.approx(2 / 9)
-    assert name.null_proportion == pytest.approx(0.1)
     assert name.duplicate_count == 0
     assert name.like_ratio == pytest.approx(1 / 3)
     assert name.ilike_ratio == pytest.approx(1 / 3)
@@ -432,28 +452,82 @@ def test_empty_table_ratios_are_none() -> None:
         assert stat.cardinality_distribution is None
 
 
-def test_mssql_deprecated_type_unique_count_skipped() -> None:
+@pytest.mark.parametrize(
+    ("data_type", "convert", "cast", "row", "is_string"),
+    [
+        (
+            "text",
+            "VARCHAR(max)",
+            "[nvarchar]",
+            (0, 4, 1, 3, 2.0, 4, 0, 12, 1.0, 3, 2, 4, 3, 1),
+            True,
+        ),
+        (
+            "ntext",
+            "NVARCHAR(max)",
+            "[nvarchar]",
+            (0, 4, 1, 3, 2.0, 4, 0, 12, 1.0, 3, 2, 4, 3, 1),
+            True,
+        ),
+        # IMAGE is not a string type (pin CustomImage is not
+        # concatenable): no percentile slots, no cardinality — the
+        # 11-slot row, and length metrics resolve to None.
+        (
+            "image",
+            "VARBINARY(max)",
+            "[varbinary]",
+            (0, 4, None, None, None, 4, 0, None, None, None, None),
+            False,
+        ),
+    ],
+)
+def test_mssql_deprecated_type_unique_count_uses_convert(
+    data_type, convert, cast, row, is_string
+) -> None:
+    # Pin _get_unique_count_expressions (orm/functions/unique_count.py):
+    # MSSQL TEXT/NTEXT/IMAGE group by CONVERT(cast, col) and count
+    # CAST(col AS [nvarchar]/[varbinary]) — the value is computed, never
+    # skipped. (NTEXT's SQA type is NVARCHAR via the pin converter, so
+    # its cast is [nvarchar] with a CONVERT(NVARCHAR(max), ...) group.)
     cursor = FakeCursor(
         [
+            (f"GROUP BY CONVERT({convert}, [bio])", [(2,)], None),
             ("SELECT COUNT(*) FROM", [(4,)], None),
-            ("information_schema.columns", [("bio", "text")], None),
+            ("information_schema.columns", [("bio", data_type)], None),
             (
-                "COUNT(DISTINCT [bio])",
-                [(0, 4, "a", "z", None, 4, 0, 12, 1.0, 3, 2, 4, 3, 1)],
+                # E3: distinctCount also casts the deprecated type.
+                f"COUNT(DISTINCT CAST([bio] AS {cast}))",
+                [row],
                 None,
             ),
         ]
     )
     reader = mssql_common.CursorProfileReader(_connect(cursor))
     stats = reader.profile_table("db", "dbo", "notes")
-    assert stats[1].unique_count is None
+    assert stats[1].unique_count == 2
     assert stats[1].values_count == 4
-    # String column: length-median family; all values unique.
-    assert stats[1].median == 3
-    assert stats[1].first_quartile == 2
-    assert stats[1].third_quartile == 4
-    assert stats[1].inter_quartile_range == 2
-    assert stats[1].cardinality_distribution == {"allValuesUnique": True}
+    if is_string:
+        # String column: length min/max/mean; length-median family.
+        assert stats[1].min_value == 1
+        assert stats[1].max_value == 3
+        assert stats[1].mean == 2.0
+        assert stats[1].median == 3
+        assert stats[1].first_quartile == 2
+        assert stats[1].third_quartile == 4
+        assert stats[1].inter_quartile_range == 2
+        assert stats[1].cardinality_distribution == {"allValuesUnique": True}
+    else:
+        assert stats[1].min_value is None
+        assert stats[1].max_value is None
+        assert stats[1].mean is None
+        assert stats[1].median is None
+        assert stats[1].cardinality_distribution is None
+    sql, _ = next(
+        (sql, p) for sql, p in cursor.executed if "GROUP BY CONVERT" in sql
+    )
+    assert f"CONVERT({convert}, [bio])" in sql
+    assert f"COUNT(CAST([bio] AS {cast}))" in sql
+    assert f"HAVING COUNT(CAST([bio] AS {cast})) = 1" in sql
 
 
 def test_typed_min_max_normalization() -> None:
@@ -563,6 +637,14 @@ def test_interface_maps_extended_keys() -> None:
     assert column["sum"] == 55
     assert column["uniqueCount"] == 1
     assert "nullMissingCount" not in column
+    # executionSource is a ColumnProfile schema key (pin table.json,
+    # 31 properties): the column entry carries the same physical target
+    # as the table profile.
+    assert column["executionSource"] == {
+        "databaseName": "analytics",
+        "schemaName": "public",
+        "tableName": "orders",
+    }
     assert column["distinctProportion"] == 1.0
     assert column["uniqueProportion"] == 0.1
     assert column["nullProportion"] == 0.0
@@ -716,3 +798,275 @@ def test_config_parses_camel_case_keys_and_rejects_empty_entry() -> None:
         ProfilerMetricParamSpec(column="name")
     with pytest.raises(ValueError, match="column is required"):
         ProfilerMetricParamSpec(column="  ", like_count="J%")
+
+
+# --- L6: profiler runtime aligned with pin --------------------------------
+
+
+def test_string_min_max_mean_use_length() -> None:
+    # Pin min.py:101-109 / max.py / mean.py:122-132: a concatenable
+    # column aggregates its LENGTH — min is the shortest length, max the
+    # longest, mean the average length — never the raw value.
+    name_row = (0, 4, 1, 2, 2.0, 4, 0, 8, 1.0, 2, 1, 3, 2, 1)
+    cursor = FakeCursor(_script(wrap=lambda n: f'"{n}"', name_row=name_row))
+    reader = postgres_common.CursorProfileReader(_connect(cursor))
+    stats = reader.profile_table("analytics", "public", "orders")
+    name = stats[2]
+    assert name.min_value == 1
+    assert name.max_value == 2
+    assert name.mean == 2.0
+    # Mean over length feeds NPS: (2.0 - 2) / 1.0.
+    assert name.non_parametric_skew == 0.0
+    sql, _ = _main_sql(cursor, 'COUNT(DISTINCT "name")')
+    assert 'MIN(LENGTH(CAST("name" AS text)))' in sql
+    assert 'MAX(LENGTH(CAST("name" AS text)))' in sql
+    assert 'AVG(LENGTH(CAST("name" AS text)))' in sql
+    # The numeric column still aggregates the raw value.
+    id_sql, _ = _main_sql(cursor, 'COUNT(DISTINCT "id")')
+    assert 'MIN("id")' in id_sql
+    assert 'MAX("id")' in id_sql
+    assert 'AVG("id")' in id_sql
+
+
+def test_unique_count_excludes_null_group() -> None:
+    # Pin UniqueCount (orm/functions/unique_count.py): the grouped query
+    # HAVINGs on COUNT(col), so the NULL group (COUNT(col) = 0) is
+    # excluded; COUNT(*) would count a lone NULL row as unique.
+    cursor = FakeCursor(_script(wrap=lambda n: f'"{n}"'))
+    reader = postgres_common.CursorProfileReader(_connect(cursor))
+    reader.profile_table("analytics", "public", "orders")
+    sql, _ = next(
+        (sql, p) for sql, p in cursor.executed if 'GROUP BY "id"' in sql
+    )
+    assert 'HAVING COUNT("id") = 1' in sql
+    assert "HAVING COUNT(*) = 1" not in sql
+
+
+@pytest.mark.parametrize(
+    "data_type",
+    [
+        "json",
+        "jsonb",
+        "integer[]",
+        "text[]",
+        "geometry",
+        "geography",
+        "xml",
+        "daterange",
+        "set",
+        None,
+    ],
+)
+def test_unique_count_skipped_for_not_compute_types(data_type) -> None:
+    # Pin UniqueCount.query: a column whose type is in NOT_COMPUTE
+    # (orm/registry.py) returns None — no grouped query runs at all.
+    # min/max/mean resolve to None too: not quantifiable, not datetime,
+    # not concatenable.
+    cursor = FakeCursor(
+        [
+            ("SELECT COUNT(*) FROM", [(4,)], None),
+            ("information_schema.columns", [("payload", data_type)], None),
+            (
+                'COUNT(DISTINCT "payload")',
+                [(0, 4, None, None, None, 4, 0, None, None, None, None)],
+                None,
+            ),
+        ]
+    )
+    reader = postgres_common.CursorProfileReader(_connect(cursor))
+    stats = reader.profile_table("analytics", "public", "orders")
+    assert stats[1].unique_count is None
+    assert stats[1].min_value is None
+    assert stats[1].max_value is None
+    assert stats[1].mean is None
+    assert not any("GROUP BY" in sql for sql, _ in cursor.executed)
+
+
+def test_null_missing_count_overwrites_null_count() -> None:
+    # Pin NullMissingCount.name() == "nullCount"
+    # (null_missing_count.py): when it runs, its value overwrites the
+    # nullCount field (registry order puts it last), and NullRatio reads
+    # the overwritten value.
+    name_row = (1, 9, 1, 5, 3.0, 9, 2, 27, 1.5, 3, 2, 4, 5, 1)
+    cursor = FakeCursor(_script(wrap=lambda n: f'"{n}"', name_row=name_row))
+    reader = postgres_common.CursorProfileReader(_connect(cursor))
+    stats = reader.profile_table("analytics", "public", "orders")
+    name = stats[2]
+    assert name.null_count == 2
+    assert name.null_missing_count == 2
+    assert name.null_proportion == pytest.approx(2 / 11)
+    sql, _ = _main_sql(cursor, 'COUNT(DISTINCT "name")')
+    assert (
+        'SUM(CASE WHEN "name" IS NULL THEN 1 WHEN "name" = \'\' THEN 1 ELSE 0 END)'
+        in sql
+    )
+
+
+@pytest.mark.parametrize(
+    ("data_type", "counts_empty"),
+    [
+        ("character varying", True),
+        ("text", True),
+        ("enum", False),
+        ("uuid", False),
+        ("integer", False),
+        ("boolean", False),
+        ("timestamp without time zone", False),
+        ("json", False),
+        ("interval", False),
+    ],
+)
+def test_null_missing_count_empty_string_arm_by_type(data_type, counts_empty) -> None:
+    # Pin can_hold_empty_string (null_missing_count.py): the '' arm runs
+    # for string-like columns only — never for numerics, datetimes,
+    # booleans, UUIDs, enums, intervals or containers. ENUM was
+    # previously counted (it was classified as string), exactly backwards.
+    string_row = (0, 4, 1, 5, 3.0, 4, 0, 12, 1.0, 3, 2, 4, 5, 1)
+    numeric_row = (0, 4, 1, 10, 5.5, 4, 0, 22, 2.0, 5, 3, 8, None, None)
+    other_row = (0, 4, None, None, None, 4, 0, None, None, None, None)
+    if data_type in {"character varying", "text"}:
+        row = string_row
+    elif data_type == "integer":
+        row = numeric_row
+    else:
+        row = other_row
+    cursor = FakeCursor(
+        [
+            ('GROUP BY "col"', [(1,)], None),
+            ("SELECT COUNT(*) FROM", [(4,)], None),
+            ("information_schema.columns", [("col", data_type)], None),
+            ('COUNT(DISTINCT "col")', [row], None),
+            # The numeric case runs the histogram (IQR over 4 values).
+            ("COUNT(CASE WHEN", [(2, 2)], None),
+        ]
+    )
+    reader = postgres_common.CursorProfileReader(_connect(cursor))
+    reader.profile_table("analytics", "public", "orders")
+    sql, _ = _main_sql(cursor, 'COUNT(DISTINCT "col")')
+    if counts_empty:
+        assert "\"col\" = ''" in sql
+    else:
+        assert "\"col\" = ''" not in sql
+
+
+def test_type_classification_word_boundaries() -> None:
+    # D8: ENUM is not a string (pin CONCATENABLE_SET is STRING/TEXT
+    # only); numeric matching is word-based, so INTERVAL and POINT are
+    # no longer misread as numeric via the "int" substring.
+    assert not is_string_type("enum")
+    assert not is_string_type("enum('a','b')")
+    assert is_enum_type("enum")
+    assert is_enum_type("enum('a','b')")
+    assert not is_enum_type("character varying")
+    assert not is_numeric_type("interval")
+    assert not is_numeric_type("point")
+    assert not is_numeric_type("timestamp without time zone")
+    assert is_numeric_type("int unsigned")
+    assert is_numeric_type("decimal(10,2)")
+    assert is_numeric_type("double precision")
+    assert is_numeric_type("bigint")
+    assert not is_numeric_type("character varying")
+    assert is_string_type("character varying")
+    assert is_string_type("varchar")
+    assert is_datetime_type("timestamp without time zone")
+    assert is_datetime_type("date")
+    assert is_datetime_type("datetime2")
+    assert not is_datetime_type("interval")
+    assert is_time_type("time")
+    assert is_time_type("time without time zone")
+    assert not is_time_type("timestamp without time zone")
+    assert not is_time_type("datetime")
+    assert not _can_hold_empty_string("enum")
+    assert not _can_hold_empty_string("uuid")
+    assert not _can_hold_empty_string("interval")
+    assert _can_hold_empty_string("character varying")
+    assert _is_not_compute_type(None)
+    assert _is_not_compute_type("json")
+    assert _is_not_compute_type("integer[]")
+    assert _is_not_compute_type("geometry")
+    assert _is_not_compute_type("set")
+    assert not _is_not_compute_type("enum")
+    assert not _is_not_compute_type("integer")
+
+
+def test_enum_column_gets_cardinality_but_not_length_metrics() -> None:
+    # Pin: ENUM is neither quantifiable nor concatenable, so min/max/
+    # mean/sum/stddev resolve to None — but cardinalityDistribution
+    # explicitly allows enum, so it still runs.
+    cursor = FakeCursor(
+        [
+            ("WITH value_counts", [("a", 2), ("b", 1), ("c", 1)], None),
+            ('GROUP BY "status"', [(1,)], None),
+            ("SELECT COUNT(*) FROM", [(4,)], None),
+            ("information_schema.columns", [("status", "enum")], None),
+            (
+                'COUNT(DISTINCT "status")',
+                [(0, 3, None, None, None, 4, 0, None, None, None, None)],
+                None,
+            ),
+        ]
+    )
+    reader = postgres_common.CursorProfileReader(_connect(cursor))
+    stats = reader.profile_table("analytics", "public", "orders")
+    status = stats[1]
+    assert status.min_value is None
+    assert status.max_value is None
+    assert status.mean is None
+    assert status.sum_value is None
+    assert status.stddev is None
+    assert status.cardinality_distribution == {
+        "categories": ["a", "b", "c"],
+        "counts": [2, 1, 1],
+        "percentages": [50.0, 25.0, 25.0],
+    }
+    sql, _ = _main_sql(cursor, 'COUNT(DISTINCT "status")')
+    assert 'MIN("status")' not in sql
+    assert 'AVG("status")' not in sql
+    assert "LENGTH" not in sql
+
+
+def test_mysql_time_column_min_max_use_time_to_sec() -> None:
+    # Pin min.py/max.py MySQL compile: a TIME column profiles in seconds
+    # (TIME_TO_SEC), never as a raw time value.
+    cursor = FakeCursor(
+        [
+            ("GROUP BY `started`", [(1,)], None),
+            ("SELECT COUNT(*) FROM", [(4,)], None),
+            ("information_schema.columns", [("started", "time")], None),
+            (
+                "COUNT(DISTINCT `started`)",
+                [(0, 4, 3600, 7200, None, 4, 0, None, None, None, None)],
+                None,
+            ),
+        ]
+    )
+    reader = mysql_common.CursorProfileReader(_connect(cursor))
+    stats = reader.profile_table("mydb", "orders")
+    assert stats[1].min_value == 3600
+    assert stats[1].max_value == 7200
+    sql, _ = _main_sql(cursor, "COUNT(DISTINCT `started`)")
+    assert "MIN(TIME_TO_SEC(`started`))" in sql
+    assert "MAX(TIME_TO_SEC(`started`))" in sql
+
+
+def test_mssql_distinct_count_casts_deprecated_types() -> None:
+    # Pin distinct_count.py: COUNT(DISTINCT CountFn(col)); the MSSQL
+    # CountFn compile casts TEXT/NTEXT to [nvarchar], IMAGE to
+    # [varbinary].
+    cursor = FakeCursor(
+        [
+            ("GROUP BY CONVERT(VARCHAR(max), [bio])", [(2,)], None),
+            ("SELECT COUNT(*) FROM", [(4,)], None),
+            ("information_schema.columns", [("bio", "text")], None),
+            (
+                "COUNT(DISTINCT CAST([bio] AS [nvarchar]))",
+                [(0, 4, 1, 3, 2.0, 4, 0, 12, 1.0, 3, 2, 4, 3, 1)],
+                None,
+            ),
+        ]
+    )
+    reader = mssql_common.CursorProfileReader(_connect(cursor))
+    stats = reader.profile_table("db", "dbo", "notes")
+    assert stats[1].distinct_count == 4
+    sql, _ = _main_sql(cursor, "COUNT(DISTINCT CAST([bio] AS [nvarchar]))")
+    assert "COUNT(DISTINCT CAST([bio] AS [nvarchar]))" in sql
