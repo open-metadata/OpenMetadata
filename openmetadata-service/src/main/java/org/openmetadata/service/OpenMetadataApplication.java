@@ -53,15 +53,19 @@ import java.lang.reflect.InvocationTargetException;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.naming.ConfigurationException;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -105,6 +109,8 @@ import org.openmetadata.service.apps.bundles.searchIndex.distributed.Distributed
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.config.OMWebBundle;
@@ -121,6 +127,7 @@ import org.openmetadata.service.context.center.MemoryGlossaryDerivationJobHandle
 import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvImportExportJobHandler;
 import org.openmetadata.service.events.EventFilter;
+import org.openmetadata.service.events.consumer.ServerStopping;
 import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
@@ -138,6 +145,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityCacheRepair;
 import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.GlossaryTermPendingLabels;
 import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
@@ -161,6 +169,7 @@ import org.openmetadata.service.ontology.OntologyBulkJobManager;
 import org.openmetadata.service.ontology.OntologyPackInstallJobHandler;
 import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
 import org.openmetadata.service.rdf.RdfBackgroundScheduler;
+import org.openmetadata.service.rdf.RdfDisabledMark;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.resources.CollectionRegistry;
 import org.openmetadata.service.resources.ai.AuditPackGenerator;
@@ -200,6 +209,7 @@ import org.openmetadata.service.security.auth.BasicAuthenticator;
 import org.openmetadata.service.security.auth.LdapAuthenticator;
 import org.openmetadata.service.security.auth.NoopAuthenticator;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
+import org.openmetadata.service.security.auth.SecurityConfigurationManager.ConfigurationChangeListener;
 import org.openmetadata.service.security.auth.TestLoginSessionSweeper;
 import org.openmetadata.service.security.auth.UserActivityFilter;
 import org.openmetadata.service.security.auth.UserActivityTracker;
@@ -216,6 +226,7 @@ import org.openmetadata.service.security.saml.SamlLogoutServlet;
 import org.openmetadata.service.security.saml.SamlMetadataServlet;
 import org.openmetadata.service.security.saml.SamlSettingsHolder;
 import org.openmetadata.service.security.saml.SamlTokenRefreshServlet;
+import org.openmetadata.service.security.session.SessionProviders;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.security.session.SessionTimeoutResolver;
 import org.openmetadata.service.seeding.SeedDataGate;
@@ -224,6 +235,8 @@ import org.openmetadata.service.socket.HandshakeIdentity;
 import org.openmetadata.service.socket.HandshakeRejectedException;
 import org.openmetadata.service.socket.Jetty12WebSocketHandler;
 import org.openmetadata.service.socket.OpenMetadataAssetServlet;
+import org.openmetadata.service.socket.PushFeedSocketPolicy;
+import org.openmetadata.service.socket.PushFeedUserPresence;
 import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
@@ -332,6 +345,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
 
     // Metrics initialization now handled by MicrometerBundle
 
+    // Before any resource starts work, so extraction can tell a server stop from a failure.
+    // ADR:2026-11-09-a-server-stop-leaves-memory-extraction-for-recovery
+    ServerStopping.registerShutdownHook();
     AsyncService.initialize(catalogConfig.getAsyncOperationsConfiguration());
     environment.lifecycle().manage(RdfBackgroundScheduler.getInstance());
 
@@ -391,6 +407,11 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     // Validate native migrations before anything writes settings: seeding and reconciling them
     // use columns a pending migration adds, and must not run against a schema it has not reached.
     startupTimer.time("migration validation", () -> validateMigrations(jdbi, catalogConfig));
+
+    // After migration validation, because nothing should write to the database before its schema is
+    // validated. Here, not in a helper subclasses override or in app registration, which the ops
+    // CLI also reaches without starting a server.
+    RdfDisabledMark.recordIfDisabled(catalogConfig.getRdfConfiguration(), jdbi);
 
     // Init Settings Cache after repositories and Fernet (needed for database access and encryption)
     startupTimer.time(
@@ -494,6 +515,17 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     // Register User Activity Tracking
     registerUserActivityTracking(environment);
 
+    // The mark is written twice at stop. When the stop begins, because a shutdown that outlasts
+    // the platform's grace period is killed before any hook below runs. And after ManagedShutdown
+    // (registered before it; hooks stop in reverse order), to follow the hooks that stop this
+    // server's background writers.
+    environment
+        .lifecycle()
+        .addEventListener(
+            RdfDisabledMark.whenStopBegins(catalogConfig.getRdfConfiguration(), jdbi));
+    environment
+        .lifecycle()
+        .manage(RdfDisabledMark.atStop(catalogConfig.getRdfConfiguration(), jdbi));
     environment.lifecycle().manage(new ManagedShutdown());
 
     JobHandlerRegistry registry = getJobHandlerRegistry();
@@ -517,6 +549,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
                 jdbi.onDemand(CollectionDAO.class), Entity.getSearchRepository()));
 
     environment.lifecycle().manage(new ChangeRequestRecoveryScheduler());
+    environment.lifecycle().manage(new GlossaryTermPendingLabels());
 
     // Register Distributed Job Participant for distributed search indexing
     registerDistributedJobParticipant(environment, jdbi);
@@ -1202,7 +1235,11 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
             org.openmetadata.service.cache.CacheInvalidationPubSub pubSub =
                 org.openmetadata.service.cache.CacheBundle.getCacheInvalidationPubSub();
             if (pubSub != null) {
-              pubSub.publish("session", id, session.getId(), "revoke");
+              pubSub.publish(
+                  CacheInvalidationPubSub.TYPE_SESSION,
+                  id,
+                  session.getId(),
+                  CacheInvalidationPubSub.OP_REVOKE);
             }
           } catch (IllegalArgumentException e) {
             LOG.debug("Skipping revocation broadcast for non-UUID userId {}", session.getUserId());
@@ -1447,13 +1484,15 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     SocketAddressFilter websocketFilter = socketAddressFilter;
     SecurityConfigurationManager.getInstance()
         .addConfigurationChangeListener(
-            (authConfig, authzConfig, mcpConfig) ->
-                websocketFilter.updateConfiguration(authConfig, authzConfig));
+            pushFeedReloadListener(
+                websocketFilter,
+                SecurityConfigurationManager.getCurrentAuthConfig().getProvider(),
+                WebSocketManager::getInstance));
 
     EngineIoServerOptions eioOptions = EngineIoServerOptions.newFromDefault();
     eioOptions.setAllowedCorsOrigins(null);
     eioOptions.setMaxTimeoutThreadPoolSize(8);
-    WebSocketManager.WebSocketManagerBuilder.build(eioOptions);
+    buildPushFeedSockets(eioOptions, websocketFilter);
     initializeWebSocketRelay(catalogConfig, environment);
     FilterHolder socketAddressFilterHolder = new FilterHolder();
     socketAddressFilterHolder.setFilter(socketAddressFilter);
@@ -1485,6 +1524,79 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
           });
     } catch (Exception ex) {
       LOG.error("Websocket configuration error: {}", ex.getMessage());
+    }
+  }
+
+  /**
+   * Applies a security reload to the push feed: handshakes from now on are validated under the new
+   * configuration, and a provider switch closes the sockets already open. Each reload is compared
+   * with the provider the previous one (or the boot) applied. The manager is looked up when a
+   * reload fires, as the feed servlet does, because the listener is registered before it is built.
+   */
+  @VisibleForTesting
+  static ConfigurationChangeListener pushFeedReloadListener(
+      SocketAddressFilter websocketFilter,
+      AuthProvider bootProvider,
+      Supplier<WebSocketManager> sockets) {
+    AtomicReference<AuthProvider> appliedProvider = new AtomicReference<>(bootProvider);
+    return (authConfig, authzConfig, mcpConfig) -> {
+      websocketFilter.updateConfiguration(authConfig, authzConfig);
+      AuthProvider current = authConfig.getProvider();
+      closeSocketsOnProviderSwitch(appliedProvider.getAndSet(current), current, sockets.get());
+    };
+  }
+
+  /**
+   * The manager judges a registering or swept socket's provider against the one this filter
+   * validates under, not the published configuration: a reload publishes before it initializes the
+   * new authenticator and rolls back if that fails, while only a reload that succeeded rebuilds the
+   * filter. ADR:2026-10-20-a-refresh-ends-sessions-issued-by-a-provider-no-longer-configured
+   *
+   * <p>The sweep also closes the sockets of a user who is gone, and a user delete tells the other
+   * servers to close that user's sockets.
+   * ADR:2026-11-26-a-push-feed-socket-without-a-session-ends-when-its-token-expires-or-its-user-is-deleted
+   */
+  @VisibleForTesting
+  static void buildPushFeedSockets(
+      EngineIoServerOptions options, SocketAddressFilter websocketFilter) {
+    WebSocketManager.WebSocketManagerBuilder.build(
+        options,
+        new PushFeedSocketPolicy(
+            websocketFilter::validatingProvider,
+            Clock.systemUTC(),
+            PushFeedUserPresence::isGone,
+            OpenMetadataApplication::publishUserAccessEnded));
+  }
+
+  /**
+   * A revoke without a session id: peers close every socket the deleted user holds on them. Peers
+   * without Redis never get it, and their sweep closes those sockets instead.
+   */
+  @VisibleForTesting
+  static void publishUserAccessEnded(UUID userId) {
+    CacheInvalidationPubSub pubSub = CacheBundle.getCacheInvalidationPubSub();
+    if (pubSub != null) {
+      pubSub.publish(
+          CacheInvalidationPubSub.TYPE_SESSION, userId, null, CacheInvalidationPubSub.OP_REVOKE);
+    }
+  }
+
+  /**
+   * A provider switch closes every push-feed socket on this server; each client must handshake
+   * again under the new configuration. A rename between the two native-password names closes
+   * nothing.
+   * ADR:2026-10-20-a-refresh-ends-sessions-issued-by-a-provider-no-longer-configured
+   */
+  @VisibleForTesting
+  static void closeSocketsOnProviderSwitch(
+      AuthProvider previous, AuthProvider current, WebSocketManager sockets) {
+    if (SessionProviders.isFromAnotherProvider(previous.value(), current)) {
+      LOG.info(
+          "Authentication provider changed from {} to {}; closing every push-feed socket on this"
+              + " server",
+          previous.value(),
+          current.value());
+      sockets.disconnectAll();
     }
   }
 
