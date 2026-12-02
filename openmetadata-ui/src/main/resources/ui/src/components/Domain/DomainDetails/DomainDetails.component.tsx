@@ -20,11 +20,11 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Announcement02,
-  Brush01,
   ChevronDown,
   Collapse,
   Edit01,
   Expand,
+  ImageBrush,
   Trash01,
   Version,
 } from '@openmetadata/ui-core-components/icons';
@@ -120,6 +120,7 @@ import { withActivityFeed } from '../../AppRouter/withActivityFeed';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import { useFormDrawerWithHook } from '../../common/atoms/drawer/useFormDrawer';
 import { CoverImage } from '../../common/CoverImage/CoverImage.component';
+import { useEditCoverImage } from '../../common/CoverImage/useEditCoverImage';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import {
@@ -796,6 +797,7 @@ const DomainDetails = ({
 
   const onStyleSave = async (data: Style) => {
     const style: Style = {
+      ...domain.style,
       // if color/iconURL is empty or undefined send undefined
       color: data.color ?? undefined,
       iconURL: data.iconURL ?? undefined,
@@ -808,6 +810,13 @@ const DomainDetails = ({
     await onUpdate(updatedDetails);
     setIsStyleEditing(false);
   };
+
+  const { coverAction, coverModal } = useEditCoverImage({
+    entity: domain,
+    entityType: EntityType.DOMAIN,
+    canEdit: editAllPermission && !isVersionsView,
+    onUpdate,
+  });
 
   const handleAssetClick = useCallback(
     (asset?: EntityDetailsObjectInterface) => {
@@ -869,7 +878,7 @@ const DomainDetails = ({
                 description={t('message.edit-entity-style-description', {
                   entity: t('label.domain'),
                 })}
-                icon={Brush01}
+                icon={ImageBrush}
                 id="edit-style-button"
                 name={t('label.style')}
               />
@@ -1009,13 +1018,16 @@ const DomainDetails = ({
   const statusBadge =
     entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) &&
     domain.entityStatus ? (
-      <EntityStatusBadge
-        entityId={domain.id}
-        entityType={EntityType.DOMAIN}
-        fqn={domain.fullyQualifiedName}
-        showDivider={false}
-        status={domain.entityStatus}
-      />
+      // ml-2 restores the 12px gap after the copy/learning group's 4px.
+      <Box className="tw:ml-2">
+        <EntityStatusBadge
+          entityId={domain.id}
+          entityType={EntityType.DOMAIN}
+          fqn={domain.fullyQualifiedName}
+          showDivider={false}
+          status={domain.entityStatus}
+        />
+      </Box>
     ) : null;
 
   if (isLoading) {
@@ -1032,6 +1044,7 @@ const DomainDetails = ({
         direction="col">
         {!isTreeView && (
           <CoverImage
+            action={coverAction}
             imageUrl={domain.style?.coverImage?.url}
             position={{ y: domain.style?.coverImage?.position }}
           />
@@ -1054,10 +1067,10 @@ const DomainDetails = ({
               serviceName=""
               suffix={
                 <>
-                  {statusBadge}
                   {!isTreeView && (
                     <LearningIcon pageId={LEARNING_PAGE_IDS.DOMAIN} />
                   )}
+                  {statusBadge}
                 </>
               }
               titleColor={domain.style?.color}
@@ -1254,6 +1267,7 @@ const DomainDetails = ({
         onCancel={() => setIsStyleEditing(false)}
         onSubmit={onStyleSave}
       />
+      {coverModal}
       {subDomainDrawer}
 
       <AnnouncementDrawer

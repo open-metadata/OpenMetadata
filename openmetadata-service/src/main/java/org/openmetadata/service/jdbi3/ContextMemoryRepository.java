@@ -307,14 +307,14 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
   }
 
   private void fetchAndSetPrimaryEntities(List<ContextMemory> entities, Fields fields) {
-    if (!fields.contains(FIELD_PRIMARY_ENTITY)) {
-      return;
+    if (fields.contains(FIELD_PRIMARY_ENTITY)) {
+      final Map<UUID, EntityReference> primaryById = batchFetchPrimaryEntities(entities);
+      entities.forEach(
+          memory -> {
+            final EntityReference anchor = primaryById.get(memory.getId());
+            memory.setPrimaryEntity(anchor == null ? retainedPrimaryEntity(memory) : anchor);
+          });
     }
-    Map<UUID, EntityReference> primaryById = batchFetchPrimaryEntities(entities);
-    entities.forEach(
-        memory ->
-            memory.setPrimaryEntity(
-                primaryById.getOrDefault(memory.getId(), memory.getPrimaryEntity())));
   }
 
   private Map<UUID, EntityReference> batchFetchPrimaryEntities(List<ContextMemory> entities) {
@@ -420,8 +420,20 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
               .filter(r -> !Entity.DOMAIN.equals(r.getType()))
               .toList();
     }
-    // Deleting an anchor removes its edge; retaining the stored subject lets maintenance expire it.
-    return nullOrEmpty(refs) ? entity.getPrimaryEntity() : refs.getFirst();
+    return nullOrEmpty(refs) ? retainedPrimaryEntity(entity) : refs.getFirst();
+  }
+
+  private EntityReference retainedPrimaryEntity(ContextMemory memory) {
+    EntityReference anchor = memory.getPrimaryEntity();
+    if (anchor != null
+        && (Entity.CONTEXT_FILE.equals(anchor.getType()) || Entity.PAGE.equals(anchor.getType()))) {
+      final EntityDAO<?> document = Entity.getEntityRepository(anchor.getType()).getDao();
+      if (!document.exists(document.getTableName(), anchor.getId())) {
+        // Keep the stored subject for authorization and maintenance after its edge is gone.
+        anchor = JsonUtils.deepCopy(anchor, EntityReference.class).withDeleted(true);
+      }
+    }
+    return anchor;
   }
 
   /** The entities among {@code candidateIds} that anchor at least one memory, with their type. */
@@ -1273,9 +1285,17 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
     return new MemorySourceLifecycle(this).hasOtherSources(memoryId, source);
   }
 
-  /** Releases {@code source}'s link to a memory, as {@link MemorySourceLifecycle} decides. */
+  /**
+   * Releases {@code source}'s link to a memory, as {@link MemorySourceLifecycle} decides. Throws
+   * when a decision overtook the release (the memory a person decided is no longer the engine's to
+   * release), so the reconciler's release logs and leaves the link, as its other conditional
+   * writes do.
+   */
   public void releaseExtractedMemory(UUID memoryId, EntityReference source) {
-    new MemorySourceLifecycle(this).releaseExtractedMemory(memoryId, source);
+    if (!new MemorySourceLifecycle(this).releaseExtractedMemory(memoryId, source)) {
+      throw new PreconditionFailedException(
+          "Memory " + memoryId + " changed while its source was re-extracted; link left");
+    }
   }
 
   /** A memory hierarchy does not make another document's live claims children of its archive. */

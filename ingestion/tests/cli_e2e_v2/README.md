@@ -24,6 +24,17 @@ python -m pytest ingestion/tests/cli_e2e_v2/mysql --e2e-contract-check -v
 python -m pytest ingestion/tests/cli_e2e_v2/postgres --e2e-contract-check -v
 ```
 
+To use the same locked environment and command as CI, run from `ingestion/`:
+
+```bash
+nox --no-venv -s cli-e2e -- mysql --suite v2 --no-cov
+```
+
+The `cli-e2e` session defaults to legacy tests; `--suite v2` selects the replacement directory and
+enforces its contracts. BigQuery uses six workers and Snowflake four. Both workflows use
+`reusable-py-cli-e2e-tests.yml` for stack setup, reporting, failure diagnostics and teardown.
+V2 runs nightly at 02:00 UTC on `main`, an hour after v1, and on manual dispatch, with coverage disabled during stabilization.
+
 Use `OM_JWT_TOKEN` for an existing token. Without it, `server.py` authenticates with `OM_ADMIN_EMAIL` / `OM_ADMIN_PASSWORD` (defaults: `admin@open-metadata.org` / `admin`) and obtains the ingestion-bot token. Missing credentials, unreachable services, and failed provisioning are errors, not skips.
 
 The MySQL and Postgres fixtures each own a disposable container, restricted ingestion account, and unique per-test schemas. Every Postgres workflow uses an anchored include filter for its owned schemas. Each test also owns a unique OM service. Cleanup runs after setup or call failures; cleanup failures remain teardown errors alongside the original failure. Never point these mutating fixtures at a shared source or reset somebody else's schema.
@@ -41,10 +52,8 @@ env -u OM_JWT_TOKEN OM_SERVER_URL=http://127.0.0.1:1/api \
   python -m pytest ingestion/tests/cli_e2e_v2/meta -q
 ```
 
-The shared Python CI workflow runs this offline suite once, on Python 3.10, when E2E code,
-ingestion dependency/test configuration, generated-model schemas, or the relevant CI wiring changes.
-It reuses the unit-test environment and does not run live connectors. Unrelated changes skip this step;
-manual Python workflow runs include it. The live connector workflow remains manually triggered.
+Nightly runs this offline suite once, in the unit-test environment on the highest supported Python
+version. PR and merge-queue unit runs exclude it. The live connector workflow runs nightly and on manual dispatch.
 
 ## Boundaries
 
@@ -110,7 +119,7 @@ The v2 Postgres suite replaces the observable assertions in `cli_e2e/test_cli_po
 | View and all 22 column lineages | `lineage.view` |
 | Auto-classification | `classification.tags` |
 
-The inherited v1 usage method has no assertions, and Postgres has no declared system-profile cases. Partition profiling skips without a Postgres-specific configuration, and data quality returns without a Postgres test table. These are not claimed as migrated coverage. The v2 workflow's manual dispatch includes Postgres, while the v1 workflow keeps its Postgres entry until the stability window completes.
+The inherited v1 usage method has no assertions, and Postgres has no declared system-profile cases. Partition profiling skips without a Postgres-specific configuration, and data quality returns without a Postgres test table. These are not claimed as migrated coverage. The v2 workflow's connector list includes Postgres, while the v1 workflow keeps its Postgres entry until the stability window completes.
 
 ## Debugging and reporting
 
@@ -183,12 +192,12 @@ types, per-table system metrics, foreign keys to the current database, `ARRAY`/`
 STRUCT-subfield sampling and unique counts, and a shared-session race between profiler metric threads.
 
 Do not relax these expectations to report a green run. Running with ADC as a user without project-level
-`bigquery.tables.list` on the second project also fails `catalog.multi-project` on the region-scoped
-life-cycle query (403). That is a permission difference in the environment, not a product defect.
+`bigquery.tables.list` on the second project also fails `catalog.multi-project` (403). That is a
+permission difference in the environment, not a product defect.
 
-Remove the v1 BigQuery tests and their `py-cli-e2e-tests.yml` matrix entries only after this suite has
+Remove the v1 BigQuery tests and their `ci-nightly.yml` default connector entries only after this suite has
 passed for the agreed stability window.
-The manually dispatched v2 workflow runs BigQuery with six workers and passes the existing test
+The v2 workflow runs BigQuery with six workers and passes the existing test
 environment credentials only to its BigQuery matrix job.
 
 ## Oracle
@@ -251,7 +260,7 @@ Fixed while migrating, found by a strict assertion here: foreign keys were silen
 `get_foreign_keys` reported `referred_table` normalised while `get_table_names` returns the
 dictionary name verbatim, so the exact-FQN lookup never matched.
 
-Remove the v1 Oracle test and its `py-cli-e2e-tests.yml` matrix entry only after this suite has
+Remove the v1 Oracle test and its `ci-nightly.yml` default connector entry only after this suite has
 passed for the agreed stability window.
 
 ## Snowflake
@@ -337,13 +346,14 @@ table column types (binary values were stored as their Python repr), and `tableD
 service from the workflow's connection instead of the server's copy, whose secrets a non-bot token reads
 masked.
 
-The manually dispatched v2 workflow runs Snowflake with four workers and passes the v1 job's existing
+The v2 workflow runs Snowflake with four workers and passes the v1 job's existing
 `TEST_SNOWFLAKE_*` secrets (key pair, database and warehouse) only to its Snowflake matrix job. The v1
 test drops and recreates that database for every test, so the Snowflake jobs of both workflows share the
 concurrency group `cli-e2e-snowflake-database`, which runs one at a time and never cancels a running job.
 GitHub keeps one pending job per group, so a newer Snowflake run replaces a pending one, and a replaced
-v1 nightly leg reports as cancelled. Remove the v1 Snowflake test, its `py-cli-e2e-tests.yml` matrix entry
-and that workflow's concurrency group only after this suite has passed for the agreed stability window.
+v1 nightly leg reports as cancelled. Remove the v1 Snowflake test, its `ci-nightly.yml` default connector entry
+and the v1 Snowflake concurrency group in `reusable-py-cli-e2e-tests.yml` only after this suite has
+passed for the agreed stability window.
 
 ## MSSQL
 
@@ -430,11 +440,10 @@ profiler's ORM type map, so it fell back to `CustomTypes.UNDETERMINED` and its s
 persisted as the literal `OPENMETADATA_UNDETERMIND[<root/>]` instead of the document. `XML`
 now maps to `TEXT`, like every other textual type, for every connector that has one.
 
-**Wired into CI.** `mssql` is in `py-cli-e2e-tests-v2.yml`'s dispatch default, matrix default and
-`Validate connector` allowlist, and in `meta/test_ci_workflow.py`'s connector lists. It runs in the
+**Wired into CI.** `mssql` is in `py-cli-e2e-tests-v2.yml`'s dispatch default, which also defines the
+allowed connector list. Selection is validated before image builds. It runs in the
 generic `Run CLI E2E v2 tests` step, like Oracle and Postgres, because the suite owns its source
-through testcontainers and needs no secrets. The workflow is `workflow_dispatch` only, so the suite
-runs when it is dispatched rather than on every PR; the command above still runs it locally.
+through testcontainers and needs no secrets. The workflow runs nightly and on dispatch, not on every PR; the command above still runs it locally.
 
-Remove the v1 MSSQL test and its `py-cli-e2e-tests.yml` matrix entry only after this suite has passed
+Remove the v1 MSSQL test and its `ci-nightly.yml` default connector entry only after this suite has passed
 for the agreed stability window.
