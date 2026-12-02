@@ -591,9 +591,9 @@ class StorageUnitTest(TestCase):
 
         self.assertListEqual(sorted(containers), ["lake", "transactions"])
 
-    def test_get_sample_file_path_skips_artifacts_and_falls_back_from_compound_extension(self):
+    def test_get_sample_file_path_skips_artifacts_and_prefers_same_format_compressed_file(self):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
-        blobs = [MockBlob("dim/_SUCCESS", 0), MockBlob("dim/2026/d.json.gz", 10)]
+        blobs = [MockBlob("dim/_SUCCESS", 0), MockBlob("dim/2026/a.csv.gz", 10), MockBlob("dim/2026/d.json.gz", 10)]
 
         with (
             patch.object(client, "list_blobs", return_value=blobs),
@@ -611,6 +611,27 @@ class StorageUnitTest(TestCase):
 
     def test_get_containers_without_any_manifest_yields_only_the_bucket(self):
         self.assertListEqual(list(self._ingest_bucket(["dim_branch/2026/d.json.gz"])), ["lake"])
+
+    def test_failed_sample_listing_marks_listing_incomplete(self):
+        client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
+
+        with patch.object(client, "list_blobs", side_effect=NotFound("sample listing failed")):
+            result = self.object_store_source._get_sample_file_path(
+                bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
+                metadata_entry=MetadataEntry(dataPath="dim_branch/2026", structureFormat="json"),
+            )
+
+        self.assertIsNone(result)
+        self.assertTrue(self.object_store_source._listing_incomplete)
+
+    def test_bucket_failing_mid_processing_marks_listing_incomplete(self):
+        with patch.object(
+            self.object_store_source, "_resolve_manifest_entries", side_effect=RuntimeError("403 Forbidden")
+        ):
+            containers = self._ingest_bucket(["dim_branch/2026/d.json.gz"])
+
+        self.assertListEqual(list(containers), ["lake"])
+        self.assertTrue(self.object_store_source._listing_incomplete)
 
     def test_failed_depth_listing_marks_listing_incomplete(self):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]

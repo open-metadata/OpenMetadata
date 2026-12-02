@@ -71,6 +71,7 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.path_pattern import sample_key_candidates
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import is_excluded_artifact
 
@@ -97,6 +98,7 @@ class GcsSource(StorageServiceSource):
             for project_id, client in self.gcs_clients.storage_client.clients.items()
         }
         self._bucket_cache: dict[str, Container] = {}
+        # Holds only the bucket being processed, for list_keys and _load_metadata_file
         self._bucket_projects: dict[str, str] = {}
         self._unstructured_container_cache: dict[str, tuple[str, str]] = {}
 
@@ -131,7 +133,7 @@ class GcsSource(StorageServiceSource):
                 parent_entity: EntityReference = EntityReference(
                     id=self._bucket_cache[bucket_name].id.root, type="container"
                 )
-                self._bucket_projects[bucket_name] = bucket_response.project_id
+                self._bucket_projects = {bucket_name: bucket_response.project_id}
                 manifest_entries = self._resolve_manifest_entries(bucket_name)
                 if manifest_entries:
                     expanded_entries = self.expand_entries(bucket_name=bucket_name, entries=manifest_entries)
@@ -155,6 +157,7 @@ class GcsSource(StorageServiceSource):
                 self._unstructured_container_cache.clear()
 
             except ValidationError as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -163,6 +166,7 @@ class GcsSource(StorageServiceSource):
                     )
                 )
             except Exception as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -553,9 +557,7 @@ class GcsSource(StorageServiceSource):
                     for entry in response
                     if entry.name and not entry.name.endswith(KEY_SEPARATOR) and not is_excluded_artifact(entry.name)
                 ]
-                # A glob-inferred format is the base one ("json" for *.json.gz), so fall back to any file
-                fmt = metadata_entry.structureFormat.strip().lower()
-                candidate_keys = [key for key in all_keys if key.lower().endswith(f".{fmt}")] or all_keys
+                candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
                 # pick a random key out of the candidates if any were returned
                 if candidate_keys:
                     result_key = secrets.choice(candidate_keys)
@@ -565,6 +567,7 @@ class GcsSource(StorageServiceSource):
             return None  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
+            self._listing_incomplete = True
             logger.warning(f"Error when trying to list objects in GCS bucket {bucket.name} at prefix {prefix}")
             return None
 
