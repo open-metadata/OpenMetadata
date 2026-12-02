@@ -609,6 +609,23 @@ class StorageUnitTest(TestCase):
 
         self.assertEqual(result, "dim/2026/d.json.gz")
 
+    def test_get_containers_without_any_manifest_yields_only_the_bucket(self):
+        self.assertListEqual(list(self._ingest_bucket(["dim_branch/2026/d.json.gz"])), ["lake"])
+
+    def test_failed_depth_listing_marks_listing_incomplete(self):
+        client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
+
+        with patch.object(client, "list_blobs", side_effect=NotFound("bucket listing failed")):
+            containers = list(
+                self.object_store_source._generate_structured_containers_by_depth(
+                    bucket_response=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
+                    metadata_entry=MetadataEntry(dataPath="dim", structureFormat="json", depth=1),
+                )
+            )
+
+        self.assertListEqual(containers, [])
+        self.assertTrue(self.object_store_source._listing_incomplete)
+
     def test_failed_glob_listing_skips_container_deletion(self):
         source = self.object_store_source
         source.source_config.markDeletedContainers = True
