@@ -11,6 +11,7 @@
 """Dashboard catalog and lineage checks reject wrong generated observations, offline."""
 
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -243,11 +244,54 @@ def test_wrong_observations_fail(snapshot, charts, expected, mutate, message):
             ),
             "undeclared data models",
         ),
+        (lambda: ExpectedDashboardCatalog("svc", (ExpectedDashboard("42", tags={"Src.a"}),)), "tags must be"),
     ],
 )
 def test_invalid_expectations_fail_before_polling(build, error):
     with pytest.raises((TypeError, ValueError), match=error):
         build()
+
+
+def _tagged(*tags: str) -> list[dict]:
+    return [{"tagFQN": tag, "source": "Classification", "labelType": "Automated", "state": "Confirmed"} for tag in tags]
+
+
+@pytest.mark.parametrize(
+    "observed, message",
+    [
+        pytest.param(_tagged("Src.a", "Src.b"), None, id="exact"),
+        pytest.param(_tagged("Src.a"), "tags: expected", id="missing-tag"),
+        pytest.param(_tagged("Src.a", "Src.b", "Src.c"), "tags: expected", id="extra-tag"),
+        pytest.param(None, "tags: expected", id="no-tags"),
+    ],
+)
+def test_dashboard_tags_are_exact_when_declared(snapshot, charts, expected, observed, message):
+    revenue = charts[0]
+    tagged = _dashboard("42", 42, [_ref(revenue)], displayName="Revenue", project="Finance", tags=observed)
+    observation = _replace(snapshot, dashboards=(tagged, snapshot.dashboards[1]))
+    declared = ExpectedDashboardCatalog(
+        "svc",
+        (replace(expected.dashboards[0], tags=frozenset({"Src.a", "Src.b"})), expected.dashboards[1]),
+        expected.charts,
+    )
+    # Undeclared tags stay unchecked, so the shared expectation still matches any observed tags.
+    dashboard_catalog_matches(expected)(observation)
+    if message is None:
+        dashboard_catalog_matches(declared)(observation)
+        return
+    with pytest.raises(AssertionError) as error:
+        dashboard_catalog_matches(declared)(observation)
+    assert message in str(error.value)
+
+
+def test_an_empty_tag_set_requires_an_untagged_dashboard(snapshot, charts, expected):
+    tagged = _dashboard("42", 42, [_ref(charts[0])], displayName="Revenue", project="Finance", tags=_tagged("Src.a"))
+    declared = ExpectedDashboardCatalog(
+        "svc", (replace(expected.dashboards[0], tags=frozenset()), expected.dashboards[1]), expected.charts
+    )
+    dashboard_catalog_matches(declared)(snapshot)
+    with pytest.raises(AssertionError, match=r"tags: expected frozenset\(\), actual"):
+        dashboard_catalog_matches(declared)(_replace(snapshot, dashboards=(tagged, snapshot.dashboards[1])))
 
 
 def test_reader_consumes_every_page_so_a_page_two_extra_fails(snapshot, charts, expected):
@@ -258,11 +302,11 @@ def test_reader_consumes_every_page_so_a_page_two_extra_fails(snapshot, charts, 
         return entity.model_dump(mode="json", exclude_none=True)
 
     routes = {
-        "/dashboards?limit=100&fields=charts,dataModels": (
+        "/dashboards?limit=100&fields=charts,dataModels,tags": (
             [payload(item) for item in snapshot.dashboards],
             {"after": "page-2"},
         ),
-        "/dashboards?limit=100&after=page-2&fields=charts,dataModels": ([payload(extra)], {}),
+        "/dashboards?limit=100&after=page-2&fields=charts,dataModels,tags": ([payload(extra)], {}),
         "/charts?limit=100": ([payload(item) for item in charts], {}),
         "/dashboard/datamodels?limit=100": ([], {}),
     }

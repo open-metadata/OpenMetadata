@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -12,6 +12,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `snowflake` | fresh schema per test in one real Snowflake database | `cli_e2e/test_cli_snowflake.py` |
 | `mssql` | disposable testcontainers SQL Server + restricted login, one owned database, fresh schema per test | `cli_e2e/test_cli_mssql.py` |
 | `metabase` | disposable Metabase + Postgres per worker, read-only Metabase user, fresh collection/questions/dashboards and Postgres schema per test | `cli_e2e/test_cli_metabase.py` |
+| `redash` | disposable Redash + Redis + Postgres per worker, read-only Redash user, fresh queries/visualizations/dashboards and Postgres schema per test | `cli_e2e/test_cli_redash.py` |
 
 ## Run
 
@@ -523,3 +524,74 @@ content. The database side is unaffected; no database helper changed.
 **Wired into CI.** `metabase` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in the
 generic `Run CLI E2E v2 tests` step with no secrets. Remove the v1 Metabase test, its configs and its
 `ci-nightly.yml` entry only after this suite has passed for the agreed stability window.
+
+## Redash
+
+`redash/` boots a disposable Redash per xdist worker (`redash/redash` 26.9.0 and `redis` 7.4,
+both digest-pinned and multi-arch, so they run natively on arm64) beside the worker's disposable
+Postgres, which holds both Redash's own metadata database and the source schemas. Only the web
+server runs: the RQ worker and scheduler execute queries, refresh schemas and run schedules, and the
+connector needs none of that. Each test creates three queries on its own Postgres schema, four
+visualizations and two published dashboards (one opening with a text box), with tags named after
+the test, checks before ingesting that the instance lists exactly those, and archives them
+afterwards (Redash cannot hard-delete a dashboard or a query; an archived one is not listed).
+Leftovers from a failed cleanup fail the next setup. No secrets or hosted Redash, so the
+`E2E_REDASH_*` secrets v1 needed are gone.
+
+```bash
+python -m pytest ingestion/tests/cli_e2e_v2/redash --e2e-contract-check -n 2 -v
+```
+
+Setup creates the admin through the setup form, then an ingestion user whose only group may list
+dashboards and read queries (`list_dashboards`, `view_query`, set in Redash's metadata database
+since group permissions have no API) and whose data source access is view-only. Every new user
+joins Redash's `default` group, which may create and edit, so the fixture takes the ingestion user
+out of it. `test_fixture_safety.py` proves that user reads every widget's SQL but cannot change,
+delete or create a dashboard, query or widget, nor run SQL.
+
+**What is a chart.** A chart is a widget: one visualization placed on one dashboard, named by the
+widget's ID, so the same query on two dashboards is two charts. Its display name and the chart
+filter use the query's name, so one query's widgets pass or fail a filter together. A dashboard's
+description is its text box. Dashboard tags land in the global `RedashTags` classification, which
+the service's hard delete does not reach, so each test's tags carry its namespace and the fixture
+hard-deletes them.
+
+**Lineage.** The connector parses each widget's SQL and finds the tables through the search index,
+scoped by `lineageInformation.dbServicePrefixes`. Each lineage test ingests the owned schema into a
+database service it owns and waits until search returns exactly those tables. Redash links tables to
+the dashboard only (it does not implement `includeDirectChartLineage`), so a dashboard's exact
+neighbours are its tables upstream and its charts downstream, and a chart's only neighbour is its
+dashboard. `lineage.prefix-scope` ingests the same tables into a decoy service and requires that only
+the prefixed one is linked.
+
+v1 → v2 mapping (v1 asserted status-count floors only, and skipped lineage):
+
+| v1 behaviour | v2 contract |
+|---|---|
+| ingestion without tags and data models, ≥ 9 dashboards and charts | `dashboard.metadata` (complete dashboard and chart inventory, display names, descriptions, URLs, chart types, tags, exact membership), `tags.excluded` (no tag labels and no tags created) |
+| vanilla ingestion, 1 tag, 0 data models, nothing re-patched | `tags.classification` (each dashboard tag is a `RedashTags` tag), `ingest.repeat` (stable UUIDs, renamed dashboard, removed tag and changed chart description updated) |
+| dashboard/chart include and exclude filters (`filter_mix`, filtered-count floors) | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.mix` |
+| `test_lineage` skipped | `lineage.dashboard`, `lineage.chart`, `lineage.prefix-scope` |
+
+Added beyond v1: `deletion.dashboards` (an archived dashboard and its charts are marked deleted) and
+`deletion.charts` (a removed widget's chart is marked deleted). Redash has no data models.
+
+Fixed while migrating, each found by a strict assertion here:
+
+- A dashboard's description was the text of its last widget, so any visualization after the text
+  box erased it. It is now the text of the last text box.
+- A text box was also ingested as a chart named by its widget ID, with an empty display name and
+  type `Other`. Text boxes are no longer charts.
+- Every CHART visualization became type `Other`, whatever it drew. Its type is now its series type
+  (column → Bar, line → Line, pie → Pie, ...); an empty visualization description is no longer
+  written as an empty one.
+
+**`features/dashboard/` change.** `ExpectedDashboard.tags` (exact tag FQNs, `frozenset()` for none,
+`None` unchecked, the default) and the catalog read now requests dashboard `tags`. Metabase declares
+no tags and is unaffected; `meta/test_dashboard_checks.py` covers the new rejections. Tableau,
+PowerBI and QuickSight can use it for their native tags.
+
+**Wired into CI.** `redash` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in the
+generic `Run CLI E2E v2 tests` step with four workers and no secrets. Remove the v1 Redash test, its
+config, its `ci-nightly.yml` entry and the `E2E_REDASH_*` secrets only after this suite has passed for
+the agreed stability window.
