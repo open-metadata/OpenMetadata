@@ -11,11 +11,13 @@
  *  limitations under the License.
  */
 
+import { AxiosError } from 'axios';
 import { has, mapValues } from 'lodash';
 import {
   OperationPermission,
   UIPermission,
 } from '../context/PermissionProvider/PermissionProvider.interface';
+import { ClientErrors } from '../enums/Axios.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 import {
   Access,
@@ -23,6 +25,17 @@ import {
   ResourcePermission,
 } from '../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../generated/entity/policies/policy';
+
+/**
+ * A resource-level conditional View grant (see {@link PERMISSION_POLICY}) lets a list page open,
+ * but the backend returns a filtered list only when it can honour the condition without an entity
+ * (e.g. `hasDomain()` becomes a domain filter). For a condition it cannot evaluate at list time
+ * (`isOwner()`, `matchTeam()`, …) the list call is `403`. Pages use this to fall back to the
+ * permission placeholder instead of rendering an empty, half-broken page.
+ */
+export const isForbiddenError = (error: unknown): boolean =>
+  (error as AxiosError | undefined)?.response?.status ===
+  ClientErrors.FORBIDDEN;
 
 /**
  *

@@ -121,5 +121,38 @@ describe(
 
       expect(requests).toHaveLength(0);
     });
+
+    // A conditional answer only filters the list when the backend can honour the condition at list
+    // time (e.g. hasDomain()). For a condition it cannot evaluate without an entity (isOwner(),
+    // matchTeam(), …) the list call is 403, even though the resource-level check said "conditional".
+    // The page opens, the list is attempted, and the 403 must flip it to the permission placeholder
+    // rather than a broken/empty page.
+    test('shows the permission placeholder when the list call is forbidden', async () => {
+      serveDatabaseServiceAccess(Access.ConditionalAllow);
+      const requests: URL[] = [];
+      worker.use(
+        http.get('/api/v1/services/databaseServices', ({ request }) => {
+          requests.push(new URL(request.url));
+
+          return HttpResponse.json(
+            { message: 'Principal does not have permission' },
+            { status: 403 }
+          );
+        })
+      );
+
+      await renderApp('/settings/services/databases', DOMAIN_USER);
+
+      await expect
+        .element(page.getByTestId('permission-error-placeholder'), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      expect(requests.length).toBeGreaterThan(0);
+      await expect
+        .element(page.getByTestId(`service-name-${SERVICE.name}`))
+        .not.toBeInTheDocument();
+    });
   }
 );

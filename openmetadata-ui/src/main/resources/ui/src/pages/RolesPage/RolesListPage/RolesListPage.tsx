@@ -30,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import CreatePlaceholder from '../../../components/common/EmptyPlaceholder/CreatePlaceholder';
+import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import { PagingHandlerParams } from '../../../components/common/NextPrevious/NextPrevious.interface';
 import { ColumnsType } from '../../../components/common/Table/Table.interface';
 import Table from '../../../components/common/Table/TableV2';
@@ -59,6 +60,7 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getSettingPageEntityBreadCrumb } from '../../../utils/GlobalSettingsUtils';
 import {
   checkPermission,
+  isForbiddenError,
   LIST_CAP,
   userPermissions,
 } from '../../../utils/PermissionsUtils';
@@ -74,6 +76,10 @@ const RolesListPage = () => {
   const { t } = useTranslation();
   const [roles, setRoles] = useState<Role[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  // A conditional ViewAll on `role` (e.g. the Owner rule's `isOwner()`) opens this page via the
+  // route guard, but `GET /roles` cannot honour that condition at list time and returns 403; show
+  // the permission placeholder rather than the misleading "create a role" empty state.
+  const [isForbidden, setIsForbidden] = useState<boolean>(false);
   const [selectedRole, setSelectedRole] = useState<Role>();
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const {
@@ -264,9 +270,11 @@ const RolesListPage = () => {
           pageSize
         );
 
+        setIsForbidden(false);
         setRoles(data.data || []);
         handlePagingChange(data.paging);
       } catch (error) {
+        setIsForbidden(isForbiddenError(error));
         showErrorToast(error as AxiosError);
       } finally {
         setIsLoading(false);
@@ -316,6 +324,21 @@ const RolesListPage = () => {
       fetchRoles();
     }
   }, [fetchRoles, pagingCursor]);
+
+  if (isForbidden) {
+    return (
+      <PageLayoutV1 pageTitle={t('label.role-plural').toString()}>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+          <PermissionPlaceholder
+            data-testid="permission-error-placeholder"
+            permissionValue={t('label.view-entity', {
+              entity: t('label.role-plural'),
+            })}
+          />
+        </div>
+      </PageLayoutV1>
+    );
+  }
 
   return (
     <PageLayoutV1 pageTitle={t('label.role-plural').toString()}>

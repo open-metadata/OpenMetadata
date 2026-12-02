@@ -1,9 +1,9 @@
 # Resource-level View checks read conditional access as allowed; every other check stays strict
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial); v2 2026-12-02 (list 403 → permission placeholder; clarify which conditions the list endpoint honours)
 - **Deciders:** Rohit0301
-- **Guard:** `src/utils/permissionPolicy.test.ts` (allow-list pinned to `ViewBasic`/`ViewAll`), `PermissionProvider.test.tsx`, `src/pages/ServicesPage/ServicesPage.browser.test.tsx`
+- **Guard:** `src/utils/permissionPolicy.test.ts` (allow-list pinned to `ViewBasic`/`ViewAll`), `PermissionProvider.test.tsx`, `src/pages/ServicesPage/ServicesPage.browser.test.tsx` (incl. the list-403 → placeholder case)
 - **Related:** #31783, #33834, #33356, #34091, #36952; supersedes ADR:2026-11-09-table-queries-tab-follows-query-resource-view-access
 
 ## Context
@@ -24,7 +24,17 @@ API was never called, although the backend (#36952) already returns only the row
   switch is removed. A `conditionalDeny` on `query` View now keeps the tab, like `conditionalAllow`.
 
 ## Consequences
-- Domain-scoped users reach list pages and navigation; what they see is decided by the backend list API.
-- A deny-only conditional policy shows an empty list instead of the permission placeholder.
+- Domain-scoped users reach list pages and navigation; the backend list API is the authority on what
+  they actually see.
+- A conditional answer only yields a populated, filtered list when the list endpoint can honour the
+  condition **at list time** — i.e. a domain condition (`hasDomain()`/`matchAnyDomain()`) the backend
+  turns into a query filter. For a condition it cannot evaluate without an entity (`isOwner()`,
+  `matchTeam()`, `noOwner()`, …) the list call returns **403**, not an empty list.
+- The pre-fetch permission answer (`conditionalAllow`/`conditionalDeny`) does not carry the condition,
+  so the UI cannot tell "will filter" from "will 403" before calling. List pages therefore treat a
+  403 from their own list call as "no view access" and render the permission placeholder
+  (`isForbiddenError` in `PermissionsUtils`, applied in `Services`, `RolesListPage`, `PoliciesListPage`).
+  Net: the page opens and then shows either the filtered list or the placeholder — never a broken or
+  misleading empty/"create" page.
 - Adding a write-class operation to the set would enable buttons whose action the backend may then
   reject, and some bulk endpoints use this same entity-less check as enforcement — do not widen it.

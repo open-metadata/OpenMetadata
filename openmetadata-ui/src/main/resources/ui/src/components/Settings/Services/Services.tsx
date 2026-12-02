@@ -61,7 +61,10 @@ import {
 } from '../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
 import { shouldShowPager } from '../../../utils/PaginationUtils';
-import { checkPermission } from '../../../utils/PermissionsUtils';
+import {
+  checkPermission,
+  isForbiddenError,
+} from '../../../utils/PermissionsUtils';
 import { getServiceDetailsPath } from '../../../utils/RouterUtils';
 import {
   getResourceEntityFromServiceCategory,
@@ -76,6 +79,7 @@ import {
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { DomainFilterChip } from '../../common/DomainFilterChip/DomainFilterChip.component';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
+import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import { ListView } from '../../common/ListView/ListView.component';
 import { ListViewOptions } from '../../common/ListView/ListView.interface';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
@@ -101,6 +105,9 @@ const Services = ({ serviceName }: ServicesProps) => {
   }, [navigate, serviceName]);
 
   const [isLoading, setIsLoading] = useState(true);
+  // A resource-level conditional View grant opens this page, but the list call still 403s when the
+  // backend cannot honour the condition at list time; show the permission placeholder then.
+  const [isForbidden, setIsForbidden] = useState(false);
   const latestServiceRequest = useRef(0);
   const [serviceDetails, setServiceDetails] = useState<ServicesType[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -230,6 +237,7 @@ const Services = ({ serviceName }: ServicesProps) => {
         }
 
         handlePagingChange(servicePaging);
+        setIsForbidden(false);
         setServiceDetails(
           serviceName === ServiceCategory.METADATA_SERVICES
             ? services.filter(
@@ -241,6 +249,7 @@ const Services = ({ serviceName }: ServicesProps) => {
         if (requestId !== latestServiceRequest.current) {
           return;
         }
+        setIsForbidden(isForbiddenError(error));
         setServiceDetails([]);
         handlePagingChange(pagingObject);
         showErrorToast(
@@ -611,6 +620,19 @@ const Services = ({ serviceName }: ServicesProps) => {
     }
     setServiceTypeFilter(nextServiceTypeFilter);
   };
+
+  if (isForbidden) {
+    return (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <PermissionPlaceholder
+          data-testid="permission-error-placeholder"
+          permissionValue={t('label.view-entity', {
+            entity: startCase(serviceName),
+          })}
+        />
+      </div>
+    );
+  }
 
   return (
     <Grid
