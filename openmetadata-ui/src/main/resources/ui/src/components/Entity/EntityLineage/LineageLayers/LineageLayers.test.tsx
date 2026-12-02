@@ -33,6 +33,14 @@ jest.mock('../../../../hooks/useLineageStore', () => ({
   })),
 }));
 
+let mockHasArchitectureLayers = false;
+
+jest.mock('../../../../hooks/lineage/useArchitectureLayers', () => ({
+  useArchitectureLayers: jest.fn().mockImplementation(() => ({
+    hasLayers: mockHasArchitectureLayers,
+  })),
+}));
+
 const renderLayers = (props: Parameters<typeof LineageLayers>[0]) =>
   render(
     <ReactFlowProvider>
@@ -43,6 +51,7 @@ const renderLayers = (props: Parameters<typeof LineageLayers>[0]) =>
 describe('LineageLayers component', () => {
   afterEach(() => {
     mockActiveLayer = [];
+    mockHasArchitectureLayers = false;
     jest.clearAllMocks();
   });
 
@@ -67,6 +76,9 @@ describe('LineageLayers component', () => {
       screen.queryByTestId('lineage-layer-data-product-btn')
     ).not.toBeInTheDocument();
     expect(
+      screen.queryByTestId('lineage-layer-architecture-btn')
+    ).not.toBeInTheDocument();
+    expect(
       screen.queryByTestId('lineage-layer-lens-service')
     ).not.toBeInTheDocument();
   });
@@ -87,6 +99,19 @@ describe('LineageLayers component', () => {
     expect(mockSetPlatformView).toHaveBeenLastCalledWith(
       LineagePlatformView.Service
     );
+  });
+
+  it('offers and toggles the Architecture Layer once layers are configured', async () => {
+    mockHasArchitectureLayers = true;
+    const user = userEvent.setup({ delay: null });
+    renderLayers({ entityType: EntityType.TABLE });
+
+    await user.click(screen.getByTestId('lineage-layer-btn'));
+    await user.click(screen.getByTestId('lineage-layer-architecture-btn'));
+
+    expect(mockSetActiveLayer).toHaveBeenLastCalledWith([
+      LineageLayer.ArchitectureLayer,
+    ]);
   });
 
   it('turns an active asset layer off', async () => {

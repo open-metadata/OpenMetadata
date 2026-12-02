@@ -10,11 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Edge } from 'reactflow';
 import { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 import {
+  ARCHITECTURE_LAYER_DEFAULT_COLORS,
   createArchitectureLayerMatcher,
   fqnGlobToRegExp,
   getArchitectureEdgeIssue,
+  getArchitectureLayerColor,
+  getLayerOrderIssueEdgeIds,
 } from './architectureLayer.utils';
 
 const LAYERS: ArchitectureLayer[] = [
@@ -97,5 +101,52 @@ describe('getArchitectureEdgeIssue', () => {
   it('does not judge edges with an end outside every layer', () => {
     expect(getArchitectureEdgeIssue(undefined, 2)).toBeUndefined();
     expect(getArchitectureEdgeIssue(1, undefined)).toBeUndefined();
+  });
+});
+
+describe('getArchitectureLayerColor', () => {
+  it('uses the configured colour, else a default by position', () => {
+    expect(getArchitectureLayerColor({ layer: LAYERS[0], index: 0 })).toBe(
+      '#cd7f32'
+    );
+    expect(getArchitectureLayerColor({ layer: LAYERS[1], index: 1 })).toBe(
+      ARCHITECTURE_LAYER_DEFAULT_COLORS[1]
+    );
+  });
+});
+
+describe('getLayerOrderIssueEdgeIds', () => {
+  const match = createArchitectureLayerMatcher(LAYERS);
+  const edge = (
+    id: string,
+    from: string,
+    to: string,
+    isColumnLineage = false
+  ): Edge => ({
+    id,
+    source: from,
+    target: to,
+    data: {
+      isColumnLineage,
+      edge: {
+        fromEntity: { fullyQualifiedName: from },
+        toEntity: { fullyQualifiedName: to },
+      },
+    },
+  });
+
+  it('returns the table edges that go backward or skip a layer', () => {
+    const ids = getLayerOrderIssueEdgeIds(
+      [
+        edge('forward', 'w.db.bronze.a', 'w.db.silver.b'),
+        edge('backward', 'w.db.gold.c', 'w.db.bronze.a'),
+        edge('skipped', 'w.db.bronze.a', 'w.db.gold.c'),
+        edge('no-layer', 'w.db.raw.x', 'w.db.gold.c'),
+        edge('column', 'w.db.gold.c', 'w.db.bronze.a', true),
+      ],
+      match
+    );
+
+    expect([...ids]).toEqual(['backward', 'skipped']);
   });
 });

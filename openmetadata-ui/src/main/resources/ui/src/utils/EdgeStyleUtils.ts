@@ -22,6 +22,8 @@ export interface LineageEdgeColors {
   primary: string;
   columnHighlight: string;
   dqHighlight: string;
+  /** Edges that go against the architecture layer order. */
+  layerOrderWarning?: string;
   labelBackground: string;
   labelBorder?: string;
   labelText: string;

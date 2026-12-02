@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { CSSProperties } from 'react';
+import type { Edge } from 'reactflow';
 import type { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 
 /**
@@ -91,3 +93,66 @@ export const getArchitectureEdgeIssue = (
 
   return undefined;
 };
+
+/** Colours for layers that set none, picked by layer position. */
+export const ARCHITECTURE_LAYER_DEFAULT_COLORS = [
+  '#b54708',
+  '#667085',
+  '#ca8504',
+  '#1570ef',
+  '#7a5af8',
+  '#099250',
+  '#dd2590',
+  '#0e9384',
+  '#e04f16',
+  '#4e5ba6',
+];
+
+export const getArchitectureLayerColor = ({
+  layer,
+  index,
+}: MatchedArchitectureLayer) =>
+  layer.color ??
+  ARCHITECTURE_LAYER_DEFAULT_COLORS[
+    index % ARCHITECTURE_LAYER_DEFAULT_COLORS.length
+  ];
+
+/**
+ * Returns the ids of the canvas edges that go against the layer order. Column
+ * edges are skipped: their table edge already carries the issue.
+ */
+export const getLayerOrderIssueEdgeIds = (
+  edges: Edge[],
+  matchLayer: (fqn?: string) => MatchedArchitectureLayer | undefined
+): Set<string> => {
+  const issueEdgeIds = new Set<string>();
+
+  edges.forEach((edge) => {
+    if (edge.data?.isColumnLineage) {
+      return;
+    }
+
+    const upstream = matchLayer(
+      edge.data?.edge?.fromEntity?.fullyQualifiedName
+    );
+    const downstream = matchLayer(
+      edge.data?.edge?.toEntity?.fullyQualifiedName
+    );
+
+    if (getArchitectureEdgeIssue(upstream?.index, downstream?.index)) {
+      issueEdgeIds.add(edge.id);
+    }
+  });
+
+  return issueEdgeIds;
+};
+
+/** Exposes a node's layer colour to its stylesheet as `--architecture-layer-color`. */
+export const getArchitectureLayerNodeStyle = (
+  match?: MatchedArchitectureLayer
+): CSSProperties | undefined =>
+  match
+    ? ({
+        '--architecture-layer-color': getArchitectureLayerColor(match),
+      } as CSSProperties)
+    : undefined;

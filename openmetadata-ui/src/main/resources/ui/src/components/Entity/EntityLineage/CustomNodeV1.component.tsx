@@ -32,10 +32,13 @@ import {
   LineageBand,
   LineageSceneNode,
 } from '../../../generated/api/lineage/lineageScene';
+import { useArchitectureLayers } from '../../../hooks/lineage/useArchitectureLayers';
 import { useLineageStore } from '../../../hooks/useLineageStore';
+import { getArchitectureLayerNodeStyle } from '../../../utils/Lineage/architectureLayer.utils';
 import { useLineageHandlers } from '../../Lineage/Lineage/LineageHandlersContext';
 import { isContainerSceneNode } from '../../Lineage/LineageMap/LineageMap.utils';
 import LineageNodeMenu from '../../Lineage/LineageNodeMenu/LineageNodeMenu';
+import { ArchitectureLayerTag } from './ArchitectureLayerTag/ArchitectureLayerTag.component';
 import './custom-node.less';
 import { BASE_NODE_FILL_CLASS } from './CustomNode.constants';
 import {
@@ -271,6 +274,17 @@ const CustomNodeV1 = (props: NodeProps) => {
     };
   }, [isColumnLevelLineage, node.id, setNodeFilterState]);
 
+  const { isEnabled: isArchitectureLayerEnabled, matchLayer } =
+    useArchitectureLayers();
+  // Scene nodes are containers (service, domain, ...), not assets with a layer.
+  const architectureLayer = useMemo(
+    () =>
+      isArchitectureLayerEnabled && !sceneNode
+        ? matchLayer(fullyQualifiedName)
+        : undefined,
+    [isArchitectureLayerEnabled, sceneNode, matchLayer, fullyQualifiedName]
+  );
+
   const showDqTracing = useMemo(
     () =>
       isDQEnabled &&
@@ -295,6 +309,7 @@ const CustomNodeV1 = (props: NodeProps) => {
     }),
     {
       'lineage-temp-node': Boolean(node.isTempTable),
+      'architecture-layer-node': Boolean(architectureLayer),
       'lineage-scene-node': Boolean(sceneNode),
       // Container nodes (service, database, schema, domain, data product) use
       // the container card, with its centred drill cue, in every band.
@@ -468,7 +483,10 @@ const CustomNodeV1 = (props: NodeProps) => {
       className={containerClass}
       data-nodedepth={nodeDepth}
       data-testid={`lineage-node-${fullyQualifiedName}`}
-      style={{ width: nodeWidth }}>
+      style={{
+        width: nodeWidth,
+        ...getArchitectureLayerNodeStyle(architectureLayer),
+      }}>
       {isRootNode && (
         <div className={badgeClass}>
           <div className="lineage-node-badge">{t('label.base')}</div>
@@ -481,6 +499,7 @@ const CustomNodeV1 = (props: NodeProps) => {
             sceneNode?.isExpandable && onSceneDrill
           ),
         })}>
+        <ArchitectureLayerTag match={architectureLayer} />
         <SceneDrillButton
           label={sceneDrillLabel}
           node={sceneNode}

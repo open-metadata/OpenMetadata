@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import type { Edge, Node } from 'reactflow';
 import { useNodes, useReactFlow, useViewport } from 'reactflow';
 import { useTheme } from '../../../context/UntitledUIThemeProvider/theme-provider';
+import { useArchitectureLayers } from '../../../hooks/lineage/useArchitectureLayers';
 import { useCanvasEdgeRenderer } from '../../../hooks/useCanvasEdgeRenderer';
 import { useCanvasMouseEvents } from '../../../hooks/useCanvasMouseEvents';
 import { useLineageEdgeColors } from '../../../hooks/useLineageEdgeColors';
@@ -22,6 +23,7 @@ import { useLineageStore } from '../../../hooks/useLineageStore';
 import { ECanvasButtonType } from '../../../utils/CanvasButtonUtils';
 import { calculateEdgeMidpoints } from '../../../utils/EdgeMidpointUtils';
 import { clearEdgeStyleCache } from '../../../utils/EdgeStyleUtils';
+import { getLayerOrderIssueEdgeIds } from '../../../utils/Lineage/architectureLayer.utils';
 import { isPlaywrightEnv } from '../../../utils/PlaywrightUtils';
 import { getAbsolutePosition } from '../../../utils/ViewportUtils';
 import { CanvasButtonPopover } from './CanvasButtonPopover.component';
@@ -58,6 +60,15 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
   const providerEdges = useLineageStore((s) => s.edges);
   const providerNodes = useLineageStore((s) => s.nodes);
   const edges = edgesOverride ?? providerEdges;
+  const { isEnabled: isArchitectureLayerEnabled, matchLayer } =
+    useArchitectureLayers();
+  const layerOrderIssueEdges = useMemo(
+    () =>
+      isArchitectureLayerEnabled
+        ? getLayerOrderIssueEdgeIds(edges, matchLayer)
+        : undefined,
+    [edges, isArchitectureLayerEnabled, matchLayer]
+  );
   const nodes = nodesOverride ?? providerNodes;
   const { getNode } = useReactFlow();
   const flowNodes = useNodes();
@@ -119,6 +130,7 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
     canvasRef,
     edges,
     dqHighlightedEdges,
+    layerOrderIssueEdges,
     colors: edgeColors,
     hoverEdge,
     pathHighlightedEdgeIds,
