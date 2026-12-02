@@ -269,6 +269,7 @@ public class ChartRepository extends EntityRepository<Chart> {
     /**
      * A PUT that names no dashboards leaves the chart's links alone. Connectors send charts before
      * the dashboards that hold them and never list those dashboards, so the dashboards own the link.
+     * ADR:2026-12-02-a-chart-put-that-names-no-dashboards-keeps-its-dashboard-links
      */
     private boolean keepsStoredDashboards() {
       return operation.isPut() && updated.getDashboards() == null;

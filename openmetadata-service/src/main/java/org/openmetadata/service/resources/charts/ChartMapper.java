@@ -22,7 +22,10 @@ public class ChartMapper implements EntityMapper<Chart, CreateChart> {
         .withDashboards(dashboards(create.getDashboards()));
   }
 
-  /** Null when the request names no dashboards, so an update keeps the chart's links. */
+  /**
+   * Null when the request names no dashboards, so an update keeps the chart's links.
+   * ADR:2026-12-02-a-chart-put-that-names-no-dashboards-keeps-its-dashboard-links
+   */
   private static List<EntityReference> dashboards(List<String> fullyQualifiedNames) {
     return fullyQualifiedNames == null
         ? null
