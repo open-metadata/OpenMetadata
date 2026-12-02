@@ -3994,7 +3994,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             .map(descendant -> new EntityReference().withId(descendant.id).withType(descendantType))
             .toList();
     searchRepository.deferIfFlushScopeActive(
-        () -> searchRepository.updateEntitiesByReference(references),
+        () -> searchRepository.updateEntitiesByReference(references, Include.ALL),
         "reindexRenamedDescendants",
         null,
         newFqn,
@@ -5183,8 +5183,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
     EventType change = entityUpdater.getChangeType();
-    try (var ignored = phase("putSetInheritedFields")) {
-      setInheritedFields(updated, new Fields(allowedFields));
+    if (!entityUpdater.isAllInheritedFieldsSet()) {
+      try (var ignored = phase("putSetInheritedFields")) {
+        setInheritedFields(updated, new Fields(allowedFields));
+      }
     }
     if (change == ENTITY_UPDATED) {
       updated.setChangeDescription(entityUpdater.getIncrementalChangeDescription());
@@ -5235,8 +5237,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       entityUpdater.updateForImport();
     }
     EventType change = entityUpdater.getChangeType();
-    try (var ignored = phase("putSetInheritedFieldsImport")) {
-      setInheritedFields(updated, new Fields(allowedFields));
+    if (!entityUpdater.isAllInheritedFieldsSet()) {
+      try (var ignored = phase("putSetInheritedFieldsImport")) {
+        setInheritedFields(updated, new Fields(allowedFields));
+      }
     }
     if (change == ENTITY_UPDATED) {
       updated.setChangeDescription(entityUpdater.getIncrementalChangeDescription());
@@ -9671,7 +9675,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return daoCollection
         .relationshipDAO()
         .findFromBatch(
-            new ArrayList<>(toIds), relationship.ordinal(), toEntityType, fromEntityType);
+            new ArrayList<>(toIds), relationship.ordinal(), fromEntityType, toEntityType);
   }
 
   public final List<CollectionDAO.EntityRelationshipObject> findToRecordsBatch(
@@ -11446,6 +11450,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     private boolean deferredReactExecuted;
 
     /**
+     * Set once the react phase has filled {@code updated}'s inherited fields with every field, as
+     * a PUT that changed something does before indexing it; its caller need not do it again.
+     */
+    @Getter private boolean allInheritedFieldsSet;
+
+    /**
      * True while the diff pass being run has the persisted entity as its baseline — the state the
      * search index and the stored lineage rows mirror. Consolidation replays the diff against
      * reverted baselines (see {@link #flushUpdateBody}); side effects that reconcile an external
@@ -11886,13 +11896,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (!versionChanged && !entityChanged && !incrementalFieldsChanged()) {
         return;
       }
-      // A PATCH's post-update work, search included, sees the entity as a read returns it: one
-      // that drops its own domain is indexed, and hands down to its children, the domain it now
-      // inherits. A PUT fills inherited fields once it returns, as before.
+      // Post-update work, search included, sees the entity as a read returns it: one that drops its
+      // own domain is indexed, and hands down to its children, the domain it now inherits. A PUT
+      // resolves every field here, which its response needs as well.
       if (operation.isPatch()) {
-        try (var ignored = phase("patchSetInheritedFields")) {
+        try (var ignored = phase("updateSetInheritedFields")) {
           setInheritedFields(updated, patchFields);
         }
+      } else if (operation.isPut()) {
+        try (var ignored = phase("updateSetInheritedFields")) {
+          setInheritedFields(updated, new Fields(allowedFields));
+        }
+        allInheritedFieldsSet = true;
       }
       try (var ignored = phase("entityUpdatePostUpdate")) {
         postUpdate(original, updated);
@@ -12119,6 +12134,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else { // PUT or PATCH operations
         updated.setId(original.getId());
         carryCreationAudit(original, updated);
+        keepFieldsPutCannotChange();
         updateDeleted();
         compareAndUpdate(FIELD_DESCRIPTION, this::updateDescription);
         compareAndUpdate(FIELD_DISPLAY_NAME, this::updateDisplayName);
@@ -12153,6 +12169,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else { // PUT or PATCH operations
         updated.setId(original.getId());
         carryCreationAudit(original, updated);
+        keepFieldsPutCannotChange();
         updateDeleted();
         updateDescription();
         updateDisplayName();
@@ -12170,6 +12187,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         updateCertification();
         entitySpecificUpdate(consolidatingChanges);
         updateChangeSummary();
+      }
+    }
+
+    /**
+     * Followers and votes change only through their own endpoints, so a PUT never carries them.
+     * Keep the original's on the updated entity, which is what gets indexed.
+     */
+    private void keepFieldsPutCannotChange() {
+      if (operation.isPut()) {
+        updated.setFollowers(original.getFollowers());
+        updated.setVotes(original.getVotes());
       }
     }
 
@@ -16607,7 +16635,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
       try {
         // The full delete, not deleteInternal: its post-delete steps take the entity out of search.
-        delete(deletedBy, stale.id, recursive, hardDelete);
+        DeleteResponse<T> deleted = delete(deletedBy, stale.id, recursive, hardDelete);
+        // A bulk result carries no entity for the response filter to record a change event from,
+        // so record it here, as an asynchronous delete does.
+        storeChangeEventForAsyncOperation(
+            deleted.entity(), deleted.changeType(), recursive, deletedBy);
         deletedHashes.add(fqnHash);
         successRequests.add(staleSuccess(stale.fqn));
       } catch (Exception e) {

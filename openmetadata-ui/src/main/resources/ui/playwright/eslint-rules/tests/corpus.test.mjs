@@ -81,7 +81,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // through selectTestType in the DataContracts, AddTestCaseNewFlow,
     // Dimensionality, TableLevelTests and TestSuiteMultiPipeline specs removes
     // five more.
-    'om-playwright/no-positional-locator': 509,
+    'om-playwright/no-positional-locator': 505,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 14,
