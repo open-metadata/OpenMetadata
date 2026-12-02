@@ -1713,6 +1713,24 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void propagateGlossaryTagsSendsNothingWhenTheTermsTagsDidNotChange() {
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Term")
+                    .withNewValue("Renamed term")),
+            List.of());
+
+    repository.propagateGlossaryTags(Entity.GLOSSARY_TERM, "Glossary.Term", changeDescription);
+
+    verify(searchClient, never())
+        .updateChildrenHoldingAny(anyString(), anyList(), anyString(), any(Pair.class));
+  }
+
+  @Test
   void propagateCertificationTagsUpdatesDataAssetsAndPipelineRunsForCertificationTags() {
     Tag tag = mock(Tag.class);
     when(tag.getClassification())

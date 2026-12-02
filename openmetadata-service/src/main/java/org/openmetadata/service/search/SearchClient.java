@@ -691,7 +691,7 @@ public interface SearchClient
    * there, and the added tags on the {@code policyTags} of one holding it there. A removed tag stays
    * in {@code policyTags}: the list cannot tell whether the table still carries the tag another way,
    * and dropping it would let a rule on that tag stop matching the table. The table's next write
-   * rebuilds the list.
+   * rebuilds the list. A document the change leaves as it was is not rewritten.
    */
   String UPDATE_GLOSSARY_TERM_TAGS_SCRIPT =
       """
@@ -709,14 +709,19 @@ public interface SearchClient
           + UPDATE_ADDED_DELETE_GLOSSARY_TAGS
           + """
       }
+      boolean policyTagsGained = false;
       if (params.tagAdded != null
           && ctx._source.policyTags instanceof List
           && ctx._source.policyTags.contains(params.glossaryFQN)) {
         for (def added : params.tagAdded) {
           if (added != null && added.tagFQN != null && !ctx._source.policyTags.contains(added.tagFQN)) {
             ctx._source.policyTags.add(added.tagFQN);
+            policyTagsGained = true;
           }
         }
+      }
+      if (!labelsHoldTerm && !policyTagsGained) {
+        ctx.op = 'noop';
       }
       """;
 
