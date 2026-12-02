@@ -75,14 +75,9 @@
     }
   }
 
-  // The canvas pane embeds a G6-managed `<canvas>` that paints larger than the
-  // viewport, so `overflow: auto` would let that canvas prop the pane open.
-  // Lock the pane to `overflow: hidden` and give `.knowledge-graph-body` the
-  // full height so G6 only ever sees the stable visible size.
-  .kg-stage-canvas-pane.reflex-element {
-    overflow: hidden;
-  }
-
+  // The G6 `<canvas>` paints larger than the viewport; resizable-panels.less
+  // keeps the pane `overflow: hidden`, and full height here means G6 only ever
+  // sees the stable visible size.
   .kg-stage-canvas-pane > .knowledge-graph-body {
     height: 100%;
   }
