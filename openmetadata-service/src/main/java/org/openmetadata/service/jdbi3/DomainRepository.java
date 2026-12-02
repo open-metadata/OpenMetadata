@@ -27,6 +27,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -36,6 +37,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
@@ -58,14 +60,17 @@ import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.AssetEditService.AssetEdit;
 import org.openmetadata.service.jdbi3.AssetEditService.Selection;
 import org.openmetadata.service.resources.domains.DomainResource;
+import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.search.DefaultInheritedFieldEntitySearch;
 import org.openmetadata.service.search.EntityBuilderConstant;
 import org.openmetadata.service.search.InheritedFieldEntitySearch;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldQuery;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
+import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.QueryFilterBuilder;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.PatchRequester;
+import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
@@ -78,11 +83,16 @@ import org.openmetadata.service.util.IntakeFormValidator;
 public class DomainRepository extends EntityRepository<Domain> {
   private static final String UPDATE_FIELDS = "parent,children,experts";
   private static final String FIELD_CHILDREN_COUNT = "childrenCount";
+  private static final String MULTIPLE_DOMAINS_RULE = "Multiple Domains are not allowed";
   private static final String DESCENDANT_WILDCARD = "%";
   private static final String NOT_A_DOMAIN_ASSET = "An asset of type %s cannot belong to a domain";
 
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
   private final ThreadLocal<DomainHardDeleteContext> domainHardDeleteSubtree = new ThreadLocal<>();
+  // Domain id -> its direct assets, from entitySpecificCleanup to the close of the same delete's
+  // lifecycle, which always removes the entry; holds only the domains of one in-flight delete.
+  private final ThreadLocal<Map<UUID, List<EntityReference>>> assetsToReconcileByDeletedDomain =
+      ThreadLocal.withInitial(HashMap::new);
 
   private record RetainedDataProductCascadePlan(
       Set<UUID> retainedDataProductIds, Map<UUID, List<UUID>> deletingParentsByDataProduct) {}
@@ -123,6 +133,51 @@ public class DomainRepository extends EntityRepository<Domain> {
     fieldFetchers.put(FIELD_PARENT, this::fetchAndSetParents);
     fieldFetchers.put(FIELD_EXPERTS, this::fetchAndSetExperts);
     fieldFetchers.put(FIELD_CHILDREN_COUNT, this::fetchAndSetChildrenCount);
+  }
+
+  /**
+   * Whether any of {@code domainIds} is one of {@code scopeDomainIds} or a subdomain (any depth) of
+   * one. A data product owns the assets of its domain's whole subtree, matching what the domain's
+   * Assets tab lists (ADR:2026-11-30-a-data-product-accepts-assets-from-its-domain-subtree). The
+   * FQNs a caller already holds are reused from {@code knownFqns}; only the missing ones are looked
+   * up, and only when no id matches exactly.
+   */
+  public static boolean isWithinAnyDomain(
+      Set<UUID> domainIds, Set<UUID> scopeDomainIds, Map<UUID, String> knownFqns) {
+    boolean within = !Collections.disjoint(domainIds, scopeDomainIds);
+    if (!within && !domainIds.isEmpty() && !scopeDomainIds.isEmpty()) {
+      Map<UUID, String> fqnById = withMissingFqns(knownFqns, domainIds, scopeDomainIds);
+      within =
+          domainIds.stream()
+              .map(fqnById::get)
+              .anyMatch(fqn -> isUnderAny(fqn, scopeDomainIds.stream().map(fqnById::get)));
+    }
+    return within;
+  }
+
+  private static boolean isUnderAny(String fqn, Stream<String> scopeFqns) {
+    return fqn != null
+        && scopeFqns.anyMatch(scope -> scope != null && FullyQualifiedName.isParent(fqn, scope));
+  }
+
+  private static Map<UUID, String> withMissingFqns(
+      Map<UUID, String> knownFqns, Set<UUID> domainIds, Set<UUID> scopeDomainIds) {
+    Map<UUID, String> fqnById = new HashMap<>(knownFqns);
+    List<UUID> missingIds =
+        Stream.concat(domainIds.stream(), scopeDomainIds.stream())
+            .filter(id -> fqnById.get(id) == null)
+            .distinct()
+            .toList();
+    if (!missingIds.isEmpty()) {
+      Entity.getEntityReferencesByIds(DOMAIN, missingIds, ALL)
+          .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
+    }
+    return fqnById;
+  }
+
+  @Override
+  public List<PropagationDescriptor> getSearchPropagationDescriptors() {
+    return relabeledByReference(super.getSearchPropagationDescriptors());
   }
 
   @Override
@@ -224,7 +279,9 @@ public class DomainRepository extends EntityRepository<Domain> {
   @Override
   public void prepare(Domain entity, boolean update) {
     // Parent, Experts, Owner are already validated
-    IntakeFormValidator.validate(entity, Entity.DOMAIN);
+    // A PUT update is found by its fully qualified name, which is otherwise built after prepare.
+    setFullyQualifiedName(entity);
+    IntakeFormValidator.validate(entity, Entity.DOMAIN, update);
   }
 
   @Override
@@ -322,12 +379,31 @@ public class DomainRepository extends EntityRepository<Domain> {
         : response;
   }
 
+  // With the single-domain rule on, the asset moves into the domain; with it off, the domain is
+  // added beside the ones the asset holds itself, as on the asset's own page.
   private AssetEdit assignTo(EntityReference domain) {
     return (asset, selection) -> {
       requireDomainAsset(selection);
-      asset.setDomains(new ArrayList<>(List.of(domain)));
-      asset.setDataProducts(dataProductsWithin(asset.getDataProducts(), Set.of(domain.getId())));
+      if (singleDomainOnly()) {
+        asset.setDomains(new ArrayList<>(List.of(domain)));
+      } else if (!holdsDomain(asset, domain.getId())) {
+        List<EntityReference> domains =
+            new ArrayList<>(
+                listOrEmpty(asset.getDomains()).stream()
+                    .filter(held -> !Boolean.TRUE.equals(held.getInherited()))
+                    .toList());
+        domains.add(domain);
+        asset.setDomains(domains);
+      }
+      asset.setDataProducts(
+          dataProductsWithin(
+              asset.getDataProducts(),
+              asset.getDomains().stream().map(EntityReference::getId).collect(Collectors.toSet())));
     };
+  }
+
+  private static boolean singleDomainOnly() {
+    return RuleEngine.getInstance().isRuleEnabled(MULTIPLE_DOMAINS_RULE);
   }
 
   // Only a domain the asset holds itself comes off; one it inherits from a parent stays, as on the
@@ -475,15 +551,16 @@ public class DomainRepository extends EntityRepository<Domain> {
       UUID targetDomainId, EntityReference ref, Relationship relationship, boolean isAdd) {
     BulkResponse response;
     try {
-      EntityReference currentDomain =
-          getFromEntityRef(ref.getId(), ref.getType(), relationship, DOMAIN, false);
+      List<EntityReference> ownDomains = findFrom(ref.getId(), ref.getType(), relationship, DOMAIN);
+      List<EntityReference> otherDomains =
+          ownDomains.stream().filter(domain -> !targetDomainId.equals(domain.getId())).toList();
+      boolean inDomain = otherDomains.size() < ownDomains.size();
+      List<EntityReference> movedFrom = isAdd && singleDomainOnly() ? otherDomains : List.of();
       List<EntityReference> affectedDataProducts =
-          getAffectedDataProductsForDryRun(targetDomainId, ref, isAdd);
-      boolean isMove =
-          isAdd && currentDomain != null && !currentDomain.getId().equals(targetDomainId);
-      boolean hasSideEffects = isMove || !affectedDataProducts.isEmpty();
+          getAffectedDataProductsForDryRun(targetDomainId, ref, ownDomains, isAdd);
+      boolean hasSideEffects = !movedFrom.isEmpty() || !affectedDataProducts.isEmpty();
       String message =
-          buildDryRunImpactMessage(ref, currentDomain, targetDomainId, affectedDataProducts, isAdd);
+          buildDryRunImpactMessage(ref, inDomain, movedFrom, affectedDataProducts, isAdd);
       response =
           new BulkResponse()
               .withRequest(ref)
@@ -506,18 +583,19 @@ public class DomainRepository extends EntityRepository<Domain> {
   // The data products the real run drops: the asset's own domains change as in assignTo/removeFrom,
   // and removing a domain the asset only inherits changes nothing.
   private List<EntityReference> getAffectedDataProductsForDryRun(
-      UUID targetDomainId, EntityReference ref, boolean isAdd) {
+      UUID targetDomainId,
+      EntityReference ref,
+      List<EntityReference> ownDomainRefs,
+      boolean isAdd) {
     Set<UUID> ownDomains =
-        findFrom(ref.getId(), ref.getType(), Relationship.HAS, DOMAIN).stream()
-            .map(EntityReference::getId)
-            .collect(Collectors.toSet());
+        ownDomainRefs.stream().map(EntityReference::getId).collect(Collectors.toSet());
     boolean unchanged = !isAdd && !ownDomains.contains(targetDomainId);
-    Set<UUID> domainsAfter =
-        isAdd
-            ? Set.of(targetDomainId)
-            : ownDomains.stream()
-                .filter(domainId -> !domainId.equals(targetDomainId))
-                .collect(Collectors.toSet());
+    Set<UUID> domainsAfter = new HashSet<>(isAdd && singleDomainOnly() ? Set.of() : ownDomains);
+    if (isAdd) {
+      domainsAfter.add(targetDomainId);
+    } else {
+      domainsAfter.remove(targetDomainId);
+    }
     return unchanged
         ? List.of()
         : dataProductRepository()
@@ -526,19 +604,24 @@ public class DomainRepository extends EntityRepository<Domain> {
 
   private String buildDryRunImpactMessage(
       EntityReference ref,
-      EntityReference currentDomain,
-      UUID targetDomainId,
+      boolean inDomain,
+      List<EntityReference> movedFrom,
       List<EntityReference> affectedDataProducts,
       boolean isAdd) {
     StringBuilder message = new StringBuilder();
     if (isAdd) {
-      if (currentDomain == null) {
+      if (!movedFrom.isEmpty()) {
         message
             .append(ref.getType())
             .append(" '")
             .append(ref.getFullyQualifiedName())
-            .append("' will be added to the domain.");
-      } else if (currentDomain.getId().equals(targetDomainId)) {
+            .append("' will be moved from domain '")
+            .append(
+                movedFrom.stream()
+                    .map(EntityReference::getFullyQualifiedName)
+                    .collect(Collectors.joining("', '")))
+            .append("'.");
+      } else if (inDomain) {
         message
             .append(ref.getType())
             .append(" '")
@@ -549,9 +632,7 @@ public class DomainRepository extends EntityRepository<Domain> {
             .append(ref.getType())
             .append(" '")
             .append(ref.getFullyQualifiedName())
-            .append("' will be moved from domain '")
-            .append(currentDomain.getFullyQualifiedName())
-            .append("'.");
+            .append("' will be added to the domain.");
       }
       if (!affectedDataProducts.isEmpty()) {
         message.append(" The following data product relationships will be removed: ");
@@ -580,6 +661,39 @@ public class DomainRepository extends EntityRepository<Domain> {
   }
 
   @Override
+  protected void entitySpecificCleanup(String deletedBy, Domain domain) {
+    super.entitySpecificCleanup(deletedBy, domain);
+    // Captured while the asset edges still exist; reconciled when the delete lifecycle closes.
+    // Outside a cascade (the root, after its subtree is gone) only this domain is still deleting.
+    DomainHardDeleteContext context = domainHardDeleteSubtree.get();
+    List<EntityReference> assets =
+        dataProductRepository()
+            .assetsToReconcileAfterDomainDelete(
+                domain.getFullyQualifiedName(),
+                domain.getId(),
+                context == null ? Set.of(domain.getId()) : context.deletingDomainIds);
+    if (!assets.isEmpty()) {
+      assetsToReconcileByDeletedDomain.get().put(domain.getId(), assets);
+    }
+  }
+
+  @Override
+  protected void postDelete(Domain entity, boolean hardDelete) {
+    super.postDelete(entity, hardDelete);
+    // Domain delete is hard and recursive, so a condition naming this domain or a sub-domain can
+    // no longer match; leaving the name would also let a domain created later with the same name
+    // fall under the old rule. See ADR:2026-10-30-deleted-policy-condition-references-become-false.
+    if (hardDelete) {
+      PolicyConditionUpdater.updateAllPolicyConditions(
+          condition ->
+              PolicyConditionUpdater.removeByPrefixFromCondition(
+                  condition,
+                  entity.getFullyQualifiedName(),
+                  PolicyConditionUpdater.DOMAIN_FUNCTIONS));
+    }
+  }
+
+  @Override
   protected void deleteChildren(UUID id, boolean recursive, boolean hardDelete, String updatedBy) {
     boolean rootDomainHardDelete = hardDelete && domainHardDeleteSubtree.get() == null;
     if (rootDomainHardDelete) {
@@ -602,6 +716,22 @@ public class DomainRepository extends EntityRepository<Domain> {
   // rows after deleteChildren), so a concurrent read can't re-cache a deleted domain.
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
+    DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy);
+    // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
+    // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
+    // and the captured entry never outlives this delete.
+    return () -> {
+      try (usersLifecycle) {
+        List<EntityReference> assets =
+            assetsToReconcileByDeletedDomain.get().remove(domain.getId());
+        if (assets != null) {
+          dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
+        }
+      }
+    };
+  }
+
+  private DeleteLifecycle evictingUsersLifecycle(Domain domain, String deletedBy) {
     // A sub-domain deleted through its parent's cascade is covered by the parent's lifecycle
     List<String> usersToEvict =
         domainHardDeleteSubtree.get() == null ? usersDefaultingToSubtree(domain) : List.of();
@@ -797,6 +927,11 @@ public class DomainRepository extends EntityRepository<Domain> {
   }
 
   @Override
+  protected Set<String> getNestedFqnEntityTypes() {
+    return Set.of(DOMAIN);
+  }
+
+  @Override
   public void setFullyQualifiedName(Domain entity) {
     // Validate parent
     if (entity.getParent() == null) { // Top level domain
@@ -932,6 +1067,11 @@ public class DomainRepository extends EntityRepository<Domain> {
       updateEntityLinks(oldFqn, newFqn, updated);
       updateSearchIndexes(oldFqn, newFqn, updated);
       updateTagUsage(oldFqn, newFqn);
+      // By prefix, so conditions naming a sub-domain follow their parent's rename.
+      PolicyConditionUpdater.updateAllPolicyConditions(
+          condition ->
+              PolicyConditionUpdater.renamePrefixInCondition(
+                  condition, oldFqn, newFqn, PolicyConditionUpdater.DOMAIN_FUNCTIONS));
 
       // Any asset (table/dashboard/...) that carries this domain in its `domains` reference
       // now has a stale FQN embedded in its cache. Invalidate them so next read rebuilds with
@@ -1041,7 +1181,8 @@ public class DomainRepository extends EntityRepository<Domain> {
         Entity.getEntityReferencesByIds(DOMAIN, parentIds, ALL).stream()
             .collect(Collectors.toMap(EntityReference::getId, Function.identity(), (a, b) -> a));
 
-    CachedRelationshipDao containerCache = CacheBundle.getCachedRelationshipDao();
+    CachedRelationshipDao containerCache =
+        isCacheableEntityType(DOMAIN) ? CacheBundle.getCachedRelationshipDao() : null;
     records.forEach(
         record -> {
           var parentRef = parentRefsById.get(UUID.fromString(record.getFromId()));

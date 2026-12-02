@@ -40,6 +40,8 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -178,10 +180,19 @@ public class SearchIndexRetryWorker implements Managed {
 
   private void processRecord(SearchIndexRetryRecord record) {
     try {
+      final var type = normalize(record.getEntityType());
+      final var id = normalize(record.getEntityId());
+      if (OntologyTermSearch.isTerm(type) && !id.isEmpty()) {
+        searchRepository.reindexOntologyTerm(
+            new EntityReference().withType(type).withId(UUID.fromString(id)));
+        completeClaim(record);
+        return;
+      }
       EntityReference root = resolveEntityReference(record);
       if (root != null) {
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
         propagateAfterRetry(rootEntity, record.getFailureReason());
+        removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
         completeClaim(record);
         return;
       }
@@ -655,6 +666,10 @@ public class SearchIndexRetryWorker implements Managed {
       return;
     }
     String entityType = entity.getEntityReference().getType();
+    if (OntologyTermSearch.isTerm(entityType)) {
+      searchRepository.reindexOntologyTerm(entity.getEntityReference());
+      return;
+    }
     IndexMapping indexMapping = searchRepository.getIndexMapping(entityType);
     if (indexMapping == null) {
       return;
@@ -713,6 +728,31 @@ public class SearchIndexRetryWorker implements Managed {
           }
         }
       }
+    }
+    removeChunksOf(entityId, normalizedEntityType);
+  }
+
+  /**
+   * Chunk documents belong only to a live entity that is still embedded. A retry removes those of
+   * an entity that is soft-deleted, no longer embeddable, or replaced under its name by another
+   * one, so a live chunk delete the cluster refused is replayed here.
+   */
+  void removeChunksUnlessEmbedded(String entityId, String entityType, EntityInterface<?> resolved) {
+    boolean embedded =
+        resolved != null
+            && entityId.equals(resolved.getId().toString())
+            && !Boolean.TRUE.equals(resolved.getDeleted())
+            && Entity.isVectorEmbeddable(resolved);
+    if (!entityId.isEmpty() && !embedded) {
+      removeChunksOf(entityId, entityType);
+    }
+  }
+
+  private void removeChunksOf(String entityId, String entityType) {
+    VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    boolean embeddedType = entityType.isEmpty() || EmbeddedEntityTypes.isEmbedded(entityType);
+    if (vectorService != null && embeddedType) {
+      vectorService.deleteEntityChunks(entityId);
     }
   }
 

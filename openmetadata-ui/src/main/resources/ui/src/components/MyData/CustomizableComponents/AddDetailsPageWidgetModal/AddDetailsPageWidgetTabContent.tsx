@@ -18,8 +18,10 @@ import {
 } from '@openmetadata/ui-core-components';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { GridSizes } from '../../../../constants/CustomizeWidgets.constants';
-import { WidgetWidths } from '../../../../enums/CustomizablePage.enum';
+import {
+  GridSizes,
+  GRID_SIZE_COLUMNS,
+} from '../../../../constants/CustomizeWidgets.constants';
 import { PageType } from '../../../../generated/system/ui/page';
 import { useCustomizeStore } from '../../../../pages/CustomizablePage/CustomizeStore';
 import { getWidgetWidthLabelFromKey } from '../../../../utils/CustomizableLandingPagePureUtils';
@@ -37,7 +39,7 @@ export const AddDetailsPageWidgetTabContent = ({
   const { t } = useTranslation();
   const { currentPageType } = useCustomizeStore();
   const [gridSize, setGridSize] = useState<GridSizes>(widget.data.gridSizes[0]);
-  const widgetSize = WidgetWidths[gridSize];
+  const widgetSize = GRID_SIZE_COLUMNS[gridSize];
   const canAdd = widgetSize <= maxGridSizeSupport;
 
   const widgetImage = useMemo(
@@ -94,7 +96,7 @@ export const AddDetailsPageWidgetTabContent = ({
           {widgetImage && (
             <img
               alt={widget.name}
-              className="tw:max-w-full"
+              className="tw:max-w-full tw:filter-(--widget-preview-filter)"
               data-testid="widget-image"
               src={widgetImage}
             />

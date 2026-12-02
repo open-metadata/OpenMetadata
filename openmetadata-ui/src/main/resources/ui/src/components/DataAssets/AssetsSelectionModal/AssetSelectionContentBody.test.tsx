@@ -16,6 +16,8 @@ import AssetSelectionContentBody, {
 } from './AssetSelectionContentBody';
 
 jest.mock('@openmetadata/ui-core-components', () => ({
+  EmptyPlaceholder: jest.requireActual('@openmetadata/ui-core-components')
+    .EmptyPlaceholder,
   Alert: ({
     children,
     title,
@@ -37,16 +39,23 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       )}
     </div>
   ),
+  Toggle: jest.requireActual('@openmetadata/ui-core-components').Toggle,
   Checkbox: ({
+    isDisabled,
+    isSelected,
     label,
     onChange,
   }: {
+    isDisabled?: boolean;
+    isSelected?: boolean;
     label?: React.ReactNode;
     onChange?: (isSelected: boolean) => void;
   }) => (
     <>
       <input
         aria-label="select-all"
+        checked={isSelected}
+        disabled={isDisabled}
         type="checkbox"
         onChange={(e) => onChange?.(e.target.checked)}
       />
@@ -93,12 +102,6 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     </span>
   ),
 }));
-
-jest.mock('../../common/ErrorWithPlaceholder/ErrorPlaceHolder', () => {
-  return jest.fn(({ children }: { children: React.ReactNode }) => (
-    <div data-testid="error-placeholder">{children}</div>
-  ));
-});
 
 jest.mock('../../common/Loader/Loader', () => {
   return jest.fn(() => <div data-testid="loader" />);
@@ -179,6 +182,7 @@ jest.mock('../DomainAssetDryRunModal/DomainAssetDryRunModal.component', () => {
 });
 
 const mockSetSearch = jest.fn();
+const mockOnExactNameChange = jest.fn();
 const mockHandleCardClick = jest.fn();
 const mockConfirmDomainAssetMove = jest.fn();
 const mockCancelDomainAssetMove = jest.fn();
@@ -197,8 +201,11 @@ const buildItem = (id: string) => ({
 });
 
 const defaultProps: AssetSelectionContentBodyProps = {
+  assetsFilter: undefined,
   search: '',
   setSearch: mockSetSearch,
+  isExactName: false,
+  onExactNameChange: mockOnExactNameChange,
   items: [],
   failedStatus: undefined,
   dryRunWarnings: undefined,
@@ -279,6 +286,39 @@ describe('AssetSelectionContentBody', () => {
     });
 
     expect(mockSetSearch).toHaveBeenCalledWith('new search');
+  });
+
+  it('should call onExactNameChange when the exact name toggle is switched', () => {
+    render(<AssetSelectionContentBody {...defaultProps} />);
+
+    fireEvent.click(screen.getByRole('switch', { name: 'label.exact-name' }));
+
+    expect(mockOnExactNameChange).toHaveBeenCalledWith(true);
+  });
+
+  it('should show the exact name toggle as on when exact name is active', () => {
+    render(<AssetSelectionContentBody {...defaultProps} isExactName />);
+
+    expect(
+      screen.getByRole('switch', { name: 'label.exact-name' })
+    ).toBeChecked();
+  });
+
+  it('gives the quick filters the same filter as the list', () => {
+    const ExploreQuickFilters = jest.requireMock(
+      '../../Explore/ExploreQuickFilters'
+    ) as jest.Mock;
+    const portsOnly = {
+      query: { bool: { must_not: [{ term: { entityType: 'tableColumn' } }] } },
+    };
+
+    render(
+      <AssetSelectionContentBody {...defaultProps} assetsFilter={portsOnly} />
+    );
+
+    expect(ExploreQuickFilters.mock.calls.at(-1)[0]).toEqual(
+      expect.objectContaining({ defaultQueryFilter: portsOnly })
+    );
   });
 
   it('should not render clear-filters when quickFilterQuery is undefined', () => {
@@ -403,6 +443,44 @@ describe('AssetSelectionContentBody', () => {
     expect(mockOnSelectAll).toHaveBeenCalledWith(true);
   });
 
+  it('should check select-all only while every listed asset is selected', () => {
+    const items = [buildItem('1'), buildItem('2')] as never;
+    const selection = (...ids: string[]) =>
+      new Map(ids.map((id) => [id, { id }])) as never;
+
+    const { rerender } = render(
+      <AssetSelectionContentBody
+        {...defaultProps}
+        items={items}
+        selectedItems={selection('1')}
+      />
+    );
+
+    expect(screen.getByLabelText('select-all')).not.toBeChecked();
+
+    rerender(
+      <AssetSelectionContentBody
+        {...defaultProps}
+        items={items}
+        selectedItems={selection('1', '2')}
+      />
+    );
+
+    expect(screen.getByLabelText('select-all')).toBeChecked();
+  });
+
+  it('should disable select-all while the listed assets are being replaced', () => {
+    render(
+      <AssetSelectionContentBody
+        {...defaultProps}
+        isLoading
+        items={[buildItem('1')] as never}
+      />
+    );
+
+    expect(screen.getByLabelText('select-all')).toBeDisabled();
+  });
+
   it('should show a per-item error message when getErrorStatusAndMessage reports an error', () => {
     mockGetErrorStatusAndMessage.mockReturnValue({
       isError: true,
@@ -440,7 +518,11 @@ describe('AssetSelectionContentBody', () => {
       />
     );
 
-    expect(screen.getByTestId('error-placeholder')).toBeInTheDocument();
+    expect(
+      screen.getByTestId(
+        /(no-data|permission-error|search-error|create-error|assign-error)-placeholder/
+      )
+    ).toBeInTheDocument();
     expect(screen.getByText('no data found')).toBeInTheDocument();
   });
 
@@ -448,7 +530,11 @@ describe('AssetSelectionContentBody', () => {
     render(<AssetSelectionContentBody {...defaultProps} isLoading />);
 
     expect(screen.getByTestId('loader')).toBeInTheDocument();
-    expect(screen.queryByTestId('error-placeholder')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId(
+        /(no-data|permission-error|search-error|create-error|assign-error)-placeholder/
+      )
+    ).not.toBeInTheDocument();
   });
 
   it('should render dry run modal when dryRunWarnings is defined', () => {

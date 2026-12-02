@@ -12,7 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { PagingHandlerParams } from '../../../components/common/NextPrevious/NextPrevious.interface';
@@ -44,6 +44,15 @@ import {
 // System alert the classic Notification list always shows on its first page.
 const ACTIVITY_FEED_ALERT_NAME = 'ActivityFeedAlert';
 
+const buildAlertsList = (
+  data: EventSubscription[],
+  includeSystemAlerts: boolean,
+  systemAlert?: EventSubscription
+) =>
+  includeSystemAlerts
+    ? [...(systemAlert ? [systemAlert] : []), ...data]
+    : data.filter((d) => d.provider !== ProviderType.System);
+
 export function useObservabilityAlerts({
   alertType = AlertType.Observability,
   includeSystemAlerts = false,
@@ -57,12 +66,14 @@ export function useObservabilityAlerts({
   const [loading, setLoading] = useState(true);
   const [loadingCount, setLoadingCount] = useState(0);
   const [alerts, setAlerts] = useState<EventSubscription[]>([]);
+  const [alertsError, setAlertsError] = useState<AxiosError>();
   const [selectedAlert, setSelectedAlert] = useState<EventSubscription>();
   const [alertPermissions, setAlertPermissions] = useState<AlertPermission[]>();
   const [alertResourcePermission, setAlertResourcePermission] =
     useState<OperationPermission>();
   const [hasResourcePermissionError, setHasResourcePermissionError] =
     useState(false);
+  const fetchRequestIdRef = useRef(0);
   const {
     pageSize,
     currentPage,
@@ -115,14 +126,18 @@ export function useObservabilityAlerts({
   );
 
   const fetchAllAlertsPermission = useCallback(
-    async (alerts: EventSubscription[]) => {
+    async (alerts: EventSubscription[], requestId: number) => {
       try {
         setLoadingCount((count) => count + 1);
         const response = alerts.map((alert) =>
           fetchAlertPermissionByFqn(alert)
         );
+        const permissions = await Promise.all(response);
 
-        setAlertPermissions(await Promise.all(response));
+        // A superseded page's permissions must not replace the current page's.
+        if (requestId === fetchRequestIdRef.current) {
+          setAlertPermissions(permissions);
+        }
       } catch {
         // Error
       } finally {
@@ -134,7 +149,9 @@ export function useObservabilityAlerts({
 
   const fetchAlerts = useCallback(
     async (params?: Partial<Paging>) => {
+      const requestId = ++fetchRequestIdRef.current;
       setLoading(true);
+      setAlertsError(undefined);
       try {
         const currentPagingParams: Partial<Paging> | undefined =
           pagingCursor?.cursorType && pagingCursor?.cursorValue
@@ -155,19 +172,26 @@ export function useObservabilityAlerts({
             ? getAlertsFromName(ACTIVITY_FEED_ALERT_NAME).catch(() => undefined)
             : undefined,
         ]);
-        const alertsList = includeSystemAlerts
-          ? [...(systemAlert ? [systemAlert] : []), ...data]
-          : data.filter((d) => d.provider !== ProviderType.System);
-
-        setAlerts(alertsList);
-        handlePagingChange(paging);
-        fetchAllAlertsPermission(alertsList);
-      } catch {
-        showErrorToast(
-          t('server.entity-fetch-error', { entity: t('label.alert-plural') })
+        const alertsList = buildAlertsList(
+          data,
+          includeSystemAlerts,
+          systemAlert
         );
+
+        if (requestId === fetchRequestIdRef.current) {
+          setAlerts(alertsList);
+          handlePagingChange(paging);
+          fetchAllAlertsPermission(alertsList, requestId);
+        }
+      } catch (error) {
+        if (requestId === fetchRequestIdRef.current) {
+          setAlerts([]);
+          setAlertsError(error as AxiosError);
+        }
       } finally {
-        setLoading(false);
+        if (requestId === fetchRequestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -226,6 +250,10 @@ export function useObservabilityAlerts({
         name: t('label.name'),
       },
       {
+        id: ALERT_TABLE_COLUMN_IDS.STATUS,
+        name: t('label.status'),
+      },
+      {
         id: ALERT_TABLE_COLUMN_IDS.TRIGGER,
         name: t('label.trigger'),
       },
@@ -261,6 +289,7 @@ export function useObservabilityAlerts({
     hasResourcePermissionError,
     refetchResourcePermission: fetchAlertResourcePermission,
     alerts,
+    alertsError,
     columnList,
     currentPage,
     getAlertDetailsPath,

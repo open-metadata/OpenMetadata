@@ -31,8 +31,9 @@ export interface PersonaContext {
     searchScope?:     SearchScope;
     sharedKnowledge?: SharedKnowledge;
     /**
-     * Whether at least one selected entity was compacted or omitted, or required knowledge
-     * exceeded the configured budget.
+     * Whether selection stopped before all caller-visible matches were counted, at least one
+     * selected entity was compacted or omitted, or required knowledge exceeded the configured
+     * budget.
      */
     truncated?: boolean;
 }
@@ -56,6 +57,8 @@ export enum Reason {
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
+ *
+ * For a metric found by find_context, the parent metric it is a variant of.
  *
  * Resolved first-class relationship type.
  *
@@ -110,9 +113,13 @@ export interface EntityReference {
  * Materialization result for one persona context rule.
  */
 export interface RuleResult {
-    entities?:        AIContext[];
-    entityType?:      string;
-    manifestOnly?:    number;
+    entities?:     AIContext[];
+    entityType?:   string;
+    manifestOnly?: number;
+    /**
+     * Total matches visible to the caller. Absent when selection stopped at maxAssets before
+     * all candidates were checked; the document is then truncated.
+     */
     matched?:         number;
     renderedCompact?: number;
     renderedFull?:    number;
@@ -224,6 +231,10 @@ export interface AIContext {
  */
 export interface KnowledgeItem {
     /**
+     * For a metric found by find_context, how many non-deleted variants (child metrics) it has.
+     */
+    childrenCount?: number;
+    /**
      * The definition, business rule, metric expression, or article body for this item. May be a
      * bounded lead excerpt when contentTruncated is true, or null when omitted to stay within
      * the context budget.
@@ -231,7 +242,8 @@ export interface KnowledgeItem {
     content?: string;
     /**
      * True when content is a lead excerpt or has been omitted to fit the context budget; fetch
-     * the full body via the get_knowledge_content tool using this item's fullyQualifiedName.
+     * the full body with get_entity_details using this item's fullyQualifiedName and
+     * include=["content"].
      */
     contentTruncated?:   boolean;
     displayName?:        string;
@@ -241,6 +253,10 @@ export interface KnowledgeItem {
      */
     id?:   string;
     name?: string;
+    /**
+     * For a metric found by find_context, the parent metric it is a variant of.
+     */
+    parent?: EntityReference;
     /**
      * True when read-time trust signals indicate this item may no longer reflect the asset it
      * is attached to (e.g. the asset changed after the knowledge was last updated, or the
@@ -270,9 +286,9 @@ export enum Type {
 /**
  * Type-specific structural context for the asset.
  *
- * Type-specific structural context, selected by the asset's entity type. Metrics carry both
- * their generic expression/source-assets context and conceptContext. New asset types are
- * added as optional sub-contexts without breaking existing consumers.
+ * Type-specific structural context, selected by the asset's entity type. Metrics carry
+ * their generic expression, semantic fields and source assets alongside conceptContext. New
+ * asset types are added as optional sub-contexts without breaking existing consumers.
  */
 export interface AssetContext {
     conceptContext?: ConceptContext;
@@ -292,6 +308,15 @@ export interface ConceptContext {
     bindings?:   ConceptBinding[];
     definition?: string;
     evidence?:   ConceptEvidence[];
+    /**
+     * Metrics only: the SQL conditions the metric is defined under, each to be applied with the
+     * definition. The number is wrong without them.
+     */
+    filters?: string[];
+    /**
+     * Metrics only: the time grain the metric is reported at (DAY, MONTH, ...).
+     */
+    granularity?: string;
     /**
      * Applied or related metrics with their expressions, sharing the envelope's knowledge
      * budget.
@@ -314,6 +339,11 @@ export interface ConceptContext {
      * the 500-candidate scan cap stopped counting early.
      */
     truncated?: boolean;
+    /**
+     * Metrics only: the unit the value is measured in. The custom unit when unitOfMeasurement
+     * is OTHER, otherwise the unitOfMeasurement value.
+     */
+    unit?: string;
 }
 
 /**
@@ -528,11 +558,71 @@ export interface GenericAssetContext {
      * DDL, stored-procedure code, or query text backing this asset, when available.
      */
     definition?: string;
+    /**
+     * Dimensions available when slicing a metric. Omitted when the metric declares none.
+     */
+    dimensions?: MetricDimension[];
     fields?:     FieldContext[];
+    /**
+     * Non-blank SQL conditions defining a metric. Every condition applies together with the
+     * definition; render as one AND conjunction.
+     */
+    filters?: string[];
+    /**
+     * Measures and their aggregations used by a metric. Omitted when the metric declares none.
+     */
+    measures?: MetricMeasure[];
+    /**
+     * Distinct related metric FQNs already admitted to the visible, bounded concept metrics
+     * list. References only, without duplicating their content.
+     */
+    relatedMetrics?: string[];
+    /**
+     * True when metric dimensions, measures, related FQNs or the complete filter group were
+     * omitted to fit the shared knowledge budget or the existing 50-item limit. Retained
+     * entries are complete; a filter group is kept in full or omitted in full. Fetch the metric
+     * entity for complete semantic declarations. The conceptContext contract and default
+     * concept Markdown are unchanged.
+     */
+    semanticFieldsTruncated?: boolean;
     /**
      * Fully qualified names of upstream assets, when known.
      */
     sourceAssets?: string[];
+}
+
+/**
+ * A dimension associated with a metric from a semantic layer.
+ */
+export interface MetricDimension {
+    /**
+     * Description of the dimension.
+     */
+    description?: string;
+    /**
+     * Expression used to compute the dimension.
+     */
+    expression?: string;
+    /**
+     * Fully qualified name of the dimension, in the format 'metricFQN.dimension.<name>'.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Name of the dimension.
+     */
+    name: string;
+    /**
+     * Type of the dimension.
+     */
+    type?: DimensionType;
+}
+
+/**
+ * Type of the dimension.
+ */
+export enum DimensionType {
+    Categorical = "CATEGORICAL",
+    Time = "TIME",
 }
 
 /**
@@ -559,6 +649,32 @@ export interface FieldContext {
      */
     glossaryTerms?: KnowledgeItem[];
     name?:          string;
+}
+
+/**
+ * A measure associated with a metric from a semantic layer.
+ */
+export interface MetricMeasure {
+    /**
+     * Aggregation function for the measure (e.g., sum, count, average).
+     */
+    aggregation?: string;
+    /**
+     * Description of the measure.
+     */
+    description?: string;
+    /**
+     * Expression used to compute the measure.
+     */
+    expression?: string;
+    /**
+     * Fully qualified name of the measure, in the format 'metricFQN.measure.<name>'.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Name of the measure.
+     */
+    name: string;
 }
 
 /**
@@ -685,11 +801,22 @@ export interface TableData {
     /**
      * List of local column names (not fully qualified column names) of the table.
      */
-    columns?: string[];
+    columns?:         string[];
+    executionSource?: TableExecutionSource;
     /**
      * Data for multiple rows of the table.
      */
     rows?: Array<any[]>;
+}
+
+/**
+ * Physical execution target.
+ */
+export interface TableExecutionSource {
+    databaseName: string;
+    schemaName:   string;
+    shardDate?:   Date;
+    tableName:    string;
 }
 
 /**

@@ -1,5 +1,6 @@
 import datetime
 import inspect
+import json
 import logging
 from collections.abc import Generator
 from unittest.mock import MagicMock, Mock, patch
@@ -489,6 +490,30 @@ class TestRun:
         assert validator.failed_rows_sample == list(THREE_DIFFERING_KEYS)
         assert "Sample of failed rows:" in caplog.messages
 
+    def test_it_reports_the_columns_that_differ_most(self, diff_tables: Mock) -> None:
+        validator = build_run_validator()
+        table_diff = build_table_diff((row for row in THREE_DIFFERING_KEYS), table1_rows=4, table2_rows=4)
+        table_diff.stats["diff_counts"] = {"name": 1, "city": 7, "zip": 3, "phone": 2}
+        diff_tables.return_value = table_diff
+
+        with patch.object(validator, "_compute_row_count", return_value=4):
+            result = validator._run()
+
+        assert result.result.endswith("Columns differing most: city (7), zip (3), phone (2).")
+        [counts] = [value.value for value in result.testResultValue if value.name == "columnDiffCounts"]
+        assert list(json.loads(counts).items()) == [("city", 7), ("zip", 3), ("phone", 2), ("name", 1)]
+
+    def test_without_column_counts_the_result_is_unchanged(self, diff_tables: Mock) -> None:
+        """data-diff only counts per column when it compares rows itself."""
+        validator = build_run_validator()
+        diff_tables.return_value = build_table_diff((row for row in THREE_DIFFERING_KEYS), table1_rows=4, table2_rows=4)
+
+        with patch.object(validator, "_compute_row_count", return_value=4):
+            result = validator._run()
+
+        assert result.result == "Found 3 different rows which is more than the threshold of 0"
+        assert "columnDiffCounts" not in [value.name for value in result.testResultValue]
+
     def test_a_repeated_key_is_still_blamed_on_its_table(self, diff_tables: Mock) -> None:
         """data-diff finds the duplicate while counting and names the table: no rows are kept to look at."""
         validator = build_run_validator()
@@ -591,3 +616,50 @@ class TestParallelQueries:
         validator.get_incomparable_columns()
 
         assert thread_counts(data_diff) == [4, 4]
+
+
+@pytest.mark.parametrize("method", ["get_table_diff", "get_incomparable_columns"])
+def test_both_data_diff_connections_get_the_unescaped_private_key(method: str) -> None:
+    """A key read back from the server can carry escaped newlines. The schema check unescaped it but the
+    diff itself did not, so Snowflake key-pair table diffs failed with `Unable to load PEM file`."""
+    from metadata.ingestion.models.custom_pydantic import CustomSecretStr
+
+    escaped = "-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----"
+    tables = []
+    for host in ("service1", "service2"):
+        table = build_table_parameter(
+            build_column("id", constraint=Constraint.PRIMARY_KEY),
+            key_columns=["id"],
+            extra_columns=[],
+            service_url=f"snowflake://user@{host}/db",
+        )
+        table.privateKey = CustomSecretStr(escaped)
+        table.passPhrase = CustomSecretStr("phrase")
+        tables.append(table)
+    runtime_params = TableDiffRuntimeParameters(
+        table1=tables[0],
+        table2=tables[1],
+        table_profile_config=None,
+        whereClause=None,
+        keyColumns=["id"],
+        extraColumns=[],
+    )
+    with patch("metadata.data_quality.validations.table.sqlalchemy.tableDiff.data_diff") as data_diff:
+        mock_table = MagicMock()
+        mock_table.key_columns = []
+        mock_table.extra_columns = []
+        data_diff.connect_to_table = Mock(return_value=mock_table)
+        validator = TableDiffValidator(
+            runner=[],
+            test_case=TestCase.model_construct(parameterValues=[]),
+            execution_date=Timestamp(root=int(datetime.datetime.now().timestamp())),
+        )
+        validator.runtime_params = runtime_params
+
+        getattr(validator, method)()
+
+        calls = data_diff.connect_to_table.call_args_list
+        assert len(calls) == 2
+        for call in calls:
+            assert call.kwargs["key_content"] == "-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----"
+            assert call.kwargs["private_key_passphrase"] == "phrase"

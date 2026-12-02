@@ -8,13 +8,16 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.type.IndexMappingLanguage;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.VersionUtils;
 import org.openmetadata.search.IndexMapping;
@@ -177,6 +180,13 @@ public class IndexMappingVersionTracker {
     }
   }
 
+  /** Whether the index of {@code entityType} was last rebuilt with the mapping this server ships. */
+  public boolean isCurrent(String entityType) throws IOException {
+    MappingEntry mappingEntry = computeMappingForEntity(entityType);
+    return mappingEntry != null
+        && mappingEntry.hash().equals(indexMappingVersionDAO.getMappingHash(entityType));
+  }
+
   private void persistMappingVersions(Map<String, MappingEntry> mappings) {
     long updatedAt = System.currentTimeMillis();
     for (Map.Entry<String, MappingEntry> entry : mappings.entrySet()) {
@@ -253,7 +263,10 @@ public class IndexMappingVersionTracker {
     JsonNode result = null;
     try {
       Map<String, JsonNode> allLanguageMappings = new HashMap<>();
-      String[] languages = {"en", "jp", "ru", "zh"};
+      List<String> languages =
+          Arrays.stream(IndexMappingLanguage.values())
+              .map(language -> language.value().toLowerCase(Locale.ROOT))
+              .toList();
       for (String lang : languages) {
         String mappingPath = "/" + indexMapping.getIndexMappingFile(lang);
         try (var stream = getClass().getResourceAsStream(mappingPath)) {

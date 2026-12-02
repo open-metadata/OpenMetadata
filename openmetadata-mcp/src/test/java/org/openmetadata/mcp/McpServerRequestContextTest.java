@@ -13,10 +13,12 @@ import static org.mockito.Mockito.when;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,14 +33,20 @@ import org.mockito.Mockito;
 import org.openmetadata.mcp.prompts.DefaultPromptsContext;
 import org.openmetadata.mcp.tools.DefaultToolContext;
 import org.openmetadata.mcp.usage.McpUsageRecorder;
+import org.openmetadata.schema.api.security.AuthenticationConfiguration;
+import org.openmetadata.schema.api.security.AuthorizerConfiguration;
+import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
+import org.openmetadata.schema.auth.ServiceTokenType;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.ActivePersonaContext;
+import org.openmetadata.service.security.AuthenticationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.util.RequestEntityCache;
 
@@ -230,14 +238,14 @@ class McpServerRequestContextTest {
             invocation -> {
               cachedAtEntry.add(isPolicyCached());
               cachePolicy();
-              return new McpSchema.GetPromptResult("ok", new ArrayList<>());
+              return McpSchema.GetPromptResult.builder(new ArrayList<>()).description("ok").build();
             });
     McpServer server = new McpServer(mock(DefaultToolContext.class), promptsContext);
     server.jwtFilter = jwtFilterFor("alice");
     McpStatelessServerFeatures.SyncPromptSpecification spec = server.getPrompt(promptNamed("p"));
 
-    onWorker(() -> spec.promptHandler().apply(transportContext(Map.of()), promptRequest()));
-    onWorker(() -> spec.promptHandler().apply(transportContext(Map.of()), promptRequest()));
+    onWorker(() -> spec.promptHandler().apply(tokenContext("token"), promptRequest()));
+    onWorker(() -> spec.promptHandler().apply(tokenContext("token"), promptRequest()));
 
     assertThat(cachedAtEntry).containsExactly(false, false);
     assertThat(onWorker(this::isPolicyCached)).isFalse();
@@ -253,15 +261,113 @@ class McpServerRequestContextTest {
               throw new IllegalStateException("prompt failed");
             });
     McpServer server = new McpServer(mock(DefaultToolContext.class), promptsContext);
+    server.jwtFilter = jwtFilterFor("alice");
     McpStatelessServerFeatures.SyncPromptSpecification spec = server.getPrompt(promptNamed("p"));
 
     assertThatThrownBy(
             () ->
-                onWorker(
-                    () -> spec.promptHandler().apply(transportContext(Map.of()), promptRequest())))
+                onWorker(() -> spec.promptHandler().apply(tokenContext("token"), promptRequest())))
         .hasRootCauseMessage("prompt failed");
 
     assertThat(onWorker(this::isPolicyCached)).isFalse();
+  }
+
+  @Test
+  void promptAuthenticatesWithTheHeaderNotTheArguments() {
+    JwtFilter jwtFilter = mock(JwtFilter.class);
+    CatalogSecurityContext alice = securityContextFor("alice");
+    when(jwtFilter.getCatalogSecurityContext("token-alice")).thenReturn(alice);
+    when(jwtFilter.getCatalogSecurityContext("token-bob"))
+        .thenThrow(new IllegalArgumentException("body token used"));
+    McpServer server = new McpServer(mock(DefaultToolContext.class), new DefaultPromptsContext());
+    server.jwtFilter = jwtFilter;
+    McpSchema.GetPromptRequest request =
+        McpSchema.GetPromptRequest.builder("search_metadata")
+            .arguments(Map.of("query", "customer", "Authorization", "token-bob"))
+            .build();
+
+    McpSchema.GetPromptResult result =
+        server
+            .getPrompt(promptNamed("search_metadata"))
+            .promptHandler()
+            .apply(tokenContext("token-alice"), request);
+
+    assertThat(result.messages()).hasSize(1);
+  }
+
+  /**
+   * A tool call authenticates the token again, through the filter the server builds for the MCP
+   * resource the transport publishes. A token issued for that resource runs the tool; one issued
+   * for another resource is refused, and the worker thread is still cleaned.
+   * ADR:2026-11-25-mcp-oauth-binds-tokens-to-the-canonical-resource
+   */
+  @Test
+  void toolCallRunsOnlyForATokenIssuedForThisResourceAndCleansTheThread() throws Exception {
+    installSigningKey();
+    McpServer server = serverFor(toolContextObservingAndCaching(), null);
+    server.expectedResourceSupplier = () -> "https://om.example/mcp";
+    server.jwtFilter = server.newJwtFilter(authConfig(), mock(AuthorizerConfiguration.class));
+    onWorker(
+        () -> {
+          cachePolicy();
+          return null;
+        });
+
+    String foreign = accessTokenFor("https://other.example/mcp");
+    assertThatThrownBy(
+            () -> onWorker(() -> callToolWith(server, TOOL, new HashMap<>(), Map.of(), foreign)))
+        .hasRootCauseInstanceOf(AuthenticationException.class);
+    assertThat(onWorker(this::isPolicyCached)).isFalse();
+
+    String own = accessTokenFor("https://om.example/mcp");
+    McpSchema.CallToolResult result =
+        onWorker(() -> callToolWith(server, TOOL, new HashMap<>(), Map.of(), own));
+    assertThat(result.isError()).isFalse();
+    assertThat(cachedAtEntry).containsExactly(false);
+  }
+
+  private static void installSigningKey() throws Exception {
+    JWTTokenConfiguration tokenConfig = new JWTTokenConfiguration();
+    tokenConfig.setJwtissuer("open-metadata.org");
+    tokenConfig.setKeyId("mcp-server-test-key");
+    tokenConfig.setRsaprivateKeyFilePath(resourcePath("private_key.der"));
+    tokenConfig.setRsapublicKeyFilePath(resourcePath("public_key.der"));
+    JWTTokenGenerator.getInstance()
+        .init(
+            new AuthenticationConfiguration()
+                .withTokenValidationAlgorithm(
+                    AuthenticationConfiguration.TokenValidationAlgorithm.RS_256),
+            tokenConfig);
+  }
+
+  private static String resourcePath(String name) throws Exception {
+    return Path.of(Thread.currentThread().getContextClassLoader().getResource(name).toURI())
+        .toString();
+  }
+
+  private static AuthenticationConfiguration authConfig() {
+    AuthenticationConfiguration authConfig = mock(AuthenticationConfiguration.class);
+    when(authConfig.getPublicKeyUrls()).thenReturn(List.of());
+    when(authConfig.getJwtPrincipalClaims()).thenReturn(List.of("sub"));
+    when(authConfig.getJwtPrincipalClaimsMapping()).thenReturn(List.of());
+    return authConfig;
+  }
+
+  /** An access token as {@code UserSSOOAuthProvider.issueAccessToken} mints it. */
+  private static String accessTokenFor(String resource) {
+    return JWTTokenGenerator.getInstance()
+        .generateJWTToken(
+            "alice",
+            Set.of(),
+            false,
+            "alice@example.com",
+            600,
+            false,
+            ServiceTokenType.OM_USER,
+            List.of("openid"),
+            "mcp-client",
+            resource)
+        .getJWTToken();
   }
 
   private DefaultToolContext toolContextObservingAndCaching() {
@@ -301,7 +407,7 @@ class McpServerRequestContextTest {
   private static DefaultToolContext.CallToolOutcome successfulOutcome() {
     McpSchema.CallToolResult result =
         McpSchema.CallToolResult.builder()
-            .content(List.of(new McpSchema.TextContent("{}")))
+            .content(List.of(McpSchema.TextContent.builder("{}").build()))
             .isError(false)
             .build();
     return new DefaultToolContext.CallToolOutcome(result, 0L, null);
@@ -326,7 +432,8 @@ class McpServerRequestContextTest {
       Map<String, Object> arguments,
       Map<String, Object> extraContext,
       String token) {
-    McpSchema.Tool tool = McpSchema.Tool.builder().name(toolName).description("desc").build();
+    McpSchema.Tool tool =
+        McpSchema.Tool.builder(toolName, Map.of("type", "object")).description("desc").build();
     Map<String, Object> context = new HashMap<>(extraContext);
     context.put(AuthEnrichedMcpContextExtractor.AUTHORIZATION_HEADER, token);
     return server
@@ -334,19 +441,23 @@ class McpServerRequestContextTest {
         .callHandler()
         .apply(
             transportContext(context),
-            McpSchema.CallToolRequest.builder().name(toolName).arguments(arguments).build());
+            McpSchema.CallToolRequest.builder(toolName).arguments(arguments).build());
   }
 
   private static McpTransportContext transportContext(Map<String, Object> values) {
     return McpTransportContext.create(values);
   }
 
+  private static McpTransportContext tokenContext(String token) {
+    return transportContext(Map.of(AuthEnrichedMcpContextExtractor.AUTHORIZATION_HEADER, token));
+  }
+
   private static McpSchema.Prompt promptNamed(String name) {
-    return new McpSchema.Prompt(name, "desc", List.of());
+    return McpSchema.Prompt.builder(name).description("desc").arguments(List.of()).build();
   }
 
   private static McpSchema.GetPromptRequest promptRequest() {
-    return new McpSchema.GetPromptRequest("p", Map.of("Authorization", "token"));
+    return McpSchema.GetPromptRequest.builder("p").arguments(Map.of()).build();
   }
 
   private <T> T onWorker(Callable<T> action) throws Exception {

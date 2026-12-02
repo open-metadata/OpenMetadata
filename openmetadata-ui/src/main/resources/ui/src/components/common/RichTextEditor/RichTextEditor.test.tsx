@@ -10,7 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import React from 'react';
 import RichTextEditor from './RichTextEditor';
 import { EditorContentRef } from './RichTextEditor.interface';
@@ -35,6 +41,7 @@ jest.mock('../../../utils/BlockEditorUtils', () => {
 });
 
 interface BlockEditorMockProps {
+  menuType?: string;
   content?: string;
   onChange?: (content: string) => void;
   autoFocus?: boolean;
@@ -98,7 +105,28 @@ jest.mock('../../BlockEditor/BlockEditor', () => {
 
 const onTextChangeMock = jest.fn();
 
+// Runs first, before anything has loaded the lazy editor engine.
+describe('RichTextEditor before the editor engine has loaded', () => {
+  it('renders a placeholder and reports the initial value through its ref', () => {
+    const ref = React.createRef<EditorContentRef>();
+    render(<RichTextEditor initialValue="Initial" ref={ref} />);
+
+    expect(screen.getByTestId('editor-loading')).toBeInTheDocument();
+    expect(ref.current?.getEditorContent()).toBe('Initial');
+    expect(() => ref.current?.clearEditorContent()).not.toThrow();
+    expect(() => ref.current?.setEditorContent('Other')).not.toThrow();
+  });
+});
+
 describe('RichTextEditor', () => {
+  // React.lazy caches the engine once it resolves; load it once here so every
+  // test below renders the editor synchronously.
+  beforeAll(async () => {
+    render(<RichTextEditor />);
+    await screen.findByTestId('editor');
+    cleanup();
+  });
+
   it('renders without crashing', () => {
     render(<RichTextEditor onTextChange={onTextChangeMock} />);
     const editorElement = screen.getByTestId('editor');

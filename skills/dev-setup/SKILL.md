@@ -35,7 +35,7 @@ Everything is idempotent — re-running skips what is already correct. Useful fl
 | Flag | Effect |
 |---|---|
 | `--check` | Diagnose only, change nothing. Returns nonzero when issues are found. **Always start here** on an existing checkout. |
-| `--slim` | Install `ingestion[dev]` instead of `[all-dev-env]`. Minutes instead of tens of minutes; omits most connector deps. Right choice unless the work touches a specific connector. |
+| `--slim` | Synchronize the locked `dev` profile instead of the full `test` profile; omits most connector dependencies. |
 | `-y` | Non-interactive (assumes yes for Homebrew/nvm/Docker prompts). |
 | `--with-build` | Also runs `mvn clean install -DskipTests -T 1C`. |
 | `--with-docker` | Also starts `docker/development/docker-compose.yml`. |
@@ -57,7 +57,7 @@ reports as already present.
 ### Step 2 — Choose the depth
 
 - Backend/UI work only, or a new worktree → `./scripts/dev_setup.sh --slim -y`
-- Connector or ingestion work → `./scripts/dev_setup.sh -y` (full `[all-dev-env]`)
+- Connector or ingestion work → `./scripts/dev_setup.sh -y` (locked `test` profile)
 - Ask the user before running the full install if they are on a metered/slow link — it
   downloads every connector's dependencies.
 
@@ -122,21 +122,20 @@ produces parsers those runtimes reject. Fix:
 `make install_antlr_cli ANTLR_INSTALL_DIR="$HOME/.local/bin"` (checksum-pinned, no sudo).
 
 **`make generate` fails or silently produces nothing**
-It must run inside the venv (`source env/bin/activate`) and only from the **repo root** —
+It bootstraps its locked generation tools and runs only from the **repo root** —
 it is a root-only target and does not exist under `ingestion/`. It wipes and rebuilds
 `ingestion/src/metadata/generated`, so a partial run leaves an unimportable tree; re-run it
 rather than hand-patching.
 
 **Node is not version 22**
 Some distro releases provide Node 18/20 while rolling installations may already have Node 24/26.
-The current UI tree includes `i18next-parser@9.4.0`, which accepts Node 18, 20, or 22 and rejects
-newer majors. The script uses `mise` when it is already installed, otherwise it falls back to a
-user-local `nvm` install of Node 22 — neither path needs root. Re-source `.dev-env.local.sh`
-afterwards.
+The UI `.nvmrc` pins Node 22 (`engines.node: ">=22.23.5"`). The script uses `mise` when it is
+already installed, otherwise it falls back to a user-local `nvm` install of Node 22 — neither
+path needs root. Re-source `.dev-env.local.sh` afterwards.
 
-**Yarn resolves to 3.x/4.x (Berry)**
-This repo is Yarn Classic (`engines.yarn: ^1.22.0`). `npm i -g yarn@1.22.22`. A Berry yarn
-will fail `yarn install --frozen-lockfile`.
+**`yarn --version` is not 4.18.1 inside the repo**
+The repo pins Yarn 4 through `yarnPath` in the root `.yarnrc.yml`; any global Yarn >= 1.22 hands
+off to it. A global Yarn older than 1.22 ignores `.yarnrc.yml`: `npm i -g yarn@1.22.22`.
 
 **spaCy/Thinc/Blis fails while installing build dependencies on Python 3.13/3.14**
 The project metadata has no Python ceiling, but the current native dev dependency versions do not
@@ -160,12 +159,30 @@ worktree, or symlink the main repo's: `ln -s /path/to/main-repo/env env`.
 The user may not have sudo. Report exactly which packages are missing and the one-line
 install command for their manager; do not attempt privileged installs they did not approve.
 
+**Docker dev database is empty after a reboot (Docker Desktop on WSL2)**
+Services, tables and users are gone and login bounces back to the sign-in screen — the schema was
+recreated from scratch. Docker Desktop resolves bind mounts inside its own VM. A container with
+`restart: always` that starts at boot, before the WSL filesystem share is ready, gets a bind that
+silently resolves to an auto-created directory on the VM's tmpfs root, so the database is
+initialised in RAM and lost on the next restart. Nothing errors, and the UI still looks populated
+because search reads Elasticsearch, which is on a named volume and survives. Confirm with
+`docker exec openmetadata_mysql grep ' /var/lib/mysql ' /proc/mounts`: `tmpfs` means RAM, a real
+device (`/dev/sdX ... ext4`) is healthy. Same exposure in the Postgres composes
+(`docker-volume/db-data-postgres`) and `docker-compose-quickstart`. Fix locally with a
+`docker-compose.override.yml` beside the compose file swapping the bind for a named volume, using
+`volumes: !override` — Compose appends volume lists otherwise and you get two mounts on one target.
+Note `docker compose -f <file>` disables override auto-discovery: run from `docker/development/`,
+or pass both files with two `-f` flags.
+
 ## Guardrails
 
 - Never run the script with `sudo`. It escalates only for the specific package-manager
   calls that need it.
 - Do not edit `.dev-env.local.sh` by hand — it is regenerated on every run.
-- Do not `pip install` ingestion dependencies directly; use the `make` targets so the
-  pins (`setuptools<81`, `cx_Oracle` build isolation) are honored.
+- Do not `pip install` ingestion dependencies directly; use the `make` targets or
+  the Nox sessions in `ingestion/noxfile.py` (`make python_tools` bootstraps Nox). Application profiles
+  reuse `env/`; style, generation and coverage tools use separate `.nox` environments.
+  `make generate ARGS=--python-only` skips UI generation; validate freshness with
+  `python3 scripts/check_generated_models.py --check`.
 - If a step fails, surface the real command output. Do not report "environment ready"
   from a run that produced warnings.

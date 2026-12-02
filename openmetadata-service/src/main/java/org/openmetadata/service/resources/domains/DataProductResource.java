@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -74,9 +75,11 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.ODPSConverter;
 
 @Slf4j
@@ -100,9 +103,13 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
       "domains,owners,reviewers,experts,extension,tags,followers,votes,certification,sla";
 
   private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+  // ODPS declares dates as ISO 8601 strings; Jackson's default epoch-millis output fails ODPS
+  // schema validation. Parsing keeps Jackson's default ISO reader so imported ODPS dates still
+  // load.
   private static final ObjectMapper YAML_MAPPER =
       new ObjectMapper(new YAMLFactory())
-          .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
+          .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
   public DataProductResource(Authorizer authorizer, Limits limits) {
     super(Entity.DATA_PRODUCT, authorizer, limits);
@@ -498,8 +505,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(name));
-    return buildBulkOperationResponse(
-        repository.bulkAddInputPorts(name, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkAddInputPorts(name, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -537,9 +545,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(name));
-    return buildBulkOperationResponse(
-        repository.bulkRemoveInputPorts(
-            name, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkRemoveInputPorts(name, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -577,8 +585,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(name));
-    return buildBulkOperationResponse(
-        repository.bulkAddOutputPorts(name, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkAddOutputPorts(name, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -616,9 +625,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(name));
-    return buildBulkOperationResponse(
-        repository.bulkRemoveOutputPorts(
-            name, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkRemoveOutputPorts(name, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -658,8 +667,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    return buildBulkOperationResponse(
-        repository.bulkAddInputPorts(fqn, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkAddInputPorts(fqn, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -699,9 +709,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    return buildBulkOperationResponse(
-        repository.bulkRemoveInputPorts(
-            fqn, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkRemoveInputPorts(fqn, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -741,8 +751,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    return buildBulkOperationResponse(
-        repository.bulkAddOutputPorts(fqn, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkAddOutputPorts(fqn, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PUT
@@ -782,9 +793,9 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    return buildBulkOperationResponse(
-        repository.bulkRemoveOutputPorts(
-            fqn, request, securityContext.getUserPrincipal().getName()));
+    return buildBulkAssetsResponse(
+        repository.bulkRemoveOutputPorts(fqn, request, ChangeActor.fromRequest(securityContext)),
+        false);
   }
 
   @PATCH
@@ -1875,7 +1886,14 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
       String domainFqn,
       String strategy) {
     DataProduct imported = buildDataProductFromODPS(odps, languageCode, domainFqn);
-    DataProduct existing = findExistingByName(imported.getName());
+    // Match by the raw ODPS productID first: export writes the entity FQN there, so a
+    // product whose name is not a slug (e.g. "Customer 360" created via UI/API, which
+    // is a valid entityName) still round-trips instead of duplicating. Fall back to the
+    // sanitized name for a fresh import whose productID does not exist yet.
+    DataProduct existing = findExistingByName(ODPSConverter.selectProductId(odps, languageCode));
+    if (existing == null) {
+      existing = findExistingByName(imported.getName());
+    }
     DataProduct finalProduct;
     if (existing == null) {
       finalProduct = imported;
@@ -1899,8 +1917,15 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
       // owners/domains/experts/reviewers/certification/tags from the existing
       // product; these are lazy fields that come back null unless requested, so
       // a sparse load would wipe them (and drop the required domain) on merge.
-      return repository.getByName(null, name, repository.getFields(EXPORT_FIELDS));
-    } catch (EntityNotFoundException ignored) {
+      // DataProduct FQNs are stored quoted (quoteFqn=false), so a dotted name —
+      // common now that identity comes from productID (e.g. `com.acme.orders`, or
+      // the FQN toODPS writes back into productID) — is persisted as `"a.b"`.
+      // Quote the lookup so it matches; a name with no dots is returned as-is.
+      return repository.getByName(
+          null, FullyQualifiedName.quoteName(name), repository.getFields(EXPORT_FIELDS));
+    } catch (EntityNotFoundException | IllegalArgumentException ignored) {
+      // Not found, or a raw productID that isn't a valid entity name (e.g. contains
+      // "::") — treat both as "no existing product" so the import creates one.
       return null;
     }
   }

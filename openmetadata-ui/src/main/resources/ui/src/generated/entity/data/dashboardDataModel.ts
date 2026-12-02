@@ -615,6 +615,7 @@ export enum DataType {
  */
 export enum Constraint {
     NotNull = "NOT_NULL",
+    NotNullUnique = "NOT_NULL_UNIQUE",
     Null = "NULL",
     PrimaryKey = "PRIMARY_KEY",
     Unique = "UNIQUE",
@@ -743,7 +744,8 @@ export interface ColumnProfile {
     /**
      * No.of Rows that contain duplicates in a column.
      */
-    duplicateCount?: number;
+    duplicateCount?:  number;
+    executionSource?: TableExecutionSource;
     /**
      * First quartile of a column.
      */
@@ -883,6 +885,16 @@ export interface CustomMetricProfile {
     value?: number;
 }
 
+/**
+ * Physical execution target.
+ */
+export interface TableExecutionSource {
+    databaseName: string;
+    schemaName:   string;
+    shardDate?:   Date;
+    tableName:    string;
+}
+
 export interface HistogramClass {
     /**
      * Boundaries of Histogram.
@@ -898,6 +910,7 @@ export interface HistogramClass {
  * This schema defines the type used for describing different types of data models.
  */
 export enum DataModelType {
+    HexDataModel = "HexDataModel",
     LookMlExplore = "LookMlExplore",
     LookMlView = "LookMlView",
     MetabaseDataModel = "MetabaseDataModel",

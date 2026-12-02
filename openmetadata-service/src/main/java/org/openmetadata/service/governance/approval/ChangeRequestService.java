@@ -58,6 +58,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
@@ -79,6 +80,16 @@ public final class ChangeRequestService {
       OPEN_STATUSES.stream().map(ChangeRequestStatus::value).toList();
 
   private ChangeRequestService() {}
+
+  /**
+   * The stored status values the asset-page indicator treats as "open" (Pending or Approved). The
+   * open set is owned by the service so the indicator cannot drift from it; an intercepted request
+   * is unique per asset and requester, so the set is bounded by the number of people holding an
+   * edit, never by the asset's history.
+   */
+  static List<String> openStatusValues() {
+    return OPEN_STATUS_VALUES;
+  }
 
   public static ChangeRequest submit(StagedChange staged) {
     EntityRepository<?> repository = Entity.getEntityRepository(staged.entityType());
@@ -210,15 +221,55 @@ public final class ChangeRequestService {
   /** What saving {@code patch} on the entity would do under approval gating, without saving it. */
   public static ChangeRequestPreview preview(
       String entityType, UUID entityId, JsonPatch patch, String user) {
-    Optional<StagedChange> staged =
-        Entity.getEntityRepository(entityType).previewPatch(entityId, user, patch);
+    EntityRepository<?> repository = Entity.getEntityRepository(entityType);
+    Optional<StagedChange> staged = repository.previewPatch(entityId, user, patch);
     return new ChangeRequestPreview()
         .withEntityType(entityType)
         .withEntityId(entityId)
         .withRequiresApproval(staged.isPresent())
         .withWorkflowDefinitionId(staged.map(StagedChange::workflowDefinitionId).orElse(null))
-        .withOps(staged.map(StagedChange::ops).orElse(List.of()));
+        .withOps(
+            staged
+                .map(StagedChange::ops)
+                .orElseGet(
+                    () ->
+                        DESCRIPTIVE_FIELDS.containsAll(JsonUtils.extractPatchedFields(patch))
+                            ? descriptiveOnly(repository.previewPatchOps(entityId, user, patch))
+                            : List.of()));
   }
+
+  /**
+   * The ops of an ungated preview, or none when preparing the patch changed a field outside {@link
+   * #DESCRIPTIVE_FIELDS}: an ungated preview returns ops only for descriptive fields.
+   */
+  static List<MutationOp> descriptiveOnly(List<MutationOp> ops) {
+    return ops.stream().allMatch(op -> DESCRIPTIVE_FIELDS.contains(op.getField()))
+        ? ops
+        : List.of();
+  }
+
+  /**
+   * The fields an edit no workflow holds is previewed for: descriptive metadata only. An edit that
+   * touches anything else, such as a connection or a configuration, gets no ops, as before
+   * (ADR:2026-11-20-a-change-request-preview-shows-an-ungated-edit-of-descriptive-metadata).
+   */
+  static final Set<String> DESCRIPTIVE_FIELDS =
+      Set.of(
+          "description",
+          "displayName",
+          "tags",
+          "owners",
+          "domains",
+          "dataProducts",
+          "columns",
+          "certification",
+          "synonyms",
+          "relatedTerms",
+          "parent",
+          "metricExpression",
+          "metricType",
+          "granularity",
+          "relatedMetrics");
 
   /**
    * Links a review task to the revision it reviews. Returns false when the request has ended or
@@ -237,9 +288,7 @@ public final class ChangeRequestService {
           repository.executeInTransaction(
               () -> {
                 ChangeRequest locked = lockForUpdate(repository, snapshot);
-                boolean current =
-                    isOpen(locked)
-                        && Objects.equals(locked.getActiveRevisionNumber(), revisionNumber);
+                boolean current = reviewsActiveRevision(locked, revisionNumber);
                 if (current) {
                   dao()
                       .changeRequestDAO()
@@ -249,6 +298,16 @@ public final class ChangeRequestService {
               });
     }
     return reviewable;
+  }
+
+  /** Whether {@code revisionNumber} is still the active revision of an open request. */
+  public static boolean isActiveRevision(UUID changeRequestId, int revisionNumber) {
+    ChangeRequest request = dao().changeRequestDAO().findById(changeRequestId);
+    return request != null && reviewsActiveRevision(request, revisionNumber);
+  }
+
+  static boolean reviewsActiveRevision(ChangeRequest request, int revisionNumber) {
+    return isOpen(request) && Objects.equals(request.getActiveRevisionNumber(), revisionNumber);
   }
 
   /**
@@ -344,6 +403,8 @@ public final class ChangeRequestService {
     PostCommitActionQueue.runOrDefer(
         () -> {
           if (published) {
+            // Recorded before the task closes: closing it ends the run and its waiting task.
+            ApprovalOutcomeRecorder.recordOverride(taskId, admin);
             ChangeRequestTasks.closeTask(
                 taskId,
                 "Published by %s without review: %s".formatted(admin, override.getReason()));
@@ -834,8 +895,7 @@ public final class ChangeRequestService {
       EntityRepository<?> repository, UUID entityId, List<MutationOp> ops) {
     List<MutationOp> restated = ops;
     if (MutationPlanner.hasFieldChange(ops)) {
-      JsonNode current =
-          JsonUtils.valueToTree(ChangeApplyService.readCurrent(repository, entityId, ops));
+      JsonNode current = ChangeApplyService.currentTree(repository, entityId, ops);
       restated = MutationPlanner.rebase(current, ops);
     }
     return restated;

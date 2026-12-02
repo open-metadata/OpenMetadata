@@ -17,6 +17,7 @@ import java.util.List;
 import org.openmetadata.schema.security.ssl.ValidateSSLClientConfig;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.AzureConfig;
+import org.openmetadata.schema.services.connections.database.common.GcpCloudSqlConfig;
 import org.openmetadata.schema.services.connections.database.common.IamAuthConfig;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -27,7 +28,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 public class MysqlConnectionClassConverter extends ClassConverter {
 
   private static final List<Class<?>> CONFIG_SOURCE_CLASSES =
-      List.of(basicAuth.class, IamAuthConfig.class, AzureConfig.class);
+      List.of(basicAuth.class, IamAuthConfig.class, AzureConfig.class, GcpCloudSqlConfig.class);
 
   private static final List<Class<?>> SSL_SOURCE_CLASS = List.of(ValidateSSLClientConfig.class);
 
@@ -39,10 +40,10 @@ public class MysqlConnectionClassConverter extends ClassConverter {
   public Object convert(Object object) {
     MysqlConnection mysqlConnection = (MysqlConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(mysqlConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", mysqlConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(mysqlConnection::setAuthType);
 
-    tryToConvert(mysqlConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", mysqlConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(mysqlConnection::setSslConfig);
 
     return mysqlConnection;

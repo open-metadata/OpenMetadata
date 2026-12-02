@@ -14,10 +14,7 @@ import { Badge, Button } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  ChangeRequest,
-  ChangeRequestStatus,
-} from '../../generated/governance/changeRequest/changeRequest';
+import { ChangeRequest } from '../../generated/governance/changeRequest/changeRequest';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useApprovalEnforcedEntityTypesStore } from '../../hooks/useApprovalEnforcedEntityTypesStore';
 import { getChangeRequestsForEntity } from '../../rest/changeRequestsAPI';
@@ -29,11 +26,6 @@ interface ChangeRequestsIndicatorProps {
   entityId: string;
   entityType: string;
 }
-
-const OPEN_STATUSES = new Set([
-  ChangeRequestStatus.Pending,
-  ChangeRequestStatus.Approved,
-]);
 
 /**
  * Shows the change requests waiting for approval on an asset whose type an Enforce-mode workflow
@@ -62,8 +54,11 @@ const ChangeRequestsIndicator = ({
       return;
     }
     try {
-      const all = await getChangeRequestsForEntity(entityId);
-      setRequests(all.filter((request) => OPEN_STATUSES.has(request.status)));
+      // Ask the server for the open group only. The server owns the open set (Pending/Approved)
+      // and reads it whole, so closed history cannot crowd the open requests out of the page and
+      // the badge cannot disagree with the server about what "open" means.
+      const open = await getChangeRequestsForEntity(entityId, 'open');
+      setRequests(open);
     } catch (error) {
       showErrorToast(error as AxiosError);
     }
@@ -92,23 +87,24 @@ const ChangeRequestsIndicator = ({
     return null;
   }
 
+  // Nothing to review leaves no button; an open modal stays while its last request is decided.
   return (
     <>
-      <Button
-        className="tw:shrink-0 tw:whitespace-nowrap"
-        color="secondary"
-        data-testid="pending-change-requests"
-        iconTrailing={
-          requests.length > 0 ? (
+      {requests.length > 0 && (
+        <Button
+          className="tw:shrink-0 tw:whitespace-nowrap"
+          color="secondary"
+          data-testid="pending-change-requests"
+          iconTrailing={
             <Badge color="brand" size="sm">
               {requests.length}
             </Badge>
-          ) : undefined
-        }
-        size="sm"
-        onClick={() => setIsOpen(true)}>
-        {t('label.pending-changes')}
-      </Button>
+          }
+          size="sm"
+          onClick={() => setIsOpen(true)}>
+          {t('label.pending-changes')}
+        </Button>
+      )}
       {isOpen && (
         <ReviewPendingChangesModal
           requests={ordered}

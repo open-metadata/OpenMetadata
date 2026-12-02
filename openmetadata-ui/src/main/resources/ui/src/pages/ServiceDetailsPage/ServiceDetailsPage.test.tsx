@@ -29,7 +29,7 @@ import { TestConnectionProps } from '../../components/common/TestConnection/Test
 import { DataAssetsHeaderProps } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { ServiceInsightsTabProps } from '../../components/ServiceInsights/ServiceInsightsTab.interface';
-import { ROUTES } from '../../constants/constants';
+import { LEGACY_INGESTIONS_TAB, ROUTES } from '../../constants/constants';
 import { OPEN_METADATA } from '../../constants/Services.constant';
 import { useAirflowStatus } from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
@@ -62,7 +62,13 @@ import {
   getWorkflowInstancesForApplication,
   getWorkflowInstanceStateById,
 } from '../../rest/workflowAPI';
+import {
+  useEnUsTranslations,
+  useKeyEchoTranslations,
+} from '../../test/unit/enUsTranslation';
+import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getPrioritizedViewPermission } from '../../utils/PermissionsUtils';
+import { getServiceDetailsPath } from '../../utils/RouterUtils';
 import {
   getCountLabel,
   getEntityTypeFromServiceCategory,
@@ -93,6 +99,22 @@ const mockServiceDetails = {
     },
   },
 };
+
+const mockShowModal = jest.fn();
+
+// A real context read stands in for the provider, so a call that moves back
+// inside a memo (or a menu helper it runs) trips React's hook-order checks.
+jest.mock(
+  '../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component',
+  () => {
+    const { createContext, useContext } = jest.requireActual('react');
+    const context = createContext({
+      showModal: (data: unknown) => mockShowModal(data),
+    });
+
+    return { useEntityExportModalProvider: () => useContext(context) };
+  }
+);
 
 // Mock all the API calls
 jest.mock('../../rest/serviceAPI', () => ({
@@ -363,8 +385,24 @@ jest.mock(
       onStyleUpdate,
       disableRunAgentsButton,
       disableRunAgentsButtonMessage,
+      extraDropdownContent,
     }: DataAssetsHeaderProps) => (
       <div data-testid="data-assets-header">
+        {extraDropdownContent?.map((item) => {
+          const { key, onClick } = item as {
+            key: string;
+            onClick: () => void;
+          };
+
+          return (
+            <button
+              data-testid={`extra-option-${key}`}
+              key={key}
+              onClick={onClick}>
+              {key}
+            </button>
+          );
+        })}
         <button data-testid="follow-button" onClick={onFollowClick}>
           Follow
         </button>
@@ -448,11 +486,18 @@ jest.mock(
 jest.mock('../../components/ServiceInsights/ServiceInsightsTab', () =>
   jest
     .fn()
-    .mockImplementation(({ serviceDetails }: ServiceInsightsTabProps) => (
-      <div data-testid="service-insights-tab">
-        <span data-testid="insights-service-id">{serviceDetails?.id}</span>
-      </div>
-    ))
+    .mockImplementation(
+      ({ serviceDetails, workflowStatesData }: ServiceInsightsTabProps) => (
+        <div data-testid="service-insights-tab">
+          <span data-testid="insights-service-id">{serviceDetails?.id}</span>
+          <span data-testid="insights-workflow-states">
+            {workflowStatesData
+              ? JSON.stringify(workflowStatesData)
+              : 'undefined'}
+          </span>
+        </div>
+      )
+    )
 );
 
 jest.mock('./ServiceMainTabContent', () =>
@@ -479,21 +524,20 @@ jest.mock('../../components/common/TestConnection/TestConnection', () =>
   jest
     .fn()
     .mockImplementation(
-      ({ serviceCategory, extraInfo }: TestConnectionProps) => (
+      ({
+        serviceCategory,
+        extraInfo,
+        isTestingDisabled,
+      }: TestConnectionProps) => (
         <div data-testid="test-connection">
           <span data-testid="test-connection-category">{serviceCategory}</span>
           <span data-testid="test-connection-extra-info">{extraInfo}</span>
+          <span data-testid="test-connection-disabled">
+            {String(isTestingDisabled)}
+          </span>
         </div>
       )
     )
-);
-
-jest.mock('../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder', () =>
-  jest
-    .fn()
-    .mockImplementation(() => (
-      <div data-testid="error-placeholder">ErrorPlaceholder</div>
-    ))
 );
 
 jest.mock('../../components/common/Loader/Loader', () => ({
@@ -659,6 +703,51 @@ describe('ServiceDetailsPage', () => {
     });
   };
 
+  describe('Legacy ingestions tab', () => {
+    afterEach(() => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+    });
+
+    it('replaces an /ingestions link with the agents metadata tab', async () => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: LEGACY_INGESTIONS_TAB,
+      });
+
+      await renderComponent();
+
+      expect(getServiceDetailsPath).toHaveBeenCalledWith(
+        'test-service',
+        ServiceCategory.DATABASE_SERVICES,
+        EntityTabs.AGENTS,
+        ServiceAgentSubTabs.METADATA
+      );
+      expect(mockNavigate).toHaveBeenCalledWith('/service-details', {
+        replace: true,
+      });
+    });
+
+    it('does not redirect a current tab', async () => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+
+      await renderComponent();
+
+      expect(mockNavigate).not.toHaveBeenCalledWith(expect.anything(), {
+        replace: true,
+      });
+    });
+  });
+
   describe('Agents refresh', () => {
     beforeEach(() => {
       (useRequiredParams as jest.Mock).mockReturnValue({
@@ -747,6 +836,50 @@ describe('ServiceDetailsPage', () => {
       expect(screen.getByTestId('tabs')).toBeInTheDocument();
     });
 
+    it('should build the manage menu without hooks and export through showModal', async () => {
+      const consoleErrorSpy = jest.spyOn(console, 'error');
+      (
+        entityUtilClassBase.getManageExtraOptions as jest.Mock
+      ).mockImplementation((...args) =>
+        jest
+          .requireActual('../../utils/EntityUtilClassBase')
+          .default.getManageExtraOptions(...args)
+      );
+
+      const { rerender } = render(<ServiceDetailsPage />);
+      await screen.findByTestId('extra-option-export-button');
+
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.CONNECTION,
+      });
+      rerender(<ServiceDetailsPage />);
+
+      expect(
+        (entityUtilClassBase.getManageExtraOptions as jest.Mock).mock.calls
+          .at(-1)
+          ?.at(-1)
+      ).toBe(EntityTabs.CONNECTION);
+
+      fireEvent.click(screen.getByTestId('extra-option-export-button'));
+
+      expect(mockShowModal).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'test-service' })
+      );
+      expect(
+        consoleErrorSpy.mock.calls.filter(([message]) =>
+          /Do not call Hooks|change in the order of Hooks|Rendered (more|fewer) hooks/.test(
+            String(message)
+          )
+        )
+      ).toEqual([]);
+
+      consoleErrorSpy.mockRestore();
+      (entityUtilClassBase.getManageExtraOptions as jest.Mock).mockReturnValue(
+        []
+      );
+    });
+
     it('should render error placeholder when service is not found', async () => {
       (getServiceByFQN as jest.Mock).mockImplementationOnce(() =>
         Promise.reject(new Error('Not found'))
@@ -755,11 +888,11 @@ describe('ServiceDetailsPage', () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(screen.getByTestId('error-placeholder')).toBeInTheDocument();
+        expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
       });
     });
 
-    it('should navigate to forbidden page when access is denied', async () => {
+    it('should render the permission placeholder when access is denied', async () => {
       const mockNavigate = jest.fn();
       (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
 
@@ -772,10 +905,59 @@ describe('ServiceDetailsPage', () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(mockNavigate).toHaveBeenCalledWith(ROUTES.FORBIDDEN, {
-          replace: true,
-        });
+        expect(
+          screen.getByTestId('permission-error-placeholder')
+        ).toBeInTheDocument();
       });
+
+      expect(
+        screen.queryByTestId('no-data-placeholder')
+      ).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalledWith(ROUTES.FORBIDDEN, {
+        replace: true,
+      });
+    });
+  });
+
+  describe('Permission message', () => {
+    it('names the requested service, not the one viewed before', async () => {
+      const error = new Error('Forbidden') as AxiosError;
+      error.response = { status: ClientErrors.FORBIDDEN } as AxiosResponse;
+      const page = () => (
+        <MemoryRouter>
+          <ServiceDetailsPage />
+        </MemoryRouter>
+      );
+      useEnUsTranslations();
+      try {
+        const view = render(page());
+        await act(async () => undefined);
+
+        (useFqn as jest.Mock).mockImplementation(() => ({
+          fqn: 'other-service',
+        }));
+        (getServiceByFQN as jest.Mock).mockImplementationOnce(() =>
+          Promise.reject(error)
+        );
+        await act(async () => {
+          view.rerender(page());
+        });
+
+        const placeholder = await screen.findByTestId(
+          'permission-error-placeholder'
+        );
+
+        expect(placeholder).toHaveTextContent('other-service');
+        expect(placeholder).not.toHaveTextContent('Test Service');
+      } finally {
+        useKeyEchoTranslations();
+        (useFqn as jest.Mock).mockImplementation(() => ({
+          fqn: 'test-service',
+        }));
+        (getServiceByFQN as jest.Mock)
+          .mockReset()
+          .mockImplementation(() => Promise.resolve(mockServiceDetails));
+      }
     });
   });
 
@@ -1355,6 +1537,8 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(screen.getByTestId('data-model-table')).toBeInTheDocument();
       });
+
+      expect(screen.getByText('label.data-model-plural')).toBeInTheDocument();
     });
 
     it('should render agents tab for metadata services', async () => {
@@ -1408,7 +1592,7 @@ describe('ServiceDetailsPage', () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(screen.getByTestId('error-placeholder')).toBeInTheDocument();
+        expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
       });
     });
 
@@ -1587,6 +1771,269 @@ describe('ServiceDetailsPage', () => {
     });
   });
 
+  describe('workflowStatesData cross-service state leak', () => {
+    const serviceA = {
+      ...mockServiceDetails,
+      id: 'service-a-id',
+      name: 'service-a',
+      fullyQualifiedName: 'service-a',
+    };
+    const serviceB = {
+      ...mockServiceDetails,
+      id: 'service-b-id',
+      name: 'service-b',
+      fullyQualifiedName: 'service-b',
+    };
+    const runningInstanceA = {
+      id: 'workflow-instance-a',
+      status: WorkflowStatus.Running,
+      startedAt: 1715404800000,
+    };
+    const runningInstanceB = {
+      id: 'workflow-instance-b',
+      status: WorkflowStatus.Running,
+      startedAt: 1715491200000,
+    };
+
+    const page = () => (
+      <MemoryRouter>
+        <ServiceDetailsPage />
+      </MemoryRouter>
+    );
+
+    beforeEach(() => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'service-a' }));
+      (getServiceByFQN as jest.Mock)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve(serviceA));
+      (getWorkflowInstancesForApplication as jest.Mock)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve({}));
+      (getWorkflowInstanceStateById as jest.Mock)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve({ data: [] }));
+    });
+
+    afterEach(() => {
+      (useFqn as jest.Mock).mockImplementation(() => ({
+        fqn: 'test-service',
+      }));
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+      (getServiceByFQN as jest.Mock)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve(mockServiceDetails));
+      (getWorkflowInstancesForApplication as jest.Mock)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve({}));
+      (getWorkflowInstanceStateById as jest.Mock)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve({}));
+    });
+
+    it('should not keep service A workflow states when navigating to service B with no run', async () => {
+      (getWorkflowInstancesForApplication as jest.Mock).mockImplementation(
+        (args: { entityLink: string }) =>
+          Promise.resolve(
+            args.entityLink.includes('service-a')
+              ? { data: [runningInstanceA] }
+              : { data: [] }
+          )
+      );
+
+      const view = render(page());
+      await act(async () => undefined);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('run-agents')).toBeDisabled();
+      });
+
+      expect(screen.getByTestId('run-agents')).toHaveAttribute(
+        'title',
+        'message.auto-pilot-already-running'
+      );
+      expect(screen.getByTestId('insights-workflow-states')).toHaveTextContent(
+        'workflow-instance-a'
+      );
+
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'service-b' }));
+      (getServiceByFQN as jest.Mock).mockImplementation(
+        (_category: string, fqn: string) =>
+          Promise.resolve(fqn === 'service-b' ? serviceB : serviceA)
+      );
+
+      await act(async () => {
+        view.rerender(page());
+      });
+
+      await waitFor(() => {
+        expect(getWorkflowInstancesForApplication).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityLink: expect.stringContaining('service-b'),
+          })
+        );
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('insights-workflow-states')
+        ).toHaveTextContent('undefined');
+      });
+
+      expect(screen.getByTestId('run-agents')).toBeEnabled();
+      expect(screen.getByTestId('run-agents')).not.toHaveAttribute('title');
+    });
+
+    it('should clear workflowStatesData when navigating to a service whose workflow fetch errors', async () => {
+      (getWorkflowInstancesForApplication as jest.Mock).mockImplementation(
+        (args: { entityLink: string }) =>
+          args.entityLink.includes('service-a')
+            ? Promise.resolve({ data: [runningInstanceA] })
+            : Promise.reject(new Error('Workflow fetch failed'))
+      );
+
+      const view = render(page());
+      await act(async () => undefined);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('run-agents')).toBeDisabled();
+      });
+
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'service-b' }));
+      (getServiceByFQN as jest.Mock).mockImplementation(
+        (_category: string, fqn: string) =>
+          Promise.resolve(fqn === 'service-b' ? serviceB : serviceA)
+      );
+
+      await act(async () => {
+        view.rerender(page());
+      });
+
+      await waitFor(() => {
+        expect(getWorkflowInstancesForApplication).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityLink: expect.stringContaining('service-b'),
+          })
+        );
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('insights-workflow-states')
+        ).toHaveTextContent('undefined');
+      });
+
+      expect(screen.getByTestId('run-agents')).toBeEnabled();
+    });
+
+    it('should ignore a late workflow response from the previous service', async () => {
+      let resolveAWorkflow: (value: {
+        data: (typeof runningInstanceA)[];
+      }) => void = noop;
+      const pendingAWorkflow = new Promise<{
+        data: (typeof runningInstanceA)[];
+      }>((resolve) => {
+        resolveAWorkflow = resolve;
+      });
+      (getWorkflowInstancesForApplication as jest.Mock).mockImplementation(
+        (args: { entityLink: string }) =>
+          args.entityLink.includes('service-a')
+            ? pendingAWorkflow
+            : Promise.resolve({ data: [] })
+      );
+
+      const view = render(page());
+      await act(async () => undefined);
+
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'service-b' }));
+      (getServiceByFQN as jest.Mock).mockImplementation(
+        (_category: string, fqn: string) =>
+          Promise.resolve(fqn === 'service-b' ? serviceB : serviceA)
+      );
+
+      await act(async () => {
+        view.rerender(page());
+      });
+
+      await waitFor(() => {
+        expect(getWorkflowInstancesForApplication).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityLink: expect.stringContaining('service-b'),
+          })
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('run-agents')).toBeEnabled();
+      });
+
+      await act(async () => {
+        resolveAWorkflow({ data: [runningInstanceA] });
+        await Promise.resolve();
+      });
+
+      expect(screen.getByTestId('insights-workflow-states')).toHaveTextContent(
+        'undefined'
+      );
+      expect(getWorkflowInstanceStateById).not.toHaveBeenCalled();
+      expect(screen.getByTestId('run-agents')).toBeEnabled();
+    });
+
+    it('should overwrite service A states with service B states when service B also has a run', async () => {
+      (getWorkflowInstancesForApplication as jest.Mock).mockImplementation(
+        (args: { entityLink: string }) =>
+          Promise.resolve(
+            args.entityLink.includes('service-a')
+              ? { data: [runningInstanceA] }
+              : { data: [runningInstanceB] }
+          )
+      );
+
+      const view = render(page());
+      await act(async () => undefined);
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('insights-workflow-states')
+        ).toHaveTextContent('workflow-instance-a');
+      });
+
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'service-b' }));
+      (getServiceByFQN as jest.Mock).mockImplementation(
+        (_category: string, fqn: string) =>
+          Promise.resolve(fqn === 'service-b' ? serviceB : serviceA)
+      );
+
+      await act(async () => {
+        view.rerender(page());
+      });
+
+      await waitFor(() => {
+        expect(getWorkflowInstancesForApplication).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityLink: expect.stringContaining('service-b'),
+          })
+        );
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('insights-workflow-states')
+        ).toHaveTextContent('workflow-instance-b');
+      });
+
+      expect(
+        screen.getByTestId('insights-workflow-states')
+      ).not.toHaveTextContent('workflow-instance-a');
+      expect(screen.getByTestId('run-agents')).toBeDisabled();
+    });
+  });
+
   describe('Test connection tab', () => {
     const mockServiceUtil = serviceUtilClassBase as jest.Mocked<
       typeof serviceUtilClassBase
@@ -1615,6 +2062,45 @@ describe('ServiceDetailsPage', () => {
         expect(
           screen.getByTestId('test-connection-extra-info')
         ).toHaveTextContent(ingestionRunnerName);
+      });
+    });
+
+    it('should pass the ingestion runner when extra info loads after the service', async () => {
+      const ingestionRunnerName = 'IngestionRunner1';
+      let isExtraInfoLoaded = false;
+      let finishExtraInfo: () => void = noop;
+      (mockServiceUtil.getExtraInfo as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishExtraInfo = () => {
+              isExtraInfoLoaded = true;
+              resolve();
+            };
+          })
+      );
+      (mockServiceUtil.getServiceExtraInfo as jest.Mock).mockImplementation(
+        () => (isExtraInfoLoaded ? { name: ingestionRunnerName } : null)
+      );
+      (useRequiredParams as jest.Mock).mockImplementation(() => ({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.CONNECTION,
+      }));
+
+      await renderComponent();
+
+      expect(screen.getByTestId('test-connection-disabled')).toHaveTextContent(
+        'true'
+      );
+
+      await act(async () => finishExtraInfo());
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('test-connection-extra-info')
+        ).toHaveTextContent(ingestionRunnerName);
+        expect(
+          screen.getByTestId('test-connection-disabled')
+        ).toHaveTextContent('false');
       });
     });
   });
@@ -1651,7 +2137,7 @@ describe('ServiceDetailsPage', () => {
 
       // The component should show error placeholder when service fetch fails
       await waitFor(() => {
-        expect(screen.getByTestId('error-placeholder')).toBeInTheDocument();
+        expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
       });
     });
   });
@@ -1677,7 +2163,9 @@ describe('ServiceDetailsPage', () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(screen.getByTestId('error-placeholder')).toBeInTheDocument();
+        expect(
+          screen.getByTestId('permission-error-placeholder')
+        ).toBeInTheDocument();
       });
 
       // Should not fetch permissions for OpenMetadata service
@@ -1865,7 +2353,9 @@ describe('ServiceDetailsPage', () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(screen.getByTestId('error-placeholder')).toBeInTheDocument();
+        expect(
+          screen.getByTestId('permission-error-placeholder')
+        ).toBeInTheDocument();
       });
 
       expect(screen.queryByTestId('service-page')).not.toBeInTheDocument();

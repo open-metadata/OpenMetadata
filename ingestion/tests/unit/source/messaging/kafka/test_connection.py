@@ -12,7 +12,13 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from metadata.generated.schema.security.secrets.secretsManagerProvider import (
+    SecretsManagerProvider,
+)
 from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.models.custom_pydantic import SecretReferenceError
 from metadata.ingestion.source.messaging.kafka.connection import KafkaConnection
 
 CONNECTION_MODULE = "metadata.ingestion.source.messaging.kafka.connection"
@@ -108,3 +114,96 @@ def test_close_consumer_releases_a_built_consumer():
         client.close_consumer()
 
     mock_consumer.return_value.close.assert_called_once()
+
+
+def test_secret_references_in_config_maps_are_resolved():
+    """Map entries arrive as `secret:` references when an external secrets manager is
+    configured; they must be resolved before the dict reaches librdkafka."""
+    from metadata.ingestion.source.messaging.kafka.connection import get_connection
+
+    config = _kafka_config(
+        consumerConfig={
+            "sasl.oauthbearer.client.secret": "secret:/om/messaging/prod_kafka/consumerconfig/additionalproperties/sasl_oauthbearer_client_secret",
+            "session.timeout.ms": 6000,
+        },
+        schemaRegistryConfig={
+            "basic.auth.user.info": "secret:/om/messaging/prod_kafka/schemaregistryconfig/additionalproperties/basic_auth_user_info",
+        },
+        schemaRegistryURL="https://registry.example.com",
+    )
+    secrets_manager = MagicMock()
+    secrets_manager.get_string_value.side_effect = lambda secret_id: f"resolved:{secret_id}"
+
+    with (
+        patch(f"{CONNECTION_MODULE}.AdminClient") as mock_admin,
+        patch(f"{CONNECTION_MODULE}.SchemaRegistryClient") as mock_registry,
+        patch("metadata.utils.secrets.secrets_manager_factory.SecretsManagerFactory") as mock_factory,
+    ):
+        mock_factory.return_value.get_secrets_manager.return_value = secrets_manager
+        get_connection(config)
+
+    admin_config = mock_admin.call_args.args[0]
+    assert admin_config["sasl.oauthbearer.client.secret"].startswith("resolved:/om/messaging")
+    assert admin_config["session.timeout.ms"] == 6000
+    registry_config = mock_registry.call_args.args[0]
+    assert registry_config["basic.auth.user.info"].startswith("resolved:/om/messaging")
+
+
+def test_literal_secret_prefixed_values_pass_through_under_the_default_db_provider():
+    """The default provider never hands out references, so a literal `secret:` value is kept."""
+    from metadata.ingestion.source.messaging.kafka.connection import get_connection
+    from metadata.utils.secrets.db_secrets_manager import DBSecretsManager
+
+    config = _kafka_config(consumerConfig={"ssl.key.password": "secret:passphrase"})
+
+    with (
+        patch(f"{CONNECTION_MODULE}.AdminClient") as mock_admin,
+        patch("metadata.utils.secrets.secrets_manager_factory.SecretsManagerFactory") as mock_factory,
+    ):
+        mock_factory.return_value.get_secrets_manager.return_value = DBSecretsManager()
+        get_connection(config)
+
+    admin_config = mock_admin.call_args.args[0]
+    assert admin_config["ssl.key.password"] == "secret:passphrase"
+
+
+SECRET_REFERENCE = "secret:/om/messaging/prod/key"
+
+
+def _connect_with_secrets_manager(secrets_manager) -> dict:
+    """Build the connection and return the config the admin client received."""
+    from metadata.ingestion.source.messaging.kafka.connection import get_connection
+
+    config = _kafka_config(consumerConfig={"ssl.key.password": SECRET_REFERENCE, "session.timeout.ms": 6000})
+    with (
+        patch(f"{CONNECTION_MODULE}.AdminClient") as mock_admin,
+        patch("metadata.utils.secrets.secrets_manager_factory.SecretsManagerFactory") as mock_factory,
+    ):
+        mock_factory.return_value.get_secrets_manager.return_value = secrets_manager
+        mock_factory.return_value.secrets_manager_provider = SecretsManagerProvider.aws
+        get_connection(config)
+    return mock_admin.call_args.args[0]
+
+
+def test_unreadable_secret_reference_in_config_map_names_the_reference_and_the_provider():
+    secrets_manager = MagicMock()
+    secrets_manager.get_string_value.side_effect = KeyError("no secret named /om/messaging/prod/key")
+
+    with pytest.raises(SecretReferenceError) as error:
+        _connect_with_secrets_manager(secrets_manager)
+
+    assert SECRET_REFERENCE in str(error.value)
+    assert f"[{SecretsManagerProvider.aws.value}]" in str(error.value)
+    assert isinstance(error.value.__cause__, KeyError)
+
+
+def test_secret_reference_holding_a_cleared_credential_leaves_the_entry_out():
+    """A secret stored as `null` is a cleared credential: the server leaves a cleared entry out of
+    the config, so the client config must not carry it either, not even as an empty string."""
+    secrets_manager = MagicMock()
+    secrets_manager.get_string_value.return_value = None
+
+    admin_config = _connect_with_secrets_manager(secrets_manager)
+
+    assert "ssl.key.password" not in admin_config
+    assert admin_config["session.timeout.ms"] == 6000

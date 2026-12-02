@@ -18,18 +18,20 @@ import {
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
+import {
+  ClockStopwatch,
+  Contract,
+  FileLock02,
+  FileSemantics,
+  Policy,
+  Table as TableIcon,
+  TestSuite,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { isEmpty } from 'lodash';
 import React, { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as ContractIcon } from '../../../assets/svg/ic-contract.svg';
-import { ReactComponent as SecurityIcon } from '../../../assets/svg/ic-security.svg';
-import { ReactComponent as TermsIcon } from '../../../assets/svg/icon-test-suite.svg';
-import { ReactComponent as QualityIcon } from '../../../assets/svg/policies.svg';
-import { ReactComponent as SemanticsIcon } from '../../../assets/svg/semantics.svg';
-import { ReactComponent as TableIcon } from '../../../assets/svg/table-outline.svg';
-import { ReactComponent as SLAIcon } from '../../../assets/svg/timeout.svg';
 import {
   DataContractMode,
   EDataContractTab,
@@ -154,6 +156,7 @@ const AddDataContract: React.FC<{
   const [mode] = useState<DataContractMode>(DataContractMode.UI);
   const [yaml, setYaml] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRefreshFrequencyValid, setIsRefreshFrequencyValid] = useState(true);
   const { data: entityData } = useGenericContext<Table>();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const entityContractTabs = useMemo(
@@ -202,6 +205,7 @@ const AddDataContract: React.FC<{
 
   useEffect(() => {
     setFormValues(filteredContract || ({} as DataContract));
+    setIsRefreshFrequencyValid(true);
   }, [filteredContract]);
 
   const [activeTab, setActiveTab] = useState(
@@ -225,13 +229,20 @@ const AddDataContract: React.FC<{
     const validSecurity = formValues.security
       ? {
           ...formValues.security,
-          policies: formValues.security.policies?.map((policy) => ({
-            ...policy,
-            rowFilters: policy.rowFilters?.filter(
-              (filter) =>
-                !isEmpty(filter?.columnName) && !isEmpty(filter?.values)
+          policies: formValues.security.policies
+            ?.map((policy) => ({
+              ...policy,
+              rowFilters: policy.rowFilters?.filter(
+                (filter) =>
+                  !isEmpty(filter?.columnName) && !isEmpty(filter?.values)
+              ),
+            }))
+            .filter(
+              (policy) =>
+                !isEmpty(policy.accessPolicy) ||
+                !isEmpty(policy.identities) ||
+                !isEmpty(policy.rowFilters)
             ),
-          })),
         }
       : undefined;
 
@@ -252,6 +263,9 @@ const AddDataContract: React.FC<{
   }, [filteredContract, formValues]);
 
   const handleSave = useCallback(async () => {
+    if (!isRefreshFrequencyValid) {
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -318,6 +332,9 @@ const AddDataContract: React.FC<{
     formValues,
     entityData.id,
     entityType,
+    isRefreshFrequencyValid,
+    onSave,
+    t,
     validSemantics,
     validSecurity,
   ]);
@@ -372,7 +389,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <ContractIcon className="contract-tab-icon" />
+            <Contract className="contract-tab-icon" />
             <span>{t('label.contract-detail-plural')}</span>
           </div>
         ),
@@ -392,7 +409,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <TermsIcon className="contract-tab-icon" />
+            <TestSuite className="contract-tab-icon" />
             <span>{t('label.terms-of-service')}</span>
           </div>
         ),
@@ -436,7 +453,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <SemanticsIcon className="contract-tab-icon" />
+            <FileSemantics className="contract-tab-icon" />
             <span>{t('label.semantic-plural')}</span>
           </div>
         ),
@@ -458,7 +475,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <SecurityIcon className="contract-tab-icon" />
+            <FileLock02 className="contract-tab-icon" />
             <span>{t('label.security')}</span>
           </div>
         ),
@@ -480,7 +497,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <QualityIcon className="contract-tab-icon" />
+            <Policy className="contract-tab-icon" />
             <span>{t('label.quality')}</span>
           </div>
         ),
@@ -507,7 +524,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <SLAIcon className="contract-tab-icon" />
+            <ClockStopwatch className="contract-tab-icon" />
             <span>{t('label.sla')}</span>
           </div>
         ),
@@ -522,6 +539,7 @@ const AddDataContract: React.FC<{
             initialValues={filteredContract}
             onChange={onFormChange}
             onPrev={onPrev}
+            onRefreshValidityChange={setIsRefreshFrequencyValid}
           />
         ),
       },
@@ -535,6 +553,7 @@ const AddDataContract: React.FC<{
     onNext,
     onPrev,
     currentTabInfo,
+    t,
   ]);
 
   const cardHeader = (
@@ -547,7 +566,7 @@ const AddDataContract: React.FC<{
           </Button>
           <Button
             data-testid="save-contract-btn"
-            isDisabled={isSaveDisabled}
+            isDisabled={isSaveDisabled || !isRefreshFrequencyValid}
             isLoading={isSubmitting}
             size="md"
             onPress={handleSave}>

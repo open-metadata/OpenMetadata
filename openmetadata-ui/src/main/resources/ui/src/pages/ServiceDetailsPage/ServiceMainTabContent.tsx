@@ -13,12 +13,13 @@
 
 import {
   Box,
-  EmptyPlaceholder,
   Grid,
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Assets, NoSearch } from '@openmetadata/ui-core-components/icons';
+import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
 
 import { AxiosError } from 'axios';
@@ -242,19 +243,36 @@ function ServiceMainTabContent({
     ).canEditDisplayName;
   }, [permissions, serviceCategory, isVersionPage]);
 
+  // Mirrors ServiceDetailsPage.fetchDatabases: that fetch only requests the
+  // `usageSummary` field when `permissions.database.canViewUsage` is true, so
+  // the column must be hidden for users without that permission — otherwise
+  // every row's usage cell renders fabricated text ("0th pctile") from the
+  // `?? 0` coercion on the omitted field. The flag here gates the column in
+  // `getServiceMainTabColumns` exactly the way DatabaseSchemaTable already
+  // gates its own Usage column on `viewUsagePermission`.
+  const viewUsagePermission = useMemo(
+    () =>
+      getDerivedPermissionFlags(
+        permissions.database ?? DEFAULT_ENTITY_PERMISSION
+      ).canViewUsage,
+    [permissions.database]
+  );
+
   const tableColumn: ColumnsType<ServicePageData> = useMemo(
     () =>
       getServiceMainTabColumns(
         serviceCategory,
         editDisplayNamePermission,
         handleDisplayNameUpdate,
-        searchValue
+        searchValue,
+        viewUsagePermission
       ),
     [
       serviceCategory,
       handleDisplayNameUpdate,
       editDisplayNamePermission,
       searchValue,
+      viewUsagePermission,
     ]
   );
 
@@ -480,25 +498,19 @@ function ServiceMainTabContent({
                         emptyText: (
                           <div className="tw:relative tw:min-h-42">
                             {searchValue ? (
-                              <EmptyPlaceholder
+                              <NoSearchResultsPlaceholder
                                 description={t(
                                   'message.check-spelling-or-try-shorter-term'
                                 )}
-                                icon={
-                                  <NoSearch className="tw:text-secondary" />
-                                }
+                                icon={<NoSearch />}
                                 title={t('label.no-matching-result-plural')}
-                                variant="blank"
                               />
                             ) : (
-                              <EmptyPlaceholder
-                                icon={
-                                  <Assets className="tw:text-utility-gray-600" />
-                                }
+                              <NoDataPlaceholder
+                                icon={<Assets />}
                                 title={t('message.no-entity-data-available', {
                                   entity: getCountLabel(serviceCategory),
                                 })}
-                                variant="blank"
                               />
                             )}
                           </div>

@@ -11,16 +11,26 @@
  *  limitations under the License.
  */
 
-import { memo } from 'react';
+import { memo, MouseEvent, useCallback } from 'react';
 import { Handle, Position } from 'reactflow';
 import '../../../Entity/EntityLineage/custom-node.less';
 import { LINEAGE_NODE_DARK_CLASS } from '../../../Entity/EntityLineage/CustomNode.utils';
 import LineageNodeLabelV1 from '../../../Entity/EntityLineage/LineageNodeLabelV1';
 import { PortNodeProps } from './PortsLineageView.types';
 
-const PortNode = memo(({ data }: PortNodeProps) => {
-  const { port, isInputPort, handleId } = data;
+const PortNode = memo(({ data, id }: PortNodeProps) => {
+  const { port, isInputPort, handleId, onPortClick } = data;
   const { entityType: _, ...portWithoutEntityType } = port;
+
+  // The name is a real button so a keyboard user can open the preview; the
+  // canvas's onNodeClick covers mouse clicks on the rest of the node.
+  const handleNameClick = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      onPortClick?.(port);
+    },
+    [onPortClick, port]
+  );
 
   return (
     <div
@@ -45,7 +55,10 @@ const PortNode = memo(({ data }: PortNodeProps) => {
 
       <div className="lineage-node-content">
         <div className="label-container">
-          <LineageNodeLabelV1 node={portWithoutEntityType} />
+          <LineageNodeLabelV1
+            node={{ ...portWithoutEntityType, id, type: port.entityType ?? '' }}
+            onEntityClick={onPortClick ? handleNameClick : undefined}
+          />
         </div>
       </div>
     </div>

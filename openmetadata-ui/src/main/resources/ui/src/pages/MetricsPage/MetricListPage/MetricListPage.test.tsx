@@ -12,13 +12,16 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  createEvent,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { PAGE_SIZE_BASE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   EntityStatus,
@@ -26,10 +29,12 @@ import {
   MetricGranularity,
   MetricType,
 } from '../../../generated/entity/data/metric';
+import { TagSource } from '../../../generated/type/tagLabel';
 import { useMetricHierarchy } from '../../../hooks/useMetricHierarchy';
 import {
   deleteMetricAsync,
   exportMetricDetailsInCSV,
+  getMetricParentIds,
 } from '../../../rest/metricsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
@@ -123,6 +128,19 @@ jest.mock('@openmetadata/ui-core-components', () => {
       onClick={onPress as React.MouseEventHandler<HTMLButtonElement>}>
       {children as React.ReactNode}
     </button>
+  );
+  const ButtonUtility = ({
+    isDisabled,
+    icon: _icon,
+    size: _size,
+    tooltip,
+    ...props
+  }: Record<string, unknown>) => (
+    <button
+      aria-label={tooltip as string | undefined}
+      {...props}
+      disabled={Boolean(isDisabled)}
+    />
   );
   const Card = ({
     children,
@@ -315,6 +333,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
       <nav>{items.map(({ label }) => label).join(' / ')}</nav>
     ),
     Button,
+    ButtonUtility,
     PageLayout: Object.assign(
       ({
         children,
@@ -371,6 +390,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Checkbox: ({
       'aria-label': ariaLabel,
       'data-testid': dataTestId,
+      isDisabled,
       isSelected,
       onChange,
     }: Record<string, unknown>) => (
@@ -378,6 +398,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
         aria-checked={Boolean(isSelected)}
         aria-label={ariaLabel as string}
         data-testid={dataTestId as string}
+        disabled={Boolean(isDisabled)}
         role="checkbox"
         onClick={() =>
           (onChange as ((selected: boolean) => void) | undefined)?.(!isSelected)
@@ -426,6 +447,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     }) => (isOpen ? <>{children}</> : null),
     Skeleton: () => <div data-testid="skeleton" />,
     Dot: () => <span data-testid="dot" />,
+    Divider: () => <div role="separator" />,
     Table,
     FeaturedIcon: ({
       children,
@@ -452,6 +474,36 @@ jest.mock('@openmetadata/ui-core-components', () => {
     ),
   };
 });
+
+jest.mock('../../../components/Explore/ExploreQuickFilters', () => ({
+  __esModule: true,
+  default: ({
+    additionalActions,
+    fields,
+    onFieldValueSelect,
+  }: {
+    additionalActions?: ReactNode;
+    fields: Array<{ key: string; label: string }>;
+    onFieldValueSelect: (field: unknown) => void;
+  }) => (
+    <>
+      {fields.map((field) => (
+        <button
+          data-testid={`quick-filter-${field.key}`}
+          key={field.key}
+          onClick={() =>
+            onFieldValueSelect({
+              ...field,
+              value: [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+            })
+          }>
+          {field.label}
+        </button>
+      ))}
+      {additionalActions}
+    </>
+  ),
+}));
 
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
@@ -481,6 +533,7 @@ jest.mock('../../../rest/searchAPI');
 jest.mock('../../../rest/metricsAPI', () => ({
   deleteMetricAsync: jest.fn(),
   exportMetricDetailsInCSV: jest.fn(),
+  getMetricParentIds: jest.fn(),
 }));
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: (...args: unknown[]) => mockShowErrorToast(...args),
@@ -544,7 +597,7 @@ const setHierarchy = ({
   mockUseMetricHierarchy.mockImplementation(() => ({
     topLevelNodes,
     buildRows: () => rows,
-    paging: { total, offset: 0, limit: 20 },
+    paging: { total, offset: 0, limit: PAGE_SIZE_BASE },
     isPending,
     isFetching: isPending,
     error,
@@ -563,18 +616,30 @@ const buildSearchResponse = (metrics: Metric[], total = metrics.length) => ({
   },
 });
 
+jest.mock('../../../utils/ownerUtils', () => ({
+  getOwnerPath: ({ name }: { name?: string }) => `/users/${name}`,
+}));
+
+let mockAsyncDeleteJob: { jobId?: string; status?: string } | undefined;
+
+jest.mock('../../../context/AsyncDeleteProvider/AsyncDeleteProvider', () => ({
+  useAsyncDeleteProvider: () => ({ asyncDeleteJob: mockAsyncDeleteJob }),
+}));
+
 const renderPage = () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-
-  return render(
+  const buildUi = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <MetricListPage />
       </MemoryRouter>
     </QueryClientProvider>
   );
+  const result = render(buildUi());
+
+  return { ...result, rerender: () => result.rerender(buildUi()) };
 };
 
 describe('MetricListPage', () => {
@@ -614,7 +679,10 @@ describe('MetricListPage', () => {
         name: 'label.glossary-term-plural',
       })
     ).toBeInTheDocument();
-    expect(screen.getByText('AL')).toHaveAttribute('data-avatar-size', 'xs');
+    // Owners render through ProfilePicture, which shows the first letter like the entity header.
+    expect(document.querySelector('[data-avatar-size="xs"]')).toHaveTextContent(
+      /^A$/
+    );
     expect(screen.getByTestId('metric-icon-metric-1')).toBeInTheDocument();
     expect(screen.queryByText(/preview/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/value trend/i)).not.toBeInTheDocument();
@@ -837,6 +905,35 @@ describe('MetricListPage', () => {
     );
   });
 
+  it('marks an expanded empty group as empty so the next metric is not read as a member', async () => {
+    const emptyGroupRow = {
+      id: 'group:group-empty',
+      isGroupRow: true,
+      group: { id: 'group-empty', name: 'empty_group' },
+      memberCount: 0,
+    };
+    mockUseMetricHierarchy.mockReturnValue({
+      topLevelNodes: [
+        { row: emptyGroupRow, groupId: 'group-empty', members: [] },
+        { row: rootMetric },
+      ],
+      buildRows: () => [emptyGroupRow, rootMetric],
+      paging: { total: 1, offset: 0, limit: 20 },
+      isPending: false,
+      isFetching: false,
+      expandedRowKeys: [],
+      collapsedGroupIds: [],
+      loadingParentIds: [],
+      loadingGroupIds: [],
+      ...hierarchyActions,
+    });
+    renderPage();
+
+    expect(
+      await screen.findByTestId('metric-group-empty-empty_group')
+    ).toHaveTextContent('label.no-entity-found');
+  });
+
   it('keeps group context when hierarchy search matches a group or descendant', async () => {
     const groupRow = {
       id: 'group:group-1',
@@ -943,6 +1040,56 @@ describe('MetricListPage', () => {
     );
   });
 
+  it('filters through the quick filters in the flat view and lists the applied filter', async () => {
+    mockSearchQuery.mockResolvedValue(
+      buildSearchResponse([
+        {
+          id: 'tier-1',
+          name: 'tier_metric',
+          fullyQualifiedName: 'tier_metric',
+        },
+      ])
+    );
+    renderPage();
+    await screen.findByText('net_sales');
+
+    expect(screen.getByTestId('bulk-edit-metric')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('quick-filter-tier.tagFQN'));
+
+    expect(await screen.findByText('tier_metric')).toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        queryFilter: {
+          query: {
+            bool: { must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] },
+          },
+        },
+      })
+    );
+    expect(screen.getByTestId('filter-chip-tier.tagFQN')).toBeInTheDocument();
+    expect(screen.queryByTestId('bulk-edit-metric')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId(`menu-item-${EntityStatus.Rejected}`));
+
+    await waitFor(() =>
+      expect(mockSearchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          queryFilter: {
+            query: {
+              bool: {
+                must: [
+                  { term: { entityStatus: EntityStatus.Rejected } },
+                  { term: { 'tier.tagFQN': 'Tier.Tier1' } },
+                ],
+              },
+            },
+          },
+        })
+      )
+    );
+  });
+
   it('renders full-width group banners, variant controls, and group paging', async () => {
     const groupRow = {
       id: 'group:group-1',
@@ -1012,7 +1159,7 @@ describe('MetricListPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('expands group banners once by default without expanding metric variants or overriding collapse', async () => {
+  it('expands group banners once per page scope without expanding metric variants or overriding collapse', async () => {
     const groupRow = {
       id: 'group:group-1',
       isGroupRow: true,
@@ -1034,7 +1181,7 @@ describe('MetricListPage', () => {
         { row: groupRow, groupId: 'group-1', members: [groupedMetric] },
       ],
     });
-    renderPage();
+    const { rerender } = renderPage();
 
     await waitFor(() =>
       expect(hierarchyActions.expandAll).toHaveBeenCalledTimes(1)
@@ -1060,12 +1207,20 @@ describe('MetricListPage', () => {
         { row: groupRow, groupId: 'group-1', members: [groupedMetric] },
       ],
     });
-    fireEvent.click(cardViewButton);
+    rerender();
 
     expect(hierarchyActions.expandAll).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('metric-group-profitability')).toHaveAttribute(
       'aria-expanded',
       'false'
+    );
+
+    // Card view pages at a different size, and useMetricHierarchy clears expansion when the size
+    // changes, so the default expansion is applied again for the new scope.
+    fireEvent.click(cardViewButton);
+
+    await waitFor(() =>
+      expect(hierarchyActions.expandAll).toHaveBeenCalledTimes(2)
     );
   });
 
@@ -1120,27 +1275,89 @@ describe('MetricListPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('uses normal top-level pagination and clears selection between pages', async () => {
+  it('uses normal top-level pagination and keeps selection between pages', async () => {
+    const pageTwoMetric = {
+      id: 'metric-2',
+      name: 'gross_margin',
+      fullyQualifiedName: 'gross_margin',
+    };
     setHierarchy({ total: 41 });
     renderPage();
     fireEvent.click(await screen.findByTestId('select-metric-1'));
 
     expect(screen.getByText(/1 label.selected-lowercase/)).toBeInTheDocument();
 
+    setHierarchy({
+      rows: [pageTwoMetric],
+      topLevelNodes: [{ row: pageTwoMetric }],
+      total: 41,
+    });
     fireEvent.click(screen.getByTestId('metric-page-next'));
 
     await waitFor(() =>
       expect(mockUseMetricHierarchy).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 2, pageSize: 20, query: '' })
+        expect.objectContaining({
+          page: 2,
+          pageSize: PAGE_SIZE_BASE,
+          query: '',
+        })
       )
     );
 
-    expect(
-      screen.queryByText(/1 label.selected-lowercase/)
-    ).not.toBeInTheDocument();
+    expect(await screen.findByTestId('select-metric-2')).toBeInTheDocument();
+    expect(screen.getByText(/1 label.selected-lowercase/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('select-metric-2'));
+
+    expect(screen.getByText(/2 label.selected-lowercase/)).toBeInTheDocument();
+
+    (getMetricParentIds as jest.Mock).mockResolvedValueOnce(new Map());
+    fireEvent.click(screen.getByTestId('bulk-delete-metric'));
+
+    expect(screen.getAllByText(/2 label.selected-lowercase/)).toHaveLength(2);
+
+    fireEvent.click(screen.getByTestId('confirm-button'));
+
+    await waitFor(() => expect(hierarchyActions.reset).toHaveBeenCalled());
+
+    expect(getMetricParentIds).toHaveBeenCalledWith(['metric-1']);
+    expect(mockDeleteMetric).toHaveBeenCalledTimes(2);
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-1', true);
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-2', true);
   });
 
-  it('prunes hidden child selections when their group is collapsed', async () => {
+  it.each([
+    ['table', 'select-metric-1'],
+    ['card', 'select-metric-card-metric-1'],
+  ])(
+    'does not let stale rows be ticked in %s view while a filtered search is still loading',
+    async (viewMode, checkboxTestId) => {
+      mockSearchQuery.mockResolvedValue(buildSearchResponse([rootMetric]));
+      renderPage();
+      await screen.findByText('net_sales');
+      if (viewMode === 'card') {
+        fireEvent.click(screen.getByTestId('metric-card-view-button'));
+      }
+      fireEvent.click(screen.getByTestId(`menu-item-${EntityStatus.Rejected}`));
+
+      expect(await screen.findByTestId(checkboxTestId)).toBeEnabled();
+
+      mockSearchQuery.mockReturnValue(new Promise(() => undefined));
+      fireEvent.change(screen.getByTestId('metric-search'), {
+        target: { value: 'sales' },
+      });
+
+      await waitFor(() =>
+        expect(mockSearchQuery).toHaveBeenLastCalledWith(
+          expect.objectContaining({ query: 'sales' })
+        )
+      );
+
+      expect(await screen.findByTestId(checkboxTestId)).toBeDisabled();
+    }
+  );
+
+  it('keeps hidden child selections when their group is collapsed', async () => {
     const groupRow = {
       id: 'group:group-1',
       isGroupRow: true,
@@ -1177,12 +1394,13 @@ describe('MetricListPage', () => {
     fireEvent.click(screen.getByTestId('metric-card-view-button'));
 
     await waitFor(() =>
-      expect(
-        screen.queryByText(/1 label.selected-lowercase/)
-      ).not.toBeInTheDocument()
+      expect(mockUseMetricHierarchy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1 })
+      )
     );
 
-    expect(screen.queryByTestId('bulk-delete-metric')).not.toBeInTheDocument();
+    expect(screen.getByText(/1 label.selected-lowercase/)).toBeInTheDocument();
+    expect(screen.getByTestId('bulk-delete-metric')).toBeInTheDocument();
   });
 
   it('passes filtered and selected scopes to bulk edit', async () => {
@@ -1236,12 +1454,146 @@ describe('MetricListPage', () => {
     fireEvent.click(screen.getByTestId('confirm-button'));
 
     expect(screen.getByTestId('confirm-button')).toBeDisabled();
-    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-1');
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-1', true);
 
     resolveDelete();
     await waitFor(() => expect(hierarchyActions.reset).toHaveBeenCalled());
 
     expect(mockShowSuccessToast).toHaveBeenCalled();
+  });
+
+  it('skips a selected variant whose parent is also selected, since the recursive delete covers it', async () => {
+    const child = {
+      id: 'child-1',
+      name: 'net_sales_emea',
+      fullyQualifiedName: 'net_sales.net_sales_emea',
+    };
+    const parent = { ...rootMetric, children: [child] };
+    setHierarchy({ rows: [parent], topLevelNodes: [{ row: parent }] });
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-child-1'));
+    fireEvent.click(screen.getByTestId('select-metric-1'));
+    fireEvent.click(screen.getByTestId('bulk-delete-metric'));
+    fireEvent.click(screen.getByTestId('confirm-button'));
+
+    await waitFor(() => expect(hierarchyActions.reset).toHaveBeenCalled());
+
+    expect(mockDeleteMetric).toHaveBeenCalledTimes(1);
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-1', true);
+  });
+
+  it('looks up a parent that is not on the page before skipping its selected descendant', async () => {
+    const grandchild = {
+      id: 'grandchild-1',
+      name: 'net_sales_emea_uk',
+      fullyQualifiedName: 'net_sales_emea_uk',
+      parent: { id: 'hidden-parent', type: 'metric' },
+    };
+    setHierarchy({
+      rows: [rootMetric, grandchild],
+      topLevelNodes: [{ row: rootMetric }, { row: grandchild }],
+    });
+    (getMetricParentIds as jest.Mock).mockResolvedValueOnce(
+      new Map([['hidden-parent', 'metric-1']])
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-grandchild-1'));
+    fireEvent.click(screen.getByTestId('select-metric-1'));
+    fireEvent.click(screen.getByTestId('bulk-delete-metric'));
+    fireEvent.click(screen.getByTestId('confirm-button'));
+
+    await waitFor(() => expect(hierarchyActions.reset).toHaveBeenCalled());
+
+    expect(getMetricParentIds).toHaveBeenCalledWith(['hidden-parent']);
+    expect(mockDeleteMetric).toHaveBeenCalledTimes(1);
+    expect(mockDeleteMetric).toHaveBeenCalledWith('metric-1', true);
+  });
+
+  it('refreshes the list when its own delete job completes, not for jobs started elsewhere', async () => {
+    mockAsyncDeleteJob = undefined;
+    mockDeleteMetric.mockResolvedValueOnce({ jobId: 'job-1', message: '' });
+    const { rerender } = renderPage();
+    fireEvent.click(await screen.findByTestId('select-metric-1'));
+    fireEvent.click(screen.getByTestId('bulk-delete-metric'));
+    fireEvent.click(screen.getByTestId('confirm-button'));
+    await waitFor(() =>
+      expect(hierarchyActions.reset).toHaveBeenCalledTimes(1)
+    );
+
+    mockAsyncDeleteJob = { jobId: 'other-job', status: 'COMPLETED' };
+    rerender();
+
+    expect(hierarchyActions.reset).toHaveBeenCalledTimes(1);
+
+    mockAsyncDeleteJob = { jobId: 'job-1', status: 'COMPLETED' };
+    rerender();
+
+    await waitFor(() =>
+      expect(hierarchyActions.reset).toHaveBeenCalledTimes(2)
+    );
+
+    mockAsyncDeleteJob = undefined;
+  });
+
+  it('refreshes when its job finished before the delete request resolved', async () => {
+    mockAsyncDeleteJob = { jobId: 'job-early', status: 'COMPLETED' };
+    mockDeleteMetric.mockResolvedValueOnce({ jobId: 'job-early', message: '' });
+    renderPage();
+    fireEvent.click(await screen.findByTestId('select-metric-1'));
+    fireEvent.click(screen.getByTestId('bulk-delete-metric'));
+    fireEvent.click(screen.getByTestId('confirm-button'));
+
+    // Once from handleBulkDelete, once when the already-stored message matches the new job id.
+    await waitFor(() =>
+      expect(hierarchyActions.reset).toHaveBeenCalledTimes(2)
+    );
+
+    mockAsyncDeleteJob = undefined;
+  });
+
+  it('links glossary terms and owners to their own pages without opening the metric', async () => {
+    const taggedMetric = {
+      ...rootMetric,
+      tags: [
+        {
+          tagFQN: 'Finance.Revenue',
+          name: 'Revenue',
+          source: TagSource.Glossary,
+        },
+      ],
+    };
+    mockUseMetricHierarchy.mockReturnValue({
+      topLevelNodes: [{ row: taggedMetric }],
+      buildRows: () => [taggedMetric],
+      paging: { total: 1, offset: 0, limit: 20 },
+      isPending: false,
+      isFetching: false,
+      expandedRowKeys: [],
+      collapsedGroupIds: [],
+      loadingParentIds: [],
+      loadingGroupIds: [],
+      ...hierarchyActions,
+    });
+    renderPage();
+
+    const glossaryLink = await screen.findByTestId(
+      'metric-tag-link-Finance.Revenue'
+    );
+
+    expect(glossaryLink).toHaveAttribute('href', '/glossary/Finance.Revenue');
+    expect(screen.getByTestId('metric-owner-link-owner-1')).toHaveAttribute(
+      'href',
+      '/users/alice'
+    );
+
+    // The real table starts its row press on pointerdown; the link must keep that from bubbling.
+    const pointerDown = createEvent.pointerDown(glossaryLink);
+    const stopPropagation = jest.spyOn(pointerDown, 'stopPropagation');
+    fireEvent(glossaryLink, pointerDown);
+
+    expect(stopPropagation).toHaveBeenCalled();
   });
 
   it('exports metrics from the core action menu', async () => {

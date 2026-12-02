@@ -22,11 +22,11 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Plus } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as Plus } from '../../assets/svg/plus-outlined.svg';
 import Loader from '../../components/common/Loader/Loader';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
@@ -135,7 +135,7 @@ const SearchBoostsSection = ({
                 <Button
                   color="primary"
                   data-testid="term-boost-add-btn"
-                  iconLeading={<Plus className="tw:size-3.5 tw:shrink-0" />}
+                  iconLeading={Plus}
                   isDisabled={isUpdating || showNewTermBoost}
                   onClick={onAddNewTermBoost}>
                   {t('label.add')}
@@ -180,9 +180,7 @@ const SearchBoostsSection = ({
                 <Button
                   color="secondary"
                   data-testid="add-field-value-boost-btn"
-                  iconLeading={
-                    <Plus className="text-sm tw:size-3.5 tw:shrink-0" />
-                  }
+                  iconLeading={Plus}
                   isDisabled={isUpdating || showFieldValueBoostModal}
                   onClick={onAddFieldValueBoost}>
                   {t('label.add')}
@@ -759,11 +757,15 @@ const SearchSettingsPage = () => {
       <Grid
         className="layout-row layout-grid p-b-md m-x-0"
         style={getLayoutGutter(16, 16)}>
-        {settingCategoryData?.map((data) => (
+        {settingCategoryData?.map((data, index) => (
           <Grid.Item
             className="layout-column tw:col-span-24 tw:min-[576px]:col-span-24 tw:min-[768px]:col-span-12 tw:min-[992px]:col-span-8"
             key={data.key}>
-            <SettingItemCard data={data} onClick={handleViewDetailClick} />
+            <SettingItemCard
+              data={data}
+              index={index}
+              onClick={handleViewDetailClick}
+            />
           </Grid.Item>
         ))}
       </Grid>

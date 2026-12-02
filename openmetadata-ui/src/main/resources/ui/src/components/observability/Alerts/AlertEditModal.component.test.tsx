@@ -28,13 +28,12 @@ import {
 import {
   ModifiedCreateEventSubscription,
   ModifiedEventSubscription,
-} from '../../../pages/AddObservabilityPage/AddObservabilityPage.interface';
+} from '../../../utils/AlertsClassBase.interface';
 import AlertEditModal from './AlertEditModal.component';
-import { NOTIFICATION_ALERT_KIND } from './alertKinds';
 
 const mockUseAlertFormData = jest.fn();
 
-jest.mock('../../../pages/AddObservabilityPage/hooks/useAlertFormData', () => ({
+jest.mock('../../../hooks/observability/alerts/useAlertFormData', () => ({
   useAlertFormData: (params: unknown) => mockUseAlertFormData(params),
 }));
 
@@ -78,6 +77,7 @@ jest.mock('./AlertAiForm.component', () => ({
       <span data-testid="form-name">{value.name}</span>
       <span data-testid="form-display-name">{value.displayName}</span>
       <span data-testid="form-show-hint">{String(showHint)}</span>
+      <span data-testid="form-enabled">{String(value.enabled)}</span>
       <button
         data-testid="change-form"
         onClick={() => onChange({ ...value, name: 'updated-alert' })}>
@@ -114,11 +114,10 @@ const alert: ModifiedEventSubscription = {
 const getHookState = (overrides = {}) => ({
   alert,
   extraFormButtons: {},
-  filterResources: [],
   handleSave: jest.fn(),
   inlineAlertDetails: undefined,
   isLoading: false,
-  loadingState: { alerts: false, functions: false, templates: false },
+  loadingState: { alerts: false, templates: false },
   saving: false,
   shouldShowActionsSection: true,
   selection: { support: { supportedFilters: [], supportedTriggers: [] } },
@@ -134,7 +133,7 @@ describe('AlertEditModal', () => {
     mockUseAlertFormData.mockReturnValue(getHookState());
   });
 
-  it('passes fqn, save callback, close callback and the chosen sources to the alert form hook', async () => {
+  it('passes fqn, save callback, close callback and the chosen sources and rules to the alert form hook', async () => {
     const onClose = jest.fn();
     const onSaved = jest.fn();
 
@@ -151,6 +150,7 @@ describe('AlertEditModal', () => {
       afterSaveAction: onSaved,
       alertType: AlertType.Observability,
       fqn: 'service.alert',
+      input: { actions: [], filters: [] },
       onCancel: onClose,
       sources: [],
     });
@@ -160,6 +160,7 @@ describe('AlertEditModal', () => {
         afterSaveAction: onSaved,
         alertType: AlertType.Observability,
         fqn: 'service.alert',
+        input: undefined,
         onCancel: onClose,
         sources: ['table'],
       })
@@ -192,35 +193,6 @@ describe('AlertEditModal', () => {
     for (const [props] of ExtraButton.mock.calls) {
       expect(props).not.toHaveProperty('formRef');
     }
-  });
-
-  it('creates a notification alert when opened for notifications', () => {
-    const handleSave = jest.fn();
-    mockUseAlertFormData.mockReturnValue(getHookState({ handleSave }));
-
-    render(
-      <AlertEditModal
-        isOpen
-        kind={NOTIFICATION_ALERT_KIND}
-        mode="add"
-        onClose={jest.fn()}
-        onSaved={jest.fn()}
-      />
-    );
-
-    expect(mockUseAlertFormData).toHaveBeenCalledWith(
-      expect.objectContaining({ alertType: AlertType.Notification })
-    );
-    // Notification alerts have no trigger section, even before a source is picked.
-    expect(screen.getByTestId('form-shows-triggers')).toHaveTextContent(
-      'false'
-    );
-
-    fireEvent.click(screen.getByTestId('submit-form'));
-
-    expect(handleSave).toHaveBeenCalledWith(
-      expect.objectContaining({ alertType: AlertType.Notification })
-    );
   });
 
   it('shows loader while edit alert details are loading', () => {
@@ -287,6 +259,19 @@ describe('AlertEditModal', () => {
     );
   });
 
+  it('starts a new alert enabled', () => {
+    render(
+      <AlertEditModal
+        isOpen
+        mode="add"
+        onClose={jest.fn()}
+        onSaved={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('form-enabled')).toHaveTextContent('true');
+  });
+
   it('renders add form with empty alert values', () => {
     render(
       <AlertEditModal
@@ -302,6 +287,23 @@ describe('AlertEditModal', () => {
     expect(screen.getByTestId('form-display-name')).toHaveTextContent('');
     expect(mockUseAlertFormData).toHaveBeenLastCalledWith(
       expect.objectContaining({ sources: [] })
+    );
+  });
+
+  it('renders the shared drawer header with the title and the alerts description', () => {
+    render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const header = screen.getByRole('banner');
+
+    expect(header).toContainElement(screen.getByTestId('form-heading'));
+    expect(screen.getByTestId('form-heading')).toHaveTextContent(
+      'label.edit-entity'
+    );
+    expect(header).toContainElement(
+      screen.getByText('message.alerts-description')
+    );
+    expect(header).toContainElement(
+      screen.getByRole('switch', { name: 'label.show-hint' })
     );
   });
 
@@ -349,7 +351,7 @@ describe('AlertEditModal', () => {
   it('passes the template permission and loading state to the form', () => {
     mockUseAlertFormData.mockReturnValue(
       getHookState({
-        loadingState: { alerts: false, functions: false, templates: true },
+        loadingState: { alerts: false, templates: true },
         templateResourcePermission: { Create: true },
       })
     );

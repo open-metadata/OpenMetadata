@@ -30,7 +30,6 @@ import {
   Button,
   Card,
   Checkbox,
-  EmptyPlaceholder,
   Input,
   Select,
   TextArea,
@@ -39,26 +38,16 @@ import {
 import { List, Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { Key, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import { JsonSchemaObject } from '../../../rest/taskFormSchemasAPI';
 import {
   buildDesignerSchema,
   createEmptyDesignerField,
   getDesignerPreviewPayload,
   TaskFormDesignerField,
+  withFieldType,
 } from '../../../utils/TaskFormDesignerUtils';
 import TaskPayloadSchemaFields from '../../TasksPage/shared/TaskPayloadSchemaFields';
-
-/** Switching field type keeps options only for selects and defaults JSON to an object. */
-const withFieldType = (
-  field: TaskFormDesignerField,
-  type: TaskFormDesignerField['type']
-): TaskFormDesignerField => ({
-  ...field,
-  type,
-  schemaType: type === 'json' ? field.schemaType ?? 'object' : field.schemaType,
-  options:
-    type === 'singleSelect' || type === 'multiSelect' ? field.options : [],
-});
 
 const withoutOption = (
   field: TaskFormDesignerField,
@@ -359,9 +348,9 @@ const TaskFormBuilderSection = ({
             })
           ) : (
             <Box className="tw:relative tw:min-h-40">
-              <EmptyPlaceholder
+              <NoDataPlaceholder
                 data-testid={`${testIdPrefix}-empty`}
-                icon={<List className="tw:text-secondary" />}
+                icon={<List />}
                 title={t('message.no-fields-configured')}
               />
             </Box>

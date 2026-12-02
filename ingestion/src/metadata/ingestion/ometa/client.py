@@ -128,7 +128,8 @@ class APIError(Exception):
     """
 
     def __init__(self, error, http_error=None):
-        super().__init__(error["message"])
+        # Not every API uses `message`: Alation, for one, answers with `title` and `detail`
+        super().__init__(error.get("message") or error.get("detail") or error.get("title") or str(error))
         self._error = error
         self._http_error = http_error
 
@@ -277,6 +278,11 @@ class REST:
             self.config.access_token, expiry = self._auth_token()
             if not self.config.access_token == "no_token":  # noqa: SIM201
                 if isinstance(expiry, datetime):
+                    # Auth callbacks (e.g. google-auth's ``credentials.expiry``) may
+                    # return a naive UTC datetime. Interpret it as UTC so
+                    # ``.timestamp()`` doesn't skew by the host's local timezone.
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
                     self.config.expires_in = expiry.timestamp() - 120
                 else:
                     self.config.expires_in = datetime.now(timezone.utc).timestamp() + expiry - 120
@@ -417,7 +423,7 @@ class REST:
 
         return None
 
-    def get(self, path, data=None, headers=None):
+    def get(self, path, data=None, headers=None, *, retries: int | None = None):
         """
         GET method
 
@@ -429,7 +435,9 @@ class REST:
         Returns:
             Response
         """
-        return self._request("GET", path, data, headers=headers)
+        if retries is None:
+            return self._request("GET", path, data, headers=headers)
+        return self._request("GET", path, data, headers=headers, retries=retries)
 
     def get_raw(
         self,
@@ -534,7 +542,7 @@ class REST:
             headers = {**headers, **extra_headers}
         return headers
 
-    def put(self, path, data=None, json=None, headers=None):
+    def put(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """
         PUT method
 
@@ -547,7 +555,9 @@ class REST:
         Returns:
             Response
         """
-        return self._request("PUT", path, data, json=json, headers=headers)
+        if retries is None:
+            return self._request("PUT", path, data, json=json, headers=headers)
+        return self._request("PUT", path, data, json=json, headers=headers, retries=retries)
 
     def patch(self, path, data=None, headers=None):
         """
@@ -573,7 +583,7 @@ class REST:
             headers=request_headers,
         )
 
-    def delete(self, path, data=None, json=None, headers=None):
+    def delete(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """
         DELETE method
 
@@ -582,11 +592,14 @@ class REST:
             data ():
             json (): Request body for the endpoints that take one (e.g. ``deleteStale``)
             headers (dict): Optional custom headers to override default headers
+            retries (int): Per-call retry budget that overrides the client's; 0 sends it once
 
         Returns:
             Response
         """
-        return self._request("DELETE", path, data, json=json, headers=headers)
+        if retries is None:
+            return self._request("DELETE", path, data, json=json, headers=headers)
+        return self._request("DELETE", path, data, json=json, headers=headers, retries=retries)
 
     def __enter__(self):
         return self

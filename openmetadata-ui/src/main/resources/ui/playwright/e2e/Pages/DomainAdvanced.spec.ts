@@ -13,6 +13,7 @@
 
 import { APIRequestContext, Page } from '@playwright/test';
 import { get } from 'lodash';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -36,6 +37,7 @@ import {
   waitForDomainAssetsRemoveDryRun,
 } from '../../utils/domain';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { waitForDomainAssetCount } from '../../utils/search';
 import { sidebarClick } from '../../utils/sidebar';
 import { performUserLogin } from '../../utils/user';
 
@@ -618,9 +620,17 @@ test.describe('Bulk Domain Asset Operations', () => {
           .click();
       }
 
-      const removeRes = page.waitForResponse('/api/v1/domains/*/assets/remove');
+      // A dry-run PUT precedes the commit on the same URL; reloading after
+      // only the dry-run can abort the commit and leave every asset in place.
+      const removeRes = waitForDomainAssetsRemoveCommit(page);
       await page.getByTestId('delete-all-button').click();
       await removeRes;
+      // The badge reads the count once per load; reload only once it is 0.
+      await waitForDomainAssetCount(
+        page,
+        domain.responseData.fullyQualifiedName ?? domain.data.name,
+        0
+      );
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       await checkAssetsCount(page, 0);
@@ -1055,203 +1065,224 @@ test.describe('Domain asset dryRun — remove confirmation', () => {
       .click();
   };
 
-  test('single-asset remove with linked data product shows preview and commits on Remove Anyway', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const table = new TableClass();
-    const dataProduct = new DataProduct([domain]);
+  test(
+    'single-asset remove with linked data product shows preview and commits on Remove Anyway',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunRemove_includesDataProductWarning'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const table = new TableClass();
+      const dataProduct = new DataProduct([domain]);
 
-    try {
-      await Promise.all([domain.create(apiContext), table.create(apiContext)]);
-      await addAssetToDomainViaApi(apiContext, domain, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domain, {
           id: table.entityResponseData.id ?? '',
           type: 'table',
-        },
-      ]);
-
-      await navigateToDomainAssets(page, domain);
-      await selectAssetCardCheckbox(page, table);
-
-      const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
-      await page.getByTestId('delete-all-button').click();
-      const dryRunResponse = await dryRunPromise;
-      const dryRunBody = JSON.parse(
-        dryRunResponse.request().postData() ?? '{}'
-      );
-
-      expect(dryRunBody.dryRun).toBe(true);
-
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-
-      await expect(warningModal).toBeVisible();
-
-      const warnings = warningModal.getByTestId('remove-dry-run-warnings');
-
-      await expect(warnings).toContainText(
-        'data product relationships will also be removed'
-      );
-      await expect(warnings).toContainText(
-        dataProduct.responseData.fullyQualifiedName ?? ''
-      );
-
-      const commitPromise = waitForDomainAssetsRemoveCommit(page);
-      await warningModal.getByTestId('save-button').click();
-      const commitResponse = await commitPromise;
-      const commitBody = JSON.parse(
-        commitResponse.request().postData() ?? '{}'
-      );
-
-      expect(commitBody.dryRun).not.toBe(true);
-      await expect(warningModal).not.toBeVisible();
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 0);
-    } finally {
-      await dataProduct.delete(apiContext);
-      await table.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('cancel on remove warning modal keeps the asset in the domain', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const table = new TableClass();
-    const dataProduct = new DataProduct([domain]);
-
-    try {
-      await Promise.all([domain.create(apiContext), table.create(apiContext)]);
-      await addAssetToDomainViaApi(apiContext, domain, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
-          id: table.entityResponseData.id ?? '',
-          type: 'table',
-        },
-      ]);
-
-      await navigateToDomainAssets(page, domain);
-      await selectAssetCardCheckbox(page, table);
-
-      const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
-      const commitOnCancel = page
-        .waitForRequest(
-          (req) => {
-            if (
-              req.method() !== 'PUT' ||
-              !/\/api\/v1\/domains\/[^/]+\/assets\/remove$/.test(req.url())
-            ) {
-              return false;
-            }
-            const body = JSON.parse(req.postData() ?? '{}');
-
-            return body.dryRun !== true;
+        });
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: table.entityResponseData.id ?? '',
+            type: 'table',
           },
-          { timeout: 2000 }
-        )
-        .catch(() => null);
+        ]);
 
-      await page.getByTestId('delete-all-button').click();
-      await dryRunPromise;
+        await navigateToDomainAssets(page, domain);
+        await selectAssetCardCheckbox(page, table);
 
-      const warningModal = page.getByTestId('domain-dry-run-modal');
+        const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
+        await page.getByTestId('delete-all-button').click();
+        const dryRunResponse = await dryRunPromise;
+        const dryRunBody = JSON.parse(
+          dryRunResponse.request().postData() ?? '{}'
+        );
 
-      await expect(warningModal).toBeVisible();
-      await warningModal.getByTestId('cancel').click();
-      await expect(warningModal).not.toBeVisible();
+        expect(dryRunBody.dryRun).toBe(true);
 
-      expect(await commitOnCancel).toBeNull();
+        const warningModal = page.getByTestId('domain-dry-run-modal');
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 1);
-    } finally {
-      await dataProduct.delete(apiContext);
-      await table.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(warningModal).toBeVisible();
+
+        const warnings = warningModal.getByTestId('remove-dry-run-warnings');
+
+        await expect(warnings).toContainText(
+          'data product relationships will also be removed'
+        );
+        await expect(warnings).toContainText(
+          dataProduct.responseData.fullyQualifiedName ?? ''
+        );
+
+        const commitPromise = waitForDomainAssetsRemoveCommit(page);
+        await warningModal.getByTestId('save-button').click();
+        const commitResponse = await commitPromise;
+        const commitBody = JSON.parse(
+          commitResponse.request().postData() ?? '{}'
+        );
+
+        expect(commitBody.dryRun).not.toBe(true);
+        await expect(warningModal).not.toBeVisible();
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 0);
+      } finally {
+        await dataProduct.delete(apiContext);
+        await table.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('bulk remove with linked data product shows preview and commits on Remove Anyway', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const tableA = new TableClass();
-    const tableB = new TableClass();
-    const dataProduct = new DataProduct([domain]);
+  test(
+    'cancel on remove warning modal keeps the asset in the domain',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunRemove_returnsImpactWithoutWriting'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const table = new TableClass();
+      const dataProduct = new DataProduct([domain]);
 
-    try {
-      await Promise.all([
-        domain.create(apiContext),
-        tableA.create(apiContext),
-        tableB.create(apiContext),
-      ]);
-      await Promise.all([
-        addAssetToDomainViaApi(apiContext, domain, {
-          id: tableA.entityResponseData.id ?? '',
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domain, {
+          id: table.entityResponseData.id ?? '',
           type: 'table',
-        }),
-        addAssetToDomainViaApi(apiContext, domain, {
-          id: tableB.entityResponseData.id ?? '',
-          type: 'table',
-        }),
-      ]);
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
-          id: tableA.entityResponseData.id ?? '',
-          type: 'table',
-        },
-      ]);
+        });
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: table.entityResponseData.id ?? '',
+            type: 'table',
+          },
+        ]);
 
-      await navigateToDomainAssets(page, domain);
-      await selectAssetCardCheckbox(page, tableA);
-      await selectAssetCardCheckbox(page, tableB);
+        await navigateToDomainAssets(page, domain);
+        await selectAssetCardCheckbox(page, table);
 
-      const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
-      await page.getByTestId('delete-all-button').click();
-      await dryRunPromise;
+        const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
+        const commitOnCancel = page
+          .waitForRequest(
+            (req) => {
+              if (
+                req.method() !== 'PUT' ||
+                !/\/api\/v1\/domains\/[^/]+\/assets\/remove$/.test(req.url())
+              ) {
+                return false;
+              }
+              const body = JSON.parse(req.postData() ?? '{}');
 
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-      const warnings = warningModal.getByTestId('remove-dry-run-warnings');
+              return body.dryRun !== true;
+            },
+            { timeout: 2000 }
+          )
+          .catch(() => null);
 
-      await expect(warnings).toContainText(
-        'data product relationships will also be removed'
-      );
-      await expect(warnings).toContainText(
-        dataProduct.responseData.fullyQualifiedName ?? ''
-      );
+        await page.getByTestId('delete-all-button').click();
+        await dryRunPromise;
 
-      const commitPromise = waitForDomainAssetsRemoveCommit(page);
-      await warningModal.getByTestId('save-button').click();
-      await commitPromise;
+        const warningModal = page.getByTestId('domain-dry-run-modal');
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 0);
-    } finally {
-      await dataProduct.delete(apiContext);
-      await tableA.delete(apiContext);
-      await tableB.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(warningModal).toBeVisible();
+        await warningModal.getByTestId('cancel').click();
+        await expect(warningModal).not.toBeVisible();
+
+        expect(await commitOnCancel).toBeNull();
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 1);
+      } finally {
+        await dataProduct.delete(apiContext);
+        await table.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
+
+  test(
+    'bulk remove with linked data product shows preview and commits on Remove Anyway',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunRemove_includesDataProductWarning'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const tableA = new TableClass();
+      const tableB = new TableClass();
+      const dataProduct = new DataProduct([domain]);
+
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          tableA.create(apiContext),
+          tableB.create(apiContext),
+        ]);
+        await Promise.all([
+          addAssetToDomainViaApi(apiContext, domain, {
+            id: tableA.entityResponseData.id ?? '',
+            type: 'table',
+          }),
+          addAssetToDomainViaApi(apiContext, domain, {
+            id: tableB.entityResponseData.id ?? '',
+            type: 'table',
+          }),
+        ]);
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: tableA.entityResponseData.id ?? '',
+            type: 'table',
+          },
+        ]);
+
+        await navigateToDomainAssets(page, domain);
+        await selectAssetCardCheckbox(page, tableA);
+        await selectAssetCardCheckbox(page, tableB);
+
+        const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
+        await page.getByTestId('delete-all-button').click();
+        await dryRunPromise;
+
+        const warningModal = page.getByTestId('domain-dry-run-modal');
+        const warnings = warningModal.getByTestId('remove-dry-run-warnings');
+
+        await expect(warnings).toContainText(
+          'data product relationships will also be removed'
+        );
+        await expect(warnings).toContainText(
+          dataProduct.responseData.fullyQualifiedName ?? ''
+        );
+
+        const commitPromise = waitForDomainAssetsRemoveCommit(page);
+        await warningModal.getByTestId('save-button').click();
+        await commitPromise;
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 0);
+      } finally {
+        await dataProduct.delete(apiContext);
+        await tableA.delete(apiContext);
+        await tableB.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });

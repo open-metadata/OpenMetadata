@@ -57,6 +57,12 @@ export interface TriggerConfiguration {
      * workflow. Takes priority over exclude fields.
      */
     include?: string[];
+    /**
+     * Names of the bots whose changes start this workflow. A change made by any other bot never
+     * starts it. Only bots an admin created can be listed: system bots and application bots
+     * cannot.
+     */
+    triggeringBots?: string[];
 }
 
 /**
@@ -80,10 +86,11 @@ export enum Event {
 /**
  * Entity-specific filters with optional default
  */
-export interface FilterConditionObject {
+export type FilterConditionObject = {
     /**
      * Default filter for entity types not explicitly configured
      */
     default?: string;
+} & {
     [property: string]: string;
-}
+};

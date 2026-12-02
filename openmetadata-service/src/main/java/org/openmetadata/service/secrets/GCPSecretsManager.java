@@ -13,6 +13,7 @@ import com.google.cloud.secretmanager.v1.SecretPayload;
 import com.google.cloud.secretmanager.v1.SecretVersionName;
 import com.google.protobuf.ByteString;
 import java.io.IOException;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32C;
 import java.util.zip.Checksum;
@@ -21,6 +22,7 @@ import org.openmetadata.service.exception.SecretsManagerUpdateException;
 
 public class GCPSecretsManager extends ExternalSecretsManager {
   private static final String FIXED_VERSION_ID = "latest";
+  private static final int MAX_SECRET_ID_LENGTH = 255;
   public static final String PROJECT_ID_NAME = "projectId";
   private static GCPSecretsManager instance = null;
   private final String projectId;
@@ -43,7 +45,17 @@ public class GCPSecretsManager extends ExternalSecretsManager {
   }
 
   @Override
+  protected int maxSecretIdLength() {
+    return MAX_SECRET_ID_LENGTH;
+  }
+
+  @Override
   void storeSecret(String secretId, String secretValue) {
+    storeSecret(secretId, secretValue, ignored -> {});
+  }
+
+  @Override
+  void storeSecret(String secretId, String secretValue, Consumer<String> onCreated) {
     try (SecretManagerServiceClient client = SecretManagerServiceClient.create()) {
       ProjectName projectName = ProjectName.of(this.projectId);
 
@@ -58,6 +70,7 @@ public class GCPSecretsManager extends ExternalSecretsManager {
 
       // Create the secret.
       client.createSecret(projectName, secretId, secret);
+      onCreated.accept(secretId);
     } catch (IOException e) {
       throw new SecretsManagerUpdateException(e.getMessage(), e);
     }

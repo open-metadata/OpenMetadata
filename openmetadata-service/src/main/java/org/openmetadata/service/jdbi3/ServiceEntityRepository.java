@@ -19,11 +19,15 @@ import static org.openmetadata.service.Entity.INGESTION_PIPELINE;
 import static org.openmetadata.service.util.EntityUtil.objectMatch;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +39,7 @@ import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.services.ServiceAttributes;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.entity.services.connections.TestConnectionResult;
+import org.openmetadata.schema.security.secrets.SecretsManagerProvider;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
@@ -45,19 +50,26 @@ import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.PropagationDescriptor;
+import org.openmetadata.service.secrets.SecretMapOwnership;
+import org.openmetadata.service.secrets.SecretMapOwnership.WriteContext;
 import org.openmetadata.service.secrets.SecretsManager;
+import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.secrets.SecretsUtil;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public abstract class ServiceEntityRepository<
         T extends ServiceEntityInterface, S extends ServiceConnectionEntityInterface>
     extends EntityRepository<T> {
   private static final String PIPELINES_FIELD = "pipelines";
+  private static final String CONNECTION_FIELD = "connection";
+  private static final String SERVICE_ATTRIBUTES_FIELD = "serviceAttributes";
 
   @Getter private final Class<S> serviceConnectionClass;
   @Getter private final ServiceType serviceType;
@@ -103,6 +115,17 @@ public abstract class ServiceEntityRepository<
               Entity.FIELD_TAGS, PropagationDescriptor.PropagationType.TAG_LABEL_LIST, null));
     }
     return descriptors;
+  }
+
+  // The updater keeps both when a PUT leaves them out, so the approval gate must not stage that
+  // PUT as clearing them
+  // (ADR:2026-11-13-a-put-that-omits-a-service-connection-keeps-the-stored-one).
+  @Override
+  public Set<String> getFieldsKeptByPut() {
+    Set<String> kept = new HashSet<>(super.getFieldsKeptByPut());
+    kept.add(CONNECTION_FIELD);
+    kept.add(SERVICE_ATTRIBUTES_FIELD);
+    return Set.copyOf(kept);
   }
 
   @Override
@@ -173,26 +196,28 @@ public abstract class ServiceEntityRepository<
   @Override
   public void prepare(T service, boolean update) {
     if (service.getConnection() != null) {
-      service
-          .getConnection()
-          .setConfig(
-              SecretsManagerFactory.getSecretsManager()
-                  .encryptServiceConnectionConfig(
-                      service.getConnection().getConfig(),
-                      service.getServiceType().value(),
-                      service.getName(),
-                      serviceType));
+      Object config =
+          SecretsManagerFactory.getSecretsManager()
+              .prepareServiceConnectionConfig(
+                  service.getConnection().getConfig(),
+                  service.getServiceType().value(),
+                  service.getName(),
+                  serviceType);
+      SecretsUtil.validateSslConfig(config, service.getServiceType().value());
+      service.getConnection().setConfig(config);
     }
   }
 
   @Override
   protected T restorePatchSecrets(T original, T updated) {
-    if (original.getConnection() != null && updated.getConnection() != null) {
+    if (updated.getConnection() != null) {
+      Object storedConfig =
+          original.getConnection() == null ? null : original.getConnection().getConfig();
       Object restoredConfig =
           EntityMaskerFactory.getEntityMasker()
               .unmaskServiceConnectionConfig(
                   updated.getConnection().getConfig(),
-                  original.getConnection().getConfig(),
+                  storedConfig,
                   updated.getServiceType().value(),
                   serviceType);
       updated.getConnection().setConfig(restoredConfig);
@@ -203,6 +228,165 @@ public abstract class ServiceEntityRepository<
   @Override
   public void storeEntity(T service, boolean update) {
     store(service, update);
+  }
+
+  // ADR:2026-10-29-service-connection-secrets-are-written-only-during-storage
+  @Override
+  protected void store(T service, boolean update, Double expectedVersion) {
+    writeWithSecretOwnership(
+        List.of(service),
+        update,
+        originals -> {
+          encryptConnection(service, originals.getFirst());
+          super.store(service, update, expectedVersion);
+        });
+  }
+
+  @Override
+  protected void storeMany(List<T> services) {
+    writeWithSecretOwnership(
+        services,
+        false,
+        originals -> {
+          for (int i = 0; i < services.size(); i++) {
+            encryptConnection(services.get(i), originals.get(i));
+          }
+          super.storeMany(services);
+        });
+  }
+
+  @Override
+  protected void updateMany(List<T> services) {
+    writeWithSecretOwnership(
+        services,
+        true,
+        originals -> {
+          for (int i = 0; i < services.size(); i++) {
+            encryptConnection(services.get(i), originals.get(i));
+          }
+          super.updateMany(services);
+        });
+  }
+
+  private SecretInventory secretInventory(SecretsManager manager, T entity) {
+    return manager.secretInventory(entity, serviceType);
+  }
+
+  private void writeWithSecretOwnership(
+      List<T> entities, boolean update, Consumer<List<WriteContext<T>>> write) {
+    SecretsManager manager = SecretsManagerFactory.getSecretsManager();
+    if (manager == null || manager.getSecretsManagerProvider() == SecretsManagerProvider.DB) {
+      write.accept(Collections.nCopies(entities.size(), null));
+      return;
+    }
+    executeInTransaction(
+        () -> {
+          SecretMapOwnership ownership =
+              new SecretMapOwnership(daoCollection.entityExtensionDAO(), manager);
+          ownership.lock();
+          List<T> originalEntities =
+              entities.stream()
+                  .map(entity -> update ? lockStoredForSecretWrite(entity) : null)
+                  .toList();
+          final List<String> roots = new ArrayList<>(entities.size());
+          for (int i = 0; i < entities.size(); i++) {
+            roots.add(
+                manager.validateServiceSecretWrite(
+                    entities.get(i), originalEntities.get(i), serviceType));
+          }
+          List<SecretInventory> originals =
+              originalEntities.stream()
+                  .map(original -> original == null ? null : secretInventory(manager, original))
+                  .toList();
+          SecretMapOwnership.preserveWriteInputs(daoCollection, entities);
+          List<WriteContext<T>> contexts = new ArrayList<>(entities.size());
+          for (int i = 0; i < entities.size(); i++) {
+            contexts.add(
+                ownership.forWrite(
+                    daoCollection, entities.get(i).getId(), roots.get(i), originalEntities.get(i)));
+          }
+          write.accept(contexts);
+          for (int i = 0; i < entities.size(); i++) {
+            T entity = entities.get(i);
+            ownership.recordWrite(
+                entity.getId(),
+                originals.get(i),
+                secretInventory(manager, entity),
+                contexts.get(i));
+            String root = roots.get(i);
+            PostCommitActionQueue.runOrDefer(() -> cleanOwnedSecrets(manager, root));
+          }
+          return null;
+        });
+  }
+
+  private T lockStoredForSecretWrite(T entity) {
+    String stored = dao.findJsonByIdForUpdate(entity.getId(), Include.ALL);
+    if (stored == null) {
+      throw EntityNotFoundException.byId(entity.getId().toString());
+    }
+    return JsonUtils.readValue(stored, entityClass);
+  }
+
+  private void cleanOwnedSecrets(SecretsManager manager, String root) {
+    executeInTransaction(
+        () -> {
+          SecretMapOwnership ownership =
+              new SecretMapOwnership(daoCollection.entityExtensionDAO(), manager);
+          ownership.lock();
+          ownership.clean(root);
+          return null;
+        });
+  }
+
+  private void scheduleSecretDeletion(T entity) {
+    SecretsManager manager = SecretsManagerFactory.getSecretsManager();
+    if (manager == null || manager.getSecretsManagerProvider() == SecretsManagerProvider.DB) {
+      return;
+    }
+    SecretInventory deleted = secretInventory(manager, entity);
+    PostCommitActionQueue.runOrDefer(
+        () -> {
+          executeInTransaction(
+              () -> {
+                SecretMapOwnership ownership =
+                    new SecretMapOwnership(daoCollection.entityExtensionDAO(), manager);
+                ownership.lock();
+                ownership.removeOwner(entity.getId(), deleted);
+                return null;
+              });
+          cleanOwnedSecrets(manager, deleted.root());
+        });
+  }
+
+  private void encryptConnection(T service, WriteContext<T> context) {
+    if (service.getConnection() != null) {
+      SecretsManager manager = SecretsManagerFactory.getSecretsManager();
+      Object config = service.getConnection().getConfig();
+      String connectionType = service.getServiceType().value();
+      if (context == null) {
+        service
+            .getConnection()
+            .setConfig(
+                manager.encryptServiceConnectionConfig(
+                    config, connectionType, service.getName(), serviceType));
+        return;
+      }
+      T original = context.original();
+      Object originalConfig =
+          original != null && original.getConnection() != null
+              ? original.getConnection().getConfig()
+              : null;
+      service
+          .getConnection()
+          .setConfig(
+              manager.encryptServiceConnectionConfigForWrite(
+                  config,
+                  connectionType,
+                  service.getName(),
+                  serviceType,
+                  context.withOriginal(originalConfig)));
+    }
   }
 
   @Override
@@ -235,26 +419,21 @@ public abstract class ServiceEntityRepository<
   /** Remove the secrets from the secret manager only on hard delete */
   @Override
   protected void postDelete(T service, boolean hardDelete) {
+    if (hardDelete) {
+      scheduleSecretDeletion(service);
+    }
     super.postDelete(service, hardDelete);
     invalidateServiceAttributes(service);
-    // A matchAnyServiceName condition left pointing at a deleted service silently stops matching,
-    // so a Deny rule meant to hide that service's assets would quietly grant access instead.
-    // Only on hard delete: a soft-deleted service still resolves (the snapshot reads Include.ALL)
-    // and so still hides its assets, and rewriting the condition would not survive a restore.
+    // A hard-deleted service takes its assets with it, so a matchAnyServiceName call naming it
+    // can match nothing; it is rewritten to false so a later service reusing the name does not
+    // inherit the rule. Only on hard delete: a soft-deleted service still resolves (the snapshot
+    // reads Include.ALL) and so still hides its assets, and rewriting the condition would not
+    // survive a restore.
     if (hardDelete && !anotherServiceGoesByName(service.getName(), service.getId())) {
       PolicyConditionUpdater.updateAllPolicyConditions(
           condition ->
               PolicyConditionUpdater.removeFromCondition(
                   condition, service.getName(), PolicyConditionUpdater.SERVICE_FUNCTIONS));
-    }
-    // Only delete secrets on hard delete to allow soft delete to be reversible
-    if (hardDelete && service.getConnection() != null) {
-      SecretsManagerFactory.getSecretsManager()
-          .deleteSecretsFromServiceConnectionConfig(
-              service.getConnection().getConfig(),
-              service.getServiceType().value(),
-              service.getName(),
-              serviceType);
     }
   }
 
@@ -367,9 +546,9 @@ public abstract class ServiceEntityRepository<
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      compareAndUpdate("connection", this::updateConnection);
+      compareAndUpdate(CONNECTION_FIELD, this::updateConnection);
       compareAndUpdate("ingestionRunner", this::updateIngestionRunner);
-      compareAndUpdate("serviceAttributes", this::updateServiceAttributes);
+      compareAndUpdate(SERVICE_ATTRIBUTES_FIELD, this::updateServiceAttributes);
     }
 
     /**
@@ -388,6 +567,15 @@ public abstract class ServiceEntityRepository<
     }
 
     private void updateConnection() {
+      // A PUT that omits the connection keeps the stored one; only a PATCH clears it. Omitting it
+      // would otherwise delete the credentials, vault entries included
+      // (ADR:2026-11-13-a-put-that-omits-a-service-connection-keeps-the-stored-one).
+      if (operation == Operation.PUT
+          && updated.getConnection() == null
+          && original.getConnection() != null) {
+        keepStoredConnection();
+        return;
+      }
       ServiceConnectionEntityInterface origConn = original.getConnection();
       ServiceConnectionEntityInterface updatedConn = updated.getConnection();
       if (!CommonUtil.nullOrEmpty(updatedConn)) {
@@ -420,6 +608,15 @@ public abstract class ServiceEntityRepository<
       }
     }
 
+    /**
+     * Each generated service types its own connection setter, so the stored connection is copied
+     * onto the update in place through its JSON form.
+     */
+    private void keepStoredConnection() {
+      JsonUtils.overwriteFromTokenBuffer(
+          updated, JsonUtils.toTokenBuffer(new StoredConnection(original.getConnection())));
+    }
+
     private void updateIngestionRunner() {
       UUID originalAgentId =
           original.getIngestionRunner() != null ? original.getIngestionRunner().getId() : null;
@@ -439,4 +636,7 @@ public abstract class ServiceEntityRepository<
       }
     }
   }
+
+  /** The {@code connection} field alone, to overwrite it on a service in place. */
+  private record StoredConnection(ServiceConnectionEntityInterface connection) {}
 }

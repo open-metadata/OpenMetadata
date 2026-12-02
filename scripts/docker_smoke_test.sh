@@ -19,11 +19,11 @@
 #
 #   ./scripts/docker_smoke_test.sh [image-tag]
 #
-# Requires openmetadata-dist/target/openmetadata-*.tar.gz (mvn -DskipTests package).
+# Requires a prebuilt server image (defaults to ci-backend:local).
 
 set -euo pipefail
 
-IMAGE="${1:-openmetadata-server:smoke}"
+IMAGE="${1:-ci-backend:local}"
 CONTAINER="om-smoke-$$"
 WORKDIR_TMP="$(mktemp -d)"
 
@@ -41,8 +41,8 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> Preflight"
-if ! compgen -G "openmetadata-dist/target/openmetadata-*.tar.gz" >/dev/null; then
-  echo "missing openmetadata-dist/target/openmetadata-*.tar.gz -- run 'mvn -DskipTests package' first"
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "missing prebuilt image: $IMAGE"
   exit 1
 fi
 
@@ -55,6 +55,11 @@ for ignore in docker/docker-compose-quickstart/Dockerfile.dockerignore \
               docker/development/Dockerfile.dockerignore; do
   while IFS= read -r entry; do
     path="${entry#!}"
+    # The image build consumes the generated distribution before the smoke job starts.
+    case "$ignore:$path" in
+      'docker/development/Dockerfile.dockerignore:openmetadata-dist/target/'|\
+      'docker/development/Dockerfile.dockerignore:openmetadata-dist/target/openmetadata-*.tar.gz') continue ;;
+    esac
     case "$path" in
       *[*?]*) compgen -G "$path" >/dev/null 2>&1 || stale_includes="$stale_includes $ignore:$path" ;;
       *)      [ -e "${path%/}" ] || stale_includes="$stale_includes $ignore:$path" ;;
@@ -66,11 +71,11 @@ if [ -n "$stale_includes" ]; then
   exit 1
 fi
 
-# Same rot, different file: the workflow's `docker:` path filter decides whether
+# Same rot, different file: the shared `docker-smoke:` path filter decides whether
 # this smoke test runs at all, so an entry left pointing at a deleted file makes
 # the gate quietly narrower than it reads. That is how docker/Health.java
 # survived in the filter after the file was removed.
-WORKFLOW=".github/workflows/openmetadata-service-unit-tests.yml"
+PATH_FILTERS=".github/ci/paths.yml"
 stale_filters=""
 while IFS= read -r entry; do
   probe="${entry%/\*\*}"
@@ -78,18 +83,11 @@ while IFS= read -r entry; do
     *[*?]*) compgen -G "$probe" >/dev/null 2>&1 || stale_filters="$stale_filters $entry" ;;
     *)      [ -e "$probe" ] || stale_filters="$stale_filters $entry" ;;
   esac
-done < <(awk '/^ *docker:$/{f=1;next} f && /^ *[a-z_]+:$/{f=0} f' "$WORKFLOW" \
+done < <(awk '/^docker-smoke:$/{f=1;next} f && /^[a-z_-]+:$/{f=0} f' "$PATH_FILTERS" \
            | sed -n "s/^ *- '\(.*\)'$/\1/p")
 if [ -n "$stale_filters" ]; then
-  echo "stale docker path-filter entr(ies) in $WORKFLOW, the path no longer exists:$stale_filters"
+  echo "stale docker path-filter entr(ies) in $PATH_FILTERS, the path no longer exists:$stale_filters"
   exit 1
-fi
-
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  echo "==> Building $IMAGE"
-  docker build -f docker/development/Dockerfile -t "$IMAGE" .
-else
-  echo "==> Using pre-built $IMAGE"
 fi
 
 echo
@@ -140,7 +138,18 @@ else
   fail "the java runtime did not report Java 21: $(echo "$version" | head -3 | tr '\n' ' ')"
 fi
 
-# Why the base is cc-debian13 and not base-debian12, cc-debian12 or alpine.
+# ADR:2026-11-18-shipped-jvm-images-run-on-corretto: the runtime
+# carries the November 2026 OpenJDK security fixes, which start at 21.0.13.1.
+runtime="$(echo "$version" | sed -n 's/.*version "\([0-9][0-9.]*\)".*/\1/p' | head -1)"
+if [ -n "$runtime" ] && [ "$(printf '%s\n' 21.0.13.1 "$runtime" | sort -V | head -1)" = "21.0.13.1" ]; then
+  pass "the java runtime is $runtime, 21.0.13.1 or later"
+else
+  fail "the java runtime is ${runtime:-unknown}, older than 21.0.13.1"
+fi
+
+# Why the base is debian13 plus the C++ runtime from distroless cc, and not
+# base-debian12, cc-debian12 or alpine. -L follows the libstdc++.so.6 symlink, so
+# a symlink left without its target fails here.
 # libstdc++/libgcc are what DJL's libtokenizers.so and onnxruntime link; libz is
 # what libtorch's libgfortran links, and cc-debian12 ships every one of those
 # except libz. All three have to resolve inside the image or the natives will not
@@ -149,7 +158,7 @@ docker create --name "$CONTAINER" "$IMAGE" >/dev/null
 for lib in libstdc++.so.6 libgcc_s.so.1 libz.so.1; do
   found=""
   for dir in /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /lib/aarch64-linux-gnu /usr/lib; do
-    if docker cp "$CONTAINER:$dir/$lib" "$WORKDIR_TMP/" >/dev/null 2>&1; then found="$dir"; break; fi
+    if docker cp -L "$CONTAINER:$dir/$lib" "$WORKDIR_TMP/" >/dev/null 2>&1; then found="$dir"; break; fi
   done
   if [ -n "$found" ]; then
     pass "$lib is present ($found)"
@@ -159,17 +168,38 @@ for lib in libstdc++.so.6 libgcc_s.so.1 libz.so.1; do
 done
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 
-# Runs bootstrap/openmetadata-ops.sh exactly the way compose and the helm chart
-# do -- through the shell entrypoint -- so this covers the launch script, the
-# classpath it assembles from libs/, and every JDK module the app touches in one
-# shot. It
+# libgomp1 is left out on purpose (see the Dockerfile): nothing in the image
+# loads the system libgomp.so.1, because libtorch ships its own, and Debian 13
+# will not patch libgomp1's CVEs. The three packages copied in from distroless
+# cc must keep their status.d entries, or scanners stop seeing them.
+status_d="$(docker run --rm --entrypoint /bin/sh "$IMAGE" -c 'ls /var/lib/dpkg/status.d' 2>/dev/null || true)"
+unregistered=""
+for pkg in gcc-14-base libgcc-s1 libstdc++6; do
+  echo "$status_d" | grep -qx "$pkg" || unregistered="$unregistered $pkg"
+done
+if [ -n "$unregistered" ]; then
+  fail "no status.d entry for$unregistered -- scanners will not list these packages"
+else
+  pass "gcc-14-base, libgcc-s1 and libstdc++6 are registered in status.d"
+fi
+gomp="$(docker run --rm --entrypoint /bin/sh "$IMAGE" -c \
+  'ls /var/lib/dpkg/status.d/libgomp1 /usr/lib/*-linux-gnu/libgomp.so* 2>/dev/null' || true)"
+if [ -z "$gomp" ]; then
+  pass "libgomp1 is not in the image"
+else
+  fail "libgomp1 is back in the image -- is the final stage distroless cc again? $(echo "$gomp" | tr '\n' ' ')"
+fi
+
+# Run through `-c` so the script's shebang is resolved, matching the Kubernetes
+# init container rather than having BusyBox read the script directly. This also
+# covers the classpath it assembles and every JDK module it touches. It
 # cannot reach a database and is expected to fail on that; what matters is that
 # it does not fail on a missing module or an unresolvable class.
-ops="$(docker run --rm "$IMAGE" \
-  /opt/openmetadata/bootstrap/openmetadata-ops.sh --help 2>&1 || true)"
-if echo "$ops" | grep -qE 'NoClassDefFoundError|ClassNotFoundException|UnsatisfiedLinkError|FindException|module .* not found'; then
-  echo "$ops" | grep -E 'NoClassDefFoundError|ClassNotFoundException|UnsatisfiedLinkError|FindException|module .* not found' | head -5
-  fail "openmetadata-ops.sh hit a class-loading or module error -- the image is missing a class or a JDK module"
+ops="$(docker run --rm "$IMAGE" -c \
+  '/opt/openmetadata/bootstrap/openmetadata-ops.sh --help' 2>&1 || true)"
+if echo "$ops" | grep -qE 'openmetadata-ops\.sh: not found|NoClassDefFoundError|ClassNotFoundException|UnsatisfiedLinkError|FindException|module .* not found'; then
+  echo "$ops" | grep -E 'openmetadata-ops\.sh: not found|NoClassDefFoundError|ClassNotFoundException|UnsatisfiedLinkError|FindException|module .* not found' | head -5
+  fail "openmetadata-ops.sh could not start or resolve every class it needs"
 else
   pass "openmetadata-ops.sh runs through the shell and resolves every class it needs"
 fi
@@ -205,6 +235,18 @@ case "$pid1" in
   "") fail "could not read /proc/1 before the container exited" ;;
   *) fail "PID 1 is '${pid1%% *}', not the JVM -- docker stop will SIGKILL instead of shutting down" ;;
 esac
+
+# Only the jars under libs/ belong on the launch classpath. Java reads an empty
+# entry, a leading or doubled ':', as the working directory.
+launch_cp="$(echo "$pid1" | awk '{ for (i = 1; i < NF; i++) if ($i == "-cp") { print $(i + 1); exit } }')"
+non_jar="$(printf '%s\n' "$launch_cp" | tr ':' '\n' | grep -cvE '\.jar$' || true)"
+if [ -z "$launch_cp" ]; then
+  fail "could not read the JVM's -cp from /proc/1"
+elif [ "$non_jar" -ne 0 ]; then
+  fail "the launch classpath has $non_jar entr(ies) that are not jars, empty ones included: ${launch_cp:0:80}..."
+else
+  pass "the launch classpath holds only jars"
+fi
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 
 # The JVM echoes JAVA_TOOL_OPTIONS to stderr before any logging starts ("Picked up

@@ -80,7 +80,7 @@ public class SecurityConfigurationManager {
   private OpenMetadataApplication application;
   private Environment environment;
   private OpenMetadataApplicationConfig config;
-  @Getter private AuthenticatorHandler authenticatorHandler;
+  @Getter private volatile AuthenticatorHandler authenticatorHandler;
 
   private SecurityConfigurationManager() {}
 
@@ -296,10 +296,10 @@ public class SecurityConfigurationManager {
 
   public static boolean isOidc() {
     AuthenticationConfiguration authConfig = getCurrentAuthConfig();
-    if (authConfig == null) {
-      return false;
-    }
-    AuthProvider provider = authConfig.getProvider();
+    return authConfig != null && isOidcProvider(authConfig.getProvider());
+  }
+
+  public static boolean isOidcProvider(AuthProvider provider) {
     return provider == AuthProvider.GOOGLE
         || provider == AuthProvider.OKTA
         || provider == AuthProvider.AUTH_0

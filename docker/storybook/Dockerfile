@@ -12,17 +12,24 @@
 # ── Stage 1: build Storybook static assets ──────────────────────────────────
 # Build context must be the repo root so both the source tree and this config
 # file are reachable.  The nightly workflow calls:
-#   docker build -f docker/storybook/Dockerfile .
-FROM node:22.17-alpine AS builder
+#   docker build -f docker/storybook/Dockerfile \
+#     --build-arg NODE_VERSION="$(sed 's/^v//' openmetadata-ui/src/main/resources/ui/.nvmrc)" .
+# CI passes the exact .nvmrc version; the bare-major default only keeps a plain local build working.
+ARG NODE_VERSION=22
+FROM node:${NODE_VERSION}-alpine AS builder
 
 WORKDIR /app
 
-# Copy lockfile + manifest first so the layer is cached when only source changes.
+# Copy the Yarn config, lockfile and manifest first so the layer is cached when only source
+# changes. The image's Yarn 1 hands off to the Yarn 4 release that .yarnrc.yml names.
+COPY .yarnrc.yml ./
+COPY .yarn/releases ./.yarn/releases
+COPY .yarn/plugins ./.yarn/plugins
 COPY openmetadata-ui-core-components/src/main/resources/ui/package.json \
      openmetadata-ui-core-components/src/main/resources/ui/yarn.lock ./
 
 # Install all dependencies (dev deps are required for the Storybook build).
-RUN yarn install --frozen-lockfile --network-timeout 120000
+RUN YARN_HTTP_TIMEOUT=120000 yarn install --immutable
 
 # Copy the rest of the source tree.
 COPY openmetadata-ui-core-components/src/main/resources/ui/ ./
@@ -31,7 +38,7 @@ COPY openmetadata-ui-core-components/src/main/resources/ui/ ./
 RUN yarn build-storybook
 
 # ── Stage 2: serve with Node ─────────────────────────────────────────────────
-FROM node:22.17-alpine AS server
+FROM node:${NODE_VERSION}-alpine AS server
 
 # `serve` is the static file server Storybook recommends; pin the major so the
 # CLI flags stay stable across nightly rebuilds.

@@ -16,14 +16,17 @@ package org.openmetadata.service.governance.approval;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.isBotChange;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.isWorkflowAutomation;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import io.micrometer.core.instrument.Timer;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +39,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
@@ -48,6 +52,7 @@ import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry.G
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
@@ -55,7 +60,8 @@ import org.openmetadata.service.util.RestUtil;
 /**
  * Admission for approval-gated edits. A human request that changes a gated field is diverted, whole,
  * into a change request and nothing is published; a request touching only ungated fields, or made by
- * a bot on its own behalf, proceeds as a normal write. Impersonated requests are gated as the human.
+ * a bot on its own behalf that no gating workflow lists in {@code triggeringBots}, proceeds as a
+ * normal write. Impersonated requests are gated as the human.
  */
 @Slf4j
 public final class ApprovalGate {
@@ -142,17 +148,104 @@ public final class ApprovalGate {
     return evaluate(original, updated, user, impersonatedBy, edit, true);
   }
 
+  /**
+   * Admission for an edit of relations the entity's JSON does not carry, such as a data product's
+   * ports. {@code base} and {@code proposed} are the entity's JSON before and after the edit, with
+   * those relations as list fields.
+   */
+  public static Optional<StagedChange> admitRelations(
+      final EntityInterface entity,
+      final JsonNode base,
+      final JsonNode proposed,
+      final ChangeActor actor) {
+    final String entityType = Entity.getEntityTypeFromObject(entity);
+    final List<GatingRule> rules =
+        rulesForActor(
+            GovernanceApprovalRegistry.gatingRules(entityType),
+            actor.userName(),
+            actor.impersonatedBy());
+    Optional<StagedChange> staged = Optional.empty();
+    if (!rules.isEmpty()) {
+      final Timer.Sample sample = ChangeRequestMetrics.startAdmission();
+      staged =
+          stage(
+              rules,
+              entityType,
+              new Edited(entity, entity, base, proposed, differingFields(base, proposed)),
+              actor.userName(),
+              actor.impersonatedBy());
+      ChangeRequestMetrics.stopAdmission(sample, entityType);
+    }
+    return staged;
+  }
+
   /** Whether an edit of {@code entityType} by {@code user} can be held at all. */
   public static boolean mayHold(String entityType, String user) {
     return !RELEASE_GOVERNED_TYPES.contains(entityType)
-        && !GovernanceApprovalRegistry.gatingRules(entityType).isEmpty()
-        && !isBotChange(user, null);
+        && !rulesForActor(GovernanceApprovalRegistry.gatingRules(entityType), user, null).isEmpty();
+  }
+
+  /**
+   * The rules that gate an edit by this actor. A bot's edit is gated only by the workflows that list
+   * it in {@code triggeringBots}, and workflow automation's own writes by none. The bot check reads
+   * the acting user, so it runs only once a workflow gates the edit.
+   */
+  private static List<GatingRule> rulesForActor(
+      List<GatingRule> rules, String user, String impersonatedBy) {
+    List<GatingRule> actorRules = rules;
+    if (!rules.isEmpty() && isBotChange(user, impersonatedBy)) {
+      actorRules =
+          isWorkflowAutomation(user, impersonatedBy)
+              ? List.of()
+              : rules.stream().filter(rule -> rule.triggeringBotUsers().contains(user)).toList();
+    }
+    return actorRules;
   }
 
   /** What {@link #admit} would decide for this edit, without recording metrics. */
   public static Optional<StagedChange> preview(
       EntityInterface original, EntityInterface updated, String user, Edit edit) {
     return evaluate(original, updated, user, null, edit, false);
+  }
+
+  /** The ops an edit would make, whether or not a workflow gates it; nothing is stored. */
+  public static List<MutationOp> previewOps(
+      EntityInterface original, EntityInterface updated, Edit edit) {
+    Edited edited = edited(Entity.getEntityTypeFromObject(updated), original, updated, edit);
+    return MutationPlanner.plan(
+        withoutDerivedTags(edited.base()),
+        withoutDerivedTags(edited.proposed()),
+        edited.changed(),
+        Set.of());
+  }
+
+  /**
+   * The entity without its DERIVED tag labels, the ones it inherits or a glossary term implies. A
+   * save ignores them, and preparing a patch drops them, so planning with them would report a removal
+   * the save never makes.
+   */
+  private static JsonNode withoutDerivedTags(JsonNode entity) {
+    JsonNode copy = entity.deepCopy();
+    dropDerivedTags(copy);
+    return copy;
+  }
+
+  private static void dropDerivedTags(JsonNode node) {
+    if (node == null || !node.isObject()) {
+      return;
+    }
+    if (node.get("tags") instanceof ArrayNode tags) {
+      for (Iterator<JsonNode> it = tags.elements(); it.hasNext(); ) {
+        if (TagLabel.LabelType.DERIVED.value().equals(it.next().path("labelType").asText())) {
+          it.remove();
+        }
+      }
+    }
+    for (String nested : List.of("columns", "children")) {
+      if (node.get(nested) instanceof ArrayNode items) {
+        items.forEach(ApprovalGate::dropDerivedTags);
+      }
+    }
   }
 
   private static Optional<StagedChange> evaluate(
@@ -240,14 +333,16 @@ public final class ApprovalGate {
     byType.forEach(
         (type, refs) -> {
           List<GatingRule> rules =
-              GovernanceApprovalRegistry.gatingRules(type).stream()
-                  .filter(
-                      rule ->
-                          WorkflowTriggerFilters.fieldTriggers(
-                              type, field, rule.includedFields(), rule.excludedFields()))
-                  .toList();
-          // The bot check reads the acting user, so it runs only once a workflow gates the field.
-          if (!rules.isEmpty() && !isBotChange(user, null)) {
+              rulesForActor(
+                  GovernanceApprovalRegistry.gatingRules(type).stream()
+                      .filter(
+                          rule ->
+                              WorkflowTriggerFilters.fieldTriggers(
+                                  type, field, rule.includedFields(), rule.excludedFields()))
+                      .toList(),
+                  user,
+                  null);
+          if (!rules.isEmpty()) {
             List<EntityInterface> entities = Entity.getEntities(refs, field, Include.ALL);
             for (EntityInterface entity : entities) {
               if (rules.stream()
@@ -275,10 +370,10 @@ public final class ApprovalGate {
       Edit edit,
       boolean record) {
     String entityType = Entity.getEntityTypeFromObject(updated);
-    List<GatingRule> rules = GovernanceApprovalRegistry.gatingRules(entityType);
+    List<GatingRule> rules =
+        rulesForActor(GovernanceApprovalRegistry.gatingRules(entityType), user, impersonatedBy);
     Optional<StagedChange> staged = Optional.empty();
-    // The bot check reads the acting user, so it runs only for an entity type a workflow gates.
-    if (!rules.isEmpty() && !isBotChange(user, impersonatedBy)) {
+    if (!rules.isEmpty()) {
       Timer.Sample sample = ChangeRequestMetrics.startAdmission();
       staged = planStage(rules, entityType, original, updated, user, impersonatedBy, edit);
       if (record) {
@@ -290,6 +385,15 @@ public final class ApprovalGate {
 
   private record GatedBy(GatingRule rule, Set<String> fields) {}
 
+  // An edit as the gate judges it: the entity before and as it would be published, their JSON,
+  // and the fields that differ.
+  private record Edited(
+      EntityInterface original,
+      EntityInterface published,
+      JsonNode base,
+      JsonNode proposed,
+      Set<String> changed) {}
+
   private static Optional<StagedChange> planStage(
       List<GatingRule> rules,
       String entityType,
@@ -298,44 +402,75 @@ public final class ApprovalGate {
       String user,
       String impersonatedBy,
       Edit edit) {
+    return stage(
+        rules, entityType, edited(entityType, original, updated, edit), user, impersonatedBy);
+  }
+
+  /** The edit as both a gated and an ungated preview plan it. */
+  private static Edited edited(
+      String entityType, EntityInterface original, EntityInterface updated, Edit edit) {
     keepStoredStatusWhenOmitted(original, updated);
     EntityInterface published =
         edit.kind() == Edit.Kind.PUT ? publishedByPut(original, updated, edit) : updated;
     JsonNode base = JsonUtils.valueToTree(original);
     JsonNode proposed = JsonUtils.valueToTree(published);
-    Set<String> changed = changedFields(entityType, original, base, proposed, edit);
-    List<GatedBy> gating =
-        gatingWorkflows(rules, entityType, published, triggerNames(base, proposed, changed));
+    return new Edited(
+        original,
+        published,
+        base,
+        proposed,
+        changedFields(entityType, original, base, proposed, edit));
+  }
+
+  private static Optional<StagedChange> stage(
+      final List<GatingRule> rules,
+      final String entityType,
+      final Edited edited,
+      final String user,
+      final String impersonatedBy) {
+    final List<GatedBy> gating =
+        gatingWorkflows(
+            rules,
+            entityType,
+            edited,
+            triggerNames(edited.base(), edited.proposed(), edited.changed()));
     Optional<StagedChange> staged = Optional.empty();
     if (!gating.isEmpty()) {
       rejectAmbiguousReview(gating);
-      rejectMutuallyExclusiveTags(published, changed);
-      rejectStageMoveOutsideLifecycle(entityType, original, published, changed);
-      GatedBy review = gating.get(0);
+      rejectMutuallyExclusiveTags(edited.published(), edited.changed());
+      rejectStageMoveOutsideLifecycle(
+          entityType, edited.original(), edited.published(), edited.changed());
+      final GatedBy review = gating.get(0);
       staged =
           Optional.of(
               new StagedChange(
                   entityType,
-                  original.getId(),
-                  original.getFullyQualifiedName(),
-                  original.getVersion(),
+                  edited.original().getId(),
+                  edited.original().getFullyQualifiedName(),
+                  edited.original().getVersion(),
                   user,
                   impersonatedBy,
                   review.rule().workflowDefinitionId(),
-                  MutationPlanner.plan(base, proposed, changed, review.fields())));
+                  MutationPlanner.plan(
+                      edited.base(), edited.proposed(), edited.changed(), review.fields())));
     }
     return staged;
   }
 
+  private static Set<String> differingFields(final JsonNode base, final JsonNode proposed) {
+    final Set<String> names = new TreeSet<>();
+    base.fieldNames().forEachRemaining(names::add);
+    proposed.fieldNames().forEachRemaining(names::add);
+    names.removeIf(name -> !MutationPlanner.differs(base.get(name), proposed.get(name)));
+    return names;
+  }
+
   private static List<GatedBy> gatingWorkflows(
-      List<GatingRule> rules,
-      String entityType,
-      EntityInterface updated,
-      Map<String, List<String>> changed) {
+      List<GatingRule> rules, String entityType, Edited edited, Map<String, List<String>> changed) {
     List<GatedBy> gating = new ArrayList<>();
     for (GatingRule rule : rules) {
       Set<String> fields =
-          WorkflowTriggerFilters.matchesExclusionFilter(rule.filterLogic(), updated)
+          isExcludedBeforeAndAfter(rule, edited)
               ? Set.of()
               : gatedFields(rule, entityType, changed);
       if (!fields.isEmpty()) {
@@ -343,6 +478,14 @@ public final class ApprovalGate {
       }
     }
     return gating;
+  }
+
+  // The filter is judged on the stored entity as well as the proposed one: an edit that moves the
+  // asset out of the filter is itself reviewed, and only an asset the filter leaves out both
+  // before and after the edit is not.
+  private static boolean isExcludedBeforeAndAfter(GatingRule rule, Edited edited) {
+    return WorkflowTriggerFilters.matchesExclusionFilter(rule.filterLogic(), edited.original())
+        && WorkflowTriggerFilters.matchesExclusionFilter(rule.filterLogic(), edited.published());
   }
 
   private static void rejectAmbiguousReview(List<GatedBy> gating) {

@@ -19,6 +19,10 @@ import {
   Dropdown,
   Owner,
 } from '@openmetadata/ui-core-components';
+import {
+  ChevronDown,
+  TrendDown01,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty, map, sortBy } from 'lodash';
@@ -29,22 +33,17 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { ReactComponent as DropdownIcon } from '../../assets/svg/drop-down.svg';
-import { ReactComponent as TrendDownIcon } from '../../assets/svg/ic-trend-down.svg';
 import { getLineageDropdownItems } from '../../constants/AdvancedSearch.constants';
 import {
   FULLSCREEN_QUERY_PARAM_KEY,
+  LIST_PAGE_SIZE_OPTIONS,
   NO_DATA,
-  PAGE_SIZE_BASE,
-  PAGE_SIZE_LARGE,
-  PAGE_SIZE_MEDIUM,
 } from '../../constants/constants';
 import {
   IMPACT_ANALYSIS_DEFAULT_VISIBLE_COLUMNS,
   IMPACT_ANALYSIS_STATIC_COLUMNS,
 } from '../../constants/Lineage.constants';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
-import { SIZE } from '../../enums/common.enum';
 import { EntityType } from '../../enums/entity.enum';
 import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
 import { EntityReference } from '../../generated/tests/testCase';
@@ -53,12 +52,8 @@ import { TagLabel, TagSource } from '../../generated/type/tagLabel';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useFqn } from '../../hooks/useFqn';
 import { useLineageStore } from '../../hooks/useLineageStore';
-import {
-  EdgeFromToData,
-  LineageNodeType,
-} from '../../interface/lineage.interface';
+import { EdgeFromToData } from '../../interface/lineage.interface';
 import { QueryFieldInterface } from '../../interface/queryFilter.interface';
-import { SearchSourceAlias } from '../../interface/search.interface';
 import {
   getLineageByEntityCount,
   getLineageDataByFQN,
@@ -83,7 +78,7 @@ import searchClassBase from '../../utils/SearchClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import { DomainLabel } from '../common/DomainLabel/DomainLabel.component';
-import NoDataPlaceholder from '../common/ErrorWithPlaceholder/NoDataPlaceholder';
+import NoDataPlaceholder from '../common/EmptyPlaceholder/NoDataPlaceholder';
 import { PagingHandlerParams } from '../common/NextPrevious/NextPrevious.interface';
 import EntityPopOverCard from '../common/PopOverCard/EntityPopOverCard';
 import { ColumnsType } from '../common/Table/Table.interface';
@@ -93,11 +88,9 @@ import TableTags from '../Database/TableTags/TableTags.component';
 import CustomControlsComponent from '../Entity/EntityLineage/CustomControls.component';
 import { LineageNode } from '../Lineage/Lineage.interface';
 import { useLineageHandlers } from '../Lineage/Lineage/LineageHandlersContext';
-import {
-  SearchedDataProps,
-  SourceType,
-} from '../SearchedData/SearchedData.interface';
-import { EImpactLevel } from './LineageTable.interface';
+import { SourceType } from '../SearchedData/SearchedData.interface';
+import { EImpactLevel, LineageTableRow } from './LineageTable.interface';
+import LineageTableDescription from './LineageTableDescription';
 import { useLineageTableState } from './useLineageTableState';
 
 const LINEAGE_IMPACT_OPTION_ICONS: Record<
@@ -114,6 +107,17 @@ const LINEAGE_IMPACT_OPTION_ICONS: Record<
   ])
 ) as Record<EImpactLevel, FC<{ className?: string }>>;
 
+// Holds the time window (startTime-endTime key) last applied by the
+// impact-analysis table. Lives at module scope rather than in a useRef
+// because the table unmounts when the user switches to the lineage graph
+// tab (EntityLineageTab renders it as `null`), while the shared
+// useLineageStore time filter can be narrowed from the graph's header
+// (CustomControls rendered without onPageReset) meanwhile. A ref is
+// recreated on every mount and could not detect that cross-unmount change
+// on remount; this variable survives the unmount so the remounted table can
+// reset to page 1 instead of fetching past the narrowed result set.
+let appliedImpactTimeWindow: string | null = null;
+
 const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const { updateEntityData } = useLineageHandlers();
   const { selectedQuickFilters, setSelectedQuickFilters } = useLineageStore(
@@ -123,7 +127,10 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     }))
   );
 
-  const { lineageConfig } = useLineageStore();
+  const {
+    lineageConfig,
+    timeFilter: { startTime, endTime },
+  } = useLineageStore();
   const { fqn } = useFqn();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const { t } = useTranslation();
@@ -153,7 +160,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     handlePageChange,
     handlePagingChange,
     handlePageSizeChange,
-  } = usePaging(PAGE_SIZE_LARGE);
+  } = usePaging();
 
   const paginationInfoKeyRef = useRef<string | null>(null);
 
@@ -223,10 +230,49 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     );
   }, [setSelectedQuickFilters]);
 
-  // Any narrowing/widening of the result set (search term or quick filter)
-  // must re-fetch starting from page 1 of the new set, otherwise a stale
-  // `currentPage` can request a `from` offset past the narrowed result count
-  // and render an empty table (with no pager at the default page size).
+  // Any narrowing/widening of the result set (search term, quick filter, or
+  // node-depth change) must re-fetch starting from page 1 of the new set,
+  // otherwise a stale `currentPage` can request a `from` offset past the
+  // narrowed result count and render an empty table (with no pager at the
+  // default page size). The node-depth dropdown rewrites only the `depth`
+  // URL param (see CustomControls), so the reset on that path is wired here
+  // via an effect keyed on `nodeDepth`. Comparing against the previous depth
+  // keeps a URL deep-link to a specific page (e.g. `?depth=3&currentPage=2`)
+  // on its page, and ignores the new `handlePageChange` identity usePaging
+  // hands out on every page change — only a *change* of depth resets.
+  const previousNodeDepthRef = useRef(nodeDepth);
+  useEffect(() => {
+    if (previousNodeDepthRef.current === nodeDepth) {
+      return;
+    }
+    previousNodeDepthRef.current = nodeDepth;
+    handlePageChange(1);
+  }, [nodeDepth, handlePageChange]);
+
+  // A time-window change narrows/widens the result set just like a
+  // node-depth change, so it must likewise reset to page 1 to avoid a stale
+  // `currentPage` requesting a `from` offset past the narrowed count. The
+  // time filter lives in the shared useLineageStore and is editable from the
+  // lineage graph's header (CustomControls without onPageReset) while this
+  // table is unmounted, so the previously-applied window is read from the
+  // module-scope `appliedImpactTimeWindow` (which survives the unmount)
+  // rather than a plain null ref: a ref recreated on remount could not see
+  // the change. The genuine first mount (no window applied yet) keeps a URL
+  // deep-link on its page — mirroring the node-depth reset above.
+  const previousTimeWindowRef = useRef<string | null>(appliedImpactTimeWindow);
+  useEffect(() => {
+    const key = `${startTime ?? ''}-${endTime ?? ''}`;
+    if (previousTimeWindowRef.current === key) {
+      return;
+    }
+    const isFirstMount = previousTimeWindowRef.current === null;
+    previousTimeWindowRef.current = key;
+    appliedImpactTimeWindow = key;
+    if (!isFirstMount) {
+      handlePageChange(1);
+    }
+  }, [startTime, endTime, handlePageChange]);
+
   const handlePageReset = useCallback(() => {
     handlePageChange(1);
   }, [handlePageChange]);
@@ -456,18 +502,19 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         <div>{streamButtonGroup}</div>
 
         <Dropdown.Root>
-          <Button color="tertiary" data-testid="impact-on-dropdown" size="sm">
-            <div className="tw:flex tw:items-center tw:gap-1">
-              <TrendDownIcon className="tw:size-4" />
-              <Transi18next
-                i18nKey="label.impact-on-area"
-                renderElement={
-                  <span className="tw:ml-1 tw:text-brand-secondary" />
-                }
-                values={{ area: t(`label.${impactLevel}`) }}
-              />
-              <DropdownIcon className="tw:size-3" />
-            </div>
+          <Button
+            color="tertiary"
+            data-testid="impact-on-dropdown"
+            iconLeading={TrendDown01}
+            iconTrailing={ChevronDown}
+            size="sm">
+            <Transi18next
+              i18nKey="label.impact-on-area"
+              renderElement={
+                <span className="tw:ml-1 tw:text-brand-secondary" />
+              }
+              values={{ area: t(`label.${impactLevel}`) }}
+            />
           </Button>
           <Dropdown.Popover>
             <Dropdown.Menu
@@ -522,6 +569,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         queryFilter,
         columnFilter: columnFilterValue,
         direction: lineageDirection,
+        startTime,
+        endTime,
       });
 
       const upstreamEdges = map(res.upstreamEdges ?? [], (edge) => edge);
@@ -529,13 +578,13 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
       if (res.nodes) {
         const upstreamNodes = prepareUpstreamColumnLevelNodesFromUpstreamEdges(
           upstreamEdges,
-          res.nodes as unknown as Record<string, LineageNodeType>
+          res.nodes
         );
 
         const downstreamNodes =
           prepareDownstreamColumnLevelNodesFromDownstreamEdges(
             downstreamEdges,
-            res.nodes as unknown as Record<string, LineageNodeType>
+            res.nodes
           );
 
         setColumnLineageNodes(upstreamNodes, downstreamNodes);
@@ -557,6 +606,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         queryFilter,
         lineageDirection,
         columnFilterValue,
+        startTime,
+        endTime,
       });
       const shouldIncludePaginationInfo =
         paginationInfoKeyRef.current !== paginationInfoKey;
@@ -574,6 +625,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         query_filter: queryFilter,
         column_filter: columnFilterValue,
         include_pagination_info: shouldIncludePaginationInfo,
+        startTime,
+        endTime,
       });
 
       delete res.nodes[fqn];
@@ -635,6 +688,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     setLineagePagingInfo,
     setLoading,
     impactLevel,
+    startTime,
+    endTime,
   ]);
 
   // Table-level lineage: fetch on all dependencies
@@ -714,27 +769,33 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
 
   // Render function for column names with search highlighting and popover
   const renderName = useCallback(
-    (_: string, record: SearchSourceAlias) => (
-      <EntityPopOverCard
-        entityFQN={record.fullyQualifiedName ?? ''}
-        entityType={record.entityType ?? ''}>
-        <Link
-          to={getEntityLinkFromType(
-            record.fullyQualifiedName ?? '',
-            record.entityType as EntityType,
-            record
-          )}>
-          {renderHighlightedText(
-            highlightSearchText(getEntityName(record), searchValue)
-          )}
-        </Link>
-      </EntityPopOverCard>
-    ),
+    (_: string, record: LineageTableRow) => {
+      if ('fromEntity' in record) {
+        return null;
+      }
+
+      return (
+        <EntityPopOverCard
+          entityFQN={record.fullyQualifiedName ?? ''}
+          entityType={record.entityType ?? ''}>
+          <Link
+            to={getEntityLinkFromType(
+              record.fullyQualifiedName ?? '',
+              record.entityType as EntityType,
+              record
+            )}>
+            {renderHighlightedText(
+              highlightSearchText(getEntityName(record), searchValue)
+            )}
+          </Link>
+        </EntityPopOverCard>
+      );
+    },
     [searchValue]
   );
 
   // Define columns for table-level impact analysis
-  const tableColumns: ColumnsType<SearchSourceAlias> = useMemo(
+  const tableColumns: ColumnsType<LineageTableRow> = useMemo(
     () => [
       {
         title: t('label.name'),
@@ -755,8 +816,19 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         title: t('label.description'),
         dataIndex: 'description',
         key: 'description',
-        ellipsis: true,
-        render: (text: string) => <span>{isEmpty(text) ? NO_DATA : text}</span>,
+        render: (text: string, record: LineageTableRow) =>
+          isEmpty(text) ? (
+            NO_DATA
+          ) : (
+            <LineageTableDescription
+              description={text}
+              entityPath={getEntityLinkFromType(
+                'fromEntity' in record ? '' : record.fullyQualifiedName ?? '',
+                record.entityType as EntityType,
+                'fromEntity' in record ? undefined : record
+              )}
+            />
+          ),
       },
       {
         title: t('label.domain-plural'),
@@ -778,7 +850,12 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         dataIndex: 'owners',
         key: 'owners',
         render: (owners: EntityReference[]) => (
-          <Owner isCompactView={false} owners={owners} showLabel={false} />
+          <Owner
+            isCompactView={false}
+            labelVariant="cell"
+            owners={owners}
+            showLabel={false}
+          />
         ),
       },
       {
@@ -797,11 +874,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         title: t('label.tag-plural'),
         dataIndex: 'tags',
         key: 'tags',
-        render: (
-          tags: TagLabel[],
-          record: SearchedDataProps['data'][number]['_source'],
-          index: number
-        ) =>
+        render: (tags: TagLabel[], record: LineageTableRow, index: number) =>
           isEmpty(tags) ? (
             NO_DATA
           ) : (
@@ -823,11 +896,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         title: t('label.glossary-term-plural'),
         dataIndex: 'tags',
         key: 'glossary-terms',
-        render: (
-          tags: TagLabel[],
-          record: SearchedDataProps['data'][number]['_source'],
-          index: number
-        ) =>
+        render: (tags: TagLabel[], record: LineageTableRow, index: number) =>
           isEmpty(tags) ? (
             NO_DATA
           ) : (
@@ -868,7 +937,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   );
 
   // Define columns for column-level impact analysis
-  const columnImpactColumns: ColumnsType<SourceType> = useMemo(
+  const columnImpactColumns: ColumnsType<LineageTableRow> = useMemo(
     () => [
       {
         title: t('label.source'),
@@ -994,7 +1063,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
       isNumberBased: true,
       showPagination,
       onShowSizeChange: handlePageSizeChange,
-      pagesizeOptions: [PAGE_SIZE_BASE, PAGE_SIZE_MEDIUM, PAGE_SIZE_LARGE],
+      pagesizeOptions: LIST_PAGE_SIZE_OPTIONS,
       pagingHandler: (data: PagingHandlerParams) => {
         handlePageChange(data.currentPage);
       },
@@ -1024,6 +1093,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         <TableV2
           className="h-full"
           columns={columns}
+          containerClassName="tw:rounded-xl"
           customPaginationProps={pagingProps}
           dataSource={dataSource}
           defaultVisibleColumns={IMPACT_ANALYSIS_DEFAULT_VISIBLE_COLUMNS}
@@ -1032,7 +1102,11 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
           key={`lineage-table-${impactLevel}-${lineageDirection}-${nodeDepth}`}
           loading={loading}
           locale={{
-            emptyText: <NoDataPlaceholder size={SIZE.LARGE} />,
+            emptyText: (
+              <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                <NoDataPlaceholder data-testid="no-data-placeholder" />
+              </div>
+            ),
           }}
           pagination={false}
           rowKey={

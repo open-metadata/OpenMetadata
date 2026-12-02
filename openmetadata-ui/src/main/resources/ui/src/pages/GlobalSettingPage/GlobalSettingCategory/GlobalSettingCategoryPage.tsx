@@ -49,7 +49,6 @@ import {
 } from '../../../utils/RouterUtils';
 import { canCreateAnyServiceCategory } from '../../../utils/ServicePureUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-import '../global-setting-page.style.less';
 
 const GlobalSettingCategoryPage = () => {
   const { t } = useTranslation();
@@ -233,13 +232,14 @@ const GlobalSettingCategoryPage = () => {
           <Grid
             className={`layout-row layout-grid ${settingCategoryData?.key}`}
             style={{ ...getLayoutGutter(20, 20) }}>
-            {settingCategoryData?.items?.map((category) => (
+            {settingCategoryData?.items?.map((category, index) => (
               <Grid.Item
                 className="layout-column tw:col-span-24 tw:min-[576px]:col-span-24 tw:min-[768px]:col-span-12 tw:min-[992px]:col-span-8"
                 key={category?.key}>
                 <SettingItemCard
                   className="global-setting-card"
                   data={category}
+                  index={index}
                   onClick={handleSettingItemClick}
                 />
               </Grid.Item>

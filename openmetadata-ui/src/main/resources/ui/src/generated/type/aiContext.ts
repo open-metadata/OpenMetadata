@@ -115,6 +115,10 @@ export interface AIContext {
  */
 export interface KnowledgeItem {
     /**
+     * For a metric found by find_context, how many non-deleted variants (child metrics) it has.
+     */
+    childrenCount?: number;
+    /**
      * The definition, business rule, metric expression, or article body for this item. May be a
      * bounded lead excerpt when contentTruncated is true, or null when omitted to stay within
      * the context budget.
@@ -122,7 +126,8 @@ export interface KnowledgeItem {
     content?: string;
     /**
      * True when content is a lead excerpt or has been omitted to fit the context budget; fetch
-     * the full body via the get_knowledge_content tool using this item's fullyQualifiedName.
+     * the full body with get_entity_details using this item's fullyQualifiedName and
+     * include=["content"].
      */
     contentTruncated?:   boolean;
     displayName?:        string;
@@ -132,6 +137,10 @@ export interface KnowledgeItem {
      */
     id?:   string;
     name?: string;
+    /**
+     * For a metric found by find_context, the parent metric it is a variant of.
+     */
+    parent?: EntityReference;
     /**
      * True when read-time trust signals indicate this item may no longer reflect the asset it
      * is attached to (e.g. the asset changed after the knowledge was last updated, or the
@@ -149,6 +158,63 @@ export interface KnowledgeItem {
 }
 
 /**
+ * For a metric found by find_context, the parent metric it is a variant of.
+ *
+ * This schema defines the EntityReference type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
+ *
+ * Resolved first-class relationship type.
+ *
+ * Reference to the related glossary term.
+ *
+ * Reference (id, name, type) to the service the asset belongs to, when applicable.
+ */
+export interface EntityReference {
+    /**
+     * If true the entity referred to has been soft-deleted.
+     */
+    deleted?: boolean;
+    /**
+     * Optional description of entity.
+     */
+    description?: string;
+    /**
+     * Display Name that identifies this entity.
+     */
+    displayName?: string;
+    /**
+     * Fully qualified name of the entity instance. For entities such as tables, databases
+     * fullyQualifiedName is returned in this field. For entities that don't have name hierarchy
+     * such as `user` and `team` this will be same as the `name` field.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Link to the entity resource.
+     */
+    href?: string;
+    /**
+     * Unique identifier that identifies an entity instance.
+     */
+    id: string;
+    /**
+     * If true the relationship indicated by this entity reference is inherited from the parent
+     * entity.
+     */
+    inherited?: boolean;
+    /**
+     * Name of the entity instance.
+     */
+    name?: string;
+    /**
+     * Entity type/class name - Examples: `database`, `table`, `metrics`, `databaseService`,
+     * `dashboardService`...
+     */
+    type: string;
+}
+
+/**
  * The entity type of the knowledge item.
  */
 export enum Type {
@@ -161,9 +227,9 @@ export enum Type {
 /**
  * Type-specific structural context for the asset.
  *
- * Type-specific structural context, selected by the asset's entity type. Metrics carry both
- * their generic expression/source-assets context and conceptContext. New asset types are
- * added as optional sub-contexts without breaking existing consumers.
+ * Type-specific structural context, selected by the asset's entity type. Metrics carry
+ * their generic expression, semantic fields and source assets alongside conceptContext. New
+ * asset types are added as optional sub-contexts without breaking existing consumers.
  */
 export interface AssetContext {
     conceptContext?: ConceptContext;
@@ -183,6 +249,15 @@ export interface ConceptContext {
     bindings?:   ConceptBinding[];
     definition?: string;
     evidence?:   ConceptEvidence[];
+    /**
+     * Metrics only: the SQL conditions the metric is defined under, each to be applied with the
+     * definition. The number is wrong without them.
+     */
+    filters?: string[];
+    /**
+     * Metrics only: the time grain the metric is reported at (DAY, MONTH, ...).
+     */
+    granularity?: string;
     /**
      * Applied or related metrics with their expressions, sharing the envelope's knowledge
      * budget.
@@ -205,6 +280,11 @@ export interface ConceptContext {
      * the 500-candidate scan cap stopped counting early.
      */
     truncated?: boolean;
+    /**
+     * Metrics only: the unit the value is measured in. The custom unit when unitOfMeasurement
+     * is OTHER, otherwise the unitOfMeasurement value.
+     */
+    unit?: string;
 }
 
 /**
@@ -372,61 +452,6 @@ export enum Provenance {
 }
 
 /**
- * Resolved first-class relationship type.
- *
- * This schema defines the EntityReference type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
- *
- * Reference to the related glossary term.
- *
- * Reference (id, name, type) to the service the asset belongs to, when applicable.
- */
-export interface EntityReference {
-    /**
-     * If true the entity referred to has been soft-deleted.
-     */
-    deleted?: boolean;
-    /**
-     * Optional description of entity.
-     */
-    description?: string;
-    /**
-     * Display Name that identifies this entity.
-     */
-    displayName?: string;
-    /**
-     * Fully qualified name of the entity instance. For entities such as tables, databases
-     * fullyQualifiedName is returned in this field. For entities that don't have name hierarchy
-     * such as `user` and `team` this will be same as the `name` field.
-     */
-    fullyQualifiedName?: string;
-    /**
-     * Link to the entity resource.
-     */
-    href?: string;
-    /**
-     * Unique identifier that identifies an entity instance.
-     */
-    id: string;
-    /**
-     * If true the relationship indicated by this entity reference is inherited from the parent
-     * entity.
-     */
-    inherited?: boolean;
-    /**
-     * Name of the entity instance.
-     */
-    name?: string;
-    /**
-     * Entity type/class name - Examples: `database`, `table`, `metrics`, `databaseService`,
-     * `dashboardService`...
-     */
-    type: string;
-}
-
-/**
  * Approval status of this relation edge.
  *
  * General lifecycle stage for entities that reference this vocabulary. Specialized entities
@@ -474,11 +499,71 @@ export interface GenericAssetContext {
      * DDL, stored-procedure code, or query text backing this asset, when available.
      */
     definition?: string;
+    /**
+     * Dimensions available when slicing a metric. Omitted when the metric declares none.
+     */
+    dimensions?: MetricDimension[];
     fields?:     FieldContext[];
+    /**
+     * Non-blank SQL conditions defining a metric. Every condition applies together with the
+     * definition; render as one AND conjunction.
+     */
+    filters?: string[];
+    /**
+     * Measures and their aggregations used by a metric. Omitted when the metric declares none.
+     */
+    measures?: MetricMeasure[];
+    /**
+     * Distinct related metric FQNs already admitted to the visible, bounded concept metrics
+     * list. References only, without duplicating their content.
+     */
+    relatedMetrics?: string[];
+    /**
+     * True when metric dimensions, measures, related FQNs or the complete filter group were
+     * omitted to fit the shared knowledge budget or the existing 50-item limit. Retained
+     * entries are complete; a filter group is kept in full or omitted in full. Fetch the metric
+     * entity for complete semantic declarations. The conceptContext contract and default
+     * concept Markdown are unchanged.
+     */
+    semanticFieldsTruncated?: boolean;
     /**
      * Fully qualified names of upstream assets, when known.
      */
     sourceAssets?: string[];
+}
+
+/**
+ * A dimension associated with a metric from a semantic layer.
+ */
+export interface MetricDimension {
+    /**
+     * Description of the dimension.
+     */
+    description?: string;
+    /**
+     * Expression used to compute the dimension.
+     */
+    expression?: string;
+    /**
+     * Fully qualified name of the dimension, in the format 'metricFQN.dimension.<name>'.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Name of the dimension.
+     */
+    name: string;
+    /**
+     * Type of the dimension.
+     */
+    type?: DimensionType;
+}
+
+/**
+ * Type of the dimension.
+ */
+export enum DimensionType {
+    Categorical = "CATEGORICAL",
+    Time = "TIME",
 }
 
 /**
@@ -505,6 +590,32 @@ export interface FieldContext {
      */
     glossaryTerms?: KnowledgeItem[];
     name?:          string;
+}
+
+/**
+ * A measure associated with a metric from a semantic layer.
+ */
+export interface MetricMeasure {
+    /**
+     * Aggregation function for the measure (e.g., sum, count, average).
+     */
+    aggregation?: string;
+    /**
+     * Description of the measure.
+     */
+    description?: string;
+    /**
+     * Expression used to compute the measure.
+     */
+    expression?: string;
+    /**
+     * Fully qualified name of the measure, in the format 'metricFQN.measure.<name>'.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Name of the measure.
+     */
+    name: string;
 }
 
 /**
@@ -631,11 +742,22 @@ export interface TableData {
     /**
      * List of local column names (not fully qualified column names) of the table.
      */
-    columns?: string[];
+    columns?:         string[];
+    executionSource?: TableExecutionSource;
     /**
      * Data for multiple rows of the table.
      */
     rows?: Array<any[]>;
+}
+
+/**
+ * Physical execution target.
+ */
+export interface TableExecutionSource {
+    databaseName: string;
+    schemaName:   string;
+    shardDate?:   Date;
+    tableName:    string;
 }
 
 /**

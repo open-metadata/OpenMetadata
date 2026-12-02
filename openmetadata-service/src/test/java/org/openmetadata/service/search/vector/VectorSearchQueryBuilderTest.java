@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1019,10 +1020,11 @@ class VectorSearchQueryBuilderTest {
   }
 
   @Test
-  void testNativeESQueryClampsNumCandidatesOnIntOverflow() throws Exception {
+  void testNativeESQueryClampsNumCandidatesToEngineMax() throws Exception {
     float[] vector = {0.1f, 0.2f};
 
-    // k * multiplier > Integer.MAX_VALUE → must clamp, never emit a negative value.
+    // k * multiplier > Integer.MAX_VALUE → must clamp to the engine max, never emit a
+    // negative or oversized value.
     String query =
         VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, 1_000_000, Map.of(), 100_000);
 
@@ -1031,7 +1033,65 @@ class VectorSearchQueryBuilderTest {
 
     assertTrue(numCandidates > 0, "num_candidates must be positive even on overflow");
     assertEquals(
-        Integer.MAX_VALUE, numCandidates, "num_candidates must clamp to Integer.MAX_VALUE");
+        VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+        numCandidates,
+        "num_candidates must clamp to Elasticsearch's engine maximum of 10,000");
+  }
+
+  @Test
+  void testNativeESQueryNumCandidatesClampedAtAdvertisedMaxK() throws Exception {
+    float[] vector = {0.1f};
+
+    // The REST resource and MCP tool both advertise MAX_K = 10,000. With the default
+    // multiplier of 2, k=10,000 would produce num_candidates=20,000 which Elasticsearch
+    // rejects with a 400. The clamp must bring it down to 10,000.
+    String query = VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, 10_000, Map.of());
+
+    JsonNode root = MAPPER.readTree(query);
+    assertEquals(
+        VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+        root.get("knn").get("num_candidates").asInt(),
+        "k=10,000 with default multiplier 2 must clamp num_candidates to 10,000, not 20,000");
+    assertEquals(10_000, root.get("knn").get("k").asInt(), "k itself must not be clamped");
+  }
+
+  @Test
+  void testNativeESQueryNumCandidatesClampedWithHighMultiplier() throws Exception {
+    float[] vector = {0.1f};
+
+    // A high multiplier must also be clamped: k=100, multiplier=200 → 20,000 → 10,000.
+    String query = VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, 100, Map.of(), 200);
+
+    JsonNode root = MAPPER.readTree(query);
+    assertEquals(
+        VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+        root.get("knn").get("num_candidates").asInt(),
+        "k=100 with multiplier 200 produces 20,000 which must clamp to 10,000");
+  }
+
+  @Test
+  void testNativeESQueryNumCandidatesNeverExceedsEngineMaxForAnyAdmittedK() throws Exception {
+    float[] vector = {0.1f};
+
+    // Exhaustively verify that no admitted k (1..10,000) with any reasonable multiplier
+    // can produce num_candidates above the engine cap.
+    int[] multipliers = {1, 2, 3, 5, 10, 50, 100};
+    for (int k = 1; k <= 10_000; k += 73) {
+      for (int multiplier : multipliers) {
+        String query =
+            VectorSearchQueryBuilder.buildNativeESQuery(vector, 10, 0, k, Map.of(), multiplier);
+        int numCandidates = MAPPER.readTree(query).get("knn").get("num_candidates").asInt();
+        assertTrue(
+            numCandidates <= VectorSearchQueryBuilder.ES_MAX_KNN_NUM_CANDIDATES,
+            "num_candidates="
+                + numCandidates
+                + " exceeds engine max for k="
+                + k
+                + " multiplier="
+                + multiplier);
+        assertTrue(numCandidates >= 100, "num_candidates must be at least 100");
+      }
+    }
   }
 
   @Test
@@ -1503,5 +1563,96 @@ class VectorSearchQueryBuilderTest {
     JsonNode clause = memoryVisibilityClause(MAPPER.readTree(query));
     assertNotNull(clause, "the ES query path must enforce memory visibility too");
     assertTrue(clause.toString().contains(MemoryVisibility.ENTITY.value()));
+  }
+
+  private static final float[] CLAUSE_VECTOR = {0.25f, -0.5f};
+  private static final ObjectMapper CLAUSE_MAPPER = new ObjectMapper();
+
+  private static VectorSearchParameters clauseParameters(int k, double threshold) {
+    return new VectorSearchParameters(
+        null, Map.of("entityType", List.of("table")), 0, 0, k, threshold, null, null, null);
+  }
+
+  @Test
+  void openSearchClause_isTheQueryWithIgnoreUnmapped() throws Exception {
+    JsonNode radial =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(50, 0.625), Set.of()))
+            .path("knn")
+            .path("embedding");
+
+    assertTrue(radial.path("ignore_unmapped").asBoolean());
+    assertEquals(0.625, radial.path("min_score").asDouble(), 1e-9);
+    assertTrue(radial.path("k").isMissingNode(), "radial search takes no k");
+    assertEquals(
+        CLAUSE_MAPPER.readTree(
+            VectorSearchQueryBuilder.buildQuery(
+                CLAUSE_VECTOR, clauseParameters(50, 0.625), Set.of())),
+        removeIgnoreUnmapped(radial.deepCopy()),
+        "the clause is the existing query plus one flag");
+
+    JsonNode topK =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(50, 0), Set.of()))
+            .path("knn")
+            .path("embedding");
+    assertEquals(50, topK.path("k").asInt());
+    assertTrue(topK.path("min_score").isMissingNode());
+  }
+
+  private static JsonNode removeIgnoreUnmapped(JsonNode embedding) {
+    ((ObjectNode) embedding).remove("ignore_unmapped");
+    return CLAUSE_MAPPER
+        .createObjectNode()
+        .set("knn", CLAUSE_MAPPER.createObjectNode().set("embedding", embedding));
+  }
+
+  @Test
+  void elasticsearchClause_convertsTheThresholdToTheRawCosine() throws Exception {
+    JsonNode knn =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(500, 0.625), 2, Set.of()))
+            .path("knn");
+
+    assertEquals("embedding", knn.path("field").asText());
+    assertEquals(500, knn.path("k").asInt());
+    assertEquals(1000, knn.path("num_candidates").asInt());
+    assertEquals(0.25, knn.path("similarity").asDouble(), 1e-9);
+    JsonNode must = knn.path("filter").path("bool").path("must");
+    assertEquals(false, must.get(0).path("term").path("deleted").asBoolean(true));
+    assertEquals("table", must.findValue("entityType").asText());
+    assertFalse(knn.path("filter").path("bool").path("filter").isMissingNode(), "visibility rule");
+  }
+
+  @Test
+  void elasticsearchClause_withoutAThresholdHasNoSimilarityAndCapsK() throws Exception {
+    JsonNode knn =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(20_000, 0), 2, Set.of()))
+            .path("knn");
+
+    assertTrue(knn.path("similarity").isMissingNode());
+    assertEquals(10_000, knn.path("k").asInt());
+    assertEquals(10_000, knn.path("num_candidates").asInt());
+  }
+
+  @Test
+  void elasticsearchClause_numCandidatesIsAtLeastOneHundred() throws Exception {
+    JsonNode knn =
+        CLAUSE_MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQueryClause(
+                    CLAUSE_VECTOR, clauseParameters(10, 0), 2, Set.of()))
+            .path("knn");
+
+    assertEquals(100, knn.path("num_candidates").asInt());
   }
 }
