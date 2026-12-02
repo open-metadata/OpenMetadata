@@ -10,7 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { EntityTabs } from '../../enums/entity.enum';
 import DatabaseSchemaVersionPage from './DatabaseSchemaVersionPage';
 import {
   CUSTOM_PROPERTY_TABLE,
@@ -175,6 +177,10 @@ jest.mock('../../components/common/EntityDescription/Description', () =>
   jest.fn().mockImplementation(() => <div>description</div>)
 );
 
+afterEach(() => {
+  (useParams as jest.Mock).mockReturnValue(MOCK_PARAMS);
+});
+
 describe('DatabaseSchemaVersionPage', () => {
   it('should render all necessary components', async () => {
     await act(async () => {
@@ -196,5 +202,23 @@ describe('DatabaseSchemaVersionPage', () => {
     });
 
     expect(screen.getByText(ERROR_PLACEHOLDER)).toBeInTheDocument();
+  });
+
+  it('should follow the tab route param when it changes without a remount', async () => {
+    (useParams as jest.Mock).mockReturnValue({
+      ...MOCK_PARAMS,
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+    const { rerender } = render(<DatabaseSchemaVersionPage />);
+
+    expect(await screen.findByText(CUSTOM_PROPERTY_TABLE)).toBeInTheDocument();
+
+    (useParams as jest.Mock).mockReturnValue(MOCK_PARAMS);
+    rerender(<DatabaseSchemaVersionPage />);
+
+    expect(await screen.findByText(SCHEMA_TABLE_TAB)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('tabpanel')).queryByText(CUSTOM_PROPERTY_TABLE)
+    ).not.toBeInTheDocument();
   });
 });
