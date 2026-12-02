@@ -8,7 +8,11 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-"""Paired DEBUG timing markers scoped to auto-classification execution."""
+"""Paired DEBUG timing markers scoped to auto-classification execution.
+
+These records are a short-term measure for auto-classification. The intent is to
+replace them with structured stage logging shared across ingestion workflows.
+"""
 
 import logging
 from collections.abc import Iterator
