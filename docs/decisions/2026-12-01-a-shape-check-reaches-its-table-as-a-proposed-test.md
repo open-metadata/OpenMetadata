@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted that comes back and a hard delete, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read)
+- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, and a hard delete, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read)
 - **Related:** ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered (the checks that are compiled), ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint (the rules a suggestion task of a fixed shape follows)
 
 ## Context
