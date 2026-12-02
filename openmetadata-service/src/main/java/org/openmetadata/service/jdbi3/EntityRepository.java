@@ -3167,11 +3167,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private static JsonNode readCursorJson(String decodedCursor) {
+    JsonNode cursor;
     try {
-      return JsonUtils.readTree(decodedCursor);
+      cursor = JsonUtils.readTree(decodedCursor);
     } catch (JsonParsingException e) {
       throw new BadCursorException(INVALID_CURSOR);
     }
+    return cursor;
   }
 
   private static String cursorText(JsonNode value) {
