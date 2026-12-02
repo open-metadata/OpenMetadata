@@ -1727,6 +1727,24 @@ public interface CoreRelationshipDAOs {
         @Bind("toEntity") String toEntity,
         @Bind("relation") int relation);
 
+    /**
+     * Locking counterpart of {@link #findFrom(UUID, String, int)}. The {@code FOR UPDATE} read is a
+     * current read that bypasses the transaction's consistent-read snapshot (under MySQL REPEATABLE
+     * READ a plain {@code findFrom} would keep returning the snapshot anchored at the transaction's
+     * first read, even after a {@code FOR UPDATE} row lock on the parent entity), so a locked
+     * read-modify-write sees the latest committed edges and serializes against concurrent edge
+     * writers. Must run inside an enclosing transaction.
+     */
+    @SqlQuery(
+        "SELECT fromId, fromEntity, json FROM entity_relationship "
+            + "WHERE toId = :toId AND toEntity = :toEntity AND relation = :relation "
+            + "AND deleted = FALSE FOR UPDATE")
+    @RegisterRowMapper(FromRelationshipMapper.class)
+    List<EntityRelationshipRecord> findFromForUpdate(
+        @BindUUID("toId") UUID toId,
+        @Bind("toEntity") String toEntity,
+        @Bind("relation") int relation);
+
     // Fetch relationships for specific relation types (TO direction: others -> entity)
     // Used for owners, followers, domains, dataProducts, reviewers
     @SqlQuery(
