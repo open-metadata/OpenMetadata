@@ -550,7 +550,7 @@ class RestSource(ApiServiceSource):
         """
         Pick the schema from an OpenAPI 3.0 `content` map. Prefer `application/json`,
         then any JSON media type (`+json`, charset params), then any media type with a
-        schema, since springdoc labels everything `*/*` by default.
+        schema, since springdoc labels response content `*/*` by default.
         """
         content = content or {}
         json_types = [media_type for media_type in content if "json" in media_type.split(";")[0].lower()]
