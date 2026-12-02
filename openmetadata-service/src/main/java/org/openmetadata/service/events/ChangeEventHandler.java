@@ -113,7 +113,8 @@ public class ChangeEventHandler implements EventHandler {
         .withImpersonatedBy(changeEvent.getImpersonatedBy())
         .withTimestamp(changeEvent.getTimestamp())
         .withChangeDescription(changeEvent.getChangeDescription())
-        .withCurrentVersion(changeEvent.getCurrentVersion());
+        .withCurrentVersion(changeEvent.getCurrentVersion())
+        .withPreviousVersion(changeEvent.getPreviousVersion());
   }
 
   public void close() {
