@@ -31,10 +31,10 @@ const MountCounter = () => {
   return <div data-testid="oss-page" />;
 };
 
-const renderInRoute = (store: RouteActivationStore) =>
+const renderInRoute = (store: RouteActivationStore, path?: string) =>
   render(
     <RouteActivationProvider store={store}>
-      <LiveRefreshBoundary>
+      <LiveRefreshBoundary path={path}>
         <MountCounter />
       </LiveRefreshBoundary>
     </RouteActivationProvider>
@@ -80,5 +80,36 @@ describe('LiveRefreshBoundary', () => {
     act(() => store.markAllRoutesDirty());
 
     expect(mountCount).toBe(2);
+  });
+
+  it('remounts a non-cacheable route listening to an explicit path when that path is marked dirty', () => {
+    const store = createRouteActivationStore();
+    renderInRoute(store, ROUTE);
+
+    expect(mountCount).toBe(1);
+
+    act(() => store.markRouteDirty(ROUTE));
+
+    expect(mountCount).toBe(2);
+  });
+
+  it('does not remount a non-cacheable route without an explicit path', () => {
+    const store = createRouteActivationStore();
+    renderInRoute(store);
+
+    act(() => store.markRouteDirty(ROUTE));
+
+    expect(mountCount).toBe(1);
+  });
+
+  it('does not remount a hidden cached page listening to a path another route marks dirty', () => {
+    const store = createRouteActivationStore();
+    store.setActivePath(ROUTE);
+    renderInRoute(store);
+    store.setActivePath(undefined);
+
+    act(() => store.markRouteDirty(ROUTE));
+
+    expect(mountCount).toBe(1);
   });
 });

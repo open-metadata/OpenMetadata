@@ -24,7 +24,10 @@ import { useRouteActivation } from '../context/useRouteActivation';
  * <p>Plain navigate-back / tab-focus does NOT remount — keep-alive deliberately preserves the
  * page's state (scroll, filters); only an actual change (or reconnect catch-up) reloads it.
  */
-export const LiveRefreshBoundary = ({ children }: PropsWithChildren) => {
+export const LiveRefreshBoundary = ({
+  children,
+  path,
+}: PropsWithChildren<{ path?: string }>) => {
   const [reloadKey, setReloadKey] = useState(0);
 
   useRouteActivation(
@@ -33,7 +36,7 @@ export const LiveRefreshBoundary = ({ children }: PropsWithChildren) => {
         setReloadKey((key) => key + 1);
       }
     },
-    { revalidateOnFocus: false }
+    { path, revalidateOnFocus: false }
   );
 
   return <React.Fragment key={reloadKey}>{children}</React.Fragment>;

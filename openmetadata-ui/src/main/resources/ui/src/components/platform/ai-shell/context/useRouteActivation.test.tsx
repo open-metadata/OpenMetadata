@@ -60,8 +60,9 @@ describe('useRouteActivation reason branch', () => {
     const onActivate = jest.fn();
     renderRouteActivation(store, onActivate);
 
-    // Marked dirty while the page is not the active route: no immediate fire.
+    // Marked dirty while another route is active: no immediate fire.
     act(() => {
+      store.setActivePath('/other');
       store.markRouteDirty(PATH);
     });
 

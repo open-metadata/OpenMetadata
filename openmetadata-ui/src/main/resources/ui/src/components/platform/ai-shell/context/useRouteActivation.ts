@@ -24,7 +24,9 @@ export interface UseRouteActivationOptions {
   /**
    * The host cacheable route path. Defaults to the path that was active when the hook
    * first ran — which, inside the keep-alive container, is always the page's own path
-   * (a page is only mounted once it has become active). Pass explicitly in tests.
+   * (a page is only mounted once it has become active). Pass it explicitly from a
+   * non-cacheable route (one with a dynamic segment) so it listens to the cacheable
+   * path the invalidation registry marks dirty.
    */
   path?: string;
 }
@@ -57,6 +59,13 @@ export const useRouteActivation = (
   // Capture the host path once. At first render the page is the active route, so the
   // store's active path is this page's path (unless explicitly provided).
   const pathRef = useRef<string | undefined>(undefined);
+  // A route with a dynamic segment is never kept alive: it renders through the fallback
+  // <Routes>, so no path is active while it is mounted, and it unmounts as soon as it is
+  // left. Such a page is therefore visible for as long as no cacheable path takes over.
+  const renderedOutsideCacheRef = useRef<boolean | undefined>(undefined);
+  if (renderedOutsideCacheRef.current === undefined) {
+    renderedOutsideCacheRef.current = store?.getActivePath() === undefined;
+  }
   if (pathRef.current === undefined) {
     pathRef.current = options?.path ?? store?.getActivePath();
   }
@@ -83,11 +92,20 @@ export const useRouteActivation = (
       mountedAtRef.current != null &&
       Date.now() - mountedAtRef.current > maxAgeMs;
 
+    const isVisible = () => {
+      const activePath = store.getActivePath();
+
+      return (
+        activePath === path ||
+        (renderedOutsideCacheRef.current === true && activePath === undefined)
+      );
+    };
+
     const handle = () => {
       const epoch = store.getActivationEpoch(path);
       const focus = store.getFocusEpoch();
       const dirty = store.getDirtyVersion(path);
-      const isActive = store.getActivePath() === path;
+      const isActive = isVisible();
       const becameDirty = dirty !== lastDirty;
 
       // Re-activation (hidden→visible) — always revalidate. A pending dirty signal or

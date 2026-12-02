@@ -93,7 +93,9 @@ export const observabilityModule: AppModule = {
     {
       path: OBSERVABILITY_ROUTES.OBSERVABILITY_DATA_QUALITY_BASE,
       // LiveRefreshBoundary reloads the page when a testCase/testSuite change
-      // arrives (registry → markRouteDirty) without remounting the layout.
+      // arrives (registry → markRouteDirty) without remounting the layout. The
+      // tab routes below have dynamic segments, so they are never cached and
+      // listen to this base path, the one the registry marks dirty.
       element: (
         <ObservabilityLayout>
           <LiveRefreshBoundary>
@@ -107,7 +109,8 @@ export const observabilityModule: AppModule = {
       path: OBSERVABILITY_ROUTES.OBSERVABILITY_DATA_QUALITY_SUB_TAB,
       element: (
         <ObservabilityLayout>
-          <LiveRefreshBoundary>
+          <LiveRefreshBoundary
+            path={OBSERVABILITY_ROUTES.OBSERVABILITY_DATA_QUALITY_BASE}>
             <DataQualityPage />
           </LiveRefreshBoundary>
         </ObservabilityLayout>
@@ -118,7 +121,8 @@ export const observabilityModule: AppModule = {
       path: OBSERVABILITY_ROUTES.OBSERVABILITY_DATA_QUALITY,
       element: (
         <ObservabilityLayout>
-          <LiveRefreshBoundary>
+          <LiveRefreshBoundary
+            path={OBSERVABILITY_ROUTES.OBSERVABILITY_DATA_QUALITY_BASE}>
             <DataQualityPage />
           </LiveRefreshBoundary>
         </ObservabilityLayout>
