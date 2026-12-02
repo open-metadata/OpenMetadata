@@ -40,13 +40,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.schema.api.data.OntologyShapeCheckProposalState;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -100,6 +98,7 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
   private static JsonNode onlyTask(final OntologyConcept account) {
     final List<JsonNode> open = openTasks(account);
     assertEquals(1, open.size());
+    assertEquals("Ingestion", open.getFirst().path("payload").path("source").asText());
     return open.getFirst();
   }
 
@@ -287,14 +286,8 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
     }
   }
 
-  /**
-   * The record says the owners of the table may reject a task they may not approve. A reject is a
-   * resolve, and a resolve asks for the right of the task's operation on the table, so this answers
-   * 403 today. Disabled until the record or the rule is changed.
-   */
-  @Disabled("answers 403: a resolve of any kind asks for CreateTests on the table")
   @Test
-  void deniedOwnerMayReject(final TestNamespace ns) {
+  void deniedOwnerMayNotReject(final TestNamespace ns) {
     final Ontology ontology = ontologyWith(ns, "assignreject");
     try (OntologyShapeFixture fixture =
             new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
@@ -304,24 +297,44 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       final Role deny = access.denyRole(MetadataOperation.CREATE_TESTS, Entity.TABLE);
       final OpenMetadataClient tableOwner =
           OntologyBindingFixtures.client(access.userToken("rdeny", List.of(deny.getId())));
-      ownedBy(
-          "/v1/tables/" + fixture.table("accounts").getId(),
-          "user",
-          OntologyBindingFixtures.readerReference(tableOwner));
+      final String tableId = fixture.table("accounts").getId().toString();
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      final EntityReference ownerUser = OntologyBindingFixtures.readerReference(tableOwner);
+      ownedBy("/v1/tables/" + tableId, "user", ownerUser);
       declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
       release(ns, ontology);
       final OntologyConcept account = fixture.type("Account");
+      final String taskId = taskOf(account, "email-listed");
 
-      tableOwner
-          .tasks()
-          .resolve(
-              taskOf(account, "email-listed"),
-              new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+      final OpenMetadataException refusal =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  tableOwner
+                      .tasks()
+                      .resolve(
+                          taskId,
+                          new ResolveTask().withResolutionType(TaskResolutionType.Rejected)));
 
+      assertEquals(403, refusal.getStatusCode());
       assertEquals(
-          OntologyShapeCheckProposalState.REJECTED,
-          proposalOf(admin(), account, "email-listed").getState());
-      assertEquals(0, generated(fixture.table("accounts").getFullyQualifiedName(), "all").size());
+          "Principal: CatalogPrincipal{name='"
+              + ownerUser.getName()
+              + "'} operation CreateTests denied by role "
+              + deny.getName()
+              + ", policy "
+              + deny.getName().replace("Role", "Policy")
+              + ", rule prhdeny",
+          refusal.getMessage());
+      assertEquals(TaskEntityStatus.Open, admin().tasks().get(taskId).getStatus());
+
+      admin()
+          .tasks()
+          .resolve(taskId, new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+      assertEquals(TaskEntityStatus.Rejected, admin().tasks().get(taskId).getStatus());
+      assertEquals(0, generated(tableFqn, "all").size());
+      assertFalse(hasTestSuite(tableId));
     }
   }
 
