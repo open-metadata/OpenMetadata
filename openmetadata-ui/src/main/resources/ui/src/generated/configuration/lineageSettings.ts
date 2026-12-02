@@ -15,6 +15,10 @@
  */
 export interface LineageSettings {
     /**
+     * Architecture layers in order, from the layer data enters to the last one.
+     */
+    architectureLayers?: ArchitectureLayer[];
+    /**
      * DownStream Depth for Lineage.
      */
     downstreamDepth: number;
@@ -34,6 +38,27 @@ export interface LineageSettings {
      * Upstream Depth for Lineage.
      */
     upstreamDepth: number;
+}
+
+/**
+ * An architecture layer, such as bronze, silver or gold. An asset belongs to the first
+ * layer, in layer order, with a pattern that matches its fully qualified name. See
+ * ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups.
+ */
+export interface ArchitectureLayer {
+    /**
+     * Colour of the layer on the lineage canvas, as #rrggbb.
+     */
+    color?: string;
+    /**
+     * Glob patterns matched against an asset's whole fully qualified name, ignoring case. `*`
+     * matches any run of characters, dots included; `?` matches one character.
+     */
+    fqnPatterns: string[];
+    /**
+     * Name of the layer, unique among the layers.
+     */
+    name: string;
 }
 
 /**
@@ -106,6 +131,7 @@ export interface GraphPerformanceConfig {
  * Lineage Layers
  */
 export enum LineageLayer {
+    ArchitectureLayer = "ArchitectureLayer",
     ColumnLevelLineage = "ColumnLevelLineage",
     DataObservability = "DataObservability",
     EntityLineage = "EntityLineage",
