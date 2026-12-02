@@ -37,8 +37,9 @@ const ISO_DURATION_REGEX =
   /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(\d+H)?(\d+M)?(\d+S)?)?$/;
 
 // Amounts in any locale's words, e.g. "1 year, 6 months", "1 Jahr und 6 Monate" or "30日、6ヶ月".
-const DURATION_UNIT = '\\d+\\s*\\p{L}+';
-const DURATION_SEPARATOR = '[\\s,、，]+(\\p{L}+\\s+)?';
+const UNIT_WORD = '\\p{L}[\\p{L}\\p{M}]*';
+const DURATION_UNIT = `\\d+\\s*${UNIT_WORD}`;
+const DURATION_SEPARATOR = `[\\s,、，]+(${UNIT_WORD}\\s+)?`;
 const PLAIN_DURATION_REGEX = new RegExp(
   `^${DURATION_UNIT}(${DURATION_SEPARATOR}${DURATION_UNIT})*$`,
   'u'
