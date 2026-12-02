@@ -151,6 +151,34 @@ class TaskAssigneeCleanupConcurrentEdgeEditIT {
             + "handed to the asset's owners, not left with zero assignees");
   }
 
+  @Test
+  void keepsAnAssigneeCreatedAfterTheDeleteSnapshot(TestNamespace ns) throws Exception {
+    User owner = createUser(ns, "owner");
+    User deletedUser = createUser(ns, "delu");
+    Glossary glossary = createGlossaryOwnedBy(ns, owner);
+    Task task = createTask(ns, glossary, List.of(deletedUser.getFullyQualifiedName()));
+
+    Handle writer = holdRow("task_entity", task.getId().toString());
+    CompletableFuture<?> hardDelete;
+    User newAssignee;
+    try {
+      hardDelete = async(() -> hardDeleteUser(deletedUser.getId()));
+      awaitBlocked(hardDelete, 1, List.of("task_entity"));
+      newAssignee = createUser(ns, "newu");
+      insertAssignedToEdge(writer, newAssignee.getId(), task.getId());
+      writer.commit();
+    } finally {
+      release(writer);
+    }
+    hardDelete.get(COMPLETE_WITHIN.toSeconds(), TimeUnit.SECONDS);
+
+    Task after =
+        SdkClients.adminClient()
+            .tasks()
+            .get(task.getId().toString(), TaskRepository.FIELD_ASSIGNEES);
+    assertEquals(List.of(newAssignee.getId()), extractIds(after.getAssignees()));
+  }
+
   private User createUser(TestNamespace ns, String label) {
     String name = label + ns.uniqueShortId();
     CreateUser create = new CreateUser().withName(name).withEmail(name + "@test.om.org");
@@ -201,8 +229,11 @@ class TaskAssigneeCleanupConcurrentEdgeEditIT {
   }
 
   private static void release(Handle holder) {
-    holder.rollback();
-    holder.close();
+    try (holder) {
+      if (holder.isInTransaction()) {
+        holder.rollback();
+      }
+    }
   }
 
   private static CompletableFuture<?> async(Runnable request) {
@@ -222,11 +253,27 @@ class TaskAssigneeCleanupConcurrentEdgeEditIT {
                     .execute());
   }
 
+  private static void insertAssignedToEdge(Handle writer, UUID fromId, UUID toId) {
+    writer
+        .createUpdate(
+            """
+            INSERT INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation)
+            VALUES (:fromId, :toId, :fromEntity, :toEntity, :relation)
+            """)
+        .bind("fromId", fromId.toString())
+        .bind("toId", toId.toString())
+        .bind("fromEntity", Entity.USER)
+        .bind("toEntity", Entity.TASK)
+        .bind("relation", Relationship.ASSIGNED_TO.ordinal())
+        .execute();
+  }
+
   private static void awaitBlocked(CompletableFuture<?> request, int waiters, List<String> tables) {
     Awaitility.await("request done or %d statements waiting on a row lock".formatted(waiters))
         .pollInterval(Duration.ofMillis(50))
         .atMost(BLOCKED_WITHIN)
         .until(() -> request.isDone() || lockWaiters(tables) >= waiters);
+    assertFalse(request.isDone(), "the delete must wait for the task row lock");
   }
 
   private static long lockWaiters(List<String> tables) {

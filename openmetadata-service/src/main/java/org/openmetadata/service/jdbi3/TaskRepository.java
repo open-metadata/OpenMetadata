@@ -29,6 +29,8 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -114,6 +116,9 @@ public class TaskRepository extends EntityRepository<Task> {
   public static final String COLLECTION_PATH = "/v1/tasks";
   private static final String NO_MATCH_DOMAIN_ID = "'00000000-0000-0000-0000-000000000000'";
   public static final String FIELD_ASSIGNEES = "assignees";
+  public static final Comparator<EntityReference> ASSIGNEE_ORDER =
+      Comparator.comparing(EntityReference::getName, Comparator.nullsLast(String::compareTo))
+          .thenComparing(EntityUtil.compareEntityReferenceById);
 
   public static final String FIELD_REVIEWERS = "reviewers";
   public static final String FIELD_REVIEW_VOTES = "reviewVotes";
@@ -754,7 +759,7 @@ public class TaskRepository extends EntityRepository<Task> {
 
   /**
    * When set, assignee hydration ({@link #getAssignees}) reads the {@code ASSIGNED_TO} edges with a
-   * locking current read ({@link #findFromRecordsByRelationshipForUpdate}) instead of the plain
+   * locking current read ({@link #getLockedAssignees}) instead of the plain
    * consistent read. This makes the cleanup's locked read-modify-write see the latest committed
    * edges rather than the transaction's REPEATABLE READ snapshot, which a {@code FOR UPDATE} lock on
    * the task row neither creates nor refreshes (see {@code TaskAssigneeCleanup}). Scoped to the
@@ -790,8 +795,7 @@ public class TaskRepository extends EntityRepository<Task> {
 
   private List<EntityReference> getAssignees(Task task) {
     return isLockingAssigneeReadActive()
-        ? findFromRecordsByRelationshipForUpdate(
-            task.getId(), Entity.TASK, Relationship.ASSIGNED_TO)
+        ? getLockedAssignees(task.getId())
         : findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
   }
 
@@ -1753,15 +1757,26 @@ public class TaskRepository extends EntityRepository<Task> {
         daoCollection.relationshipDAO().findFrom(toId, toEntity, relationship.ordinal()));
   }
 
-  /**
-   * Locking counterpart of {@link #findFromRecordsByRelationship(UUID, String, Relationship)}: reads
-   * the {@code ASSIGNED_TO} edges with {@code FOR UPDATE} so the latest committed edges are seen and
-   * held against concurrent writers. See {@link #LOCKING_ASSIGNEE_READ}.
-   */
-  public List<EntityReference> findFromRecordsByRelationshipForUpdate(
-      UUID toId, String toEntity, Relationship relationship) {
-    return EntityUtil.getEntityReferences(
-        daoCollection.relationshipDAO().findFromForUpdate(toId, toEntity, relationship.ordinal()));
+  private List<EntityReference> getLockedAssignees(UUID taskId) {
+    final var edges =
+        daoCollection
+            .relationshipDAO()
+            .findFromForUpdate(taskId, Entity.TASK, Relationship.ASSIGNED_TO.ordinal());
+    List<EntityReference> assignees = EntityUtil.getEntityReferences(edges);
+    if (assignees.size() < edges.size()) {
+      // The reference lookup can miss a newly created principal in the older snapshot.
+      // The locked edge still establishes the assignment.
+      final Set<UUID> hydratedIds = new HashSet<>();
+      assignees.forEach(assignee -> hydratedIds.add(assignee.getId()));
+      assignees = new ArrayList<>(assignees);
+      for (var edge : edges) {
+        if (hydratedIds.add(edge.getId())) {
+          assignees.add(new EntityReference().withId(edge.getId()).withType(edge.getType()));
+        }
+      }
+      assignees.sort(ASSIGNEE_ORDER);
+    }
+    return assignees;
   }
 
   /**
@@ -2177,8 +2192,8 @@ public class TaskRepository extends EntityRepository<Task> {
         updatedAssignees = new ArrayList<>(origAssignees);
       }
 
-      origAssignees.sort(EntityUtil.compareEntityReference);
-      updatedAssignees.sort(EntityUtil.compareEntityReference);
+      origAssignees.sort(ASSIGNEE_ORDER);
+      updatedAssignees.sort(ASSIGNEE_ORDER);
 
       List<EntityReference> added = new ArrayList<>(updatedAssignees);
       List<EntityReference> removed = new ArrayList<>(origAssignees);

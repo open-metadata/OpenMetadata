@@ -27,7 +27,6 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 @Slf4j
@@ -131,7 +130,7 @@ public final class TaskAssigneeCleanup {
       final List<EntityReference> assignees, final UUID entityId, final String entityType) {
     final List<EntityReference> remaining = new ArrayList<>(listOrEmpty(assignees));
     remaining.removeIf(ref -> entityId.equals(ref.getId()) && entityType.equals(ref.getType()));
-    remaining.sort(EntityUtil.compareEntityReference);
+    remaining.sort(TaskRepository.ASSIGNEE_ORDER);
     return remaining;
   }
 }
