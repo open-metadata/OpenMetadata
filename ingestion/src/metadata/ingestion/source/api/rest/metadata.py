@@ -333,7 +333,7 @@ class RestSource(ApiServiceSource):
         """fetch request schema - supports both OpenAPI 3.0 and Swagger 2.0"""
         try:
             # Try OpenAPI 3.0 format first (requestBody)
-            schema = info.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {})
+            schema = self._pick_media_type_schema(info.get("requestBody", {}).get("content"))
             schema_ref = schema.get("$ref")
             if not schema_ref and self._parse_openapi_type(schema.get("type")) == DataTypeTopic.ARRAY:
                 schema_ref = schema.get("items", {}).get("$ref")
@@ -545,10 +545,24 @@ class RestSource(ApiServiceSource):
             logger.warning(f"Error processing inline schema: {err}")
             return None
 
+    @staticmethod
+    def _pick_media_type_schema(content: dict | None) -> dict:
+        """
+        Pick the schema from an OpenAPI 3.0 `content` map. Prefer `application/json`,
+        then any JSON media type (`+json`, charset params), then any media type with a
+        schema, since springdoc labels everything `*/*` by default.
+        """
+        content = content or {}
+        json_types = [media_type for media_type in content if "json" in media_type.split(";")[0].lower()]
+        ordered = ["application/json", *json_types, *content]
+        return next(
+            (content[media_type]["schema"] for media_type in ordered if (content.get(media_type) or {}).get("schema")),
+            {},
+        )
+
     def _extract_schema_from_response(self, response: dict) -> dict:
         """Extract schema from a response object (supports both OpenAPI 3.0 and Swagger 2.0)"""
-        # OpenAPI 3.0: response.content.application/json.schema
-        schema = response.get("content", {}).get("application/json", {}).get("schema", {})
+        schema = self._pick_media_type_schema(response.get("content"))
         # Swagger 2.0: response.schema
         if not schema:
             schema = response.get("schema", {})
