@@ -15,6 +15,7 @@ import test from 'node:test';
 import {
   checkBannedReach,
   checkRouteBudgets,
+  formatChain,
   importChain,
   routeCost,
 } from './bundle-route-budget.mjs';
@@ -196,4 +197,11 @@ test('a banned library in the startup bundle fails once, for the bundle', () => 
   });
 
   assert.deepEqual(failures, ['app (src/App.tsx) is in the startup bundle']);
+});
+
+test('a chunk reached only through chunk grouping says so instead of a chain', () => {
+  assert.match(
+    formatChain(undefined),
+    /^\(no static import path: chunk grouping placed it in a chunk the page imports/
+  );
 });
