@@ -1299,7 +1299,13 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_fails, 
             return_value=MagicMock(spec=ProfilerSourceInterface),
         ),
     ):
-        records = [record for record in source.run() if record is not None]
+        records = []
+        for record in source.run():
+            if record is not None:
+                if incomplete and not records:
+                    assert registry.global_counters() == [("Table", 1, None)]
+                    assert registry.eta_seconds() is None
+                records.append(record)
 
     expected = tables["my_service.prod"][:2] if incomplete else tables["my_service.prod"]
     expected += tables["my_service.staging"]
@@ -1324,7 +1330,7 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_fails, 
         error = source.status.failures[0]
         assert error.name == "my_service.prod"
         assert "incomplete" in error.error.lower()
-        assert "2" in error.error
+        assert "after emitting 2 tables" in error.error
         assert "502" in error.error
         assert "Table 4/" not in registry.render_cli()
         assert registry.eta_seconds() is None

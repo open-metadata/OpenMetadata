@@ -337,6 +337,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         except Exception:
             # Tables listed before a paging failure are still profiled, as when they
             # were handed over one at a time.
+            self.progress.mark_inventory_incomplete(Table.__name__)
             if batch:
                 yield batch
             raise

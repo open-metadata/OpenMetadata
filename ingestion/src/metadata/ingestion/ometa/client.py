@@ -270,6 +270,7 @@ class REST:
         retries: int | None = None,
         retry_wait: int | None = None,
         raw: bool = False,
+        retry_safe_get: bool = False,
     ):
         # pylint: disable=too-many-locals
         if path in self._limits_reached:
@@ -356,6 +357,8 @@ class REST:
         with http_cm, op_cm:
             while retry >= 0:
                 try:
+                    if retry_safe_get:
+                        return self._one_request(method, url, opts, retry, raw, retry_safe_get=True)
                     return self._one_request(method, url, opts, retry, raw)
                 except LimitsException as exc:
                     logger.error(f"Feature limit exceeded for {url}")
@@ -376,7 +379,9 @@ class REST:
                         traceback.format_exc()
             return None
 
-    def _one_request(self, method: str, url: URL, opts: dict, retry: int, raw: bool = False):
+    def _one_request(
+        self, method: str, url: URL, opts: dict, retry: int, raw: bool = False, *, retry_safe_get: bool = False
+    ):
         """
         Perform one request, possibly raising RetryException in the case
         the response is 429. Otherwise, if error text contain "code" string,
@@ -401,7 +406,9 @@ class REST:
 
         except HTTPError as http_error:
             resp = cast("requests.Response", http_error.response)
-            get_retry_status = method.upper() == "GET" and resp.status_code in self.config.get_retry_codes
+            get_retry_status = (
+                retry_safe_get and method.upper() == "GET" and resp.status_code in self.config.get_retry_codes
+            )
             # retry if we hit Rate Limit
             if (resp.status_code in retry_codes or get_retry_status) and retry > 0:
                 raise RetryException() from http_error
@@ -439,7 +446,7 @@ class REST:
 
         return None
 
-    def get(self, path, data=None, headers=None, *, retries: int | None = None):
+    def get(self, path, data=None, headers=None, *, retries: int | None = None, retry_safe_get: bool = False):
         """
         GET method
 
@@ -447,10 +454,15 @@ class REST:
             path (str):
             data ():
             headers (dict): Optional custom headers to override default headers
+            retry_safe_get (bool): Opt verified read-only calls into GET-only
+                response statuses. Some GETs create jobs. Shared retry_codes and
+                transport rules apply regardless of this flag.
 
         Returns:
             Response
         """
+        if retry_safe_get:
+            return self._request("GET", path, data, headers=headers, retries=retries, retry_safe_get=True)
         if retries is None:
             return self._request("GET", path, data, headers=headers)
         return self._request("GET", path, data, headers=headers, retries=retries)
@@ -462,6 +474,8 @@ class REST:
         headers: dict | None = None,
         retry_wait: int | None = None,
         retries: int | None = None,
+        *,
+        retry_safe_get: bool = False,
     ) -> requests.Response:
         """GET returning the raw ``Response`` so the caller can read its status.
 
@@ -470,7 +484,22 @@ class REST:
         ``get`` (auth, retries); ``retries`` and ``retry_wait`` override the client's
         retry count and between-retry sleep - the sleep grows per attempt, so a
         caller on a budget must bound both.
+        ``retry_safe_get`` opts verified read-only calls into GET-only statuses.
         """
+        if retry_safe_get:
+            return cast(
+                "requests.Response",
+                self._request(
+                    "GET",
+                    path,
+                    data,
+                    headers=headers,
+                    retry_wait=retry_wait,
+                    retries=retries,
+                    raw=True,
+                    retry_safe_get=True,
+                ),
+            )
         return cast(
             "requests.Response",
             self._request("GET", path, data, headers=headers, retry_wait=retry_wait, retries=retries, raw=True),

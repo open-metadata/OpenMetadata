@@ -673,6 +673,7 @@ class OpenMetadata(
         resp = self.client.get(
             path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
             data=params,
+            retry_safe_get=True,
         )
 
         if self._use_raw_data:
@@ -762,7 +763,7 @@ class OpenMetadata(
         Service listing does not implement paging
         """
 
-        resp = self.client.get(self.get_suffix(entity))
+        resp = self.client.get(self.get_suffix(entity), retry_safe_get=True)
         if self._use_raw_data:
             return resp
 
