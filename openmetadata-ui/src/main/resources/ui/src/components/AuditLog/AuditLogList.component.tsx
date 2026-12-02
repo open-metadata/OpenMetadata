@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { NO_DATA_PLACEHOLDER } from '../../constants/constants';
 import { EntityType } from '../../enums/entity.enum';
+import { EventType } from '../../generated/type/changeEvent';
 import {
   formatDateTime,
   getRelativeTime,
@@ -490,9 +491,13 @@ const AuditLogListItem: FC<AuditLogListItemProps> = ({ log }) => {
     log.changeEvent?.entity?.fullyQualifiedName;
   const entityLabel = resolveEntityLabel(log, entityFQN);
   const userName = log.userName || t('label.system');
+  // A hard delete can carry the entity's last edit (rows stored before the server dropped it), so
+  // it always reads as the delete summary.
+  const isHardDelete = log.eventType === EventType.EntityDeleted;
   const changeRows = useMemo(
-    () => getChangeRows(log.changeEvent?.changeDescription),
-    [log.changeEvent?.changeDescription]
+    () =>
+      isHardDelete ? [] : getChangeRows(log.changeEvent?.changeDescription),
+    [isHardDelete, log.changeEvent?.changeDescription]
   );
   const summary = getReadableSummary(log);
   const entity = (
