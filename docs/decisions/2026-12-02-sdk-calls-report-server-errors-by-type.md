@@ -14,12 +14,13 @@ several `TableService` and `TestCaseService` methods caught every exception and 
 `OpenMetadataException` with no status, keeping the typed one only as its cause.
 
 So a caller that catches `InvalidRequestException` around `update()` never catches anything.
-Integration tests worked around it, about 140 assertions dig the status out of the cause, and a
-test written the natural way (#39252) failed on its first nightly.
+Integration tests worked around it with helpers that dig the status out of the cause, and a test
+written the natural way (#39252) failed on its first nightly. The fluent custom-property and
+batch-create helpers went further and rethrew every failure as a plain `RuntimeException`.
 
 ## Decision
-- A server error reaches the caller of any SDK service or entity call as the SDK exception for its
-  status, unchanged.
+- A server error reaches the caller of any SDK service, entity or fluent call as the SDK exception
+  for its status, unchanged.
 - A method wraps only a failure that happens inside the SDK itself, such as JSON it cannot
   produce or read, and catches that specific type rather than `Exception`.
 
@@ -28,4 +29,4 @@ Callers can catch the typed exception, and `getStatusCode()` reports the server'
 that caught `OpenMetadataException` keep working, since the typed exceptions extend it. What
 changes for them: such an error no longer carries the `Failed to update entity: ` prefix (or the
 CSV, column or JSON patch equivalents), and its cause is no longer the typed exception. The fluent
-helpers that rethrow a `RuntimeException` are not covered by this record.
+custom-property and batch-create helpers no longer turn it into a plain `RuntimeException`.

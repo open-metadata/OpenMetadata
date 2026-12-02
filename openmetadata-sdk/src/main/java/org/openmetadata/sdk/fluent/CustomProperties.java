@@ -180,28 +180,23 @@ public class CustomProperties {
 
     @SuppressWarnings("unchecked")
     private T fetchEntity(OpenMetadataClient client) {
-      // Use reflection to call the appropriate finder method
-      try {
-        if (entityClass == Tables.class) {
-          if (isFqn) {
-            return (T) client.tables().getByName(identifier, "extension");
-          } else {
-            return (T) client.tables().get(identifier, "extension");
-          }
-        } else if (entityClass == Glossaries.class) {
-          if (isFqn) {
-            return (T) client.glossaries().getByName(identifier, "extension");
-          } else {
-            return (T) client.glossaries().get(identifier, "extension");
-          }
+      if (entityClass == Tables.class) {
+        if (isFqn) {
+          return (T) client.tables().getByName(identifier, "extension");
+        } else {
+          return (T) client.tables().get(identifier, "extension");
         }
-        // Add more entity types as needed
-
-        throw new UnsupportedOperationException(
-            "Entity type not supported: " + entityClass.getName());
-      } catch (Exception e) {
-        throw new RuntimeException("Failed to fetch entity", e);
+      } else if (entityClass == Glossaries.class) {
+        if (isFqn) {
+          return (T) client.glossaries().getByName(identifier, "extension");
+        } else {
+          return (T) client.glossaries().get(identifier, "extension");
+        }
       }
+      // Add more entity types as needed
+
+      throw new UnsupportedOperationException(
+          "Entity type not supported: " + entityClass.getName());
     }
 
     private Object getExtension(T entity) {
@@ -225,25 +220,26 @@ public class CustomProperties {
 
     @SuppressWarnings("unchecked")
     private T updateEntity(OpenMetadataClient client, T entity) {
+      UUID entityId = entityId(entity);
+
+      if (entity instanceof Table) {
+        return (T) client.tables().update(entityId.toString(), (Table) entity);
+      } else if (entity instanceof org.openmetadata.schema.entity.data.Glossary) {
+        return (T)
+            client
+                .glossaries()
+                .update(entityId.toString(), (org.openmetadata.schema.entity.data.Glossary) entity);
+      }
+      // Add more entity types as needed
+
+      throw new UnsupportedOperationException("Entity type not supported for update");
+    }
+
+    private UUID entityId(T entity) {
       try {
-        // Get entity ID and update
-        var getIdMethod = entity.getClass().getMethod("getId");
-        UUID entityId = (UUID) getIdMethod.invoke(entity);
-
-        if (entity instanceof Table) {
-          return (T) client.tables().update(entityId.toString(), (Table) entity);
-        } else if (entity instanceof org.openmetadata.schema.entity.data.Glossary) {
-          return (T)
-              client
-                  .glossaries()
-                  .update(
-                      entityId.toString(), (org.openmetadata.schema.entity.data.Glossary) entity);
-        }
-        // Add more entity types as needed
-
-        throw new UnsupportedOperationException("Entity type not supported for update");
-      } catch (Exception e) {
-        throw new RuntimeException("Failed to update entity", e);
+        return (UUID) entity.getClass().getMethod("getId").invoke(entity);
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException("Failed to read the entity id", e);
       }
     }
 

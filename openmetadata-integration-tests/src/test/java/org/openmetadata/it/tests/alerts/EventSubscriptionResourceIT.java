@@ -1081,22 +1081,12 @@ public class EventSubscriptionResourceIT
         current.setEnabled(enabled);
         patchEntity(subscriptionId, current);
         return;
-      } catch (RuntimeException failure) {
-        if (attempt == TOGGLE_CONFLICT_ATTEMPTS || statusCodeOf(failure) != 409) {
+      } catch (OpenMetadataException failure) {
+        if (attempt == TOGGLE_CONFLICT_ATTEMPTS || failure.getStatusCode() != 409) {
           throw failure;
         }
       }
     }
-  }
-
-  /** The SDK wraps the transport failure, so the real status sits on a cause rather than the top. */
-  private static int statusCodeOf(Throwable failure) {
-    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-      if (cause instanceof OpenMetadataException reported && reported.getStatusCode() > 0) {
-        return reported.getStatusCode();
-      }
-    }
-    return -1;
   }
 
   /** Empty body means the scheduler holds no job and the row is not disabled either. */
@@ -2799,7 +2789,7 @@ public class EventSubscriptionResourceIT
           assertThrows(
               OpenMetadataException.class,
               () -> testDestinationAs(creator, created.getDestinations().getFirst()));
-      assertEquals(403, statusOf(refused), refused.getMessage());
+      assertEquals(403, refused.getStatusCode(), refused.getMessage());
       assertTrue(receiver.received().isEmpty(), "a refused test sends nothing");
 
       testDestinationAs(creator, webhookDestination(receiver.url("/entered"), null, null));
@@ -2871,12 +2861,6 @@ public class EventSubscriptionResourceIT
             Object.class);
   }
 
-  private static int statusOf(OpenMetadataException refused) {
-    return refused.getCause() instanceof OpenMetadataException cause
-        ? cause.getStatusCode()
-        : refused.getStatusCode();
-  }
-
   private static EventSubscription putSubscription(CreateEventSubscription request) {
     return SdkClients.adminClient()
         .getHttpClient()
@@ -2922,11 +2906,7 @@ public class EventSubscriptionResourceIT
 
   private static void assertRefused(Runnable request) {
     OpenMetadataException rejected = assertThrows(OpenMetadataException.class, request::run);
-    int status =
-        rejected.getCause() instanceof InvalidRequestException cause
-            ? cause.getStatusCode()
-            : rejected.getStatusCode();
-    assertEquals(400, status, rejected.getMessage());
+    assertEquals(400, rejected.getStatusCode(), rejected.getMessage());
   }
 
   /** A user with no role of its own: what every user may read, it may read. */
