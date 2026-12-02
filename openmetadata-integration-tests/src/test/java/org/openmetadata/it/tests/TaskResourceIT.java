@@ -1387,6 +1387,72 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testListReturnsEachTasksReviewersAndDomainsAsAGetByIdDoes(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Domain domainA = createDomain(ns, "bulk-fields-domain-a");
+    Domain domainB = createDomain(ns, "bulk-fields-domain-b");
+    Table tableInDomainA =
+        createTableWithDomainAndOwners(ns, domainA.getEntityReference(), List.of(shared.USER1_REF));
+    Table tableInDomainB =
+        createTableWithDomainAndOwners(ns, domainB.getEntityReference(), List.of(shared.USER1_REF));
+    Task taskA =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-a", tableInDomainA)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                    .withReviewers(List.of(shared.USER2.getFullyQualifiedName())));
+    Task taskB =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-b", tableInDomainB)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                    .withReviewers(List.of(shared.USER3.getFullyQualifiedName())));
+
+    ListResponse<Task> listed =
+        SdkClients.user1Client()
+            .tasks()
+            .listAssigned(
+                null,
+                "open",
+                domainA.getFullyQualifiedName() + "," + domainB.getFullyQualifiedName(),
+                "reviewers,domains");
+
+    Task listedA = taskIn(listed, taskA);
+    Task listedB = taskIn(listed, taskB);
+    assertEquals(
+        List.of(shared.USER2.getName()),
+        listedA.getReviewers().stream().map(EntityReference::getName).toList());
+    assertEquals(
+        List.of(domainA.getFullyQualifiedName()),
+        listedA.getDomains().stream().map(EntityReference::getFullyQualifiedName).toList());
+    assertEquals(
+        List.of(shared.USER3.getName()),
+        listedB.getReviewers().stream().map(EntityReference::getName).toList());
+    assertEquals(
+        List.of(domainB.getFullyQualifiedName()),
+        listedB.getDomains().stream().map(EntityReference::getFullyQualifiedName).toList());
+    for (Task listedTask : List.of(listedA, listedB)) {
+      Task byId =
+          SdkClients.adminClient().tasks().get(listedTask.getId().toString(), "reviewers,domains");
+      assertEquals(
+          byId.getReviewers().stream().map(EntityReference::getName).toList(),
+          listedTask.getReviewers().stream().map(EntityReference::getName).toList());
+      assertEquals(
+          byId.getDomains().stream().map(EntityReference::getName).toList(),
+          listedTask.getDomains().stream().map(EntityReference::getName).toList());
+    }
+  }
+
+  private static Task taskIn(ListResponse<Task> listed, Task wanted) {
+    return listed.getData().stream()
+        .filter(task -> task.getId().equals(wanted.getId()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("task " + wanted.getName() + " is not in the list"));
+  }
+
+  @Test
   void testAssignedEndpointSupportsStatusGroupAndDomainFilter(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();
 

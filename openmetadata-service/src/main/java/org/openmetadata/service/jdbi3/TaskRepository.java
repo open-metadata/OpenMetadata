@@ -29,6 +29,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -352,7 +353,7 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   @Override
-  public void setFieldsInBulk(Fields fields, java.util.List<Task> entities) {
+  public void setFieldsInBulk(Fields fields, List<Task> entities) {
     if (entities == null || entities.isEmpty()) {
       return;
     }
@@ -368,7 +369,7 @@ public class TaskRepository extends EntityRepository<Task> {
 
   /** The fields that {@code fetchAndSetFields} has already set for the whole list in one read. */
   private Fields withoutBatched(final Fields fields) {
-    final java.util.Set<String> rest = new java.util.HashSet<>(fields.getFieldList());
+    final Set<String> rest = new HashSet<>(fields.getFieldList());
     if (supportsDomains) {
       rest.remove(Entity.FIELD_DOMAINS);
     }
