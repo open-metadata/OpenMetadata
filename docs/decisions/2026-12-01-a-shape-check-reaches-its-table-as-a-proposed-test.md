@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, on MySQL and Postgres)
+- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted that comes back and a hard delete, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read)
 - **Related:** ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered (the checks that are compiled), ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint (the rules a suggestion task of a fixed shape follows)
 
 ## Context
@@ -22,11 +22,15 @@ to find every test they made and change it by hand.
 
 **A check is proposed before it is a test.** The server files one suggestion task for each check
 (`suggestionType` `TestCase`, `fieldPath` `testCases`), about the table the check belongs to.
-Approving it creates the test case as the approver, so the approver needs `CreateTests` on the table,
-as a request to create a test case does. Rejecting creates nothing. The task is assigned to the
-owners of the table, else the owners of the ontology, else nobody, and a user who lacks the right on
-the table is left out. Its source is `Ingestion`, because a deterministic compile of a shape wrote it,
-and no agent or model did.
+Approving it creates the test case as the approver, so the approver needs `CreateTests` on the
+table, as a request to create a test case does. Rejecting creates nothing. The task is assigned to
+the owners of the table, else the owners of the ontology, else nobody. A team stands for its users,
+and a user who may not create tests on the table is left out. A task filed with nobody takes the
+owners of the table, as every task does. The approver needs `CreateTests` on the table and the right
+to resolve the task, which the assignees, the owners of the table and the administrators have. A
+task with no owner on the table or the ontology has no assignee, so only an administrator, or a user
+whose role grants `ResolveTask`, can approve it. Its source is `Ingestion`, because a deterministic
+compile of a shape wrote it, and no agent or model did.
 
 **A test is not kept in a review state.** The runner reads every test case of a suite and no status of
 it, so a test that waits for a decision would run. The proposal is the task and the test does not
@@ -52,14 +56,21 @@ reconcile set it.
 
 **The reconcile.** A background job compiles the checks of each class in scope, for no caller, so it
 reads every shape, property and table and masks nothing (the answer a person gets is a masked view of
-the same compile, and a step that creates tests must never read a hidden constraint as absent). For
-each check it does the first of these:
+the same compile, and a step that creates tests must never read a hidden constraint as absent). For each check it does the first of these that applies:
 
-| A test case with the identity exists | The test is updated in place when its content digest or its bindings changed, else left alone |
+| What exists for the check | What the reconcile does |
 |---|---|
-| else an open task with the identity exists | Its suggested value is replaced when the content or the bindings changed, else left alone |
-| else a rejected task, or a test a person deleted, has the identity and the same content digest | Nothing |
-| else | A new task |
+| A live test case with the identity | Updates it in place when its content digest or its bindings changed, else leaves it alone. Deletes every other live test case of the identity, keeping the one with the lowest id. |
+| An open task with the identity | Replaces its suggested value when the content or the bindings changed, else leaves it alone. |
+| A rejected task, a test a person deleted, or an approved task whose test a person hard deleted, with the same content digest | Nothing |
+| A test the reconcile deleted, and no test a person deleted | Restores the one with the lowest id, then updates it as in the first row |
+| None of these | Files a new task |
+
+The reconcile deletes and restores a test as the governance bot, and a later run reads that name in
+the test's `updatedBy` to tell its own delete from a person's. So a test it deleted comes back, with
+its id and its results, when an older release wants its check again. A hard delete leaves no row,
+so the content is compared with the content the task was approved with. A test whose content was
+updated after its approval and then hard deleted is proposed once more.
 
 A test whose identity no longer appears is deleted, as a soft delete a person can see. An open task
 whose identity no longer appears is closed as `Cancelled` with the reason as its comment. A part that
@@ -84,9 +95,10 @@ asserts that the second count is zero.
 
 **Read-only.** A test case with `generatedBy` refuses a change to its test definition, entity link,
 parameter values or `generatedBy` by anyone but the reconcile, with a 400 that says the test comes
-from a shape. A create or a patch that sends `generatedBy` is a 400. Its description, owners and tags
-stay editable and a person may delete it. A deleted test is not brought back unless the content
-changes.
+from a shape. A create that sends `generatedBy` is a 400, and so is a patch that changes it. A PUT
+keeps the stored `generatedBy`, so a PUT that changes only the description, owners or tags succeeds.
+The description, owners and tags stay editable, and a person may delete the test. A test a person
+deleted is not brought back unless the content changes.
 
 **What a test costs and reads.** The test is added to the basic test suite of its table, created if
 the table has none. A suite with no pipeline gets one that runs daily at midnight, and the deployment
@@ -101,8 +113,10 @@ database or the pipeline sets.
 **What a caller reads.** Each check of `GET /v1/ontologyConcepts/{id}/shapeChecks` has a `proposal`:
 `none`, `proposed` with the task, `rejected` with the task, or `accepted` with the test case and the
 status and time of its latest result. A caller who may not view the task or the test case gets the
-state without the reference. The proposals do not show in the lists of suggestions that a page of
-descriptions and tags reads, because those lists leave out a suggestion type they cannot show.
+state without the reference. A caller who may not view the test case gets no latest result either.
+Reading the proposal states of a class takes the same number of statements for one check as for
+forty. The proposals do not show in the lists of suggestions that a page of descriptions and tags
+reads, because those lists leave out a suggestion type they cannot show.
 
 ## Consequences
 
@@ -112,8 +126,12 @@ descriptions and tags reads, because those lists leave out a suggestion type the
   as one whose row filter changed, is updated without an activation.
 - The queue is in memory. A trigger lost with the server is made good by the next one for the
   ontology, because each run derives its writes from the state it reads. A crash in the middle of a
-  run leaves some writes made, each complete, and the next run finishes the rest. Two servers can run
-  two jobs of one ontology, which can file two open tasks of one check, and the next run closes one.
+  run leaves some writes made, each complete, and the next run finishes the rest. Two servers can
+  run two jobs of one ontology. They can file two open tasks of one check, or create two tests of it
+  once both tasks are approved. The next run cancels the second task, or deletes every test of the
+  check but the one with the lowest id.
+- Finding the generated tests and their tasks reads every test case and every task of the
+  deployment, so a reconcile and a read of proposal states take time in proportion to them.
 - The compile reads three things after its check of the binding revisions: the holders of the inverse
   of a relation, the classes that share a filtered table, and the tables themselves. A change to
   them that moves no revision listed by a check is not triggered by itself. The holders of an inverse

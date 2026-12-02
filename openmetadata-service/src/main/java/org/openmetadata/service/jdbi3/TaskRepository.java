@@ -359,10 +359,23 @@ public class TaskRepository extends EntityRepository<Task> {
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
     RelationIncludes defaultIncludes = RelationIncludes.fromInclude(NON_DELETED);
+    final Fields perTask = withoutBatched(fields);
     for (Task entity : entities) {
-      setFields(entity, fields, defaultIncludes);
+      setFields(entity, perTask, defaultIncludes);
       clearFieldsInternal(entity, fields);
     }
+  }
+
+  /** The fields that {@code fetchAndSetFields} has already set for the whole list in one read. */
+  private Fields withoutBatched(final Fields fields) {
+    final java.util.Set<String> rest = new java.util.HashSet<>(fields.getFieldList());
+    if (supportsDomains) {
+      rest.remove(Entity.FIELD_DOMAINS);
+    }
+    if (supportsReviewers) {
+      rest.remove(Entity.FIELD_REVIEWERS);
+    }
+    return new Fields(rest);
   }
 
   @Override

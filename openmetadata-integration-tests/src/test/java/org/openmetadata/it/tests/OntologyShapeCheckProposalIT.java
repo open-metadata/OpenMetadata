@@ -14,12 +14,14 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.openmetadata.it.tests.OntologyBindingFixtures.assertStatus;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.PARTIES;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.bound;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.data;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declare;
@@ -39,9 +41,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -61,8 +66,11 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ontology.OntologyCheckReconcileAccess;
 import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
@@ -77,7 +85,7 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   private static final String XSD = "http://www.w3.org/2001/XMLSchema#";
   private static final long WAIT_SECONDS = 120;
 
-  private static final Shape ACCOUNTS =
+  static final Shape ACCOUNTS =
       mapping(
           "accounts",
           List.of(table("accounts", List.of(integer("id"), text("email"), integer("age")))),
@@ -95,12 +103,12 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
               bound("accountEmail", "email"),
               bound("accountAge", "age")));
 
-  private static org.openmetadata.schema.type.OntologyShapeConstraint listed(
+  static org.openmetadata.schema.type.OntologyShapeConstraint listed(
       final OntologyShapeFixture fixture) {
     return on(fixture, "email-listed", "accountEmail").withIn(literals("a", "b"));
   }
 
-  private static org.openmetadata.schema.type.OntologyShapeConstraint ranged(
+  static org.openmetadata.schema.type.OntologyShapeConstraint ranged(
       final OntologyShapeFixture fixture, final String upper) {
     return on(fixture, "age-range", "accountAge")
         .withDatatypeIri(URI.create(XSD + "integer"))
@@ -108,7 +116,7 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
         .withMaxInclusive(limit(upper));
   }
 
-  private static void settle() {
+  static void settle() {
     try {
       assertTrue(
           OntologyCheckReconcileQueue.instance().awaitIdle(WAIT_SECONDS, TimeUnit.SECONDS),
@@ -120,12 +128,18 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   }
 
   /** Captures the working draft, approves the release and makes it the active one. */
-  private static void release(final TestNamespace ns, final Ontology ontology) {
+  static OntologyRelease release(final TestNamespace ns, final Ontology ontology) {
     final OntologyRelease release = capture(ontology);
     final var task = submit(ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
     SdkClients.user1Client()
         .tasks()
         .resolve(task.getId().toString(), decision(TaskResolutionType.Approved));
+    activate(ontology, release);
+    return release;
+  }
+
+  /** Makes an approved release the active one, an older one included, and waits for the reconcile. */
+  static void activate(final Ontology ontology, final OntologyRelease release) {
     final long revision = admin().ontologies().state(ontology.getId()).getActivationRevision();
     admin()
         .ontologies()
@@ -137,20 +151,14 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
     settle();
   }
 
-  private static List<OntologyShapeCheck> checks(final OntologyConcept account) {
-    final OntologyShapeChecks answer =
-        admin()
-            .getHttpClient()
-            .execute(
-                HttpMethod.GET,
-                "/v1/ontologyConcepts/"
-                    + account.getId()
-                    + "/shapeChecks?version="
-                    + RELEASE.value(),
-                null,
-                OntologyShapeChecks.class);
+  static List<OntologyShapeCheck> checks(final OntologyConcept account) {
+    return checks(admin(), account);
+  }
+
+  static List<OntologyShapeCheck> checks(
+      final OpenMetadataClient reader, final OntologyConcept account) {
     final List<OntologyShapeCheck> found = new ArrayList<>();
-    for (final OntologyCheckedShape shape : answer.getShapes()) {
+    for (final OntologyCheckedShape shape : answer(reader, account).getShapes()) {
       for (final OntologyCheckedConstraint constraint : shape.getConstraints()) {
         for (final OntologyCheckedPart part : constraint.getParts()) {
           if (part.getChecks() != null) {
@@ -162,15 +170,46 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
     return found;
   }
 
-  private static OntologyShapeCheck checkOf(
-      final List<OntologyShapeCheck> checks, final String column) {
+  /** The first check of the constraint with this id, as the reader is shown it. */
+  static OntologyShapeCheck checkOfConstraint(
+      final OpenMetadataClient reader, final OntologyConcept account, final String constraintId) {
+    return answer(reader, account).getShapes().stream()
+        .flatMap(shape -> shape.getConstraints().stream())
+        .filter(constraint -> constraint.getId().equals(constraintId))
+        .flatMap(constraint -> constraint.getParts().stream())
+        .flatMap(
+            part -> java.util.Optional.ofNullable(part.getChecks()).stream().flatMap(List::stream))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static OntologyShapeChecks answer(
+      final OpenMetadataClient reader, final OntologyConcept account) {
+    return reader
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET,
+            "/v1/ontologyConcepts/" + account.getId() + "/shapeChecks?version=" + RELEASE.value(),
+            null,
+            OntologyShapeChecks.class);
+  }
+
+  static void cancel(final String taskId) {
+    OntologyCheckReconcileAccess.cancel(UUID.fromString(taskId));
+  }
+
+  static OntologyShapeCheck checkOf(final List<OntologyShapeCheck> checks, final String column) {
     return checks.stream()
         .filter(check -> check.getColumns().getFirst().getFirst().equals(column))
         .findFirst()
         .orElseThrow();
   }
 
-  private static JsonNode testsOf(final String tableFqn) {
+  static JsonNode testsOf(final String tableFqn) {
+    return testsOf(tableFqn, "non-deleted");
+  }
+
+  static JsonNode testsOf(final String tableFqn, final String include) {
     return JsonUtils.readTree(
         admin()
             .getHttpClient()
@@ -179,21 +218,28 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
                 "/v1/dataQuality/testCases?entityLink="
                     + java.net.URLEncoder.encode(
                         "<#E::table::" + tableFqn + ">", java.nio.charset.StandardCharsets.UTF_8)
-                    + "&limit=100&fields=testSuite,testDefinition,inspectionQuery,generatedBy",
+                    + "&limit=100&include="
+                    + include
+                    + "&fields=testSuite,testDefinition,inspectionQuery,generatedBy",
                 null));
   }
 
-  private static int generatedTests(final String tableFqn) {
-    int count = 0;
-    for (final JsonNode test : testsOf(tableFqn).path("data")) {
-      if (test.has("generatedBy")) {
-        count++;
-      }
-    }
-    return count;
+  static int generatedTests(final String tableFqn) {
+    return generated(tableFqn, "non-deleted").size();
   }
 
-  private static OntologyShapeCheckProposalState stateOf(
+  /** The tests generated from a shape, with the deleted ones when {@code include} is {@code all}. */
+  static List<JsonNode> generated(final String tableFqn, final String include) {
+    final List<JsonNode> found = new ArrayList<>();
+    for (final JsonNode test : testsOf(tableFqn, include).path("data")) {
+      if (test.has("generatedBy")) {
+        found.add(test);
+      }
+    }
+    return found;
+  }
+
+  static OntologyShapeCheckProposalState stateOf(
       final OntologyConcept account, final String column) {
     return checkOf(checks(account), column).getProposal().getState();
   }
@@ -297,7 +343,15 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
 
       assertEquals(0, generatedTests(fixture.table("accounts").getFullyQualifiedName()));
       assertEquals(TaskEntityStatus.Open, admin().tasks().get(taskId).getStatus());
+      assertFalse(hasTestSuite(fixture.table("accounts").getId().toString()));
     }
+  }
+
+  static boolean hasTestSuite(final String tableId) {
+    return admin()
+        .getHttpClient()
+        .executeForString(HttpMethod.GET, "/v1/tables/" + tableId + "?fields=testSuite", null)
+        .contains("\"testSuite\"");
   }
 
   @Test
@@ -471,45 +525,145 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   void readOnly(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "readonly");
     try (OntologyShapeFixture fixture =
-        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("pro")) {
       fixture.bindAll();
       declareKey(fixture, "accounts", List.of("id"), "email");
       declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+      final OpenMetadataClient owner =
+          OntologyBindingFixtures.client(access.userToken("owner", List.of()));
+      fixture.ownedBy(owner, "accounts");
       release(ns, ontology);
       final OntologyConcept account = fixture.type("Account");
-      admin()
-          .tasks()
-          .resolve(
-              checkOf(checks(account), "email").getProposal().getTask().getId().toString(),
-              new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+      approve(checkOf(checks(account), "email").getProposal().getTask().getId().toString());
       final String testId =
           checkOf(checks(account), "email").getProposal().getTestCase().getId().toString();
       final String path = "/v1/dataQuality/testCases/" + testId;
 
-      assertStatus(
-          400,
-          () ->
-              admin()
-                  .getHttpClient()
-                  .execute(
-                      HttpMethod.PATCH,
-                      path,
-                      JsonUtils.readTree(
-                          "[{\"op\":\"replace\",\"path\":\"/parameterValues/0/value\","
-                              + "\"value\":\"SELECT 0\"}]"),
-                      org.openmetadata.schema.tests.TestCase.class));
-
-      final org.openmetadata.schema.tests.TestCase described =
-          admin()
-              .getHttpClient()
-              .execute(
-                  HttpMethod.PATCH,
-                  path,
-                  JsonUtils.readTree(
-                      "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"looked at\"}]"),
-                  org.openmetadata.schema.tests.TestCase.class);
-      assertEquals("looked at", described.getDescription());
+      final java.util.Map<String, OpenMetadataClient> callers = new java.util.LinkedHashMap<>();
+      callers.put("admin", admin());
+      callers.put("owner", owner);
+      for (final var caller : callers.entrySet()) {
+        final OpenMetadataClient who = caller.getValue();
+        assertShapeRefusal(
+            () ->
+                who.getHttpClient()
+                    .execute(
+                        HttpMethod.PATCH,
+                        path,
+                        JsonUtils.readTree(
+                            "[{\"op\":\"replace\",\"path\":\"/parameterValues/0/value\","
+                                + "\"value\":\"SELECT 0\"}]"),
+                        org.openmetadata.schema.tests.TestCase.class));
+        assertShapeRefusal(() -> replaceDefinition(who, path));
+        assertShapeRefusal(() -> put(who, testId, "threshold", "5"));
+        final String words = "looked at by " + caller.getKey();
+        assertEquals(words, put(who, testId, null, words).getDescription());
+        assertEquals(words, getTest(testId).getDescription());
+        assertEquals("0", parameter(getTest(testId), "threshold"));
+        assertEquals(
+            "patched by " + words,
+            who.getHttpClient()
+                .execute(
+                    HttpMethod.PATCH,
+                    path,
+                    JsonUtils.readTree(
+                        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"patched by "
+                            + words
+                            + "\"}]"),
+                    org.openmetadata.schema.tests.TestCase.class)
+                .getDescription());
+      }
     }
+  }
+
+  static final String FROM_A_SHAPE =
+      "This test comes from a shape: its test definition, entity link and parameter values change"
+          + " only when the shape or the table bindings change. Its description, owners and tags"
+          + " can be edited, and it can be deleted";
+
+  /** The request is a 400 that says the test comes from a shape. */
+  private static void assertShapeRefusal(final Runnable request) {
+    final OpenMetadataException refused = assertThrows(OpenMetadataException.class, request::run);
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains(FROM_A_SHAPE), refused.getMessage());
+  }
+
+  private static void replaceDefinition(final OpenMetadataClient who, final String path) {
+    final String other =
+        JsonUtils.readTree(
+                admin()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET,
+                        "/v1/dataQuality/testDefinitions/name/tableRowCountToEqual",
+                        null))
+            .path("id")
+            .asText();
+    who.getHttpClient()
+        .execute(
+            HttpMethod.PATCH,
+            path,
+            JsonUtils.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/testDefinition\",\"value\":{\"id\":\""
+                    + other
+                    + "\",\"type\":\"testDefinition\"}}]"),
+            org.openmetadata.schema.tests.TestCase.class);
+  }
+
+  private static org.openmetadata.schema.tests.TestCase getTest(final String id) {
+    return admin()
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET,
+            "/v1/dataQuality/testCases/" + id + "?fields=*",
+            null,
+            org.openmetadata.schema.tests.TestCase.class);
+  }
+
+  private static String parameter(
+      final org.openmetadata.schema.tests.TestCase test, final String name) {
+    return test.getParameterValues().stream()
+        .filter(value -> name.equals(value.getName()))
+        .findFirst()
+        .orElseThrow()
+        .getValue();
+  }
+
+  /**
+   * A PUT of the test as a person would send it: the stored name, link, definition and
+   * parameters, with {@code changed} given another value, or the description when it is null.
+   */
+  private static org.openmetadata.schema.tests.TestCase put(
+      final OpenMetadataClient who, final String id, final String changed, final String value) {
+    final org.openmetadata.schema.tests.TestCase stored = getTest(id);
+    final List<java.util.Map<String, String>> parameters = new ArrayList<>();
+    for (final var parameter : stored.getParameterValues()) {
+      parameters.add(
+          java.util.Map.of(
+              "name",
+              parameter.getName(),
+              "value",
+              parameter.getName().equals(changed) ? value : parameter.getValue()));
+    }
+    final java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+    body.put("name", stored.getName());
+    body.put("entityLink", stored.getEntityLink());
+    body.put("testDefinition", stored.getTestDefinition().getFullyQualifiedName());
+    body.put("parameterValues", parameters);
+    body.put("description", changed == null ? value : stored.getDescription());
+    return who.getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataQuality/testCases",
+            body,
+            org.openmetadata.schema.tests.TestCase.class);
+  }
+
+  static void approve(final String taskId) {
+    admin()
+        .tasks()
+        .resolve(taskId, new ResolveTask().withResolutionType(TaskResolutionType.Approved));
   }
 
   @Test
@@ -584,6 +738,321 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
       assertEquals(
           after.getParameterValues().getFirst().getValue(),
           test.path("parameterValues").get(0).path("value").asText());
+    }
+  }
+
+  static final String NO_PROPOSAL = "{\"state\":\"none\"}";
+
+  /** The open tasks that propose a check of the class. */
+  static List<JsonNode> openTasks(final OntologyConcept account) {
+    final JsonNode all =
+        JsonUtils.readTree(
+            admin()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET, "/v1/tasks?limit=1000&fields=payload,assignees", null));
+    final List<JsonNode> open = new ArrayList<>();
+    for (final JsonNode task : all.path("data")) {
+      final String status = task.path("status").asText();
+      if (("Open".equals(status) || "InProgress".equals(status) || "Pending".equals(status))
+          && "TestCase".equals(task.path("payload").path("suggestionType").asText())
+          && task.path("payload")
+              .path("suggestedValue")
+              .asText()
+              .contains(account.getId().toString())) {
+        open.add(task);
+      }
+    }
+    return open;
+  }
+
+  private static String proposalOf(final OntologyConcept account, final String column) {
+    return JsonUtils.pojoToJson(checkOf(checks(account), column).getProposal());
+  }
+
+  private static void setConstraints(
+      final OntologyShape shape,
+      final List<org.openmetadata.schema.type.OntologyShapeConstraint> constraints) {
+    admin()
+        .ontologyShapes()
+        .update(
+            shape.getId(),
+            admin().ontologyShapes().get(shape.getId().toString()).withConstraints(constraints));
+  }
+
+  private static void deleteTest(final String id, final String query) {
+    admin()
+        .getHttpClient()
+        .executeForString(HttpMethod.DELETE, "/v1/dataQuality/testCases/" + id + query, null);
+  }
+
+  @Test
+  void olderComesBack(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "older");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final OntologyShape shape =
+          declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+      final OntologyRelease first = release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      approve(checkOf(checks(account), "email").getProposal().getTask().getId().toString());
+      final OntologyShapeCheck accepted = checkOf(checks(account), "email");
+      final String testId = accepted.getProposal().getTestCase().getId().toString();
+      admin()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.POST,
+              "/v1/dataQuality/testCases/testCaseResults/"
+                  + java.net.URLEncoder.encode(
+                      accepted.getProposal().getTestCase().getFullyQualifiedName(),
+                      java.nio.charset.StandardCharsets.UTF_8),
+              java.util.Map.of(
+                  "timestamp",
+                  System.currentTimeMillis(),
+                  "testCaseStatus",
+                  "Failed",
+                  "result",
+                  "3 violations"));
+      setConstraints(shape, List.of());
+      final OntologyRelease second = release(ns, ontology);
+      assertEquals(0, generatedTests(tableFqn));
+      assertEquals(1, generated(tableFqn, "all").size());
+      assertEquals(
+          "governance-bot", generated(tableFqn, "all").getFirst().path("updatedBy").asText());
+
+      activate(ontology, first);
+
+      final List<JsonNode> live = generated(tableFqn, "non-deleted");
+      assertEquals(1, live.size());
+      assertEquals(testId, live.getFirst().path("id").asText());
+      assertEquals(0, openTasks(account).size());
+      final OntologyShapeCheck back = checkOf(checks(account), "email");
+      assertEquals(OntologyShapeCheckProposalState.ACCEPTED, back.getProposal().getState());
+      assertEquals(testId, back.getProposal().getTestCase().getId().toString());
+      assertEquals(
+          org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
+          back.getProposal().getLatestResultStatus());
+
+      deleteTest(testId, "?recursive=true");
+      assertEquals(0, generatedTests(tableFqn));
+      assertEquals("admin", generated(tableFqn, "all").getFirst().path("updatedBy").asText());
+      activate(ontology, second);
+      activate(ontology, first);
+
+      assertEquals(NO_PROPOSAL, proposalOf(account, "email"));
+      assertEquals(0, openTasks(account).size());
+      assertEquals(0, generatedTests(tableFqn));
+      assertEquals(1, generated(tableFqn, "all").size());
+    }
+  }
+
+  @Test
+  void hardDeleted(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "harddelete");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final OntologyShape shape =
+          declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+      release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      approve(checkOf(checks(account), "email").getProposal().getTask().getId().toString());
+      final String testId =
+          checkOf(checks(account), "email").getProposal().getTestCase().getId().toString();
+
+      deleteTest(testId, "?hardDelete=true");
+      OntologyCheckReconcileQueue.instance().afterActivation(ontology.getId(), "admin");
+      settle();
+
+      assertEquals(0, openTasks(account).size());
+      assertEquals(0, generated(tableFqn, "all").size());
+      assertEquals(NO_PROPOSAL, proposalOf(account, "email"));
+
+      setConstraints(
+          shape,
+          List.of(on(fixture, "email-listed", "accountEmail").withIn(literals("a", "b", "c"))));
+      release(ns, ontology);
+
+      assertEquals(1, openTasks(account).size());
+      assertEquals(OntologyShapeCheckProposalState.PROPOSED, stateOf(account, "email"));
+    }
+  }
+
+  @Test
+  void twoServers(final TestNamespace ns) throws Exception {
+    final Ontology ontology = createOntology(ns, "twoservers");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final OntologyShape shape =
+          declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+      release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+
+      for (int attempt = 0; attempt < 8 && openTasks(account).size() < 2; attempt++) {
+        openTasks(account)
+            .forEach(
+                task ->
+                    OntologyCheckReconcileAccess.cancel(UUID.fromString(task.path("id").asText())));
+        runTwoServersAtOnce(ontology.getId());
+      }
+      final List<JsonNode> open = openTasks(account);
+      assertEquals(2, open.size());
+      for (final JsonNode task : open) {
+        approve(task.path("id").asText());
+      }
+      assertEquals(2, generatedTests(tableFqn));
+      final String lowest =
+          generated(tableFqn, "non-deleted").stream()
+              .map(test -> test.path("id").asText())
+              .sorted()
+              .findFirst()
+              .orElseThrow();
+
+      OntologyCheckReconcileQueue.instance().afterActivation(ontology.getId(), "admin");
+      settle();
+
+      final List<JsonNode> kept = generated(tableFqn, "non-deleted");
+      assertEquals(1, kept.size());
+      assertEquals(lowest, kept.getFirst().path("id").asText());
+      assertEquals(2, generated(tableFqn, "all").size());
+
+      setConstraints(
+          shape,
+          List.of(on(fixture, "email-listed", "accountEmail").withIn(literals("a", "b", "c"))));
+      release(ns, ontology);
+
+      final List<JsonNode> after = generated(tableFqn, "non-deleted");
+      assertEquals(1, after.size());
+      assertEquals(lowest, after.getFirst().path("id").asText());
+      assertTrue(
+          after.getFirst().path("parameterValues").get(0).path("value").asText().contains("'c'"));
+    }
+  }
+
+  private static void runTwoServersAtOnce(final UUID ontologyId) throws InterruptedException {
+    final CyclicBarrier together = new CyclicBarrier(2);
+    final List<Throwable> failures = java.util.Collections.synchronizedList(new ArrayList<>());
+    final Runnable server =
+        () -> {
+          try {
+            together.await(60, TimeUnit.SECONDS);
+            OntologyCheckReconcileAccess.runAsAnotherServer(ontologyId);
+          } catch (final Exception failed) {
+            failures.add(failed);
+          }
+        };
+    final Thread one = new Thread(server);
+    final Thread other = new Thread(server);
+    one.start();
+    other.start();
+    one.join();
+    other.join();
+    assertEquals(List.of(), failures);
+  }
+
+  @Test
+  void otherClass(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "otherclass");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, PARTIES).withRows()) {
+      fixture.bindAll();
+      declare(
+          ontology,
+          fixture,
+          "OrderShape",
+          "Order",
+          on(fixture, "placed-by", "placedBy").withClassIri(fixture.type("Person").getIri()));
+      release(ns, ontology);
+      final OntologyConcept orders = fixture.type("Order");
+      final String tableFqn = fixture.table("orders").getFullyQualifiedName();
+      approve(checkOf(checks(orders), "party_id").getProposal().getTask().getId().toString());
+      final String before =
+          generated(tableFqn, "non-deleted")
+              .getFirst()
+              .path("parameterValues")
+              .get(0)
+              .path("value")
+              .asText();
+      final String testId = generated(tableFqn, "non-deleted").getFirst().path("id").asText();
+
+      final BindingSpec person =
+          fixture.shape().bindings().stream()
+              .filter(spec -> spec.type().equals("Person"))
+              .findFirst()
+              .orElseThrow();
+      fixture.bind(
+          new BindingSpec(
+              person.type(),
+              person.table(),
+              person.role(),
+              person.key(),
+              new FilterSpec(
+                  "kind", org.openmetadata.schema.type.OntologyRowFilterOperator.EQUALS, "human"),
+              person.columns()));
+      settle();
+
+      final List<JsonNode> after = generated(tableFqn, "non-deleted");
+      assertEquals(1, after.size());
+      assertEquals(testId, after.getFirst().path("id").asText());
+      final String now = after.getFirst().path("parameterValues").get(0).path("value").asText();
+      assertNotEquals(before, now);
+      assertTrue(now.contains("human"), now);
+      assertEquals(
+          checkOf(checks(orders), "party_id").getParameterValues().getFirst().getValue(), now);
+    }
+  }
+
+  @Test
+  void inARow(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns, "inarow");
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      declare(
+          ontology, fixture, "AccountShape", "Account", listed(fixture), ranged(fixture, "120"));
+      release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      approve(checkOf(checks(account), "email").getProposal().getTask().getId().toString());
+      final OntologyCheckReconcileQueue queue = OntologyCheckReconcileQueue.instance();
+
+      queue.afterActivation(ontology.getId(), "admin");
+      queue.afterActivation(ontology.getId(), "admin");
+      final BindingSpec spec = fixture.shape().bindings().getFirst();
+      fixture.bind(
+          new BindingSpec(
+              spec.type(),
+              spec.table(),
+              spec.role(),
+              spec.key(),
+              new FilterSpec("email", NOT_EQUALS, "zz"),
+              spec.columns()));
+      settle();
+
+      final OntologyShapeCheck email = checkOf(checks(account), "email");
+      final List<JsonNode> tests = generated(tableFqn, "non-deleted");
+      assertEquals(1, tests.size());
+      assertEquals(
+          email.getParameterValues().getFirst().getValue(),
+          tests.getFirst().path("parameterValues").get(0).path("value").asText());
+      assertTrue(email.getParameterValues().getFirst().getValue().contains("'zz'"));
+      assertEquals(OntologyShapeCheckProposalState.ACCEPTED, email.getProposal().getState());
+      final OntologyShapeCheck age = checkOf(checks(account), "age");
+      assertEquals(OntologyShapeCheckProposalState.PROPOSED, age.getProposal().getState());
+      assertEquals(1, openTasks(account).size());
+      final int written = queue.writesMade(ontology.getId());
+      queue.afterActivation(ontology.getId(), "admin");
+      settle();
+      assertEquals(written, queue.writesMade(ontology.getId()));
     }
   }
 }

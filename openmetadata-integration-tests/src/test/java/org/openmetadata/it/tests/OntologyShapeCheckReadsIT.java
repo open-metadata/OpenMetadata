@@ -24,6 +24,7 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.checks;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.contributing;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.data;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declare;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declareKey;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.identityTable;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.integer;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.joined;
@@ -282,6 +283,12 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
    * of a setting is not a read for the answer.
    */
   private static List<String> ofTheRequestThatReadTheBindings(final List<Issued> issued) {
+    return ofTheAnsweringRequest(issued).stream()
+        .takeWhile(statement -> !readsProposals(statement))
+        .toList();
+  }
+
+  private static List<String> ofTheAnsweringRequest(final List<Issued> issued) {
     final RequestLatencyContext.RequestContext answering =
         issued.stream()
             .filter(read -> read.statement().contains(BINDING_ROWS))
@@ -292,8 +299,81 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         .filter(read -> read.request() == answering)
         .map(Issued::statement)
         .filter(statement -> statement.startsWith(SELECT) && !statement.contains(SETTINGS))
-        .takeWhile(statement -> !readsProposals(statement))
         .toList();
+  }
+
+  /**
+   * The statements the answering request runs from the lookup of the tests and the suggestions of
+   * the checks on, which is what it reads for the proposal state of each check.
+   */
+  private static int statementsAfterTheLookup(final OntologyConcept account) {
+    settleReconcile();
+    checks(admin(), account, RELEASE);
+    final List<Issued> issued = Collections.synchronizedList(new ArrayList<>());
+    try (var ignored =
+        SqlQueryCounter.forRequests(
+            Entity.getJdbi(),
+            SELECT,
+            statement ->
+                issued.add(
+                    new Issued(
+                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+      checks(admin(), account, RELEASE);
+    }
+    return (int)
+        ofTheAnsweringRequest(List.copyOf(issued)).stream()
+            .dropWhile(statement -> !readsProposals(statement))
+            .count();
+  }
+
+  /**
+   * One class with {@code constraints} checks on a table with no row, each proposed, or each
+   * accepted. The statements after the lookup are the same for any number of checks.
+   */
+  private static int proposalReads(
+      final TestNamespace ns, final int constraints, final boolean accepted) {
+    final String size = "proposalReads" + constraints + (accepted ? "a" : "p");
+    ns.setMethodId(size);
+    final Ontology ontology = createOntology(ns, size);
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, OntologyShapeCheckProposalIT.ACCOUNTS).withRows()) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      declare(
+          ontology,
+          fixture,
+          "AccountShape",
+          "Account",
+          IntStream.range(0, constraints)
+              .mapToObj(
+                  constraint ->
+                      on(fixture, "c" + constraint, "accountEmail")
+                          .withIn(literals("v" + constraint)))
+              .toArray(OntologyShapeConstraint[]::new));
+      OntologyShapeCheckProposalIT.release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+      assertEquals(constraints, OntologyShapeCheckProposalIT.openTasks(account).size());
+      if (accepted) {
+        OntologyShapeCheckProposalIT.openTasks(account)
+            .forEach(task -> OntologyShapeCheckProposalIT.approve(task.path("id").asText()));
+      }
+      return statementsAfterTheLookup(account);
+    }
+  }
+
+  @Test
+  void theProposalsOfOneCheckAndOfFortyAreReadInTheSameStatementsWhetherProposedOrAccepted(
+      final TestNamespace ns) {
+    final List<Integer> counts =
+        List.of(
+            proposalReads(ns, 1, false),
+            proposalReads(ns, 40, false),
+            proposalReads(ns, 1, true),
+            proposalReads(ns, 40, true));
+
+    assertEquals(counts.getFirst(), counts.get(1), counts.toString());
+    assertEquals(counts.get(2), counts.get(3), counts.toString());
+    assertEquals(List.of(5, 5, 32, 32), counts);
   }
 
   /**

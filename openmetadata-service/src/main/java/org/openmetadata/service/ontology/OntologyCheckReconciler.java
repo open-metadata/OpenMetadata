@@ -611,11 +611,15 @@ public final class OntologyCheckReconciler {
         user);
   }
 
-  /** Deletes as the governance bot, which is how a later run tells this delete from a person's. */
+  /**
+   * Deletes as the governance bot, which is how a later run tells this delete from a person's. It
+   * is recursive because a test with a failed result has an incident under it, which a plain delete
+   * refuses.
+   */
   private void deleteTest(final UUID testId) {
     final TestCaseRepository tests =
         (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
-    tests.delete(DELETE_AS, testId, false, false);
+    tests.delete(DELETE_AS, testId, true, false);
   }
 
   private void restoreTest(final UUID testId) {
@@ -627,16 +631,20 @@ public final class OntologyCheckReconciler {
   // ---- who is asked ------------------------------------------------------------------------
 
   /**
-   * The owners of the table, else the owners of the ontology, as the users who may create tests on
-   * the table. A team stands for its users, and a user who lacks the right is left out.
+   * The owners of the table who may create tests on it, else the owners of the ontology who may. A
+   * team stands for its users, and a user who lacks the right is left out.
    */
   private List<EntityReference> assignees(final UUID ontologyId, final Table table) {
-    List<EntityReference> owners = listOrEmpty(table.getOwners());
-    if (owners.isEmpty()) {
-      final Ontology ontology =
-          Entity.getEntity(Entity.ONTOLOGY, ontologyId, "owners", Include.NON_DELETED);
-      owners = listOrEmpty(ontology.getOwners());
+    final List<EntityReference> fromTable = mayCreate(listOrEmpty(table.getOwners()), table);
+    if (!fromTable.isEmpty()) {
+      return fromTable;
     }
+    final Ontology ontology =
+        Entity.getEntity(Entity.ONTOLOGY, ontologyId, "owners", Include.NON_DELETED);
+    return mayCreate(listOrEmpty(ontology.getOwners()), table);
+  }
+
+  private List<EntityReference> mayCreate(final List<EntityReference> owners, final Table table) {
     final Map<UUID, EntityReference> users = new LinkedHashMap<>();
     for (final EntityReference owner : owners) {
       for (final EntityReference user : usersOf(owner)) {

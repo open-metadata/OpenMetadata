@@ -45,13 +45,37 @@ import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
   private static final String JOB = "ontology-check-reconcile";
 
-  /** Counts the statements that the reconcile's own threads issue. */
+  /** What a run costs for each class, with the margin the shared lane's caches can move it by. */
+  private static final int FIRST_RUN_STATEMENTS_PER_CLASS = 170;
+
+  private static final int SECOND_RUN_STATEMENTS_PER_CLASS = 45;
+  private static final int FIXED_STATEMENTS = 40;
+
+  /**
+   * Counts the statements of the runs of one ontology on the reconcile threads. A run starts with
+   * the read of the state of its ontology, so a thread counts from that statement until the read
+   * of another ontology's state starts the next run. Runs of other ontologies in the same lane are
+   * not counted.
+   */
   private static final class JobCounter implements SqlLogger {
+    private static final String STATE = "from ontology_state";
+    private final String ontologyId;
     private final AtomicInteger count = new AtomicInteger();
+    private final ThreadLocal<Boolean> mine = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    JobCounter(final String ontologyId) {
+      this.ontologyId = ontologyId;
+    }
 
     @Override
     public void logBeforeExecution(final StatementContext context) {
-      if (Thread.currentThread().getName().equals(JOB)) {
+      if (!Thread.currentThread().getName().equals(JOB)) {
+        return;
+      }
+      if (context.getRenderedSql().toLowerCase(java.util.Locale.ROOT).contains(STATE)) {
+        mine.set(context.getBinding().toString().contains(ontologyId));
+      }
+      if (mine.get()) {
         count.incrementAndGet();
       }
     }
@@ -98,7 +122,7 @@ class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
       final Jdbi jdbi = Entity.getJdbi();
       final SqlLogger previous =
           jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
-      final JobCounter counter = new JobCounter();
+      final JobCounter counter = new JobCounter(ontology.getId().toString());
       jdbi.setSqlLogger(counter);
       try {
         final OntologyCheckReconcileQueue queue = OntologyCheckReconcileQueue.instance();
@@ -132,6 +156,12 @@ class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
             queue.writesMade(ontology.getId()) - firstWrites);
         assertEquals(classes, firstWrites);
         assertEquals(firstWrites, queue.writesMade(ontology.getId()));
+        assertTrue(
+            firstStatements <= FIRST_RUN_STATEMENTS_PER_CLASS * classes + FIXED_STATEMENTS,
+            "first run " + firstStatements);
+        assertTrue(
+            secondStatements <= SECOND_RUN_STATEMENTS_PER_CLASS * classes + FIXED_STATEMENTS,
+            "second run " + secondStatements);
       } finally {
         jdbi.setSqlLogger(previous);
       }

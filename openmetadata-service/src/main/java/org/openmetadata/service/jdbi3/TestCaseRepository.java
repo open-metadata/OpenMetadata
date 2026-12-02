@@ -877,6 +877,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   public void prepare(TestCase test, boolean update) {
     if (!update) {
       GeneratedTestScope.requireUnsetOnCreate(test);
+    } else if (test.getGeneratedBy() != null) {
+      // Before the parameter checks, so a change to what the shape freezes says where the test
+      // comes from instead of which parameter it breaks.
+      GeneratedTestScope.requireUnchanged(
+          get(null, test.getId(), getFields(TEST_DEFINITION), ALL, false), test);
     }
     Table table = validateForWrite(test, update);
     // Create/resolve the basic test suite only after all validations pass.
@@ -2104,6 +2109,10 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      if (operation == Operation.PUT && updated.getGeneratedBy() == null) {
+        // A request body cannot carry generatedBy, so a PUT keeps the stored one.
+        updated.setGeneratedBy(original.getGeneratedBy());
+      }
       GeneratedTestScope.requireUnchanged(original, updated);
       validateChangedConformance();
       compareAndUpdate(
