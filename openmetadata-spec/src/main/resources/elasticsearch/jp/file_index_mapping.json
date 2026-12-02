@@ -786,10 +786,11 @@
         "properties": {
           "name": {
             "type": "text",
-            "analyzer": "om_analyzer",
+            "analyzer": "om_analyzer_jp",
             "fields": {
               "keyword": {
                 "type": "keyword",
+                "ignore_above": 256,
                 "normalizer": "lowercase_normalizer"
               },
               "ngram": {
@@ -800,7 +801,7 @@
           },
           "displayName": {
             "type": "text",
-            "analyzer": "om_analyzer"
+            "analyzer": "om_analyzer_jp"
           },
           "fullyQualifiedName": {
             "type": "keyword",
@@ -811,9 +812,7 @@
           },
           "description": {
             "type": "text",
-            "analyzer": "om_analyzer",
-            "similarity": "boolean",
-            "term_vector": "with_positions_offsets"
+            "analyzer": "om_analyzer_jp"
           },
           "children": {
             "type": "object",

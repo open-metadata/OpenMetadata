@@ -758,10 +758,12 @@
         "properties": {
           "name": {
             "type": "text",
-            "analyzer": "om_analyzer",
+            "analyzer": "ik_max_word",
+            "search_analyzer": "ik_smart",
             "fields": {
               "keyword": {
                 "type": "keyword",
+                "ignore_above": 256,
                 "normalizer": "lowercase_normalizer"
               },
               "ngram": {
@@ -772,7 +774,8 @@
           },
           "displayName": {
             "type": "text",
-            "analyzer": "om_analyzer"
+            "analyzer": "ik_max_word",
+            "search_analyzer": "ik_smart"
           },
           "fullyQualifiedName": {
             "type": "keyword",
@@ -783,9 +786,8 @@
           },
           "description": {
             "type": "text",
-            "analyzer": "om_analyzer",
-            "similarity": "boolean",
-            "term_vector": "with_positions_offsets"
+            "analyzer": "ik_max_word",
+            "search_analyzer": "ik_smart"
           },
           "children": {
             "type": "object",
