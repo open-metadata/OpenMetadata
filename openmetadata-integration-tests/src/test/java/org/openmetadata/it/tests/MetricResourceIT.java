@@ -81,6 +81,7 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.MetricExpressionLanguage;
 import org.openmetadata.schema.type.MetricGranularity;
@@ -104,10 +105,8 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.MetricRepository;
-import org.openmetadata.schema.type.Include;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.MetricRepository;
 
 /**
  * Integration tests for Metric entity operations.
@@ -1478,14 +1477,17 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   void import_softDeletedMetric_restoresWithoutAnOuterTransaction(TestNamespace ns) {
     final Metric metric = createEntity(createRequest(ns.prefix("import_restore"), ns));
     SdkClients.adminClient().metrics().delete(metric.getId().toString());
-    final MetricRepository repository = (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
-    final var read = repository.readForMutation(
-        metric.getId(), repository.getFields("*"), Include.ALL);
+    final MetricRepository repository =
+        (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
+    final var read =
+        repository.readForMutation(metric.getId(), repository.getFields("*"), Include.ALL);
     final Metric updated = JsonUtils.deepCopy(read.entity(), Metric.class);
     updated.setDescription("Restored by import");
 
-    final Metric restored = repository.updateMutationForImport(
-        null, read, updated, metric.getUpdatedBy(), null).getEntity();
+    final Metric restored =
+        repository
+            .updateMutationForImport(null, read, updated, metric.getUpdatedBy(), null)
+            .getEntity();
 
     assertFalse(restored.getDeleted());
     assertEquals(metric.getId(), restored.getId());

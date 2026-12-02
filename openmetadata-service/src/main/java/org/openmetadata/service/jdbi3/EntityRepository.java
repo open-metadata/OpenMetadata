@@ -4663,7 +4663,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private void preserveMutationInputs(MutationRead<T> read, T updated) {
+  protected final void preserveMutationInputs(MutationRead<T> read, T updated) {
     TokenBuffer originalState = JsonUtils.toTokenBuffer(read.entity());
     TokenBuffer updatedState = JsonUtils.toTokenBuffer(updated);
     daoCollection.useHandle(
@@ -4675,31 +4675,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 }));
   }
 
-  // An outer restore transaction must take the domain guard before hydration fixes MySQL's
-  // snapshot, so lineage commits it waited for remain visible to the updater's rollup move.
-  private <R> R executeMutationWrite(
+  protected <R> R executeMutationWrite(
       MutationRead<T> read, T updated, boolean importMode, Supplier<R> work) {
-    List<EntityReference> written =
-        importMode
-            ? EntityUpdater.getEntityReferences(updated.getDomains())
-            : writtenDomains(
-                read.entity(),
-                updated,
-                Operation.PUT,
-                Boolean.TRUE.equals(authorOf(updated.getUpdatedBy()).getIsBot()));
-    boolean movesDomains = movesOwnDomains(read.entity(), written);
-    return executeEntityWrite(
-        List.of(read.entity()),
-        () -> {
-          if (movesDomains) {
-            LineageDomainCoordinator.lockDomainMoves();
-          }
-          preserveMutationInputs(read, updated);
-          return work.get();
-        });
+    return work.get();
   }
 
-  private boolean movesOwnDomains(T original, List<EntityReference> written) {
+  protected final boolean movesOwnDomains(T original, List<EntityReference> written) {
     return supportsDomains
         && written != null
         && !EntityUpdater.ownDomainIds(original.getDomains())
@@ -12439,6 +12420,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     protected void beforeDeferredMutation() {}
 
     protected void beforeDeferredLifecycleMutation() {}
+
     /**
      * Followers and votes change only through their own endpoints, so a PUT never carries them.
      * Keep the original's on the updated entity, which is what gets indexed.
@@ -16192,7 +16174,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           setFieldsInternal(read.entity(), putFields);
           EntityUpdater updater = prepareBulkPutUpdater(read, entity, userName, overrideMetadata);
           updater.update();
-          setInheritedFields(entity, getBulkUpdateInheritanceFields());
+          if (!updater.isAllInheritedFieldsSet()) {
+            setInheritedFields(entity, getBulkUpdateInheritanceFields());
+          }
           return updater;
         });
   }

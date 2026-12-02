@@ -144,6 +144,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LikeEscape;
+import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.RestUtil.PutResponse;
@@ -187,6 +188,30 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   protected <R> R executeEntityWrite(List<Table> entities, Supplier<R> work) {
     return executeInTransaction(work);
+  }
+
+  @Override
+  protected <R> R executeMutationWrite(
+      MutationRead<Table> read, Table updated, boolean importMode, Supplier<R> work) {
+    final List<EntityReference> written =
+        importMode
+            ? EntityUpdater.getEntityReferences(updated.getDomains())
+            : writtenDomains(
+                read.entity(),
+                updated,
+                Operation.PUT,
+                Boolean.TRUE.equals(authorOf(updated.getUpdatedBy()).getIsBot()));
+    final boolean movesDomains = movesOwnDomains(read.entity(), written);
+    return executeEntityWrite(
+        List.of(read.entity()),
+        () -> {
+          // Take the domain guard before hydration can establish MySQL's read snapshot.
+          if (movesDomains) {
+            LineageDomainCoordinator.lockDomainMoves();
+          }
+          preserveMutationInputs(read, updated);
+          return work.get();
+        });
   }
 
   @Override
@@ -2794,14 +2819,16 @@ public class TableRepository extends EntityRepository<Table> {
               updated.getId(), originalUpdatedColumnFqnMap, deletedColumns, updated.getUpdatedBy());
         }
         List<String> deletedColumnFqns = List.copyOf(deletedColumns);
-        HashMap<String, String> renamedColumnFqns = new HashMap<>(originalUpdatedColumnFqnMap);
+        Map<String, String> renamedColumnFqns = Map.copyOf(originalUpdatedColumnFqnMap);
         deferReactOperation(
-            () -> flushColumnLineageSearchUpdates(deletedColumnFqns, renamedColumnFqns));
+            () ->
+                PostCommitActionQueue.runOrDefer(
+                    () -> flushColumnLineageSearchUpdates(deletedColumnFqns, renamedColumnFqns)));
       }
     }
 
     private void flushColumnLineageSearchUpdates(
-        List<String> deletedColumnFqns, HashMap<String, String> renamedColumnFqns) {
+        List<String> deletedColumnFqns, Map<String, String> renamedColumnFqns) {
       searchRepository
           .getSearchClient()
           .reconcileColumnsInUpstreamLineage(
