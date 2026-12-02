@@ -211,6 +211,20 @@ public interface EntityManagementClient {
   }
 
   /**
+   * Like {@link #updateChildren(String, Pair, Pair)}, but runs {@code updates} on every document
+   * where any of {@code fields} holds {@code value}, in one update-by-query. A script that rewrites
+   * several copies of a value then writes each document once: two updates on the same documents
+   * run in the background side by side, and the one that loses the version race skips them.
+   */
+  default void updateChildrenHoldingAny(
+      String indexName,
+      List<String> fields,
+      String value,
+      Pair<String, Map<String, Object>> updates) {
+    throw new UnsupportedOperationException("Any-field child updates are not supported");
+  }
+
+  /**
    * Runs {@code updates} on every document where {@code field} under one of {@code nestedPaths}
    * (nested fields, such as owners) or {@code objectPaths} (object fields, such as domains) equals
    * any of {@code values}: the documents holding a copy of a reference. Asynchronous, like {@link

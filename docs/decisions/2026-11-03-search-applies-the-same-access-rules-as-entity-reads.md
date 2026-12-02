@@ -2,9 +2,10 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-03 (initial); v2 2026-11-04 (a script is refused); v3 2026-11-04
-  (query-string field names are read as the engine reads them)
+  (query-string field names are read as the engine reads them); v4 2026-12-02 (renames and deletes
+  of tags, glossary terms and domains reach the copies)
 - **Deciders:** Mohit Yadav
-- **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `PrivateFieldReferencesTest`,
+- **Guard:** `SearchAccessRulesIT`, `AccessFieldCopiesTest`, `McpSearchEmailIT`, `PrivateFieldReferencesTest`,
   `PrivateSearchFieldsTest`, `ElasticSearchPrivateFieldsTest`, `OpenSearchPrivateFieldsTest`,
   `ElasticSearchRBACConditionEvaluatorTest.aTagConditionMatchesADocumentsOwnLabelsOrItsPolicyTags`,
   `BuildSearchIndexDocTest.aRunDocumentCarriesItsPipelinesAccessFields`,
@@ -34,6 +35,15 @@ entity reads, a user's email, is masked in search and in the event listings too.
 - Table and column documents carry `policyTags`, every tag the table's own endpoints decide on;
   column documents compute the table's `policyTags` once per table. `matchAnyTag` and
   `matchAllTags` match a document's own labels or its `policyTags`.
+- Renaming or moving a tag, glossary term or domain renames the rule conditions naming it, so the
+  cascades that rewrite the labels and domains of other documents when one is renamed, moved or
+  deleted, or a glossary term's tags change, reach every copy those conditions read: they run on
+  the run and query cost indexes as well as the global alias (`SearchRepository.ACCESS_FIELD_COPIES`),
+  a certification rename reaches the runs, and a domain's relabel reaches both. A tag rename or
+  delete rewrites `policyTags` in the same write as the labels. A tag a glossary term gains is added
+  to the `policyTags` holding the term; one it loses stays there until the table's next write, as
+  the list cannot tell whether the table still carries that tag another way. The run and cost
+  mappings declare the classification and glossary lists the cascades write.
 - Live Data Insights charts aggregate under the caller's search access policies and honor the
   caller's filter. Charts and previews that read from snapshots are not covered by those policies:
   for a caller under search access control, such a chart or preview scoped by the caller's own
@@ -65,5 +75,8 @@ entity reads, a user's email, is masked in search and in the event listings too.
 - A reference to an email field is refused rather than dropped, so a client that ORs an email
   clause into a user search gets a 400 for such a caller. The Settings → Bots search does, so a
   non-admin allowed to view bots gets an error there until it sends that clause for admins only.
-- A new index that copies part of an entity copies the fields that entity's rules read and is
-  registered as its child for search access control.
+- A new index that copies part of an entity copies the fields that entity's rules read, is
+  registered as its child for search access control, and joins `ACCESS_FIELD_COPIES` with the tag
+  lists mapped.
+- While a glossary term's lost tag stays in `policyTags`, a rule allowing that tag still shows the
+  table's column entries, as it did before; a deny on it still hides them.
