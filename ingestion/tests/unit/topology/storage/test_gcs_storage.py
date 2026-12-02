@@ -13,6 +13,7 @@ Unit tests for GCS Object store source
 """
 
 import datetime
+import json
 import uuid
 from collections import namedtuple
 from unittest import TestCase
@@ -53,6 +54,7 @@ from metadata.readers.file.config_source_factory import get_reader
 
 MockBucketResponse = namedtuple("MockBucketResponse", ["name", "time_created"])
 MockObjectFilePath = namedtuple("MockObjectFilePath", ["name"])
+MockBlob = namedtuple("MockBlob", ["name", "size"])
 
 MOCK_OBJECT_STORE_CONFIG = {
     "source": {
@@ -516,6 +518,89 @@ class StorageUnitTest(TestCase):
                 "transactions/",
             ]
         )
+
+    def _ingest_bucket(self, blob_names, default_manifest=None, bucket_manifest=None):
+        """Run get_containers for one bucket whose only boundaries are mocked:
+        the GCS client, the bucket manifest file read, metrics and the OM API."""
+        source = self.object_store_source
+        source.source_config.defaultManifest = json.dumps(default_manifest) if default_manifest else None
+        source.source_config.containerFilterPattern = None
+        source.metadata = Mock()
+        source.metadata.get_by_name.return_value = Mock(id=Mock(root=uuid.uuid4()))
+        source.context.get().upsert("objectstore_service", "gcs_test")
+        source.context.get().upsert("container", "lake")
+        client = source.gcs_clients.storage_client.clients["my-gcp-project"]
+        blobs = [MockBlob(name=name, size=10) for name in blob_names]
+        bucket = GCSBucketResponse(name="lake", project_id="my-gcp-project", creation_date=None)
+        read = (
+            Mock(return_value=json.dumps(bucket_manifest))
+            if bucket_manifest
+            else Mock(side_effect=ReadException("no manifest"))
+        )
+
+        with (
+            patch.object(source, "fetch_buckets", return_value=[bucket]),
+            patch.object(source, "_fetch_metric", return_value=0),
+            patch.object(source.gcs_readers["my-gcp-project"], "read", read),
+            patch.object(
+                client,
+                "list_blobs",
+                side_effect=lambda _bucket, prefix="", **_: [b for b in blobs if b.name.startswith(prefix)],
+            ),
+            patch.object(
+                source,
+                "_get_columns",
+                return_value=[Column(name=ColumnName("id"), dataType=DataType.INT)],
+            ),
+        ):
+            return {c.name: c for c in source.get_containers()}
+
+    def test_get_containers_uses_default_manifest_when_bucket_has_no_file(self):
+        containers = self._ingest_bucket(
+            ["dim_branch/2026/dim_branch_20260206.json.gz", "old_export.json.gz"],
+            default_manifest={
+                "entries": [{"containerName": "lake", "dataPath": "dim_branch", "structureFormat": "json"}]
+            },
+        )
+
+        self.assertListEqual(sorted(containers), ["dim_branch", "lake"])
+        self.assertEqual(containers["dim_branch"].file_formats, [FileFormat.json])
+
+    def test_get_containers_expands_glob_paths(self):
+        containers = self._ingest_bucket(
+            [
+                "dim_branch/2026/dim_branch_20260206.json.gz",
+                "dim_branch/2026/_SUCCESS",
+                "dim_store/2026/dim_store_20260206.json.gz",
+                "fact_sales/2026/fact_sales_20260206.json.gz",
+            ],
+            default_manifest={"entries": [{"containerName": "lake", "dataPath": "dim_*/*/*.json.gz"}]},
+        )
+
+        self.assertListEqual(sorted(containers), ["dim_branch/2026", "dim_store/2026", "lake"])
+
+    def test_get_containers_prefers_bucket_manifest_over_default(self):
+        containers = self._ingest_bucket(
+            ["transactions/t.csv", "dim_branch/2026/d.json.gz"],
+            default_manifest={
+                "entries": [{"containerName": "lake", "dataPath": "dim_branch", "structureFormat": "json"}]
+            },
+            bucket_manifest=MOCK_METADATA_FILE_RESPONSE,
+        )
+
+        self.assertListEqual(sorted(containers), ["lake", "transactions"])
+
+    def test_get_sample_file_path_skips_artifacts_and_falls_back_from_compound_extension(self):
+        client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
+        blobs = [MockBlob("dim/_SUCCESS", 0), MockBlob("dim/2026/d.json.gz", 10)]
+
+        with patch.object(client, "list_blobs", return_value=blobs):
+            result = self.object_store_source._get_sample_file_path(
+                bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
+                metadata_entry=MetadataEntry(dataPath="dim", structureFormat="json"),
+            )
+
+        self.assertEqual(result, "dim/2026/d.json.gz")
 
     def return_metadata_entry(self):
         container_config = StorageContainerConfig.model_validate(MOCK_METADATA_FILE_RESPONSE)
