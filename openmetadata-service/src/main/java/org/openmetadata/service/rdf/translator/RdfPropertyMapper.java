@@ -33,6 +33,7 @@ import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfOwnedResources;
 import org.openmetadata.service.rdf.RdfUtils;
@@ -1543,6 +1544,17 @@ public class RdfPropertyMapper {
       Property policyTagProperty = model.createProperty(OM_NS, "policyTagFQN");
       for (String tagFqn : policyTags) {
         resource.addProperty(policyTagProperty, tagFqn);
+      }
+    }
+
+    // Project serviceAttributes.environment as a direct string literal so Fuseki AuthIndex can
+    // index and propagate matchAnyServiceEnvironment(...) without parsing JSON literals.
+    if (entity instanceof ServiceEntityInterface serviceEntity
+        && serviceEntity.getServiceAttributes() != null
+        && serviceEntity.getServiceAttributes().getEnvironment() != null) {
+      String environment = serviceEntity.getServiceAttributes().getEnvironment().value();
+      if (environment != null && !environment.isBlank()) {
+        resource.addProperty(model.createProperty(OM_NS, "serviceEnvironment"), environment);
       }
     }
   }

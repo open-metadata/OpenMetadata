@@ -96,6 +96,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
   private boolean rebuildsEntireProjection;
   private volatile boolean stopped = false;
   private boolean projectionUnchanged;
+  private boolean priorAuthProjectionCurrent;
   private volatile long lastWebSocketUpdate = 0;
 
   @Getter private EventPublisherJob jobData;
@@ -158,6 +159,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
     this.jobExecutionContext = jobExecutionContext;
     stopped = false;
     projectionUnchanged = false;
+    priorAuthProjectionCurrent = false;
 
     if (jobData == null) {
       String appConfigJson =
@@ -223,6 +225,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
     boolean writesServingGraph = false;
     try {
       initialProjectionFailureVersion = RdfProjectionHealth.failureVersion();
+      priorAuthProjectionCurrent = resolvePriorAuthProjectionCurrent(jobExecutionContext);
       jobData.setRdfBuildDataset(null);
       jobData.setRdfRebuildId(null);
       rebuildLeaseFailure = null;
@@ -1040,11 +1043,18 @@ public class RdfIndexApp extends AbstractNativeApplication {
             && jobData.getFailure() == null
             && jobData.getEntities() != null
             && jobData.getEntities().containsAll(getAll());
+    boolean preservesAuthProjection =
+        coversAllEntities
+            || (!projectionUnchanged
+                && jobData.getFailure() == null
+                && !Boolean.TRUE.equals(jobData.getRecreateIndex())
+                && priorAuthProjectionCurrent);
     if (jobData.getStats() != null) {
       appRecord.setSuccessContext(
           RdfProjectionStateResolver.successContextForProjection(
-              jobData.getStats(), coversAllEntities));
-    } else if (coversAllEntities && jobData.getStatus() == EventPublisherJob.Status.COMPLETED) {
+              jobData.getStats(), preservesAuthProjection));
+    } else if (preservesAuthProjection
+        && jobData.getStatus() == EventPublisherJob.Status.COMPLETED) {
       appRecord.setSuccessContext(
           RdfProjectionStateResolver.successContextForProjection(null, true));
     }
@@ -1087,6 +1097,18 @@ public class RdfIndexApp extends AbstractNativeApplication {
     } catch (IllegalArgumentException e) {
       throw AppException.byMessage(Response.Status.BAD_REQUEST, "Invalid App Configuration");
     }
+  }
+
+  private boolean resolvePriorAuthProjectionCurrent(JobExecutionContext jobExecutionContext) {
+    boolean current = false;
+    if (collectionDAO != null && collectionDAO.appExtensionTimeSeriesDao() != null) {
+      AppRunRecord currentRecord = getJobRecord(jobExecutionContext);
+      Long currentStartTime = currentRecord == null ? null : currentRecord.getStartTime();
+      current =
+          new RdfProjectionStateResolver(collectionDAO.appExtensionTimeSeriesDao())
+              .hasPriorCurrentAuthProjection(currentStartTime);
+    }
+    return current;
   }
 
   private Set<String> getAll() {

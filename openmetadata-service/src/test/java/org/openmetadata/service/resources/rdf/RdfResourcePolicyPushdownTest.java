@@ -39,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -61,10 +62,13 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
+import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.services.ServiceAttributes;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -114,6 +118,10 @@ class RdfResourcePolicyPushdownTest {
       UUID.fromString("22222222-2222-2222-2222-222222222222");
   private static final UUID DENIED_FINANCE_TABLE_ID =
       UUID.fromString("33333333-3333-3333-3333-333333333333");
+  private static final UUID DENIED_PROD_TABLE_ID =
+      UUID.fromString("44444444-4444-4444-4444-444444444444");
+  private static final UUID PROD_SNOWFLAKE_SERVICE_ID =
+      UUID.fromString("55555555-5555-5555-5555-555555555555");
   private static final UUID ENG_DOMAIN_ID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
   private static final UUID FIN_DOMAIN_ID = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
   private static final UUID PII_TAG_ID = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc");
@@ -125,14 +133,23 @@ class RdfResourcePolicyPushdownTest {
     String allowedTableUri = BASE_URI + "entity/table/" + ALLOWED_TABLE_ID;
     String deniedMlModelUri = BASE_URI + "entity/mlmodel/" + DENIED_ML_MODEL_ID;
     String deniedFinanceTableUri = BASE_URI + "entity/table/" + DENIED_FINANCE_TABLE_ID;
+    String deniedProdTableUri = BASE_URI + "entity/table/" + DENIED_PROD_TABLE_ID;
+    String prodServiceUri = BASE_URI + "entity/databaseService/" + PROD_SNOWFLAKE_SERVICE_ID;
 
     // Verify RdfPropertyMapper actually projected the nested MlFeature tag onto om:policyTagFQN
+    // and projected DatabaseService.serviceAttributes.environment onto om:serviceEnvironment.
     assertTrue(
         projectedGraph.contains(
             projectedGraph.createResource(deniedMlModelUri),
             projectedGraph.createProperty(OM_NS, "policyTagFQN"),
             "PII.Sensitive"),
         "RdfPropertyMapper must emit om:policyTagFQN for nested MlFeature tags");
+    assertTrue(
+        projectedGraph.contains(
+            projectedGraph.createResource(prodServiceUri),
+            projectedGraph.createProperty(OM_NS, "serviceEnvironment"),
+            "Production"),
+        "RdfPropertyMapper must emit om:serviceEnvironment for serviceAttributes.environment");
 
     AtomicBoolean advertisePolicyAst = new AtomicBoolean(true);
     AtomicReference<String> lastReceivedAstHeader = new AtomicReference<>();
@@ -161,7 +178,8 @@ class RdfResourcePolicyPushdownTest {
               .withRules(
                   List.of(
                       policyRule(Rule.Effect.ALLOW, "matchAnyDomain('Engineering')"),
-                      policyRule(Rule.Effect.DENY, "matchAnyTag('PII.Sensitive')")));
+                      policyRule(Rule.Effect.DENY, "matchAnyTag('PII.Sensitive')"),
+                      policyRule(Rule.Effect.DENY, "matchAnyServiceEnvironment('production')")));
       Role engReaderRole =
           new Role().withId(roleId).withName("EngReaderRole").withPolicies(List.of(policyRef));
       User aliceUser =
@@ -242,17 +260,18 @@ class RdfResourcePolicyPushdownTest {
         assertEquals(List.of(allowedTableUri), aliceBindings);
         assertFalse(aliceBindings.contains(deniedMlModelUri));
         assertFalse(aliceBindings.contains(deniedFinanceTableUri));
+        assertFalse(aliceBindings.contains(deniedProdTableUri));
 
-        // 2. Non-admin aggregate COUNT reflects ONLY authorized assets (1, not 3)
+        // 2. Non-admin aggregate COUNT reflects ONLY authorized assets (1, not 4)
         Response aliceCount = resource.queryAgentSparql(aliceCtx, countAssets);
         assertEquals(200, aliceCount.getStatus());
         assertEquals(List.of("1"), bindingValues(aliceCount, "cnt"));
 
-        // 3. Admin aggregate COUNT sees all 3 assets without Policy AST filtering
+        // 3. Admin aggregate COUNT sees all 4 assets without Policy AST filtering
         lastReceivedAstHeader.set("sentinel");
         Response adminCount = resource.queryAgentSparql(adminCtx, countAssets);
         assertEquals(200, adminCount.getStatus());
-        assertEquals(List.of("3"), bindingValues(adminCount, "cnt"));
+        assertEquals(List.of("4"), bindingValues(adminCount, "cnt"));
       }
 
       // 4. When Fuseki does not advertise X-OpenMetadata-Policy-Ast, non-admin REST queries fail
@@ -349,10 +368,32 @@ class RdfResourcePolicyPushdownTest {
     Table deniedFinanceTable =
         tableEntity(DENIED_FINANCE_TABLE_ID, "payroll", "svc.db.schema.payroll", finDomain);
 
+    DatabaseService prodSnowflakeService =
+        databaseServiceEntity(
+            PROD_SNOWFLAKE_SERVICE_ID,
+            "snowflake_prod",
+            CreateDatabaseService.DatabaseServiceType.Snowflake,
+            ServiceAttributes.Environment.PRODUCTION);
+    EntityReference prodServiceRef =
+        new EntityReference()
+            .withId(PROD_SNOWFLAKE_SERVICE_ID)
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("snowflake_prod")
+            .withFullyQualifiedName("snowflake_prod");
+    Table deniedProdTable =
+        tableEntity(
+                DENIED_PROD_TABLE_ID,
+                "prod_events",
+                "snowflake_prod.db.schema.prod_events",
+                engDomain)
+            .withService(prodServiceRef);
+
     Model graph = ModelFactory.createDefaultModel();
     graph.add(translator.toRdf(allowedTable));
     graph.add(translator.toRdf(deniedMlModel));
     graph.add(translator.toRdf(deniedFinanceTable));
+    graph.add(translator.toRdf(prodSnowflakeService));
+    graph.add(translator.toRdf(deniedProdTable));
 
     Property dataAssetType = graph.createProperty(OM_NS, "DataAsset");
     Property fqnProp = graph.createProperty(OM_NS, "fullyQualifiedName");
@@ -366,6 +407,10 @@ class RdfResourcePolicyPushdownTest {
         dataAssetType);
     graph.add(
         graph.createResource(BASE_URI + "entity/table/" + DENIED_FINANCE_TABLE_ID),
+        RDF.type,
+        dataAssetType);
+    graph.add(
+        graph.createResource(BASE_URI + "entity/table/" + DENIED_PROD_TABLE_ID),
         RDF.type,
         dataAssetType);
     graph.add(
@@ -388,6 +433,30 @@ class RdfResourcePolicyPushdownTest {
           }
         };
     return table.withId(id).withName(name).withFullyQualifiedName(fqn).withDomains(List.of(domain));
+  }
+
+  private static DatabaseService databaseServiceEntity(
+      UUID id,
+      String name,
+      CreateDatabaseService.DatabaseServiceType serviceType,
+      ServiceAttributes.Environment environment) {
+    DatabaseService service =
+        new DatabaseService() {
+          @Override
+          public EntityReference getEntityReference() {
+            return new EntityReference()
+                .withId(getId())
+                .withType(Entity.DATABASE_SERVICE)
+                .withName(getName())
+                .withFullyQualifiedName(getFullyQualifiedName());
+          }
+        };
+    return service
+        .withId(id)
+        .withName(name)
+        .withFullyQualifiedName(name)
+        .withServiceType(serviceType)
+        .withServiceAttributes(new ServiceAttributes().withEnvironment(environment));
   }
 
   private static MlModel mlModelEntity(
@@ -496,8 +565,11 @@ class RdfResourcePolicyPushdownTest {
   private static Model filterGraphByPolicyAst(Model fullGraph, String astJson) throws IOException {
     JsonNode ast = MAPPER.readTree(astJson);
     Property belongsToDomain = fullGraph.createProperty(OM_NS, "belongsToDomain");
+    Property belongsToService = fullGraph.createProperty(OM_NS, "belongsToService");
     Property fqnProp = fullGraph.createProperty(OM_NS, "fullyQualifiedName");
     Property policyTagProp = fullGraph.createProperty(OM_NS, "policyTagFQN");
+    Property serviceEnvProp = fullGraph.createProperty(OM_NS, "serviceEnvironment");
+    Property serviceTypeProp = fullGraph.createProperty(OM_NS, "serviceType");
 
     Map<String, String> domainFqnByUri = new HashMap<>();
     StmtIterator domainIter = fullGraph.listStatements(null, fqnProp, (RDFNode) null);
@@ -505,6 +577,28 @@ class RdfResourcePolicyPushdownTest {
       Statement stmt = domainIter.next();
       if (stmt.getSubject().isURIResource() && stmt.getObject().isLiteral()) {
         domainFqnByUri.put(stmt.getSubject().getURI(), stmt.getObject().asLiteral().getString());
+      }
+    }
+
+    Map<String, Set<String>> serviceEnvsByUri = new HashMap<>();
+    StmtIterator envIter = fullGraph.listStatements(null, serviceEnvProp, (RDFNode) null);
+    while (envIter.hasNext()) {
+      Statement stmt = envIter.next();
+      if (stmt.getSubject().isURIResource() && stmt.getObject().isLiteral()) {
+        serviceEnvsByUri
+            .computeIfAbsent(stmt.getSubject().getURI(), ignored -> new HashSet<>())
+            .add(stmt.getObject().asLiteral().getString().toLowerCase(Locale.ROOT));
+      }
+    }
+
+    Map<String, Set<String>> serviceTypesByUri = new HashMap<>();
+    StmtIterator typeIter = fullGraph.listStatements(null, serviceTypeProp, (RDFNode) null);
+    while (typeIter.hasNext()) {
+      Statement stmt = typeIter.next();
+      if (stmt.getSubject().isURIResource() && stmt.getObject().isLiteral()) {
+        serviceTypesByUri
+            .computeIfAbsent(stmt.getSubject().getURI(), ignored -> new HashSet<>())
+            .add(stmt.getObject().asLiteral().getString().toLowerCase(Locale.ROOT));
       }
     }
 
@@ -535,7 +629,19 @@ class RdfResourcePolicyPushdownTest {
           tags.add(obj.asLiteral().getString());
         }
       }
-      if (!evaluateAst(ast, domains, tags)) {
+      Set<String> svcEnvs = new HashSet<>(serviceEnvsByUri.getOrDefault(entity.getURI(), Set.of()));
+      Set<String> svcTypes =
+          new HashSet<>(serviceTypesByUri.getOrDefault(entity.getURI(), Set.of()));
+      StmtIterator svcStmts = fullGraph.listStatements(entity, belongsToService, (RDFNode) null);
+      while (svcStmts.hasNext()) {
+        RDFNode obj = svcStmts.next().getObject();
+        if (obj.isURIResource()) {
+          String svcUri = obj.asResource().getURI();
+          svcEnvs.addAll(serviceEnvsByUri.getOrDefault(svcUri, Set.of()));
+          svcTypes.addAll(serviceTypesByUri.getOrDefault(svcUri, Set.of()));
+        }
+      }
+      if (!evaluateAst(ast, domains, tags, svcEnvs, svcTypes)) {
         deniedEntities.add(entity.getURI());
       }
     }
@@ -556,23 +662,28 @@ class RdfResourcePolicyPushdownTest {
     return filtered;
   }
 
-  private static boolean evaluateAst(JsonNode node, Set<String> domains, Set<String> tags) {
+  private static boolean evaluateAst(
+      JsonNode node,
+      Set<String> domains,
+      Set<String> tags,
+      Set<String> svcEnvs,
+      Set<String> svcTypes) {
     String op = node.path("op").asText();
     return switch (op) {
       case "TRUE" -> true;
       case "FALSE" -> false;
-      case "NOT" -> !evaluateAst(node.path("child"), domains, tags);
+      case "NOT" -> !evaluateAst(node.path("child"), domains, tags, svcEnvs, svcTypes);
       case "AND" -> {
         boolean all = true;
         for (JsonNode child : node.path("children")) {
-          all = all && evaluateAst(child, domains, tags);
+          all = all && evaluateAst(child, domains, tags, svcEnvs, svcTypes);
         }
         yield all;
       }
       case "OR" -> {
         boolean any = false;
         for (JsonNode child : node.path("children")) {
-          any = any || evaluateAst(child, domains, tags);
+          any = any || evaluateAst(child, domains, tags, svcEnvs, svcTypes);
         }
         yield any;
       }
@@ -582,6 +693,8 @@ class RdfResourcePolicyPushdownTest {
         yield switch (family) {
           case "domain", "domainTree" -> domains.contains(value);
           case "tag" -> tags.contains(value);
+          case "svcEnv" -> svcEnvs.contains(value.toLowerCase(Locale.ROOT));
+          case "svcType" -> svcTypes.contains(value.toLowerCase(Locale.ROOT));
           default -> false;
         };
       }

@@ -14,6 +14,8 @@
 package org.openmetadata.service.rdf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -34,12 +36,15 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.app.SuccessContext;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs.AppExtensionTimeSeries;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class RdfProjectionStateResolverTest {
   private static final int PAGE = RdfProjectionStateResolver.RUN_PAGE_SIZE;
@@ -85,7 +90,49 @@ class RdfProjectionStateResolverTest {
             .withSuccessContext(new SuccessContext().withStats(new Stats()));
     givenRuns(JsonUtils.pojoToJson(preUpgrade));
 
+    SubjectContext nonAdmin =
+        new SubjectContext(
+            new User().withId(java.util.UUID.randomUUID()).withName("reader").withIsAdmin(false),
+            null);
+    SubjectContext admin =
+        new SubjectContext(
+            new User().withId(java.util.UUID.randomUUID()).withName("admin").withIsAdmin(true),
+            null);
+
     assertEquals(RdfProjectionState.DEGRADED, resolver.resolve());
+    assertEquals(
+        RdfProjectionState.DEGRADED, resolver.resolveForScope(AccessScope.forUser(nonAdmin)));
+    assertEquals(RdfProjectionState.READY, resolver.resolveForScope(AccessScope.forUser(admin)));
+    assertEquals(
+        RdfProjectionState.READY, resolver.resolveForScope(AccessScope.system("admin-sparql")));
+  }
+
+  @Test
+  void hasPriorCurrentAuthProjectionSkipsCurrentRunningRecordAndUnchangedRuns() {
+    String currentRunning =
+        JsonUtils.pojoToJson(
+            new AppRunRecord().withStartTime(200L).withStatus(AppRunRecord.Status.RUNNING));
+    String fullRebuild =
+        JsonUtils.pojoToJson(
+            new AppRunRecord()
+                .withStartTime(100L)
+                .withStatus(AppRunRecord.Status.COMPLETED)
+                .withSuccessContext(
+                    RdfProjectionStateResolver.successContextForProjection(null, true)));
+    givenRuns(currentRunning, skippedRun(), fullRebuild);
+
+    assertTrue(resolver.hasPriorCurrentAuthProjection(200L));
+
+    // Pre-upgrade prior run returns false so partial reindexes cannot upgrade it
+    String preUpgrade =
+        JsonUtils.pojoToJson(
+            new AppRunRecord().withStartTime(100L).withStatus(AppRunRecord.Status.COMPLETED));
+    givenRuns(currentRunning, preUpgrade);
+    assertFalse(resolver.hasPriorCurrentAuthProjection(200L));
+
+    // Failed prior run returns false so a full rebuild is required to recover
+    givenRuns(currentRunning, run(AppRunRecord.Status.FAILED), fullRebuild);
+    assertFalse(resolver.hasPriorCurrentAuthProjection(200L));
   }
 
   @Test

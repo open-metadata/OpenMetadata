@@ -2,23 +2,30 @@
 (*
  * Formal model of OpenMetadata's RDF authorization-projection readiness gate
  * and AgentSparqlService worker-thread handoff:
- *   - RdfProjectionStateResolver (persisted authProjectionVersion >= 1 gate,
+ *   - RdfProjectionStateResolver (scope-aware authProjectionVersion >= 1 gate,
  *     skipped/unchanged run filtering, runtime RdfProjectionHealth)
- *   - RdfIndexApp (partial vs. full entity rebuilds, live-write failure version check)
- *   - AgentSparqlService (two-phase requireReadyProjection before and after execution)
+ *   - RdfIndexApp (full rebuilds, non-destructive partial reindexes preserving
+ *     prior authProjectionVersion = 1, destructive partial rebuilds dropping it,
+ *     and live-write failure version check)
+ *   - AgentSparqlService (two-phase requireReadyProjection(scope) before/after)
  *   - SparqlQueryExecutionGuard + ImpersonationContext.propagateResult (worker reuse
  *     across direct and impersonated callers with guaranteed finally-clear)
  *
  * Verifies five safety invariants:
  *   1. PreUpgradeNeverServesNonAdmin:
  *        No non-admin agent query is admitted or returns results before a full
- *        RdfIndexApp rebuild stamps authProjectionVersion >= 1 (om:policyTagFQN).
+ *        RdfIndexApp rebuild stamps authProjectionVersion >= 1 (om:policyTagFQN
+ *        and om:serviceEnvironment), whereas admin/system queries remain allowed
+ *        on a healthy pre-upgrade graph.
  *   2. PartialRebuildNeverUpgradesPreUpgradeGraph:
  *        A partial single-entity reindex (coversAll = FALSE) never advances a
- *        pre-upgrade projection's authProjectionVersion to 1.
+ *        pre-upgrade projection's authProjectionVersion to 1, while a
+ *        non-destructive partial reindex (recreate = FALSE) after a versioned
+ *        full rebuild preserves authProjectionVersion = 1 (and a destructive
+ *        partial rebuild with recreate = TRUE drops it back to 0).
  *   3. ReturnedQueryWasReadyAndVersioned:
  *        Every query that returns a response passed the post-execution readiness
- *        check with authProjectionVersion >= 1 and non-degraded projection health.
+ *        check; non-admin queries additionally required authProjectionVersion >= 1.
  *   4. WorkerAlwaysSeesExactCallerImpersonation:
  *        Policy compilation on a guard worker thread always observes the caller's
  *        exact ImpersonationContext ("direct" vs "impersonated").
@@ -32,6 +39,7 @@ CONSTANTS
   Workers,     \* e.g. {"w1"} (single reused worker stresses cross-request leakage)
   MaxEvents    \* bounds rebuild + live-write failure events
 
+CallerRoles    == {"nonAdmin", "admin"}
 CallerContexts == {"direct", "impersonated"}
 WorkerContexts == {"none", "direct", "impersonated"}
 RunStatuses    == {"COMPLETED", "RUNNING", "FAILED"}
@@ -44,31 +52,35 @@ VARIABLES
   fullRebuildCompleted,  \* Ghost: whether any full rebuild (coversAll = TRUE) ever completed
   rebuildActive,         \* Whether an RdfIndexApp run is currently executing
   rebuildCoversAll,      \* Whether the active rebuild covers all entity types
+  rebuildRecreate,       \* Whether the active rebuild wipes existing graph (recreateIndex = TRUE)
+  rebuildPriorAuthOk,    \* priorAuthProjectionCurrent captured at StartRebuild
   rebuildStartFailVer,   \* initialProjectionFailureVersion captured when rebuild started
   healthDegraded,        \* RdfProjectionHealth.isDegraded()
   failureVer,            \* RdfProjectionHealth.failureVersion()
   queryState,            \* Per-query lifecycle state
+  queryRole,             \* Query caller role ("nonAdmin" or "admin")
   queryCallerCtx,        \* Caller's ImpersonationContext ("direct" or "impersonated")
   queryObservedCtx,      \* ImpersonationContext observed on the guard worker thread
   queryWorker,           \* Worker assigned while running (or "none")
-  queryReturnReady,      \* Whether ResolvedState was READY when FinishQuery returned
+  queryReturnReady,      \* Whether ResolvedStateFor(role) was READY when FinishQuery returned
   queryReturnAuthVer,    \* latestRunAuthVer observed when FinishQuery returned
   workerCtx              \* ThreadLocal ImpersonationContext currently held on each worker
 
 vars == <<
   events, latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-  rebuildActive, rebuildCoversAll, rebuildStartFailVer, healthDegraded, failureVer,
-  queryState, queryCallerCtx, queryObservedCtx, queryWorker,
+  rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+  rebuildStartFailVer, healthDegraded, failureVer,
+  queryState, queryRole, queryCallerCtx, queryObservedCtx, queryWorker,
   queryReturnReady, queryReturnAuthVer, workerCtx
 >>
 
-(* Mirrors RdfProjectionStateResolver.resolve() *)
-ResolvedState ==
+(* Mirrors RdfProjectionStateResolver.resolveForScope(scope) *)
+ResolvedStateFor(role) ==
   IF latestRunStatus = "RUNNING" THEN
     "REBUILDING"
   ELSE IF latestRunStatus = "FAILED" THEN
     "DEGRADED"
-  ELSE IF latestRunAuthVer < 1 THEN
+  ELSE IF role = "nonAdmin" /\ latestRunAuthVer < 1 THEN
     "DEGRADED"
   ELSE IF healthDegraded THEN
     "DEGRADED"
@@ -85,10 +97,13 @@ TypeOK ==
   /\ fullRebuildCompleted \in BOOLEAN
   /\ rebuildActive \in BOOLEAN
   /\ rebuildCoversAll \in BOOLEAN
+  /\ rebuildRecreate \in BOOLEAN
+  /\ rebuildPriorAuthOk \in BOOLEAN
   /\ rebuildStartFailVer \in 0..MaxEvents
   /\ healthDegraded \in BOOLEAN
   /\ failureVer \in 0..MaxEvents
   /\ queryState \in [Queries -> QueryStates]
+  /\ queryRole \in [Queries -> CallerRoles]
   /\ queryCallerCtx \in [Queries -> WorkerContexts]
   /\ queryObservedCtx \in [Queries -> WorkerContexts]
   /\ queryWorker \in [Queries -> Workers \cup {"none"}]
@@ -104,10 +119,13 @@ Init ==
   /\ fullRebuildCompleted = FALSE
   /\ rebuildActive = FALSE
   /\ rebuildCoversAll = FALSE
+  /\ rebuildRecreate = FALSE
+  /\ rebuildPriorAuthOk = FALSE
   /\ rebuildStartFailVer = 0
   /\ healthDegraded = FALSE
   /\ failureVer = 0
   /\ queryState = [q \in Queries |-> "idle"]
+  /\ queryRole = [q \in Queries |-> "nonAdmin"]
   /\ queryCallerCtx = [q \in Queries |-> "none"]
   /\ queryObservedCtx = [q \in Queries |-> "none"]
   /\ queryWorker = [q \in Queries |-> "none"]
@@ -115,30 +133,35 @@ Init ==
   /\ queryReturnAuthVer = [q \in Queries |-> 0]
   /\ workerCtx = [w \in Workers |-> "none"]
 
-(* Start a partial (coversAll = FALSE) or full (coversAll = TRUE) RdfIndexApp run. *)
-StartRebuild(coversAll) ==
+(* Start a partial or full RdfIndexApp run (non-destructive or destructive). *)
+StartRebuild(coversAll, recreate) ==
   /\ ~rebuildActive
   /\ events < MaxEvents
   /\ events' = events + 1
   /\ rebuildActive' = TRUE
   /\ rebuildCoversAll' = coversAll
+  /\ rebuildRecreate' = recreate
+  /\ rebuildPriorAuthOk' = (latestRunStatus = "COMPLETED" /\ latestRunAuthVer >= 1)
   /\ rebuildStartFailVer' = failureVer
   /\ latestRunStatus' = "RUNNING"
   /\ UNCHANGED <<latestRunAuthVer, fullRebuildCompleted, healthDegraded, failureVer,
-                 queryState, queryCallerCtx, queryObservedCtx, queryWorker,
+                 queryState, queryRole, queryCallerCtx, queryObservedCtx, queryWorker,
                  queryReturnReady, queryReturnAuthVer, workerCtx>>
 
-(* Complete active RdfIndexApp run: only full rebuilds stamp authProjectionVersion = 1. *)
+(* Complete active RdfIndexApp run: full rebuilds upgrade to v1; non-destructive partial runs
+   preserve v1 if prior completed run was already v1; destructive partial runs drop to 0. *)
 CompleteRebuild ==
   /\ rebuildActive
   /\ rebuildActive' = FALSE
   /\ latestRunStatus' = "COMPLETED"
-  /\ latestRunAuthVer' = IF rebuildCoversAll THEN 1 ELSE 0
+  /\ latestRunAuthVer' =
+       IF rebuildCoversAll \/ (~rebuildRecreate /\ rebuildPriorAuthOk) THEN 1 ELSE 0
   /\ fullRebuildCompleted' = (fullRebuildCompleted \/ rebuildCoversAll)
   /\ healthDegraded' =
        IF rebuildCoversAll /\ failureVer = rebuildStartFailVer THEN FALSE ELSE healthDegraded
-  /\ UNCHANGED <<events, rebuildCoversAll, rebuildStartFailVer, failureVer,
-                 queryState, queryCallerCtx, queryObservedCtx, queryWorker,
+  /\ UNCHANGED <<events, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, failureVer,
+                 queryState, queryRole, queryCallerCtx, queryObservedCtx, queryWorker,
                  queryReturnReady, queryReturnAuthVer, workerCtx>>
 
 (* Active RdfIndexApp run fails. *)
@@ -147,8 +170,9 @@ FailRebuild ==
   /\ rebuildActive' = FALSE
   /\ latestRunStatus' = "FAILED"
   /\ UNCHANGED <<events, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildCoversAll, rebuildStartFailVer, healthDegraded, failureVer,
-                 queryState, queryCallerCtx, queryObservedCtx, queryWorker,
+                 rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer,
+                 queryState, queryRole, queryCallerCtx, queryObservedCtx, queryWorker,
                  queryReturnReady, queryReturnAuthVer, workerCtx>>
 
 (* Skipped/unchanged RdfIndexApp run leaves persisted projection state untouched. *)
@@ -156,9 +180,9 @@ SkippedUnchangedRun ==
   /\ events < MaxEvents
   /\ events' = events + 1
   /\ UNCHANGED <<latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 healthDegraded, failureVer,
-                 queryState, queryCallerCtx, queryObservedCtx, queryWorker,
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer,
+                 queryState, queryRole, queryCallerCtx, queryObservedCtx, queryWorker,
                  queryReturnReady, queryReturnAuthVer, workerCtx>>
 
 (* Live incremental RDF write fails, degrading projection health and advancing failureVersion. *)
@@ -168,22 +192,24 @@ LiveWriteFailure ==
   /\ failureVer' = failureVer + 1
   /\ healthDegraded' = TRUE
   /\ UNCHANGED <<latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 queryState, queryCallerCtx, queryObservedCtx, queryWorker,
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer,
+                 queryState, queryRole, queryCallerCtx, queryObservedCtx, queryWorker,
                  queryReturnReady, queryReturnAuthVer, workerCtx>>
 
-(* Phase 1: AgentSparqlService checks requireReadyProjection() and captures caller context. *)
-AdmitQuery(q, ctx) ==
+(* Phase 1: AgentSparqlService checks requireReadyProjection(scope) and captures caller context. *)
+AdmitQuery(q, role, ctx) ==
   /\ queryState[q] = "idle"
-  /\ ResolvedState = "READY"
+  /\ ResolvedStateFor(role) = "READY"
   /\ queryState' = [queryState EXCEPT ![q] = "admitted"]
+  /\ queryRole' = [queryRole EXCEPT ![q] = role]
   /\ queryCallerCtx' = [queryCallerCtx EXCEPT ![q] = ctx]
   /\ queryObservedCtx' = [queryObservedCtx EXCEPT ![q] = "none"]
   /\ queryReturnReady' = [queryReturnReady EXCEPT ![q] = FALSE]
   /\ queryReturnAuthVer' = [queryReturnAuthVer EXCEPT ![q] = 0]
   /\ UNCHANGED <<events, latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 healthDegraded, failureVer, queryWorker, workerCtx>>
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer, queryWorker, workerCtx>>
 
 (* Worker begins task: ImpersonationContext.propagateResult sets ThreadLocal to caller's ctx. *)
 StartOnWorker(q, w) ==
@@ -193,8 +219,9 @@ StartOnWorker(q, w) ==
   /\ queryWorker' = [queryWorker EXCEPT ![q] = w]
   /\ workerCtx' = [workerCtx EXCEPT ![w] = queryCallerCtx[q]]
   /\ UNCHANGED <<events, latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 healthDegraded, failureVer, queryCallerCtx, queryObservedCtx,
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer,
+                 queryRole, queryCallerCtx, queryObservedCtx,
                  queryReturnReady, queryReturnAuthVer>>
 
 (* Worker compiles Policy AST reading workerCtx[w], executes SPARQL, then clears ThreadLocal. *)
@@ -207,14 +234,15 @@ CompleteOnWorker(q) ==
        /\ queryWorker' = [queryWorker EXCEPT ![q] = "none"]
        /\ workerCtx' = [workerCtx EXCEPT ![w] = "none"]
   /\ UNCHANGED <<events, latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 healthDegraded, failureVer, queryCallerCtx,
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer,
+                 queryRole, queryCallerCtx,
                  queryReturnReady, queryReturnAuthVer>>
 
-(* Phase 2: AgentSparqlService re-checks requireReadyProjection(); discards if not READY. *)
+(* Phase 2: AgentSparqlService re-checks requireReadyProjection(scope); discards if not READY. *)
 FinishQuery(q) ==
   /\ queryState[q] = "executed"
-  /\ IF ResolvedState = "READY" THEN
+  /\ IF ResolvedStateFor(queryRole[q]) = "READY" THEN
        /\ queryState' = [queryState EXCEPT ![q] = "returned"]
        /\ queryReturnReady' = [queryReturnReady EXCEPT ![q] = TRUE]
        /\ queryReturnAuthVer' = [queryReturnAuthVer EXCEPT ![q] = latestRunAuthVer]
@@ -223,29 +251,31 @@ FinishQuery(q) ==
        /\ queryReturnReady' = [queryReturnReady EXCEPT ![q] = FALSE]
        /\ queryReturnAuthVer' = [queryReturnAuthVer EXCEPT ![q] = 0]
   /\ UNCHANGED <<events, latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 healthDegraded, failureVer, queryCallerCtx, queryObservedCtx,
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer,
+                 queryRole, queryCallerCtx, queryObservedCtx,
                  queryWorker, workerCtx>>
 
 (* Reset completed/discarded query slot to model repeated requests reusing the worker pool. *)
 ResetQuery(q) ==
   /\ queryState[q] \in {"returned", "discarded"}
   /\ queryState' = [queryState EXCEPT ![q] = "idle"]
+  /\ queryRole' = [queryRole EXCEPT ![q] = "nonAdmin"]
   /\ queryCallerCtx' = [queryCallerCtx EXCEPT ![q] = "none"]
   /\ queryObservedCtx' = [queryObservedCtx EXCEPT ![q] = "none"]
   /\ queryReturnReady' = [queryReturnReady EXCEPT ![q] = FALSE]
   /\ queryReturnAuthVer' = [queryReturnAuthVer EXCEPT ![q] = 0]
   /\ UNCHANGED <<events, latestRunStatus, latestRunAuthVer, fullRebuildCompleted,
-                 rebuildActive, rebuildCoversAll, rebuildStartFailVer,
-                 healthDegraded, failureVer, queryWorker, workerCtx>>
+                 rebuildActive, rebuildCoversAll, rebuildRecreate, rebuildPriorAuthOk,
+                 rebuildStartFailVer, healthDegraded, failureVer, queryWorker, workerCtx>>
 
 Next ==
-  \/ \E coversAll \in BOOLEAN : StartRebuild(coversAll)
+  \/ \E coversAll \in BOOLEAN, recreate \in BOOLEAN : StartRebuild(coversAll, recreate)
   \/ CompleteRebuild
   \/ FailRebuild
   \/ SkippedUnchangedRun
   \/ LiveWriteFailure
-  \/ \E q \in Queries, ctx \in CallerContexts : AdmitQuery(q, ctx)
+  \/ \E q \in Queries, role \in CallerRoles, ctx \in CallerContexts : AdmitQuery(q, role, ctx)
   \/ \E q \in Queries, w \in Workers : StartOnWorker(q, w)
   \/ \E q \in Queries : CompleteOnWorker(q) \/ FinishQuery(q) \/ ResetQuery(q)
 
@@ -254,16 +284,19 @@ Spec == Init /\ [][Next]_vars
 (* Safety invariant 1: Pre-upgrade graph never admits or serves non-admin agent queries. *)
 PreUpgradeNeverServesNonAdmin ==
   (~fullRebuildCompleted) =>
-    \A q \in Queries : queryState[q] \notin {"admitted", "running", "executed", "returned"}
+    \A q \in Queries :
+      (queryRole[q] = "nonAdmin")
+        => queryState[q] \notin {"admitted", "running", "executed", "returned"}
 
 (* Safety invariant 2: Partial rebuilds can never upgrade a pre-upgrade graph's version. *)
 PartialRebuildNeverUpgradesPreUpgradeGraph ==
   (~fullRebuildCompleted) => (latestRunAuthVer = 0)
 
-(* Safety invariant 3: Every returned result passed post-check with READY + version >= 1. *)
+(* Safety invariant 3: Every returned result passed post-check (and version >= 1 for non-admin). *)
 ReturnedQueryWasReadyAndVersioned ==
   \A q \in Queries :
-    (queryState[q] = "returned") => (queryReturnReady[q] /\ queryReturnAuthVer[q] >= 1)
+    (queryState[q] = "returned") =>
+      (queryReturnReady[q] /\ (queryRole[q] = "nonAdmin" => queryReturnAuthVer[q] >= 1))
 
 (* Safety invariant 4: Worker thread always sees the exact caller ImpersonationContext. *)
 WorkerAlwaysSeesExactCallerImpersonation ==

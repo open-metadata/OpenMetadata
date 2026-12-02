@@ -42,6 +42,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
@@ -145,7 +146,8 @@ public class RdfResource {
         RdfRepository::getInstanceOrNull,
         null,
         null,
-        RdfProjectionStateResolver::resolveConfigured);
+        RdfProjectionStateResolver::resolveConfigured,
+        RdfProjectionStateResolver::resolveConfiguredForScope);
   }
 
   RdfResource(Authorizer authorizer, Supplier<RdfRepository> repositorySupplier) {
@@ -193,13 +195,30 @@ public class RdfResource {
       final RdfEntityDiffService entityDiffService,
       final InferenceRuleService inferenceRuleService,
       final Supplier<RdfProjectionState> projectionStateSupplier) {
+    this(
+        authorizer,
+        repositorySupplier,
+        entityDiffService,
+        inferenceRuleService,
+        projectionStateSupplier,
+        scope -> Objects.requireNonNull(projectionStateSupplier).get());
+  }
+
+  RdfResource(
+      final Authorizer authorizer,
+      final Supplier<RdfRepository> repositorySupplier,
+      final RdfEntityDiffService entityDiffService,
+      final InferenceRuleService inferenceRuleService,
+      final Supplier<RdfProjectionState> projectionStateSupplier,
+      final Function<AccessScope, RdfProjectionState> agentProjectionStateResolver) {
     this.authorizer = Objects.requireNonNull(authorizer);
     this.repositorySupplier = Objects.requireNonNull(repositorySupplier);
     this.entityDiffService = entityDiffService;
     this.inferenceRuleService = inferenceRuleService;
     this.projectionStateSupplier = Objects.requireNonNull(projectionStateSupplier);
     this.agentSparqlService =
-        AgentSparqlService.forRepository(this::requireRdfRepository, projectionStateSupplier);
+        AgentSparqlService.forRepository(
+            this::requireRdfRepository, Objects.requireNonNull(agentProjectionStateResolver));
   }
 
   private RdfRepository getRdfRepository() {

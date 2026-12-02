@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.service.Entity;
@@ -104,8 +105,8 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
       case ReviewedBy reviewers -> anyAttr("reviewer", sortedUuids(reviewers.reviewers()));
       case CertifiedAny certs -> anyAttr("cert", sortedStrings(certs.certificationFqns()));
       case ServiceTaggedAny tags -> anyAttr("svcTag", sortedStrings(tags.tagFqns()));
-      case ServiceTypeAny types -> anyAttr("svcType", sortedStrings(types.serviceTypes()));
-      case ServiceEnvironmentAny envs -> anyAttr("svcEnv", sortedStrings(envs.environments()));
+      case ServiceTypeAny types -> anyAttr("svcType", sortedLowerStrings(types.serviceTypes()));
+      case ServiceEnvironmentAny envs -> anyAttr("svcEnv", sortedLowerStrings(envs.environments()));
       case ServiceNameAny names -> anyAttr("svcName", sortedStrings(names.serviceNames()));
       case InResources resources -> anyAttr("type", sortedStrings(resources.resources()));
       case IsAdminUser ignored -> userFlag("isAdmin");
@@ -203,6 +204,10 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
 
   private static List<String> sortedStrings(Collection<String> values) {
     return values.stream().sorted().toList();
+  }
+
+  private static List<String> sortedLowerStrings(Collection<String> values) {
+    return values.stream().map(v -> v.toLowerCase(Locale.ROOT)).distinct().sorted().toList();
   }
 
   private static List<String> sortedUuids(Collection<UUID> ids) {

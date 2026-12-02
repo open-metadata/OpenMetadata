@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.services.ServiceAttributes;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Task;
@@ -43,6 +45,8 @@ class RdfPropertyMapperPolicyTagsTest {
   void registerEntityNames() {
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent("table", Entity.TABLE);
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent("pipeline", Entity.PIPELINE);
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent(
+        "databaseservice", Entity.DATABASE_SERVICE);
   }
 
   @Test
@@ -51,7 +55,7 @@ class RdfPropertyMapperPolicyTagsTest {
         new RdfPropertyMapper(
             BASE_URI,
             new ObjectMapper(),
-            Map.of("dataAsset-complete", Map.of(), "base", Map.of()),
+            Map.of("dataAsset-complete", Map.of(), "service", Map.of(), "base", Map.of()),
             (type, fqns) -> Map.of(),
             ReferenceScope.ALL);
 
@@ -102,5 +106,26 @@ class RdfPropertyMapperPolicyTagsTest {
             .map(stmt -> stmt.getObject().asLiteral().getString())
             .collect(Collectors.toSet());
     assertEquals(Set.of("PII.Sensitive"), pipelinePolicyTags);
+
+    DatabaseService prodService =
+        new DatabaseService()
+            .withId(UUID.randomUUID())
+            .withName("snowflake_prod")
+            .withServiceAttributes(
+                new ServiceAttributes().withEnvironment(ServiceAttributes.Environment.PRODUCTION));
+    Model serviceModel = ModelFactory.createDefaultModel();
+    Resource serviceResource =
+        serviceModel.createResource(
+            BASE_URI + "entity/databaseService/" + prodService.getId().toString());
+    mapper.mapEntityToRdf(prodService, serviceResource, serviceModel);
+
+    Set<String> environments =
+        serviceResource
+            .listProperties(serviceModel.createProperty(OM_NS, "serviceEnvironment"))
+            .toList()
+            .stream()
+            .map(stmt -> stmt.getObject().asLiteral().getString())
+            .collect(Collectors.toSet());
+    assertEquals(Set.of("Production"), environments);
   }
 }

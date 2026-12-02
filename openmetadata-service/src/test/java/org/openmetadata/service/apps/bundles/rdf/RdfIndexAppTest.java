@@ -1368,5 +1368,81 @@ class RdfIndexAppTest {
 
       verify(mockRdfRepository, never()).clearAllGlossaryTermRelations();
     }
+
+    @Test
+    @DisplayName(
+        "Non-destructive partial reindex after versioned full rebuild preserves READY;"
+            + " destructive or pre-upgrade partial runs stay DEGRADED")
+    void testPartialReindexAuthProjectionVersionPreservation() throws Exception {
+      @SuppressWarnings("unchecked")
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      @SuppressWarnings("unchecked")
+      EntityDAO<EntityInterface<?>> entityDAO = mock(EntityDAO.class);
+      lenient().when(repository.getDao()).thenReturn(entityDAO);
+      lenient().when(entityDAO.listTotalCount()).thenReturn(0);
+
+      AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
+      when(collectionDAO.appExtensionTimeSeriesDao()).thenReturn(runStore);
+
+      String currentRunning =
+          JsonUtils.pojoToJson(
+              new AppRunRecord().withStartTime(200L).withStatus(AppRunRecord.Status.RUNNING));
+      String fullVersionedPrior =
+          JsonUtils.pojoToJson(
+              new AppRunRecord()
+                  .withStartTime(100L)
+                  .withStatus(AppRunRecord.Status.COMPLETED)
+                  .withSuccessContext(
+                      RdfProjectionStateResolver.successContextForProjection(null, true)));
+      String preUpgradePrior =
+          JsonUtils.pojoToJson(
+              new AppRunRecord().withStartTime(100L).withStatus(AppRunRecord.Status.COMPLETED));
+
+      // 1. Full versioned rebuild -> non-destructive partial reindex (recreateIndex=false): READY
+      when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+          .thenReturn(List.of(currentRunning, fullVersionedPrior));
+      AppRunRecord incrementalAfterFull = runPartialReindex(repository, false, 200L);
+      assertEquals(RdfProjectionState.READY, resolverAfter(incrementalAfterFull).resolve());
+
+      // 2. Full versioned rebuild -> destructive partial rebuild (recreateIndex=true): DEGRADED
+      AppRunRecord destructivePartial = runPartialReindex(repository, true, 200L);
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(destructivePartial).resolve());
+
+      // 3. Pre-upgrade graph -> non-destructive partial reindex (recreateIndex=false): DEGRADED
+      when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+          .thenReturn(List.of(currentRunning, preUpgradePrior));
+      AppRunRecord partialOnPreUpgrade = runPartialReindex(repository, false, 200L);
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(partialOnPreUpgrade).resolve());
+    }
+
+    private AppRunRecord runPartialReindex(
+        EntityRepository<EntityInterface<?>> repository, boolean recreateIndex, long startTime)
+        throws Exception {
+      TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      testApp.appRunRecord =
+          new AppRunRecord().withStartTime(startTime).withStatus(AppRunRecord.Status.RUNNING);
+
+      EventPublisherJob jobConfig =
+          new EventPublisherJob()
+              .withEntities(Set.of("table"))
+              .withRecreateIndex(recreateIndex)
+              .withStatus(EventPublisherJob.Status.STARTED);
+      var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
+      jobDataField.setAccessible(true);
+      jobDataField.set(testApp, jobConfig);
+
+      JobExecutionContext context = mock(JobExecutionContext.class);
+      JobDetail jobDetail = mock(JobDetail.class);
+      when(context.getJobDetail()).thenReturn(jobDetail);
+      when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+      when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
+
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getEntityList).thenReturn(Set.of("table", "dashboard"));
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+        testApp.execute(context);
+      }
+      return testApp.pushedRecord;
+    }
   }
 }

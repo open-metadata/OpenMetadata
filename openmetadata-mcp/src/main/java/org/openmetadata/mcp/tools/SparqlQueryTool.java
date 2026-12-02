@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompleteness;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
@@ -55,10 +56,12 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   private static final String NO_INFERENCE = "none";
   private static final String SELECT_QUERY_TYPE = "SELECT";
   private final GuardedQueryExecutor guardedQueryExecutor;
+  private final Function<AccessScope, RdfProjectionState> agentProjectionStateResolver;
 
   public SparqlQueryTool() {
     super();
     guardedQueryExecutor = SparqlQueryExecutionGuard.shared()::execute;
+    agentProjectionStateResolver = RdfProjectionStateResolver::resolveConfiguredForScope;
   }
 
   SparqlQueryTool(Supplier<RdfRepository> repositorySupplier) {
@@ -67,15 +70,32 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
 
   SparqlQueryTool(
       Supplier<RdfRepository> repositorySupplier, GuardedQueryExecutor guardedQueryExecutor) {
-    this(repositorySupplier, guardedQueryExecutor, RdfProjectionStateResolver::resolveConfigured);
+    this(
+        repositorySupplier,
+        guardedQueryExecutor,
+        RdfProjectionStateResolver::resolveConfigured,
+        RdfProjectionStateResolver::resolveConfiguredForScope);
   }
 
   SparqlQueryTool(
       Supplier<RdfRepository> repositorySupplier,
       GuardedQueryExecutor guardedQueryExecutor,
       Supplier<RdfProjectionState> projectionStateSupplier) {
+    this(
+        repositorySupplier,
+        guardedQueryExecutor,
+        projectionStateSupplier,
+        scope -> Objects.requireNonNull(projectionStateSupplier).get());
+  }
+
+  SparqlQueryTool(
+      Supplier<RdfRepository> repositorySupplier,
+      GuardedQueryExecutor guardedQueryExecutor,
+      Supplier<RdfProjectionState> projectionStateSupplier,
+      Function<AccessScope, RdfProjectionState> agentProjectionStateResolver) {
     super(repositorySupplier, projectionStateSupplier);
     this.guardedQueryExecutor = Objects.requireNonNull(guardedQueryExecutor);
+    this.agentProjectionStateResolver = Objects.requireNonNull(agentProjectionStateResolver);
   }
 
   /**
@@ -194,7 +214,7 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
       final McpToolParameters parameters,
       final String sparql) {
     AgentSparqlService service =
-        AgentSparqlService.forRepository(() -> repository, projectionStateSupplier);
+        AgentSparqlService.forRepository(() -> repository, agentProjectionStateResolver);
     try {
       return AgentSparqlAudit.record(
           caller,

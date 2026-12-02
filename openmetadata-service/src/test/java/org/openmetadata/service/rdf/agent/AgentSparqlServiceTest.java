@@ -75,6 +75,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 class AgentSparqlServiceTest {
   private static final String SPARQL_JSON = "application/sparql-results+json";
   private static final String SELECT_ALL = "SELECT ?s WHERE { ?s ?p ?o }";
+  private static final AccessScope SYSTEM_SCOPE = AccessScope.system("unit-test");
 
   private final RdfRepository repository = mock(RdfRepository.class);
 
@@ -124,7 +125,8 @@ class AgentSparqlServiceTest {
                            "xml:lang":"ar","its:dir":"rtl"}}}}]}}
             """);
 
-    AgentSparqlResult result = readyService().execute("user", SELECT_ALL + " LIMIT 1");
+    AgentSparqlResult result =
+        readyService().execute("user", SELECT_ALL + " LIMIT 1", SYSTEM_SCOPE);
     JsonNode statement =
         JsonUtils.readTree(new String(result.body(), StandardCharsets.UTF_8))
             .at("/results/bindings/0/statement");
@@ -151,7 +153,7 @@ class AgentSparqlServiceTest {
   void resultCarriesTheCompletenessEmbeddedInItsBody() {
     returnRows(1_001);
 
-    AgentSparqlResult result = readyService().execute("user", SELECT_ALL);
+    AgentSparqlResult result = readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE);
 
     assertEquals(AgentSparqlCompletenessStatus.TRUNCATED, result.completeness().getStatus());
     assertEquals(AgentSparqlCompletenessReason.SERVER_ROW_LIMIT, result.completeness().getReason());
@@ -164,7 +166,7 @@ class AgentSparqlServiceTest {
     AgentSparqlService wired =
         AgentSparqlService.forRepository(() -> repository, () -> RdfProjectionState.READY);
 
-    AgentSparqlResult result = wired.execute("user", SELECT_ALL + " LIMIT 5");
+    AgentSparqlResult result = wired.execute("user", SELECT_ALL + " LIMIT 5", SYSTEM_SCOPE);
 
     assertEquals(2, result.rowCount());
     assertEquals(AgentSparqlCompletenessStatus.COMPLETE, result.completeness().getStatus());
@@ -190,15 +192,16 @@ class AgentSparqlServiceTest {
 
       AgentSparqlResult result =
           AgentSparqlService.forRepository(
-                  () -> repository, RdfProjectionStateResolver::resolveConfigured)
-              .execute("user", SELECT_ALL + " LIMIT 5");
+                  () -> repository, RdfProjectionStateResolver::resolveConfiguredForScope)
+              .execute("user", SELECT_ALL + " LIMIT 5", SYSTEM_SCOPE);
 
       assertEquals(1, result.rowCount());
     }
   }
 
   @Test
-  void preUpgradeGraphWithoutAuthProjectionVersionRejectsNonAdminQueriesUntilRebuilt() {
+  void preUpgradeGraphWithoutAuthProjectionVersionRejectsNonAdminButAllowsAdminQueries() {
+    returnRows(1);
     when(repository.getConfig()).thenReturn(new RdfConfiguration());
     final AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
     final AppRunRecord preUpgradeRun = new AppRunRecord().withStatus(AppRunRecord.Status.SUCCESS);
@@ -210,22 +213,34 @@ class AgentSparqlServiceTest {
     SubjectContext nonAdmin =
         new SubjectContext(
             new User().withId(UUID.randomUUID()).withName("analyst").withIsAdmin(false), null);
+    SubjectContext admin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("admin").withIsAdmin(true), null);
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       entity.when(Entity::getCollectionDAO).thenReturn(dao);
+
+      AgentSparqlService configured =
+          AgentSparqlService.forRepository(
+              () -> repository, RdfProjectionStateResolver::resolveConfiguredForScope);
 
       AgentSparqlException rejected =
           assertThrows(
               AgentSparqlException.class,
               () ->
-                  AgentSparqlService.forRepository(
-                          () -> repository, RdfProjectionStateResolver::resolveConfigured)
-                      .execute("analyst", SELECT_ALL + " LIMIT 5", AccessScope.forUser(nonAdmin)));
+                  configured.execute(
+                      "analyst", SELECT_ALL + " LIMIT 5", AccessScope.forUser(nonAdmin)));
 
       assertEquals(AgentSparqlErrorCode.PROJECTION_NOT_READY, rejected.getCode());
       assertEquals(RdfProjectionState.DEGRADED, rejected.getProjectionState());
       verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
       verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
+
+      // Admin and system scopes do not rely on Policy AST pushdown, so a healthy pre-upgrade graph
+      // remains queryable for them while non-admin queries wait for a full rebuild.
+      AgentSparqlResult adminResult =
+          configured.execute("admin", SELECT_ALL + " LIMIT 5", AccessScope.forUser(admin));
+      assertEquals(1, adminResult.rowCount());
     }
   }
 
@@ -235,7 +250,9 @@ class AgentSparqlServiceTest {
     AgentSparqlService wired =
         AgentSparqlService.forRepository(() -> repository, () -> RdfProjectionState.REBUILDING);
 
-    assertCode(AgentSparqlErrorCode.PROJECTION_NOT_READY, () -> wired.execute("user", SELECT_ALL));
+    assertCode(
+        AgentSparqlErrorCode.PROJECTION_NOT_READY,
+        () -> wired.execute("user", SELECT_ALL, SYSTEM_SCOPE));
     verify(repository, never()).executeSparqlQueryDirect(anyString(), anyString());
   }
 
@@ -320,7 +337,8 @@ class AgentSparqlServiceTest {
       AgentSparqlService service = service(() -> state);
 
       assertCode(
-          AgentSparqlErrorCode.PROJECTION_NOT_READY, () -> service.execute("user", SELECT_ALL));
+          AgentSparqlErrorCode.PROJECTION_NOT_READY,
+          () -> service.execute("user", SELECT_ALL, SYSTEM_SCOPE));
     }
     verifyNoInteractions(repository);
   }
@@ -334,7 +352,8 @@ class AgentSparqlServiceTest {
             });
 
     assertCode(
-        AgentSparqlErrorCode.PROJECTION_NOT_READY, () -> service.execute("user", SELECT_ALL));
+        AgentSparqlErrorCode.PROJECTION_NOT_READY,
+        () -> service.execute("user", SELECT_ALL, SYSTEM_SCOPE));
     verifyNoInteractions(repository);
   }
 
@@ -346,7 +365,8 @@ class AgentSparqlServiceTest {
     AgentSparqlService service = service(states::removeFirst);
 
     assertCode(
-        AgentSparqlErrorCode.PROJECTION_NOT_READY, () -> service.execute("user", SELECT_ALL));
+        AgentSparqlErrorCode.PROJECTION_NOT_READY,
+        () -> service.execute("user", SELECT_ALL, SYSTEM_SCOPE));
     verify(repository).executeAssertedSparqlQuery(anyString(), eq(SPARQL_JSON));
   }
 
@@ -361,7 +381,8 @@ class AgentSparqlServiceTest {
             SparqlQueryExecutionGuard.shared());
 
     assertCode(
-        AgentSparqlErrorCode.RDF_REPOSITORY_UNAVAILABLE, () -> service.execute("user", SELECT_ALL));
+        AgentSparqlErrorCode.RDF_REPOSITORY_UNAVAILABLE,
+        () -> service.execute("user", SELECT_ALL, SYSTEM_SCOPE));
   }
 
   @Test
@@ -386,7 +407,9 @@ class AgentSparqlServiceTest {
         .thenThrow(new RuntimeException("http://admin:secret@fuseki:3030 exploded"));
 
     AgentSparqlException failure =
-        assertThrows(AgentSparqlException.class, () -> readyService().execute("user", SELECT_ALL));
+        assertThrows(
+            AgentSparqlException.class,
+            () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
 
     assertTrue(!failure.getMessage().contains("secret"), failure.getMessage());
   }
@@ -398,7 +421,7 @@ class AgentSparqlServiceTest {
 
     assertCode(
         AgentSparqlErrorCode.RESULT_OUTPUT_LIMIT_EXCEEDED,
-        () -> readyService().execute("user", SELECT_ALL));
+        () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
   }
 
   @Test
@@ -406,7 +429,8 @@ class AgentSparqlServiceTest {
     when(repository.executeAssertedSparqlQuery(anyString(), eq(SPARQL_JSON))).thenReturn("<html/>");
 
     assertCode(
-        AgentSparqlErrorCode.RDF_BACKEND_FAILURE, () -> readyService().execute("user", SELECT_ALL));
+        AgentSparqlErrorCode.RDF_BACKEND_FAILURE,
+        () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
   }
 
   @Test
@@ -414,7 +438,8 @@ class AgentSparqlServiceTest {
     when(repository.executeAssertedSparqlQuery(anyString(), eq(SPARQL_JSON))).thenReturn("{}");
 
     assertCode(
-        AgentSparqlErrorCode.RDF_BACKEND_FAILURE, () -> readyService().execute("user", SELECT_ALL));
+        AgentSparqlErrorCode.RDF_BACKEND_FAILURE,
+        () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
   }
 
   @Test
@@ -430,7 +455,7 @@ class AgentSparqlServiceTest {
 
     assertCode(
         AgentSparqlErrorCode.RESULT_OUTPUT_LIMIT_EXCEEDED,
-        () -> readyService().execute("user", SELECT_ALL));
+        () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
   }
 
   @Test
@@ -445,7 +470,7 @@ class AgentSparqlServiceTest {
             () -> RdfProjectionState.READY,
             guard);
 
-    service.execute("alice", SELECT_ALL);
+    service.execute("alice", SELECT_ALL, SYSTEM_SCOPE);
 
     ArgumentCaptor<String> principal = ArgumentCaptor.forClass(String.class);
     verify(guard).execute(principal.capture(), any());
@@ -491,18 +516,20 @@ class AgentSparqlServiceTest {
   void invalidQueriesAreRejectedBeforeExecution() {
     assertCode(
         AgentSparqlErrorCode.GRAPH_SELECTION_NOT_ALLOWED,
-        () -> readyService().execute("user", "SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }"));
+        () ->
+            readyService()
+                .execute("user", "SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }", SYSTEM_SCOPE));
     verifyNoInteractions(repository);
   }
 
   private void assertStorageFailure(RuntimeException failure, AgentSparqlErrorCode expected) {
     when(repository.executeAssertedSparqlQuery(anyString(), eq(SPARQL_JSON))).thenThrow(failure);
 
-    assertCode(expected, () -> readyService().execute("user", SELECT_ALL));
+    assertCode(expected, () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
   }
 
   private AgentSparqlResponse execute(String sparql) {
-    AgentSparqlResult result = readyService().execute("user", sparql);
+    AgentSparqlResult result = readyService().execute("user", sparql, SYSTEM_SCOPE);
     AgentSparqlResponse response =
         JsonUtils.readValue(new String(result.body()), AgentSparqlResponse.class);
     assertEquals(response.getResults().getBindings().size(), result.rowCount());
