@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation) · v13 2026-12-03 (ontology release, capture, binding and roll back)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551, open-metadata/OpenMetadata#39633
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -218,3 +218,22 @@ applied inconsistently in `de-de.json`.
   take none. Placeholders in input fields, texts the UI continues ("Aufgabe für …") and values
   that end in a space are left as they are.
 - Not decided here: "..." versus "…". `de-de` follows `en-us`, which mixes both.
+
+## Amendment — 2026-12-03: ontology release, capture, binding and roll back
+
+Follow-up to #38630, tracked in #39633. The ontology screens used "Version" and "Release" for the
+same thing, "erfassen" for capturing a release, and "verknüpfen" for both linking and binding.
+
+- An ontology "release" is "das Release", plural "Releases" ("Release aktivieren", "Release-Verlauf",
+  "Ontologie-Release"). "Version" stays for "version" (a version number, "Versionsverlauf", "die
+  Version {{version}}"). A release of OpenMetadata itself is not covered here: "in einer kommenden
+  Version" and "Versionshinweise" stay.
+- "capture a release" is "ein Release erstellen", "captured" is "erstellt". "Erfassen" stays reserved
+  for "ingest" (v2).
+- "bind" and "binding" (a property bound to a column, an asset bound to a concept) are "binden" and
+  "Bindung" ("An Spalte binden", "Spaltenbindung", "gebundene Assets"). "Verknüpfen" stays reserved for
+  "link" (a table linked to a concept, "Verknüpfung aufheben" for "unlink").
+- "roll back to" a version is "zurückkehren zu" ("Zu {{version}} zurückkehren?"). "Zurücksetzen" stays
+  for "clear" (v11).
+- Highlighted is "hervorgehoben", not "markiert" ("Markieren" stays reserved for "mark" and "check",
+  v9). Validation is "Validierung" where "Prüfung" already means a review in the same flow.
