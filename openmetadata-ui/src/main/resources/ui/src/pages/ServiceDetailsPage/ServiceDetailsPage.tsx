@@ -53,6 +53,7 @@ import ServiceConnectionDetails from '../../components/Settings/Services/Service
 import {
   INITIAL_PAGING_VALUE,
   INITIAL_TABLE_FILTERS,
+  LEGACY_INGESTIONS_TAB,
   pagingObject,
   ROUTES,
 } from '../../constants/constants';
@@ -140,6 +141,7 @@ import {
   getWorkflowInstanceStateById,
 } from '../../rest/workflowAPI';
 import connectionsRouterClassBase from '../../utils/ConnectionsRouterClassBase';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { commonTableFields } from '../../utils/DatasetDetailsUtils';
 import {
   getCurrentMillis,
@@ -248,6 +250,20 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchHostIp();
     }
   }, [isAirflowAvailable]);
+
+  useEffect(() => {
+    if (tab === LEGACY_INGESTIONS_TAB) {
+      navigate(
+        getServiceDetailsPath(
+          decodedServiceFQN,
+          serviceCategory,
+          EntityTabs.AGENTS,
+          ServiceAgentSubTabs.METADATA
+        ),
+        { replace: true }
+      );
+    }
+  }, [tab, decodedServiceFQN, serviceCategory]);
 
   const USERId = currentUser?.id ?? '';
   const {
@@ -2101,7 +2117,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
           <Col className="entity-details-page-tabs" span={24}>
             <Tabs
-              activeKey={activeTab}
+              activeKey={getRenderedActiveTab(tabs, activeTab as EntityTabs)}
               className="tabs-new"
               data-testid="tabs"
               items={tabs}
