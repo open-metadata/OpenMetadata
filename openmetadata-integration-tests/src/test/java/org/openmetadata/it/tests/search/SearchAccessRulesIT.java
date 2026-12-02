@@ -349,6 +349,91 @@ public class SearchAccessRulesIT {
     }
   }
 
+  /** Renaming a tag renames the rules naming it, and the tag on every cost record that copies it. */
+  @Test
+  void aTagDenyStillHidesCostRecordsAfterTheTagIsRenamed(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "renamed");
+      Query query = createQuery(admin, ns, p + "_tag_renamed", null);
+      patchQuery(
+          admin,
+          query,
+          "[{\"op\":\"add\",\"path\":\"/tags\",\"value\":["
+              + MAPPER.writeValueAsString(tag(secret))
+              + "]}]");
+      reportCost(admin, query);
+      OpenMetadataClient restricted =
+          deniedUser(admin, p, Entity.QUERY, "matchAnyTag('" + secret + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the denied tag hides the cost record", restricted, ids, Set.of());
+
+      String renamed = secret.substring(0, secret.lastIndexOf('.') + 1) + "renamed";
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/tags/" + admin.tags().getByName(secret).getId(),
+              "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"renamed\"}]",
+              JSON_PATCH);
+      awaitCostRecordsWith(
+          "the cost record carries the renamed tag", admin, ids, "tags.tagFQN", renamed);
+      awaitCostRecords("the renamed rule still hides the cost record", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** Renaming a domain renames the rules naming it, and the domain on every cost record. */
+  @Test
+  void aDomainDenyStillHidesCostRecordsAfterTheDomainIsRenamed(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_before", cleanup);
+      Query query = createQuery(admin, ns, p + "_domain_renamed", domain);
+      reportCost(admin, query);
+      OpenMetadataClient restricted =
+          deniedUser(
+              admin,
+              p,
+              Entity.QUERY,
+              "matchAnyDomain('" + domain.getFullyQualifiedName() + "')",
+              cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the denied domain hides the cost record", restricted, ids, Set.of());
+
+      String renamed = p + "_after";
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/domains/" + domain.getId(),
+              "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"" + renamed + "\"}]",
+              JSON_PATCH);
+      awaitCostRecordsWith(
+          "the cost record carries the renamed domain",
+          admin,
+          ids,
+          "domains.fullyQualifiedName",
+          renamed);
+      awaitCostRecords("the renamed rule still hides the cost record", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   @Test
   void anOwnerDenyFollowsAQueryOwnerChangeToItsCostRecords(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
@@ -680,11 +765,35 @@ public class SearchAccessRulesIT {
         .untilAsserted(() -> assertEquals(expected, costRecordQueryIds(client, queryIds)));
   }
 
+  /** Waits until the cost records of all of {@code queryIds} hold {@code value} in {@code field}. */
+  private static void awaitCostRecordsWith(
+      String description,
+      OpenMetadataClient client,
+      Set<String> queryIds,
+      String field,
+      String value) {
+    Map<String, Object> holdingValue =
+        Map.of(
+            "bool",
+            Map.of(
+                "must",
+                List.of(
+                    Map.of("terms", Map.of("query.id", List.copyOf(queryIds))),
+                    Map.of("term", Map.of(field, value)))));
+    Awaitility.await(description)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertEquals(queryIds, costRecordQueryIds(client, holdingValue)));
+  }
+
   private static Set<String> costRecordQueryIds(OpenMetadataClient client, Set<String> queryIds)
       throws Exception {
-    String filter =
-        MAPPER.writeValueAsString(
-            Map.of("query", Map.of("terms", Map.of("query.id", List.copyOf(queryIds)))));
+    return costRecordQueryIds(client, Map.of("terms", Map.of("query.id", List.copyOf(queryIds))));
+  }
+
+  private static Set<String> costRecordQueryIds(OpenMetadataClient client, Map<String, ?> query)
+      throws Exception {
+    String filter = MAPPER.writeValueAsString(Map.of("query", query));
     String response =
         client.search().query("*").index(COST_INDEX).queryFilter(filter).size(100).execute();
     Set<String> ids = new HashSet<>();

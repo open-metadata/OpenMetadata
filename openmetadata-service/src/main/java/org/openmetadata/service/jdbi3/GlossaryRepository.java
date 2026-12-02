@@ -29,8 +29,8 @@ import static org.openmetadata.csv.CsvUtil.addTagLabels;
 import static org.openmetadata.csv.CsvUtil.addTermRelations;
 import static org.openmetadata.service.Entity.GLOSSARY;
 import static org.openmetadata.service.Entity.GLOSSARY_TERM;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
+import static org.openmetadata.service.search.SearchRepository.ACCESS_FIELD_COPIES;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 
 import java.io.IOException;
@@ -622,7 +622,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         () ->
             searchRepository
                 .getSearchClient()
-                .updateGlossaryTermByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
+                .updateGlossaryTermByFqnPrefix(ACCESS_FIELD_COPIES, oldFqn, newFqn, TAGS_FQN),
         "updateGlossaryTermByFqnPrefix",
         null,
         newFqn,
