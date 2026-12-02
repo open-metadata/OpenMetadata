@@ -1079,16 +1079,6 @@ public final class SearchUtils {
   }
 
   /**
-   * Report a column-lineage reconciliation, distinguishing "nothing to do" from "we cannot tell".
-   *
-   * <p>Unresolved conflicts are dropped rewrites and warn. {@code updatedDocuments == 0} for a
-   * non-empty request stays at debug: nothing downstream may reference the columns, which
-   * is most column deletes and renames during ingestion, so warning on it would be noise. It is
-   * also what a missing index (tolerated via {@code ignoreUnavailable}) or a misresolved index
-   * selector looks like, but that failure mode is caught at build time by the test pinning the
-   * selector to the resolver registry rather than by watching production logs.
-   */
-  /**
    * Logs one delete-by-query attempt and says whether it is the last: after a failure or timeout,
    * once nothing conflicted, or at the attempt limit
    * (ADR:2026-11-19-a-synchronous-delete-by-query-retries-version-conflicts).
@@ -1171,6 +1161,16 @@ public final class SearchUtils {
     LOG.warn("Concurrent writes held reindexed ID {}; queued for retry", failure.id());
   }
 
+  /**
+   * Report a column-lineage reconciliation, distinguishing "nothing to do" from "we cannot tell".
+   *
+   * <p>Unresolved conflicts are dropped rewrites and warn. {@code updatedDocuments == 0} for a
+   * non-empty request stays at debug: nothing downstream may reference the columns, which
+   * is most column deletes and renames during ingestion, so warning on it would be noise. It is
+   * also what a missing index (tolerated via {@code ignoreUnavailable}) or a misresolved index
+   * selector looks like, but that failure mode is caught at build time by the test pinning the
+   * selector to the resolver registry rather than by watching production logs.
+   */
   public static void logColumnLineageFlush(ColumnLineageFlushOutcome outcome) {
     if (!outcome.failureReasons().isEmpty()) {
       LOG.error(
