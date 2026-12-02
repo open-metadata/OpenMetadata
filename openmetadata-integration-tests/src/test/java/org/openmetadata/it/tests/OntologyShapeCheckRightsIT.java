@@ -57,6 +57,8 @@ import org.openmetadata.schema.api.data.OntologyCheckedPart;
 import org.openmetadata.schema.api.data.OntologyCheckedShape;
 import org.openmetadata.schema.api.data.OntologyShapeCheck;
 import org.openmetadata.schema.api.data.OntologyShapeCheckBinding;
+import org.openmetadata.schema.api.data.OntologyShapeCheckProposal;
+import org.openmetadata.schema.api.data.OntologyShapeCheckProposalState;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyShapePart;
 import org.openmetadata.schema.api.data.OntologyStatementVersion;
@@ -193,7 +195,10 @@ class OntologyShapeCheckRightsIT extends BaseOntologyApprovalIT {
                           "<#E::table::" + fixture.table(tableName).getFullyQualifiedName() + ">")
                       .withParameterValues(countParameters(count))
                       .withInspectionQuery(keyList(count))
-                      .withReadBindings(read)));
+                      .withReadBindings(read)
+                      .withProposal(
+                          new OntologyShapeCheckProposal()
+                              .withState(OntologyShapeCheckProposalState.NONE))));
     }
 
     List<OntologyCheckedPart> channelChecked() {

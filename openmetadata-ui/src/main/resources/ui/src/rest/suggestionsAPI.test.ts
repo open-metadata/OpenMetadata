@@ -332,6 +332,34 @@ describe('suggestionsAPI', () => {
       },
     });
 
+    it('leaves a proposed test case out of the list and out of its total', async () => {
+      const testCaseTask = {
+        ...constraintTask,
+        id: 'task-test-case',
+        payload: {
+          fieldPath: 'testCases',
+          suggestionType: 'TestCase',
+          suggestedValue: '{"testCase":{"name":"shapeCheck_1"}}',
+        },
+      };
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: {
+          data: [
+            testCaseTask,
+            makeTask('task-desc', 'columns.col_1.description', 'Description'),
+          ],
+          paging: { total: 2 },
+        },
+      });
+
+      const result = await getSuggestionsList();
+
+      expect(result.data.map((s) => [s.id, s.type])).toEqual([
+        ['task-desc', SuggestionType.SuggestDescription],
+      ]);
+      expect(result.paging).toEqual({ total: 1 });
+    });
+
     it('lists only the description and the tag suggestion, with a total of 2', async () => {
       (APIClient.get as jest.Mock).mockResolvedValue(mixed());
 
