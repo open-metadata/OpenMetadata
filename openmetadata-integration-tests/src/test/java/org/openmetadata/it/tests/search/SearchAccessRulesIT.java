@@ -195,7 +195,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a tag renames the rules naming it, and the tag on every run that copies it. */
   @Test
-  void aTagDenyStillHidesRunsAfterTheTagIsRenamed(TestNamespace ns) throws Exception {
+  void aTagRenameReachesTheRunsCopyingIt(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -228,7 +228,7 @@ public class SearchAccessRulesIT {
           PIPELINE_ID,
           holding(PIPELINE_ID, ids, "tags.tagFQN", renamed),
           ids);
-      awaitRuns("the renamed rule still hides the run", restricted, ids, Set.of());
+      awaitRuns("the renamed rule applies to the run", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -236,7 +236,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a domain renames the rules naming it, and the domain on every run. */
   @Test
-  void aDomainDenyStillHidesRunsAfterTheDomainIsRenamed(TestNamespace ns) throws Exception {
+  void aDomainRenameReachesTheRunsCopyingIt(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -267,7 +267,7 @@ public class SearchAccessRulesIT {
           PIPELINE_ID,
           holding(PIPELINE_ID, ids, "domains.fullyQualifiedName", renamed),
           ids);
-      awaitRuns("the renamed rule still hides the run", restricted, ids, Set.of());
+      awaitRuns("the renamed rule applies to the run", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -275,8 +275,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a certification renames the rules naming it, and the certification on every run. */
   @Test
-  void aCertificationDenyStillHidesRunsAfterTheCertificationIsRenamed(TestNamespace ns)
-      throws Exception {
+  void aCertificationRenameReachesTheRunsCopyingIt(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -304,7 +303,7 @@ public class SearchAccessRulesIT {
           PIPELINE_ID,
           holding(PIPELINE_ID, ids, "certification.tagLabel.tagFQN", renamed),
           ids);
-      awaitRuns("the renamed rule still hides the run", restricted, ids, Set.of());
+      awaitRuns("the renamed rule applies to the run", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -474,7 +473,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a tag renames the rules naming it, and the tag on every cost record that copies it. */
   @Test
-  void aTagDenyStillHidesCostRecordsAfterTheTagIsRenamed(TestNamespace ns) throws Exception {
+  void aTagRenameReachesTheCostRecordsCopyingIt(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -505,7 +504,7 @@ public class SearchAccessRulesIT {
           QUERY_ID,
           holding(QUERY_ID, ids, "tags.tagFQN", renamed),
           ids);
-      awaitCostRecords("the renamed rule still hides the cost record", restricted, ids, Set.of());
+      awaitCostRecords("the renamed rule applies to the cost record", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -513,7 +512,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a domain renames the rules naming it, and the domain on every cost record. */
   @Test
-  void aDomainDenyStillHidesCostRecordsAfterTheDomainIsRenamed(TestNamespace ns) throws Exception {
+  void aDomainRenameReachesTheCostRecordsCopyingIt(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -543,7 +542,7 @@ public class SearchAccessRulesIT {
           QUERY_ID,
           holding(QUERY_ID, ids, "domains.fullyQualifiedName", renamed),
           ids);
-      awaitCostRecords("the renamed rule still hides the cost record", restricted, ids, Set.of());
+      awaitCostRecords("the renamed rule applies to the cost record", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -706,7 +705,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a tag renames the rules naming it, and the tag in each column entry's policyTags. */
   @Test
-  void aColumnStaysHiddenAfterTheTagOnAnotherColumnIsRenamed(TestNamespace ns) throws Exception {
+  void aTagRenameReachesThePolicyTagsOfColumnEntries(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -731,7 +730,7 @@ public class SearchAccessRulesIT {
           holding(FQN, plain, POLICY_TAGS, renamed),
           plain);
       awaitColumns(
-          "the renamed rule still hides the untagged column", restricted, schema, plain, Set.of());
+          "the renamed rule applies to the untagged column", restricted, schema, plain, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -739,8 +738,7 @@ public class SearchAccessRulesIT {
 
   /** Renaming a glossary term renames the rules naming it, and the term in each policyTags. */
   @Test
-  void aColumnStaysHiddenAfterTheGlossaryTermOnAnotherColumnIsRenamed(TestNamespace ns)
-      throws Exception {
+  void aGlossaryTermRenameReachesThePolicyTagsOfColumnEntries(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -773,7 +771,7 @@ public class SearchAccessRulesIT {
           holding(FQN, plain, POLICY_TAGS, renamed),
           plain);
       awaitColumns(
-          "the renamed rule still hides the untagged column", restricted, schema, plain, Set.of());
+          "the renamed rule applies to the untagged column", restricted, schema, plain, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -809,7 +807,7 @@ public class SearchAccessRulesIT {
 
   /** A tag a glossary term gains reaches the policyTags of the tables using the term. */
   @Test
-  void aTagAGlossaryTermGainsHidesTheColumnsOfTablesUsingTheTerm(TestNamespace ns)
+  void aTagAGlossaryTermGainsReachesThePolicyTagsOfColumnEntries(TestNamespace ns)
       throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
