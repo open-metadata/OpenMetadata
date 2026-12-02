@@ -588,9 +588,10 @@ _US_LICENSE_SHAPES = (
     r"\d[A-Z]{2}\d{2}",
     r"\d{3}[A-Z]\d",
     r"\d[A-Z]\d{3}",
+    r"[A-Z]{3}\d{4}",
     # Dash-separated.
     r"\d{2}-\d{3}-\d{4}",
-    r"[A-Z]-\d{3}-\d{3}-\d{3}",
+    r"[A-Z]-\d{3}-\d{3}-\d{3}-\d{3}",
     r"[A-Z]\d{3}-\d{3}-\d{2}-\d{3}-\d",
     r"[A-Z]\d{3}-\d{4}-\d{4}",
     r"\d{4}-\d{2}-\d{4}",
@@ -622,32 +623,32 @@ _US_LICENSE_SHAPES = (
     r"\d{2} \d{3} \d{3}",
     r"\d{3} [A-Z]{3}",
     r"\d{3} ?[A-Z]{3}",
-    r"[A-Z]{3} [A-Z] \d{2}",
-    r"[A-Z]\d{2} \d [A-Z]{2}",
-    r"\d{3} \d [A-Z]{2}",
+    r"[A-Z]{3} [A-Z]\d{2}",
+    r"[A-Z]\d{2} \d[A-Z]{2}",
+    r"\d{3} \d[A-Z]{2}",
     r"[A-Z]{2} \d{4}",
     r"[A-Z]{3} \d{3}",
     r"[HZKLM][A-Z]{2} \d{3}",
     r"[A-Z] \d{6}",
-    r"\d [A-Z] \d{5}",
-    r"\d [A-Z] [A-Z] \d{4}",
-    r"\d [A-Z] [A-Z]{2} \d{3}",
-    r"\d [A-Z] \d [A-Z] \d [A-Z]{3}",
-    r"\d [A-Z] \d{4} [A-Z]",
-    r"\d{2} [A-Z] \d{4}",
+    r"\d[A-Z] \d{5}",
+    r"\d[A-Z] [A-Z]\d{4}",
+    r"\d[A-Z] [A-Z]{2}\d{3}",
+    r"\d[A-Z] \d[A-Z]\d[A-Z]{3}",
+    r"\d[A-Z] \d{4}[A-Z]",
+    r"\d{2}[A-Z] \d{4}",
     r"[A-Z]{2} \d{5}",
-    r"[A-Z]{2} \d \d{4}",
+    r"[A-Z]{2}\d \d{4}",
     r"\d{4} [A-Z]{2}",
-    r"\d [A-Z]{3} \d{2}",
-    r"\d [A-Z]{2} \d{3}",
-    r"\d{3} [A-Z]{2} \d",
-    r"\d{2} [A-Z] [A-Z] \d{2}",
-    r"\d [A-Z]{2} [A-Z] \d{2}",
-    r"[A-Z]{2} \d [A-Z] \d [A-Z]",
+    r"\d[A-Z]{3} \d{2}",
+    r"\d[A-Z]{2} \d{3}",
+    r"\d{3} [A-Z]{2}\d",
+    r"\d{2}[A-Z] [A-Z]\d{2}",
+    r"\d[A-Z]{2} [A-Z]\d{2}",
+    r"[A-Z]{2}\d [A-Z]\d[A-Z]",
     r"\d{3} \d{4}",
     r"[A-Z]{3} \d{4}",
-    r"\d{2} [A-Z] \d{3}",
-    r"\d{2} [A-Z] [A-Z]{2} \d",
+    r"\d{2}[A-Z] \d{3}",
+    r"\d{2}[A-Z] [A-Z]{2}\d",
     # Other separators: a literal bullet.
     r"\d{2}[A-Z]•\d{3}",
     # Washington shape: letters/asterisks, two letters, a digit,
@@ -658,9 +659,19 @@ _US_LICENSE_SHAPES = (
     r"(?:0[1-9]|1[0-2])[A-Z]{3}\d{2}(?:0[1-9]|[12][0-9]|3[01])\d",
 )
 
-# The SSN-shaped dashed form, deliberately demoted so a column of
-# SSN-shaped values is not claimed by the license recognizer.
+# The SSN-shaped dashed form at 0.05, as pin appends it after the
+# main list: a column of SSN-shaped values is not claimed by the
+# license recognizer.
 _US_LICENSE_SSN_SHAPE = r"\d{3}-\d{2}-\d{4}"
+
+# How far back a prefix search may reach (pin's
+# _MAX_CANDIDATE_LENGTH): the quantity-label and URI-authority
+# searches window the 5000 characters before the candidate, so a
+# label far up the value cannot claim it.
+_MAX_CANDIDATE_LENGTH = 5000
+
+# The largest valid TCP/UDP port (pin's _MAX_PORT).
+_MAX_PORT = 65535
 
 # Credit-card brand shapes over SANITIZED (digits-only) candidates.
 # Each is an anchored whole-string shape scoring 0.7; validation is
@@ -675,7 +686,7 @@ _CARD_SHAPES = (
     ("Diners Club", r"\A(?:30[0-5]\d{11}|3[68]\d{12})\Z"),
     (
         "Discover",
-        r"\A(?:6011\d{12}|622(?:12[6-9]|1[3-9]\d|[2-8]\d\d|9[01]\d|92[0-5])\d{10}"
+        r"\A(?:6011\d{12}|622(?:12[6-9]|1[3-9]\d|[2-8]\d\d|9[01]\d|92[0-5])\d{12}"
         r"|64[4-9]\d{13}|65\d{14})\Z",
     ),
     ("JCB", r"\A35(?:2[8-9]|[3-8]\d)\d{12}\Z"),
@@ -697,18 +708,18 @@ _CARD_SHAPE_PATTERNS = (
     re.compile(r"(?:30[0-5]\d|3[68]\d\d)([ \-])\d{6}\1\d{4}"),
 )
 
-# Maximal runs of digits, spaces/tabs, and dashes that start and end
+# Maximal runs of digits, spaces, and dashes that start and end
 # with a digit; a lone digit is a candidate.
-_CARD_CANDIDATE = re.compile(r"[0-9][0-9 \t\-]*[0-9]|[0-9]")
+_CARD_CANDIDATE = re.compile(r"[0-9][0-9 \-]*[0-9]|[0-9]")
 
 # Explicit-prefix recovery: a valid YYYY-MM-DD date followed by
 # spaces, or leading digits followed by spaces (quantity prefix).
-_CARD_DATE_PREFIX = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ \t]+")
-_CARD_QUANTITY_PREFIX = re.compile(r"\d+[ \t]+")
+_CARD_DATE_PREFIX = re.compile(r"(\d{4})-(\d{2})-(\d{2}) +")
+_CARD_QUANTITY_PREFIX = re.compile(r"\d+ +")
 
 # The quantity prefix fires only when the text immediately before the
 # candidate ends with the label `qty`/`quantity` + whitespace.
-_CARD_QUANTITY_LABEL = re.compile(r"(?:qty|quantity)\s+$", re.IGNORECASE)
+_CARD_QUANTITY_LABEL = re.compile(r"(?<![\w.+-])(?:qty|quantity)\s+$", re.IGNORECASE)
 
 # IP token scan: maximal runs of word characters, colons, dots,
 # percent signs, and hyphens.
@@ -717,7 +728,7 @@ _IP_TOKEN = re.compile(r"[\w:.%-]+")
 # A URI-authority prefix before a token (scheme + optional userinfo
 # and `[`) means a following `/digits` is a URI path, not a CIDR
 # suffix.
-_URI_AUTHORITY_BEFORE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://(?:[^\s/@]*@)?\[?$")
+_URI_AUTHORITY_BEFORE = re.compile(r"(?<![\w.+-])[A-Za-z][A-Za-z0-9+.\-]*://(?:[^\s/@]*@)?\[?$")
 
 # Singapore FIN/NRIC checksum: per-prefix offsets and check-letter
 # tables. The M table ends `…NJLK`, differing from the F/G table's
@@ -766,7 +777,7 @@ _MONTH_NAME_ONLY = re.compile(
 
 def _has_card_shape(candidate: str) -> bool:
     """Whether a candidate has card shape under the grouping rule."""
-    collapsed = re.sub(r"[ \t]+", " ", candidate)
+    collapsed = re.sub(r" +", " ", candidate)
     return any(pattern.fullmatch(collapsed) for pattern in _CARD_SHAPE_PATTERNS)
 
 
@@ -885,8 +896,10 @@ def _url_seed_span(
                 end -= len(candidate) - len(stripped)
                 candidate = stripped
                 parsed = _parse(candidate)
-        _ = parsed.port
+        port = parsed.port
     except ValueError:
+        return None
+    if port is not None and not 1 <= port <= _MAX_PORT:
         return None
     if parsed.scheme not in ("", "http", "https"):
         return None
@@ -933,7 +946,7 @@ def _ip_candidate_span(text: str, token_start: int, token_end: int) -> tuple[int
         except ValueError:
             pass
         else:
-            if not after.isdigit() or not 1 <= int(after) <= 65535:
+            if not after.isdecimal() or not 1 <= int(after) <= _MAX_PORT:
                 return None
             end = start + len(before)
             candidate = before
@@ -950,7 +963,8 @@ def _ip_candidate_span(text: str, token_start: int, token_end: int) -> tuple[int
             after_digits = token_end + 1 + len(digits)
             following = text[after_digits] if after_digits < len(text) else ""
             if not (following and (following.isalnum() or following in "_.")):
-                if _URI_AUTHORITY_BEFORE.search(text[:token_start]) is None:
+                window_start = max(0, token_start - _MAX_CANDIDATE_LENGTH)
+                if _URI_AUTHORITY_BEFORE.search(text, window_start, token_start) is None:
                     valid = (
                         len(digits) <= 3
                         and int(digits) <= max_prefix
@@ -1065,7 +1079,8 @@ def _hardened_variant_classes() -> dict[str, type]:
                         )
                         if found:
                             return found
-            if _CARD_QUANTITY_LABEL.search(text[:start]) is not None:
+            label_start = max(0, start - _MAX_CANDIDATE_LENGTH)
+            if _CARD_QUANTITY_LABEL.search(text, label_start, start) is not None:
                 quantity_match = _CARD_QUANTITY_PREFIX.match(candidate)
                 if quantity_match is not None:
                     remainder_start = start + quantity_match.end()
@@ -1115,7 +1130,7 @@ def _hardened_variant_classes() -> dict[str, type]:
             """Analyze one span as a card: sanitize, run the brand
             patterns, keep only results spanning the whole sanitized
             candidate, remapped to the original span."""
-            sanitized = re.sub(r"[\- \t]", "", text[start:end])
+            sanitized = re.sub(r"[\- ]", "", text[start:end])
             if not sanitized:
                 return []
             kept: list[Any] = []
@@ -1275,15 +1290,23 @@ def _hardened_variant_classes() -> dict[str, type]:
         """Whole-line license shapes replacing the stock substring
         patterns entirely: a shape matches only when it is exactly
         one line of the value. The SSN-shaped dashed form scores
-        0.05; every other shape scores 0.3. No validation."""
+        0.05; every other shape scores 0.3. No validation. One
+        pattern per shape, named exactly as pin names them, so the
+        reason/metadata carries the pin name and the single matching
+        shape. Presidio dedupes identical spans, so overlapping
+        shapes (``\\d{7}`` and ``\\d{7,9}``) still yield one result
+        per value.
+        """
 
         PATTERNS = [
+            Pattern("US Driving License", "^" + shape + "$", 0.3)
+            for shape in _US_LICENSE_SHAPES
+        ] + [
             Pattern(
-                "US Driver License",
-                "^(?:" + "|".join(_US_LICENSE_SHAPES) + ")$",
-                0.3,
+                "US Driving License (SSN-shaped)",
+                "^" + _US_LICENSE_SSN_SHAPE + "$",
+                0.05,
             ),
-            Pattern("US Driver License (SSN-shaped)", "^" + _US_LICENSE_SSN_SHAPE + "$", 0.05),
         ]
 
     class HardenedAuTfnRecognizer(AuTfnRecognizer):
@@ -1427,7 +1450,7 @@ def _hardened_variant_classes() -> dict[str, type]:
 
         def validate_result(self, pattern_text: str) -> bool | None:
             upper = pattern_text.upper()
-            if not upper.isascii() or _SG_FIN_SHAPE.fullmatch(upper) is None:
+            if not pattern_text.isascii() or _SG_FIN_SHAPE.fullmatch(upper) is None:
                 return False
             prefix = upper[0]
             total = sum(

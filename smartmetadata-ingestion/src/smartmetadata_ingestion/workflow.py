@@ -1947,7 +1947,10 @@ class AutoClassificationWorkflow(MetadataWorkflow):
         """The sink step: persist the sample when configured, then
         PATCH the labels. The two writes are independent — a failed
         sample ingest is a failed step entry but never blocks the
-        PATCH, and a failed PATCH is a warning, never a failure."""
+        PATCH. A failed PATCH is a failed step entry too (pin's
+        patch_mixin re-raises non-412 errors); only a None result
+        (412-exhausted retries, or no column matched) stays a
+        warning."""
         self.sink_status.expect(kind)
         failed = False
         if self._store_sample_data:
@@ -1966,8 +1969,9 @@ class AutoClassificationWorkflow(MetadataWorkflow):
                     column_tags=column_tags,
                 )
             except Exception as exc:
-                logger.warning("tag PATCH failed for %s %s: %s", kind, fqn, exc)
-                self._patch_warnings += 1
+                failure = self._record_failure(self.sink_status, fqn, kind, exc)
+                self.report.failures.append(failure)
+                failed = True
             else:
                 if patched is None:
                     self._patch_warnings += 1

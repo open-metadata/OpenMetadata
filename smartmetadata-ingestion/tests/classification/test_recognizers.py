@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import re
 from typing import Any
 
 import pytest
 
 from smartmetadata_ingestion.classification.recognizers import (
+    _CARD_SHAPES,
     DEFAULT_CONTEXT_SCORE,
     DEFAULT_PATTERN_SCORE,
     EXACT_TERM_SCORE,
@@ -92,6 +94,43 @@ def test_effective_name_predefined_uses_the_predefined_name() -> None:
         recognizer_config={"name": "EmailRecognizer"},
     )
     assert effective_recognizer_name(config) == "EmailRecognizer"
+
+
+@needs_presidio
+def test_build_predefined_construction_failure_skips_recognizer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A recognizer that fails to construct is skipped, not fatal.
+
+    Named deviation from pin: pin's ``get_recognizers_by`` has no
+    try/except, so one broken recognizer fails the whole column;
+    here the failure is logged at error level and the remaining
+    recognizers still classify the column.
+    (ADR:2026-12-02-autoclassification-failure-tolerance)
+    """
+    from smartmetadata_ingestion.classification import recognizers as module
+
+    class _Broken:
+        def __init__(self, **kwargs: Any) -> None:
+            raise RuntimeError("no backend")
+
+    monkeypatch.setattr(
+        module,
+        "_hardened_variant_classes",
+        lambda: {"UsLicenseRecognizer": _Broken},
+    )
+    with caplog.at_level(logging.ERROR):
+        recognizer = build_recognizer(
+            _config(
+                "UsLicenseRecognizer",
+                "predefined",
+                recognizer_config={"name": "UsLicenseRecognizer"},
+            ),
+            tag_fqn="PII.Sensitive",
+            language="en",
+        )
+    assert recognizer is None
+    assert "failed to construct" in caplog.text
 
 
 def test_effective_name_falls_back_to_the_catalog_name() -> None:
@@ -600,6 +639,31 @@ def test_hardened_credit_card_analyze_level_shapes_and_luhn() -> None:
     # A trailing year is stripped and the card reports.
     assert _analyze(recognizer, "4111111111111111 2026") == [(0, 16, 1.0)]
     assert _analyze(recognizer, "378282246310005 2026") == [(0, 15, 1.0)]
+    # Tab-separated groups are not card shapes in pin: its candidate
+    # regex, grouping patterns, and sanitize step use spaces and
+    # dashes only, so a tab-joined run is not a card at all.
+    assert _analyze(recognizer, "4111\t1111\t1111\t1111") == []
+    assert _analyze(recognizer, "4111\t111111111111") == []
+    # Quantity label more than 5000 chars back does not count as a
+    # prefix: pin searches only the 5000 chars before the candidate.
+    assert _analyze(recognizer, "qty" + " " * 6000 + "2 4111111111111111") == []
+    # A label glued to a word character does not count either: pin's
+    # quantity label carries a (?<![\w.+-]) guard.
+    assert _analyze(recognizer, "aqty 2 4111111111111111") == []
+
+
+def test_discover_622_segment_is_18_digits() -> None:
+    """Pin Discover 622 segment: 6 digits + 12 (18 total).
+
+    Pin ``patterns.py`` gives the 622 branch as ``622(...)`` (6
+    digits) plus ``\\d{12}``; a 16-digit 622 number is a UnionPay
+    number in pin, never a Discover one. The other Discover
+    prefixes stay 16 digits.
+    """
+    discover = dict(_CARD_SHAPES)["Discover"]
+    assert re.fullmatch(discover, "6221261234567897") is None
+    assert re.fullmatch(discover, "622126123456789015") is not None
+    assert re.fullmatch(discover, "6011111111111117") is not None
 
 
 @needs_presidio
@@ -621,6 +685,9 @@ def test_hardened_url_analyze_level_trim_and_hostname() -> None:
     assert _analyze(recognizer, "http://192.168.1.1/") == []
     assert _analyze(recognizer, "https://example.invalidtld/x") == []
     assert _analyze(recognizer, "https://example.com:99999/x") == []
+    # Port 0 is out of pin's 1..65535 range too: urlsplit accepts
+    # it, so the range check (not the ValueError path) must drop it.
+    assert _analyze(recognizer, "https://example.com:0/x") == []
     assert _analyze(recognizer, "https://example.com:8080/x") == [(0, 26, 0.6)]
     assert _analyze(recognizer, "example.com/path?q=1, next") == [(0, 20, 0.5)]
 
@@ -638,6 +705,9 @@ def test_hardened_ip_analyze_level_tokens() -> None:
     # Out-of-range ports and bad port text drop the token.
     assert _analyze(recognizer, "1.2.3.4:99999") == []
     assert _analyze(recognizer, "1.2.3.4:abc") == []
+    # A superscript port digit is not a decimal port: pin's
+    # ``isdecimal`` drops the token instead of raising in int().
+    assert _analyze(recognizer, "1.2.3.4:²") == []
     # CIDR suffixes: a valid prefix keeps the address; an invalid
     # one drops it; a port-shortened CIDR drops it too.
     assert _analyze(recognizer, "1.2.3.4/24") == [(0, 7, 0.6)]
@@ -818,6 +888,41 @@ def test_hardened_us_license_whole_line_shapes_only() -> None:
     # Month-encoded shapes: day 15 matches, day 25 is excluded.
     assert _analyze(recognizer, "03123456741151234567890") == [(0, 23, 0.3)]
     assert _analyze(recognizer, "03123456741251234567890") == []
+    # Four-group dashed form (pin patterns.py): matched. The
+    # three-group form is not a pin shape and no longer matches.
+    assert _analyze(recognizer, "A-123-456-789-012") == [(0, 17, 0.3)]
+    assert _analyze(recognizer, "A-123-456-789") == []
+    # Three letters + four digits, no separator (pin shape).
+    assert _analyze(recognizer, "ABC1234") == [(0, 7, 0.3)]
+    # Separators sit where pin's ``\s`` sits: one separator only.
+    # The double-spaced forms were never pin shapes.
+    assert _analyze(recognizer, "ZPL G34") == [(0, 7, 0.3)]
+    assert _analyze(recognizer, "ZPL G 34") == []
+    assert _analyze(recognizer, "1AB 123") == [(0, 7, 0.3)]
+    assert _analyze(recognizer, "1 AB 123") == []
+
+
+@needs_presidio
+def test_hardened_us_license_pattern_names_match_pin() -> None:
+    """Pin names every UsLicense pattern ``US Driving License``.
+
+    The merged alternation used to report ``US Driver License`` with
+    one giant regex in the reason/metadata; pin's 106 individual
+    patterns report the pin name and the single matching shape, so
+    the recognizer is split the same way. Duplicate pin shapes
+    collapse in Presidio (``remove_duplicates`` keeps one result
+    per span), so the table keeps each shape once.
+    """
+    recognizer = _predefined("UsLicenseRecognizer")
+    assert len(recognizer.patterns) == 94
+    assert {pattern.name for pattern in recognizer.patterns} == {
+        "US Driving License",
+        "US Driving License (SSN-shaped)",
+    }
+    regexes = [pattern.regex for pattern in recognizer.patterns]
+    assert "^[A-Z]-\\d{3}-\\d{3}-\\d{3}-\\d{3}$" in regexes
+    assert "^[A-Z]-\\d{3}-\\d{3}-\\d{3}$" not in regexes
+    assert "^[A-Z]{3}\\d{4}$" in regexes
 
 
 @needs_presidio
@@ -932,6 +1037,9 @@ def test_hardened_sg_fin_checksum_never_boosts() -> None:
     # Checksum failures and weak-prefix shapes drop out.
     assert _analyze(recognizer, "S2740116D") == []
     assert _analyze(recognizer, "A1234567B") == []
+    # A long-s lookalike uppercases to a valid FIN but is not ASCII:
+    # pin rejects the raw text before uppercasing.
+    assert _analyze(recognizer, "ſ1234567D") == []
 
 
 @needs_presidio

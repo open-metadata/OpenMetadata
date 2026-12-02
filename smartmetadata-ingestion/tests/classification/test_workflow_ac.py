@@ -398,7 +398,14 @@ def test_store_failure_is_a_sink_failure_but_the_patch_still_runs() -> None:
     assert len(workflow.sink_status.failures) == 1
 
 
-def test_patch_failure_warns_and_never_fails_the_run() -> None:
+def test_patch_failure_is_a_sink_failure() -> None:
+    """Non-412 PATCH errors fail the sink step, like pin.
+
+    Pin ``patch_mixin.patch_column_tags`` re-raises non-412 API
+    errors and the sink step fails; only 412-exhaustion (``None``)
+    degrades to a warning. The old warning-only behavior was a
+    deviation: a run whose labels never landed reported success.
+    """
     client = _FakeClient([_table()])
     client.patch_outcomes = [RestError("boom", status_code=500)]
     engine = _StubEngine(
@@ -411,15 +418,20 @@ def test_patch_failure_warns_and_never_fails_the_run() -> None:
             ]
         }
     )
-    workflow, report = _run(
+    workflow = AutoClassificationWorkflow(
         _config(),
-        client,
+        client=client,
         sample_entity=lambda entity: _sample(),
         engine=engine,
     )
-    assert report.failed == 0
-    assert report.succeeded == 1
-    assert workflow.sink_status.warnings == 1
+    # Below-threshold runs raise after the status writeback (D-S5).
+    with pytest.raises(WorkflowExecutionError, match="below the 90% success threshold"):
+        workflow.execute()
+    report = workflow.report
+    assert report.failed == 1
+    assert report.succeeded == 0
+    assert len(workflow.sink_status.failures) == 1
+    assert workflow.sink_status.warnings == 0
 
 
 def test_patch_exhaustion_warns() -> None:
