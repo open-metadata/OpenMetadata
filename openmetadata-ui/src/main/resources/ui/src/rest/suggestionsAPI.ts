@@ -150,6 +150,24 @@ const taskToSuggestion = (task: Task): Suggestion => {
   };
 };
 
+// A task whose type has no suggestion type here (a table constraint, for one) has no
+// card to show, so it is left out of the lists and out of their counts.
+const toShowableSuggestions = (
+  tasks: Task[],
+  paging: PagingResponse<Suggestion[]>['paging']
+): PagingResponse<Suggestion[]> => {
+  const data = tasks
+    .map(taskToSuggestion)
+    .filter((suggestion) => suggestion.type !== undefined);
+
+  const dropped = tasks.length - data.length;
+
+  return {
+    data,
+    paging: dropped ? { ...paging, total: paging.total - dropped } : paging,
+  };
+};
+
 export const getSuggestionsList = async (
   params?: ListSuggestionsParams
 ): Promise<PagingResponse<Suggestion[]>> => {
@@ -165,10 +183,7 @@ export const getSuggestionsList = async (
     },
   });
 
-  return {
-    data: response.data.data.map(taskToSuggestion),
-    paging: response.data.paging,
-  };
+  return toShowableSuggestions(response.data.data, response.data.paging);
 };
 
 export const getSuggestionsByUserId = async (
@@ -188,10 +203,7 @@ export const getSuggestionsByUserId = async (
     },
   });
 
-  return {
-    data: response.data.data.map(taskToSuggestion),
-    paging: response.data.paging,
-  };
+  return toShowableSuggestions(response.data.data, response.data.paging);
 };
 
 export const updateSuggestionStatus = async (

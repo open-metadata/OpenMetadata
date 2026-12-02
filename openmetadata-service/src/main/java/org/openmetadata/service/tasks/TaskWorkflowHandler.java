@@ -642,10 +642,10 @@ public class TaskWorkflowHandler {
             : "null",
         task.getAbout() != null);
 
-    // Add audit comment if assignee provided/modified the value
-    if (approved && newValue != null && !newValue.isEmpty()) {
-      addResolutionComment(task, taskRepository, newValue, user);
-    }
+    // The text is decided on the entity as it is before the change, and posted only after the
+    // change returns, so a resolution whose change throws leaves no comment on the open task.
+    Optional<String> commentMessage =
+        resolutionCommentOrEmpty(task, approved, resolvedPayload, newValue);
 
     // A memory conflict review decides on rejection too, and a refused decision must fail the
     // resolution. Other types mutate the target entity only on positive resolutions.
@@ -663,6 +663,8 @@ public class TaskWorkflowHandler {
           approved,
           task.getAbout() != null);
     }
+
+    postResolutionComment(task, taskRepository, commentMessage, user);
 
     EntityReference resolvedByRef =
         Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
@@ -732,37 +734,37 @@ public class TaskWorkflowHandler {
     }
   }
 
-  /**
-   * Add a comment to the task recording what value was applied by whom.
-   * This creates an audit trail for task resolution.
-   */
-  private void addResolutionComment(
-      Task task, TaskRepository taskRepository, String newValue, String user) {
+  private Optional<String> resolutionCommentOrEmpty(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
     try {
-      // Check if the newValue differs from the original suggestion
-      Object payload = task.getPayload();
-      String originalSuggestion = null;
-      if (payload != null) {
-        JsonNode payloadNode = JsonUtils.valueToTree(payload);
-        originalSuggestion = payloadNode.path("suggestedValue").asText(null);
-      }
+      return resolutionComment(task, approved, resolvedPayload, newValue);
+    } catch (Exception e) {
+      LOG.warn(
+          "[TaskWorkflowHandler] Failed to build resolution comment for task '{}': {}",
+          task.getId(),
+          e.getMessage());
+      return Optional.empty();
+    }
+  }
 
-      // Only add comment if user provided a new value (not just accepting suggestion)
-      boolean userProvidedValue =
-          originalSuggestion == null
-              || originalSuggestion.isEmpty()
-              || !originalSuggestion.equals(newValue);
-
-      if (userProvidedValue) {
-        String commentMessage = buildResolutionCommentMessage(task.getType(), newValue);
-
+  /**
+   * Add the resolution's comment to the task as the resolver. The comment holds the text decided
+   * before the change: the constraint a table constraint approval adds, or that the table already
+   * has, or the value an approval of another type carries. It is posted after the change returns
+   * and before the task is resolved, so a change that throws leaves no comment. A comment that
+   * cannot be written never fails a resolution that was applied.
+   */
+  private void postResolutionComment(
+      Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {
+    try {
+      if (commentMessage.isPresent()) {
         EntityReference authorRef =
             Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
 
         TaskComment comment =
             new TaskComment()
                 .withId(UUID.randomUUID())
-                .withMessage(commentMessage)
+                .withMessage(commentMessage.get())
                 .withAuthor(authorRef)
                 .withCreatedAt(System.currentTimeMillis());
 
@@ -781,9 +783,40 @@ public class TaskWorkflowHandler {
   }
 
   /**
+   * The audit comment of a resolution, when it has one. A table constraint suggestion's approval
+   * names the constraint it adds, because a new value never changes that constraint. Every other
+   * task has a comment only when the approver gave a value that differs from the suggestion.
+   */
+  static Optional<String> resolutionComment(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
+    Optional<String> commentMessage = Optional.empty();
+    if (approved && TableConstraintSuggestion.isTableConstraint(task)) {
+      commentMessage =
+          Optional.of(TableConstraintSuggestion.resolutionComment(task, resolvedPayload, newValue));
+    } else if (approved && newValue != null && !newValue.isEmpty()) {
+      commentMessage =
+          providesNewValue(task, newValue)
+              ? Optional.of(buildResolutionCommentMessage(task.getType(), newValue))
+              : Optional.empty();
+    }
+    return commentMessage;
+  }
+
+  private static boolean providesNewValue(Task task, String newValue) {
+    String originalSuggestion = null;
+    if (task.getPayload() != null) {
+      originalSuggestion =
+          JsonUtils.valueToTree(task.getPayload()).path("suggestedValue").asText(null);
+    }
+    return originalSuggestion == null
+        || originalSuggestion.isEmpty()
+        || !originalSuggestion.equals(newValue);
+  }
+
+  /**
    * Build a comment message based on task type and the applied value.
    */
-  private String buildResolutionCommentMessage(TaskEntityType taskType, String newValue) {
+  private static String buildResolutionCommentMessage(TaskEntityType taskType, String newValue) {
     String truncatedValue = newValue.length() > 200 ? newValue.substring(0, 200) + "..." : newValue;
 
     return switch (taskType) {

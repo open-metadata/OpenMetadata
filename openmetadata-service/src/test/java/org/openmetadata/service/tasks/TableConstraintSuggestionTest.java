@@ -877,6 +877,89 @@ class TableConstraintSuggestionTest {
         TaskWorkflowHandler.getInstance(), task, task.getPayload(), table, repository, user);
   }
 
+  private static final String FILED = "{\"constraintType\":\"UNIQUE\",\"columns\":[\"email\"]}";
+  private static final String OTHER =
+      "{\"constraintType\":\"PRIMARY_KEY\",\"columns\":[\"order_id\"]}";
+
+  @Test
+  void anApprovalWithANewValue_namesTheFiledConstraintNotTheNewValue() {
+    Task task = taskWithValue(FILED);
+
+    assertEquals(
+        Optional.of("Added table constraint: UNIQUE on [email]"),
+        TaskWorkflowHandler.resolutionComment(task, true, null, OTHER));
+  }
+
+  @Test
+  void anApprovalWhosePayloadCarriesAnotherConstraint_namesThatConstraint() {
+    assertEquals(
+        Optional.of("Added table constraint: PRIMARY_KEY on [order_id]"),
+        TaskWorkflowHandler.resolutionComment(
+            taskWithValue(FILED), true, Map.of("suggestedValue", OTHER), null));
+  }
+
+  @Test
+  void anApprovalWithoutANewValue_namesTheFiledConstraint() {
+    Task task = taskWithValue(FILED);
+
+    assertEquals(
+        Optional.of("Added table constraint: UNIQUE on [email]"),
+        TaskWorkflowHandler.resolutionComment(task, true, null, null));
+  }
+
+  @Test
+  void anApprovalOfAForeignKey_namesItsReferredColumns() {
+    Task task =
+        task(
+            Entity.TABLE,
+            constraint(ConstraintType.FOREIGN_KEY, List.of("customer_id"))
+                .withReferredColumns(List.of(CUSTOMERS + ".id")));
+
+    assertEquals(
+        Optional.of(
+            "Added table constraint: FOREIGN_KEY on [customer_id] referring to [svc.db.schema.customers.id]"),
+        TaskWorkflowHandler.resolutionComment(task, true, null, null));
+  }
+
+  @Test
+  void anApprovalOfAConstraintTheTableHas_saysSo() {
+    orders.setTableConstraints(List.of(constraint(ConstraintType.UNIQUE, List.of("email"))));
+
+    assertEquals(
+        Optional.of("Table already has constraint: UNIQUE on [email]"),
+        TaskWorkflowHandler.resolutionComment(taskWithValue(FILED), true, null, null));
+  }
+
+  @Test
+  void aRejectionWithANewValue_leavesNoComment() {
+    assertEquals(
+        Optional.empty(),
+        TaskWorkflowHandler.resolutionComment(taskWithValue(FILED), false, null, OTHER));
+  }
+
+  @Test
+  void aDescriptionSuggestionsComment_keepsItsText() {
+    Task description =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withType(TaskEntityType.Suggestion)
+            .withPayload(
+                Map.of(
+                    "suggestionType",
+                    "Description",
+                    "fieldPath",
+                    "description",
+                    "suggestedValue",
+                    "The filed text"));
+
+    assertEquals(
+        Optional.of("Resolved with value: The approver's text"),
+        TaskWorkflowHandler.resolutionComment(description, true, null, "The approver's text"));
+    assertEquals(
+        Optional.empty(),
+        TaskWorkflowHandler.resolutionComment(description, true, null, "The filed text"));
+  }
+
   private static Table table(String name, String fqn, String... columns) {
     List<Column> columnList = new ArrayList<>();
     for (String column : columns) {

@@ -130,6 +130,7 @@ import {
   getResolvedTaskFormSchema,
   getTaskFormHandlerConfig,
   getTaskResolutionNewValue,
+  getTaskResolvePayload,
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
   hasTaskFormFields,
@@ -886,7 +887,12 @@ export const TaskTabNew = ({
             payload,
             transitionUiSchema
           ),
-          payload,
+          payload: getTaskResolvePayload(
+            task,
+            payload,
+            taskFormSchema,
+            transition
+          ),
           comment: commentText,
         },
         getTransitionResolutionType(transition),
@@ -958,7 +964,11 @@ export const TaskTabNew = ({
     updateTaskData(
       {
         newValue: isApprovalWorkflowTask ? taskHandler.approvedValue : newValue,
-        payload: initialTaskPayload,
+        payload: getTaskResolvePayload(
+          task,
+          initialTaskPayload,
+          taskFormSchema
+        ),
       },
       TaskResolutionType.Approved
     );
@@ -993,7 +1003,7 @@ export const TaskTabNew = ({
           payload,
           taskFormSchema?.uiSchema
         ),
-        payload,
+        payload: getTaskResolvePayload(task, payload, taskFormSchema),
       },
       TaskResolutionType.Approved
     );

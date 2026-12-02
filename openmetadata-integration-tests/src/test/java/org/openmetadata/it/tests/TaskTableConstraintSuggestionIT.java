@@ -43,9 +43,13 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.tasks.BulkTaskOperation;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.entity.classification.Classification;
+import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.feed.FormSchema;
@@ -57,9 +61,11 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.BulkTaskOperationParams;
 import org.openmetadata.schema.type.BulkTaskOperationResult;
 import org.openmetadata.schema.type.BulkTaskOperationType;
+import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableConstraint.RelationshipType;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
@@ -71,6 +77,7 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -750,6 +757,155 @@ public class TaskTableConstraintSuggestionIT {
   }
 
   @Test
+  void approvingWithANewValueAddsTheFiledConstraintAndTheCommentNamesIt(TestNamespace ns) {
+    Table table = ownedTable(ns, "newvalue");
+    Task task =
+        file(
+            ns,
+            table,
+            "newvalue",
+            payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "name"))),
+            List.of(SharedEntities.get().USER3.getFullyQualifiedName()));
+    awaitWorkflowTask(task);
+    String otherConstraint = JsonUtils.pojoToJson(constraint(ConstraintType.PRIMARY_KEY, "id"));
+
+    Task approved =
+        SdkClients.user3Client()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue(otherConstraint));
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(table);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+    assertEquals(List.of("name"), constraints.get(0).getColumns());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(otherConstraint, stored.getResolution().getNewValue());
+    assertEquals(
+        List.of("Added table constraint: UNIQUE on [name]"),
+        stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+    assertEquals(
+        List.of("shared_user3"),
+        stored.getComments().stream().map(comment -> comment.getAuthor().getName()).toList());
+  }
+
+  @Test
+  void approvingWithAnotherConstraintInThePayloadAddsItAndTheCommentNamesIt(TestNamespace ns) {
+    Table table = ownedTable(ns, "otherconstraint");
+    TableConstraint filed = constraint(ConstraintType.UNIQUE, "name");
+    String primaryKey = JsonUtils.pojoToJson(constraint(ConstraintType.PRIMARY_KEY, "id"));
+    Task task = suggest(ns, table, "otherconstraint", filed, null);
+    awaitWorkflowTask(task);
+
+    Task approved = resolve(SdkClients.adminClient(), task, Map.of("suggestedValue", primaryKey));
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(table);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.PRIMARY_KEY, constraints.get(0).getConstraintType());
+    assertEquals(List.of("id"), constraints.get(0).getColumns());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(
+        Map.of("suggestedValue", primaryKey),
+        JsonUtils.getMap(stored.getResolution().getPayload()));
+    assertEquals(
+        JsonUtils.pojoToJson(filed), JsonUtils.getMap(stored.getPayload()).get("suggestedValue"));
+    assertEquals(
+        List.of("Added table constraint: PRIMARY_KEY on [id]"),
+        stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+    assertEquals(
+        List.of("admin"),
+        stored.getComments().stream().map(comment -> comment.getAuthor().getName()).toList());
+  }
+
+  @Test
+  void anApprovalWhoseApplyFailsLeavesNoCommentAndTheTaskOpen(TestNamespace ns) {
+    Table table = ownedTable(ns, "applyfails");
+    Tag tag = createTag(ns, "applyfails");
+    table.setTags(List.of(tagLabelOf(tag)));
+    table = SdkClients.adminClient().tables().update(table.getId().toString(), table);
+    Task task = suggest(ns, table, "applyfails", constraint(ConstraintType.UNIQUE, "name"), null);
+    awaitWorkflowTask(task);
+    tag.setDisabled(true);
+    SdkClients.adminClient().tags().update(tag.getId().toString(), tag);
+
+    InvalidRequestException refused =
+        assertThrows(
+            InvalidRequestException.class, () -> resolve(SdkClients.adminClient(), task, null));
+
+    assertEquals(
+        "Tag label "
+            + tag.getFullyQualifiedName()
+            + " is disabled and can't be assigned to a data asset.",
+        refused.getMessage());
+    assertEquals(400, refused.getStatusCode());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(TaskEntityStatus.Open, stored.getStatus());
+    assertEquals(List.of(), stored.getComments() == null ? List.of() : stored.getComments());
+    assertEquals(List.of(), constraintsOf(table));
+  }
+
+  @Test
+  void aRejectionStoresNoCommentAndAddsNoConstraint(TestNamespace ns) {
+    Table table = adminTable(ns, "rejectnocomment");
+    Task task =
+        suggest(ns, table, "rejectnocomment", constraint(ConstraintType.UNIQUE, "name"), null);
+    awaitWorkflowTask(task);
+
+    Task rejected =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("Not unique"));
+
+    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(TaskEntityStatus.Rejected, stored.getStatus());
+    assertEquals(List.of(), stored.getComments() == null ? List.of() : stored.getComments());
+    assertEquals(List.of(), constraintsOf(table));
+  }
+
+  @Test
+  void approvingADescriptionUpdateWithAValueStoresItsCommentAndWritesTheValue(TestNamespace ns) {
+    Table table = adminTable(ns, "descriptioncomment");
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("description-update-comment"))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.DescriptionUpdate)
+            .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+            .withPayload(
+                new DescriptionUpdatePayload()
+                    .withFieldPath("description")
+                    .withCurrentDescription(table.getDescription())
+                    .withNewDescription("A filed description"));
+    Task task = SdkClients.adminClient().tasks().create(request);
+
+    Task approved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue("An edited description"));
+
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    assertEquals("An edited description", descriptionOf(table));
+    Task stored = SdkClients.adminClient().tasks().get(task.getId().toString(), "*");
+    assertEquals(
+        List.of("Resolved with description: An edited description"),
+        stored.getComments().stream().map(comment -> comment.getMessage()).toList());
+  }
+
+  @Test
   void theKeysOfAnOpenSuggestionCannotChangeAfterItIsFiled(TestNamespace ns) {
     Table table = ownedTable(ns, "frozen");
     Task task =
@@ -1222,6 +1378,33 @@ public class TaskTableConstraintSuggestionIT {
             InvalidRequestException.class,
             () -> file(ns, table, label, payload(suggestedValue), null))
         .getMessage();
+  }
+
+  private static Tag createTag(TestNamespace ns, String name) {
+    Classification classification =
+        ns.trackRoot(
+            Entity.CLASSIFICATION,
+            SdkClients.adminClient()
+                .classifications()
+                .create(
+                    new CreateClassification()
+                        .withName(ns.shortPrefix("cls_" + name))
+                        .withDescription("A classification a table is tagged with")));
+    return SdkClients.adminClient()
+        .tags()
+        .create(
+            new CreateTag()
+                .withName(ns.shortPrefix("tag_" + name))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("A tag a table is tagged with"));
+  }
+
+  private static TagLabel tagLabelOf(Tag tag) {
+    return new TagLabel()
+        .withTagFQN(tag.getFullyQualifiedName())
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL)
+        .withState(TagLabel.State.CONFIRMED);
   }
 
   private static Table adminTable(TestNamespace ns, String label) {
