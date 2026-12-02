@@ -48,6 +48,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/db2Connection.json'),
   [DatabaseServiceType.Doris]: () =>
     loadConnectionSchema('connections/database/dorisConnection.json'),
+  [DatabaseServiceType.Dremio]: () =>
+    loadConnectionSchema('connections/database/dremioConnection.json'),
   [DatabaseServiceType.StarRocks]: () =>
     loadConnectionSchema('connections/database/starrocksConnection.json'),
   [DatabaseServiceType.Druid]: () =>
@@ -62,6 +64,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/hiveConnection.json'),
   [DatabaseServiceType.Impala]: () =>
     loadConnectionSchema('connections/database/impalaConnection.json'),
+  [DatabaseServiceType.Informix]: () =>
+    loadConnectionSchema('connections/database/informixConnection.json'),
   [DatabaseServiceType.MariaDB]: () =>
     loadConnectionSchema('connections/database/mariaDBConnection.json'),
   [DatabaseServiceType.Mssql]: () =>

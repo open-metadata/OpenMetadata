@@ -11,83 +11,56 @@
  *  limitations under the License.
  */
 import {
-  AnnouncementColored,
+  ActivityOwnerChanged,
+  Announcement02,
+  AuditLogs,
+  Bell01,
+  Bot,
+  BrandUrl,
+  Customize,
+  DataAssetRules,
+  DataQuality,
   DefaultAppMode,
   DefaultTime,
   File06,
   GlossaryTerm,
+  GridView,
+  HealthCheck,
+  IntakeForms,
+  KnowledgePanels,
+  LearningResources,
+  Lock01,
+  Mail,
+  OnlineUsers,
+  PermissionDebugger,
+  Persona,
+  PlatformLineage,
+  Policy,
+  ProfilerConfiguration,
+  Role,
+  SearchSettings,
+  Services,
+  SingleSignOn,
+  Sliders02,
+  Teams,
+  Theme,
+  User01,
+  Users01,
+  Workflow,
 } from '@openmetadata/ui-core-components/icons';
-import { ReactComponent as AdminIcon } from '../assets/svg/admin-colored.svg';
-import { ReactComponent as APICollectionIcon } from '../assets/svg/api-collection-colored.svg';
-import { ReactComponent as APIEndpointIcon } from '../assets/svg/api-endpoints-colored.svg';
-import { ReactComponent as IconAPI } from '../assets/svg/apis-colored.svg';
-import { ReactComponent as ApplicationIcon } from '../assets/svg/application-colored.svg';
-import { ReactComponent as BotIcon } from '../assets/svg/bot-colored.svg';
-import { ReactComponent as ChartIcon } from '../assets/svg/chart-colored.svg';
-import { ReactComponent as ColumnIcon } from '../assets/svg/column-colored.svg';
-import { ReactComponent as DashboardIcon } from '../assets/svg/dashboard-colored-new.svg';
-import { ReactComponent as DashboardDataModelIcon } from '../assets/svg/dashboard-data-models-colored.svg';
-import { ReactComponent as DataAssetRulesIcon } from '../assets/svg/data-asset-rules.svg';
-import { ReactComponent as DataAssetsIcon } from '../assets/svg/data-assets-colored-new.svg';
-import { ReactComponent as DataProductIcon } from '../assets/svg/data-product-colored.svg';
-import { ReactComponent as DatabaseIcon } from '../assets/svg/database-colored-new.svg';
-import { ReactComponent as SchemaIcon } from '../assets/svg/database-schema-colored.svg';
-import { ReactComponent as DirectoryIcon } from '../assets/svg/directory-colored-new.svg';
-import { ReactComponent as DomainIcon } from '../assets/svg/domain-colored.svg';
-import { ReactComponent as DriveServiceIcon } from '../assets/svg/drive-service-colored-new.svg';
-import { ReactComponent as EmailIcon } from '../assets/svg/email-colored.svg';
-import { ReactComponent as FileIcon } from '../assets/svg/file-colored-new.svg';
-import { ReactComponent as GlossaryIcon } from '../assets/svg/glossary-term-colored-new.svg';
-import { ReactComponent as HealthIcon } from '../assets/svg/health-check.svg';
-import { ReactComponent as LearningIcon } from '../assets/svg/learning-colored.svg';
-import { ReactComponent as LineageIcon } from '../assets/svg/lineage-colored.svg';
-import { ReactComponent as LoginIcon } from '../assets/svg/login-colored.svg';
-import { ReactComponent as MessagingIcon } from '../assets/svg/messaging-colored-new.svg';
-import { ReactComponent as MetadataIcon } from '../assets/svg/metadata-colored-new.svg';
-import { ReactComponent as MetricIcon } from '../assets/svg/metric-colored-new.svg';
-import { ReactComponent as MlModelIcon } from '../assets/svg/ml-models-colored-new.svg';
-import { ReactComponent as NotificationAlertIcon } from '../assets/svg/notification-alert-colored-new.svg';
-import { ReactComponent as PersonasIcon } from '../assets/svg/persona-colored.svg';
-import { ReactComponent as PipelineIcon } from '../assets/svg/pipelines-colored-new.svg';
-import { ReactComponent as PoliciesIcon } from '../assets/svg/policies-colored-new.svg';
-import { ReactComponent as OpenMetadataIcon } from '../assets/svg/preferences-omd.svg';
-import { ReactComponent as ProfilerConfigIcon } from '../assets/svg/profiler-configuration-colored.svg';
-import { ReactComponent as QueryIcon } from '../assets/svg/query-colored-new.svg';
-import { ReactComponent as RolesIcon } from '../assets/svg/roles-colored-new.svg';
-import { ReactComponent as SearchIconV1 } from '../assets/svg/search-colored-new.svg';
-import { ReactComponent as SearchIndexIcon } from '../assets/svg/search-index-colored-new.svg';
-import { ReactComponent as AccessControlIcon } from '../assets/svg/setting-access-control.svg';
-import { ReactComponent as CustomProperties } from '../assets/svg/setting-custom-properties.svg';
-import { ReactComponent as DataObservability } from '../assets/svg/setting-data-observability.svg';
-import { ReactComponent as ManagementIcon } from '../assets/svg/setting-management.svg';
-import { ReactComponent as NotificationsIcon } from '../assets/svg/setting-notification.svg';
-import { ReactComponent as ServiceIcon } from '../assets/svg/setting-services-omd.svg';
-import { ReactComponent as SSOIcon } from '../assets/svg/settings-sso.svg';
-import { ReactComponent as SpreadsheetIcon } from '../assets/svg/spreadsheet-colored-new.svg';
-import { ReactComponent as StorageIcon } from '../assets/svg/storage-colored-new.svg';
-import { ReactComponent as StoredProcedureIcon } from '../assets/svg/stored-procedures-colored-new.svg';
-import { ReactComponent as TableIcon } from '../assets/svg/table-colored-new.svg';
-import { ReactComponent as TagIcon } from '../assets/svg/tags-colored.svg';
-import { ReactComponent as TeamsIcon } from '../assets/svg/teams-colored.svg';
-import { ReactComponent as AppearanceIcon } from '../assets/svg/theme-colored-new.svg';
-import { ReactComponent as LinkIcon } from '../assets/svg/url-link-colored.svg';
-import { ReactComponent as UsersIcon } from '../assets/svg/user-colored.svg';
-import { ReactComponent as WorksheetIcon } from '../assets/svg/worksheet-colored-new.svg';
-import type { SettingMenuItem } from './GlobalSettingsUtils';
-
-import { ReactComponent as GovernanceIcon } from '../assets/svg/governance.svg';
-import { ReactComponent as WorkflowsSettingsIcon } from '../assets/svg/ic-workflow-settings.svg';
-import { ReactComponent as PreferencesSearchIcon } from '../assets/svg/preferences-search.svg';
+import { getEntitySettingIcon } from '../constants/Assets.constants';
 import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
 } from '../constants/GlobalSettings.constants';
 import { UIPermission } from '../context/PermissionProvider/PermissionProvider.interface';
+import { EntityType } from '../enums/entity.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 import { Operation } from '../generated/entity/policies/accessControl/resourcePermission';
 import { AuthProvider } from '../generated/settings/settings';
 import { checkPermission, userPermissions } from '../utils/PermissionsUtils';
 import { isLoginConfigurationApplicable } from './AuthProvider.util';
+import type { SettingMenuItem } from './GlobalSettingsUtils';
 import { t } from './i18next/LocalUtil';
 
 class GlobalSettingsClassBase {
@@ -152,12 +125,12 @@ class GlobalSettingsClassBase {
     this.settingCategories = categories;
   }
 
-  public getServiceIcon() {
-    return ServiceIcon;
+  public getServiceIcon(): SvgComponent {
+    return Services;
   }
 
-  public getPreferenceIcon() {
-    return OpenMetadataIcon;
+  public getPreferenceIcon(): SvgComponent {
+    return Sliders02;
   }
 
   /**
@@ -192,7 +165,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.APIS}`,
-            icon: IconAPI,
+            ...getEntitySettingIcon(EntityType.API_SERVICE),
           },
           {
             label: t('label.database-plural'),
@@ -202,7 +175,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.DATABASES}`,
-            icon: DatabaseIcon,
+            ...getEntitySettingIcon(EntityType.DATABASE_SERVICE),
           },
           {
             label: t('label.messaging'),
@@ -212,7 +185,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.MESSAGING}`,
-            icon: MessagingIcon,
+            ...getEntitySettingIcon(EntityType.MESSAGING_SERVICE),
           },
           {
             label: t('label.dashboard-plural'),
@@ -222,7 +195,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.DASHBOARDS}`,
-            icon: DashboardIcon,
+            ...getEntitySettingIcon(EntityType.DASHBOARD_SERVICE),
           },
           {
             label: t('label.pipeline-plural'),
@@ -232,7 +205,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.PIPELINES}`,
-            icon: PipelineIcon,
+            ...getEntitySettingIcon(EntityType.PIPELINE_SERVICE),
           },
           {
             label: t('label.ml-model-plural'),
@@ -242,7 +215,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.MLMODELS}`,
-            icon: MlModelIcon,
+            ...getEntitySettingIcon(EntityType.MLMODEL_SERVICE),
           },
           {
             label: t('label.storage'),
@@ -252,7 +225,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.STORAGES}`,
-            icon: StorageIcon,
+            ...getEntitySettingIcon(EntityType.STORAGE_SERVICE),
           },
           {
             label: t('label.search-engine-plural'),
@@ -262,7 +235,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.SEARCH}`,
-            icon: SearchIconV1,
+            ...getEntitySettingIcon(EntityType.SEARCH_SERVICE),
           },
           {
             label: t('label.catalog-plural'),
@@ -272,7 +245,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.METADATA}`,
-            icon: MetadataIcon,
+            ...getEntitySettingIcon(EntityType.METADATA_SERVICE),
           },
           {
             label: t('label.drive-plural'),
@@ -282,14 +255,14 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.DRIVES}`,
-            icon: DriveServiceIcon,
+            ...getEntitySettingIcon(EntityType.DRIVE_SERVICE),
           },
           {
             label: t('label.data-observability'),
             description: t('message.page-sub-header-for-data-observability'),
             isProtected: true,
             key: `${GlobalSettingsMenuCategory.SERVICES}.${GlobalSettingOptions.DATA_OBSERVABILITY}`,
-            icon: DataObservability,
+            ...getEntitySettingIcon('dataObservability'),
           },
         ],
       },
@@ -297,13 +270,13 @@ class GlobalSettingsClassBase {
         category: t('label.application-plural'),
         isProtected: Boolean(isAdminUser),
         key: GlobalSettingOptions.APPLICATIONS,
-        icon: ApplicationIcon,
+        icon: GridView,
         description: t('message.application-to-improve-data'),
       },
       {
         category: t('label.notification-plural'),
         key: GlobalSettingsMenuCategory.NOTIFICATIONS,
-        icon: NotificationsIcon,
+        icon: Bell01,
         description: t('message.notification-description'),
         isProtected: userPermissions.hasViewPermissions(
           ResourceEntity.EVENT_SUBSCRIPTION,
@@ -313,7 +286,7 @@ class GlobalSettingsClassBase {
           {
             category: t('label.alert-plural'),
             key: `${GlobalSettingsMenuCategory.NOTIFICATIONS}.${GlobalSettingOptions.ALERTS}`,
-            icon: NotificationAlertIcon,
+            icon: Bell01,
             description: t('message.notification-description'),
             isProtected: userPermissions.hasViewPermissions(
               ResourceEntity.EVENT_SUBSCRIPTION,
@@ -323,7 +296,7 @@ class GlobalSettingsClassBase {
           {
             category: t('label.announcement-plural'),
             key: `${GlobalSettingsMenuCategory.NOTIFICATIONS}.${GlobalSettingOptions.ANNOUNCEMENTS}`,
-            icon: AnnouncementColored,
+            icon: Announcement02,
             description: t('message.system-announcements-description'),
             // System announcements are written by admins alone — the server
             // allows no other user — so nobody else is shown the card.
@@ -334,7 +307,7 @@ class GlobalSettingsClassBase {
       {
         category: t('label.team-user-management'),
         key: GlobalSettingsMenuCategory.MEMBERS,
-        icon: ManagementIcon,
+        icon: Users01,
         description: t('message.team-member-management-description'),
         items: [
           {
@@ -345,7 +318,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.MEMBERS}.${GlobalSettingOptions.TEAMS}`,
-            icon: TeamsIcon,
+            icon: Teams,
           },
           {
             label: t('label.user-plural'),
@@ -355,7 +328,7 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.MEMBERS}.${GlobalSettingOptions.USERS}`,
-            icon: UsersIcon,
+            icon: User01,
           },
           {
             label: t('label.admin-plural'),
@@ -365,21 +338,21 @@ class GlobalSettingsClassBase {
               permissions
             ),
             key: `${GlobalSettingsMenuCategory.MEMBERS}.${GlobalSettingOptions.ADMINS}`,
-            icon: AdminIcon,
+            icon: ActivityOwnerChanged,
           },
           {
             label: t('label.online-user-plural'),
             description: t('message.page-sub-header-for-online-users'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.MEMBERS}.${GlobalSettingOptions.ONLINE_USERS}`,
-            icon: UsersIcon,
+            icon: OnlineUsers,
           },
         ],
       },
       {
         category: t('label.access-control'),
         key: GlobalSettingsMenuCategory.ACCESS,
-        icon: AccessControlIcon,
+        icon: PermissionDebugger,
         description: t('message.access-control-description'),
         items: [
           {
@@ -387,21 +360,21 @@ class GlobalSettingsClassBase {
             description: t('message.page-sub-header-for-roles'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.ACCESS}.${GlobalSettingOptions.ROLES}`,
-            icon: RolesIcon,
+            icon: Role,
           },
           {
             label: t('label.policy-plural'),
             description: t('message.page-sub-header-for-policies'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.ACCESS}.${GlobalSettingOptions.POLICIES}`,
-            icon: PoliciesIcon,
+            icon: Policy,
           },
           {
             label: t('label.permission-debugger'),
             description: t('message.page-sub-header-for-permission-debugger'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.ACCESS}.${GlobalSettingOptions.PERMISSION_DEBUGGER}`,
-            icon: AccessControlIcon,
+            icon: PermissionDebugger,
           },
           {
             label: t('label.audit-log-plural'),
@@ -415,7 +388,7 @@ class GlobalSettingsClassBase {
                 )
             ),
             key: `${GlobalSettingsMenuCategory.ACCESS}.${GlobalSettingOptions.AUDIT_LOGS}`,
-            icon: ManagementIcon,
+            icon: AuditLogs,
           },
         ],
       },
@@ -430,21 +403,21 @@ class GlobalSettingsClassBase {
             description: t('message.appearance-configuration-message'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.APPEARANCE}`,
-            icon: AppearanceIcon,
+            icon: Theme,
           },
           {
             label: t('label.email'),
             description: t('message.email-configuration-message'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.EMAIL}`,
-            icon: EmailIcon,
+            icon: Mail,
           },
           {
             label: t('label.login-configuration'),
             description: t('message.page-sub-header-for-login-configuration'),
             isProtected: Boolean(isAdminUser) && isLoginConfigVisible,
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.LOGIN_CONFIGURATION}`,
-            icon: LoginIcon,
+            icon: Lock01,
           },
           {
             label: t('label.health-check'),
@@ -453,7 +426,7 @@ class GlobalSettingsClassBase {
             ),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.OM_HEALTH}`,
-            icon: HealthIcon,
+            icon: HealthCheck,
           },
           {
             label: t('label.profiler-configuration'),
@@ -462,21 +435,21 @@ class GlobalSettingsClassBase {
             ),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.PROFILER_CONFIGURATION}`,
-            icon: ProfilerConfigIcon,
+            icon: ProfilerConfiguration,
           },
           {
             label: t('label.data-quality'),
             description: t('message.page-sub-header-for-data-quality-settings'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.DATA_QUALITY}`,
-            icon: ProfilerConfigIcon,
+            icon: DataQuality,
           },
           {
             label: t('label.search'),
             description: t('message.page-sub-header-for-search-setting'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}`,
-            icon: PreferencesSearchIcon,
+            icon: SearchSettings,
             items: [
               {
                 label: t('label.table-plural'),
@@ -485,7 +458,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.TABLES}`,
-                icon: TableIcon,
+                ...getEntitySettingIcon(EntityType.TABLE),
               },
               {
                 label: t('label.dashboard-plural'),
@@ -494,7 +467,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DASHBOARDS}`,
-                icon: DashboardIcon,
+                ...getEntitySettingIcon(EntityType.DASHBOARD),
               },
               {
                 label: t('label.pipeline-plural'),
@@ -503,7 +476,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.PIPELINES}`,
-                icon: PipelineIcon,
+                ...getEntitySettingIcon(EntityType.PIPELINE),
               },
               {
                 label: t('label.topic-plural'),
@@ -512,7 +485,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.TOPICS}`,
-                icon: MessagingIcon,
+                ...getEntitySettingIcon(EntityType.TOPIC),
               },
               {
                 label: t('label.glossary-term'),
@@ -521,7 +494,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.GLOSSARY_TERM}`,
-                icon: GlossaryIcon,
+                ...getEntitySettingIcon(EntityType.GLOSSARY_TERM),
               },
               {
                 label: t('label.api-endpoint'),
@@ -530,7 +503,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.API_ENDPOINTS}`,
-                icon: APIEndpointIcon,
+                ...getEntitySettingIcon(EntityType.API_ENDPOINT),
               },
               {
                 label: t('label.dashboard-data-model-plural'),
@@ -539,7 +512,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DASHBOARD_DATA_MODEL}`,
-                icon: DashboardDataModelIcon,
+                ...getEntitySettingIcon(EntityType.DASHBOARD_DATA_MODEL),
               },
               {
                 label: t('label.stored-procedure-plural'),
@@ -548,7 +521,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.STORED_PROCEDURES}`,
-                icon: StoredProcedureIcon,
+                ...getEntitySettingIcon(EntityType.STORED_PROCEDURE),
               },
               {
                 label: t('label.container-plural'),
@@ -557,7 +530,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.CONTAINERS}`,
-                icon: StorageIcon,
+                ...getEntitySettingIcon(EntityType.CONTAINER),
               },
               {
                 label: t('label.ml-model-plural'),
@@ -566,7 +539,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.MLMODELS}`,
-                icon: MlModelIcon,
+                ...getEntitySettingIcon(EntityType.MLMODEL),
               },
               {
                 label: t('label.data-product-plural'),
@@ -575,7 +548,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DATA_PRODUCT}`,
-                icon: DataAssetsIcon,
+                ...getEntitySettingIcon(EntityType.DATA_PRODUCT),
               },
               {
                 label: t('label.query'),
@@ -584,7 +557,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.QUERY}`,
-                icon: QueryIcon,
+                ...getEntitySettingIcon(EntityType.QUERY),
               },
               {
                 label: t('label.tag-plural'),
@@ -593,7 +566,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.TAGS}`,
-                icon: TagIcon,
+                ...getEntitySettingIcon(EntityType.TAG),
               },
               {
                 label: t('label.database-plural'),
@@ -602,7 +575,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DATABASES}`,
-                icon: DatabaseIcon,
+                ...getEntitySettingIcon(EntityType.DATABASE),
               },
               {
                 label: t('label.database-schema'),
@@ -611,7 +584,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DATABASE_SCHEMA}`,
-                icon: SchemaIcon,
+                ...getEntitySettingIcon(EntityType.DATABASE_SCHEMA),
               },
               {
                 label: t('label.domain-plural'),
@@ -620,7 +593,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DOMAINS}`,
-                icon: DomainIcon,
+                ...getEntitySettingIcon(EntityType.DOMAIN),
               },
               {
                 label: t('label.metric-plural'),
@@ -629,7 +602,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.METRICS}`,
-                icon: MetricIcon,
+                ...getEntitySettingIcon(EntityType.METRIC),
               },
               {
                 label: t('label.search-index-plural'),
@@ -638,7 +611,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.SEARCH_INDEXES}`,
-                icon: SearchIndexIcon,
+                ...getEntitySettingIcon(EntityType.SEARCH_INDEX),
               },
               {
                 label: t('label.directory-plural'),
@@ -647,7 +620,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.DIRECTORIES}`,
-                icon: DirectoryIcon,
+                ...getEntitySettingIcon(EntityType.DIRECTORY),
               },
               {
                 label: t('label.file-plural'),
@@ -656,7 +629,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.FILES}`,
-                icon: FileIcon,
+                ...getEntitySettingIcon(EntityType.FILE),
               },
               {
                 label: t('label.spreadsheet-plural'),
@@ -665,7 +638,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.SPREADSHEETS}`,
-                icon: SpreadsheetIcon,
+                ...getEntitySettingIcon(EntityType.SPREADSHEET),
               },
               {
                 label: t('label.worksheet-plural'),
@@ -674,7 +647,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.WORKSHEETS}`,
-                icon: WorksheetIcon,
+                ...getEntitySettingIcon(EntityType.WORKSHEET),
               },
               {
                 label: t('label.column-plural'),
@@ -683,7 +656,7 @@ class GlobalSettingsClassBase {
                 }),
                 isProtected: Boolean(isAdminUser),
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.COLUMN}`,
-                icon: ColumnIcon,
+                ...getEntitySettingIcon(EntityType.TABLE_COLUMN),
               },
             ].sort((a, b) => a.label.localeCompare(b.label)),
           },
@@ -694,21 +667,21 @@ class GlobalSettingsClassBase {
             ),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.LINEAGE_CONFIG}`,
-            icon: LineageIcon,
+            icon: PlatformLineage,
           },
           {
             label: t('label.brand-name-url'),
             description: t('message.om-url-configuration-message'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.OM_URL_CONFIG}`,
-            icon: LinkIcon,
+            icon: BrandUrl,
           },
           {
             label: t('label.data-asset-rules'),
             description: t('message.data-asset-rules-message'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.DATA_ASSET_RULES}`,
-            icon: DataAssetRulesIcon,
+            icon: DataAssetRules,
             isBeta: true,
           },
           {
@@ -716,7 +689,7 @@ class GlobalSettingsClassBase {
             description: t('message.learning-resources-management-description'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.LEARNING_RESOURCES}`,
-            icon: LearningIcon,
+            icon: LearningResources,
           },
           {
             label: t('label.default-app-mode'),
@@ -724,7 +697,6 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.APP_MODE}`,
             icon: DefaultAppMode,
-            iconColor: 'blue',
           },
           {
             label: t('label.glossary'),
@@ -732,7 +704,6 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.GLOSSARY}`,
             icon: GlossaryTerm,
-            iconColor: 'blue',
           },
           {
             label: t('label.default-time-format'),
@@ -740,14 +711,13 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.TIME_FORMAT}`,
             icon: DefaultTime,
-            iconColor: 'blue',
           },
         ],
       },
       {
         category: t('label.custom-property-plural'),
         key: GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
-        icon: CustomProperties,
+        icon: Customize,
         description: t('message.custom-properties-description'),
         items: [
           {
@@ -757,7 +727,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.API_COLLECTIONS}`,
-            icon: APICollectionIcon,
+            ...getEntitySettingIcon(EntityType.API_COLLECTION),
           },
           {
             label: t('label.api-endpoint-plural'),
@@ -766,7 +736,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.API_ENDPOINTS}`,
-            icon: APIEndpointIcon,
+            ...getEntitySettingIcon(EntityType.API_ENDPOINT),
           },
           {
             label: t('label.data-product-plural'),
@@ -775,7 +745,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DATA_PRODUCT}`,
-            icon: DataProductIcon,
+            ...getEntitySettingIcon(EntityType.DATA_PRODUCT),
           },
           {
             label: t('label.dashboard-data-model-plural'),
@@ -784,7 +754,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DASHBOARD_DATA_MODEL}`,
-            icon: DashboardDataModelIcon,
+            ...getEntitySettingIcon(EntityType.DASHBOARD_DATA_MODEL),
           },
           {
             label: t('label.database-plural'),
@@ -793,7 +763,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DATABASES}`,
-            icon: DatabaseIcon,
+            ...getEntitySettingIcon(EntityType.DATABASE),
           },
           {
             label: t('label.database-schema-plural'),
@@ -802,7 +772,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DATABASE_SCHEMA}`,
-            icon: SchemaIcon,
+            ...getEntitySettingIcon(EntityType.DATABASE_SCHEMA),
           },
           {
             label: t('label.metric-plural'),
@@ -811,7 +781,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.METRICS}`,
-            icon: MetricIcon,
+            ...getEntitySettingIcon(EntityType.METRIC),
           },
           {
             label: t('label.table-plural'),
@@ -820,7 +790,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.TABLES}`,
-            icon: TableIcon,
+            ...getEntitySettingIcon(EntityType.TABLE),
           },
           {
             label: t('label.stored-procedure-plural'),
@@ -829,7 +799,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.STORED_PROCEDURES}`,
-            icon: StoredProcedureIcon,
+            ...getEntitySettingIcon(EntityType.STORED_PROCEDURE),
           },
           {
             label: t('label.dashboard-plural'),
@@ -838,7 +808,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DASHBOARDS}`,
-            icon: DashboardIcon,
+            ...getEntitySettingIcon(EntityType.DASHBOARD),
           },
           {
             label: t('label.pipeline-plural'),
@@ -847,7 +817,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.PIPELINES}`,
-            icon: PipelineIcon,
+            ...getEntitySettingIcon(EntityType.PIPELINE),
           },
           {
             label: t('label.topic-plural'),
@@ -856,7 +826,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.TOPICS}`,
-            icon: MessagingIcon,
+            ...getEntitySettingIcon(EntityType.TOPIC),
           },
           {
             label: t('label.container-plural'),
@@ -865,7 +835,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.CONTAINERS}`,
-            icon: StorageIcon,
+            ...getEntitySettingIcon(EntityType.CONTAINER),
           },
           {
             label: t('label.ml-model-plural'),
@@ -874,7 +844,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.MLMODELS}`,
-            icon: MlModelIcon,
+            ...getEntitySettingIcon(EntityType.MLMODEL),
           },
           {
             label: t('label.search-index-plural'),
@@ -883,14 +853,14 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.SEARCH_INDEXES}`,
-            icon: SearchIndexIcon,
+            ...getEntitySettingIcon(EntityType.SEARCH_INDEX),
           },
           {
             label: t('label.column-plural'),
             description: t('message.define-custom-property-for-column'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.COLUMN}`,
-            icon: ColumnIcon,
+            ...getEntitySettingIcon(EntityType.TABLE_COLUMN),
           },
           {
             label: t('label.glossary-term-plural'),
@@ -899,7 +869,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.GLOSSARY_TERM}`,
-            icon: GlossaryIcon,
+            ...getEntitySettingIcon(EntityType.GLOSSARY_TERM),
           },
           {
             label: t('label.domain-plural'),
@@ -908,7 +878,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DOMAINS}`,
-            icon: DomainIcon,
+            ...getEntitySettingIcon(EntityType.DOMAIN),
           },
           {
             label: t('label.chart-plural'),
@@ -917,7 +887,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.CHARTS}`,
-            icon: ChartIcon,
+            ...getEntitySettingIcon(EntityType.CHART),
           },
           {
             label: t('label.directory-plural'),
@@ -926,7 +896,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.DIRECTORIES}`,
-            icon: DirectoryIcon,
+            ...getEntitySettingIcon(EntityType.DIRECTORY),
           },
           {
             label: t('label.file-plural'),
@@ -935,7 +905,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.FILES}`,
-            icon: FileIcon,
+            ...getEntitySettingIcon(EntityType.FILE),
           },
           {
             label: t('label.spreadsheet-plural'),
@@ -944,7 +914,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.SPREADSHEETS}`,
-            icon: SpreadsheetIcon,
+            ...getEntitySettingIcon(EntityType.SPREADSHEET),
           },
           {
             label: t('label.worksheet-plural'),
@@ -953,7 +923,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.WORKSHEETS}`,
-            icon: WorksheetIcon,
+            ...getEntitySettingIcon(EntityType.WORKSHEET),
           },
           {
             label: t('label.article-plural'),
@@ -963,7 +933,8 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.ARTICLES}`,
             icon: File06,
-            iconColor: 'green' as const,
+            iconClassName:
+              'tw:bg-utility-success-50 tw:text-utility-success-700',
           },
           {
             label: t('label.team-plural'),
@@ -972,7 +943,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.TEAMS}`,
-            icon: TeamsIcon,
+            ...getEntitySettingIcon(EntityType.TEAM),
           },
           {
             label: t('label.user-plural'),
@@ -981,7 +952,7 @@ class GlobalSettingsClassBase {
             }),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.USERS}`,
-            icon: UsersIcon,
+            ...getEntitySettingIcon(EntityType.USER),
           },
         ].sort((a, b) => a.label.localeCompare(b.label)),
       },
@@ -990,26 +961,26 @@ class GlobalSettingsClassBase {
         description: t('message.page-sub-header-for-bots'),
         isProtected: Boolean(isAdminUser),
         key: GlobalSettingOptions.BOTS,
-        icon: BotIcon,
+        icon: Bot,
       },
       {
         category: t('label.persona-plural'),
         description: t('message.page-sub-header-for-persona'),
         isProtected: Boolean(isAdminUser),
         key: GlobalSettingOptions.PERSONA,
-        icon: PersonasIcon,
+        icon: Persona,
       },
       {
         category: t('label.sso'),
         isProtected: Boolean(isAdminUser),
         key: GlobalSettingOptions.SSO,
-        icon: SSOIcon,
+        icon: SingleSignOn,
         description: t('message.sso-configuration-directly-from-the-ui'),
       },
       {
         category: t('label.governance'),
         key: GlobalSettingsMenuCategory.GOVERNANCE,
-        icon: GovernanceIcon,
+        icon: Policy,
         description: t('message.governance-settings-description'),
         items: [
           {
@@ -1019,7 +990,7 @@ class GlobalSettingsClassBase {
             ),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.GOVERNANCE}.${GlobalSettingOptions.GLOSSARY_TERM_RELATIONS}`,
-            icon: GlossaryIcon,
+            icon: KnowledgePanels,
           },
           {
             label: t('label.workflow-plural'),
@@ -1028,14 +999,14 @@ class GlobalSettingsClassBase {
             ),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.GOVERNANCE}.${GlobalSettingOptions.WORKFLOW_DEFINITIONS}`,
-            icon: WorkflowsSettingsIcon,
+            icon: Workflow,
           },
           {
             label: t('label.intake-form-plural'),
             description: t('message.intake-form-plural-description'),
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.GOVERNANCE}.${GlobalSettingOptions.INTAKE_FORMS}`,
-            icon: GovernanceIcon,
+            icon: IntakeForms,
           },
           // TODO: Re-enable Task Forms once the feature is ready
           // {

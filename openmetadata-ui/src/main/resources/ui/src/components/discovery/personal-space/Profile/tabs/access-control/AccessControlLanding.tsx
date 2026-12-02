@@ -22,7 +22,7 @@ import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../../../../../hooks/authHooks';
 
-import { getLandingIconColor } from '../../components/LandingIcon.constants';
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import type { AccessControlView, LandingCard } from './AccessControl.types';
 import { isAccessControlViewAllowed } from './AccessControl.utils';
 

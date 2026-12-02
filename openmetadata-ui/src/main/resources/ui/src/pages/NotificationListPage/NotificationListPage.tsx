@@ -21,9 +21,10 @@ import {
 import { Edit01, Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
+import AlertStatusBadge from '../../components/Alerts/AlertStatusBadge/AlertStatusBadge';
 import DeleteModal from '../../components/common/DeleteModal/DeleteModal';
 import FeaturesPlaceholder from '../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
@@ -101,6 +102,7 @@ const NotificationListPage = () => {
   >();
   const [alertResourcePermission, setAlertResourcePermission] =
     useState<OperationPermission>();
+  const fetchRequestIdRef = useRef(0);
   const canCreateAlert = alertResourcePermission
     ? getDerivedPermissionFlags(alertResourcePermission).canCreate
     : false;
@@ -137,12 +139,19 @@ const NotificationListPage = () => {
     }
   };
 
-  const fetchAllAlertsPermission = async (alerts: EventSubscription[]) => {
+  const fetchAllAlertsPermission = async (
+    alerts: EventSubscription[],
+    requestId: number
+  ) => {
     try {
       setLoadingCount((count) => count + 1);
       const response = alerts.map((alert) => fetchAlertPermissionByFqn(alert));
+      const permissions = await Promise.all(response);
 
-      setAlertPermissions(await Promise.all(response));
+      // A superseded page's permissions must not replace the current page's.
+      if (requestId === fetchRequestIdRef.current) {
+        setAlertPermissions(permissions);
+      }
     } catch {
       // Error
     } finally {
@@ -161,6 +170,7 @@ const NotificationListPage = () => {
 
   const fetchAlerts = useCallback(
     async (params?: Partial<Paging>) => {
+      const requestId = ++fetchRequestIdRef.current;
       setLoadingCount((count) => count + 1);
       setAlertsError(undefined);
       try {
@@ -171,23 +181,23 @@ const NotificationListPage = () => {
           alertType: AlertType.Notification,
         });
 
-        if (isUndefined(params?.after)) {
-          // Fetch and show the system created activity feed alert when fetching results fro page 1
-          const activityFeedAlert = await getAlertsFromName(
-            'ActivityFeedAlert'
-          );
-          setAlerts([activityFeedAlert, ...data]);
-        } else {
-          setAlerts(data);
-        }
+        // Fetch and show the system created activity feed alert when fetching results fro page 1
+        const activityFeedAlert = isUndefined(params?.after)
+          ? await getAlertsFromName('ActivityFeedAlert')
+          : undefined;
 
-        handlePagingChange(paging);
-        fetchAllAlertsPermission(data);
+        if (requestId === fetchRequestIdRef.current) {
+          setAlerts(activityFeedAlert ? [activityFeedAlert, ...data] : data);
+          handlePagingChange(paging);
+          fetchAllAlertsPermission(data, requestId);
+        }
       } catch (error) {
-        setAlertsError(error as AxiosError);
-        showErrorToast(
-          t('server.entity-fetch-error', { entity: t('label.alert-plural') })
-        );
+        if (requestId === fetchRequestIdRef.current) {
+          setAlertsError(error as AxiosError);
+          showErrorToast(
+            t('server.entity-fetch-error', { entity: t('label.alert-plural') })
+          );
+        }
       } finally {
         setLoadingCount((count) => count - 1);
       }
@@ -287,6 +297,15 @@ const NotificationListPage = () => {
             )
           );
         },
+      },
+      {
+        title: t('label.status').toString(),
+        dataIndex: 'enabled',
+        width: '120px',
+        key: 'status',
+        render: (_: boolean, record: EventSubscription) => (
+          <AlertStatusBadge enabled={record.enabled} />
+        ),
       },
       {
         title: t('label.trigger').toString(),
