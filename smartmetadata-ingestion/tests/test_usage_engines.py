@@ -452,10 +452,60 @@ def test_mysql_usage_format_query_matches_official_bytes_and_str() -> None:
 
 
 def test_shared_query_log_source_does_not_invent_usage_bytes_decode() -> None:
-    # Official lineage has no format_query override. The shared
-    # QueryLogSource default must not port the MySQL usage decode.
+    # Official MysqlUsageSource.format_query is not a shared helper
+    # official Lineage calls. The QueryLogSource default must not
+    # port errors="ignore" or Usage's bytes+unescape path.
     source = MysqlUsageSource(_config("mysql-usage"), connect=_factory(FakeCursor([])))
     raw = b"SELECT *\\nFROM t"
-    assert QueryLogSource.format_query(source, raw) == format_query_text(str(raw))
+    # Official TableQuery / Pydantic: UTF-8 decode only, keep \\n.
+    assert QueryLogSource.format_query(source, raw) == "SELECT *\\nFROM t"
+    # Official Usage still unescapes after decode.
     assert source.format_query(raw) == "SELECT *\nFROM t"
     assert QueryLogSource.format_query(source, raw) != source.format_query(raw)
+    # Invalid UTF-8: official TableQuery raises; official Usage ignores.
+    invalid = b"SELECT \xff FROM t"
+    with pytest.raises(UnicodeDecodeError):
+        QueryLogSource.format_query(source, invalid)
+    assert source.format_query(invalid) == "SELECT  FROM t"
+
+
+def test_shared_query_log_source_decodes_utf8_query_blob_like_official_tablequery() -> None:
+    # Official Lineage passes mysql.general_log.argument (MEDIUMBLOB)
+    # into TableQuery.query: str. Pydantic v2 UTF-8-decodes the bytes.
+    # Product Lineage uses QueryLogSource.format_query, so the default
+    # must yield the SQL text, not str(bytes) like b"INSERT ...".
+    source = MysqlUsageSource(_config("mysql-usage"), connect=_factory(FakeCursor([])))
+    sql = (
+        "INSERT /* t547-lineage-seed */ INTO nova_commerce.rpt_station_daily_yield "
+        "SELECT wo.station_id, f.forge_name FROM nova_commerce.fact_work_order wo"
+    )
+    blob = sql.encode("utf-8")
+    assert QueryLogSource.format_query(source, blob) == sql
+    assert QueryLogSource.format_query(source, bytearray(blob)) == sql
+    formatted = QueryLogSource.format_query(source, blob)
+    assert not formatted.startswith("b'")
+    assert not formatted.startswith('b"')
+    # str path still unescapes like official UsageSource / previous default.
+    assert QueryLogSource.format_query(source, "SELECT *\\nFROM t") == "SELECT *\nFROM t"
+
+
+def test_query_log_source_produce_decodes_utf8_blob_and_skips_invalid() -> None:
+    # Lineage constructs a bare QueryLogSource (no Usage override).
+    sql = (
+        "INSERT /* t547-lineage-seed */ INTO nova_commerce.rpt_station_daily_yield "
+        "SELECT * FROM nova_commerce.fact_work_order"
+    )
+    good = (sql.encode("utf-8"), *ROW[1:])
+    bad = (b"SELECT \xff FROM t", *ROW[1:])
+    cursor = FakeCursor([good, bad])
+    source = QueryLogSource(
+        _config("mysql-lineage"),
+        MYSQL_QUERY_LOG_SPEC,
+        lambda *args, **kwargs: None,
+        lambda *args, **kwargs: [],
+        connect=_factory(cursor),
+    )
+    records = list(source.produce())
+    assert len(records) == 1
+    assert records[0].query == sql
+    assert records[0].query.startswith("INSERT")

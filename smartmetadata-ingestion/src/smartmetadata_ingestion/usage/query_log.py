@@ -604,13 +604,33 @@ class QueryLogSource:
         )
 
     def format_query(self, query: object) -> str:
-        """Unescape the ``\\n`` sequences query logs store for newlines.
+        """Normalize query text the way official OpenMetadata does.
 
-        Official ``UsageSource.format_query`` does the same on ``str``.
-        Official ``MysqlUsageSource`` overrides this to decode ``bytes``
-        first; that override must stay on the MySQL usage source only —
-        official lineage does not decode.
+        Official ``UsageSource.format_query`` unescapes ``\\n`` on
+        ``str``. Official ``MysqlUsageSource`` overrides this to
+        decode ``bytes`` first with ``errors="ignore"`` and then
+        unescape; that override must stay on the MySQL usage source
+        only — it is not a shared official helper Lineage calls.
+
+        Official Lineage has no ``format_query``. It passes the raw
+        driver value into ``TableQuery.query: str``. Pydantic v2
+        (official ingestion pin) UTF-8-decodes ``bytes`` /
+        ``bytearray`` into the SQL text and rejects invalid UTF-8
+        (``string_unicode``). This default follows that coercion:
+        decode those types as UTF-8 (strict), and do not use
+        ``str(query)`` on a blob (that yields ``b'INSERT ...'``).
+        Do not invent ``memoryview`` support; official TableQuery
+        rejects it. Invalid UTF-8 is raised so the caller can skip
+        the row, matching official ``ValidationError``.
+
+        Decoded blob text is returned as official ``TableQuery``
+        would produce it, without Usage's ``\\n`` unescape, because
+        official Lineage never applies ``format_query``. The ``str``
+        path still unescapes ``\\n`` the way official
+        ``UsageSource.format_query`` does.
         """
+        if isinstance(query, (bytes, bytearray)):
+            return bytes(query).decode("utf-8")
         return format_query_text(str(query))
 
     def _record_from_row(
