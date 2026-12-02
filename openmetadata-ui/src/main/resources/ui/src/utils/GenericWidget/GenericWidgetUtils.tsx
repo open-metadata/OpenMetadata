@@ -154,6 +154,14 @@ const MlModelFeaturesList = withSuspenseFallback(
   )
 );
 
+const PipelineCodeLocation = withSuspenseFallback(
+  lazy(() =>
+    import(
+      '../../components/Pipeline/PipelineCodeLocation/PipelineCodeLocation'
+    ).then((m) => ({ default: m.PipelineCodeLocation }))
+  )
+);
+
 const PipelineTaskTab = withSuspenseFallback(
   lazy(() =>
     import('../../components/Pipeline/PipelineTaskTab/PipelineTaskTab').then(
@@ -332,6 +340,7 @@ export const WIDGET_COMPONENTS = {
   [DetailPageWidgetKeys.TABLES]: () => <SchemaTablesTab isCustomizationPage />,
   [DetailPageWidgetKeys.ML_MODEL_FEATURES]: () => <MlModelFeaturesList />,
   [DetailPageWidgetKeys.PIPELINE_TASKS]: () => <PipelineTaskTab />,
+  [DetailPageWidgetKeys.PIPELINE_CODE_LOCATION]: () => <PipelineCodeLocation />,
   [DetailPageWidgetKeys.SEARCH_INDEX_FIELDS]: () => <SearchIndexFieldsTab />,
   [DetailPageWidgetKeys.STORED_PROCEDURE_CODE]: () => (
     <StoredProcedureCodeCard />

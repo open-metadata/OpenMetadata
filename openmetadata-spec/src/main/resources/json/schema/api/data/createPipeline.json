@@ -39,6 +39,10 @@
       "description": "Pipeline Code Location",
       "type": "string"
     },
+    "airflowDetails": {
+      "description": "Airflow-specific DAG bundle details. Only populated for Airflow 3 pipelines.",
+      "$ref": "../../entity/data/pipeline.json#/definitions/airflowDetails"
+    },
     "startDate": {
       "description": "Start date of the workflow",
       "$ref": "../../type/basic.json#/definitions/dateTime"

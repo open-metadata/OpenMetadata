@@ -117,6 +117,7 @@ ALLOWED_COMMON_PATCH_FIELDS = {
     # Pipeline Entity Fields
     "concurrency": True,
     "pipelineLocation": True,
+    "airflowDetails": True,
     "startDate": True,
     "scheduleInterval": True,
     "tasks": {"__all__": ALLOWED_TASK_FIELDS},

@@ -52,6 +52,11 @@ export const PIPELINE_DUMMY_DATA: Pipeline = {
   version: 0.2,
   updatedAt: 1726204840178,
   updatedBy: 'ashish',
+  pipelineLocation: '/opt/airflow/dags/dim_address_etl.py',
+  airflowDetails: {
+    bundleName: 'dags-folder',
+    relativeFileloc: 'dim_address_etl.py',
+  },
   tasks: [
     {
       name: 'dim_address_task',

@@ -15,6 +15,10 @@
  */
 export interface CreatePipeline {
     /**
+     * Airflow-specific DAG bundle details. Only populated for Airflow 3 pipelines.
+     */
+    airflowDetails?: AirflowDetails;
+    /**
      * Concurrency of the Pipeline
      */
     concurrency?: number;
@@ -87,6 +91,27 @@ export interface CreatePipeline {
      * All the tasks that are part of pipeline.
      */
     tasks?: Task[];
+}
+
+/**
+ * Airflow-specific DAG bundle details. Only populated for Airflow 3 pipelines.
+ *
+ * Airflow 3 DAG bundle provenance: which bundle supplies the DAG's code and at which
+ * revision.
+ */
+export interface AirflowDetails {
+    /**
+     * Name of the DAG bundle that supplies this DAG's code.
+     */
+    bundleName?: string;
+    /**
+     * Version of the DAG bundle last processed, e.g. a git commit SHA for git-backed bundles.
+     */
+    bundleVersion?: string;
+    /**
+     * Path of the DAG file relative to the bundle root.
+     */
+    relativeFileloc?: string;
 }
 
 /**

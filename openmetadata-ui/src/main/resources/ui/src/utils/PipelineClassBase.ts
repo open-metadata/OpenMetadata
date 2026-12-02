@@ -55,6 +55,7 @@ export interface PipelineDetailPageTabProps {
 type PipelineWidgetKeys =
   | DetailPageWidgetKeys.DESCRIPTION
   | DetailPageWidgetKeys.PIPELINE_TASKS
+  | DetailPageWidgetKeys.PIPELINE_CODE_LOCATION
   | DetailPageWidgetKeys.DATA_PRODUCTS
   | DetailPageWidgetKeys.TAGS
   | DetailPageWidgetKeys.GLOSSARY_TERMS
@@ -68,6 +69,7 @@ class PipelineClassBase {
     this.defaultWidgetHeight = {
       [DetailPageWidgetKeys.DESCRIPTION]: 2,
       [DetailPageWidgetKeys.PIPELINE_TASKS]: 4,
+      [DetailPageWidgetKeys.PIPELINE_CODE_LOCATION]: 2,
       [DetailPageWidgetKeys.DATA_PRODUCTS]: 2,
       [DetailPageWidgetKeys.TAGS]: 2,
       [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
@@ -159,6 +161,16 @@ class PipelineClassBase {
         static: false,
       },
       {
+        h: this.defaultWidgetHeight[
+          DetailPageWidgetKeys.PIPELINE_CODE_LOCATION
+        ],
+        i: DetailPageWidgetKeys.PIPELINE_CODE_LOCATION,
+        w: 2,
+        x: 6,
+        y: 4,
+        static: false,
+      },
+      {
         h: this.defaultWidgetHeight[DetailPageWidgetKeys.KNOWLEDGE_ARTICLE],
         i: DetailPageWidgetKeys.KNOWLEDGE_ARTICLE,
         w: 2,
@@ -191,6 +203,13 @@ class PipelineClassBase {
           gridSizes: ['large'] as GridSizes[],
         },
       },
+      {
+        fullyQualifiedName: DetailPageWidgetKeys.PIPELINE_CODE_LOCATION,
+        name: i18n.t('label.code-location'),
+        data: {
+          gridSizes: ['small'] as GridSizes[],
+        },
+      },
       DATA_PRODUCTS_WIDGET,
       TAGS_WIDGET,
       GLOSSARY_TERMS_WIDGET,
@@ -209,6 +228,10 @@ class PipelineClassBase {
         return this.defaultWidgetHeight[DetailPageWidgetKeys.DESCRIPTION];
       case DetailPageWidgetKeys.PIPELINE_TASKS:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.PIPELINE_TASKS];
+      case DetailPageWidgetKeys.PIPELINE_CODE_LOCATION:
+        return this.defaultWidgetHeight[
+          DetailPageWidgetKeys.PIPELINE_CODE_LOCATION
+        ];
       case DetailPageWidgetKeys.DATA_PRODUCTS:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.DATA_PRODUCTS];
       case DetailPageWidgetKeys.TAGS:

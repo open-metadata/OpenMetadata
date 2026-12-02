@@ -92,3 +92,6 @@ class AirflowDagDetails(AirflowBaseModel):
     owner: str | None = None
     state: str | None = None
     schedule_interval: str | None = None
+    bundle_name: str | None = None
+    bundle_version: str | None = None
+    relative_fileloc: str | None = None

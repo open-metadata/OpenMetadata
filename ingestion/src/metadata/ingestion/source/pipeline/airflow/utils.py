@@ -16,6 +16,7 @@ import traceback
 from datetime import timedelta
 from typing import Any
 
+from metadata.generated.schema.entity.data.pipeline import AirflowDetails
 from metadata.utils.constants import TIMEDELTA
 from metadata.utils.importer import import_from_module
 from metadata.utils.logger import ingestion_logger
@@ -95,3 +96,15 @@ def get_schedule_interval(pipeline_data: dict[str, Any]) -> str | None:  # noqa:
         dag_id = pipeline_data.get("_dag_id", "unknown")
         logger.warning(f"Couldn't fetch schedule interval for dag {dag_id}: {exc}")
     return None
+
+
+def build_airflow_details(
+    bundle_name: str | None, bundle_version: str | None, relative_fileloc: str | None
+) -> AirflowDetails | None:
+    if not any((bundle_name, bundle_version, relative_fileloc)):
+        return None
+    return AirflowDetails(
+        bundleName=bundle_name,
+        bundleVersion=bundle_version,
+        relativeFileloc=relative_fileloc,
+    )

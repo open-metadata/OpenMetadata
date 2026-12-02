@@ -18,6 +18,7 @@ public class PipelineMapper implements EntityMapper<Pipeline, CreatePipeline> {
         .withConcurrency(create.getConcurrency())
         .withStartDate(create.getStartDate())
         .withPipelineLocation(create.getPipelineLocation())
+        .withAirflowDetails(create.getAirflowDetails())
         .withScheduleInterval(create.getScheduleInterval())
         .withSourceHash(create.getSourceHash());
   }

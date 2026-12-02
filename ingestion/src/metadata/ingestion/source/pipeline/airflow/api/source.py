@@ -52,6 +52,7 @@ from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import TotalsDeclarer
 from metadata.ingestion.source.pipeline.airflow.api.models import AirflowApiDagDetails
+from metadata.ingestion.source.pipeline.airflow.utils import build_airflow_details
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
 from metadata.utils.helpers import clean_uri, datetime_to_ts
@@ -211,6 +212,11 @@ class AirflowApiSource(PipelineServiceSource):
                 state=self.get_pipeline_state(pipeline_details),
                 concurrency=pipeline_details.max_active_runs,
                 pipelineLocation=pipeline_details.fileloc,
+                airflowDetails=build_airflow_details(
+                    pipeline_details.bundle_name,
+                    pipeline_details.bundle_version,
+                    pipeline_details.relative_fileloc,
+                ),
                 startDate=(pipeline_details.start_date.isoformat() if pipeline_details.start_date else None),
                 tasks=self._build_tasks(pipeline_details),
                 service=FullyQualifiedEntityName(self.context.get().pipeline_service),

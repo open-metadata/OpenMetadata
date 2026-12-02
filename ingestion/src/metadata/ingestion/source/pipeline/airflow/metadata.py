@@ -80,7 +80,10 @@ from metadata.ingestion.source.pipeline.airflow.models import (
     AirflowDagDetails,
     AirflowTask,
 )
-from metadata.ingestion.source.pipeline.airflow.utils import get_schedule_interval
+from metadata.ingestion.source.pipeline.airflow.utils import (
+    build_airflow_details,
+    get_schedule_interval,
+)
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
 from metadata.utils.constants import ENTITY_REFERENCE_TYPE_MAP
@@ -546,6 +549,11 @@ class AirflowSource(PipelineServiceSource):
             else literal(None)
         )
 
+        bundle_columns = [
+            getattr(DagModel, attr) if hasattr(DagModel, attr) else literal(None)
+            for attr in ("bundle_name", "bundle_version", "relative_fileloc")
+        ]
+
         if hasattr(SerializedDagModel, "fileloc"):
             session_query = self.session.query(  # pyright: ignore[reportCallIssue]
                 SerializedDagModel.dag_id,
@@ -553,6 +561,7 @@ class AirflowSource(PipelineServiceSource):
                 SerializedDagModel.fileloc,
                 compressed_col,
                 DagModel.is_paused,
+                *bundle_columns,
             ).join(
                 latest_dag_subquery,
                 and_(
@@ -575,6 +584,7 @@ class AirflowSource(PipelineServiceSource):
                     DagModel.fileloc,
                     compressed_col,
                     DagModel.is_paused,
+                    *bundle_columns,
                 )
                 .join(
                     latest_dag_subquery,
@@ -637,6 +647,9 @@ class AirflowSource(PipelineServiceSource):
                         tasks=list(map(self._extract_serialized_task, data.get("tasks", []))),
                         schedule_interval=get_schedule_interval(data),
                         owner=self.fetch_dag_owners(data),
+                        bundle_name=serialized_dag[5],
+                        bundle_version=serialized_dag[6],
+                        relative_fileloc=serialized_dag[7],
                     )
 
                     yield dag
@@ -805,6 +818,11 @@ class AirflowSource(PipelineServiceSource):
                 state=pipeline_state,
                 concurrency=pipeline_details.max_active_runs,
                 pipelineLocation=pipeline_details.fileloc,
+                airflowDetails=build_airflow_details(
+                    pipeline_details.bundle_name,
+                    pipeline_details.bundle_version,
+                    pipeline_details.relative_fileloc,
+                ),
                 startDate=(pipeline_details.start_date.isoformat() if pipeline_details.start_date else None),
                 tasks=self.get_tasks_from_dag(pipeline_details, self.service_connection.hostPort),
                 service=FullyQualifiedEntityName(self.context.get().pipeline_service),

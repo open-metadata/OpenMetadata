@@ -44,6 +44,26 @@
         }
       ]
     },
+    "airflowDetails": {
+      "description": "Airflow 3 DAG bundle provenance: which bundle supplies the DAG's code and at which revision.",
+      "javaType": "org.openmetadata.schema.type.AirflowDetails",
+      "type": "object",
+      "properties": {
+        "bundleName": {
+          "description": "Name of the DAG bundle that supplies this DAG's code.",
+          "type": "string"
+        },
+        "bundleVersion": {
+          "description": "Version of the DAG bundle last processed, e.g. a git commit SHA for git-backed bundles.",
+          "type": "string"
+        },
+        "relativeFileloc": {
+          "description": "Path of the DAG file relative to the bundle root.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "taskStatus": {
       "type": "object",
       "javaType": "org.openmetadata.schema.type.Status",
@@ -434,6 +454,10 @@
     "pipelineLocation": {
       "description": "Pipeline Code Location.",
       "type": "string"
+    },
+    "airflowDetails": {
+      "description": "Airflow-specific DAG bundle details. Only populated for Airflow 3 pipelines.",
+      "$ref": "#/definitions/airflowDetails"
     },
     "startDate": {
       "description": "Start date of the workflow.",

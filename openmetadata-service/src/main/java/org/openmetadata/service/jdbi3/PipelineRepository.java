@@ -1021,6 +1021,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
                   original.getPipelineLocation(),
                   updated.getPipelineLocation()));
       compareAndUpdate(
+          "airflowDetails",
+          () ->
+              recordChange(
+                  "airflowDetails",
+                  original.getAirflowDetails(),
+                  updated.getAirflowDetails(),
+                  true));
+      compareAndUpdate(
           "sourceHash",
           () ->
               recordChange(

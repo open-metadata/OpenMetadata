@@ -35,6 +35,9 @@ class AirflowApiDagDetails(BaseModel):
     dag_id: str
     description: str | None = None
     fileloc: str | None = None
+    bundle_name: str | None = None
+    bundle_version: str | None = None
+    relative_fileloc: str | None = None
     is_paused: bool | None = None
     owners: list[str] | None = None
     tags: list[str] | None = None

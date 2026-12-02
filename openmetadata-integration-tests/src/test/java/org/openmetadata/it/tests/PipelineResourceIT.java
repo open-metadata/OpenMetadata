@@ -51,6 +51,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.PipelineService;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.type.AirflowDetails;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
@@ -1170,6 +1171,40 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
     Pipeline stored = getEntity(pipeline.getId().toString());
     assertEquals("0 */6 * * *", stored.getScheduleInterval());
+    assertTrue(stored.getVersion() > pipeline.getVersion());
+  }
+
+  @Test
+  void put_pipelineAirflowDetailsUpdate_200_OK(TestNamespace ns) {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+
+    CreatePipeline request =
+        new CreatePipeline()
+            .withName(ns.prefix("pipeline_airflow_bundle"))
+            .withService(service.getFullyQualifiedName())
+            .withPipelineLocation("/opt/airflow/bundles/repo/dags/etl.py")
+            .withAirflowDetails(
+                new AirflowDetails()
+                    .withBundleName("repo")
+                    .withBundleVersion("4f2c9e1")
+                    .withRelativeFileloc("dags/etl.py"));
+
+    Pipeline pipeline = createEntity(request);
+    assertEquals("4f2c9e1", pipeline.getAirflowDetails().getBundleVersion());
+
+    request.getAirflowDetails().setBundleVersion("9b7d3a0");
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.PUT, "/v1/pipelines", request);
+
+    Pipeline stored = getEntity(pipeline.getId().toString());
+    assertEquals("/opt/airflow/bundles/repo/dags/etl.py", stored.getPipelineLocation());
+    assertEquals(
+        new AirflowDetails()
+            .withBundleName("repo")
+            .withBundleVersion("9b7d3a0")
+            .withRelativeFileloc("dags/etl.py"),
+        stored.getAirflowDetails());
     assertTrue(stored.getVersion() > pipeline.getVersion());
   }
 

@@ -29,6 +29,7 @@ import type {
 import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
+import { PipelineCodeLocation } from '../components/Pipeline/PipelineCodeLocation/PipelineCodeLocation';
 import { SourceType } from '../components/SearchedData/SearchedData.interface';
 import { DetailPageWidgetKeys } from '../enums/CustomizeDetailPage.enum';
 import { EntityTabs, EntityType, TabSpecificField } from '../enums/entity.enum';
@@ -230,6 +231,10 @@ export const getPipelineDetailPageTabs = ({
 export const getPipelineWidgetsFromKey = (widgetConfig: WidgetConfig) => {
   if (widgetConfig.i.startsWith(DetailPageWidgetKeys.PIPELINE_TASKS)) {
     return <PipelineTaskTab />;
+  }
+
+  if (widgetConfig.i.startsWith(DetailPageWidgetKeys.PIPELINE_CODE_LOCATION)) {
+    return <PipelineCodeLocation />;
   }
 
   return (

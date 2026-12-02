@@ -194,6 +194,30 @@ class Airflow2DagModel(Airflow2Base):
     is_paused = Column(Boolean)
 
 
+class Airflow3Base(DeclarativeBase):
+    pass
+
+
+class Airflow3SerializedDagModel(Airflow3Base):
+    __tablename__ = "serialized_dag"
+
+    dag_id = Column(String(250), primary_key=True)
+    _data = Column("data", JSON)
+    _data_compressed = Column("data_compressed", LargeBinary)
+    last_updated = Column(DateTime, nullable=False)
+
+
+class Airflow3DagModel(Airflow3Base):
+    __tablename__ = "dag"
+
+    dag_id = Column(String(250), primary_key=True)
+    is_paused = Column(Boolean)
+    fileloc = Column(String(2000))
+    relative_fileloc = Column(String(2000))
+    bundle_name = Column(String(250))
+    bundle_version = Column(String(200))
+
+
 @pytest.mark.parametrize("date_column", ["logical_date", "execution_date"])
 @pytest.mark.parametrize(
     "dates",
@@ -563,8 +587,8 @@ class TestAirflow(TestCase):
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
     def test_get_pipelines_list_reads_pause_state_without_per_dag_queries(self, mock_session):
         rows = [
-            ("active_dag", SERIALIZED_DAG, "/dags/active.py", None, False),
-            ("paused_dag", SERIALIZED_DAG, "/dags/paused.py", None, True),
+            ("active_dag", SERIALIZED_DAG, "/dags/active.py", None, False, None, None, None),
+            ("paused_dag", SERIALIZED_DAG, "/dags/paused.py", None, True, None, None, None),
         ]
         self.airflow._session = None
         self.airflow.source_config.includeUnDeployedPipelines = True
@@ -628,6 +652,73 @@ class TestAirflow(TestCase):
             ("active_dag", "Active"),
             ("paused_dag", "Inactive"),
             ("serialized_only_dag", "Active"),
+        ]
+        self.airflow.context.get().pipeline_service = "test_airflow"
+        with patch.object(self.airflow, "get_tag_by_fqn", return_value=None):
+            request = next(iter(self.airflow.yield_pipeline(pipelines[0]))).right
+        assert request.pipelineLocation == "/dags/active.py"
+        assert request.airflowDetails is None
+
+    def test_airflow_3_ingests_dag_bundle_details(self):
+        engine = create_engine("sqlite://")
+        Airflow3Base.metadata.create_all(engine)
+        timestamp = datetime(2026, 1, 1)
+
+        with Session(engine) as session:
+            session.add_all(
+                [
+                    Airflow3DagModel(
+                        dag_id="git_dag",
+                        is_paused=False,
+                        fileloc="/opt/airflow/bundles/repo/dags/etl.py",
+                        relative_fileloc="dags/etl.py",
+                        bundle_name="repo",
+                        bundle_version="4f2c9e1",
+                    ),
+                    Airflow3DagModel(
+                        dag_id="local_dag",
+                        is_paused=False,
+                        fileloc="/opt/airflow/dags/local.py",
+                        relative_fileloc="local.py",
+                        bundle_name="dags-folder",
+                        bundle_version=None,
+                    ),
+                    Airflow3SerializedDagModel(dag_id="git_dag", _data=SERIALIZED_DAG, last_updated=timestamp),
+                    Airflow3SerializedDagModel(dag_id="local_dag", _data=SERIALIZED_DAG, last_updated=timestamp),
+                ]
+            )
+            session.commit()
+            self.airflow._session = session
+            self.airflow.source_config.includeUnDeployedPipelines = True
+
+            with (
+                patch(
+                    "metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel",
+                    Airflow3SerializedDagModel,
+                ),
+                patch(
+                    "metadata.ingestion.source.pipeline.airflow.metadata.DagModel",
+                    Airflow3DagModel,
+                ),
+            ):
+                pipelines = list(self.airflow.get_pipelines_list())
+
+        self.airflow.context.get().pipeline_service = "test_airflow"
+        with patch.object(self.airflow, "get_tag_by_fqn", return_value=None):
+            requests = [next(iter(self.airflow.yield_pipeline(dag))).right for dag in pipelines]
+
+        assert [
+            (
+                request.name.root,
+                request.pipelineLocation,
+                request.airflowDetails.bundleName,
+                request.airflowDetails.bundleVersion,
+                request.airflowDetails.relativeFileloc,
+            )
+            for request in requests
+        ] == [
+            ("git_dag", "/opt/airflow/bundles/repo/dags/etl.py", "repo", "4f2c9e1", "dags/etl.py"),
+            ("local_dag", "/opt/airflow/dags/local.py", "dags-folder", None, "local.py"),
         ]
 
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel")
@@ -758,8 +849,8 @@ class TestAirflow(TestCase):
         A malformed DAG is recorded as a failure while valid DAGs are still
         yielded (P1-1).
         """
-        good_row = ("good_dag", SERIALIZED_DAG, "loc", None, False)
-        bad_row = ("bad_dag", "not-a-dict", "loc", None, False)
+        good_row = ("good_dag", SERIALIZED_DAG, "loc", None, False, None, None, None)
+        bad_row = ("bad_dag", "not-a-dict", "loc", None, False, None, None, None)
         self.airflow._session = None
         self.airflow.source_config.includeUnDeployedPipelines = True
         self.airflow.status.failures.clear()

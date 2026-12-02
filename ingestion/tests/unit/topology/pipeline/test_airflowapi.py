@@ -831,6 +831,35 @@ class TestYieldPipeline:
         assert len(request.tasks) == 2
         assert request.tasks[0].name == "task_1"
 
+    @patch("metadata.ingestion.source.pipeline.airflow.api.client.TrackedREST")
+    def test_airflow_3_dag_bundle_details_reach_the_request(self, mock_rest_cls):
+        client, mock_rest = _make_client(mock_rest_cls, api_version="v2")
+        mock_rest.get.return_value = {"tasks": []}
+        dag = client.build_dag_details(
+            {
+                "dag_id": "test_dag",
+                "fileloc": "/opt/airflow/bundles/repo/dags/etl.py",
+                "bundle_name": "repo",
+                "bundle_version": "4f2c9e1",
+                "relative_fileloc": "dags/etl.py",
+            }
+        )
+        source, _ = _make_source_and_dag()
+
+        request = next(iter(AirflowApiSource.yield_pipeline(source, dag))).right
+
+        assert request.pipelineLocation == "/opt/airflow/bundles/repo/dags/etl.py"
+        assert request.airflowDetails.bundleName == "repo"
+        assert request.airflowDetails.bundleVersion == "4f2c9e1"
+        assert request.airflowDetails.relativeFileloc == "dags/etl.py"
+
+    def test_airflow_2_dag_has_no_bundle_details(self):
+        source, dag = _make_source_and_dag()
+
+        request = next(iter(AirflowApiSource.yield_pipeline(source, dag))).right
+
+        assert request.airflowDetails is None
+
     def test_yields_error_on_exception(self):
         source, dag = _make_source_and_dag()
         # Break the service name to trigger a validation error
