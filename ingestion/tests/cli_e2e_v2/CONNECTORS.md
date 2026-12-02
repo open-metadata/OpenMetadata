@@ -151,6 +151,9 @@ connector: Metabase names dashboards and charts by their numeric IDs, and the UR
 types are written out by hand in `metabase/baseline.py` and `metabase/expected.py`. Account for
 synthetic entities explicitly, as Metabase's `default` dashboard of unfiled questions is.
 
+`tableau/` combines both: a checked, read-only template for what the connector reads from Tableau's
+lagging Metadata API, and published copies in a per-test project for mutations.
+
 A connector whose source cannot be seeded, such as a shared Tableau or PowerBI tenant, still owns
 its OM service. Its fixture supplies anchored dashboard/chart filters for the pre-provisioned assets
 and declares their expected catalog; nothing in `features/dashboard/` creates or reads source

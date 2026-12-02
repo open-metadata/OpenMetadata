@@ -44,9 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         e2e-test: ${{ fromJSON(inputs.connectors) }}
-    # V1 and V2 Snowflake tests share a database and must run one at a time.
+    # V1 and V2 Snowflake tests share a database and must run one at a time. V1 and V2 Tableau tests
+    # share a personal access token, which allows one session: a second sign-in ends the first.
     concurrency:
-      group: ${{ matrix.e2e-test == 'snowflake' && 'cli-e2e-snowflake-database' || format('{0}-{1}-{2}', github.workflow, github.run_id, matrix.e2e-test) }}
+      group: ${{ matrix.e2e-test == 'snowflake' && 'cli-e2e-snowflake-database' || matrix.e2e-test == 'tableau' && 'cli-e2e-tableau-pat' || format('{0}-{1}-{2}', github.workflow, github.run_id, matrix.e2e-test) }}
       cancel-in-progress: false
     environment: test
     env:
@@ -188,7 +189,7 @@ jobs:
           E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Run CLI E2E v2 tests
         id: e2e-v2-test
-        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake'
+        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'tableau'
         shell: bash
         run: *run-cli-e2e
         env:
@@ -221,6 +222,23 @@ jobs:
           E2E_SNOWFLAKE_PASSPHRASE: ${{ secrets.TEST_SNOWFLAKE_PASSPHRASE }}
           E2E_SNOWFLAKE_WAREHOUSE: ${{ secrets.TEST_SNOWFLAKE_WAREHOUSE }}
           E2E_SNOWFLAKE_DATABASE: ${{ secrets.TEST_SNOWFLAKE_DATABASE_E2E }}
+      - name: Run Tableau CLI E2E v2 tests
+        id: e2e-v2-tableau-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'tableau'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_TABLEAU_PAT_NAME: ${{ secrets.E2E_TABLEAU_PAT_NAME }}
+          E2E_TABLEAU_PAT_SECRET: ${{ secrets.E2E_TABLEAU_PAT_SECRET }}
+          E2E_TABLEAU_HOST_PORT: ${{ secrets.E2E_TABLEAU_HOST_PORT }}
+          E2E_TABLEAU_SITE: ${{ secrets.E2E_TABLEAU_SITE }}
+          # Lineage reads the template's upstream tables from the Redshift dev database.
+          E2E_REDSHIFT_HOST_PORT: ${{ secrets.E2E_REDSHIFT_HOST_PORT }}
+          E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
+          E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
+          E2E_REDSHIFT_DB: dev
       - name: Upload connector coverage
         if: ${{ inputs.collect-coverage && !cancelled() }}
         continue-on-error: true
