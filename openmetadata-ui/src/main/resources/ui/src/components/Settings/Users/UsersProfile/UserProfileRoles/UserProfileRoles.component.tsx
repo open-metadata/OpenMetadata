@@ -65,24 +65,28 @@ const UserProfileRoles = ({
     if (!isUserAdmin) {
       options.push({
         id: toLower(TERM_ADMIN),
-        label: TERM_ADMIN,
+        label: t('label.admin-superuser'),
       });
     }
 
     return options;
-  }, [roles, isUserAdmin]);
+  }, [roles, isUserAdmin, t]);
 
   const selectedRoleItems = useMemo(
     () =>
       selectedRoles.map((roleId) => {
-        const role = roles.find((r) => r.id === roleId);
+        const role =
+          roles.find((r) => r.id === roleId) ??
+          userRoles?.find((r) => r.id === roleId);
+        const fallbackLabel =
+          roleId === toLower(TERM_ADMIN) ? t('label.admin-superuser') : roleId;
 
         return {
           id: roleId,
-          label: role ? getEntityName(role) : TERM_ADMIN,
+          label: role ? getEntityName(role) : fallbackLabel,
         };
       }),
-    [selectedRoles, roles]
+    [selectedRoles, roles, userRoles, t]
   );
 
   const handleRoleInserted = useCallback(
@@ -165,7 +169,14 @@ const UserProfileRoles = ({
       <Chip
         data={[
           ...(isUserAdmin
-            ? [{ id: 'admin', type: 'role', name: TERM_ADMIN }]
+            ? [
+                {
+                  id: 'admin',
+                  type: 'role',
+                  name: TERM_ADMIN,
+                  displayName: t('label.admin-superuser'),
+                },
+              ]
             : []),
           ...(userRoles ?? []),
         ]}
@@ -223,7 +234,7 @@ const UserProfileRoles = ({
       className="tw:flex tw:w-full tw:flex-col tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:pt-5 tw:pb-2.5"
       data-testid="user-profile-roles">
       <div className="tw:mb-2 tw:flex tw:w-full tw:items-center tw:justify-start tw:gap-2">
-        <div className="tw:m-0.5 tw:flex tw:items-center tw:justify-center">
+        <div className="tw:m-0.5 tw:flex tw:size-4 tw:shrink-0 tw:items-center tw:justify-center">
           <ActivityOwnerChanged size={16} />
         </div>
         <div className="d-flex justify-between w-full">

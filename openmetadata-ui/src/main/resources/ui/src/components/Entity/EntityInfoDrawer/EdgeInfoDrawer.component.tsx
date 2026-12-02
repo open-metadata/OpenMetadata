@@ -37,12 +37,16 @@ import { CSMode } from '../../../enums/codemirror.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { AddLineage } from '../../../generated/api/lineage/addLineage';
 import {
+  ColumnLineage,
   EntityReference as LineagePipelineReference,
   LineageDetails,
   Source,
 } from '../../../generated/type/entityLineage';
 import { getRelativeTime } from '../../../utils/date-time/DateTimeUtils';
-import { getLineageDetailsObject } from '../../../utils/EntityLineageEdgeUtils';
+import {
+  getLineageDetailsObject,
+  updateColumnLineageFunction,
+} from '../../../utils/EntityLineageEdgeUtils';
 import { getColumnFunctionValue } from '../../../utils/EntityLineagePureUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
@@ -131,6 +135,41 @@ const getHandleOverviewItem = (
 ): OverviewDataItem | undefined =>
   handle ? { name: t(labelKey), value: getNameFromFQN(handle) } : undefined;
 
+const getColumnMappingsOverviewItem = (
+  columns: ColumnLineage[] | undefined,
+  isColumnLineage: boolean,
+  t: TFunction
+): OverviewDataItem | undefined => {
+  const mappings = (columns ?? []).reduce<string[]>(
+    (result, { fromColumns, toColumn }) => {
+      if (toColumn && fromColumns?.length) {
+        result.push(
+          `${fromColumns.map(getNameFromFQN).join(', ')} → ${getNameFromFQN(
+            toColumn
+          )}`
+        );
+      }
+
+      return result;
+    },
+    []
+  );
+
+  return isColumnLineage || mappings.length === 0
+    ? undefined
+    : { name: t('label.column-plural'), value: mappings.join('; ') };
+};
+
+// A rollup edge stands for several lineage edges, so its drawer says how many
+// rather than reading as one of them.
+const getRollupOverviewItem = (
+  weight: number | undefined,
+  t: TFunction
+): OverviewDataItem | undefined =>
+  weight && weight > 1
+    ? { name: t('label.edge-plural'), value: String(weight) }
+    : undefined;
+
 const getPipelineOverviewItem = (
   pipeline: LineagePipelineReference | undefined,
   pipelineEntityType: string | undefined,
@@ -188,6 +227,12 @@ const buildEdgeOverviewData = (
     getHandleOverviewItem(sourceHandle, 'label.source-column', t),
     getTargetOverviewItem(targetData, t),
     getHandleOverviewItem(targetHandle, 'label.target-column', t),
+    getRollupOverviewItem(data?.weight, t),
+    getColumnMappingsOverviewItem(
+      data?.edge?.columns,
+      Boolean(data?.isColumnLineage),
+      t
+    ),
     getPipelineOverviewItem(pipeline, pipelineEntityType, t),
     getCreatedByOverviewItem(edgeInfo, t),
     getUpdatedByOverviewItem(edgeInfo, t),
@@ -320,20 +365,15 @@ const EdgeInfoDrawer = ({
     async (updatedFunction: string) => {
       if (edge) {
         const { sourceHandle, targetHandle } = edge;
-        const updatedColumnLineage = [...(edgeEntity.columns || [])];
-
-        // Find and update the function for the specific column connection
-        const columnIndex = updatedColumnLineage.findIndex(
-          (col) =>
-            col.fromColumns.includes(sourceHandle) &&
-            col.toColumn === targetHandle
+        const currentColumnLineage: ColumnLineage[] = edgeEntity.columns ?? [];
+        const updatedColumnLineage = updateColumnLineageFunction(
+          currentColumnLineage,
+          sourceHandle ?? '',
+          targetHandle ?? '',
+          updatedFunction
         );
 
-        if (columnIndex >= 0) {
-          updatedColumnLineage[columnIndex] = {
-            ...updatedColumnLineage[columnIndex],
-            function: updatedFunction,
-          };
+        if (updatedColumnLineage !== currentColumnLineage) {
           const lineageDetails = {
             ...getLineageDetailsObject(edge),
             columnsLineage: updatedColumnLineage,

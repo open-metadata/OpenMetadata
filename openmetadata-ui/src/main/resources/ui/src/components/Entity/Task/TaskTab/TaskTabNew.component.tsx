@@ -100,9 +100,17 @@ import {
   formatDate,
   formatIsoDuration,
 } from '../../../../utils/date-time/DateTimeUtils';
+import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
+import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
+import {
+  extractProposedChanges,
+  getProposedChangeText,
+  getProposedFieldLeaf,
+  isPlainRecord,
+} from '../../../../utils/ProposedChangesUtils';
 import {
   getClassificationTagPath,
   getDomainDetailsPath,
@@ -112,6 +120,7 @@ import { getErrorText } from '../../../../utils/StringUtils';
 import {
   GLOSSARY_TASK_ACTION_LIST,
   INCIDENT_TASK_ACTION_LIST,
+  isTagsTaskType,
   TASK_ACTION_COMMON_ITEM,
   TASK_ACTION_LIST,
 } from '../../../../utils/TaskActionUtils';
@@ -131,11 +140,14 @@ import {
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
   hasTaskFormFields,
+  isTransitionCommentMissing,
+  isTransitionCommentRequired,
   shouldRequireTaskResolutionValue,
 } from '../../../../utils/TaskFormSchemaUtils';
 import {
   getTaskDetailPathFromTask,
   getTaskDisplayId,
+  hasVotedInCurrentStage,
   isTaskPendingFurtherApproval,
   isTaskTerminalStatus,
 } from '../../../../utils/TaskNavigationUtils';
@@ -143,6 +155,7 @@ import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
 import {
   getTaskResolveBody,
   getTaskStatusIconClassName,
+  isAwaitingReviewPanel,
   isOntologyReviewTask,
 } from '../../../../utils/TaskUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
@@ -155,7 +168,11 @@ import EntityPopOverCard from '../../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
 import { EditorContentRef } from '../../../common/RichTextEditor/RichTextEditor.interface';
-import OntologyReviewPanel from '../../../governance/ontology/OntologyReviewPanel/OntologyReviewPanel';
+import {
+  isApproveTransition,
+  isRejectTransition,
+} from '../../../discovery/personal-space/InboxPage/taskList.utils';
+import { rankByIncidentStage } from '../../../discovery/personal-space/InboxPage/taskResolve.utils';
 import ChangeRequestChangesById from '../../../PendingChanges/ChangeRequestChanges/ChangeRequestChangesById.component';
 import LifecycleApprovalCard from '../LifecycleApprovalCard/LifecycleApprovalCard';
 import { getLifecycleMove } from '../LifecycleApprovalCard/LifecycleApprovalCard.utils';
@@ -163,6 +180,7 @@ import {
   getTaskTypeMessageKey,
   isRevisionRequest,
 } from '../MetadataCompletionTask/MetadataCompletionTask.utils';
+import TaskReviewVotes from '../TaskReviewVotes/TaskReviewVotes';
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
 import './task-tab-new.less';
 import TaskActionSplitButton, {
@@ -174,6 +192,7 @@ import {
   computeTaskOwnershipFlags,
   computeWorkflowTaskAccess,
   getTaskCreatorLink,
+  isMostlyRewritten,
 } from './TaskTab.utils';
 
 const FeedbackApprovalTask = withSuspenseFallback(
@@ -184,8 +203,6 @@ const MetadataCompletionTask = withSuspenseFallback(
   lazy(() => import('../MetadataCompletionTask/MetadataCompletionTask'))
 );
 
-type ProposedChanges = Record<string, { added: string[]; removed: string[] }>;
-
 const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   tags: (fqn) => getClassificationTagPath(fqn),
   tier: (fqn) => getClassificationTagPath(fqn),
@@ -194,58 +211,9 @@ const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   domains: (fqn) => getDomainDetailsPath(fqn),
 };
 
-const stripHtmlTags = (value: string): string =>
-  value
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const toStringArray = (value: unknown): string[] =>
-  Array.isArray(value)
-    ? (value as unknown[]).filter((v): v is string => typeof v === 'string')
-    : [];
-
-const normalizeProposedChangeEntry = (
-  value: unknown
-): { added: string[]; removed: string[] } | null => {
-  if (!isPlainRecord(value)) {
-    return null;
-  }
-
-  const added = toStringArray(value.added);
-  const removed = toStringArray(value.removed);
-
-  if (added.length === 0 && removed.length === 0) {
-    return null;
-  }
-
-  return { added, removed };
-};
-
-const extractProposedChanges = (payload: unknown): ProposedChanges | null => {
-  if (!isPlainRecord(payload)) {
-    return null;
-  }
-
-  const raw = payload.proposedChanges;
-  if (!isPlainRecord(raw)) {
-    return null;
-  }
-
-  const normalized: ProposedChanges = Object.create(null) as ProposedChanges;
-  for (const [field, value] of Object.entries(raw)) {
-    const entry = normalizeProposedChangeEntry(value);
-    if (entry) {
-      normalized[field] = entry;
-    }
-  }
-
-  return Object.keys(normalized).length > 0 ? normalized : null;
-};
+// Free-text fields: a replaced value arrives whole on both sides, so it is shown as a word diff.
+// Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
+const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
 
 // A task that reviews a change request names it in its payload.
 const changeRequestIdOf = (payload: unknown): string | undefined =>
@@ -327,9 +295,10 @@ interface TaskTypeFlags {
 
 const deriveTaskTypeFlags = (
   taskHandlerType: string,
-  taskEntityType: TaskEntityType
+  task: TaskTabProps['task']
 ): TaskTypeFlags => {
-  const isTaskTags = taskHandlerType === 'tagUpdate';
+  const taskEntityType = task.type;
+  const isTaskTags = taskHandlerType === 'tagUpdate' || isTagsTaskType(task);
   const isTaskApprovalRequest = taskHandlerType === 'approval';
   const isTaskRecognizerFeedbackApproval =
     taskHandlerType === 'feedbackApproval';
@@ -421,19 +390,42 @@ export const TaskTabNew = ({
     },
     [task.id]
   );
-  const reviewReady =
-    !isOntologyReviewTask(task) || readyReviewTask === task.id;
+  const ReviewPanel = ontologyExplorerClassBase.getReviewPanel();
+  const reviewReady = !isAwaitingReviewPanel(task, readyReviewTask);
   const isWorkflowDrivenTask =
     isOntologyReviewTask(task) || Boolean(task.availableTransitions?.length);
+  // A voter keeps the stage's other transitions (e.g. reassign); the server
+  // ignores a second vote in the same stage.
+  const hasVoted = hasVotedInCurrentStage(task, currentUser);
+  const availableTransitions = useMemo(
+    () =>
+      hasVoted
+        ? task.availableTransitions?.filter(
+            (transition) =>
+              !isApproveTransition(transition) &&
+              !isRejectTransition(transition)
+          )
+        : task.availableTransitions,
+    [hasVoted, task.availableTransitions]
+  );
+  const defaultTransition = useMemo(
+    () =>
+      (rankByIncidentStage(
+        availableTransitions ?? [],
+        (transition) => transition.targetStageId,
+        task.workflowStageId
+      ) ?? availableTransitions)?.[0],
+    [availableTransitions, task.workflowStageId]
+  );
   const [selectedTransitionId, setSelectedTransitionId] = useState<
     string | undefined
-  >(task.availableTransitions?.[0]?.id);
+  >(defaultTransition?.id);
   const selectedTransition = useMemo(
     () =>
-      task.availableTransitions?.find(
+      availableTransitions?.find(
         (transition) => transition.id === selectedTransitionId
-      ) ?? task.availableTransitions?.[0],
-    [selectedTransitionId, task.availableTransitions]
+      ) ?? defaultTransition,
+    [selectedTransitionId, availableTransitions, defaultTransition]
   );
   const activeTaskFormSchema = useMemo(() => {
     if (!taskFormSchema || !isWorkflowDrivenTask) {
@@ -455,7 +447,7 @@ export const TaskTabNew = ({
     isTaskRecognizerFeedbackApproval,
     isApprovalWorkflowTask,
     isTaskTestCaseResult,
-  } = deriveTaskTypeFlags(taskHandler.type, task.type);
+  } = deriveTaskTypeFlags(taskHandler.type, task);
   const proposedChanges = useMemo(
     () => (isTaskApprovalRequest ? extractProposedChanges(task.payload) : null),
     [isTaskApprovalRequest, task.payload]
@@ -948,6 +940,17 @@ export const TaskTabNew = ({
 
         return;
       }
+      if (
+        isTransitionCommentMissing(taskFormSchema, selectedTransition, payload)
+      ) {
+        showErrorToast(
+          t('message.field-text-is-required', {
+            fieldText: t('label.comment'),
+          })
+        );
+
+        return;
+      }
       runWorkflowTransition(selectedTransition, payload);
 
       return;
@@ -998,6 +1001,18 @@ export const TaskTabNew = ({
     );
 
     if (!task?.id) {
+      return;
+    }
+
+    // A reject that needs a reason opens its form, as picking it does.
+    const needsComment =
+      isWorkflowDrivenTask &&
+      rejectedTransition !== undefined &&
+      isTransitionCommentRequired(taskFormSchema, rejectedTransition);
+    if (needsComment) {
+      setSelectedTransitionId(rejectedTransition.id);
+      setShowEditTaskModel(true);
+
       return;
     }
 
@@ -1208,23 +1223,24 @@ export const TaskTabNew = ({
   const workflowTransitionActions = useMemo(() => {
     if (
       !isWorkflowDrivenTask ||
-      !task.availableTransitions?.length ||
+      !availableTransitions?.length ||
       !showsWorkflowActions
     ) {
       return null;
     }
 
     const hasWorkflowAccess = reviewReady && canResolveWorkflow;
-    const menuItems: TaskActionSplitButtonItem[] =
-      task.availableTransitions.map((transition) => ({
+    const menuItems: TaskActionSplitButtonItem[] = availableTransitions.map(
+      (transition) => ({
         key: transition.id,
         label: transition.label,
         textValue: transition.label,
         'data-testid': `workflow-transition-menu-item-${transition.id}`,
-      }));
+      })
+    );
 
     const handleWorkflowTransitionSelect = (transitionId: string) => {
-      const transition = task.availableTransitions?.find(
+      const transition = availableTransitions?.find(
         (candidate) => candidate.id === transitionId
       );
 
@@ -1250,7 +1266,7 @@ export const TaskTabNew = ({
       runWorkflowTransition(transition);
     };
 
-    if (task.availableTransitions.length === 1 && selectedTransition) {
+    if (availableTransitions.length === 1 && selectedTransition) {
       return (
         <Box align="end" data-testid="task-cta-buttons" gap={2} justify="end">
           <Button
@@ -1296,7 +1312,7 @@ export const TaskTabNew = ({
     reviewReady,
     selectedTransition,
     shouldOpenWorkflowTransitionModal,
-    task.availableTransitions,
+    availableTransitions,
     t,
   ]);
 
@@ -1478,13 +1494,24 @@ export const TaskTabNew = ({
   }, [initialAssignees, assigneeOptions]);
 
   useEffect(() => {
+    let active = true;
     setTaskFormSchema(getDefaultTaskFormSchema(task.type, task.category));
-    getResolvedTaskFormSchema(task.type, task.category).then(setTaskFormSchema);
-  }, [task.category, task.type]);
+    getResolvedTaskFormSchema(task.type, task.category, {
+      // Prefer the schema the backend stamped on the task, falling back to
+      // payload-based disambiguation for Suggestion variants (description vs
+      // tag share one taskType+taskCategory binding). See TaskFormSchemaUtils.
+      taskFormSchemaId: task.taskFormSchemaId,
+      payload: task.payload,
+    }).then((schema) => active && setTaskFormSchema(schema));
+
+    return () => {
+      active = false;
+    };
+  }, [task.category, task.type, task.taskFormSchemaId, task.payload]);
 
   useEffect(() => {
-    setSelectedTransitionId(task.availableTransitions?.[0]?.id);
-  }, [task.availableTransitions, task.id]);
+    setSelectedTransitionId(defaultTransition?.id);
+  }, [defaultTransition, task.id]);
 
   useEffect(() => {
     setEditablePayload(initialFormValue.payload);
@@ -1696,10 +1723,20 @@ export const TaskTabNew = ({
     setShowFeedEditor(false);
   }, []);
 
-  const showRejectInEditModal = useMemo(
-    () => !isTaskTestCaseResult && !showAddSuggestionButton,
-    [isTaskTestCaseResult, showAddSuggestionButton]
-  );
+  const showRejectInEditModal = useMemo(() => {
+    // On the reject transition's own form, OK is the reject.
+    const isRejectForm =
+      isWorkflowDrivenTask &&
+      selectedTransition !== undefined &&
+      isRejectTransition(selectedTransition);
+
+    return !isTaskTestCaseResult && !showAddSuggestionButton && !isRejectForm;
+  }, [
+    isTaskTestCaseResult,
+    showAddSuggestionButton,
+    isWorkflowDrivenTask,
+    selectedTransition,
+  ]);
 
   const closeEditTaskModal = () => {
     setEditablePayload(initialTaskPayload);
@@ -1800,7 +1837,9 @@ export const TaskTabNew = ({
 
   const taskTitleDisplayName = task.displayName ?? taskDisplayMessage;
 
-  const renderProposedChangesSection = () => {
+  // Memoised: each description is parsed and word-diffed, and the comment editor re-renders this
+  // component on every keystroke.
+  const proposedChangesSection = useMemo(() => {
     if (changeRequestId) {
       return (
         <div>
@@ -1830,46 +1869,67 @@ export const TaskTabNew = ({
             {Object.entries(proposedChanges).map(
               ([field, { added, removed }]) => {
                 const getUrl = FIELD_ROUTE_MAP[field];
+                const isTextEdit =
+                  TEXT_DIFF_FIELDS.has(getProposedFieldLeaf(field)) &&
+                  removed.length === 1 &&
+                  added.length === 1 &&
+                  !isMostlyRewritten(
+                    getProposedChangeText(field, removed[0]),
+                    getProposedChangeText(field, added[0])
+                  );
 
                 return (
                   <div className="task-proposed-changes-field-row" key={field}>
                     <Typography className="task-proposed-changes-field-name">
                       {startCase(field)}
                     </Typography>
-                    <div className="task-proposed-changes-chips">
-                      {removed.map((val) =>
-                        getUrl ? (
-                          <Link
-                            className="task-proposed-changes-chip task-proposed-changes-chip--removed"
-                            key={`${field}-removed-${val}`}
-                            to={getUrl(val)}>
-                            {val}
-                          </Link>
-                        ) : (
-                          <span
-                            className="task-proposed-changes-chip task-proposed-changes-chip--removed"
-                            key={`${field}-removed-${val}`}>
-                            {stripHtmlTags(val)}
-                          </span>
-                        )
-                      )}
-                      {added.map((val) =>
-                        getUrl ? (
-                          <Link
-                            className="task-proposed-changes-chip task-proposed-changes-chip--added"
-                            key={`${field}-added-${val}`}
-                            to={getUrl(val)}>
-                            {val}
-                          </Link>
-                        ) : (
-                          <span
-                            className="task-proposed-changes-chip task-proposed-changes-chip--added"
-                            key={`${field}-added-${val}`}>
-                            {stripHtmlTags(val)}
-                          </span>
-                        )
-                      )}
-                    </div>
+                    {isTextEdit ? (
+                      <Typography
+                        as="div"
+                        className="tw:whitespace-pre-wrap tw:break-words"
+                        data-testid={`proposed-changes-${field}-diff`}
+                        size="text-sm">
+                        {getTextDiffElements(
+                          getProposedChangeText(field, removed[0]),
+                          getProposedChangeText(field, added[0])
+                        )}
+                      </Typography>
+                    ) : (
+                      <div className="task-proposed-changes-chips">
+                        {removed.map((val) =>
+                          getUrl ? (
+                            <Link
+                              className="task-proposed-changes-chip task-proposed-changes-chip--removed"
+                              key={`${field}-removed-${val}`}
+                              to={getUrl(val)}>
+                              {val}
+                            </Link>
+                          ) : (
+                            <span
+                              className="task-proposed-changes-chip task-proposed-changes-chip--removed"
+                              key={`${field}-removed-${val}`}>
+                              {getProposedChangeText(field, val)}
+                            </span>
+                          )
+                        )}
+                        {added.map((val) =>
+                          getUrl ? (
+                            <Link
+                              className="task-proposed-changes-chip task-proposed-changes-chip--added"
+                              key={`${field}-added-${val}`}
+                              to={getUrl(val)}>
+                              {val}
+                            </Link>
+                          ) : (
+                            <span
+                              className="task-proposed-changes-chip task-proposed-changes-chip--added"
+                              key={`${field}-added-${val}`}>
+                              {getProposedChangeText(field, val)}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               }
@@ -1878,13 +1938,11 @@ export const TaskTabNew = ({
         </div>
       </div>
     );
-  };
+  }, [changeRequestId, proposedChanges, task, t]);
 
   const renderFeedbackOrTaskPayload = () => {
-    if (isOntologyReviewTask(task)) {
-      return (
-        <OntologyReviewPanel task={task} onReadyChange={handleReviewReady} />
-      );
+    if (isOntologyReviewTask(task) && ReviewPanel) {
+      return <ReviewPanel task={task} onReadyChange={handleReviewReady} />;
     }
 
     if (isTaskRecognizerFeedbackApproval) {
@@ -2157,8 +2215,9 @@ export const TaskTabNew = ({
       {lifecycleMove ? (
         <LifecycleApprovalCard move={lifecycleMove} />
       ) : (
-        renderProposedChangesSection()
+        proposedChangesSection
       )}
+      <TaskReviewVotes currentUserId={currentUser?.id} task={task} />
       <div>
         {renderFeedbackOrTaskPayload()}
         {renderActionRequiredSection()}

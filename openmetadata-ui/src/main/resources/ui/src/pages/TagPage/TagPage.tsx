@@ -20,8 +20,8 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Icon } from '@openmetadata/ui-core-components/icon';
 import {
-  Brush01,
   Edit01,
+  ImageBrush,
   Tag01,
   TagOff,
   Trash01,
@@ -61,7 +61,6 @@ import { TabProps } from '../../components/common/TabsLabel/TabsLabel.interface'
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { GenericTab } from '../../components/Customization/GenericTab/GenericTab';
 import { AssetSelectionModal } from '../../components/DataAssets/AssetsSelectionModal/AssetSelectionModal';
-import DataQualityDashboard from '../../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
 import { EntityPageTitle } from '../../components/Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
 import { EntityDetailsObjectInterface } from '../../components/Explore/ExplorePage.interface';
@@ -104,6 +103,7 @@ import {
 import { searchQuery } from '../../rest/searchAPI';
 import { deleteTag, patchTag } from '../../rest/tagAPI';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
+import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponents';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
@@ -126,6 +126,13 @@ import {
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './tag-page.less';
+
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const EntitySummaryPanel = withSuspenseFallback(
   lazy(
     () =>
@@ -544,7 +551,7 @@ const TagPage = () => {
                 description={t('message.edit-entity-style-description', {
                   entity: t('label.tag-lowercase'),
                 })}
-                icon={Brush01}
+                icon={ImageBrush}
                 id="rename-button"
                 name={t('label.style')}
               />
@@ -679,7 +686,7 @@ const TagPage = () => {
                   handleClosePanel={() => setPreviewAsset(undefined)}
                 />
               ),
-              ...COMMON_RESIZABLE_PANEL_CONFIG.RIGHT_PANEL,
+              ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
               className:
                 'entity-summary-resizable-right-panel-container tag-resizable-panel-container',
             }}
@@ -688,8 +695,9 @@ const TagPage = () => {
       },
       {
         label: (
-          <TabsLabel
+          <ActivityFeedTabLabel
             count={feedCount.totalCount}
+            entityType={EntityType.TAG}
             id={EntityTabs.ACTIVITY_FEED}
             isActive={activeTab === EntityTabs.ACTIVITY_FEED}
             name={t('label.activity-feed-and-task-plural')}
@@ -722,7 +730,7 @@ const TagPage = () => {
         ),
         children: (
           <div className="tag-page-dq-tab-pane">
-            <DataQualityDashboard
+            <LazyDataQualityDashboard
               isGovernanceView
               className="data-quality-governance-tab-wrapper"
               hiddenFilters={
@@ -801,7 +809,13 @@ const TagPage = () => {
 
     const statusBadge =
       shouldShowStatus && entityStatus ? (
-        <EntityStatusBadge showDivider={false} status={entityStatus} />
+        <EntityStatusBadge
+          entityId={tagItem.id}
+          entityType={EntityType.TAG}
+          fqn={tagItem.fullyQualifiedName}
+          showDivider={false}
+          status={entityStatus}
+        />
       ) : null;
 
     const disabledBadge = tagItem.disabled ? (
