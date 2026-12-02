@@ -152,7 +152,7 @@ public class QueryCostSearchAccessIT {
 
   /** Renaming a tag renames the rules naming it, and the tag on every cost record that copies it. */
   @Test
-  void aTagDenyStillHidesCostRecordsAfterTheTagIsRenamed(TestNamespace ns) throws Exception {
+  void aTagRenameReachesTheCostRecordsCopyingIt(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -185,7 +185,7 @@ public class QueryCostSearchAccessIT {
               JSON_PATCH);
       awaitCostRecordsWith(
           "the cost record carries the renamed tag", admin, ids, "tags.tagFQN", renamed);
-      awaitCostRecords("the renamed rule still hides the cost record", restricted, ids, Set.of());
+      awaitCostRecords("the renamed rule applies to the cost record", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
