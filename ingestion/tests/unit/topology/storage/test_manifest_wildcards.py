@@ -49,6 +49,7 @@ class _Stub:
 
     expand_entry = StorageServiceSource.expand_entry
     expand_entries = StorageServiceSource.expand_entries
+    _report_warning = StorageServiceSource._report_warning
 
 
 def _names(entries: list[MetadataEntry]) -> list[str]:
@@ -121,8 +122,11 @@ class TestGlobExpansion:
     def test_truncated_glob_scan_marks_listing_incomplete(self, monkeypatch):
         monkeypatch.setattr("metadata.ingestion.source.storage.storage_service.MAX_KEYS_PER_GLOB", 1)
         stub = _Stub([("data/a/f.parquet", 1), ("data/b/f.parquet", 1)])
+        stub.status = Mock()
         stub.expand_entries("bucket", [MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet")])
         assert stub._listing_incomplete is True
+        stub.status.warning.assert_called_once()
+        assert "skipping container deletion" in stub.status.warning.call_args.args[1]
 
     def test_failed_glob_listing_marks_listing_incomplete(self):
         stub = _Stub([])

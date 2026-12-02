@@ -75,6 +75,7 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.path_pattern import sample_key_candidates
 from metadata.utils.s3_utils import list_s3_objects
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artifact
@@ -166,6 +167,7 @@ class S3Source(StorageServiceSource):
                 self._unstructured_container_cache.clear()
 
             except ValidationError as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -174,6 +176,7 @@ class S3Source(StorageServiceSource):
                     )
                 )
             except Exception as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -793,16 +796,7 @@ class S3Source(StorageServiceSource):
                 and not entry.get("Key").endswith("/")
                 and not is_excluded_artifact(entry.get("Key"))
             ]
-            # Prefer files that match the requested structureFormat
-            # extension when one is set; fall back to any remaining file
-            # if none match (some tables write parquet with uncommon
-            # extensions like .pq / .parq).
-            fmt = (metadata_entry.structureFormat or "").strip().lower()
-            if fmt:
-                preferred = [k for k in all_keys if k.lower().endswith("." + fmt)]
-                candidate_keys = preferred or all_keys
-            else:
-                candidate_keys = all_keys
+            candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
 
             if candidate_keys:
                 result_key = secrets.choice(candidate_keys)
@@ -812,6 +806,7 @@ class S3Source(StorageServiceSource):
             return None  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
+            self._listing_incomplete = True
             logger.warning(f"Error when trying to list objects in S3 bucket {bucket_name} at prefix {prefix}")
             return None
 
