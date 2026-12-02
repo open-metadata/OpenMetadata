@@ -189,13 +189,16 @@ public class ApplicationHandler {
   /**
    * Ask the application to check the configuration that is about to be stored. The instance comes
    * from its constructor alone: {@code init} registers the app in the application context and the
-   * install steps schedule it, and neither must happen for a configuration that may be refused.
+   * install steps schedule it, and neither must happen for a configuration that may be refused. An
+   * application that inherits the default check is not built, because that check accepts every
+   * configuration.
    */
   public void validateConfigurationForSave(
       App app, CollectionDAO daoCollection, SearchRepository searchRepository) {
     try {
       Optional<Class<? extends AbstractNativeApplication>> nativeClass =
-          findNativeApplicationClass(app.getClassName());
+          findNativeApplicationClass(app.getClassName())
+              .filter(ApplicationHandler::declaresOwnSaveCheck);
       if (nativeClass.isPresent()) {
         nativeClass
             .get()
@@ -222,6 +225,15 @@ public class ApplicationHandler {
           : Optional.empty();
     } catch (ClassNotFoundException e) {
       return Optional.empty();
+    }
+  }
+
+  private static boolean declaresOwnSaveCheck(Class<? extends AbstractNativeApplication> clz) {
+    try {
+      return clz.getMethod("validateConfigForSave", Map.class).getDeclaringClass()
+          != AbstractNativeApplication.class;
+    } catch (NoSuchMethodException e) {
+      throw new IllegalStateException(e);
     }
   }
 

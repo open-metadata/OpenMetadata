@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `AppConfigurationCheckTest` (each shipped app refuses a configuration it cannot read, with its message, and accepts a good one; the default accepts every configuration), `AppConfigurationIT` (a refused configuration on POST, PUT, PATCH by id and PATCH by name answers 400 and leaves the stored app and its schedule as they were; an accepted one is stored and rescheduled)
+- **Guard:** `AppConfigurationCheckTest` (each shipped app refuses a configuration it cannot read, with its message, and accepts a good one; the default accepts every configuration; an app that inherits the default is not built), `AppConfigurationSaveCheckIT` (a refused configuration on POST, PUT, PATCH by id and PATCH by name, or a `move` out of the configuration, answers 400 and leaves the stored app and its schedule as they were; a caller without edit rights gets 403 before the check; an accepted configuration is stored and rescheduled)
 - **Related:** none
 
 ## Context
@@ -14,8 +14,9 @@ that refused the new configuration answered 400 after the refused configuration 
 GET returned it, and every later reinstall (`/schedule`, `/restore`, `/deploy`) read it. The PUT path
 deleted the scheduled job before it installed, so a refused PUT stored nothing but left the app
 unscheduled. `SearchIndexApp`, `CacheWarmupApp`, `RdfIndexApp` and `DataInsightsReportApp` checked
-their configuration only in `validateConfig`, which runs before a trigger, so a configuration they
-could not read was stored and failed at the next run.
+their configuration with a message only in `validateConfig`, before a trigger. Three of them also
+parse it in `init` at install, which a PATCH reached only after the store. So a configuration they
+could not read was stored, and failed at the reinstall or at the next run.
 
 ## Decision
 
@@ -33,13 +34,18 @@ could not read was stored and failed at the next run.
 - `ApplicationHandler#validateConfigurationForSave` reaches the method on an instance built by the
   app's constructor alone. It does not call `init`, which registers the app in the application
   context and, for some apps, parses the configuration, and it does not install, schedule or store
-  anything, and it changes no bot or role. A class that is not a native application, or that cannot
-  be found, has nothing to check.
+  anything, and it changes no bot or role. The handler builds an instance only for an app whose
+  class declares its own check, meaning the `validateConfigForSave` the class resolves is not the one
+  `AbstractNativeApplication` declares. An app that inherits the default is not built, because the
+  default accepts every configuration. A class that is not a native application, or that cannot be
+  found, has nothing to check.
 
 ## Consequences
 
 - An app that shipped with a configuration its check now refuses is not changed by this record. The
   check applies to the next write.
 - A new app that validates its settings overrides `validateConfigForSave`, and its constructor must
-  stay free of side effects, because the server builds an instance for each write.
+  not write anything, because the server builds an instance for each write of its configuration.
+  `DataInsightsReportApp`'s constructor builds a repository that registers itself in `Entity`; the
+  save path already did that through `AppRepository.prepare`.
 - Revisit if an app needs the stored app, not only the configuration, to decide.
