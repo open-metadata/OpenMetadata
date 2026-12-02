@@ -19,10 +19,13 @@ import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { useSettingsHash } from '../../../../hooks/useSettingsHash';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import PersonalSpaceGate from '../PersonalSpaceGate/PersonalSpaceGate';
-import ProfilePage from '../Profile/ProfilePage';
 import './personal-space-modal.less';
 
-// The modal is mounted with the app shell, so My Data loads only when opened.
+// The modal is mounted with the app shell, so Profile and My Data load only when opened.
+const ProfilePage = withSuspenseFallback(
+  React.lazy(() => import('../Profile/ProfilePage'))
+);
+
 const MyData = withSuspenseFallback(
   React.lazy(() => import('../MyData/MyData'))
 );
