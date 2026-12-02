@@ -21,6 +21,7 @@ import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.createOrUpdateOperation;
 
+import com.google.common.base.Suppliers;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -374,12 +375,29 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   /** The write response as a GET shows it; the written entity itself is left as it is. */
   private Response withShownValues(boolean hideValues, Response response) {
-    if (!hideValues || !entityClass.isInstance(response.getEntity())) {
+    return withShownValues(() -> hideValues, response);
+  }
+
+  /** Decides only for a response that carries values, so most writes never ask. */
+  private Response withShownValues(Supplier<Boolean> hideValues, Response response) {
+    if (!(response.getEntity() instanceof EntityInterface<?> written)
+        || !entityClass.isInstance(written)
+        || !showsCustomPropertyValues(written)
+        || !hideValues.get()) {
       return response;
     }
-    T shown = JsonUtils.deepCopy(entityClass.cast(response.getEntity()), entityClass);
+    T shown = JsonUtils.deepCopy(entityClass.cast(written), entityClass);
     removeCustomPropertyValues(shown);
     return Response.fromResponse(response).entity(shown).build();
+  }
+
+  /**
+   * The custom property value decision of a write, made at most once and only when the write or
+   * its response carries values.
+   */
+  private Supplier<Boolean> valuesHiddenOnDemand(
+      SecurityContext securityContext, ResourceContextInterface resourceContext) {
+    return Suppliers.memoize(() -> customPropertyValuesHidden(securityContext, resourceContext));
   }
 
   /**
@@ -1422,8 +1440,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
               entity.getFullyQualifiedName(), ResourceContextInterface.Operation.PUT);
       authorizer.authorize(securityContext, operationContext, resourceContext);
       authorizeUpdate(securityContext, entity, stored);
-      boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
-      requireShownValues(securityContext, hideValues && entity.getExtension() != null);
+      Supplier<Boolean> hideValues = valuesHiddenOnDemand(securityContext, resourceContext);
+      requireShownValues(securityContext, entity.getExtension() != null && hideValues.get());
       keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
@@ -1464,8 +1482,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
       authorizeUpdate(securityContext, entity, stored);
-      boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
-      requireShownValues(securityContext, hideValues && entity.getExtension() != null);
+      Supplier<Boolean> hideValues = valuesHiddenOnDemand(securityContext, resourceContext);
+      requireShownValues(securityContext, entity.getExtension() != null && hideValues.get());
       keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
