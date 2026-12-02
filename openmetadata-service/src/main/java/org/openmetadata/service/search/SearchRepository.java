@@ -1036,6 +1036,15 @@ public class SearchRepository {
         index, entityIndexMap, aliasIndexMap, clusterAlias);
   }
 
+  /**
+   * Where the cascades that rewrite another entity's tags across the global alias, on a rename, a
+   * move or a delete, also go: the indexes outside it whose documents copy those tags for search
+   * access control. One comma-separated target, which the search clients resolve
+   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields).
+   */
+  public static final String ACCESS_FIELD_COPIES =
+      GLOBAL_SEARCH_ALIAS + "," + Entity.QUERY_COST_RECORD;
+
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
   // records too; they are indexed separately, so search RBAC treats them as a child of the query.
   private static final Map<String, Set<String>> RBAC_CHILD_TYPES =
@@ -2792,7 +2801,7 @@ public class SearchRepository {
         }
       }
       searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+          ACCESS_FIELD_COPIES,
           new ImmutablePair<>(TAGS_FQN, glossaryFQN),
           new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
     }
@@ -3107,7 +3116,7 @@ public class SearchRepository {
         paramMap.put("updates", updates);
         paramMap.put("removes", removes);
         searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+            ACCESS_FIELD_COPIES,
             new ImmutablePair<>(TAGS_FQN, entity.getFullyQualifiedName()),
             new ImmutablePair<>(UPDATE_TAGS_FIELD_SCRIPT, paramMap));
       }
@@ -3703,7 +3712,7 @@ public class SearchRepository {
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
       case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+          ACCESS_FIELD_COPIES,
           new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,

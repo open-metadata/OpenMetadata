@@ -1319,7 +1319,7 @@ class SearchRepositoryBehaviorTest {
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+            eq(SearchRepository.ACCESS_FIELD_COPIES), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> propagated = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagAdded");
     assertEquals(TagLabel.LabelType.DERIVED, propagated.getFirst().getLabelType());
@@ -1348,7 +1348,7 @@ class SearchRepositoryBehaviorTest {
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+            eq(SearchRepository.ACCESS_FIELD_COPIES), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> deleted = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagDeleted");
     assertEquals(TagLabel.LabelType.DERIVED, deleted.getFirst().getLabelType());
@@ -1619,7 +1619,7 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            SearchRepository.ACCESS_FIELD_COPIES,
             new org.apache.commons.lang3.tuple.ImmutablePair<>("tags.tagFQN", "Glossary.Revenue"),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 SearchClient.REMOVE_TAGS_CHILDREN_SCRIPT, Map.of("fqn", "Glossary.Revenue")));
@@ -2639,7 +2639,7 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS),
+            eq(SearchRepository.ACCESS_FIELD_COPIES),
             eq(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "tags.tagFQN", "BusinessGlossary.Income")),

@@ -22,8 +22,8 @@ import static org.openmetadata.csv.CsvUtil.addOwners;
 import static org.openmetadata.csv.CsvUtil.addReviewers;
 import static org.openmetadata.service.Entity.CLASSIFICATION;
 import static org.openmetadata.service.Entity.TAG;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
+import static org.openmetadata.service.search.SearchRepository.ACCESS_FIELD_COPIES;
 
 import java.io.IOException;
 import java.sql.ResultSet;
@@ -499,7 +499,7 @@ public class ClassificationRepository extends EntityRepository<Classification> {
   private void runAssetIndexRewrite(String oldFqn, String newFqn) {
     searchRepository
         .getSearchClient()
-        .updateClassificationTagByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN);
+        .updateClassificationTagByFqnPrefix(ACCESS_FIELD_COPIES, oldFqn, newFqn, TAGS_FQN);
   }
 
   private List<Tag> getAllTagsByClassification(Classification classification) {
