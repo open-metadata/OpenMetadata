@@ -29,6 +29,7 @@ index is rebuilt from the database instead, without an admin step (see the amend
   alias, when a tag or glossary term is renamed, moved or deleted, or a glossary term's tags
   change, also run on it (`SearchRepository.ACCESS_FIELD_COPIES`). The cost mapping declares the
   `classificationTags` and `glossaryTags` lists those cascades write, as the entity mappings do.
+  Only a change to a glossary term's own tags is sent to the documents holding the term.
 - The `migrate` command rebuilds the cost index from the database when the index-mapping version
   table does not record it as built from the current mapping. It fills a staged index with the
   current mapping, 500 records per bulk request, and promotes it as a recreate reindex does: the

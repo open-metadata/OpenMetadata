@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -1352,6 +1353,23 @@ class SearchRepositoryBehaviorTest {
     @SuppressWarnings("unchecked")
     List<TagLabel> deleted = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagDeleted");
     assertEquals(TagLabel.LabelType.DERIVED, deleted.getFirst().getLabelType());
+  }
+
+  @Test
+  void propagateGlossaryTagsSendsNothingWhenTheTermsTagsDidNotChange() {
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Term")
+                    .withNewValue("Renamed term")),
+            List.of());
+
+    repository.propagateGlossaryTags(Entity.GLOSSARY_TERM, "Glossary.Term", changeDescription);
+
+    verify(searchClient, never()).updateChildren(anyString(), any(Pair.class), any(Pair.class));
   }
 
   @Test
