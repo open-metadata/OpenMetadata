@@ -35,7 +35,7 @@ export const ArchitectureLayerTag = ({
     <Box
       align="center"
       aria-label={`${t('label.architecture-layer')}: ${match.layer.name}`}
-      className="architecture-layer-tag tw:px-3 tw:py-1"
+      className="architecture-layer-tag"
       data-testid="architecture-layer-tag"
       gap={2}>
       <span

@@ -938,8 +938,23 @@
   }
 }
 
-// Architecture Layer overlay: the node's layer colour runs along its top edge.
+// Architecture Layer overlay: the node's layer colour runs along its top edge,
+// and the layer name sits on that edge at the right, clear of the Base badge on
+// the left. The tag floats, so the node keeps the height the layout gave it.
 // See ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups.
 .architecture-layer-node {
   border-top: 4px solid var(--architecture-layer-color);
+
+  .architecture-layer-tag {
+    position: absolute;
+    top: -12px;
+    right: var(--om-space-12);
+    z-index: 1;
+    max-width: 50%;
+    padding: 0 var(--om-space-8);
+    border: 1px solid var(--architecture-layer-color);
+    border-radius: var(--om-radius-full);
+    background-color: var(--tw-background-color-primary);
+    line-height: 18px;
+  }
 }
