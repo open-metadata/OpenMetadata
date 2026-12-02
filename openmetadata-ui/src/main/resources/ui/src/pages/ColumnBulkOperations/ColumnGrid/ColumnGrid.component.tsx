@@ -247,6 +247,9 @@ const ColumnGridTruncatingTagBadges: React.FC<
 const hasEditedValues = (r: ColumnGridRowData): boolean =>
   some(EDITED_ROW_KEYS, (key) => !isUndefined(r[key]));
 
+const isGroupParentRow = (row: ColumnGridRowData): boolean =>
+  (row.isGroup || row.occurrenceCount > 1) && !row.parentId;
+
 const getDescriptionPreview = (description?: string): string => {
   if (!description) {
     return '';
@@ -567,6 +570,8 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   const [pendingRefetchRowIds, setPendingRefetchRowIds] = useState<Set<string>>(
     new Set()
   );
+  // Rows a column-name click opened the drawer for; null means the drawer edits the checked rows.
+  const [drawerRowIds, setDrawerRowIds] = useState<Set<string> | null>(null);
   const [bulkUpdateProgress, setBulkUpdateProgress] = useState<{
     processed: number;
     total: number;
@@ -577,16 +582,12 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   const lastBulkUpdateCountRef = useRef<number>(0);
   const pendingHighlightRowIdsRef = useRef<Set<string>>(new Set());
   const closeDrawerRef = useRef<() => void>(() => {});
-  const openDrawerRef = useRef<() => void>(() => {});
+  const openDrawerForRowRef = useRef<(row: ColumnGridRowData) => void>(
+    () => {}
+  );
   const scrollToRowIdRef = useRef<string | null>(null);
   const expandedRowsRef = useRef<Set<string>>(new Set());
   const expandedStructRowsRef = useRef<Set<string>>(new Set());
-  const handleGroupSelectRef = useRef<
-    (groupId: string, checked: boolean) => void
-  >(() => {});
-  const handleSelectRef = useRef<(id: string, checked: boolean) => void>(
-    () => {}
-  );
 
   // Helper function to build path from occurrence
   const buildPath = (occurrence: ColumnOccurrenceRef): string => {
@@ -1271,10 +1272,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
             <Button
               className={columnNameButtonClass}
               color="tertiary"
-              onPress={() => {
-                handleGroupSelectRef.current(entity.id, true);
-                openDrawerRef.current();
-              }}>
+              onPress={() => openDrawerForRowRef.current(entity)}>
               {nameWithCount}
             </Button>
           </div>
@@ -1337,10 +1335,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
             <Button
               className={columnNameButtonClass}
               color="tertiary"
-              onPress={() => {
-                handleSelectRef.current(entity.id, true);
-                openDrawerRef.current();
-              }}>
+              onPress={() => openDrawerForRowRef.current(entity)}>
               {nameWithCount}
             </Button>
           </div>
@@ -1400,10 +1395,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
           <Button
             className={columnNameButtonClass}
             color="tertiary"
-            onPress={() => {
-              handleSelectRef.current(entity.id, true);
-              openDrawerRef.current();
-            }}>
+            onPress={() => openDrawerForRowRef.current(entity)}>
             {nameWithCount}
           </Button>
         </div>
@@ -1446,22 +1438,24 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
 
         return updated;
       });
-
-      // Ensure row is selected
-      if (!columnGridListing.isSelected(rowId)) {
-        columnGridListing.handleSelect(rowId, true);
-      }
     },
     [columnGridListing]
   );
 
   // Checkbox rendering now handled directly in TableRow - no separate renderers needed
 
+  const isDrawerRow = useCallback(
+    (rowId: string) =>
+      drawerRowIds
+        ? drawerRowIds.has(rowId)
+        : columnGridListing.isSelected(rowId),
+    [drawerRowIds, columnGridListing.isSelected]
+  );
+
   const discardPendingEdits = useCallback(() => {
-    const selectedIds = new Set(columnGridListing.selectedEntities);
     columnGridListing.setAllRows((prev: ColumnGridRowData[]) =>
       prev.map((r: ColumnGridRowData) => {
-        if (selectedIds.has(r.id)) {
+        if (isDrawerRow(r.id)) {
           return {
             ...r,
             editedDisplayName: undefined,
@@ -1474,7 +1468,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
         return r;
       })
     );
-  }, [columnGridListing]);
+  }, [columnGridListing, isDrawerRow]);
 
   const selectedRowsData = useMemo(
     () =>
@@ -1484,19 +1478,26 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     [columnGridListing.allRows, columnGridListing.isSelected]
   );
 
-  const selectedGroupRowCount = useMemo(
+  const drawerRowsData = useMemo(
     () =>
-      selectedRowsData.filter(
-        (row) => (row.isGroup || row.occurrenceCount > 1) && !row.parentId
-      ).length,
+      drawerRowIds
+        ? columnGridListing.allRows.filter((r: ColumnGridRowData) =>
+            drawerRowIds.has(r.id)
+          )
+        : selectedRowsData,
+    [drawerRowIds, columnGridListing.allRows, selectedRowsData]
+  );
+
+  const selectedGroupRowCount = useMemo(
+    () => selectedRowsData.filter(isGroupParentRow).length,
     [selectedRowsData]
   );
 
   const editedNonGroupCount = useMemo(
     () =>
-      selectedRowsData.filter((row) => !row.isGroup && hasEditedValues(row))
+      drawerRowsData.filter((row) => !row.isGroup && hasEditedValues(row))
         .length,
-    [selectedRowsData]
+    [drawerRowsData]
   );
 
   const handleBulkUpdate = useCallback(async () => {
@@ -1508,7 +1509,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     try {
       const columnUpdatesByKey = new Map<string, ColumnUpdate>();
 
-      for (const row of selectedRowsData) {
+      for (const row of drawerRowsData) {
         const effectiveDisplayName =
           pendingDisplayName ?? row.editedDisplayName;
         const hasDisplayNameChange =
@@ -1589,14 +1590,17 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
       activeJobIdRef.current = response.jobId;
 
       const updatedRowIds = new Set(
-        selectedRowsData.map((r: ColumnGridRowData) => r.id)
+        drawerRowsData.map((r: ColumnGridRowData) => r.id)
       );
       setPendingRefetchRowIds(updatedRowIds);
       pendingHighlightRowIdsRef.current = updatedRowIds;
       lastBulkUpdateCountRef.current = cleanedUpdates.length;
 
       closeDrawerRef.current();
-      columnGridListing.clearSelection();
+      // A column-name edit never touched the checked rows, so they stay checked.
+      if (!drawerRowIds) {
+        columnGridListing.clearSelection();
+      }
 
       // Clear edited state in both allRows and the editedValuesRef
       // The page will automatically refresh when the WebSocket notification arrives
@@ -1616,7 +1620,8 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
       setBulkUpdateProgress(null);
     }
   }, [
-    selectedRowsData,
+    drawerRowsData,
+    drawerRowIds,
     columnGridListing.clearEditedValues,
     columnGridListing.setAllRows,
     columnGridListing.clearSelection,
@@ -1895,48 +1900,6 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     [columnGridListing.allRows]
   );
 
-  const handleGroupSelect = useCallback(
-    (groupId: string, checked: boolean) => {
-      const computedChildIds = computeChildRowIdsFromGridItem(groupId);
-      const idsWithDescendants = new Set<string>([groupId]);
-      computedChildIds.forEach((id) => idsWithDescendants.add(id));
-      idsWithDescendants.forEach((id) => {
-        getAllDescendantIds(id).forEach((descId) =>
-          idsWithDescendants.add(descId)
-        );
-      });
-
-      if (checked) {
-        columnGridListing.setExpandedRows((prev: Set<string>) => {
-          const newSet = new Set(prev);
-          newSet.add(groupId);
-
-          return newSet;
-        });
-        idsWithDescendants.forEach((id) =>
-          columnGridListing.handleSelect(id, true)
-        );
-      } else {
-        idsWithDescendants.forEach((id) =>
-          columnGridListing.handleSelect(id, false)
-        );
-      }
-    },
-    [columnGridListing, computeChildRowIdsFromGridItem, getAllDescendantIds]
-  );
-
-  const selectWithDescendants = useCallback(
-    (rowId: string, checked: boolean) => {
-      getAllDescendantIds(rowId).forEach((id) =>
-        columnGridListing.handleSelect(id, checked)
-      );
-    },
-    [columnGridListing.handleSelect, getAllDescendantIds]
-  );
-
-  handleGroupSelectRef.current = handleGroupSelect;
-  handleSelectRef.current = selectWithDescendants;
-
   // Set up data table with custom row component
   // Filter entities to show only selected ones when viewSelectedOnly is true
   const filteredEntities = useMemo(() => {
@@ -2200,6 +2163,14 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     0,
     columnGridListing.selectedEntities.length - selectedGroupRowCount
   );
+  // Counted from ids like selectedCount, since a group's child rows may not be built yet.
+  const drawerCount = useMemo(
+    () =>
+      drawerRowIds
+        ? drawerRowIds.size - drawerRowsData.filter(isGroupParentRow).length
+        : selectedCount,
+    [drawerRowIds, drawerRowsData, selectedCount]
+  );
   const editedCount = editedNonGroupCount;
   const hasSelection = selectedCount > 0;
   const pendingChangesDisplayValue = useMemo(() => {
@@ -2213,9 +2184,9 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     }
 
     return editedCount > 0
-      ? `${editedCount}/${selectedCount || editedCount}`
+      ? `${editedCount}/${drawerCount || editedCount}`
       : '0';
-  }, [bulkUpdateProgress, editedCount, selectedCount]);
+  }, [bulkUpdateProgress, editedCount, drawerCount]);
 
   const showPendingChangesSpinner = useMemo(() => {
     if (isUpdating) {
@@ -2243,8 +2214,8 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   }, []);
 
   const drawerContent = useMemo(() => {
-    const firstRow = selectedRowsData[0];
-    if (!firstRow && selectedCount === 0) {
+    const firstRow = drawerRowsData[0];
+    if (!firstRow && drawerCount === 0) {
       return (
         <Typography as="span" className="tw:text-tertiary">
           {t('message.select-columns-to-edit')}
@@ -2252,7 +2223,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
       );
     }
 
-    const drawerKey = `${selectedRowsData.map((row) => row.id).join('-')}`;
+    const drawerKey = `${drawerRowsData.map((row) => row.id).join('-')}`;
 
     return (
       <ColumnEditForm
@@ -2263,12 +2234,12 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
         getTagDisplayLabel={getTagDisplayLabel}
         key={drawerKey}
         ref={columnEditFormRef}
-        selectedCount={selectedCount}
-        selectedRowsData={selectedRowsData}
+        selectedCount={drawerCount}
+        selectedRowsData={drawerRowsData}
         onDescriptionChange={(description, preview) => {
           columnGridListing.setAllRows((prev: ColumnGridRowData[]) =>
             prev.map((row: ColumnGridRowData) =>
-              columnGridListing.isSelected(row.id)
+              isDrawerRow(row.id)
                 ? {
                     ...row,
                     editedDescription: description,
@@ -2281,9 +2252,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
         onDisplayNameSync={(value) => {
           columnGridListing.setAllRows((prev: ColumnGridRowData[]) =>
             prev.map((row: ColumnGridRowData) =>
-              columnGridListing.isSelected(row.id)
-                ? { ...row, editedDisplayName: value }
-                : row
+              isDrawerRow(row.id) ? { ...row, editedDisplayName: value } : row
             )
           );
         }}
@@ -2293,21 +2262,22 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   }, [
     columnGridListing,
     columnGridListing.allRows,
-    selectedRowsData,
-    selectedCount,
+    drawerRowsData,
+    drawerCount,
+    isDrawerRow,
     t,
     getTagDisplayLabel,
     updateRowField,
   ]);
 
   const drawerHeaderAssetLink = useMemo(() => {
-    if (selectedCount !== 1) {
+    if (drawerCount !== 1) {
       return null;
     }
-    const firstRow = selectedRowsData[0];
+    const firstRow = drawerRowsData[0];
 
     return firstRow ? getColumnLink(firstRow) : null;
-  }, [selectedCount, selectedRowsData, getColumnLink]);
+  }, [drawerCount, drawerRowsData, getColumnLink]);
 
   const viewAssetHeaderAction = useMemo(() => {
     if (!drawerHeaderAssetLink) {
@@ -2333,13 +2303,13 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
       <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
         <Typography as="h3" data-testid="form-heading">
           {`${t('label.edit-entity', { entity: t('label.column') })} ${
-            selectedCount > 0 ? String(selectedCount).padStart(2, '0') : ''
+            drawerCount > 0 ? String(drawerCount).padStart(2, '0') : ''
           }`}
         </Typography>
         {viewAssetHeaderAction}
       </div>
     ),
-    [t, selectedCount, viewAssetHeaderAction]
+    [t, drawerCount, viewAssetHeaderAction]
   );
 
   const { formDrawer, openDrawer, closeDrawer } = useFormDrawerWithRef({
@@ -2349,6 +2319,8 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
     className: 'tw:z-[20]',
     testId: 'column-bulk-operations-form-drawer',
     onCancel: discardPendingEdits,
+    // Escape and the backdrop close the drawer without onCancel on this branch; onClose runs on every close.
+    onClose: () => setDrawerRowIds(null),
     form: drawerContent,
     onSubmit: handleBulkUpdate,
     submitLabel: t('label.update'),
@@ -2356,7 +2328,21 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   });
 
   closeDrawerRef.current = closeDrawer;
-  openDrawerRef.current = openDrawer;
+  openDrawerForRowRef.current = (row: ColumnGridRowData) => {
+    const isGroup = row.isGroup && row.occurrenceCount > 1;
+    // The same rows its checkbox would take: a group with its occurrences, any row with its nested children.
+    const rootIds = isGroup
+      ? [row.id, ...computeChildRowIdsFromGridItem(row.id)]
+      : [row.id];
+
+    if (isGroup) {
+      columnGridListing.setExpandedRows((prev: Set<string>) =>
+        new Set(prev).add(row.id)
+      );
+    }
+    setDrawerRowIds(new Set(rootIds.flatMap((id) => getAllDescendantIds(id))));
+    openDrawer();
+  };
 
   // Automatically turn off "View Selected" when selection is cleared
   useEffect(() => {
