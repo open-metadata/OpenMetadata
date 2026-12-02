@@ -128,8 +128,10 @@ class ChangeEventsTest {
 
     assertNull(deleted.getChangeDescription());
     assertTrue(ChangeEvents.getUpdatedField(deleted).isEmpty());
-    assertEquals(0.1, deleted.getPreviousVersion());
+    assertEquals(0.2, deleted.getPreviousVersion());
+    assertEquals(0.2, deleted.getCurrentVersion());
     assertEquals(lastEdit, softDeleted.getChangeDescription());
+    assertEquals(0.1, softDeleted.getPreviousVersion());
   }
 
   @Test
