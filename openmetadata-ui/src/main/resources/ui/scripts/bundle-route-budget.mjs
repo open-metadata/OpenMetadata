@@ -13,8 +13,8 @@
 
 // Per-route bundle cost and banned static reach, computed from the graph the
 // `bundle-graph-report` plugin (vite/plugins.ts) writes during `yarn build`.
-// Pure functions over that JSON, so a distribution that builds these sources
-// (Collate) can run the same rules against its own graph and budgets.
+// Pure functions over that JSON, so another build of these sources can run the
+// same rules against its own graph and budgets.
 // ADR:2026-12-02-ui-routes-carry-a-byte-budget-and-heavy-libraries-a-reach-allowlist
 
 const PACKAGE_PATH = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/;

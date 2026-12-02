@@ -5,13 +5,13 @@
 - **Deciders:** chirag-madlani
 - **Guard:** `openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs`
   (`ROUTE_BEYOND_BOOT_BYTES`, `BANNED_STATIC_REACH`), logic and tests in `scripts/bundle-route-budget*.mjs`
-- **Related:** open-metadata/openmetadata-collate#9133, open-metadata/openmetadata-collate#9131, #39418,
+- **Related:** #39564, #39559, #39418, #39560,
   ADR:2026-11-02-ui-bundle-groups-the-entry-graph-and-isolates-silent-callback
 
 ## Context
 `bundle:check` capped the bootstrap and the first view of two routes, but nothing noticed a page
 growing. One static import of a lazy-worthy component pulls its whole subtree into the route: the
-user profile route was fetching 34–52 files in one burst (Sentry COLLATE-FRONTEND-2P), and the cause
+user profile route was fetching 34–52 files in one burst (a production Sentry trace), and the cause
 was found only by dumping the Rolldown graph by hand. #39418 then moved the editor, query builder,
 charts and log viewer behind `import()` from the pages that do not need them up front. Without a
 check, the next static import puts them back.
@@ -43,6 +43,7 @@ check, the next static import puts them back.
 A PR that makes a key route heavier, or pulls a heavy library into a page eagerly, is told which
 import did it. Lower a budget when a route shrinks; raise it only when the growth is the feature,
 and say so in the PR. A new heavy library or key route is added to the same tables. The logic is
-pure functions over the graph JSON, so Collate can run it on its own build with its own tables.
+pure functions over the graph JSON, so another build of these sources can run it with its own
+tables.
 Costs are minified, not Brotli, bytes: they are cheap to compute for every route, and the first-view
 Brotli budgets still cover what goes over the wire.
