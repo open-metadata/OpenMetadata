@@ -29,6 +29,7 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -150,6 +151,31 @@ class OpenSearchFieldQueryTest {
    * The field query is built outside the request builder, so it has to add the caller's search
    * access policies itself; without them a denied caller reads documents the listing hides.
    */
+  @Test
+  void offsetPageWithUnresolvedPolicyMatchesNothing() throws Exception {
+    SubjectContext reader = mock(SubjectContext.class);
+    OpenSearchSearchManager restricted =
+        new OpenSearchSearchManager(client, mock(RBACConditionEvaluator.class), "", null);
+    try (MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class)) {
+      settings
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(
+              new SearchSettings()
+                  .withGlobalSettings(new GlobalSettings().withEnableAccessControl(true)));
+      restricted.listWithOffset(
+          null,
+          10,
+          0,
+          Entity.TABLE,
+          new SearchSortFilter(null, null, null, null),
+          null,
+          null,
+          AccessScope.forUser(reader),
+          List.of());
+      assertTrue(requestJson().path("query").findValue("match_none") != null);
+    }
+  }
+
   @Test
   void fieldQueriesCarryTheCallersAccessPolicies() throws Exception {
     SubjectContext caller = mock(SubjectContext.class);

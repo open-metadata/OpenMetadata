@@ -2156,12 +2156,13 @@ class SearchRepositoryBehaviorTest {
             Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
     AggregationRequest aggregation = new AggregationRequest().withIndex("column_search_index");
 
+    SubjectContext reader = mock(SubjectContext.class);
     Response search;
     Response aggregate;
     try (MockedStatic<SettingsCache> settingsCache = columnIndexing(false)) {
-      search = repo.search(new SearchRequest().withIndex(Entity.TABLE_COLUMN), null);
-      aggregate = repo.aggregate(aggregation, null);
-      repo.search(new SearchRequest().withIndex(Entity.TABLE), null);
+      search = repo.search(new SearchRequest().withIndex(Entity.TABLE_COLUMN), reader);
+      aggregate = repo.aggregate(aggregation, reader);
+      repo.search(new SearchRequest().withIndex(Entity.TABLE), reader);
     }
 
     for (Response response : List.of(search, aggregate)) {
@@ -2172,7 +2173,7 @@ class SearchRepositoryBehaviorTest {
     }
     verify(searchClient, never())
         .search(eq(new SearchRequest().withIndex(Entity.TABLE_COLUMN)), any());
-    verify(searchClient, never()).aggregate(aggregation, null);
+    verify(searchClient, never()).aggregate(eq(aggregation), any());
     verify(searchClient).search(eq(new SearchRequest().withIndex(Entity.TABLE)), any());
   }
 

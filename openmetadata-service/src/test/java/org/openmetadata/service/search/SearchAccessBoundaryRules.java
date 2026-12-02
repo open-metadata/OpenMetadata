@@ -231,6 +231,7 @@ public final class SearchAccessBoundaryRules {
             entry.getKey() + " (actual=" + entry.getValue() + ", allowed=" + allowed + ")");
       }
     }
+    exceedances.sort(String::compareTo);
     return exceedances;
   }
 

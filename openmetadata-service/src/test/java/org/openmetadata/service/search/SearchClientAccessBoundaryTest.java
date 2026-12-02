@@ -107,7 +107,7 @@ class SearchClientAccessBoundaryTest {
               5),
           Map.entry("org.openmetadata.service.jdbi3.ColumnRepository", 2),
           Map.entry("org.openmetadata.service.resources.testsupport.TestSupportSearchResource", 2),
-          Map.entry("org.openmetadata.service.search.SearchRepository", 8),
+          Map.entry("org.openmetadata.service.search.SearchRepository", 1),
           Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 1),
           Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 1));
 
@@ -118,7 +118,6 @@ class SearchClientAccessBoundaryTest {
               "org.openmetadata.service.governance.workflows.elements.triggers.impl.FetchEntitiesImpl",
               1),
           Map.entry("org.openmetadata.service.jdbi3.EntityTimeSeriesRepository", 1),
-          Map.entry("org.openmetadata.service.jdbi3.KpiRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.TestCaseRepository", 2),
           Map.entry("org.openmetadata.service.jdbi3.TestSuiteRepository", 3),
           Map.entry("org.openmetadata.service.search.DefaultInheritedFieldEntitySearch", 1),

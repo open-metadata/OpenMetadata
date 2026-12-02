@@ -197,7 +197,7 @@ class ElasticSearchFieldlessQueryTest {
                 .withFieldName("entityType")
                 .withFieldValue("")
                 .withSize(10),
-            null)
+            AccessScope.system("test-aggregation"))
         .close();
   }
 
