@@ -40,14 +40,10 @@ from smartmetadata_ingestion.connectors.select import (
 from smartmetadata_ingestion.connectors.table_types import map_table_type
 from smartmetadata_ingestion.datatypes import check_col_length, map_postgres_type
 from smartmetadata_ingestion.fqn import build_fqn, quote_name
-from smartmetadata_ingestion.lineage.dialect import dialect_for_connection_type
-from smartmetadata_ingestion.lineage.resolution import view_parent_schema_tables
 from smartmetadata_ingestion.records import (
     ColumnRecord,
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageEndpoint,
-    LineageRecord,
     SchemaRecord,
     TableRecord,
     WorkflowRecord,
@@ -155,8 +151,6 @@ class RedshiftSource:
                         owner_names=owner_names,
                         schema_definition=ddl,
                     )
-            if self._config.include_view_lineage:
-                yield from self._view_lineage(reader, database.name)
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = redshift.build_service_connection_config(
@@ -232,37 +226,6 @@ class RedshiftSource:
                 )
             )
         return columns
-
-    def _view_lineage(
-        self, reader: redshift.CatalogReader, database_name: str
-    ) -> Iterable[LineageRecord]:
-        known = {
-            (t.schema_name, t.name)
-            for schema in self._selected_schemas(reader, database_name)
-            for t in reader.list_tables(database_name, schema.name)
-        }
-        for view in reader.list_views(database_name):
-            if (view.schema_name, view.name) not in known:
-                continue
-            to_fqn = build_fqn(
-                self._config.service_name, database_name, view.schema_name, view.name
-            )
-            for schema_name, table_name in view_parent_schema_tables(
-                view.definition, dialect_for_connection_type("redshift"), view.schema_name
-            ):
-                if (schema_name, table_name) not in known:
-                    continue
-                if schema_name == view.schema_name and table_name == view.name:
-                    continue
-                from_fqn = build_fqn(
-                    self._config.service_name, database_name, schema_name, table_name
-                )
-                yield LineageRecord(
-                    from_entity=LineageEndpoint(type="table", fqn=from_fqn),
-                    to_entity=LineageEndpoint(type="table", fqn=to_fqn),
-                    source="ViewLineage",
-                    sql_query=view.definition,
-                )
 
 
 def _as_int(value: Any) -> int | None:

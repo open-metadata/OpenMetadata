@@ -30,7 +30,7 @@ Not in scope: Collate CCL packages, inventing live credentials, ProductVerified 
 ## Design (clean-room, snowflake pattern)
 
 1. Shared `databricks_common.py`: row dataclasses, `CatalogReader` protocol, `SequenceCatalogReader`, `CursorCatalogReader` (INFORMATION_SCHEMA via `databricks.sql`), auth resolution, `test_connection`, connection config builders (secrets gated like snowflake).
-2. Metadata sources emit `databaseService` → databases (catalogs) → schemas → tables/columns; optional view lineage via existing `include_view_lineage` + `parse_view_parents`.
+2. Metadata sources emit `databaseService` → databases (catalogs) → schemas → tables/columns; view lineage comes from the Lineage Agent, not Metadata.
 3. Lineage sources read `system.access`-style edge rows (injectable reader) → `LineageRecord(source="QueryLineage")`.
 4. Usage sources read query-history rows → `UsageRecord`.
 5. Profiler/Sampler/DQ/DataDiff are **interfaces** exercised by unit tests (SM workflow type is still `metadata` only); honest Partial if a live-only path cannot be unit-proven.

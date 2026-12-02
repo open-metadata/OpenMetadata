@@ -21,7 +21,6 @@ source:
     # Optional: restrict INFORMATION_SCHEMA to one database (empty = all visible).
     database: ${SNOWFLAKE_DATABASE:-}
     role: ${SNOWFLAKE_ROLE:-}
-  includeViewLineage: true
   storeConnectionSecrets: false
 
 sink:

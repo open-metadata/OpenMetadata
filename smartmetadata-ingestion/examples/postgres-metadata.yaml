@@ -21,7 +21,6 @@ source:
     database: ${PG_DATABASE}
   includeSchemas:
     - public
-  includeViewLineage: true
   # Default false: do not persist source passwords on the catalog service entity.
   storeConnectionSecrets: false
 

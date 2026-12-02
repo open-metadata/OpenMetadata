@@ -290,10 +290,6 @@ export function buildCliWorkflowYaml(pipeline: IngestionPipeline, service: Catal
   } else if (sourceType === 's3') {
     body += includeList(config.containerFilterPattern?.includes, 'includeContainers');
   } else {
-    const pt = pipeline.pipelineType || 'metadata';
-    if (pt === 'metadata') {
-      body += yamlLine(2, 'includeViewLineage', config.includeViews !== false);
-    }
     body += includeList(config.schemaFilterPattern?.includes, 'includeSchemas');
   }
   body += '\nsink:\n';

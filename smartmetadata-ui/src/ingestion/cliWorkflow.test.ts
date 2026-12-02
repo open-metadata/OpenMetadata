@@ -59,6 +59,10 @@ describe('CLI workflow export', () => {
     expect(yaml).toContain('password: "${PG_PASSWORD}"');
     expect(yaml).not.toContain('********');
     expect(yaml).not.toContain('storeConnectionSecrets');
+    // Metadata must never emit the self-developed includeViewLineage key:
+    // official Metadata has no such field (pin rejects it as an extra
+    // input) and view lineage belongs to the Lineage Agent.
+    expect(yaml).not.toContain('includeViewLineage');
   });
 
   it('maps lineage/usage pipelineTypes to OM-style source.type suffixes', () => {

@@ -59,8 +59,9 @@ entity stores host/user/database, not the source password.
 2. A missing `${OM_JWT}` fails closed before any HTTP call.
 3. With a running server + bot JWT + a small Postgres, Search / asset detail
    in `smartmetadata-ui` show the service → database → schema → table tree.
-4. A view with `includeViewLineage: true` writes
-   `PUT /v1/lineage/table/name/{from}/table/name/{to}`.
+4. A view's lineage is written by the Lineage Agent
+   (`PUT /v1/lineage/table/name/{from}/table/name/{to}`); Metadata never
+   emits view lineage.
 
 ## Tests
 

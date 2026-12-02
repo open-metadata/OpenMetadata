@@ -34,7 +34,6 @@ from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageRecord,
     ProfileRecord,
     SchemaRecord,
     TableQueryRecord,
@@ -89,14 +88,13 @@ def test_redshift_connection_test_requires_fields() -> None:
     assert run_connection_test(_conn()) == ["CheckHostPort", "CheckUsername", "CheckDatabase"]
 
 
-def test_redshift_metadata_tree_and_view_lineage() -> None:
+def test_redshift_metadata_tree() -> None:
     source = RedshiftSource(
         SourceConfig(
             type="redshift",
             service_name="redshift-svc",
             connection=_conn(),
             include_schemas=["public"],
-            include_view_lineage=True,
             store_connection_secrets=True,
         ),
         reader=_reader(),
@@ -117,10 +115,8 @@ def test_redshift_metadata_tree_and_view_lineage() -> None:
     assert {t.name for t in tables} == {"orders", "orders_v"}
     orders = next(t for t in tables if t.name == "orders")
     assert orders.columns[0].data_type == "BIGINT"
-    lineage = next(r for r in records if isinstance(r, LineageRecord))
-    assert lineage.from_entity.fqn.endswith(".public.orders")
-    assert lineage.to_entity.fqn.endswith(".public.orders_v")
-    assert lineage.source == "ViewLineage"
+    # Metadata never emits lineage: view lineage belongs to the Lineage Agent.
+    assert not any(r.kind == "lineage" for r in records)
 
 
 def test_redshift_profiler_and_sample() -> None:

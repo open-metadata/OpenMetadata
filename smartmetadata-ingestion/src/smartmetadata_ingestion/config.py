@@ -363,7 +363,6 @@ class SourceConfig(CamelModel):
     include_tables: list[str] = Field(default_factory=list)
     exclude_tables: list[str] = Field(default_factory=list)
     include_views: bool = True
-    include_view_lineage: bool = False
     # Retained for backward compatibility only: CamelModel forbids unknown
     # fields (extra="forbid"), so stored pipeline configs that set this knob
     # must still validate. It no longer affects service records — pin sends

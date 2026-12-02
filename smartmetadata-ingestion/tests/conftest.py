@@ -49,7 +49,6 @@ def postgres_config_path(tmp_path: Path, environ: dict[str, str]) -> Path:
                 "database": "${PG_DATABASE}",
             },
             "includeSchemas": ["public"],
-            "includeViewLineage": True,
         },
         "sink": {"type": "metadata-rest"},
         "lineage": [

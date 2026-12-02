@@ -41,7 +41,6 @@ from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageRecord,
     ProfileRecord,
     SchemaRecord,
     TableQueryRecord,
@@ -88,7 +87,7 @@ def _reader() -> SequenceCatalogReader:
     )
 
 
-def test_databricks_metadata_tree_and_view_lineage() -> None:
+def test_databricks_metadata_tree() -> None:
     source = DatabricksSource(
         SourceConfig(
             type="databricks",
@@ -96,7 +95,6 @@ def test_databricks_metadata_tree_and_view_lineage() -> None:
             connection=_pat_conn(),
             include_databases=["main"],
             include_schemas=["default"],
-            include_view_lineage=True,
             store_connection_secrets=False,
         ),
         reader=_reader(),
@@ -104,7 +102,7 @@ def test_databricks_metadata_tree_and_view_lineage() -> None:
     source.prepare()
     records = list(source.produce())
     kinds = [r.kind for r in records]
-    assert kinds == ["databaseService", "database", "schema", "table", "table", "lineage"]
+    assert kinds == ["databaseService", "database", "schema", "table", "table"]
     service = records[0]
     assert isinstance(service, DatabaseServiceRecord)
     assert service.service_type == "Databricks"
@@ -115,10 +113,6 @@ def test_databricks_metadata_tree_and_view_lineage() -> None:
     assert [t.name for t in tables] == ["ORDERS", "ORDERS_V"]
     assert tables[0].columns[0].data_type == "BIGINT"
     assert tables[0].columns[1].data_type == "STRING"
-    lineage = records[-1]
-    assert isinstance(lineage, LineageRecord)
-    assert lineage.from_entity.fqn == "lakehouse.main.default.ORDERS"
-    assert lineage.to_entity.fqn == "lakehouse.main.default.ORDERS_V"
 
 
 def test_databricks_connection_requires_http_path() -> None:

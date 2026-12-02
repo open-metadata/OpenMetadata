@@ -30,7 +30,6 @@ from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageRecord,
     SchemaRecord,
     TableRecord,
 )
@@ -59,7 +58,7 @@ def _reader() -> SequenceCatalogReader:
     )
 
 
-def test_mysql_source_emits_hierarchy_and_view_lineage() -> None:
+def test_mysql_source_emits_hierarchy() -> None:
     source = MysqlSource(
         SourceConfig(
             type="mysql",
@@ -70,13 +69,12 @@ def test_mysql_source_emits_hierarchy_and_view_lineage() -> None:
                 "databaseName": "shop",
             },
             include_schemas=["app"],
-            include_view_lineage=True,
         ),
         reader=_reader(),
     )
     records = list(source.produce())
     kinds = [record.kind for record in records]
-    assert kinds == ["databaseService", "database", "schema", "table", "table", "lineage"]
+    assert kinds == ["databaseService", "database", "schema", "table", "table"]
     service = records[0]
     assert isinstance(service, DatabaseServiceRecord)
     assert service.service_type == "Mysql"
@@ -96,10 +94,6 @@ def test_mysql_source_emits_hierarchy_and_view_lineage() -> None:
     assert tables[0].columns[1].data_length == 128
     assert tables[0].description == "order rows"
     assert tables[1].table_type == "View"
-    lineage = records[-1]
-    assert isinstance(lineage, LineageRecord)
-    assert lineage.from_entity.fqn == "oltp.shop.app.orders"
-    assert lineage.to_entity.fqn == "oltp.shop.app.orders_v"
 
 
 def test_mysql_database_schema_restricts_scan() -> None:

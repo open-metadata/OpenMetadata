@@ -66,7 +66,6 @@ def test_unitycatalog_includes_metric_views_by_default() -> None:
             connection=_conn(),
             include_databases=["main"],
             include_schemas=["default"],
-            include_view_lineage=True,
         ),
         reader=_reader(),
     )

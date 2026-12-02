@@ -26,7 +26,6 @@ from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageRecord,
     SchemaRecord,
     TableRecord,
 )
@@ -68,13 +67,12 @@ def test_snowflake_source_emits_selected_database_tree() -> None:
             connection={"account": "xy12345", "username": "u", "warehouse": "COMPUTE_WH"},
             include_databases=["ANALYTICS"],
             include_schemas=["PUBLIC"],
-            include_view_lineage=True,
         ),
         reader=_reader(),
     )
     records = list(source.produce())
     kinds = [record.kind for record in records]
-    assert kinds == ["databaseService", "database", "schema", "table", "table", "lineage"]
+    assert kinds == ["databaseService", "database", "schema", "table", "table"]
     service = records[0]
     assert isinstance(service, DatabaseServiceRecord)
     assert service.service_type == "Snowflake"
@@ -91,10 +89,6 @@ def test_snowflake_source_emits_selected_database_tree() -> None:
     assert tables[0].columns[0].data_type == "NUMBER"
     assert tables[0].columns[1].data_type == "VARCHAR"
     assert tables[1].table_type == "View"
-    lineage = records[-1]
-    assert isinstance(lineage, LineageRecord)
-    assert lineage.from_entity.fqn == "warehouse.ANALYTICS.PUBLIC.ORDERS"
-    assert lineage.to_entity.fqn == "warehouse.ANALYTICS.PUBLIC.ORDERS_V"
 
 
 def test_snowflake_connection_database_restricts_scan() -> None:

@@ -52,14 +52,10 @@ from smartmetadata_ingestion.connectors.table_types import map_table_type
 from smartmetadata_ingestion.datatypes import check_col_length, map_mysql_type
 from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.fqn import build_fqn, quote_name
-from smartmetadata_ingestion.lineage.dialect import dialect_for_connection_type
-from smartmetadata_ingestion.lineage.resolution import view_parent_schema_tables
 from smartmetadata_ingestion.records import (
     ColumnRecord,
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageEndpoint,
-    LineageRecord,
     SchemaRecord,
     TableRecord,
     WorkflowRecord,
@@ -444,8 +440,6 @@ class MysqlSource:
                     schema_name=schema.name,
                 ),
             )
-        if self._config.include_view_lineage:
-            yield from self._view_lineage(reader, database_name)
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = mysql_common.build_service_connection_config(
@@ -505,35 +499,6 @@ class MysqlSource:
                 )
             )
         return columns
-
-    def _view_lineage(self, reader: CatalogReader, database_name: str) -> Iterable[LineageRecord]:
-        known_tables = {
-            (table.schema_name, table.name)
-            for schema in self._selected_schemas(reader, database_name)
-            for table in reader.list_tables(schema.name)
-        }
-        for view in reader.list_views():
-            if (view.schema_name, view.name) not in known_tables:
-                continue
-            to_fqn = build_fqn(
-                self._config.service_name, database_name, view.schema_name, view.name
-            )
-            for schema_name, table_name in view_parent_schema_tables(
-                view.definition, dialect_for_connection_type("mysql"), view.schema_name
-            ):
-                if (schema_name, table_name) not in known_tables:
-                    continue
-                if schema_name == view.schema_name and table_name == view.name:
-                    continue
-                from_fqn = build_fqn(
-                    self._config.service_name, database_name, schema_name, table_name
-                )
-                yield LineageRecord(
-                    from_entity=LineageEndpoint(type="table", fqn=from_fqn),
-                    to_entity=LineageEndpoint(type="table", fqn=to_fqn),
-                    source="ViewLineage",
-                    sql_query=view.definition,
-                )
 
 
 def _blank_to_none(value: Any) -> str | None:

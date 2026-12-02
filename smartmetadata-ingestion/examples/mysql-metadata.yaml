@@ -20,7 +20,6 @@ source:
     databaseName: ${MYSQL_DATABASE:-default}
     # Optional: restrict information_schema to one MySQL schema/database.
     # databaseSchema: ${MYSQL_SCHEMA}
-  includeViewLineage: true
   storeConnectionSecrets: false
 
 sink:

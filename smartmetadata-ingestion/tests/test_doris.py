@@ -39,7 +39,6 @@ from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageRecord,
     ProfileRecord,
     SchemaRecord,
     TableRecord,
@@ -88,14 +87,13 @@ def test_doris_connection_test_requires_host_and_user() -> None:
     assert run_connection_test(_conn()) == ["CheckHostPort", "CheckUsername"]
 
 
-def test_doris_metadata_tree_and_view_lineage() -> None:
+def test_doris_metadata_tree() -> None:
     source = DorisSource(
         SourceConfig(
             type="doris",
             service_name="doris-svc",
             connection=_conn(),
             include_schemas=["sales"],
-            include_view_lineage=True,
             store_connection_secrets=True,
         ),
         reader=_reader(),
@@ -109,7 +107,6 @@ def test_doris_metadata_tree_and_view_lineage() -> None:
         "schema",
         "table",
         "table",
-        "lineage",
     ]
     service = records[0]
     assert isinstance(service, DatabaseServiceRecord)
@@ -127,10 +124,6 @@ def test_doris_metadata_tree_and_view_lineage() -> None:
     assert orders.table_type == "Regular"
     assert next(t for t in tables if t.name == "orders_v").table_type == "View"
     assert orders.columns[0].data_type == "BIGINT"
-    lineage = next(r for r in records if isinstance(r, LineageRecord))
-    assert lineage.from_entity.fqn.endswith(".sales.orders")
-    assert lineage.to_entity.fqn.endswith(".sales.orders_v")
-    assert lineage.source == "ViewLineage"
 
 
 def test_doris_profiler_and_sample() -> None:

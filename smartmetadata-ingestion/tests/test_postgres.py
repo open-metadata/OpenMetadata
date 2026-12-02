@@ -24,7 +24,6 @@ from smartmetadata_ingestion.connectors.postgres import (
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
     DatabaseServiceRecord,
-    LineageRecord,
     SchemaRecord,
     TableRecord,
 )
@@ -53,20 +52,19 @@ def _reader() -> SequenceCatalogReader:
     )
 
 
-def test_postgres_source_emits_hierarchy_and_view_lineage() -> None:
+def test_postgres_source_emits_hierarchy() -> None:
     source = PostgresSource(
         SourceConfig(
             type="postgres",
             service_name="warehouse",
             connection={"hostPort": "localhost:5432", "username": "u", "database": "analytics"},
             include_schemas=["public"],
-            include_view_lineage=True,
         ),
         reader=_reader(),
     )
     records = list(source.produce())
     kinds = [record.kind for record in records]
-    assert kinds == ["databaseService", "database", "schema", "table", "table", "lineage"]
+    assert kinds == ["databaseService", "database", "schema", "table", "table"]
     service = records[0]
     assert isinstance(service, DatabaseServiceRecord)
     assert service.service_type == "Postgres"
@@ -84,11 +82,6 @@ def test_postgres_source_emits_hierarchy_and_view_lineage() -> None:
     assert tables[0].columns[1].data_type == "VARCHAR"
     assert tables[0].columns[1].data_length == 128
     assert tables[1].table_type == "View"
-    lineage = records[-1]
-    assert isinstance(lineage, LineageRecord)
-    assert lineage.from_entity.fqn == "warehouse.analytics.public.orders"
-    assert lineage.to_entity.fqn == "warehouse.analytics.public.orders_v"
-    assert lineage.source == "ViewLineage"
 
 
 def test_postgres_data_length_gated_by_mapped_type() -> None:

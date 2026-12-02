@@ -86,6 +86,15 @@ def test_schema_bounds_are_enforced() -> None:
     assert _source(confidence=0, sampleDataCount=1000).confidence == 0
 
 
+def test_include_view_lineage_is_rejected_like_official_metadata() -> None:
+    # Pin rejects includeViewLineage on the Metadata pipeline outright
+    # (ingestion/tests/unit/test_workflow_parse.py:540,566: "Extra inputs
+    # are not permitted"); SourceConfig must fail closed the same way —
+    # view lineage belongs to the Lineage Agent, not Metadata.
+    with pytest.raises(ValidationError):
+        _source(includeViewLineage=True)
+
+
 def test_query_parser_type_is_the_schema_enum() -> None:
     assert _source(queryParserConfig={"type": "SqlGlot"}).query_parser_config.type == "SqlGlot"
     assert _source(queryParserConfig={}).query_parser_config.type == "Auto"
