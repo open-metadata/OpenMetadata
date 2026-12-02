@@ -32,6 +32,7 @@ import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.type.DailyCount;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityUsage;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -50,7 +51,7 @@ public class ReindexFieldSetSearchDocIT {
   private static final int DAILY_USAGE = 7;
 
   @Test
-  void usageReport_reachesPipelineSearchDoc(TestNamespace ns) {
+  void pipelineReindex_keepsUsage(TestNamespace ns) throws IOException {
     Pipeline pipeline =
         SdkClients.adminClient()
             .pipelines()
@@ -59,11 +60,11 @@ public class ReindexFieldSetSearchDocIT {
                     .withName(ns.prefix("pipeline"))
                     .withService(
                         PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
-    assertUsageReachesSearchDoc(Entity.PIPELINE, "pipeline_search_index", pipeline.getId());
+    assertUsageSurvivesReindex("pipeline_search_index", pipeline.getEntityReference());
   }
 
   @Test
-  void usageReport_reachesDashboardSearchDoc(TestNamespace ns) {
+  void dashboardReindex_keepsUsage(TestNamespace ns) throws IOException {
     Dashboard dashboard =
         SdkClients.adminClient()
             .dashboards()
@@ -72,11 +73,11 @@ public class ReindexFieldSetSearchDocIT {
                     .withName(ns.prefix("dashboard"))
                     .withService(
                         DashboardServiceTestFactory.createMetabase(ns).getFullyQualifiedName()));
-    assertUsageReachesSearchDoc(Entity.DASHBOARD, "dashboard_search_index", dashboard.getId());
+    assertUsageSurvivesReindex("dashboard_search_index", dashboard.getEntityReference());
   }
 
   @Test
-  void usageReport_reachesMlModelSearchDoc(TestNamespace ns) {
+  void mlModelReindex_keepsUsage(TestNamespace ns) throws IOException {
     MlModel mlModel =
         SdkClients.adminClient()
             .mlModels()
@@ -86,7 +87,7 @@ public class ReindexFieldSetSearchDocIT {
                     .withAlgorithm("regression")
                     .withService(
                         MlModelServiceTestFactory.createMlflow(ns).getFullyQualifiedName()));
-    assertUsageReachesSearchDoc(Entity.MLMODEL, "mlmodel_search_index", mlModel.getId());
+    assertUsageSurvivesReindex("mlmodel_search_index", mlModel.getEntityReference());
   }
 
   @Test
@@ -103,31 +104,42 @@ public class ReindexFieldSetSearchDocIT {
     awaitDocAsserted(
         QUERY_INDEX, query.getId(), ReindexFieldSetSearchDocIT::assertQueryUserIndexed);
 
-    // Deleting the doc first makes its reappearance the marker that the reindex write landed.
-    deleteSearchDoc(QUERY_INDEX, query.getId());
-    SdkClients.adminClient()
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.POST, "/v1/search/reindexEntities", List.of(query.getEntityReference()));
+    reindexFromScratch(QUERY_INDEX, query.getEntityReference());
 
     awaitDocAsserted(
         QUERY_INDEX, query.getId(), ReindexFieldSetSearchDocIT::assertQueryUserIndexed);
   }
 
-  private static void assertUsageReachesSearchDoc(String entityType, String index, UUID id) {
+  /**
+   * A usage report patches usageSummary into the doc directly, so only a rebuild from a read shows
+   * whether the index's field set loads it.
+   */
+  private static void assertUsageSurvivesReindex(String index, EntityReference entity)
+      throws IOException {
     SdkClients.adminClient()
         .getHttpClient()
         .execute(
             HttpMethod.POST,
-            "/v1/usage/" + entityType + "/" + id,
+            "/v1/usage/" + entity.getType() + "/" + entity.getId(),
             new DailyCount().withDate(LocalDate.now().toString()).withCount(DAILY_USAGE),
             EntityUsage.class);
-    awaitDocAsserted(
-        index,
-        id,
-        doc ->
-            assertEquals(
-                DAILY_USAGE, doc.path("usageSummary").path("dailyStats").path("count").asInt()));
+    awaitDocAsserted(index, entity.getId(), ReindexFieldSetSearchDocIT::assertUsageIndexed);
+
+    reindexFromScratch(index, entity);
+
+    awaitDocAsserted(index, entity.getId(), ReindexFieldSetSearchDocIT::assertUsageIndexed);
+  }
+
+  /** Deleting the doc first makes its reappearance the marker that the reindex write landed. */
+  private static void reindexFromScratch(String index, EntityReference entity) throws IOException {
+    deleteSearchDoc(index, entity.getId());
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.POST, "/v1/search/reindexEntities", List.of(entity));
+  }
+
+  private static void assertUsageIndexed(JsonNode doc) {
+    assertEquals(DAILY_USAGE, doc.path("usageSummary").path("dailyStats").path("count").asInt());
   }
 
   private static void assertQueryUserIndexed(JsonNode doc) {

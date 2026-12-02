@@ -272,9 +272,9 @@ class SearchIndexFactoryTest {
 
   @Test
   void usageRankedAssetReindexFieldsIncludeUsageSummary() {
-    // usageSummary is fields-gated in these repositories. A reindex dropped it, and a live usage
-    // report never landed at all: UsageRepository re-reads through updateEntity(ref), which loads
-    // only these fields, so the doc kept no usage and the usage-based ranking boosts had nothing.
+    // usageSummary is fields-gated in these repositories. A live usage report patches it into the
+    // doc directly, but a full reindex or a rebuild by reference loads only these fields, so
+    // without it the doc lost its usage and the usage-based ranking boosts had nothing.
     assertReindexFields(Entity.MLMODEL, "usageSummary");
     assertReindexFields(Entity.DATABASE_SCHEMA, "usageSummary");
   }

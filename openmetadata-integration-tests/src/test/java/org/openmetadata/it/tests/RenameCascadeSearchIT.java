@@ -20,6 +20,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Container;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -68,6 +70,7 @@ public class RenameCascadeSearchIT {
   private static final String TAG_INDEX = "tag_search_index";
   private static final String TABLE_INDEX = "table_search_index";
   private static final String CONTAINER_INDEX = "container_search_index";
+  private static final String DATABASE_INDEX = "database_search_index";
   private static final String PAGE_INDEX = "knowledge_page_search_index";
   private static final String PAGES_PATH = "v1/contextCenter/pages";
   private static final String COLUMN = "id";
@@ -304,6 +307,35 @@ public class RenameCascadeSearchIT {
     assertEquals(
         rawData.getFullyQualifiedName(),
         awaitDoc(CONTAINER_INDEX, rawData.getId(), doc -> true)
+            .path("fullyQualifiedName")
+            .asText());
+  }
+
+  @Test
+  void containerMove_leavesOtherTypesWithTheSameFqnAlone(TestNamespace ns) {
+    // Services of different types may share a name, so a database can hold a container's FQN.
+    StorageService storage = StorageServiceTestFactory.createS3(ns);
+    DatabaseService databaseService =
+        DatabaseServiceTestFactory.createPostgresWithName(storage.getName(), ns);
+    Database database =
+        DatabaseTestFactory.createWithName(databaseService.getFullyQualifiedName(), "raw");
+    Container raw = container(storage, "raw", null);
+    Container archive = container(storage, "archive", null);
+    assertEquals(raw.getFullyQualifiedName(), database.getFullyQualifiedName());
+    awaitFqn(DATABASE_INDEX, database.getId(), database.getFullyQualifiedName());
+    awaitFqn(CONTAINER_INDEX, raw.getId(), raw.getFullyQualifiedName());
+
+    Container moved = client().containers().get(raw.getId().toString(), "parent");
+    moved.setParent(new EntityReference().withId(archive.getId()).withType("container"));
+    client().containers().update(raw.getId().toString(), moved);
+
+    awaitFqn(
+        CONTAINER_INDEX,
+        raw.getId(),
+        FullyQualifiedName.add(archive.getFullyQualifiedName(), "raw"));
+    assertEquals(
+        database.getFullyQualifiedName(),
+        awaitDoc(DATABASE_INDEX, database.getId(), doc -> true)
             .path("fullyQualifiedName")
             .asText());
   }

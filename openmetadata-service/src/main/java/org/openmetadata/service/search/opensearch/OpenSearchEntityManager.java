@@ -771,9 +771,12 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     List<FieldValue> fieldValues = values.stream().map(FieldValue::of).toList();
     List<Query> matches = new ArrayList<>(nestedTermsQueries(nestedPaths, field, values));
     for (String path : objectPaths) {
-      matches.add(
-          Query.of(
-              q -> q.terms(t -> t.field(path + "." + field).terms(tv -> tv.value(fieldValues)))));
+      // A copy no mapping declares, such as a subdomain's parent, is mapped dynamically as text,
+      // which splits an id into tokens; its keyword sub-field holds the whole id.
+      for (String idField : List.of(path + "." + field, path + "." + field + ".keyword")) {
+        matches.add(
+            Query.of(q -> q.terms(t -> t.field(idField).terms(tv -> tv.value(fieldValues)))));
+      }
     }
     updateAnyMatchInBackground(indexNames, matches, updates);
   }
