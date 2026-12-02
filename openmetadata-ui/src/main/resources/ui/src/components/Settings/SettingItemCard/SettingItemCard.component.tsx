@@ -16,18 +16,9 @@ import { Badge, Box, Card, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getLandingIconColor } from '../../../constants/LandingIcon.constants';
 import { SettingMenuItem } from '../../../utils/GlobalSettingsUtils';
-import { getLandingIconColor } from '../../discovery/personal-space/Profile/components/LandingIcon.constants';
 import './setting-item-card.style.less';
-
-const ICON_TILE_COLORS: Record<
-  NonNullable<SettingMenuItem['iconColor']>,
-  string
-> = {
-  blue: 'tw:bg-utility-blue-50 tw:text-utility-blue-700',
-  green: 'tw:bg-utility-success-50 tw:text-utility-success-700',
-  grayBlue: 'tw:bg-utility-gray-blue-50 tw:text-utility-gray-blue-700',
-};
 
 interface SettingMenuItemProps {
   data: SettingMenuItem;
@@ -62,10 +53,7 @@ const SettingItemCard = ({
             align="center"
             className={classNames(
               'tw:size-22.5 tw:rounded-[28px]',
-              data.iconClassName ??
-                (data.iconColor
-                  ? ICON_TILE_COLORS[data.iconColor]
-                  : getLandingIconColor(index))
+              data.iconClassName ?? getLandingIconColor(index)
             )}
             justify="center">
             <SettingIcon className="tw:size-8" />

@@ -933,7 +933,8 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.ARTICLES}`,
             icon: File06,
-            iconColor: 'green' as const,
+            iconClassName:
+              'tw:bg-utility-success-50 tw:text-utility-success-700',
           },
           {
             label: t('label.team-plural'),

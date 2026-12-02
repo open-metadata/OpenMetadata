@@ -15,9 +15,10 @@ adds its own cards through `GlobalSettingsClassCollate`, `PersonaClassCollate` a
 
 ## Decision
 - `SettingMenuItem.icon` is a plain `currentColor` core glyph with no background of its own.
-- `SettingItemCard` always draws the tile: 90px, 28px radius, 32px glyph. Its colour is the first
-  one set of `iconClassName`, then `iconColor`, then `getLandingIconColor(index)` for the card's
-  grid position, the same cycling the modal's landing pages use.
+- `SettingItemCard` always draws the tile: 90px, 28px radius, 32px glyph. Its colour is
+  `iconClassName` when set, otherwise `getLandingIconColor(index)` for the card's grid position,
+  the same cycling the modal's landing pages use. That palette lives in
+  `constants/LandingIcon.constants.ts`, shared by both surfaces.
 - Entity cards (services, custom properties, search settings, persona entity pages) take
   `iconClassName` from `ENTITY_ICON_MAPPER` through `getEntitySettingIcon`.
 

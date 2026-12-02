@@ -94,7 +94,6 @@ import {
   Topic,
   User01,
 } from '@openmetadata/ui-core-components/icons';
-import React from 'react';
 import { AssetsUnion } from '../components/DataAssets/AssetsSelectionModal/AssetSelectionModal.interface';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
@@ -346,7 +345,7 @@ export const ENTITY_ICON_MAPPER: Record<
     iconClass: string;
     bgClass: string;
     borderClass: string;
-    icon: React.ElementType;
+    icon: SvgComponent;
   }
 > = {
   [EntityType.TABLE]: {
@@ -867,7 +866,7 @@ export const getEntitySettingIcon = (entityType: string) => {
     ENTITY_ICON_MAPPER[entityType] ?? ENTITY_ICON_MAPPER.default;
 
   return {
-    icon: icon as SvgComponent,
+    icon,
     iconClassName: `${bgClass} ${iconClass}`,
   };
 };

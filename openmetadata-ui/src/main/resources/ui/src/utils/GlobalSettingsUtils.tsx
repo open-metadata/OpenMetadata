@@ -24,8 +24,7 @@ import { getSettingPath } from './RouterUtils';
 export interface SettingMenuItem {
   key: string;
   icon: SvgComponent;
-  // Tile colour for `icon`; without either, the card picks one by grid position.
-  iconColor?: 'blue' | 'green' | 'grayBlue';
+  // Tile colour classes for `icon`; without it the card picks one by grid position.
   iconClassName?: string;
   description: string;
   category?: string;

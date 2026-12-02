@@ -39,14 +39,15 @@ describe('SettingItemCard', () => {
     expect(screen.getByText('Test Icon')).toBeInTheDocument();
   });
 
-  it('should draw a plain glyph on a tinted tile when iconColor is set', () => {
+  it('should use iconClassName over the grid colour for the tile', () => {
     render(
       <SettingItemCard
         data={{
           ...mockData,
           icon: ({ className }) => <svg className={className}>Glyph</svg>,
-          iconColor: 'blue',
+          iconClassName: 'tw:bg-utility-pink-50',
         }}
+        index={0}
         onClick={mockOnClick}
       />
     );
@@ -54,26 +55,8 @@ describe('SettingItemCard', () => {
     const glyph = screen.getByText('Glyph');
 
     expect(glyph).toHaveClass('tw:size-8');
-    expect(glyph.parentElement).toHaveClass('tw:bg-utility-blue-50');
-  });
-
-  it('should use iconClassName over iconColor for the tile', () => {
-    render(
-      <SettingItemCard
-        data={{
-          ...mockData,
-          icon: () => <svg>Glyph</svg>,
-          iconColor: 'blue',
-          iconClassName: 'tw:bg-utility-pink-50',
-        }}
-        onClick={mockOnClick}
-      />
-    );
-
-    const tile = screen.getByText('Glyph').parentElement;
-
-    expect(tile).toHaveClass('tw:bg-utility-pink-50');
-    expect(tile).not.toHaveClass('tw:bg-utility-blue-50');
+    expect(glyph.parentElement).toHaveClass('tw:bg-utility-pink-50');
+    expect(glyph.parentElement).not.toHaveClass('tw:bg-utility-purple-50');
   });
 
   it('should pick the tile colour from the grid position by default', () => {
