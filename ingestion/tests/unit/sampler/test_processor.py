@@ -461,16 +461,17 @@ def pool_events():
 def make_processor(monkeypatch, workflow_config):
     """A processor sampling with `sampler_class`. Each table gets a fresh copy of the config
     `config_for(table_name)` returns, as `build_database_service_conn_config` does, and
-    `orm_for(table_name)` as its ORM class. Returns the processor and `sample(table_name)`,
-    which runs it on that table and returns the sampled ids."""
+    `orm_for(table_name)` as its ORM class and `sample_query_for(table_name)` as its custom
+    sample query. Returns the processor and `sample(table_name)`, which runs it on that table
+    and returns the sampled ids, or None when sampling failed."""
 
-    def make(sampler_class, config_for, orm_for):
+    def make(sampler_class, config_for, orm_for, sample_query_for=lambda _: None):
         adapter = MagicMock()
         adapter.build_sampler_kwargs.side_effect = lambda _config, metadata, entity, *_: {
             "service_connection_config": config_for(entity.name.root).model_copy(deep=True),
             "ometa_client": metadata,
             "entity": entity,
-            "config": DatabaseSamplerConfig(sample_data_count=10),
+            "config": DatabaseSamplerConfig(sample_data_count=10, sample_query=sample_query_for(entity.name.root)),
         }
         monkeypatch.setattr("metadata.sampler.processor.adapter_for", lambda entity: adapter)
         monkeypatch.setattr("metadata.sampler.processor.import_sampler_class", lambda *args, **kwargs: sampler_class)
@@ -481,7 +482,7 @@ def make_processor(monkeypatch, workflow_config):
             config=workflow_config, metadata=metadata, profiler_config_class=ProfilerProcessorConfig
         )
 
-        def sample(table_name: str) -> list[int]:
+        def sample(table_name: str) -> list[int] | None:
             response = processor.run(
                 ProfilerSourceAndEntity(
                     profiler_source=MagicMock(spec=ProfilerSourceInterface),
@@ -493,7 +494,7 @@ def make_processor(monkeypatch, workflow_config):
                     ),
                 )
             )
-            return sorted(row[0] for row in response.sample_data.data.rows)
+            return None if response is None else sorted(row[0] for row in response.sample_data.data.rows)
 
         return processor, sample
 
@@ -546,6 +547,50 @@ def test_sampler_processor_evicts_the_least_recently_used_connection(
 
     processor.close()
     assert closed == [conn_b, conn_a, conn_c, conn_b_again]
+
+
+def test_sampler_processor_gives_a_custom_sample_query_its_own_connection(two_table_db, pool_events, make_processor):
+    """A custom sample query can change session state (USE CATALOG, USE DATABASE); on a
+    shared connection that state would redirect the next table's sample."""
+    path, orm_tables = two_table_db
+    opened, closed = pool_events
+    config = SQLiteConnection(scheme=SQLiteScheme.sqlite_pysqlite, databaseMode=f"{path}?check_same_thread=False")
+    custom_query = {"first_table": "SELECT id FROM first_table WHERE id = 1"}
+    processor, sample = make_processor(SQASampler, lambda _: config, orm_tables.__getitem__, custom_query.get)
+
+    assert sample("first_table") == [1]
+    assert closed == opened, "the custom query's connection is closed with its sampler, not kept for the next table"
+
+    assert [sample("second_table"), sample("second_table")] == [[1, 2], [1, 2]]
+    shared = opened[1:]
+    assert len(shared) == 1 and shared[0] not in closed
+
+    processor.close()
+    assert closed == opened
+
+
+def test_sampler_processor_replaces_the_shared_connection_after_a_failure(two_table_db, pool_events, make_processor):
+    """A dropped session (never invalidated by the Databricks dialect) or a connection built
+    with an expired token would otherwise fail every remaining table of that database."""
+    path, orm_tables = two_table_db
+    opened, closed = pool_events
+    config = SQLiteConnection(scheme=SQLiteScheme.sqlite_pysqlite, databaseMode=f"{path}?check_same_thread=False")
+    missing = type(
+        "missing", (declarative_base(),), {"__tablename__": "missing", "id": SqaColumn(Integer, primary_key=True)}
+    )
+    processor, sample = make_processor(SQASampler, lambda _: config, {**orm_tables, "missing": missing}.__getitem__)
+
+    assert sample("first_table") == [1, 2]
+    first_connection = opened[0]
+
+    assert sample("missing") is None
+    assert closed == [first_connection]
+
+    assert sample("second_table") == [1, 2]
+    assert len(opened) == 2 and opened[1] not in closed
+
+    processor.close()
+    assert closed == opened
 
 
 def test_databricks_sampler_sets_the_catalog_once_per_connection(monkeypatch, two_table_db, make_processor):

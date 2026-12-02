@@ -138,6 +138,7 @@ class SamplerProcessor(Processor):
     def _run_for_entity(
         self, entity: object, entity_fqn: str, record: ProfilerSourceAndEntity, adapter: EntityAdapter
     ) -> Either[SamplerResponse]:
+        shared_key = None
         try:
             sampler_kwargs = adapter.build_sampler_kwargs(
                 self.config,
@@ -159,8 +160,9 @@ class SamplerProcessor(Processor):
                     ),
                     right=None,
                 )
+            shared_key = self._shared_connection_key(sampler_kwargs)
             sampler_interface: SamplerInterface = self.sampler_class.create(
-                **self._with_shared_connection(sampler_kwargs)
+                **self._with_shared_connection(sampler_kwargs, shared_key)
             )
             sample_data = SampleData(
                 data=sampler_interface.generate_sample_data(self._sample_data_config),
@@ -183,6 +185,7 @@ class SamplerProcessor(Processor):
                     f"Skipping sample collection for [{entity_fqn}]: {exc}",
                 )
                 return Either(left=None, right=None)
+            self._drop_shared_connection(shared_key)
             return Either(
                 left=StackTraceError(
                     name=entity_fqn,
@@ -202,20 +205,37 @@ class SamplerProcessor(Processor):
         config = parse_workflow_config_gracefully(config_dict)
         return cls(config=config, metadata=metadata)
 
-    def _with_shared_connection(self, sampler_kwargs: dict) -> dict:
+    @staticmethod
+    def _shared_connection_key(sampler_kwargs: dict) -> str | None:
+        """None when the entity must not share a connection: a custom sample query can
+        leave session state (USE CATALOG, USE DATABASE) that would redirect the next table."""
+        config = sampler_kwargs.get("service_connection_config")
+        if not isinstance(config, BaseModel) or getattr(sampler_kwargs.get("config"), "sample_query", None):
+            return None
+        return config.model_dump_json()
+
+    def _with_shared_connection(self, sampler_kwargs: dict, key: str | None) -> dict:
         """Reuse one connection per database across entities: building one per entity
         costs an engine, a credential lookup and a new warehouse session every time."""
-        config = sampler_kwargs.get("service_connection_config")
-        if not isinstance(config, BaseModel):
+        if key is None:
             return sampler_kwargs
-        key = config.model_dump_json()
-        connection = self._connections.pop(key, None) or self.sampler_class.build_connection(config)
+        connection = self._connections.pop(key, None) or self.sampler_class.build_connection(
+            sampler_kwargs["service_connection_config"]
+        )
         if connection is None:
             return sampler_kwargs
         self._connections[key] = connection
         if len(self._connections) > MAX_SHARED_CONNECTIONS:
             self._connections.popitem(last=False)[1].dispose()
         return {**sampler_kwargs, "connection": connection}
+
+    def _drop_shared_connection(self, key: str | None) -> None:
+        """After a failure the next entity builds a new engine: some dialects (Databricks)
+        never invalidate a dropped session, and engines built with a short-lived token
+        (RDS IAM, Azure AD) cannot open a replacement connection once it expires."""
+        connection = self._connections.pop(key, None) if key else None
+        if connection is not None:
+            connection.dispose()
 
     def close(self) -> None:
         for connection in self._connections.values():

@@ -1,10 +1,13 @@
 # Auto Classification shares one sampler engine per database, owned and disposed by the processor
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial); v2 2026-12-02 (no sharing for custom sample queries,
+  drop the shared engine after a failure)
 - **Deciders:** ulixius9
 - **Guard:** `test_sampler_processor_opens_one_connection_per_database_across_tables`,
-  `test_sampler_processor_evicts_the_least_recently_used_connection` and
+  `test_sampler_processor_evicts_the_least_recently_used_connection`,
+  `test_sampler_processor_gives_a_custom_sample_query_its_own_connection`,
+  `test_sampler_processor_replaces_the_shared_connection_after_a_failure` and
   `test_databricks_sampler_sets_the_catalog_once_per_connection` in
   `ingestion/tests/unit/sampler/test_processor.py`
 - **Related:** #39521, #39522
@@ -28,6 +31,17 @@ from an ~18k-table Unity Catalog run put this at about 0.5s per table, roughly 2
   A subclass that replaces `self.connection` after `super().__init__` sets `_owns_connection = True`,
   as `BigQuerySampler` does for its per-project engine; otherwise its engine is never disposed, or
   a shared one is disposed under the next table.
+- **A table with a custom sample query does not share.** The query runs as written and may change
+  session state (`USE CATALOG`, `USE DATABASE`); the connection is pooled with AUTOCOMMIT and no
+  reset on return, so that state would redirect the next table. Such a table builds and disposes
+  its own engine.
+- **A failed table drops its database's shared engine** (skippable errors excepted), and the next
+  table builds a new one. The Databricks dialect never invalidates a dropped session, so the dead
+  connection would otherwise go back to the pool; and engines that put a short-lived token in
+  their URL (Postgres RDS IAM, Azure AD) cannot open a replacement connection once it expires.
+  MySQL and Redshift IAM mint a token per connection in `do_connect` and are unaffected. The table
+  that hit the failure stays failed; a per-dialect `pool_pre_ping` would save it at one round trip
+  per table.
 - Per-connection setup belongs to `build_connection` (an engine `connect` listener), not to
   per-sampler session hooks: the Databricks sampler runs `USE CATALOG` once per DBAPI connection.
 
