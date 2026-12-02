@@ -436,6 +436,8 @@ export const getWidgetWidthLabelFromKey = (widgetKey: string): string => {
       return i18n.t('label.medium');
     case 'small':
       return i18n.t('label.small');
+    case 'full':
+      return i18n.t('label.full-width');
     default:
       return capitalize(widgetKey);
   }

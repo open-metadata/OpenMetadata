@@ -150,6 +150,8 @@ export const DESCRIPTION_LENGTH = 100;
 
 export const CHART_WIDGET_DAYS_DURATION = 14;
 
+export const LEGACY_INGESTIONS_TAB = 'ingestions';
+
 export const ROUTES = {
   HOME: '/',
   CALLBACK: '/callback',
@@ -381,6 +383,7 @@ export const SOCKET_EVENTS = {
   MOVE_GLOSSARY_TERM_CHANNEL: 'moveGlossaryTermChannel',
   CHART_DATA_STREAM: 'chartDataStream',
   QUERY_RUNNER_CHANNEL: 'queryRunnerChannel',
+  TOKEN_EXPIRED_CHANNEL: 'tokenExpiredChannel',
 };
 
 export const CACHE_WARMUP_APPLICATION_NAME = 'CacheWarmupApplication';

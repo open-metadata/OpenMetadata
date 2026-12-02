@@ -34,7 +34,7 @@ class NoSQLAdaptorFactory(Factory):
 
     This class maintains a registry of callable constructors for different NoSQL client types.
     The client types are registered with their corresponding constructors,
-    and can be created using the `construct` method.
+    and can be created using the `create` method.
     """
 
     def register(self, interface_type: str, interface_class: NoSQLAdaptorConstructor):
@@ -42,8 +42,8 @@ class NoSQLAdaptorFactory(Factory):
         Register a client type with its constructor.
 
         Args:
-            source_class_name (str): The class of the source client.
-            target_class (NoSQLClientConstructor): The constructor for the target client.
+            interface_type (str): The type of the source connection.
+            interface_class (NoSQLAdaptorConstructor): The constructor for the adaptor.
 
         Returns:
             None
