@@ -23,7 +23,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   DotsGrid,
-  InfoCircle,
+  Info,
   Lock01,
   Search,
   Sliders02,
@@ -79,7 +79,7 @@ const ListHeading = ({
   title: string;
   caption?: string;
 }) => (
-  <div className="tw:flex tw:items-baseline tw:justify-between tw:gap-2 tw:pt-3 tw:pb-2">
+  <div className="tw:flex tw:items-baseline tw:justify-between tw:gap-2 tw:pt-4 tw:pb-2">
     <h3 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
       {title}
     </h3>
@@ -260,7 +260,7 @@ const ShowEmptyOption = ({
           arrow
           title={t('message.show-empty-header-properties-description')}
           triggerClassName="tw:flex tw:rounded-sm tw:text-fg-quaternary">
-          <InfoCircle
+          <Info
             aria-label={t('message.show-empty-header-properties-description')}
             size={16}
           />
