@@ -459,6 +459,25 @@ describe('AuditLogList', () => {
     expect(screen.queryByTestId('change-row')).not.toBeInTheDocument();
   });
 
+  it('should show a hard delete as deleted, not as the edit it carried before the delete', () => {
+    renderLogs([
+      updateLog(
+        {
+          fieldsAdded: [{ name: 'description', newValue: 'edited orders' }],
+        },
+        {
+          eventType: EventType.EntityDeleted,
+          summary: 'Deleted table: svc.db.schema.orders',
+        }
+      ),
+    ]);
+
+    expect(screen.getByTestId('description-content')).toHaveTextContent(
+      'Deleted table: svc.db.schema.orders'
+    );
+    expect(screen.queryByTestId('change-row')).not.toBeInTheDocument();
+  });
+
   it('should show a lineage edge as linked from → to, without the raw summary', () => {
     renderLogs([
       {

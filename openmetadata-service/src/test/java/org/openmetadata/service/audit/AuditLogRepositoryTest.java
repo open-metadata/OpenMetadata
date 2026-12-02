@@ -14,6 +14,7 @@
 package org.openmetadata.service.audit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -24,14 +25,17 @@ import static org.mockito.Mockito.when;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.slf4j.LoggerFactory;
@@ -124,6 +128,71 @@ class AuditLogRepositoryTest {
               assertEquals("lineage", record.getEntityType());
               assertEquals(lineageFqn, record.getEntityFQN());
             });
+  }
+
+  @Test
+  void searchTextSplitsTagFqnsSoTheGlossaryNameMatches() {
+    String tags = "[{\"tagFQN\":\"Sales Glossary.Revenue\",\"source\":\"Glossary\"}]";
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityFullyQualifiedName("svc.db.schema.orders")
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsAdded(
+                        List.of(
+                            new FieldChange().withName("tags").withNewValue(tags),
+                            new FieldChange()
+                                .withName("columns.amount.tags")
+                                .withNewValue(tags.replace("Sales", "Finance"))))
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName("description")
+                                .withOldValue("Old. Text")
+                                .withNewValue("New. Text")))));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains("sales glossary.revenue sales glossary revenue"), searchText);
+    assertTrue(searchText.contains("finance glossary revenue"), searchText);
+    assertFalse(searchText.contains("new  text"), searchText);
+  }
+
+  @Test
+  void searchTextSplitsTheEntityFqnSoTheAssetNameMatches() {
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_SOFT_DELETED)
+            .withEntityFullyQualifiedName("svc.db.schema.orders"));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains("svc.db.schema.orders"), searchText);
+    assertTrue(searchText.endsWith(" svc db schema orders"), searchText);
+  }
+
+  @Test
+  void searchTextCapTrimsTheSplitFqnBeforeAnyFieldValue() {
+    List<FieldChange> fields = new ArrayList<>();
+    for (char c = 'a'; c <= 'i'; c++) {
+      fields.add(new FieldChange().withName("f" + c).withNewValue(String.valueOf(c).repeat(200)));
+    }
+    // 1996 chars without the split FQN: fits the 2000 cap only if the split FQN goes last
+    String lastValue = "j".repeat(60);
+    fields.add(new FieldChange().withName("fj").withNewValue(lastValue));
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityFullyQualifiedName("service_name.database_name.schema_name.table_name")
+            .withChangeDescription(new ChangeDescription().withFieldsUpdated(fields)));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains(lastValue), "len=" + searchText.length());
   }
 
   private List<ILoggingEvent> auditEvents() {
