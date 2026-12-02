@@ -26,6 +26,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -95,6 +96,51 @@ public class AppConfigurationSaveCheckIT {
                   patch(SdkClients.adminClient(), "/v1/apps/name/" + name, batchSizePatch("many")));
 
       assertRefused(refused);
+      assertStoredUnchanged(name);
+    } finally {
+      uninstall(name);
+    }
+  }
+
+  @Test
+  void moveOutOfTheConfigurationIsChecked(TestNamespace ns) throws Exception {
+    assumeEmbeddedServer();
+    String name = createCheckedDefinition(ns);
+    App app = createCheckedApp(name, 100);
+    try {
+      String move =
+          "[{\"op\":\"move\",\"from\":\"/appConfiguration/batchSize\",\"path\":\"/description\"}]";
+
+      OpenMetadataException refused =
+          assertThrows(
+              OpenMetadataException.class,
+              () -> patch(SdkClients.adminClient(), "/v1/apps/" + app.getId(), move));
+
+      assertRefused(refused);
+      assertStoredUnchanged(name);
+    } finally {
+      uninstall(name);
+    }
+  }
+
+  @Test
+  void aCallerWithoutEditRightsIsRefusedBeforeTheConfigurationIsChecked(TestNamespace ns)
+      throws Exception {
+    assumeEmbeddedServer();
+    String name = createCheckedDefinition(ns);
+    App app = createCheckedApp(name, 100);
+    UserTestFactory.getDataConsumer(ns);
+    try {
+      OpenMetadataException forbidden =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  patch(
+                      SdkClients.dataConsumerClient(),
+                      "/v1/apps/" + app.getId(),
+                      batchSizePatch("many")));
+
+      assertEquals(403, forbidden.getStatusCode(), forbidden.getMessage());
       assertStoredUnchanged(name);
     } finally {
       uninstall(name);
