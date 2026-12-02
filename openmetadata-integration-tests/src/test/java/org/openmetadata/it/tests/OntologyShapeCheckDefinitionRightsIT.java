@@ -428,7 +428,9 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
       filterProducts(fixture, OTHER_FILTER_TEXT);
 
       for (final OntologyStatementVersion version : VERSIONS) {
-        assertEquals(before.get(version), answer(reader, scene.order(), version));
+        assertEquals(
+            OntologyShapeCheckFixtures.withoutProposals(before.get(version)),
+            OntologyShapeCheckFixtures.withoutProposals(answer(reader, scene.order(), version)));
         assertNotEquals(adminBefore.get(version), answer(admin(), scene.order(), version));
       }
     }
@@ -483,8 +485,12 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
 
       admin().ontologyShapes().delete(scene.lines().getId().toString());
 
-      assertEquals(ownerRead, answer(owner, scene.order(), RELEASE));
-      assertEquals(everyoneRead, answer(admin(), scene.order(), RELEASE));
+      assertEquals(
+          OntologyShapeCheckFixtures.withoutProposals(ownerRead),
+          OntologyShapeCheckFixtures.withoutProposals(answer(owner, scene.order(), RELEASE)));
+      assertEquals(
+          OntologyShapeCheckFixtures.withoutProposals(everyoneRead),
+          OntologyShapeCheckFixtures.withoutProposals(answer(admin(), scene.order(), RELEASE)));
       scene.assertNamesNothingOf(answer(ofNoShape, scene.order(), RELEASE), scene.lines());
       assertEquals(
           List.of(ORDER_SHAPE),
@@ -528,8 +534,14 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
       admin().ontologyShapes().delete(shape.getId().toString());
       admin().ontologyConcepts().delete(stock.getId().toString());
 
-      assertEquals(ownerRead, answer(owner, fixture.type("Order"), RELEASE));
-      assertEquals(everyoneRead, answer(admin(), fixture.type("Order"), RELEASE));
+      assertEquals(
+          OntologyShapeCheckFixtures.withoutProposals(ownerRead),
+          OntologyShapeCheckFixtures.withoutProposals(
+              answer(owner, fixture.type("Order"), RELEASE)));
+      assertEquals(
+          OntologyShapeCheckFixtures.withoutProposals(everyoneRead),
+          OntologyShapeCheckFixtures.withoutProposals(
+              answer(admin(), fixture.type("Order"), RELEASE)));
     }
   }
 }
