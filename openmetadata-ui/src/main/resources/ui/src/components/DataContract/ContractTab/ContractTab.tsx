@@ -12,7 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
-import { lazy, useEffect, useMemo, useState } from 'react';
+import { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DataContractTabMode } from '../../../constants/DataContract.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
@@ -89,15 +89,21 @@ export const ContractTab = () => {
       )
     : Boolean(dataContractResourcePermissions?.Create);
 
+  // The id the latest permission read is for: a slower, older read must not overwrite it.
+  const permissionRequest = useRef<string>();
+
   const fetchContractPermissions = async (contractId: string) => {
+    let permissions: OperationPermission | undefined;
     try {
-      const permissions = await getEntityPermission(
+      permissions = await getEntityPermission(
         ResourceEntity.DATA_CONTRACT,
         contractId
       );
-      setContractPermissions(permissions);
     } catch {
-      setContractPermissions(undefined);
+      permissions = undefined;
+    }
+    if (permissionRequest.current === contractId) {
+      setContractPermissions(permissions);
     }
   };
 
@@ -112,8 +118,11 @@ export const ContractTab = () => {
     }
   };
 
+  // Only the first read shows the loader. A later one (a save that created the
+  // contract, a delete) updates the permissions in place: swapping the tab for
+  // the loader then would close a menu the user has already opened.
   const fetchPermissions = async (contractId?: string) => {
-    setIsPermissionLoading(true);
+    permissionRequest.current = contractId ?? '';
     if (contractId) {
       await fetchContractPermissions(contractId);
     } else {

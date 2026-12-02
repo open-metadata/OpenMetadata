@@ -182,6 +182,12 @@ describe('ContractTab', () => {
       .useGenericContext.mockReturnValue({
         data: { id: 'table-1', name: 'test-table' },
       });
+    jest
+      .requireMock('../../../context/PermissionProvider/PermissionProvider')
+      .usePermissionProvider.mockReturnValue({
+        getEntityPermission: jest.fn().mockResolvedValue({}),
+        getResourcePermission: jest.fn().mockResolvedValue({}),
+      });
   });
 
   describe('Basic Rendering', () => {
@@ -571,6 +577,46 @@ describe('ContractTab', () => {
 
       expect(getEntityPermission).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('contract-detail')).toBeInTheDocument();
+    });
+  });
+
+  describe('After a save creates the contract', () => {
+    it("keeps the tab on screen while the new contract's permissions load", async () => {
+      (getContractByEntityId as jest.Mock)
+        .mockRejectedValueOnce(
+          new AxiosError('Not found', '404', undefined, undefined, {
+            status: 404,
+          } as AxiosError['response'])
+        )
+        .mockResolvedValue(mockContract);
+      const getEntityPermission = jest.fn(
+        () => new Promise<Record<string, boolean>>(() => undefined)
+      );
+      jest
+        .requireMock('../../../context/PermissionProvider/PermissionProvider')
+        .usePermissionProvider.mockReturnValue({
+          getEntityPermission,
+          getResourcePermission: jest.fn().mockResolvedValue({ Create: true }),
+        });
+      renderWithQueryClient(<ContractTab />);
+      await screen.findByText('Contract: No Contract');
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-contract'));
+      });
+
+      await waitFor(() =>
+        expect(getEntityPermission).toHaveBeenCalledWith(
+          'dataContract',
+          'contract-1'
+        )
+      );
+
+      expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
+      expect(screen.getByText('Contract: Test Contract')).toBeInTheDocument();
     });
   });
 
