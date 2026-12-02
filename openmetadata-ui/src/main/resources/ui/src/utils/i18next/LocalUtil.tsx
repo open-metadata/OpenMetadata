@@ -15,7 +15,7 @@ import i18next, { t as i18nextT } from 'i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 import { ReactNode } from 'react';
 import { initReactI18next, Trans } from 'react-i18next';
-import { getInitOptions } from './i18nextUtil';
+import { applyDocumentLanguage, getInitOptions } from './i18nextUtil';
 import localUtilClassBase from './LocalUtilClassBase';
 
 i18next
@@ -23,6 +23,7 @@ i18next
   .use(initReactI18next)
   .init(getInitOptions())
   .then(async () => {
+    applyDocumentLanguage(i18next.language);
     if (i18next.language !== i18next.resolvedLanguage) {
       await i18next.changeLanguage(i18next.language);
     }
@@ -32,11 +33,12 @@ i18next
 // A top-level `import` (or even a dynamic `await import(...)`) from
 // `@openmetadata/ui-core-components` inside LocalUtil.tsx drags the library's
 // `dist/index.*.js` into Playwright's `--list` module graph — the CI
-// `plan-playwright` job runs `yarn --ignore-scripts`, so `dist/` isn't built
+// `plan-playwright` job runs `yarn install --mode=skip-build`, so `dist/` isn't built
 // and the resolution fails. Keeping the initializer out of this file's
 // import surface prevents that.
 
 i18next.on('languageChanged', async (lng) => {
+  applyDocumentLanguage(lng);
   await localUtilClassBase.loadLocales(lng);
 });
 

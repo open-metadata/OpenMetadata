@@ -1,7 +1,7 @@
 # MCP responses mask stored credentials for every caller, and patch_entity does not reach a service's connection
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-20 (initial)
+- **Revisions:** v1 2026-10-20 (initial) · v2 2026-12-01 (service connection visibility)
 - **Deciders:** Vishnu Jain
 - **Guard:** `McpResponseUtilsTest`, `PatchEntityToolTest#execute_rejectsPatchesThatReachAServiceConnection`
 - **Related:** #34566
@@ -32,3 +32,11 @@ bot caller the decrypted values.
   through `copy`, `move` or `test`; connection changes go through the service's REST API. This is
   stricter than REST PATCH on purpose.
 - A new entity type that stores credentials needs its own branch in `maskSecrets`.
+
+
+## Amendment — 2026-12-01: service connection visibility
+
+MCP entity details return a service's `connection` only to callers with `EDIT_ALL` on the service,
+using the permission check shared with REST. Other callers read the service without its connection.
+A permitted connection still has its password fields masked, including for bots, as required above.
+See ADR:2026-10-26-service-connection-visibility-follows-edit-permission.

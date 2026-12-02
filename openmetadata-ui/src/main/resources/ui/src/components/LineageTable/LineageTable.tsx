@@ -19,7 +19,10 @@ import {
   Dropdown,
   Owner,
 } from '@openmetadata/ui-core-components';
-import { ChevronDown } from '@openmetadata/ui-core-components/icons';
+import {
+  ChevronDown,
+  TrendDown01,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty, map, sortBy } from 'lodash';
@@ -30,7 +33,6 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { ReactComponent as TrendDownIcon } from '../../assets/svg/ic-trend-down.svg';
 import { getLineageDropdownItems } from '../../constants/AdvancedSearch.constants';
 import {
   FULLSCREEN_QUERY_PARAM_KEY,
@@ -105,6 +107,17 @@ const LINEAGE_IMPACT_OPTION_ICONS: Record<
   ])
 ) as Record<EImpactLevel, FC<{ className?: string }>>;
 
+// Holds the time window (startTime-endTime key) last applied by the
+// impact-analysis table. Lives at module scope rather than in a useRef
+// because the table unmounts when the user switches to the lineage graph
+// tab (EntityLineageTab renders it as `null`), while the shared
+// useLineageStore time filter can be narrowed from the graph's header
+// (CustomControls rendered without onPageReset) meanwhile. A ref is
+// recreated on every mount and could not detect that cross-unmount change
+// on remount; this variable survives the unmount so the remounted table can
+// reset to page 1 instead of fetching past the narrowed result set.
+let appliedImpactTimeWindow: string | null = null;
+
 const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const { updateEntityData } = useLineageHandlers();
   const { selectedQuickFilters, setSelectedQuickFilters } = useLineageStore(
@@ -114,7 +127,10 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     }))
   );
 
-  const { lineageConfig } = useLineageStore();
+  const {
+    lineageConfig,
+    timeFilter: { startTime, endTime },
+  } = useLineageStore();
   const { fqn } = useFqn();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const { t } = useTranslation();
@@ -232,6 +248,30 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     previousNodeDepthRef.current = nodeDepth;
     handlePageChange(1);
   }, [nodeDepth, handlePageChange]);
+
+  // A time-window change narrows/widens the result set just like a
+  // node-depth change, so it must likewise reset to page 1 to avoid a stale
+  // `currentPage` requesting a `from` offset past the narrowed count. The
+  // time filter lives in the shared useLineageStore and is editable from the
+  // lineage graph's header (CustomControls without onPageReset) while this
+  // table is unmounted, so the previously-applied window is read from the
+  // module-scope `appliedImpactTimeWindow` (which survives the unmount)
+  // rather than a plain null ref: a ref recreated on remount could not see
+  // the change. The genuine first mount (no window applied yet) keeps a URL
+  // deep-link on its page — mirroring the node-depth reset above.
+  const previousTimeWindowRef = useRef<string | null>(appliedImpactTimeWindow);
+  useEffect(() => {
+    const key = `${startTime ?? ''}-${endTime ?? ''}`;
+    if (previousTimeWindowRef.current === key) {
+      return;
+    }
+    const isFirstMount = previousTimeWindowRef.current === null;
+    previousTimeWindowRef.current = key;
+    appliedImpactTimeWindow = key;
+    if (!isFirstMount) {
+      handlePageChange(1);
+    }
+  }, [startTime, endTime, handlePageChange]);
 
   const handlePageReset = useCallback(() => {
     handlePageChange(1);
@@ -465,7 +505,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
           <Button
             color="tertiary"
             data-testid="impact-on-dropdown"
-            iconLeading={TrendDownIcon}
+            iconLeading={TrendDown01}
             iconTrailing={ChevronDown}
             size="sm">
             <Transi18next
@@ -529,6 +569,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         queryFilter,
         columnFilter: columnFilterValue,
         direction: lineageDirection,
+        startTime,
+        endTime,
       });
 
       const upstreamEdges = map(res.upstreamEdges ?? [], (edge) => edge);
@@ -564,6 +606,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         queryFilter,
         lineageDirection,
         columnFilterValue,
+        startTime,
+        endTime,
       });
       const shouldIncludePaginationInfo =
         paginationInfoKeyRef.current !== paginationInfoKey;
@@ -581,6 +625,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         query_filter: queryFilter,
         column_filter: columnFilterValue,
         include_pagination_info: shouldIncludePaginationInfo,
+        startTime,
+        endTime,
       });
 
       delete res.nodes[fqn];
@@ -642,6 +688,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     setLineagePagingInfo,
     setLoading,
     impactLevel,
+    startTime,
+    endTime,
   ]);
 
   // Table-level lineage: fetch on all dependencies

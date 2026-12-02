@@ -14,11 +14,6 @@
 import { EditorState } from '@tiptap/pm/state';
 import type { Editor } from '@tiptap/react';
 import { isString } from 'lodash';
-import { ReactComponent as IconFormatAttachment } from '../assets/svg/ic-format-attachment.svg';
-import { ReactComponent as IconFormatAudio } from '../assets/svg/ic-format-audio.svg';
-import { ReactComponent as IconFormatImage } from '../assets/svg/ic-format-image.svg';
-import { ReactComponent as IconFormatVideo } from '../assets/svg/ic-format-video.svg';
-import { FileType } from '../components/BlockEditor/BlockEditor.interface';
 import { SAFE_HREF_REGEX } from '../constants/regex.constants';
 import blockEditorExtensionsClassBase from './BlockEditorExtensionsClassBase';
 import {
@@ -166,7 +161,8 @@ export const setEditorContent = (editor: Editor, newContent: string) => {
   htmlString =
     blockEditorExtensionsClassBase.parseContentFromBackend(htmlString);
 
-  editor.commands.setContent(htmlString);
+  // v3 emits an update on setContent by default; loading content is not an edit.
+  editor.commands.setContent(htmlString, { emitUpdate: false });
 
   // Update the editor state to reflect the new content
   const newEditorState = EditorState.create({
@@ -177,52 +173,4 @@ export const setEditorContent = (editor: Editor, newContent: string) => {
     storedMarks: editor.state.storedMarks,
   });
   editor.view.updateState(newEditorState);
-};
-
-export const getAcceptedFileTypes = (fileType: FileType) => {
-  switch (fileType) {
-    case FileType.IMAGE:
-      return 'image/*';
-    case FileType.VIDEO:
-      return 'video/*';
-    case FileType.AUDIO:
-      return 'audio/*';
-    case FileType.FILE:
-    default:
-      return '*/*';
-  }
-};
-
-/**
- * Get the file type from the mime type
- * @param mimeType The mime type
- * @returns The file type
- */
-export const getFileTypeFromMimeType = (mimeType: string) => {
-  if (mimeType.startsWith(FileType.IMAGE)) {
-    return FileType.IMAGE;
-  }
-
-  if (mimeType.startsWith(FileType.VIDEO)) {
-    return FileType.VIDEO;
-  }
-
-  if (mimeType.startsWith(FileType.AUDIO)) {
-    return FileType.AUDIO;
-  }
-
-  return FileType.FILE;
-};
-
-export const getFileIcon = (fileType: FileType) => {
-  switch (fileType) {
-    case FileType.IMAGE:
-      return IconFormatImage;
-    case FileType.VIDEO:
-      return IconFormatVideo;
-    case FileType.AUDIO:
-      return IconFormatAudio;
-    default:
-      return IconFormatAttachment;
-  }
 };

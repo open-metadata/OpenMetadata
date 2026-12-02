@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
@@ -41,7 +42,10 @@ import org.openmetadata.schema.api.data.CreateQuery;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.api.data.CreateTopic;
+import org.openmetadata.schema.api.data.MetricDimension;
 import org.openmetadata.schema.api.data.MetricExpression;
+import org.openmetadata.schema.api.data.MetricFilter;
+import org.openmetadata.schema.api.data.MetricMeasure;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.services.CreateDashboardService;
 import org.openmetadata.schema.api.services.CreateMessagingService;
@@ -71,6 +75,7 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.MessageSchema;
@@ -132,6 +137,63 @@ class ConceptContextIT extends McpTestBase {
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> assertThat(termContext(term).path("totalAssets").asInt()).isEqualTo(1));
+  }
+
+  @Test
+  void pendingDefinitionsKeepTheirStageButHaveNoGovernedConceptContext() throws Exception {
+    String reviewerName = "concept_reviewer_" + suffix;
+    User reviewer =
+        post(
+            "users",
+            new CreateUser()
+                .withName(reviewerName)
+                .withEmail(reviewerName + "@test.openmetadata.org"),
+            User.class);
+    List<EntityReference> reviewers = List.of(reference(reviewer.getId(), "user"));
+    GlossaryTerm pendingTerm =
+        post(
+            "glossaryTerms",
+            new CreateGlossaryTerm()
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withName("PendingDefinition")
+                .withDescription(DEFINITION)
+                .withReviewers(reviewers),
+            GlossaryTerm.class);
+    Metric pendingMetric =
+        post(
+            "metrics",
+            new CreateMetric()
+                .withName("pending_metric_" + suffix)
+                .withDescription(DEFINITION)
+                .withMetricExpression(new MetricExpression().withCode(EXPRESSION))
+                .withReviewers(reviewers),
+            Metric.class);
+
+    // The workflow starts once WorkflowEventConsumer reaches this create event. It handles events
+    // one
+    // at a time, so concurrent tests can queue it for 30s or more; MetricResourceIT also waits 5
+    // min.
+    await()
+        .atMost(Duration.ofMinutes(5))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              assertThat(
+                      get(
+                              "glossaryTerms/name/" + pendingTerm.getFullyQualifiedName(),
+                              GlossaryTerm.class)
+                          .getEntityStatus())
+                  .isEqualTo(EntityStatus.IN_REVIEW);
+              assertThat(
+                      get("metrics/name/" + pendingMetric.getFullyQualifiedName(), Metric.class)
+                          .getEntityStatus())
+                  .isEqualTo(EntityStatus.IN_REVIEW);
+            });
+    assertThat(termContext(pendingTerm).isMissingNode()).isTrue();
+    assertThat(metricContext(pendingMetric).at("/assetContext/conceptContext").isMissingNode())
+        .isTrue();
+    assertThat(termContext(term).path("definition").asText()).isEqualTo(DEFINITION);
+    assertThat(metricContext(metric).at("/assetContext/conceptContext").isMissingNode()).isFalse();
   }
 
   @Test
@@ -201,6 +263,155 @@ class ConceptContextIT extends McpTestBase {
     assertThat(context.at("/assetContext/conceptContext/totalBindings").asInt()).isEqualTo(2);
     assertThat(context.at("/assetContext/conceptContext/bindings/1/column").asText())
         .isEqualTo(orders.getFullyQualifiedName() + "." + COLUMN);
+  }
+
+  @Test
+  void metricSemanticContextReachesJsonWithoutChangingConceptMarkdown() throws Exception {
+    final Metric related =
+        post("metrics", new CreateMetric().withName("related_" + suffix), Metric.class);
+    final Metric semantic =
+        post(
+            "metrics",
+            new CreateMetric()
+                .withName("semantic_" + suffix)
+                .withMetricExpression(new MetricExpression().withCode(EXPRESSION))
+                .withDimensions(
+                    List.of(new MetricDimension().withName("region").withExpression("region_code")))
+                .withMeasures(
+                    List.of(new MetricMeasure().withName("amount_cents").withAggregation("sum")))
+                .withFilters(
+                    List.of(
+                        new MetricFilter().withWhere("status = 'paid'"),
+                        new MetricFilter().withWhere("amount_cents > 0"),
+                        new MetricFilter().withWhere(" ")))
+                .withRelatedMetrics(List.of(related.getFullyQualifiedName())),
+            Metric.class);
+    final JsonNode context = metricContext(semantic);
+    final JsonNode generic = context.at("/assetContext/generic");
+    assertThat(generic.path("definition").asText()).isEqualTo(EXPRESSION);
+    assertThat(generic.at("/dimensions/0/name").asText()).isEqualTo("region");
+    assertThat(generic.at("/dimensions/0/expression").asText()).isEqualTo("region_code");
+    assertThat(generic.at("/measures/0/aggregation").asText()).isEqualTo("sum");
+    assertThat(generic.path("filters"))
+        .isEqualTo(OBJECT_MAPPER.valueToTree(List.of("status = 'paid'", "amount_cents > 0")));
+    assertThat(generic.path("relatedMetrics"))
+        .isEqualTo(OBJECT_MAPPER.valueToTree(List.of(related.getFullyQualifiedName())));
+
+    final JsonNode response =
+        executeMcpRequest(
+            McpTestUtils.createToolCallRequest(
+                "get_concept_context",
+                Map.of(
+                    "entityType",
+                    "metric",
+                    "fqn",
+                    semantic.getFullyQualifiedName(),
+                    "format",
+                    "json")));
+    final JsonNode mcpContext =
+        OBJECT_MAPPER.readTree(response.at("/result/content/0/text").asText());
+    assertThat(mcpContext.at("/assetContext/generic")).isEqualTo(generic);
+    final String markdown =
+        getResponse("metrics/name/" + semantic.getFullyQualifiedName() + "/context", authToken)
+            .body();
+    assertThat(markdown)
+        .doesNotContain("Dimensions", "Measures", "region_code")
+        .contains("(status = 'paid')\nAND (amount_cents > 0)");
+  }
+
+  @Test
+  void boundedJsonDoesNotSpendTheMarkdownKnowledgeBudget() throws Exception {
+    final String tail = "END_RELATED_DEFINITION";
+    final Metric bounded = createMetricWithOversizedSemantics(tail);
+    assertMetricSemanticBudget(bounded);
+    assertRestMarkdownKeepsRelatedDefinition(bounded, tail);
+    assertMcpMarkdownKeepsRelatedDefinition(bounded, tail);
+  }
+
+  private static Metric createMetricWithOversizedSemantics(final String tail) throws Exception {
+    final Metric related = createRelatedMetricWithDefinitionTail(tail);
+    return post(
+        "metrics",
+        new CreateMetric()
+            .withName("bounded_" + suffix)
+            .withMetricExpression(new MetricExpression().withCode(EXPRESSION))
+            .withDimensions(oversizedMetricDimensions())
+            .withRelatedMetrics(List.of(related.getFullyQualifiedName())),
+        Metric.class);
+  }
+
+  private static Metric createRelatedMetricWithDefinitionTail(final String tail) throws Exception {
+    return post(
+        "metrics",
+        new CreateMetric()
+            .withName("bounded_related_" + suffix)
+            .withDescription("Related metric grounding. ".repeat(40) + tail),
+        Metric.class);
+  }
+
+  private static List<MetricDimension> oversizedMetricDimensions() {
+    return IntStream.range(0, 60)
+        .mapToObj(
+            (final var index) ->
+                new MetricDimension()
+                    .withName("region_" + index + "_" + "x".repeat(90))
+                    .withExpression("COALESCE(region_code, 'unknown')")
+                    .withDescription("Dimension explanation. ".repeat(5)))
+        .toList();
+  }
+
+  private static void assertMetricSemanticBudget(final Metric bounded) throws Exception {
+    final JsonNode generic = metricContext(bounded).at("/assetContext/generic");
+    assertThat(generic.path("semanticFieldsTruncated").asBoolean()).isTrue();
+    assertThat(generic.path("dimensions").size()).isBetween(1, 50);
+    final ObjectNode semanticFields = generic.deepCopy();
+    semanticFields.remove(List.of("fields", "definition", "sourceAssets"));
+    assertThat(semanticFields.toString().length()).isLessThanOrEqualTo(8000);
+  }
+
+  private static void assertRestMarkdownKeepsRelatedDefinition(
+      final Metric bounded, final String tail) throws Exception {
+    final HttpResponse<String> rest =
+        getResponse("metrics/name/" + bounded.getFullyQualifiedName() + "/context", authToken);
+    assertThat(rest.statusCode()).isEqualTo(200);
+    assertThat(rest.body()).contains(tail).doesNotContain("Dimensions");
+  }
+
+  private void assertMcpMarkdownKeepsRelatedDefinition(final Metric bounded, final String tail)
+      throws Exception {
+    for (final Map<String, Object> request :
+        List.of(conceptMarkdownRequest(bounded), entityDetailsMarkdownRequest(bounded))) {
+      assertMcpMarkdownContainsDefinition(request, tail);
+    }
+  }
+
+  private static Map<String, Object> conceptMarkdownRequest(final Metric bounded) {
+    return McpTestUtils.createToolCallRequest(
+        "get_concept_context",
+        Map.of("entityType", "metric", "fqn", bounded.getFullyQualifiedName()));
+  }
+
+  private static Map<String, Object> entityDetailsMarkdownRequest(final Metric bounded) {
+    return McpTestUtils.createToolCallRequest(
+        "get_entity_details",
+        Map.of(
+            "entityType",
+            "metric",
+            "fqn",
+            bounded.getFullyQualifiedName(),
+            "include",
+            List.of("context")));
+  }
+
+  private void assertMcpMarkdownContainsDefinition(
+      final Map<String, Object> request, final String tail) throws Exception {
+    final JsonNode response = executeMcpRequest(request);
+    assertThat(response.at("/result/isError").asBoolean(false)).isFalse();
+    final JsonNode body = OBJECT_MAPPER.readTree(response.at("/result/content/0/text").asText());
+    final JsonNode markdown =
+        body.has("context") ? body.at("/context/content") : body.path("content");
+    assertThat(markdown.isTextual()).isTrue();
+    assertThat(markdown.asText()).contains(tail).doesNotContain("Dimensions");
   }
 
   @Test

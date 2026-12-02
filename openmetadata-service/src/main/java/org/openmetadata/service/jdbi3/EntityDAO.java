@@ -41,6 +41,7 @@ import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -262,6 +263,40 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     }
     String prefixPattern = FullyQualifiedName.buildHash(oldPrefix) + ".%";
     return listIdFqnByPrefixHash(getTableName(), getNameHashColumn(), prefixPattern);
+  }
+
+  @SqlQuery(
+      "SELECT e.id FROM <table> e WHERE e.<nameHashColumn> LIKE :prefix AND ("
+          + "EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.fromId = e.id AND r.relation = :relation) "
+          + "OR EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.toId = e.id AND r.relation = :relation)) "
+          + "LIMIT :limit")
+  List<String> listIdsInRelationByPrefixHash(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("relation") int relation,
+      @Bind("limit") int limit);
+
+  /**
+   * Ids of up to {@code limit} descendants of {@code fqn} that are an end of a lineage edge, deleted
+   * ones included as lineage keeps them. Empty for a type whose name-hash column is not {@code
+   * fqnHash}: such a type has no FQN parent.
+   */
+  default List<UUID> listDescendantIdsWithLineage(String fqn, int limit) {
+    if (!getNameHashColumn().equals("fqnHash")) {
+      return List.of();
+    }
+    return listIdsInRelationByPrefixHash(
+            getTableName(),
+            getNameHashColumn(),
+            FullyQualifiedName.buildHash(fqn) + ".%",
+            Relationship.UPSTREAM.ordinal(),
+            limit)
+        .stream()
+        .map(UUID::fromString)
+        .toList();
   }
 
   /**
@@ -674,6 +709,11 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // field, which exhausts sort_buffer_size and throws ER_OUT_OF_SORTMEMORY ("Out of sort memory")
   // on wide entities (e.g. table_entity with many columns) once a single sort row exceeds the
   // buffer. See idx_<table>_name_id and #28888.
+  // PostgreSQL takes the cursor as a row value, which becomes an index bound on (name, id), so a
+  // page starts at the cursor instead of walking the index from the first row. MySQL keeps the OR
+  // form, which it range-scans; behind another predicate a row value only uses the index prefix
+  // (MySQL manual, "Row Constructor Expression Optimization").
+  // Recorded in ADR:2026-11-03-entity-list-cursors-are-row-values-on-postgres-only.
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> "
@@ -690,7 +730,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
           "SELECT <table>.json FROM <table> "
               + "INNER JOIN ("
               + "SELECT <table>.id FROM <table> <postgresCond> AND "
-              + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
+              + "(<table>.name, <table>.id) < (:beforeName, :beforeId) "
               + "ORDER BY <table>.name DESC,<table>.id DESC "
               + "LIMIT :limit"
               + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
@@ -721,7 +761,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
           "SELECT <table>.json FROM <table> "
               + "INNER JOIN ("
               + "SELECT <table>.id FROM <table> <postgresCond> AND "
-              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
               + "ORDER BY <table>.name,<table>.id "
               + "LIMIT :limit"
               + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
@@ -756,7 +796,9 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // Deferred join (see listBefore/listAfter above): resolve the cursor page index-only on (name,
   // id) in the derived table (groupBy collapses any JOIN fan-out to one id per row), then fetch
   // json by primary key for only the paged rows so the json blob never enters the filesort. Callers
-  // must group on the (name, id) key, not on <table>.json.
+  // must group on the (name, id) key, not on <table>.json. PostgreSQL keeps the OR cursor here: the
+  // GROUP BY reduces to the primary key, so the page is hashed and sorted rather than read in
+  // (name, id) index order, and a row-value cursor gains little.
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> "
@@ -826,15 +868,28 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // Deferred join (see the ConnectionAware listBefore/listAfter above): resolve the cursor page
   // index-only on (name, id), then fetch json by primary key for only the :limit paged rows so the
   // ORDER BY ... LIMIT filesort never materializes the json blob and cannot exhaust sort memory.
-  @SqlQuery(
-      "SELECT <table>.json FROM <table> "
-          + "INNER JOIN ("
-          + "SELECT <table>.id FROM <table> <cond> AND "
-          + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
-          + "ORDER BY <table>.name DESC, <table>.id DESC "
-          + "LIMIT :limit"
-          + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
-          + "ORDER BY <table>.name,<table>.id")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
+              + "ORDER BY <table>.name DESC, <table>.id DESC "
+              + "LIMIT :limit"
+              + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) < (:beforeName, :beforeId) "
+              + "ORDER BY <table>.name DESC, <table>.id DESC "
+              + "LIMIT :limit"
+              + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = POSTGRES)
   List<String> listBefore(
       @Define("table") String table,
       @BindMap Map<String, ?> params,
@@ -843,15 +898,28 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("beforeName") String beforeName,
       @Bind("beforeId") String beforeId);
 
-  @SqlQuery(
-      "SELECT <table>.json FROM <table> "
-          + "INNER JOIN ("
-          + "SELECT <table>.id FROM <table> <cond> AND "
-          + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
-          + "ORDER BY <table>.name,<table>.id "
-          + "LIMIT :limit"
-          + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
-          + "ORDER BY <table>.name,<table>.id")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY <table>.name,<table>.id "
+              + "LIMIT :limit"
+              + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY <table>.name,<table>.id "
+              + "LIMIT :limit"
+              + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = POSTGRES)
   List<String> listAfter(
       @Define("table") String table,
       @BindMap Map<String, ?> params,
@@ -1008,8 +1076,20 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @SqlUpdate("DELETE FROM <table> WHERE id = :id")
   int delete(@Define("table") String table, @BindUUID("id") UUID id);
 
-  @SqlUpdate("DELETE FROM <table> WHERE id IN (<ids>)")
-  int deleteByIds(@Define("table") String table, @BindList("ids") List<String> ids);
+  // MySQL plans a full scan when its statistics are stale, as right after a bulk load, and under
+  // REPEATABLE READ that scan next-key locks the rows of a concurrent bulk delete, which holds them
+  // from its own earlier statements while this one holds theirs. The hint pins the primary-key
+  // range so only the rows being deleted are locked. PostgreSQL reads the hint as a comment, and
+  // JDBI does not expand <table> inside a comment, so the hint is defined whole.
+  @SqlUpdate("DELETE <primaryKeyHint> FROM <table> WHERE id IN (<ids>)")
+  int deleteByIds(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  private String primaryKeyHint() {
+    return "/*+ INDEX(" + getTableName() + " PRIMARY) */";
+  }
 
   default int deleteByIds(List<UUID> ids) {
     if (ids == null || ids.isEmpty()) {
@@ -1018,12 +1098,12 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     List<String> stringIds = ids.stream().map(UUID::toString).toList();
     int maxChunkSize = MAX_IN_LIST_CHUNK_SIZE;
     if (stringIds.size() <= maxChunkSize) {
-      return deleteByIds(getTableName(), stringIds);
+      return deleteByIds(getTableName(), primaryKeyHint(), stringIds);
     }
     int deleted = 0;
     for (int i = 0; i < stringIds.size(); i += maxChunkSize) {
       List<String> chunk = stringIds.subList(i, Math.min(i + maxChunkSize, stringIds.size()));
-      deleted += deleteByIds(getTableName(), chunk);
+      deleted += deleteByIds(getTableName(), primaryKeyHint(), chunk);
     }
     return deleted;
   }

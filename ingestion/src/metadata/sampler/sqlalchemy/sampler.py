@@ -17,12 +17,12 @@ import hashlib
 from collections.abc import Callable
 from typing import Any, cast
 
-from sqlalchemy import Column, inspect, select, text
-from sqlalchemy.engine import Dialect
+from sqlalchemy import Column, false, inspect, select, text
+from sqlalchemy.engine import Dialect, Engine
 from sqlalchemy.orm import Query
 from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.schema import Table
-from sqlalchemy.sql.selectable import TableSample
+from sqlalchemy.sql.selectable import CTE, TableSample
 from sqlalchemy.sql.sqltypes import Enum
 
 from metadata.generated.schema.entity.data.table import (
@@ -54,6 +54,7 @@ from metadata.utils.ssl_manager import get_ssl_connection
 logger = profiler_interface_registry_logger()
 
 RANDOM_LABEL = "random"
+ORIGINAL_COLUMN_NAME = "openmetadata_original_column_name"
 
 # Default maximum number of elements to extract from array columns to prevent OOM
 DEFAULT_MAX_ARRAY_ELEMENTS = 10
@@ -87,7 +88,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         db_config = kwargs.get("config") or DatabaseSamplerConfig()
-        self.connection = get_ssl_connection(self.service_connection_config)
+        shared_connection = kwargs.get("connection")
+        # A caller sampling many tables passes one engine for all of them and disposes it
+        # itself; disposing it here would open a new warehouse session for every table.
+        # A subclass replacing self.connection sets _owns_connection = True (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database).
+        self._owns_connection = shared_connection is None
+        self.connection = shared_connection or self.build_connection(self.service_connection_config)
         self.include_columns: list[ColumnProfilerConfig] = db_config.include_columns or []
         self.exclude_columns: list[str] = db_config.exclude_columns or []
         self.partition_details: PartitionProfilerConfig | None = db_config.partition_details
@@ -95,6 +101,10 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         self.processing_engine = db_config.processing_engine
         self._table = self.build_table_orm(self.entity, self.service_connection_config, self.ometa_client)
         self.session_factory = create_and_bind_thread_safe_session(self.connection)
+
+    @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Engine:
+        return get_ssl_connection(service_connection_config)
 
     def _get_excluded_columns(self) -> set[str]:
         if self.exclude_columns:
@@ -278,7 +288,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             )
             return query.limit(static.profileSample if static else None).cte(f"{self.get_sampler_table_name()}_rnd")
 
-    def get_dataset(self, column=None, **__) -> type | AliasedClass:
+    def get_dataset(self, column=None, **__) -> type | AliasedClass | CTE:
         """
         Either return a sampled CTE of table, or
         the full table if no sampling is required.
@@ -312,8 +322,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         else:
             # we can't directly use columns as it is bound to self.raw_dataset and not the rnd table.
             # If we use it, it will result in a cross join between self.raw_dataset and rnd table
-            names = [col.name for col in columns]
-            sqa_columns = [col for col in inspect(ds).c if col.name != RANDOM_LABEL and col.name in names]
+            requested_names = {col.name for col in columns}
+            sqa_columns = [
+                col
+                for col in inspect(ds, raiseerr=True).c
+                if col.name != RANDOM_LABEL and col.info.get(ORIGINAL_COLUMN_NAME, col.name) in requested_names
+            ]
 
         with self.session_factory() as client:
             # Handle array columns with special query modification
@@ -347,7 +361,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         if self.partition_details and not sqa_sample:
             self._warn_empty_partition()
         return TableData(
-            columns=[column.name for column in sqa_columns],
+            columns=[column.info.get(ORIGINAL_COLUMN_NAME, column.name) for column in sqa_columns],
             rows=processed_rows,
         )
 
@@ -471,12 +485,63 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         Build the CTE using Core select() so it does not require an active Session.
         """
         self.partition_details = cast(PartitionProfilerConfig, self.partition_details)  # noqa: TC006
+        raw_dataset = self.raw_dataset
+        assert raw_dataset is not None
+        raw_table = raw_dataset.__table__
         partition_filter = build_partition_predicate(
             self.partition_details,
-            self.raw_dataset.__table__.c,
+            raw_table.c,
         )
-        stmt = select(self.raw_dataset).where(partition_filter)
-        return stmt.cte(f"{self.get_sampler_table_name()}_partitioned")
+        if partition_filter is None:
+            partition_filter = false()
+        cte_name = f"{self.get_sampler_table_name()}_partitioned"
+
+        column_names = [column.name for column in raw_table.c]
+        safe_names = []
+        used_names = {
+            column.name for column in raw_table.c if self._partition_cte_column_name(column.name) == column.name
+        }
+        for column in raw_table.c:
+            safe_name = self._partition_cte_column_name(column.name)
+            if safe_name != column.name:
+                base_name = safe_name
+                suffix = 1
+                while safe_name in used_names:
+                    safe_name = f"{base_name}_{suffix}"
+                    suffix += 1
+            used_names.add(safe_name)
+            safe_names.append(safe_name)
+
+        if column_names == safe_names:
+            stmt = select(raw_dataset).where(partition_filter)
+            return stmt.cte(cte_name)
+
+        inner_columns = []
+        for column, safe_name in zip(raw_table.c, safe_names, strict=True):
+            if column.name == safe_name:
+                inner_columns.append(column)
+                continue
+
+            safe_column = column.label(safe_name)
+            # Keep the profiler's logical key while giving the CTE the
+            # connector-specific alias it needs.
+            safe_column.key = column.key
+            inner_columns.append(safe_column)
+
+        cte = select(*inner_columns).where(partition_filter).cte(cte_name)
+        for column, logical_name in zip(cte.c, column_names, strict=True):
+            column.key = logical_name
+            if column.name != logical_name:
+                column.info[ORIGINAL_COLUMN_NAME] = logical_name
+        return cte
+
+    def _partition_cte_column_name(self, column_name: str) -> str:
+        """Return the CTE label for a physical column name.
+
+        Connectors can override this hook when their SQL dialect requires a
+        transformed identifier. The shared sampler preserves physical names.
+        """
+        return column_name
 
     def get_partitioned_query(self, query=None) -> Query:
         """Return the partitioned query"""
@@ -496,11 +561,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         return list(inspect(self.raw_dataset).c)
 
     def close(self):
-        """Close the connection"""
-        try:
-            self.connection.pool.dispose()
-        except Exception as e:
-            logger.warning(f"Error disposing connection pool: {e}")
+        """Dispose the engine only if this sampler built it (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database)."""
+        if self._owns_connection:
+            try:
+                self.connection.pool.dispose()
+            except Exception as e:
+                logger.warning(f"Error disposing connection pool: {e}")
 
     def __del__(self):
         """Destructor to ensure cleanup when object is garbage collected"""

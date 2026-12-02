@@ -13,11 +13,10 @@
 Source connection handler
 """
 
-from copy import deepcopy
-
 from confluent_kafka import Consumer, KafkaException
 from confluent_kafka.admin import AdminClient
 from confluent_kafka.schema_registry.schema_registry_client import SchemaRegistryClient
+from pydantic import BaseModel
 
 from metadata.generated.schema.entity.automations.workflow import (
     Workflow as AutomationWorkflow,
@@ -33,11 +32,9 @@ from metadata.generated.schema.entity.services.connections.testConnectionResult 
 )
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.test_connections import test_connection_steps
+from metadata.ingestion.models.custom_pydantic import SECRET, resolve_secret_reference
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils.constants import THREE_MIN
-from metadata.utils.logger import ingestion_logger
-
-logger = ingestion_logger()
 
 
 class InvalidKafkaCreds(Exception):  # noqa: N818
@@ -57,6 +54,30 @@ TIMEOUT_SECONDS = 10
 
 # librdkafka rejects nothing, so consumer-only keys would silently ride along.
 CONSUMER_ONLY_CONFIG_KEYS = ("group.id", "enable.auto.commit", "auto.offset.reset")
+
+
+def client_config(config: BaseModel | None) -> dict:
+    """consumerConfig/schemaRegistryConfig as the flat dict librdkafka takes: declared keys
+    (`sasl.password`) under their dotted names next to the free-form entries, with secrets left
+    as stored - `secret:` references are resolved separately."""
+    if config is None:
+        return {}
+    return config.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def _resolve_secret_values(config: dict) -> dict:
+    """consumerConfig/schemaRegistryConfig entries are encrypted per entry on the server.
+    With an external secrets manager the API hands the client `secret:` references, for the
+    declared keys and the free-form entries alike, so resolve them here before the dict reaches
+    librdkafka. An entry whose secret holds a cleared credential is left out, as the server
+    leaves out a cleared entry."""
+    resolved = {}
+    for key, value in config.items():
+        is_reference = isinstance(value, str) and value.startswith(SECRET)
+        resolved_value = resolve_secret_reference(value) if is_reference else value
+        if resolved_value is not None:
+            resolved[key] = resolved_value
+    return resolved
 
 
 class KafkaClient:
@@ -84,8 +105,8 @@ def get_connection(connection: KafkaConnectionConfig | RedpandaConnection) -> Ka
     """
     Create connection
     """
-    consumer_config = deepcopy(connection.consumerConfig) or {}
-    schema_registry_config = deepcopy(connection.schemaRegistryConfig) or {}
+    consumer_config = _resolve_secret_values(client_config(connection.consumerConfig))
+    schema_registry_config = _resolve_secret_values(client_config(connection.schemaRegistryConfig))
 
     if connection.saslUsername or connection.saslPassword or connection.saslMechanism:
         if connection.saslUsername:
@@ -95,7 +116,7 @@ def get_connection(connection: KafkaConnectionConfig | RedpandaConnection) -> Ka
         if connection.saslMechanism:
             consumer_config["sasl.mechanism"] = connection.saslMechanism.value
 
-        if connection.consumerConfig.get("security.protocol") is None and connection.securityProtocol:
+        if consumer_config.get("security.protocol") is None and connection.securityProtocol:
             consumer_config["security.protocol"] = connection.securityProtocol.value
 
     if connection.basicAuthUserInfo:

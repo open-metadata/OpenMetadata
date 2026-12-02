@@ -152,6 +152,32 @@ const LARGE_OPTIONS: SelectItemType[] = Array.from(
   (_, index) => ({ id: `value-${index}`, label: `Value ${index}` })
 );
 
+describe('Autocomplete – search text after a pick', () => {
+  it('tells the caller the search is empty again once an option is picked', async () => {
+    const onSearchChange = vi.fn();
+    render(
+      <Autocomplete
+        multiple
+        items={OPTIONS}
+        placeholder="Select"
+        selectedItems={[]}
+        onSearchChange={onSearchChange}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.type(screen.getByRole('combobox'), 'PI');
+    await userEvent.click(await screen.findByRole('option', { name: 'PII' }));
+
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(onSearchChange).toHaveBeenLastCalledWith('');
+  });
+});
+
 describe('Autocomplete – large option lists', () => {
   it('filters the full list and inserts a match', async () => {
     const onItemInserted = vi.fn();
@@ -646,5 +672,51 @@ describe('Autocomplete – searching the +N view', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Tag C' }));
 
     expect(onItemCleared).toHaveBeenCalledWith('c');
+  });
+});
+
+describe('Autocomplete – creatable tag field without a dropdown', () => {
+  const renderTagField = () =>
+    render(
+      <>
+        <Autocomplete
+          allowsCreation
+          hideDropdown
+          multiple
+          aria-label="Identities"
+          items={[]}
+          selectedItems={[]}
+          onCreateItem={vi.fn()}>
+          {(item) => (
+            <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
+          )}
+        </Autocomplete>
+        <input aria-label="Next field" />
+      </>
+    );
+
+  // An open combobox aria-hides the rest of the page even with no listbox to
+  // show. If that open lands after focus has moved on, nothing closes it and
+  // the next field stays hidden from assistive tech and role queries.
+  it('never opens, so the rest of the page stays exposed', async () => {
+    const user = userEvent.setup();
+    renderTagField();
+    const input = screen.getByRole('combobox', { name: 'Identities' });
+
+    await user.click(input);
+    await user.type(input, 'test_1{Enter}');
+    await user.keyboard('{ArrowDown}');
+
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.getByRole('textbox', { name: 'Next field' })
+    ).toBeInTheDocument();
+
+    await user.tab();
+
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.getByRole('textbox', { name: 'Next field' })
+    ).toBeInTheDocument();
   });
 });

@@ -40,6 +40,12 @@ class BigQuerySampler(SQASampler):
     run the query in the whole table.
     """
 
+    def _partition_cte_column_name(self, column_name: str) -> str:
+        """Prefix digit-leading names so BigQuery can reference CTE columns."""
+        if column_name and column_name[0].isdigit():
+            return f"_{column_name}"
+        return column_name
+
     def __init__(self, *args, **kwargs):
         table_type = kwargs.pop("table_type", None)
         super().__init__(*args, **kwargs)
@@ -52,6 +58,7 @@ class BigQuerySampler(SQASampler):
         if hasattr(connection_config.credentials.gcpConfig, "projectId") and self.entity.database:  # pyright: ignore[reportAttributeAccessIssue]
             connection_config.credentials.gcpConfig.projectId = SingleProjectId(root=self.entity.database.name)  # pyright: ignore[reportAttributeAccessIssue]
             self.connection = get_ssl_connection(connection_config)
+            self._owns_connection = True
 
         self.session_factory = create_and_bind_thread_safe_session(self.connection)
 
