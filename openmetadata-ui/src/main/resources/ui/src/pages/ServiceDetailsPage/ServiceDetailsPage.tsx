@@ -56,11 +56,11 @@ import ServiceSectionCard from '../../components/Settings/Services/ServiceSectio
 import {
   INITIAL_PAGING_VALUE,
   INITIAL_TABLE_FILTERS,
+  LEGACY_INGESTIONS_TAB,
   pagingObject,
 } from '../../constants/constants';
 import { SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME } from '../../constants/ServiceInsightsTab.constants';
 import {
-  LEGACY_INGESTIONS_TAB,
   OPEN_METADATA,
   SERVICE_INGESTION_PIPELINE_TYPES,
 } from '../../constants/Services.constant';
