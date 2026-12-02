@@ -318,7 +318,7 @@
     "prosemirror-state": "1.4.4",
     "prosemirror-transform": "1.12.4",
     "prosemirror-view": "1.42.6",
-    "ws": "8.21.1",
+    "ws": "8.23.0",
     "micromatch": "4.0.8",
     "**/@swagger-api/apidom-reference/minimatch": "11.0.9",
     "**/eslint-plugin-sonarjs/minimatch": "11.0.9",
