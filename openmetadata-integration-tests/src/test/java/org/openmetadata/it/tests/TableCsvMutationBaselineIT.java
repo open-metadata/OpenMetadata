@@ -268,6 +268,11 @@ public class TableCsvMutationBaselineIT {
       assertTrue(dao.findParentLocks(lock.getEntityFqn() + "_unrelated").isEmpty());
       assertEquals(List.of(lock.getId()), lockIds(dao.findByFqnPrefix(lock.getEntityFqn())));
       assertTrue(dao.findByFqnPrefix(loadedOriginal.getFullyQualifiedName()).isEmpty());
+      dao.deleteByEntity(lockedParent.getId(), Entity.DATABASE_SCHEMA);
+      assertNull(dao.findByEntity(lockedParent.getId(), Entity.DATABASE_SCHEMA));
+      dao.insert(lock);
+      assertEquals(
+          lock.getId(), dao.findByEntity(lockedParent.getId(), Entity.DATABASE_SCHEMA).getId());
     }
 
     private List<UUID> lockIds(List<DeletionLock> locks) {

@@ -12,6 +12,7 @@ import org.jdbi.v3.sqlobject.customizer.BindBean;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.util.jdbi.BindUUID;
 
 /**
@@ -25,18 +26,33 @@ public interface DeletionLockDAO {
     insertRow(lock, lock.getId(), lock.getEntityId());
   }
 
-  @SqlUpdate(
-      "INSERT INTO entity_deletion_lock (id, entityId, entityType, entityFqn, lockType, "
-          + "lockedBy, lockedAt, expectedCompletion, deletionScope, metadata) "
-          + "VALUES (:id, :entityId, :lock.entityType, :lock.entityFqn, :lock.lockType, "
-          + ":lock.lockedBy, :lock.lockedAt, :lock.expectedCompletion, :lock.deletionScope, :lock.metadata)")
+  @ConnectionAwareSqlUpdate(
+      value =
+          "INSERT INTO entity_deletion_lock (id, entityId, entityType, entityFqn, lockType, "
+              + "lockedBy, lockedAt, expectedCompletion, deletionScope, metadata) "
+              + "VALUES (:id, :entityId, :lock.entityType, :lock.entityFqn, :lock.lockType, "
+              + ":lock.lockedBy, :lock.lockedAt, :lock.expectedCompletion, :lock.deletionScope, :lock.metadata)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "INSERT INTO entity_deletion_lock (id, entityId, entityType, entityFqn, lockType, "
+              + "lockedBy, lockedAt, expectedCompletion, deletionScope, metadata) "
+              + "VALUES (CAST(:id AS UUID), CAST(:entityId AS UUID), :lock.entityType, :lock.entityFqn, :lock.lockType, "
+              + ":lock.lockedBy, :lock.lockedAt, :lock.expectedCompletion, :lock.deletionScope, :lock.metadata)",
+      connectionType = POSTGRES)
   void insertRow(
       @BindBean("lock") DeletionLock lock,
       @BindUUID("id") UUID id,
       @BindUUID("entityId") UUID entityId);
 
-  @SqlQuery(
-      "SELECT * FROM entity_deletion_lock WHERE entityId = :entityId AND entityType = :entityType")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT * FROM entity_deletion_lock WHERE entityId = :entityId AND entityType = :entityType",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT * FROM entity_deletion_lock WHERE entityId = CAST(:entityId AS UUID) AND entityType = :entityType",
+      connectionType = POSTGRES)
   DeletionLock findByEntity(
       @BindUUID("entityId") UUID entityId, @Bind("entityType") String entityType);
 
@@ -65,11 +81,22 @@ public interface DeletionLockDAO {
   @SqlQuery("SELECT * FROM entity_deletion_lock WHERE lockedAt < :staleTime")
   List<DeletionLock> findStaleLocks(@Bind("staleTime") Instant staleTime);
 
-  @SqlUpdate("DELETE FROM entity_deletion_lock WHERE id = :id")
+  @ConnectionAwareSqlUpdate(
+      value = "DELETE FROM entity_deletion_lock WHERE id = :id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value = "DELETE FROM entity_deletion_lock WHERE id = CAST(:id AS UUID)",
+      connectionType = POSTGRES)
   void delete(@BindUUID("id") UUID id);
 
-  @SqlUpdate(
-      "DELETE FROM entity_deletion_lock WHERE entityId = :entityId AND entityType = :entityType")
+  @ConnectionAwareSqlUpdate(
+      value =
+          "DELETE FROM entity_deletion_lock WHERE entityId = :entityId AND entityType = :entityType",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "DELETE FROM entity_deletion_lock WHERE entityId = CAST(:entityId AS UUID) AND entityType = :entityType",
+      connectionType = POSTGRES)
   void deleteByEntity(@BindUUID("entityId") UUID entityId, @Bind("entityType") String entityType);
 
   @SqlUpdate("DELETE FROM entity_deletion_lock WHERE lockedAt < :staleTime")
