@@ -11,6 +11,7 @@
 """Classification availability must fail the workflow after sampling drains."""
 
 import json
+import logging
 from copy import deepcopy
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -26,6 +27,7 @@ from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificati
     DatabaseServiceAutoClassificationPipeline,
 )
 from metadata.generated.schema.metadataIngestion.workflow import (
+    LogLevels,
     OpenMetadataWorkflowConfig,
     SourceConfig,
     WorkflowConfig,
@@ -37,6 +39,7 @@ from metadata.pii.base_processor import AutoClassificationProcessor, Unavailable
 from metadata.pii.model_loading import ClassificationModelLoadError
 from metadata.sampler.models import SamplerResponse
 from metadata.workflow.classification import AutoClassificationWorkflow
+from metadata.workflow.profiler import ProfilerWorkflow
 from metadata.workflow.workflow_status_mixin import WorkflowResultStatus
 
 config = OpenMetadataWorkflowConfig(
@@ -111,6 +114,31 @@ class UnavailableWorkflow(AutoClassificationWorkflow):
             ClassificationModelLoadError("en_core_web_md", "en", "en", "local_load"),
         )
         self.steps = (processor, RecordingSink())
+
+
+@pytest.mark.parametrize("level", [LogLevels.DEBUG, LogLevels.INFO])
+def test_workflow_stage_logging_follows_actual_debug_config_and_scope(caplog, level):
+    workflow_config = deepcopy(config)
+    workflow_config.workflowConfig.loggerLevel = level
+    with caplog.at_level(logging.DEBUG, logger="metadata"):
+        workflow = WiredWorkflow(config=workflow_config)
+        try:
+            workflow.source.count = 2
+            workflow.execute_internal()
+            assert len(workflow.steps[-1].received) == 2
+            emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
+            stages = [message.split(" stage=", 1)[1].split()[0] for message in emitted]
+            expected = ["source_connection", "source_connection", "classifier_setup", "classifier_setup"] + [
+                "asset_classification"
+            ] * 4
+            assert stages == (expected if level is LogLevels.DEBUG else [])
+            caplog.clear()
+            # The ordinary profiler's inherited executor uses the same steps without opting in.
+            ProfilerWorkflow.execute_internal(workflow)
+            assert len(workflow.steps[-1].received) == 4
+            assert not any(r.getMessage().startswith("auto_classification.stage") for r in caplog.records)
+        finally:
+            workflow.stop()
 
 
 @pytest.mark.parametrize("threshold", [0, 80, 100])
