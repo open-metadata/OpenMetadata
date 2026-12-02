@@ -85,9 +85,11 @@ const ROUTE_BEYOND_BOOT_BYTES = {
   // 1572472 bytes, 183 chunks.
   'src/pages/UserPage/UserPage.component.tsx': 1650 * 1024,
 };
-// Libraries too heavy for any page that does not need them up front: only the
-// pages listed may load them through static imports; every other page must
-// reach them behind React.lazy / import(). Measured, so an entry that stops
+// Libraries too heavy for any page that does not need them up front: of the
+// lazy page chunks under src/pages/, only those listed may load them through
+// static imports; every other page must reach them behind React.lazy /
+// import(). Lazy components outside src/pages/ are not checked: many are the
+// lazy boundary around the library itself. Measured, so an entry that stops
 // matching fails too and the list only shrinks. ServiceDetailsPage,
 // ServicesPage, OmHealthPage and TestSuiteDetailsPage still load the log
 // viewer eagerly through the ingestion-run and agent log modals.

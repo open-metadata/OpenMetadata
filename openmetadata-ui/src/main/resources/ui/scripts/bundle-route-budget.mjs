@@ -135,8 +135,8 @@ export const checkRouteBudgets = (graph, budgets) => {
 };
 
 /**
- * Fails when a page outside a library's allowlist statically loads a chunk
- * holding that library, and when an allowlisted page no longer does (so the
+ * Fails when a page in `graph.pages` (the lazy page chunks under src/pages/)
+ * outside a library's allowlist statically loads a chunk holding that library, and when an allowlisted page no longer does (so the
  * allowlist only shrinks). `banned` maps a library label to the module path
  * fragment that identifies it and the page modules allowed to reach it.
  */

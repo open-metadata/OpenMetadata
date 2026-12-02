@@ -28,8 +28,10 @@ check, the next static import puts them back.
   fails `bundle:check` with its five largest chunks and the shortest static import chain from the
   page module to each.
 - tiptap, katex, `@react-awesome-query-builder`, echarts, `@melloware/react-logviewer` and
-  `emojibase-data` may be statically reached only from the pages listed for each; any other page
-  fails with the chain to the library. The lists are measured, and an entry that stops reaching its
+  `emojibase-data` may be statically reached only from the lazy page chunks under `src/pages/`
+  listed for each; any other such page fails with the chain to the library. Lazy components
+  outside `src/pages/` are not checked: many are the lazy boundary around the library itself, and
+  listing them would make the allowlist about 50 entries of noise. The lists are measured, and an entry that stops reaching its
   library fails too, so they only shrink.
 
 ## Consequences
