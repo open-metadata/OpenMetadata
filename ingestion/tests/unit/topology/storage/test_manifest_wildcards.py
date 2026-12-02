@@ -18,6 +18,8 @@ Covers the ``expand_entry`` / ``expand_entries`` helpers on
 pass through unchanged for backwards compatibility.
 """
 
+from unittest.mock import Mock
+
 import pytest
 
 from metadata.generated.schema.entity.data.table import DataType
@@ -115,6 +117,18 @@ class TestGlobExpansion:
         stub = _Stub([("other/file.parquet", 1)])
         entry = MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet")
         assert list(stub.expand_entry("bucket", entry)) == []
+
+    def test_truncated_glob_scan_marks_listing_incomplete(self, monkeypatch):
+        monkeypatch.setattr("metadata.ingestion.source.storage.storage_service.MAX_KEYS_PER_GLOB", 1)
+        stub = _Stub([("data/a/f.parquet", 1), ("data/b/f.parquet", 1)])
+        stub.expand_entries("bucket", [MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet")])
+        assert stub._listing_incomplete is True
+
+    def test_failed_glob_listing_marks_listing_incomplete(self):
+        stub = _Stub([])
+        stub.list_keys = Mock(side_effect=RuntimeError("403 Forbidden"))
+        assert stub.expand_entries("bucket", [MetadataEntry(dataPath="data/*", structureFormat="parquet")]) == []
+        assert stub._listing_incomplete is True
 
     def test_structure_format_auto_detected_from_extension(self):
         stub = _Stub([("data/us/file.csv", 10)])

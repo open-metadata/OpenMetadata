@@ -737,16 +737,18 @@ class TestGenerateStructuredContainersByDepth:
         assert results == []
 
     def test_listing_complete_runs_container_deletion(self):
-        """When no listing failed, deletion must delegate to the base step."""
+        """When no listing failed, containers missing from the run are deleted."""
         source = _make_s3_source()
         source._listing_incomplete = False
+        source.source_config.markDeletedContainers = True
+        source.metadata = Mock()
+        source.container_source_state = set()
         with patch(
-            "metadata.ingestion.source.storage.s3.metadata.StorageServiceSource.mark_containers_as_deleted"
-        ) as base:
-            base.return_value = iter([("deleted",)])
+            "metadata.ingestion.source.storage.storage_service.delete_entity_from_source",
+            return_value=iter([("deleted",)]),
+        ):
             source.mark_containers_as_deleted = S3Source.mark_containers_as_deleted.__get__(source)
             results = list(source.mark_containers_as_deleted())
-        base.assert_called_once()
         assert results == [("deleted",)]
 
 
