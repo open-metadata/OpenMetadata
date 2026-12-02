@@ -108,8 +108,11 @@ public class SubjectCache {
   private static final int DEFAULT_MAX_ENTRIES = 10000;
   static final Duration POLICIES_TTL = Duration.ofMinutes(2);
 
-  /** User contexts live this long when Redis pub/sub evicts them on every pod after a write. */
-  static final Duration USER_CONTEXT_TTL = Duration.ofMinutes(15);
+  /**
+   * Redis pub/sub evicts peers sooner, but only when the writing pod's Redis is up; this bounds how
+   * long any pod serves an old context. See ADR:2026-10-13-user-auth-context-expires-after-2-minutes
+   */
+  static final Duration USER_CONTEXT_TTL = Duration.ofMinutes(2);
 
   // Bumped whenever the compiled policy caches are dropped wholesale, which is what a policy-rule
   // or
@@ -149,28 +152,15 @@ public class SubjectCache {
 
   private SubjectCache() {}
 
-  /**
-   * Without Redis pub/sub a write evicts only the serving pod, so the TTL alone bounds how long
-   * peers serve the old context. See ADR:2026-10-13-user-auth-context-expires-after-2-minutes-without-redis
-   */
-  static final Duration USER_CONTEXT_TTL_WITHOUT_PUBSUB = Duration.ofMinutes(2);
-
-  static Duration userContextTtl(CacheInvalidationPubSub pubSub) {
-    return pubSub != null && pubSub.isRunning()
-        ? USER_CONTEXT_TTL
-        : USER_CONTEXT_TTL_WITHOUT_PUBSUB;
+  /** Rebuild auth caches with configured max entries; both keep their fixed 2-minute TTL. */
+  public static void initCaches(int maxEntries) {
+    USER_POLICIES_CACHE.resize(maxEntries);
+    USER_CONTEXT_CACHE.resize(maxEntries);
+    LOG.info("Auth caches initialized: maxEntries={}", maxEntries);
   }
 
-  /**
-   * Rebuild auth caches with configured max entries. Policies expire after 2 min; user contexts
-   * after {@link #userContextTtl}, as only Redis pub/sub evicts them on peer pods.
-   */
-  public static void initCaches(int maxEntries) {
-    Duration userContextTtl = userContextTtl(CacheBundle.getCacheInvalidationPubSub());
-    USER_POLICIES_CACHE.resize(maxEntries);
-    USER_CONTEXT_CACHE.resize(maxEntries, userContextTtl);
-    LOG.info(
-        "Auth caches initialized: maxEntries={}, userContextTtl={}", maxEntries, userContextTtl);
+  static Duration userContextExpiry() {
+    return USER_CONTEXT_CACHE.expireAfterWrite();
   }
 
   public static List<PolicyContext> getPolicies(String userName) {

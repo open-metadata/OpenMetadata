@@ -50,7 +50,7 @@ final class RevocableLoadingCache<V> {
   static final int SHARDS = 32;
   private static final int MAX_LOAD_ATTEMPTS = 3;
 
-  private volatile Duration expireAfterWrite;
+  private final Duration expireAfterWrite;
   private final Ticker ticker;
   private final Function<String, V> loader;
   private final Object swapLock = new Object();
@@ -120,13 +120,8 @@ final class RevocableLoadingCache<V> {
     }
   }
 
-  /** Resizes and changes the TTL; entries already cached are dropped with the old shards. */
-  void resize(int newMaxEntries, Duration newExpireAfterWrite) {
-    synchronized (swapLock) {
-      maxEntries = newMaxEntries;
-      expireAfterWrite = newExpireAfterWrite;
-      replaceAllShards();
-    }
+  Duration expireAfterWrite() {
+    return expireAfterWrite;
   }
 
   CacheStats stats() {

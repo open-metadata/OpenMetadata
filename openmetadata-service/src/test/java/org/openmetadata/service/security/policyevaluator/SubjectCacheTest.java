@@ -25,10 +25,12 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -41,6 +43,7 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -52,6 +55,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.PolicyRepository;
@@ -301,15 +305,19 @@ public class SubjectCacheTest {
   }
 
   @Test
-  void testUserContextExpiresSoonerUnlessRedisPubSubIsRunning() {
-    CacheInvalidationPubSub running = mock(CacheInvalidationPubSub.class);
-    Mockito.when(running.isRunning()).thenReturn(true);
-    CacheInvalidationPubSub failedToStart = mock(CacheInvalidationPubSub.class);
+  void testUserContextExpiresAfterTwoMinutesEvenWhenThisPodsRedisIsUp() {
+    // A peer whose Redis failed at start-up publishes nothing, so a healthy pod's TTL must not
+    // depend on its own Redis. This pub/sub reports itself up on every check.
+    CacheInvalidationPubSub up =
+        mock(
+            CacheInvalidationPubSub.class,
+            invocation -> invocation.getMethod().getReturnType() == boolean.class ? true : null);
+    try (MockedStatic<CacheBundle> bundle = mockStatic(CacheBundle.class)) {
+      bundle.when(CacheBundle::getCacheInvalidationPubSub).thenReturn(up);
+      SubjectCache.initCaches(10000);
+    }
 
-    assertEquals(SubjectCache.USER_CONTEXT_TTL, SubjectCache.userContextTtl(running));
-    assertEquals(SubjectCache.USER_CONTEXT_TTL_WITHOUT_PUBSUB, SubjectCache.userContextTtl(null));
-    assertEquals(
-        SubjectCache.USER_CONTEXT_TTL_WITHOUT_PUBSUB, SubjectCache.userContextTtl(failedToStart));
+    assertEquals(Duration.ofMinutes(2), SubjectCache.userContextExpiry());
   }
 
   @Test
