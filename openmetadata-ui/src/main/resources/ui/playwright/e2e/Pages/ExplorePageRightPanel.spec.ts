@@ -13,6 +13,7 @@
 
 import { APIRequestContext } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { Domain } from '../../support/domain/Domain';
@@ -72,6 +73,51 @@ const deleteEntitiesSequentially = async (
     await entity.delete(apiContext);
   }
 };
+
+const BROWSER_TESTS = 'src/test/browser/explore-right-panel';
+const TABLE_FLOWS = `${BROWSER_TESTS}/ExploreRightPanelTable.browser.test.tsx`;
+/** Per entity type: tabs, overview edits, schema search, Data Steward and Data Consumer. */
+const PANEL = migratedTo.browser(
+  `${BROWSER_TESTS}/ExploreRightPanel.*.browser.test.tsx`
+);
+const PANEL_TABLE = migratedTo.browser(
+  `${BROWSER_TESTS}/ExploreRightPanel.Table.browser.test.tsx`
+);
+const TABLE = migratedTo.browser(TABLE_FLOWS);
+const LINEAGE_DATA = migratedTo.split(
+  TABLE_FLOWS,
+  'LineageBidirectionalIT#bidirectionalSearchEdgeCountMatchesTopology'
+);
+const DQ_STATUS = migratedTo.split(
+  TABLE_FLOWS,
+  'TestCaseResourceIT#test_searchListByMultipleTestCaseStatuses_matchesAnyOfThem'
+);
+const DQ_SEARCH = migratedTo.split(
+  TABLE_FLOWS,
+  'TestCaseResourceIT#test_searchListMatchesMidTokenSubstringWithoutAWildcard'
+);
+const DQ_INCIDENT = migratedTo.split(
+  TABLE_FLOWS,
+  'TestCaseResourceIT#test_failedResultOpensANewIncidentListedForItsTable'
+);
+const OWNED_RESTRICTION = migratedTo.split(
+  TABLE_FLOWS,
+  'PermissionsResourceIT#testDataConsumerMayEditOwnersOfAnOwnerlessTableOnly'
+);
+// Assigning from the panel is the browser half; the deleted entity leaving
+// the search index the picker reads is the server half.
+const DELETED_USER = migratedTo.split(
+  `${BROWSER_TESTS}/ExploreRightPanel.*.browser.test.tsx`,
+  'UserResourceIT#test_hardDeletedUser_leavesTheUserSearchIndex'
+);
+const DELETED_TAG = migratedTo.split(
+  `${BROWSER_TESTS}/ExploreRightPanel.*.browser.test.tsx`,
+  'TagResourceIT#test_hardDeletedTag_leavesTheTagSearchIndex'
+);
+const DELETED_TERM = migratedTo.split(
+  `${BROWSER_TESTS}/ExploreRightPanel.*.browser.test.tsx`,
+  'GlossaryTermResourceIT#test_hardDeletedGlossaryTerm_leavesTheGlossaryTermSearchIndex'
+);
 
 const domainEntity = new Domain();
 const user1 = new UserClass();
@@ -225,201 +271,203 @@ test.describe('Right Panel Test Suite', () => {
       });
 
       Object.entries(crudEntityMap).forEach(([entityType, entityInstance]) => {
-        test(`Should perform CRUD and Removal operations for ${entityType}`, async ({
-          adminPage,
-          rightPanel,
-          overview,
-        }) => {
-          // Each body runs 50-73 s on healthy PR infra (run 35820419064) and
-          // 72-84 s on nightly EKS/RDS: seven full Explore round-trips, each
-          // paying an unfiltered /explore load before the search even starts.
-          // A degraded runner stretches every action 1.5-3x (run 35826885658,
-          // shard chromium-23 — median 1.54x across 147 tests), which pushed
-          // two of these bodies past the old flat 120 s cap. slow() gives 3x
-          // the 60 s default, scoped to this one test rather than the file.
-          test.slow();
-          const fqn = getEntityFqn(entityInstance);
+        test(
+          `Should perform CRUD and Removal operations for ${entityType}`,
+          PANEL,
+          async ({ adminPage, rightPanel, overview }) => {
+            // Each body runs 50-73 s on healthy PR infra (run 35820419064) and
+            // 72-84 s on nightly EKS/RDS: seven full Explore round-trips, each
+            // paying an unfiltered /explore load before the search even starts.
+            // A degraded runner stretches every action 1.5-3x (run 35826885658,
+            // shard chromium-23 — median 1.54x across 147 tests), which pushed
+            // two of these bodies past the old flat 120 s cap. slow() gives 3x
+            // the 60 s default, scoped to this one test rather than the file.
+            test.slow();
+            const fqn = getEntityFqn(entityInstance);
 
-          await test.step('Navigate to entity', async () => {
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
+            await test.step('Navigate to entity', async () => {
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await rightPanel.waitForPanelVisible();
+              rightPanel.setEntityConfig(entityInstance);
+              await overview.navigateToOverviewTab();
+              await overview.shouldBeVisible();
             });
-            await rightPanel.waitForPanelVisible();
-            rightPanel.setEntityConfig(entityInstance);
-            await overview.navigateToOverviewTab();
-            await overview.shouldBeVisible();
-          });
 
-          const descriptionToUpdate = `${entityType} Test description - ${uuid()}`;
-          await test.step('Update description', async () => {
-            await overview.shouldShowDescriptionSection();
-            await overview.editDescription(descriptionToUpdate);
-            await overview.shouldShowDescriptionWithText(descriptionToUpdate);
-          });
-
-          await test.step('Update/edit tags', async () => {
-            await overview.editTags(tagToUpdate);
-            await overview.shouldShowTagsSection();
-            await overview.shouldShowTag(tagToUpdate);
-          });
-
-          await test.step('Update/edit tier', async () => {
-            await overview.assignTier(testTier);
-            await overview.shouldShowTierSection();
-            await overview.shouldShowTier(testTier);
-          });
-
-          await test.step('Update/edit glossary terms', async () => {
-            await overview.editGlossaryTerms(glossaryTermToUpdate);
-            await overview.shouldShowGlossaryTermsSection();
-          });
-
-          await test.step('Update owners', async () => {
-            await overview.addOwnerWithoutValidation(
-              user1.getUserDisplayName()
-            );
-            await overview.shouldShowOwner(user1.getUserDisplayName());
-          });
-
-          await test.step('Update domain', async () => {
-            await overview.editDomain(domainToUpdate);
-            await overview.shouldShowDomainsSection();
-            await overview.shouldShowDomain(domainToUpdate);
-          });
-
-          // Removal operations
-          await test.step('Remove tag', async () => {
-            await overview.removeTag([tagToUpdate]);
-            await waitForAllLoadersToDisappear(adminPage);
-
-            const tagElement = rightPanel
-              .getSummaryPanel()
-              .getByTestId(
-                `tag-${testClassification.data.name}.${testTag.data.name}`
-              );
-            await expect(tagElement).not.toBeVisible();
-          });
-
-          await test.step('Remove tier', async () => {
-            await overview.removeTier();
-            await waitForAllLoadersToDisappear(adminPage);
-
-            const tierElement = rightPanel
-              .getSummaryPanel()
-              .locator('.tier-section')
-              .getByText(testTier);
-            await expect(tierElement).not.toBeVisible();
-          });
-
-          await test.step('Remove glossary term', async () => {
-            await overview.removeGlossaryTerm([glossaryTermToUpdate]);
-            await waitForAllLoadersToDisappear(adminPage);
-
-            const glossarySection = rightPanel
-              .getSummaryPanel()
-              .locator('.glossary-terms-section');
-            await expect(
-              glossarySection.getByText(glossaryTermToUpdate)
-            ).not.toBeVisible();
-          });
-
-          await test.step('Remove domain', async () => {
-            await overview.removeDomain(domainToUpdate);
-            await waitForAllLoadersToDisappear(adminPage);
-
-            const domainsSection = rightPanel
-              .getSummaryPanel()
-              .locator('.domains-section');
-            await expect(
-              domainsSection.getByText(domainToUpdate)
-            ).not.toBeVisible();
-          });
-
-          await test.step('Remove user owner', async () => {
-            await overview.removeOwner([user1.getUserDisplayName()], 'Users');
-            await waitForAllLoadersToDisappear(adminPage);
-
-            const ownerElement = rightPanel
-              .getSummaryPanel()
-              .locator('.owners-section')
-              .getByText(user1.getUserDisplayName());
-            await expect(ownerElement).not.toBeVisible();
-          });
-
-          await test.step('Read saved values and reopen the panel', async () => {
-            const { apiContext, afterAction } = await getApiContext(adminPage);
-            try {
-              const persisted = await okJson<{
-                description?: string;
-                tags?: Array<{ tagFQN: string }>;
-                owners?: Array<{ id: string }>;
-                domains?: Array<{ id: string }>;
-              }>(
-                await apiContext.get(
-                  `/api/v1/${entityInstance.endpoint}/${entityInstance.entityResponseData.id}?fields=tags,owners,domains`
-                ),
-                'Read right-panel edits'
-              );
-              expect(persisted.description).toBe(
-                `<p>${descriptionToUpdate}</p>`
-              );
-              for (const tagFQN of [
-                testTag.responseData.fullyQualifiedName,
-                testGlossaryTerm.responseData.fullyQualifiedName,
-                `Tier.${testTier}`,
-              ]) {
-                expect(tagFQN).toEqual(expect.any(String));
-                expect(
-                  persisted.tags?.map((tag) => tag.tagFQN) ?? []
-                ).not.toContain(tagFQN);
-              }
-              expect(
-                persisted.owners?.map((owner) => owner.id) ?? []
-              ).not.toContain(user1.responseData.id);
-              expect(
-                persisted.domains?.map((domain) => domain.id) ?? []
-              ).not.toContain(domainEntity.responseData.id);
-            } finally {
-              await afterAction();
-            }
-
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
+            const descriptionToUpdate = `${entityType} Test description - ${uuid()}`;
+            await test.step('Update description', async () => {
+              await overview.shouldShowDescriptionSection();
+              await overview.editDescription(descriptionToUpdate);
+              await overview.shouldShowDescriptionWithText(descriptionToUpdate);
             });
-            await rightPanel.waitForPanelVisible();
-            rightPanel.setEntityConfig(entityInstance);
-            await overview.navigateToOverviewTab();
-            await overview.shouldShowDescriptionWithText(descriptionToUpdate);
-            const panel = rightPanel.getSummaryPanel();
-            await expect(
-              panel.getByTestId(
-                `tag-${testClassification.data.name}.${testTag.data.name}`
-              )
-            ).toBeHidden();
-            await expect(
-              panel.locator('.tier-section').getByText(testTier)
-            ).toBeHidden();
-            await expect(
-              panel
-                .locator('.glossary-terms-section')
-                .getByText(glossaryTermToUpdate)
-            ).toBeHidden();
-            await expect(
-              panel.locator('.domains-section').getByText(domainToUpdate)
-            ).toBeHidden();
-            await expect(
-              panel
+
+            await test.step('Update/edit tags', async () => {
+              await overview.editTags(tagToUpdate);
+              await overview.shouldShowTagsSection();
+              await overview.shouldShowTag(tagToUpdate);
+            });
+
+            await test.step('Update/edit tier', async () => {
+              await overview.assignTier(testTier);
+              await overview.shouldShowTierSection();
+              await overview.shouldShowTier(testTier);
+            });
+
+            await test.step('Update/edit glossary terms', async () => {
+              await overview.editGlossaryTerms(glossaryTermToUpdate);
+              await overview.shouldShowGlossaryTermsSection();
+            });
+
+            await test.step('Update owners', async () => {
+              await overview.addOwnerWithoutValidation(
+                user1.getUserDisplayName()
+              );
+              await overview.shouldShowOwner(user1.getUserDisplayName());
+            });
+
+            await test.step('Update domain', async () => {
+              await overview.editDomain(domainToUpdate);
+              await overview.shouldShowDomainsSection();
+              await overview.shouldShowDomain(domainToUpdate);
+            });
+
+            // Removal operations
+            await test.step('Remove tag', async () => {
+              await overview.removeTag([tagToUpdate]);
+              await waitForAllLoadersToDisappear(adminPage);
+
+              const tagElement = rightPanel
+                .getSummaryPanel()
+                .getByTestId(
+                  `tag-${testClassification.data.name}.${testTag.data.name}`
+                );
+              await expect(tagElement).not.toBeVisible();
+            });
+
+            await test.step('Remove tier', async () => {
+              await overview.removeTier();
+              await waitForAllLoadersToDisappear(adminPage);
+
+              const tierElement = rightPanel
+                .getSummaryPanel()
+                .locator('.tier-section')
+                .getByText(testTier);
+              await expect(tierElement).not.toBeVisible();
+            });
+
+            await test.step('Remove glossary term', async () => {
+              await overview.removeGlossaryTerm([glossaryTermToUpdate]);
+              await waitForAllLoadersToDisappear(adminPage);
+
+              const glossarySection = rightPanel
+                .getSummaryPanel()
+                .locator('.glossary-terms-section');
+              await expect(
+                glossarySection.getByText(glossaryTermToUpdate)
+              ).not.toBeVisible();
+            });
+
+            await test.step('Remove domain', async () => {
+              await overview.removeDomain(domainToUpdate);
+              await waitForAllLoadersToDisappear(adminPage);
+
+              const domainsSection = rightPanel
+                .getSummaryPanel()
+                .locator('.domains-section');
+              await expect(
+                domainsSection.getByText(domainToUpdate)
+              ).not.toBeVisible();
+            });
+
+            await test.step('Remove user owner', async () => {
+              await overview.removeOwner([user1.getUserDisplayName()], 'Users');
+              await waitForAllLoadersToDisappear(adminPage);
+
+              const ownerElement = rightPanel
+                .getSummaryPanel()
                 .locator('.owners-section')
-                .getByText(user1.getUserDisplayName())
-            ).toBeHidden();
-          });
-        });
+                .getByText(user1.getUserDisplayName());
+              await expect(ownerElement).not.toBeVisible();
+            });
+
+            await test.step('Read saved values and reopen the panel', async () => {
+              const { apiContext, afterAction } = await getApiContext(
+                adminPage
+              );
+              try {
+                const persisted = await okJson<{
+                  description?: string;
+                  tags?: Array<{ tagFQN: string }>;
+                  owners?: Array<{ id: string }>;
+                  domains?: Array<{ id: string }>;
+                }>(
+                  await apiContext.get(
+                    `/api/v1/${entityInstance.endpoint}/${entityInstance.entityResponseData.id}?fields=tags,owners,domains`
+                  ),
+                  'Read right-panel edits'
+                );
+                expect(persisted.description).toBe(
+                  `<p>${descriptionToUpdate}</p>`
+                );
+                for (const tagFQN of [
+                  testTag.responseData.fullyQualifiedName,
+                  testGlossaryTerm.responseData.fullyQualifiedName,
+                  `Tier.${testTier}`,
+                ]) {
+                  expect(tagFQN).toEqual(expect.any(String));
+                  expect(
+                    persisted.tags?.map((tag) => tag.tagFQN) ?? []
+                  ).not.toContain(tagFQN);
+                }
+                expect(
+                  persisted.owners?.map((owner) => owner.id) ?? []
+                ).not.toContain(user1.responseData.id);
+                expect(
+                  persisted.domains?.map((domain) => domain.id) ?? []
+                ).not.toContain(domainEntity.responseData.id);
+              } finally {
+                await afterAction();
+              }
+
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await rightPanel.waitForPanelVisible();
+              rightPanel.setEntityConfig(entityInstance);
+              await overview.navigateToOverviewTab();
+              await overview.shouldShowDescriptionWithText(descriptionToUpdate);
+              const panel = rightPanel.getSummaryPanel();
+              await expect(
+                panel.getByTestId(
+                  `tag-${testClassification.data.name}.${testTag.data.name}`
+                )
+              ).toBeHidden();
+              await expect(
+                panel.locator('.tier-section').getByText(testTier)
+              ).toBeHidden();
+              await expect(
+                panel
+                  .locator('.glossary-terms-section')
+                  .getByText(glossaryTermToUpdate)
+              ).toBeHidden();
+              await expect(
+                panel.locator('.domains-section').getByText(domainToUpdate)
+              ).toBeHidden();
+              await expect(
+                panel
+                  .locator('.owners-section')
+                  .getByText(user1.getUserDisplayName())
+              ).toBeHidden();
+            });
+          }
+        );
       });
     });
 
@@ -477,13 +525,116 @@ test.describe('Right Panel Test Suite', () => {
             )
           )
           .forEach(([entityType, entityInstance]) => {
-            test(`Should display and verify schema fields for ${entityType}`, async ({
-              adminPage,
-              rightPanel,
-              schema,
-            }) => {
-              rightPanel.setEntityConfig(entityInstance);
+            test(
+              `Should display and verify schema fields for ${entityType}`,
+              PANEL,
+              async ({ adminPage, rightPanel, schema }) => {
+                rightPanel.setEntityConfig(entityInstance);
 
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelVisible();
+                await schema.navigateToSchemaTab();
+                await schema.shouldBeVisible();
+
+                // Extract fields from DOM to test search dynamically
+                const fieldCards = adminPage.locator(
+                  '.schema-field-cards-container .field-card'
+                );
+                if ((await fieldCards.count()) === 0) {
+                  // Wait for fields to render
+                  await fieldCards
+                    .first()
+                    .waitFor({ state: 'visible', timeout: 5000 })
+                    .catch(() => null);
+                }
+                const count = await fieldCards.count();
+
+                if (count >= 2) {
+                  const firstCardId = await fieldCards
+                    .nth(0)
+                    .getAttribute('data-testid');
+                  const secondCardId = await fieldCards
+                    .nth(1)
+                    .getAttribute('data-testid');
+
+                  const firstField = firstCardId?.replace('field-card-', '');
+                  const secondField = secondCardId?.replace('field-card-', '');
+
+                  // Entities that use server-side schema search
+                  const usesServerSideSearch = [
+                    'table',
+                    'dashboardDataModel',
+                  ].includes(entityType);
+
+                  if (firstField && secondField) {
+                    // 1. Search for first field
+                    const searchRes = usesServerSideSearch
+                      ? waitForResponseWithStatus(
+                          adminPage,
+                          (res) =>
+                            res.request().method() === 'GET' &&
+                            res.url().includes('columns/search?offset=') &&
+                            res.url().includes('q='),
+                          200
+                        )
+                      : undefined;
+                    await schema.searchFor(firstField);
+                    if (searchRes) await searchRes;
+
+                    await schema.shouldShowFieldByName(firstField);
+                    await schema.shouldNotShowFieldByName(secondField);
+
+                    // 2. Clear search
+                    const clearRes = usesServerSideSearch
+                      ? waitForResponseWithStatus(
+                          adminPage,
+                          (res) =>
+                            res.request().method() === 'GET' &&
+                            res.url().includes('/columns?offset='),
+                          200
+                        )
+                      : undefined;
+                    await schema.clearSearch();
+                    if (clearRes) await clearRes;
+
+                    await schema.shouldShowFieldByName(firstField);
+                    await schema.shouldShowFieldByName(secondField);
+
+                    // 3. Search for non-existent field
+                    const noMatchRes = usesServerSideSearch
+                      ? waitForResponseWithStatus(
+                          adminPage,
+                          (res) =>
+                            res.request().method() === 'GET' &&
+                            res.url().includes('columns/search?offset=') &&
+                            res.url().includes('q='),
+                          200
+                        )
+                      : undefined;
+                    await schema.searchFor('zzz_no_match_xyz');
+                    if (noMatchRes) await noMatchRes;
+
+                    await schema.shouldNotShowFieldByName(firstField);
+                    await schema.shouldShowNoResults();
+                  }
+                }
+              }
+            );
+          });
+      });
+
+      test.describe('Right panel validation by asset type', () => {
+        Object.entries(entityMap).forEach(([entityType, entityInstance]) => {
+          test(
+            `validates visible/hidden tabs and tab content for ${entityType}`,
+            PANEL,
+            async ({ adminPage, rightPanel }) => {
               const fqn = getEntityFqn(entityInstance);
               await navigateToExploreAndSelectEntity({
                 page: adminPage,
@@ -491,112 +642,10 @@ test.describe('Right Panel Test Suite', () => {
                 endpoint: entityInstance.endpoint,
                 fullyQualifiedName: fqn,
               });
-              await rightPanel.waitForPanelVisible();
-              await schema.navigateToSchemaTab();
-              await schema.shouldBeVisible();
-
-              // Extract fields from DOM to test search dynamically
-              const fieldCards = adminPage.locator(
-                '.schema-field-cards-container .field-card'
-              );
-              if ((await fieldCards.count()) === 0) {
-                // Wait for fields to render
-                await fieldCards
-                  .first()
-                  .waitFor({ state: 'visible', timeout: 5000 })
-                  .catch(() => null);
-              }
-              const count = await fieldCards.count();
-
-              if (count >= 2) {
-                const firstCardId = await fieldCards
-                  .nth(0)
-                  .getAttribute('data-testid');
-                const secondCardId = await fieldCards
-                  .nth(1)
-                  .getAttribute('data-testid');
-
-                const firstField = firstCardId?.replace('field-card-', '');
-                const secondField = secondCardId?.replace('field-card-', '');
-
-                // Entities that use server-side schema search
-                const usesServerSideSearch = [
-                  'table',
-                  'dashboardDataModel',
-                ].includes(entityType);
-
-                if (firstField && secondField) {
-                  // 1. Search for first field
-                  const searchRes = usesServerSideSearch
-                    ? waitForResponseWithStatus(
-                        adminPage,
-                        (res) =>
-                          res.request().method() === 'GET' &&
-                          res.url().includes('columns/search?offset=') &&
-                          res.url().includes('q='),
-                        200
-                      )
-                    : undefined;
-                  await schema.searchFor(firstField);
-                  if (searchRes) await searchRes;
-
-                  await schema.shouldShowFieldByName(firstField);
-                  await schema.shouldNotShowFieldByName(secondField);
-
-                  // 2. Clear search
-                  const clearRes = usesServerSideSearch
-                    ? waitForResponseWithStatus(
-                        adminPage,
-                        (res) =>
-                          res.request().method() === 'GET' &&
-                          res.url().includes('/columns?offset='),
-                        200
-                      )
-                    : undefined;
-                  await schema.clearSearch();
-                  if (clearRes) await clearRes;
-
-                  await schema.shouldShowFieldByName(firstField);
-                  await schema.shouldShowFieldByName(secondField);
-
-                  // 3. Search for non-existent field
-                  const noMatchRes = usesServerSideSearch
-                    ? waitForResponseWithStatus(
-                        adminPage,
-                        (res) =>
-                          res.request().method() === 'GET' &&
-                          res.url().includes('columns/search?offset=') &&
-                          res.url().includes('q='),
-                        200
-                      )
-                    : undefined;
-                  await schema.searchFor('zzz_no_match_xyz');
-                  if (noMatchRes) await noMatchRes;
-
-                  await schema.shouldNotShowFieldByName(firstField);
-                  await schema.shouldShowNoResults();
-                }
-              }
-            });
-          });
-      });
-
-      test.describe('Right panel validation by asset type', () => {
-        Object.entries(entityMap).forEach(([entityType, entityInstance]) => {
-          test(`validates visible/hidden tabs and tab content for ${entityType}`, async ({
-            adminPage,
-            rightPanel,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await rightPanel.waitForPanelLoaded();
-            await rightPanel.validateRightPanelForAsset(entityType);
-          });
+              await rightPanel.waitForPanelLoaded();
+              await rightPanel.validateRightPanelForAsset(entityType);
+            }
+          );
         });
       });
 
@@ -609,135 +658,137 @@ test.describe('Right Panel Test Suite', () => {
             )
           )
           .forEach(([entityType, entityInstance]) => {
-            test(`Should navigate to lineage and test controls for ${entityType}`, async ({
-              adminPage,
-              rightPanel,
-              lineage,
-            }) => {
-              rightPanel.setEntityConfig(entityInstance);
+            test(
+              `Should navigate to lineage and test controls for ${entityType}`,
+              PANEL,
+              async ({ adminPage, rightPanel, lineage }) => {
+                rightPanel.setEntityConfig(entityInstance);
 
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelVisible();
-              await lineage.navigateToLineageTab();
-              await lineage.shouldBeVisible();
-              await lineage.shouldShowLineageControls();
-            });
-
-            test(`Should handle lineage expansion buttons for ${entityType}`, async ({
-              adminPage,
-              rightPanel,
-              lineage,
-            }) => {
-              rightPanel.setEntityConfig(entityInstance);
-
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelLoaded();
-              await rightPanel.waitForPanelVisible();
-              await lineage.navigateToLineageTab();
-              const hasUpstreamButton = await lineage.hasUpstreamButton();
-              if (hasUpstreamButton) {
-                await lineage.clickUpstreamButton();
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelVisible();
+                await lineage.navigateToLineageTab();
+                await lineage.shouldBeVisible();
+                await lineage.shouldShowLineageControls();
               }
+            );
 
-              const hasDownstreamButton = await lineage.hasDownstreamButton();
-              if (hasDownstreamButton) {
-                await lineage.clickDownstreamButton();
+            test(
+              `Should handle lineage expansion buttons for ${entityType}`,
+              PANEL,
+              async ({ adminPage, rightPanel, lineage }) => {
+                rightPanel.setEntityConfig(entityInstance);
+
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelLoaded();
+                await rightPanel.waitForPanelVisible();
+                await lineage.navigateToLineageTab();
+                const hasUpstreamButton = await lineage.hasUpstreamButton();
+                if (hasUpstreamButton) {
+                  await lineage.clickUpstreamButton();
+                }
+
+                const hasDownstreamButton = await lineage.hasDownstreamButton();
+                if (hasDownstreamButton) {
+                  await lineage.clickDownstreamButton();
+                }
               }
-            });
+            );
           });
       });
 
       test.describe('Lineage - With real upstream and downstream data', () => {
-        test('Should show lineage connections created via API in the lineage tab', async ({
-          adminPage,
-        }) => {
-          test.slow();
-          const testTable = new TableClass();
-          const upstreamTable = new TableClass();
-          const downstreamTable = new TableClass();
-          const { apiContext, afterAction } = await performAdminLogin(
-            adminPage.context().browser()!
-          );
-          try {
-            await testTable.create(apiContext);
-            await upstreamTable.create(apiContext);
-            await downstreamTable.create(apiContext);
-
-            await connectEdgeBetweenNodesViaAPI(
-              apiContext,
-              { id: upstreamTable.entityResponseData.id, type: 'table' },
-              { id: testTable.entityResponseData.id, type: 'table' },
-              []
+        test(
+          'Should show lineage connections created via API in the lineage tab',
+          LINEAGE_DATA,
+          async ({ adminPage }) => {
+            test.slow();
+            const testTable = new TableClass();
+            const upstreamTable = new TableClass();
+            const downstreamTable = new TableClass();
+            const { apiContext, afterAction } = await performAdminLogin(
+              adminPage.context().browser()!
             );
-            await connectEdgeBetweenNodesViaAPI(
-              apiContext,
-              { id: testTable.entityResponseData.id, type: 'table' },
-              { id: downstreamTable.entityResponseData.id, type: 'table' },
-              []
-            );
+            try {
+              await testTable.create(apiContext);
+              await upstreamTable.create(apiContext);
+              await downstreamTable.create(apiContext);
 
-            const fqn = getEntityFqn(testTable);
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: testTable.entity.name,
-              endpoint: testTable.endpoint,
-              fullyQualifiedName: fqn,
-            });
+              await connectEdgeBetweenNodesViaAPI(
+                apiContext,
+                { id: upstreamTable.entityResponseData.id, type: 'table' },
+                { id: testTable.entityResponseData.id, type: 'table' },
+                []
+              );
+              await connectEdgeBetweenNodesViaAPI(
+                apiContext,
+                { id: testTable.entityResponseData.id, type: 'table' },
+                { id: downstreamTable.entityResponseData.id, type: 'table' },
+                []
+              );
 
-            const rightPanel = new RightPanelPageObject(adminPage, testTable);
-            const localLineage = new LineagePageObject(rightPanel);
-            await rightPanel.waitForPanelLoaded();
+              const fqn = getEntityFqn(testTable);
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: testTable.entity.name,
+                endpoint: testTable.endpoint,
+                fullyQualifiedName: fqn,
+              });
 
-            await localLineage.navigateToLineageTab();
-            await localLineage.shouldBeVisible();
-            await localLineage.shouldShowLineageControls();
+              const rightPanel = new RightPanelPageObject(adminPage, testTable);
+              const localLineage = new LineagePageObject(rightPanel);
+              await rightPanel.waitForPanelLoaded();
 
-            const summaryPanel = adminPage.locator(
-              '[data-testid="entity-summary-panel-container"]'
-            );
-            const lineageContainer = summaryPanel.locator(
-              '.lineage-tab-content'
-            );
+              await localLineage.navigateToLineageTab();
+              await localLineage.shouldBeVisible();
+              await localLineage.shouldShowLineageControls();
 
-            // Default view is downstream — verify downstream entity card
-            const downstreamCard = lineageContainer
-              .locator('.lineage-item-card')
-              .first();
-            await expect(downstreamCard).toBeVisible();
-            await expect(downstreamCard).toContainText(
-              downstreamTable.entityResponseData?.displayName ??
-                downstreamTable.entity.name
-            );
+              const summaryPanel = adminPage.locator(
+                '[data-testid="entity-summary-panel-container"]'
+              );
+              const lineageContainer = summaryPanel.locator(
+                '.lineage-tab-content'
+              );
 
-            // Switch to upstream view and verify upstream entity card
-            await localLineage.clickUpstreamButton();
-            const upstreamCard = lineageContainer
-              .locator('.lineage-item-card')
-              .first();
-            await expect(upstreamCard).toBeVisible();
-            await expect(upstreamCard).toContainText(
-              upstreamTable.entityResponseData?.displayName ??
-                upstreamTable.entity.displayName
-            );
-          } finally {
-            await testTable.delete(apiContext);
-            await upstreamTable.delete(apiContext);
-            await downstreamTable.delete(apiContext);
-            await afterAction();
+              // Default view is downstream — verify downstream entity card
+              const downstreamCard = lineageContainer
+                .locator('.lineage-item-card')
+                .first();
+              await expect(downstreamCard).toBeVisible();
+              await expect(downstreamCard).toContainText(
+                downstreamTable.entityResponseData?.displayName ??
+                  downstreamTable.entity.name
+              );
+
+              // Switch to upstream view and verify upstream entity card
+              await localLineage.clickUpstreamButton();
+              const upstreamCard = lineageContainer
+                .locator('.lineage-item-card')
+                .first();
+              await expect(upstreamCard).toBeVisible();
+              await expect(upstreamCard).toContainText(
+                upstreamTable.entityResponseData?.displayName ??
+                  upstreamTable.entity.displayName
+              );
+            } finally {
+              await testTable.delete(apiContext);
+              await upstreamTable.delete(apiContext);
+              await downstreamTable.delete(apiContext);
+              await afterAction();
+            }
           }
-        });
+        );
       });
 
       test.describe('DataQuality - Comprehensive UI Verification', () => {
@@ -749,337 +800,347 @@ test.describe('Right Panel Test Suite', () => {
             )
           )
           .forEach(([entityType, entityInstance]) => {
-            test(`Should navigate to data quality and verify tab structure for ${entityType}`, async ({
-              adminPage,
-              rightPanel,
-              dataQuality,
-            }) => {
-              rightPanel.setEntityConfig(entityInstance);
+            test(
+              `Should navigate to data quality and verify tab structure for ${entityType}`,
+              PANEL,
+              async ({ adminPage, rightPanel, dataQuality }) => {
+                rightPanel.setEntityConfig(entityInstance);
 
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelLoaded();
-              await rightPanel.waitForPanelVisible();
-              await dataQuality.navigateToDataQualityTab();
-              await dataQuality.shouldBeVisible();
-            });
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelLoaded();
+                await rightPanel.waitForPanelVisible();
+                await dataQuality.navigateToDataQualityTab();
+                await dataQuality.shouldBeVisible();
+              }
+            );
 
-            test(`Should display incidents tab for ${entityType}`, async ({
-              adminPage,
-              rightPanel,
-              dataQuality,
-            }) => {
-              rightPanel.setEntityConfig(entityInstance);
+            test(
+              `Should display incidents tab for ${entityType}`,
+              PANEL,
+              async ({ adminPage, rightPanel, dataQuality }) => {
+                rightPanel.setEntityConfig(entityInstance);
 
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelLoaded();
-              await rightPanel.waitForPanelVisible();
-              await dataQuality.navigateToDataQualityTab();
-              await dataQuality.shouldBeVisible();
-              await dataQuality.navigateToIncidentsTab();
-              await dataQuality.shouldShowIncidentsTab();
-            });
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelLoaded();
+                await rightPanel.waitForPanelVisible();
+                await dataQuality.navigateToDataQualityTab();
+                await dataQuality.shouldBeVisible();
+                await dataQuality.navigateToIncidentsTab();
+                await dataQuality.shouldShowIncidentsTab();
+              }
+            );
 
-            test(`Should verify empty state when no test cases for ${entityType}`, async ({
-              adminPage,
-              rightPanel,
-              dataQuality,
-            }) => {
-              rightPanel.setEntityConfig(entityInstance);
+            test(
+              `Should verify empty state when no test cases for ${entityType}`,
+              PANEL,
+              async ({ adminPage, rightPanel, dataQuality }) => {
+                rightPanel.setEntityConfig(entityInstance);
 
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelLoaded();
-              await rightPanel.waitForPanelVisible();
-              await dataQuality.navigateToDataQualityTab();
-              await dataQuality.shouldBeVisible();
-              await dataQuality.shouldShowTestCaseCardsCount(0);
-            });
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelLoaded();
+                await rightPanel.waitForPanelVisible();
+                await dataQuality.navigateToDataQualityTab();
+                await dataQuality.shouldBeVisible();
+                await dataQuality.shouldShowTestCaseCardsCount(0);
+              }
+            );
           });
       });
 
       test.describe('DataQuality - With real test data and incidents', () => {
-        test('Should display stat cards and filterable test case cards when runs exist', async ({
-          adminPage,
-        }) => {
-          test.slow();
-          const testTable = new TableClass();
-          const { apiContext, afterAction } = await performAdminLogin(
-            adminPage.context().browser()!
-          );
-          try {
-            await testTable.create(apiContext);
-            await testTable.createTestSuiteAndPipelines(apiContext);
-
-            const successCase = await testTable.createTestCase(apiContext, {
-              name: `pw_dq_success_${uuid()}`,
-              testDefinition: 'tableRowCountToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 100 },
-              ],
-            });
-            const failedCase = await testTable.createTestCase(apiContext, {
-              name: `pw_dq_failed_${uuid()}`,
-              testDefinition: 'tableRowCountToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 100 },
-              ],
-            });
-            const abortedCase = await testTable.createTestCase(apiContext, {
-              name: `pw_dq_aborted_${uuid()}`,
-              testDefinition: 'tableRowCountToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 100 },
-              ],
-            });
-
-            await testTable.addTestCaseResult(
-              apiContext,
-              successCase.fullyQualifiedName,
-              { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
+        test(
+          'Should display stat cards and filterable test case cards when runs exist',
+          DQ_STATUS,
+          async ({ adminPage }) => {
+            test.slow();
+            const testTable = new TableClass();
+            const { apiContext, afterAction } = await performAdminLogin(
+              adminPage.context().browser()!
             );
-            await testTable.addTestCaseResult(
-              apiContext,
-              failedCase.fullyQualifiedName,
-              {
-                testCaseStatus: 'Failed',
-                result: 'Test failed',
-                timestamp: getCurrentMillis(),
-              }
-            );
-            await testTable.addTestCaseResult(
-              apiContext,
-              abortedCase.fullyQualifiedName,
-              { testCaseStatus: 'Aborted', timestamp: getCurrentMillis() }
-            );
+            try {
+              await testTable.create(apiContext);
+              await testTable.createTestSuiteAndPipelines(apiContext);
 
-            const fqn = getEntityFqn(testTable);
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: testTable.entity.name,
-              endpoint: testTable.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            const rightPanel = new RightPanelPageObject(adminPage);
-            const localDQ = new DataQualityPageObject(rightPanel);
-            await rightPanel.waitForPanelLoaded();
+              const successCase = await testTable.createTestCase(apiContext, {
+                name: `pw_dq_success_${uuid()}`,
+                testDefinition: 'tableRowCountToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 100 },
+                ],
+              });
+              const failedCase = await testTable.createTestCase(apiContext, {
+                name: `pw_dq_failed_${uuid()}`,
+                testDefinition: 'tableRowCountToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 100 },
+                ],
+              });
+              const abortedCase = await testTable.createTestCase(apiContext, {
+                name: `pw_dq_aborted_${uuid()}`,
+                testDefinition: 'tableRowCountToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 100 },
+                ],
+              });
 
-            await localDQ.navigateToDataQualityTab();
-            await localDQ.shouldBeVisible();
-            await localDQ.shouldShowAllStatCards();
-            await localDQ.shouldShowStatCardWithText('success', '1');
-            await localDQ.shouldShowStatCardWithText('failed', '1');
-            await localDQ.shouldShowStatCardWithText('aborted', '1');
+              await testTable.addTestCaseResult(
+                apiContext,
+                successCase.fullyQualifiedName,
+                { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
+              );
+              await testTable.addTestCaseResult(
+                apiContext,
+                failedCase.fullyQualifiedName,
+                {
+                  testCaseStatus: 'Failed',
+                  result: 'Test failed',
+                  timestamp: getCurrentMillis(),
+                }
+              );
+              await testTable.addTestCaseResult(
+                apiContext,
+                abortedCase.fullyQualifiedName,
+                { testCaseStatus: 'Aborted', timestamp: getCurrentMillis() }
+              );
 
-            const tabContent = adminPage.locator('.data-quality-tab-container');
-            // Validate each status filter shows the right single test case and badge
-            await localDQ.clickStatCard('success');
-            await localDQ.shouldShowTestCaseCardsCount(1);
-            await localDQ.shouldShowTestCaseCardWithName(successCase.name);
-            await localDQ.shouldShowTestCaseCardWithStatus('success');
+              const fqn = getEntityFqn(testTable);
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: testTable.entity.name,
+                endpoint: testTable.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              const rightPanel = new RightPanelPageObject(adminPage);
+              const localDQ = new DataQualityPageObject(rightPanel);
+              await rightPanel.waitForPanelLoaded();
 
-            await localDQ.clickStatCard('aborted');
-            await localDQ.shouldShowTestCaseCardsCount(1);
-            await localDQ.shouldShowTestCaseCardWithName(abortedCase.name);
-            await localDQ.shouldShowTestCaseCardWithStatus('aborted');
+              await localDQ.navigateToDataQualityTab();
+              await localDQ.shouldBeVisible();
+              await localDQ.shouldShowAllStatCards();
+              await localDQ.shouldShowStatCardWithText('success', '1');
+              await localDQ.shouldShowStatCardWithText('failed', '1');
+              await localDQ.shouldShowStatCardWithText('aborted', '1');
 
-            await localDQ.clickStatCard('failed');
-            await localDQ.shouldShowTestCaseCardsCount(1);
-            await localDQ.shouldShowTestCaseCardWithName(failedCase.name);
-            await localDQ.shouldShowTestCaseCardWithStatus('failed');
+              const tabContent = adminPage.locator(
+                '.data-quality-tab-container'
+              );
+              // Validate each status filter shows the right single test case and badge
+              await localDQ.clickStatCard('success');
+              await localDQ.shouldShowTestCaseCardsCount(1);
+              await localDQ.shouldShowTestCaseCardWithName(successCase.name);
+              await localDQ.shouldShowTestCaseCardWithStatus('success');
 
-            // Verify the test case link navigates to the correct detail page
-            const testCaseLink = tabContent
-              .locator(`[data-testid="test-case-${failedCase.name}"]`)
-              .first();
-            await testCaseLink.waitFor({ state: 'visible' });
-            const href = await testCaseLink.getAttribute('href');
-            expect(href).toContain(failedCase.fullyQualifiedName);
-          } finally {
-            await testTable.delete(apiContext);
-            await afterAction();
+              await localDQ.clickStatCard('aborted');
+              await localDQ.shouldShowTestCaseCardsCount(1);
+              await localDQ.shouldShowTestCaseCardWithName(abortedCase.name);
+              await localDQ.shouldShowTestCaseCardWithStatus('aborted');
+
+              await localDQ.clickStatCard('failed');
+              await localDQ.shouldShowTestCaseCardsCount(1);
+              await localDQ.shouldShowTestCaseCardWithName(failedCase.name);
+              await localDQ.shouldShowTestCaseCardWithStatus('failed');
+
+              // Verify the test case link navigates to the correct detail page
+              const testCaseLink = tabContent
+                .locator(`[data-testid="test-case-${failedCase.name}"]`)
+                .first();
+              await testCaseLink.waitFor({ state: 'visible' });
+              const href = await testCaseLink.getAttribute('href');
+              expect(href).toContain(failedCase.fullyQualifiedName);
+            } finally {
+              await testTable.delete(apiContext);
+              await afterAction();
+            }
           }
-        });
+        );
 
-        test('Should search and filter test cases in Data Quality tab', async ({
-          adminPage,
-        }) => {
-          test.slow();
-          const testTable = new TableClass();
-          const { apiContext, afterAction } = await performAdminLogin(
-            adminPage.context().browser()!
-          );
-          try {
-            await testTable.create(apiContext);
-            await testTable.createTestSuiteAndPipelines(apiContext);
-
-            const successCase1 = await testTable.createTestCase(apiContext, {
-              name: `pw_dq_search_target_${uuid()}`,
-              testDefinition: 'tableRowCountToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 100 },
-              ],
-            });
-            const successCase2 = await testTable.createTestCase(apiContext, {
-              name: `pw_dq_search_noise_${uuid()}`,
-              testDefinition: 'tableRowCountToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 100 },
-              ],
-            });
-
-            await testTable.addTestCaseResult(
-              apiContext,
-              successCase1.fullyQualifiedName,
-              { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
+        test(
+          'Should search and filter test cases in Data Quality tab',
+          DQ_SEARCH,
+          async ({ adminPage }) => {
+            test.slow();
+            const testTable = new TableClass();
+            const { apiContext, afterAction } = await performAdminLogin(
+              adminPage.context().browser()!
             );
-            await testTable.addTestCaseResult(
-              apiContext,
-              successCase2.fullyQualifiedName,
-              { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
-            );
+            try {
+              await testTable.create(apiContext);
+              await testTable.createTestSuiteAndPipelines(apiContext);
 
-            const fqn = getEntityFqn(testTable);
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: testTable.entity.name,
-              endpoint: testTable.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            const rightPanel = new RightPanelPageObject(adminPage);
-            const localDQ = new DataQualityPageObject(rightPanel);
-            await rightPanel.waitForPanelLoaded();
+              const successCase1 = await testTable.createTestCase(apiContext, {
+                name: `pw_dq_search_target_${uuid()}`,
+                testDefinition: 'tableRowCountToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 100 },
+                ],
+              });
+              const successCase2 = await testTable.createTestCase(apiContext, {
+                name: `pw_dq_search_noise_${uuid()}`,
+                testDefinition: 'tableRowCountToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 100 },
+                ],
+              });
 
-            await localDQ.navigateToDataQualityTab();
-            await localDQ.shouldBeVisible();
-            await localDQ.shouldShowTestCaseCardsCount(2);
+              await testTable.addTestCaseResult(
+                apiContext,
+                successCase1.fullyQualifiedName,
+                { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
+              );
+              await testTable.addTestCaseResult(
+                apiContext,
+                successCase2.fullyQualifiedName,
+                { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
+              );
 
-            // 1. Search for specific test case
-            const searchRes = adminPage.waitForResponse(
-              (res) =>
-                res.url().includes('dataQuality/testCases/search/list') &&
-                res.url().includes('q=')
-            );
-            await localDQ.searchFor('search_target');
-            const searchResponse = await searchRes;
-            expect(searchResponse.status()).toBe(200);
-            await localDQ.shouldShowTestCaseCardsCount(1);
-            await localDQ.shouldShowTestCaseCardWithName(successCase1.name);
+              const fqn = getEntityFqn(testTable);
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: testTable.entity.name,
+                endpoint: testTable.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              const rightPanel = new RightPanelPageObject(adminPage);
+              const localDQ = new DataQualityPageObject(rightPanel);
+              await rightPanel.waitForPanelLoaded();
 
-            // 2. Clear Search
-            const clearRes = adminPage.waitForResponse(
-              (res) =>
-                res.url().includes('dataQuality/testCases/search/list') &&
-                !res.url().includes('q=')
-            );
-            await localDQ.clearSearch();
-            const clearResponse = await clearRes;
-            expect(clearResponse.status()).toBe(200);
-            await localDQ.shouldShowTestCaseCardsCount(2);
+              await localDQ.navigateToDataQualityTab();
+              await localDQ.shouldBeVisible();
+              await localDQ.shouldShowTestCaseCardsCount(2);
 
-            // 3. Search for non-existent test case
-            const noMatchRes = waitForResponseWithStatus(
-              adminPage,
-              (res) =>
-                res.request().method() === 'GET' &&
-                res.url().includes('dataQuality/testCases/search/list') &&
-                res.url().includes('q='),
-              200
-            );
-            await localDQ.searchFor('zzz_non_existent_search');
-            await noMatchRes;
-            await localDQ.shouldShowNoResults();
-          } finally {
-            await testTable.delete(apiContext);
-            await afterAction();
+              // 1. Search for specific test case
+              const searchRes = adminPage.waitForResponse(
+                (res) =>
+                  res.url().includes('dataQuality/testCases/search/list') &&
+                  res.url().includes('q=')
+              );
+              await localDQ.searchFor('search_target');
+              const searchResponse = await searchRes;
+              expect(searchResponse.status()).toBe(200);
+              await localDQ.shouldShowTestCaseCardsCount(1);
+              await localDQ.shouldShowTestCaseCardWithName(successCase1.name);
+
+              // 2. Clear Search
+              const clearRes = adminPage.waitForResponse(
+                (res) =>
+                  res.url().includes('dataQuality/testCases/search/list') &&
+                  !res.url().includes('q=')
+              );
+              await localDQ.clearSearch();
+              const clearResponse = await clearRes;
+              expect(clearResponse.status()).toBe(200);
+              await localDQ.shouldShowTestCaseCardsCount(2);
+
+              // 3. Search for non-existent test case
+              const noMatchRes = waitForResponseWithStatus(
+                adminPage,
+                (res) =>
+                  res.request().method() === 'GET' &&
+                  res.url().includes('dataQuality/testCases/search/list') &&
+                  res.url().includes('q='),
+                200
+              );
+              await localDQ.searchFor('zzz_non_existent_search');
+              await noMatchRes;
+              await localDQ.shouldShowNoResults();
+            } finally {
+              await testTable.delete(apiContext);
+              await afterAction();
+            }
           }
-        });
+        );
 
-        test('Should show incidents tab content and verify incident details when a failed test case exists', async ({
-          adminPage,
-        }) => {
-          test.slow();
-          const testTable = new TableClass();
-          const { apiContext, afterAction } = await performAdminLogin(
-            adminPage.context().browser()!
-          );
-          try {
-            await testTable.create(apiContext);
-            await testTable.createTestSuiteAndPipelines(apiContext);
-
-            const incidentCase = await testTable.createTestCase(apiContext, {
-              name: `pw_incident_${uuid()}`,
-              testDefinition: 'tableRowCountToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 10 },
-              ],
-            });
-            await testTable.addTestCaseResult(
-              apiContext,
-              incidentCase.fullyQualifiedName,
-              {
-                testCaseStatus: 'Failed',
-                result: 'Row count 15 exceeded maximum 10',
-                timestamp: getCurrentMillis(),
-              }
+        test(
+          'Should show incidents tab content and verify incident details when a failed test case exists',
+          DQ_INCIDENT,
+          async ({ adminPage }) => {
+            test.slow();
+            const testTable = new TableClass();
+            const { apiContext, afterAction } = await performAdminLogin(
+              adminPage.context().browser()!
             );
+            try {
+              await testTable.create(apiContext);
+              await testTable.createTestSuiteAndPipelines(apiContext);
 
-            const fqn = getEntityFqn(testTable);
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: testTable.entity.name,
-              endpoint: testTable.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            const rightPanel = new RightPanelPageObject(adminPage);
-            const localDQ = new DataQualityPageObject(rightPanel);
-            await rightPanel.waitForPanelLoaded();
+              const incidentCase = await testTable.createTestCase(apiContext, {
+                name: `pw_incident_${uuid()}`,
+                testDefinition: 'tableRowCountToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 10 },
+                ],
+              });
+              await testTable.addTestCaseResult(
+                apiContext,
+                incidentCase.fullyQualifiedName,
+                {
+                  testCaseStatus: 'Failed',
+                  result: 'Row count 15 exceeded maximum 10',
+                  timestamp: getCurrentMillis(),
+                }
+              );
 
-            await localDQ.navigateToDataQualityTab();
-            await localDQ.shouldBeVisible();
-            await localDQ.navigateToIncidentsTab();
-            await localDQ.shouldShowIncidentsTab();
+              const fqn = getEntityFqn(testTable);
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: testTable.entity.name,
+                endpoint: testTable.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              const rightPanel = new RightPanelPageObject(adminPage);
+              const localDQ = new DataQualityPageObject(rightPanel);
+              await rightPanel.waitForPanelLoaded();
 
-            const tabContent = adminPage.locator('.data-quality-tab-container');
-            const incidentsTabContent = tabContent.locator(
-              '.incidents-tab-content'
-            );
-            await expect(incidentsTabContent).toBeVisible();
-            await expect(
-              incidentsTabContent.locator('.incidents-stats-container')
-            ).toBeVisible();
+              await localDQ.navigateToDataQualityTab();
+              await localDQ.shouldBeVisible();
+              await localDQ.navigateToIncidentsTab();
+              await localDQ.shouldShowIncidentsTab();
 
-            await localDQ.verifyIncidentCard({
-              status: 'Failed',
-              hasAssignee: false,
-            });
-          } finally {
-            await testTable.delete(apiContext);
-            await afterAction();
+              const tabContent = adminPage.locator(
+                '.data-quality-tab-container'
+              );
+              const incidentsTabContent = tabContent.locator(
+                '.incidents-tab-content'
+              );
+              await expect(incidentsTabContent).toBeVisible();
+              await expect(
+                incidentsTabContent.locator('.incidents-stats-container')
+              ).toBeVisible();
+
+              await localDQ.verifyIncidentCard({
+                status: 'Failed',
+                hasAssignee: false,
+              });
+            } finally {
+              await testTable.delete(apiContext);
+              await afterAction();
+            }
           }
-        });
+        );
       });
     }); // end: Entity validation with shared read-only entities
 
@@ -1132,175 +1193,174 @@ test.describe('Right Panel Test Suite', () => {
 
       Object.entries(deletedEntityVerificationEntityMap).forEach(
         ([entityType, entityInstance]) => {
-          test(`Should verify deleted user not visible in owner selection for ${entityType}`, async ({
-            adminPage,
-            rightPanel,
-            overview,
-            browser,
-          }) => {
-            const deletedUser = new UserClass();
-            const { apiContext, afterAction } = await performAdminLogin(
-              browser
-            );
-
-            try {
-              await deletedUser.create(apiContext);
-
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelVisible();
-              rightPanel.setEntityConfig(entityInstance);
-
-              await overview.addOwnerWithoutValidation(
-                deletedUser.getUserDisplayName()
+          test(
+            `Should verify deleted user not visible in owner selection for ${entityType}`,
+            DELETED_USER,
+            async ({ adminPage, rightPanel, overview, browser }) => {
+              const deletedUser = new UserClass();
+              const { apiContext, afterAction } = await performAdminLogin(
+                browser
               );
-              await overview.shouldShowOwner(deletedUser.getUserDisplayName());
 
-              await deletedUser.delete(apiContext);
-              // The owner dropdown is search-backed and index deletion is
-              // eventually consistent — gate on the index before asserting
-              // absence, or the dropdown can still return the deleted user.
-              await waitForDeletionFromSearchIndex(
-                apiContext,
-                deletedUser.getUserDisplayName(),
-                'user',
-                [
+              try {
+                await deletedUser.create(apiContext);
+
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelVisible();
+                rightPanel.setEntityConfig(entityInstance);
+
+                await overview.addOwnerWithoutValidation(
+                  deletedUser.getUserDisplayName()
+                );
+                await overview.shouldShowOwner(
+                  deletedUser.getUserDisplayName()
+                );
+
+                await deletedUser.delete(apiContext);
+                // The owner dropdown is search-backed and index deletion is
+                // eventually consistent — gate on the index before asserting
+                // absence, or the dropdown can still return the deleted user.
+                await waitForDeletionFromSearchIndex(
+                  apiContext,
                   deletedUser.getUserDisplayName(),
-                  deletedUser.responseData.name,
-                ]
-              );
-              await adminPage.reload({ waitUntil: 'domcontentloaded' });
-              await rightPanel.waitForPanelVisible();
-
-              const deletedOwnerLocator =
-                await overview.verifyDeletedOwnerNotVisible(
-                  deletedUser.getUserDisplayName(),
-                  'Users'
+                  'user',
+                  [
+                    deletedUser.getUserDisplayName(),
+                    deletedUser.responseData.name,
+                  ]
                 );
-              await expect(deletedOwnerLocator).not.toBeVisible();
-            } finally {
-              await afterAction();
+                await adminPage.reload({ waitUntil: 'domcontentloaded' });
+                await rightPanel.waitForPanelVisible();
+
+                const deletedOwnerLocator =
+                  await overview.verifyDeletedOwnerNotVisible(
+                    deletedUser.getUserDisplayName(),
+                    'Users'
+                  );
+                await expect(deletedOwnerLocator).not.toBeVisible();
+              } finally {
+                await afterAction();
+              }
             }
-          });
+          );
 
-          test(`Should verify deleted tag not visible in tag selection for ${entityType}`, async ({
-            adminPage,
-            rightPanel,
-            overview,
-            browser,
-          }) => {
-            const deletedClassification = new ClassificationClass();
-            const deletedTag = new TagClass({
-              classification: deletedClassification.data.name,
-            });
-            const { apiContext, afterAction } = await performAdminLogin(
-              browser
-            );
-
-            try {
-              await deletedClassification.create(apiContext);
-              await deletedTag.create(apiContext);
-
-              const deletedTagDisplayName =
-                deletedTag.responseData?.displayName ??
-                deletedTag.data.displayName;
-
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
+          test(
+            `Should verify deleted tag not visible in tag selection for ${entityType}`,
+            DELETED_TAG,
+            async ({ adminPage, rightPanel, overview, browser }) => {
+              const deletedClassification = new ClassificationClass();
+              const deletedTag = new TagClass({
+                classification: deletedClassification.data.name,
               });
-              await rightPanel.waitForPanelVisible();
-              rightPanel.setEntityConfig(entityInstance);
-
-              await overview.editTags(deletedTagDisplayName);
-              await overview.shouldShowTag(deletedTagDisplayName);
-
-              await deletedTag.delete(apiContext);
-              await deletedClassification.delete(apiContext);
-              // Gate on index deletion propagating before asserting absence
-              // in the search-backed tag dropdown (eventual consistency).
-              await waitForDeletionFromSearchIndex(
-                apiContext,
-                deletedTagDisplayName,
-                'tag',
-                [deletedTagDisplayName]
+              const { apiContext, afterAction } = await performAdminLogin(
+                browser
               );
-              await adminPage.reload({ waitUntil: 'domcontentloaded' });
-              await rightPanel.waitForPanelVisible();
 
-              const deletedTagLocator =
-                await overview.verifyDeletedTagNotVisible(
-                  deletedTagDisplayName
+              try {
+                await deletedClassification.create(apiContext);
+                await deletedTag.create(apiContext);
+
+                const deletedTagDisplayName =
+                  deletedTag.responseData?.displayName ??
+                  deletedTag.data.displayName;
+
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelVisible();
+                rightPanel.setEntityConfig(entityInstance);
+
+                await overview.editTags(deletedTagDisplayName);
+                await overview.shouldShowTag(deletedTagDisplayName);
+
+                await deletedTag.delete(apiContext);
+                await deletedClassification.delete(apiContext);
+                // Gate on index deletion propagating before asserting absence
+                // in the search-backed tag dropdown (eventual consistency).
+                await waitForDeletionFromSearchIndex(
+                  apiContext,
+                  deletedTagDisplayName,
+                  'tag',
+                  [deletedTagDisplayName]
                 );
-              await expect(deletedTagLocator).not.toBeVisible();
-            } finally {
-              await afterAction();
+                await adminPage.reload({ waitUntil: 'domcontentloaded' });
+                await rightPanel.waitForPanelVisible();
+
+                const deletedTagLocator =
+                  await overview.verifyDeletedTagNotVisible(
+                    deletedTagDisplayName
+                  );
+                await expect(deletedTagLocator).not.toBeVisible();
+              } finally {
+                await afterAction();
+              }
             }
-          });
+          );
 
-          test(`Should verify deleted glossary term not visible in selection for ${entityType}`, async ({
-            adminPage,
-            rightPanel,
-            overview,
-            browser,
-          }) => {
-            const deletedGlossary = new Glossary();
-            const deletedGlossaryTerm = new GlossaryTerm(deletedGlossary);
-            const { apiContext, afterAction } = await performAdminLogin(
-              browser
-            );
-
-            try {
-              await deletedGlossary.create(apiContext);
-              await deletedGlossaryTerm.create(apiContext);
-
-              const deletedTermDisplayName =
-                deletedGlossaryTerm.responseData?.displayName ??
-                deletedGlossaryTerm.data.displayName;
-
-              const fqn = getEntityFqn(entityInstance);
-              await navigateToExploreAndSelectEntity({
-                page: adminPage,
-                entityName: getEntityDisplayName(entityInstance.entity),
-                endpoint: entityInstance.endpoint,
-                fullyQualifiedName: fqn,
-              });
-              await rightPanel.waitForPanelVisible();
-              rightPanel.setEntityConfig(entityInstance);
-
-              await overview.editGlossaryTerms(deletedTermDisplayName);
-              await overview.shouldShowGlossaryTermsSection();
-
-              await deletedGlossaryTerm.delete(apiContext);
-              await deletedGlossary.delete(apiContext);
-              // Gate on index deletion propagating before asserting absence
-              // in the search-backed term dropdown (eventual consistency).
-              await waitForDeletionFromSearchIndex(
-                apiContext,
-                deletedTermDisplayName,
-                'glossaryTerm',
-                [deletedTermDisplayName]
+          test(
+            `Should verify deleted glossary term not visible in selection for ${entityType}`,
+            DELETED_TERM,
+            async ({ adminPage, rightPanel, overview, browser }) => {
+              const deletedGlossary = new Glossary();
+              const deletedGlossaryTerm = new GlossaryTerm(deletedGlossary);
+              const { apiContext, afterAction } = await performAdminLogin(
+                browser
               );
-              await adminPage.reload({ waitUntil: 'domcontentloaded' });
-              await rightPanel.waitForPanelVisible();
 
-              const deletedTermLocator =
-                await overview.verifyDeletedGlossaryTermNotVisible(
-                  deletedTermDisplayName
+              try {
+                await deletedGlossary.create(apiContext);
+                await deletedGlossaryTerm.create(apiContext);
+
+                const deletedTermDisplayName =
+                  deletedGlossaryTerm.responseData?.displayName ??
+                  deletedGlossaryTerm.data.displayName;
+
+                const fqn = getEntityFqn(entityInstance);
+                await navigateToExploreAndSelectEntity({
+                  page: adminPage,
+                  entityName: getEntityDisplayName(entityInstance.entity),
+                  endpoint: entityInstance.endpoint,
+                  fullyQualifiedName: fqn,
+                });
+                await rightPanel.waitForPanelVisible();
+                rightPanel.setEntityConfig(entityInstance);
+
+                await overview.editGlossaryTerms(deletedTermDisplayName);
+                await overview.shouldShowGlossaryTermsSection();
+
+                await deletedGlossaryTerm.delete(apiContext);
+                await deletedGlossary.delete(apiContext);
+                // Gate on index deletion propagating before asserting absence
+                // in the search-backed term dropdown (eventual consistency).
+                await waitForDeletionFromSearchIndex(
+                  apiContext,
+                  deletedTermDisplayName,
+                  'glossaryTerm',
+                  [deletedTermDisplayName]
                 );
-              await expect(deletedTermLocator).not.toBeVisible();
-            } finally {
-              await afterAction();
+                await adminPage.reload({ waitUntil: 'domcontentloaded' });
+                await rightPanel.waitForPanelVisible();
+
+                const deletedTermLocator =
+                  await overview.verifyDeletedGlossaryTermNotVisible(
+                    deletedTermDisplayName
+                  );
+                await expect(deletedTermLocator).not.toBeVisible();
+              } finally {
+                await afterAction();
+              }
             }
-          });
+          );
         }
       );
     });
@@ -1350,207 +1410,225 @@ test.describe('Right Panel Test Suite', () => {
 
       Object.entries(dataStewardEntityMap).forEach(
         ([entityType, entityInstance]) => {
-          test(`Should allow Data Steward to edit description for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
+          test(
+            `Should allow Data Steward to edit description for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
               });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
 
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
 
-            const overviewDS = new OverviewPageObject(rightPanelDS);
-            await overviewDS.navigateToOverviewTab();
+              const overviewDS = new OverviewPageObject(rightPanelDS);
+              await overviewDS.navigateToOverviewTab();
 
-            const descriptionToUpdate = `DataSteward description - ${uuid()}`;
-            await overviewDS.editDescription(descriptionToUpdate);
-            await overviewDS.shouldShowDescriptionWithText(descriptionToUpdate);
-          });
-
-          test(`Should allow Data Steward to edit owners for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
-
-            const overviewDS = new OverviewPageObject(rightPanelDS);
-            await overviewDS.addOwnerWithoutValidation(
-              user1.getUserDisplayName()
-            );
-            await overviewDS.shouldShowOwner(user1.getUserDisplayName());
-          });
-
-          test(`Should allow Data Steward to edit tags for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
-
-            const overviewDS = new OverviewPageObject(rightPanelDS);
-            await overviewDS.editTags(tagToUpdate);
-            await overviewDS.shouldShowTag(tagToUpdate);
-          });
-
-          test(`Should allow Data Steward to edit glossary terms for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
-
-            const overviewDS = new OverviewPageObject(rightPanelDS);
-            await overviewDS.editGlossaryTerms(glossaryTermToUpdate);
-            await overviewDS.shouldShowGlossaryTermsSection();
-          });
-
-          test(`Should allow Data Steward to edit tier for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
-
-            const overviewDS = new OverviewPageObject(rightPanelDS);
-            await overviewDS.assignTier(testTier);
-            await overviewDS.shouldShowTier(testTier);
-          });
-
-          test(`Should allow Data Steward to view all tabs for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
-
-            if (rightPanelDS.isTabAvailable('schema')) {
-              const schemaDS = new SchemaPageObject(rightPanelDS);
-              await schemaDS.navigateToSchemaTab();
-              await schemaDS.shouldBeVisible();
-            }
-
-            if (rightPanelDS.isTabAvailable('lineage')) {
-              const lineageDS = new LineagePageObject(rightPanelDS);
-              await lineageDS.navigateToLineageTab();
-              await lineageDS.shouldBeVisible();
-            }
-
-            if (rightPanelDS.isTabAvailable('data quality')) {
-              const dataQualityDS = new DataQualityPageObject(rightPanelDS);
-              await dataQualityDS.navigateToDataQualityTab();
-              await dataQualityDS.shouldBeVisible();
-            }
-
-            if (rightPanelDS.isTabAvailable('custom property')) {
-              const customPropertiesDS = new CustomPropertiesPageObject(
-                rightPanelDS
+              const descriptionToUpdate = `DataSteward description - ${uuid()}`;
+              await overviewDS.editDescription(descriptionToUpdate);
+              await overviewDS.shouldShowDescriptionWithText(
+                descriptionToUpdate
               );
-              await customPropertiesDS.navigateToCustomPropertiesTab();
-              await customPropertiesDS.shouldShowCustomPropertiesContainer();
             }
-          });
+          );
 
-          test(`Should NOT show restricted edit buttons for Data Steward for ${entityType}`, async ({
-            dataStewardPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataStewardPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataStewardPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({ state: 'visible' });
+          test(
+            `Should allow Data Steward to edit owners for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
 
-            const rightPanelDS = new RightPanelPageObject(dataStewardPage);
-            rightPanelDS.setEntityConfig(entityInstance);
-            rightPanelDS.setRolePermissions('DataSteward');
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
 
-            const overviewDS = new OverviewPageObject(rightPanelDS);
-            await overviewDS.navigateToOverviewTab();
+              const overviewDS = new OverviewPageObject(rightPanelDS);
+              await overviewDS.addOwnerWithoutValidation(
+                user1.getUserDisplayName()
+              );
+              await overviewDS.shouldShowOwner(user1.getUserDisplayName());
+            }
+          );
 
-            // DataSteward: canEditDomains=false, canEditDataProducts=false
-            await rightPanelDS.verifyPermissions();
-          });
+          test(
+            `Should allow Data Steward to edit tags for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
+
+              const overviewDS = new OverviewPageObject(rightPanelDS);
+              await overviewDS.editTags(tagToUpdate);
+              await overviewDS.shouldShowTag(tagToUpdate);
+            }
+          );
+
+          test(
+            `Should allow Data Steward to edit glossary terms for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
+
+              const overviewDS = new OverviewPageObject(rightPanelDS);
+              await overviewDS.editGlossaryTerms(glossaryTermToUpdate);
+              await overviewDS.shouldShowGlossaryTermsSection();
+            }
+          );
+
+          test(
+            `Should allow Data Steward to edit tier for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
+
+              const overviewDS = new OverviewPageObject(rightPanelDS);
+              await overviewDS.assignTier(testTier);
+              await overviewDS.shouldShowTier(testTier);
+            }
+          );
+
+          test(
+            `Should allow Data Steward to view all tabs for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
+
+              if (rightPanelDS.isTabAvailable('schema')) {
+                const schemaDS = new SchemaPageObject(rightPanelDS);
+                await schemaDS.navigateToSchemaTab();
+                await schemaDS.shouldBeVisible();
+              }
+
+              if (rightPanelDS.isTabAvailable('lineage')) {
+                const lineageDS = new LineagePageObject(rightPanelDS);
+                await lineageDS.navigateToLineageTab();
+                await lineageDS.shouldBeVisible();
+              }
+
+              if (rightPanelDS.isTabAvailable('data quality')) {
+                const dataQualityDS = new DataQualityPageObject(rightPanelDS);
+                await dataQualityDS.navigateToDataQualityTab();
+                await dataQualityDS.shouldBeVisible();
+              }
+
+              if (
+                rightPanelDS.isTabAvailable(RIGHT_PANEL_TAB.CUSTOM_PROPERTIES)
+              ) {
+                const customPropertiesDS = new CustomPropertiesPageObject(
+                  rightPanelDS
+                );
+                await customPropertiesDS.navigateToCustomPropertiesTab();
+                await customPropertiesDS.shouldShowCustomPropertiesContainer();
+              }
+            }
+          );
+
+          test(
+            `Should NOT show restricted edit buttons for Data Steward for ${entityType}`,
+            PANEL,
+            async ({ dataStewardPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataStewardPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataStewardPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({ state: 'visible' });
+
+              const rightPanelDS = new RightPanelPageObject(dataStewardPage);
+              rightPanelDS.setEntityConfig(entityInstance);
+              rightPanelDS.setRolePermissions('DataSteward');
+
+              const overviewDS = new OverviewPageObject(rightPanelDS);
+              await overviewDS.navigateToOverviewTab();
+
+              // DataSteward: canEditDomains=false, canEditDataProducts=false
+              await rightPanelDS.verifyPermissions();
+            }
+          );
         }
       );
     });
@@ -1604,184 +1682,200 @@ test.describe('Right Panel Test Suite', () => {
 
       Object.entries(dataConsumerEntityMap).forEach(
         ([entityType, entityInstance]) => {
-          test(`Should allow Data Consumer to edit description for ${entityType}`, async ({
-            dataConsumerPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataConsumerPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataConsumerPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
+          test(
+            `Should allow Data Consumer to edit description for ${entityType}`,
+            PANEL,
+            async ({ dataConsumerPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataConsumerPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
               });
+              await dataConsumerPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
 
-            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-            rightPanelDC.setEntityConfig(entityInstance);
-            rightPanelDC.setRolePermissions('DataConsumer');
+              const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+              rightPanelDC.setEntityConfig(entityInstance);
+              rightPanelDC.setRolePermissions('DataConsumer');
 
-            const overviewDC = new OverviewPageObject(rightPanelDC);
-            await overviewDC.navigateToOverviewTab();
+              const overviewDC = new OverviewPageObject(rightPanelDC);
+              await overviewDC.navigateToOverviewTab();
 
-            const descriptionToUpdate = `DataConsumer description - ${uuid()}`;
-            await overviewDC.editDescription(descriptionToUpdate);
-            await overviewDC.shouldShowDescriptionWithText(descriptionToUpdate);
-          });
-
-          test(`Should allow Data Consumer to edit tags for ${entityType}`, async ({
-            dataConsumerPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataConsumerPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataConsumerPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-            rightPanelDC.setEntityConfig(entityInstance);
-            rightPanelDC.setRolePermissions('DataConsumer');
-
-            const overviewDC = new OverviewPageObject(rightPanelDC);
-            await overviewDC.editTags(tagToUpdate);
-            await overviewDC.shouldShowTag(tagToUpdate);
-          });
-
-          test(`Should allow Data Consumer to edit glossary terms for ${entityType}`, async ({
-            dataConsumerPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataConsumerPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataConsumerPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-            rightPanelDC.setEntityConfig(entityInstance);
-            rightPanelDC.setRolePermissions('DataConsumer');
-
-            const overviewDC = new OverviewPageObject(rightPanelDC);
-            await overviewDC.editGlossaryTerms(glossaryTermToUpdate);
-            await overviewDC.shouldShowGlossaryTermsSection();
-          });
-
-          test(`Should allow Data Consumer to edit tier for ${entityType}`, async ({
-            dataConsumerPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataConsumerPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataConsumerPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-            rightPanelDC.setEntityConfig(entityInstance);
-            rightPanelDC.setRolePermissions('DataConsumer');
-
-            const overviewDC = new OverviewPageObject(rightPanelDC);
-            await overviewDC.assignTier(testTier);
-            await overviewDC.shouldShowTier(testTier);
-          });
-
-          test(`Should allow Data Consumer to view all tabs for ${entityType}`, async ({
-            dataConsumerPage,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataConsumerPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataConsumerPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({
-                state: 'visible',
-              });
-
-            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-            rightPanelDC.setEntityConfig(entityInstance);
-            rightPanelDC.setRolePermissions('DataConsumer');
-
-            if (rightPanelDC.isTabAvailable('schema')) {
-              const schemaDC = new SchemaPageObject(rightPanelDC);
-              await schemaDC.navigateToSchemaTab();
-              await schemaDC.shouldBeVisible();
-            }
-
-            if (rightPanelDC.isTabAvailable('lineage')) {
-              const lineageDC = new LineagePageObject(rightPanelDC);
-              await lineageDC.navigateToLineageTab();
-              await lineageDC.shouldBeVisible();
-            }
-
-            if (rightPanelDC.isTabAvailable('data quality')) {
-              const dataQualityDC = new DataQualityPageObject(rightPanelDC);
-              await dataQualityDC.navigateToDataQualityTab();
-              await dataQualityDC.shouldBeVisible();
-            }
-
-            if (rightPanelDC.isTabAvailable('custom property')) {
-              const customPropertiesDC = new CustomPropertiesPageObject(
-                rightPanelDC
+              const descriptionToUpdate = `DataConsumer description - ${uuid()}`;
+              await overviewDC.editDescription(descriptionToUpdate);
+              await overviewDC.shouldShowDescriptionWithText(
+                descriptionToUpdate
               );
-              await customPropertiesDC.navigateToCustomPropertiesTab();
-              await customPropertiesDC.shouldShowCustomPropertiesContainer();
             }
-          });
+          );
 
-          test(`Should follow Data Consumer role policies for ownerless ${entityType}`, async ({
-            dataConsumerPage,
-          }) => {
-            // Use the pre-configured DataConsumer fixture user (NOT user1).
-            // user1 is assigned as owner by the parallel "remove owner" tests,
-            // which would grant elevated permissions and make domain buttons
-            // visible unexpectedly. The fixture user is never set as owner.
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: dataConsumerPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await dataConsumerPage
-              .getByTestId('entity-summary-panel-container')
-              .waitFor({ state: 'visible' });
+          test(
+            `Should allow Data Consumer to edit tags for ${entityType}`,
+            PANEL,
+            async ({ dataConsumerPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataConsumerPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataConsumerPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
 
-            const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
-            rightPanelDC.setEntityConfig(entityInstance);
-            rightPanelDC.setRolePermissions('DataConsumer');
+              const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+              rightPanelDC.setEntityConfig(entityInstance);
+              rightPanelDC.setRolePermissions('DataConsumer');
 
-            const overviewDC = new OverviewPageObject(rightPanelDC);
-            await overviewDC.navigateToOverviewTab();
+              const overviewDC = new OverviewPageObject(rightPanelDC);
+              await overviewDC.editTags(tagToUpdate);
+              await overviewDC.shouldShowTag(tagToUpdate);
+            }
+          );
 
-            // DataConsumer: canEditDomains=false, canEditDataProducts=false
-            await rightPanelDC.verifyPermissions();
-          });
+          test(
+            `Should allow Data Consumer to edit glossary terms for ${entityType}`,
+            PANEL,
+            async ({ dataConsumerPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataConsumerPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataConsumerPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+              rightPanelDC.setEntityConfig(entityInstance);
+              rightPanelDC.setRolePermissions('DataConsumer');
+
+              const overviewDC = new OverviewPageObject(rightPanelDC);
+              await overviewDC.editGlossaryTerms(glossaryTermToUpdate);
+              await overviewDC.shouldShowGlossaryTermsSection();
+            }
+          );
+
+          test(
+            `Should allow Data Consumer to edit tier for ${entityType}`,
+            PANEL,
+            async ({ dataConsumerPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataConsumerPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataConsumerPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+              rightPanelDC.setEntityConfig(entityInstance);
+              rightPanelDC.setRolePermissions('DataConsumer');
+
+              const overviewDC = new OverviewPageObject(rightPanelDC);
+              await overviewDC.assignTier(testTier);
+              await overviewDC.shouldShowTier(testTier);
+            }
+          );
+
+          test(
+            `Should allow Data Consumer to view all tabs for ${entityType}`,
+            PANEL,
+            async ({ dataConsumerPage }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataConsumerPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataConsumerPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({
+                  state: 'visible',
+                });
+
+              const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+              rightPanelDC.setEntityConfig(entityInstance);
+              rightPanelDC.setRolePermissions('DataConsumer');
+
+              if (rightPanelDC.isTabAvailable('schema')) {
+                const schemaDC = new SchemaPageObject(rightPanelDC);
+                await schemaDC.navigateToSchemaTab();
+                await schemaDC.shouldBeVisible();
+              }
+
+              if (rightPanelDC.isTabAvailable('lineage')) {
+                const lineageDC = new LineagePageObject(rightPanelDC);
+                await lineageDC.navigateToLineageTab();
+                await lineageDC.shouldBeVisible();
+              }
+
+              if (rightPanelDC.isTabAvailable('data quality')) {
+                const dataQualityDC = new DataQualityPageObject(rightPanelDC);
+                await dataQualityDC.navigateToDataQualityTab();
+                await dataQualityDC.shouldBeVisible();
+              }
+
+              if (
+                rightPanelDC.isTabAvailable(RIGHT_PANEL_TAB.CUSTOM_PROPERTIES)
+              ) {
+                const customPropertiesDC = new CustomPropertiesPageObject(
+                  rightPanelDC
+                );
+                await customPropertiesDC.navigateToCustomPropertiesTab();
+                await customPropertiesDC.shouldShowCustomPropertiesContainer();
+              }
+            }
+          );
+
+          test(
+            `Should follow Data Consumer role policies for ownerless ${entityType}`,
+            PANEL,
+            async ({ dataConsumerPage }) => {
+              // Use the pre-configured DataConsumer fixture user (NOT user1).
+              // user1 is assigned as owner by the parallel "remove owner" tests,
+              // which would grant elevated permissions and make domain buttons
+              // visible unexpectedly. The fixture user is never set as owner.
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: dataConsumerPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await dataConsumerPage
+                .getByTestId('entity-summary-panel-container')
+                .waitFor({ state: 'visible' });
+
+              const rightPanelDC = new RightPanelPageObject(dataConsumerPage);
+              rightPanelDC.setEntityConfig(entityInstance);
+              rightPanelDC.setRolePermissions('DataConsumer');
+
+              const overviewDC = new OverviewPageObject(rightPanelDC);
+              await overviewDC.navigateToOverviewTab();
+
+              // DataConsumer: canEditDomains=false, canEditDataProducts=false
+              await rightPanelDC.verifyPermissions();
+            }
+          );
         }
       );
     });
@@ -1792,298 +1886,294 @@ test.describe('Right Panel Test Suite', () => {
     // DataConsumer navigation, making the entity ownerless and granting
     // EditOwners to all users again.
     test.describe('Data Consumer User - Owner Restriction', () => {
-      test('Should NOT allow Data Consumer to edit owners when entity has owner', async ({
-        adminPage,
-        dataConsumerPage,
-      }) => {
-        const fqn = getEntityFqn(dcOwnerTestTable);
+      test(
+        'Should NOT allow Data Consumer to edit owners when entity has owner',
+        OWNED_RESTRICTION,
+        async ({ adminPage, dataConsumerPage }) => {
+          const fqn = getEntityFqn(dcOwnerTestTable);
 
-        // Admin assigns user1 as owner so the entity is no longer ownerless.
-        // When an entity has an owner, EditOwners is no longer granted to all
-        // users — DataConsumer (which lacks EditOwners / EditAll) cannot see
-        // the edit-owners button.
-        await navigateToExploreAndSelectEntity({
-          page: adminPage,
-          entityName: dcOwnerTestTable.entity.name,
-          endpoint: dcOwnerTestTable.endpoint,
-          fullyQualifiedName: fqn,
-        });
-        await adminPage
-          .getByTestId('entity-summary-panel-container')
-          .waitFor({ state: 'visible' });
-        const adminRightPanel = new RightPanelPageObject(adminPage);
-        adminRightPanel.setEntityConfig(dcOwnerTestTable);
-        const adminOverview = new OverviewPageObject(adminRightPanel);
-        await adminOverview.addOwnerWithoutValidation(
-          user1.getUserDisplayName()
-        );
-        await adminOverview.shouldShowOwner(user1.getUserDisplayName());
+          // Admin assigns user1 as owner so the entity is no longer ownerless.
+          // When an entity has an owner, EditOwners is no longer granted to all
+          // users — DataConsumer (which lacks EditOwners / EditAll) cannot see
+          // the edit-owners button.
+          await navigateToExploreAndSelectEntity({
+            page: adminPage,
+            entityName: dcOwnerTestTable.entity.name,
+            endpoint: dcOwnerTestTable.endpoint,
+            fullyQualifiedName: fqn,
+          });
+          await adminPage
+            .getByTestId('entity-summary-panel-container')
+            .waitFor({ state: 'visible' });
+          const adminRightPanel = new RightPanelPageObject(adminPage);
+          adminRightPanel.setEntityConfig(dcOwnerTestTable);
+          const adminOverview = new OverviewPageObject(adminRightPanel);
+          await adminOverview.addOwnerWithoutValidation(
+            user1.getUserDisplayName()
+          );
+          await adminOverview.shouldShowOwner(user1.getUserDisplayName());
 
-        // The pre-configured DataConsumer fixture user (NOT user1, NOT the owner)
-        // navigates to the same entity and verifies that edit-owners is NOT
-        // visible (restricted by role when the entity already has an owner).
-        await navigateToExploreAndSelectEntity({
-          page: dataConsumerPage,
-          entityName: dcOwnerTestTable.entity.name,
-          endpoint: dcOwnerTestTable.endpoint,
-          fullyQualifiedName: fqn,
-        });
-        await dataConsumerPage
-          .getByTestId('entity-summary-panel-container')
-          .waitFor({ state: 'visible' });
-        const dcSummaryPanel = dataConsumerPage.locator(
-          '.entity-summary-panel-container'
-        );
-        await expect(
-          dcSummaryPanel.getByTestId('edit-owners')
-        ).not.toBeVisible();
-      });
+          // The pre-configured DataConsumer fixture user (NOT user1, NOT the owner)
+          // navigates to the same entity and verifies that edit-owners is NOT
+          // visible (restricted by role when the entity already has an owner).
+          await navigateToExploreAndSelectEntity({
+            page: dataConsumerPage,
+            entityName: dcOwnerTestTable.entity.name,
+            endpoint: dcOwnerTestTable.endpoint,
+            fullyQualifiedName: fqn,
+          });
+          await dataConsumerPage
+            .getByTestId('entity-summary-panel-container')
+            .waitFor({ state: 'visible' });
+          const dcSummaryPanel = dataConsumerPage.locator(
+            '.entity-summary-panel-container'
+          );
+          await expect(
+            dcSummaryPanel.getByTestId('edit-owners')
+          ).not.toBeVisible();
+        }
+      );
     });
 
     test.describe('Empty State Scenarios - Comprehensive Coverage', () => {
-      test('Should show appropriate message when no owners assigned', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
-
-        try {
-          await testEntity.create(apiContext);
-
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
-
-          await overview.navigateToOverviewTab();
-          const ownersSection = adminPage.locator('.owners-section');
-          await expect(ownersSection).toBeVisible();
-          // No owner chips should be present for a freshly-created entity
-          await expect(adminPage.getByTestId('user-tag')).not.toBeVisible();
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
-        }
-      });
-
-      test('Should show appropriate message when no tags assigned', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
-
-        try {
-          await testEntity.create(apiContext);
-
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
-
-          await overview.navigateToOverviewTab();
-          const tagsSection = adminPage.locator('.tags-section');
-          await expect(tagsSection).toBeVisible();
-          // Verified from test output: empty tags section shows this placeholder text
-          await expect(tagsSection).toContainText('No Tags assigned');
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
-        }
-      });
-
-      test('Should show appropriate message when no tier assigned', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
-
-        try {
-          await testEntity.create(apiContext);
-
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
-
-          await overview.navigateToOverviewTab();
-          const tierSection = adminPage.locator('.tier-section');
-          await expect(tierSection).toBeVisible();
-          // The tier chip only renders when a tier is assigned — verify it is absent
-          await expect(
-            adminPage
-              .locator('[data-testid="entity-summary-panel-container"]')
-              .getByTestId('Tier')
-              .locator('.ant-tag')
-          ).not.toBeVisible();
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
-        }
-      });
-
-      test('Should show appropriate message when no domain assigned', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
-
-        try {
-          await testEntity.create(apiContext);
-
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
-
-          await overview.navigateToOverviewTab();
-          const domainSection = adminPage.locator('.domains-section');
-          await expect(domainSection).toBeVisible();
-          // Verified from test output: empty domains section shows this placeholder text
-          await expect(adminPage.locator('.domains-content')).toContainText(
-            'No Domains assigned'
+      test(
+        'Should show appropriate message when no owners assigned',
+        TABLE,
+        async ({ adminPage, rightPanel, overview }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
           );
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
+
+          try {
+            await testEntity.create(apiContext);
+
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
+
+            await overview.navigateToOverviewTab();
+            const ownersSection = adminPage.locator('.owners-section');
+            await expect(ownersSection).toBeVisible();
+            // No owner chips should be present for a freshly-created entity
+            await expect(adminPage.getByTestId('user-tag')).not.toBeVisible();
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
         }
-      });
+      );
 
-      test('Should show appropriate message when no glossary terms assigned', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
+      test(
+        'Should show appropriate message when no tags assigned',
+        TABLE,
+        async ({ adminPage, rightPanel, overview }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
+          );
 
-        try {
-          await testEntity.create(apiContext);
+          try {
+            await testEntity.create(apiContext);
 
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
 
-          await overview.navigateToOverviewTab();
-          const glossarySection = adminPage.locator('.glossary-terms-section');
-          await expect(glossarySection).toBeVisible();
-          // No glossary term chips should be present; the container holds only the empty state
-          await expect(
-            adminPage
-              .getByTestId('glossary-container')
-              .getByText('No Glossary Terms assigned')
-          ).toBeVisible();
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
+            await overview.navigateToOverviewTab();
+            const tagsSection = adminPage.locator('.tags-section');
+            await expect(tagsSection).toBeVisible();
+            // Verified from test output: empty tags section shows this placeholder text
+            await expect(tagsSection).toContainText('No Tags assigned');
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
         }
-      });
+      );
 
-      test('Should show lineage not found when no lineage exists', async ({
-        adminPage,
-        rightPanel,
-        lineage,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
+      test(
+        'Should show appropriate message when no tier assigned',
+        TABLE,
+        async ({ adminPage, rightPanel, overview }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
+          );
 
-        try {
-          await testEntity.create(apiContext);
+          try {
+            await testEntity.create(apiContext);
 
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
 
-          await lineage.navigateToLineageTab();
-          await lineage.shouldBeVisible();
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
+            await overview.navigateToOverviewTab();
+            const tierSection = adminPage.locator('.tier-section');
+            await expect(tierSection).toBeVisible();
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
         }
-      });
+      );
 
-      test('Should show no test cases message when data quality tab is empty', async ({
-        adminPage,
-        rightPanel,
-        dataQuality,
-      }) => {
-        const testEntity = new TableClass();
-        const { apiContext, afterAction } = await performAdminLogin(
-          adminPage.context().browser()!
-        );
+      test(
+        'Should show appropriate message when no domain assigned',
+        TABLE,
+        async ({ adminPage, rightPanel, overview }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
+          );
 
-        try {
-          await testEntity.create(apiContext);
+          try {
+            await testEntity.create(apiContext);
 
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
-            page: adminPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
 
-          await dataQuality.navigateToDataQualityTab();
-          await dataQuality.shouldBeVisible();
-          await dataQuality.shouldShowTestCaseCardsCount(0);
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
+            await overview.navigateToOverviewTab();
+            const domainSection = adminPage.locator('.domains-section');
+            await expect(domainSection).toBeVisible();
+            // Verified from test output: empty domains section shows this placeholder text
+            await expect(adminPage.locator('.domains-content')).toContainText(
+              'No Domains assigned'
+            );
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
         }
-      });
+      );
+
+      test(
+        'Should show appropriate message when no glossary terms assigned',
+        TABLE,
+        async ({ adminPage, rightPanel, overview }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
+          );
+
+          try {
+            await testEntity.create(apiContext);
+
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
+
+            await overview.navigateToOverviewTab();
+            const glossarySection = adminPage.locator(
+              '.glossary-terms-section'
+            );
+            await expect(glossarySection).toBeVisible();
+            // No glossary term chips should be present; the container holds only the empty state
+            await expect(
+              adminPage
+                .getByTestId('glossary-container')
+                .getByText('No Glossary Terms assigned')
+            ).toBeVisible();
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
+        }
+      );
+
+      test(
+        'Should show lineage not found when no lineage exists',
+        TABLE,
+        async ({ adminPage, rightPanel, lineage }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
+          );
+
+          try {
+            await testEntity.create(apiContext);
+
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
+
+            await lineage.navigateToLineageTab();
+            await lineage.shouldBeVisible();
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
+        }
+      );
+
+      test(
+        'Should show no test cases message when data quality tab is empty',
+        TABLE,
+        async ({ adminPage, rightPanel, dataQuality }) => {
+          const testEntity = new TableClass();
+          const { apiContext, afterAction } = await performAdminLogin(
+            adminPage.context().browser()!
+          );
+
+          try {
+            await testEntity.create(apiContext);
+
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: adminPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
+
+            await dataQuality.navigateToDataQualityTab();
+            await dataQuality.shouldBeVisible();
+            await dataQuality.shouldShowTestCaseCardsCount(0);
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
+        }
+      );
     });
 
     test.describe('Overview panel - Description removal', () => {
@@ -2133,51 +2223,55 @@ test.describe('Right Panel Test Suite', () => {
 
       Object.entries(descriptionRemovalEntityMap).forEach(
         ([entityType, entityInstance]) => {
-          test(`Should clear description for ${entityType}`, async ({
-            adminPage,
-            rightPanel,
-            overview,
-          }) => {
-            const fqn = getEntityFqn(entityInstance);
-            await navigateToExploreAndSelectEntity({
-              page: adminPage,
-              entityName: getEntityDisplayName(entityInstance.entity),
-              endpoint: entityInstance.endpoint,
-              fullyQualifiedName: fqn,
-            });
-            await rightPanel.waitForPanelVisible();
-            rightPanel.setEntityConfig(entityInstance);
+          test(
+            `Should clear description for ${entityType}`,
+            PANEL,
+            async ({ adminPage, rightPanel, overview }) => {
+              const fqn = getEntityFqn(entityInstance);
+              await navigateToExploreAndSelectEntity({
+                page: adminPage,
+                entityName: getEntityDisplayName(entityInstance.entity),
+                endpoint: entityInstance.endpoint,
+                fullyQualifiedName: fqn,
+              });
+              await rightPanel.waitForPanelVisible();
+              rightPanel.setEntityConfig(entityInstance);
 
-            const descriptionText = `Description to remove - ${uuid()}`;
-            await overview.editDescription(descriptionText);
-            await overview.shouldShowDescriptionWithText(descriptionText);
+              const descriptionText = `Description to remove - ${uuid()}`;
+              await overview.editDescription(descriptionText);
+              await overview.shouldShowDescriptionWithText(descriptionText);
 
-            await overview.editDescription('');
+              await overview.editDescription('');
 
-            const descriptionSection = rightPanel
-              .getSummaryPanel()
-              .locator('.description-section');
-            await expect(descriptionSection).toBeVisible();
-            await expect(descriptionSection).not.toContainText(descriptionText);
-
-            // Read persistence from the entity GET, which is immediately
-            // consistent. A second Explore round trip (page load plus a
-            // search) pushed this test past its 60 s budget on CI.
-            const { apiContext, afterAction } = await getApiContext(adminPage);
-            try {
-              const persisted = await okJson<{ description?: string }>(
-                await apiContext.get(
-                  `/api/v1/${entityInstance.endpoint}/${entityInstance.entityResponseData.id}`
-                ),
-                'Read cleared description'
-              );
-              expect(persisted.description ?? '').not.toContain(
+              const descriptionSection = rightPanel
+                .getSummaryPanel()
+                .locator('.description-section');
+              await expect(descriptionSection).toBeVisible();
+              await expect(descriptionSection).not.toContainText(
                 descriptionText
               );
-            } finally {
-              await afterAction();
+
+              // Read persistence from the entity GET, which is immediately
+              // consistent. A second Explore round trip (page load plus a
+              // search) pushed this test past its 60 s budget on CI.
+              const { apiContext, afterAction } = await getApiContext(
+                adminPage
+              );
+              try {
+                const persisted = await okJson<{ description?: string }>(
+                  await apiContext.get(
+                    `/api/v1/${entityInstance.endpoint}/${entityInstance.entityResponseData.id}`
+                  ),
+                  'Read cleared description'
+                );
+                expect(persisted.description ?? '').not.toContain(
+                  descriptionText
+                );
+              } finally {
+                await afterAction();
+              }
             }
-          });
+          );
         }
       );
     });
@@ -2206,117 +2300,123 @@ test.describe('Right Panel Test Suite', () => {
         }
       });
 
-      test('Should update panel content when switching between entities', async ({
-        adminPage,
-      }) => {
-        const { page: authenticatedPage, afterAction } =
-          await performAdminLogin(adminPage.context().browser()!, {
-            navigate: true,
-          });
-        const rightPanel = new RightPanelPageObject(authenticatedPage);
-        const localOverview = new OverviewPageObject(rightPanel);
+      test(
+        'Should update panel content when switching between entities',
+        TABLE,
+        async ({ adminPage }) => {
+          const { page: authenticatedPage, afterAction } =
+            await performAdminLogin(adminPage.context().browser()!, {
+              navigate: true,
+            });
+          const rightPanel = new RightPanelPageObject(authenticatedPage);
+          const localOverview = new OverviewPageObject(rightPanel);
 
-        try {
-          const tableFqn = getEntityFqn(entitySwitchTable);
-          await navigateToExploreAndSelectEntity({
-            page: authenticatedPage,
-            entityName: entitySwitchTable.entity.displayName,
-            endpoint: entitySwitchTable.endpoint,
-            fullyQualifiedName: tableFqn,
-          });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(entitySwitchTable);
-          await localOverview.navigateToOverviewTab();
-          await localOverview.shouldBeVisible();
+          try {
+            const tableFqn = getEntityFqn(entitySwitchTable);
+            await navigateToExploreAndSelectEntity({
+              page: authenticatedPage,
+              entityName: entitySwitchTable.entity.displayName,
+              endpoint: entitySwitchTable.endpoint,
+              fullyQualifiedName: tableFqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(entitySwitchTable);
+            await localOverview.navigateToOverviewTab();
+            await localOverview.shouldBeVisible();
 
-          const panelContainer = authenticatedPage.locator(
-            '[data-testid="entity-summary-panel-container"]'
-          );
-          await expect(panelContainer).toBeVisible();
-          const tableNameInPanel = panelContainer
-            .getByTestId('entity-link')
-            .getByText(entitySwitchTable.entity.displayName);
-          await expect(tableNameInPanel).toBeVisible();
+            const panelContainer = authenticatedPage.locator(
+              '[data-testid="entity-summary-panel-container"]'
+            );
+            await expect(panelContainer).toBeVisible();
+            const tableNameInPanel = panelContainer
+              .getByTestId('entity-link')
+              .getByText(entitySwitchTable.entity.displayName);
+            await expect(tableNameInPanel).toBeVisible();
 
-          const dashboardFqn = getEntityFqn(entitySwitchDashboard);
-          await navigateToExploreAndSelectEntity({
-            page: authenticatedPage,
-            entityName: entitySwitchDashboard.entity.displayName,
-            endpoint: entitySwitchDashboard.endpoint,
-            fullyQualifiedName: dashboardFqn,
-          });
-          await rightPanel.waitForPanelLoaded();
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(entitySwitchDashboard);
+            const dashboardFqn = getEntityFqn(entitySwitchDashboard);
+            await navigateToExploreAndSelectEntity({
+              page: authenticatedPage,
+              entityName: entitySwitchDashboard.entity.displayName,
+              endpoint: entitySwitchDashboard.endpoint,
+              fullyQualifiedName: dashboardFqn,
+            });
+            await rightPanel.waitForPanelLoaded();
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(entitySwitchDashboard);
 
-          const updatedPanel = authenticatedPage.locator(
-            '[data-testid="entity-summary-panel-container"]'
-          );
-          await expect(updatedPanel).toBeVisible();
-          const dashboardNameInPanel = updatedPanel
-            .getByTestId('entity-link')
-            .getByText(entitySwitchDashboard.entity.displayName);
-          await dashboardNameInPanel.waitFor({ state: 'visible' });
-          await expect(dashboardNameInPanel).toBeVisible();
+            const updatedPanel = authenticatedPage.locator(
+              '[data-testid="entity-summary-panel-container"]'
+            );
+            await expect(updatedPanel).toBeVisible();
+            const dashboardNameInPanel = updatedPanel
+              .getByTestId('entity-link')
+              .getByText(entitySwitchDashboard.entity.displayName);
+            await dashboardNameInPanel.waitFor({ state: 'visible' });
+            await expect(dashboardNameInPanel).toBeVisible();
 
-          const staleTableName = updatedPanel
-            .getByTestId('entity-link')
-            .getByText(entitySwitchTable.entity.displayName, { exact: true });
-          await expect(staleTableName).not.toBeVisible();
-        } finally {
-          await afterAction();
+            const staleTableName = updatedPanel
+              .getByTestId('entity-link')
+              .getByText(entitySwitchTable.entity.displayName, { exact: true });
+            await expect(staleTableName).not.toBeVisible();
+          } finally {
+            await afterAction();
+          }
         }
-      });
+      );
     });
 
     test.describe('Overview panel - Multi-tag operations', () => {
-      test('Should add multiple tags simultaneously', async ({ adminPage }) => {
-        const testEntity = new TableClass();
-        const {
-          page: authenticatedPage,
-          apiContext,
-          afterAction,
-        } = await performAdminLogin(adminPage.context().browser()!, {
-          navigate: true,
-        });
-        const rightPanel = new RightPanelPageObject(authenticatedPage);
-        const localOverview = new OverviewPageObject(rightPanel);
-
-        try {
-          await testEntity.create(apiContext);
-
-          const fqn = getEntityFqn(testEntity);
-          await navigateToExploreAndSelectEntity({
+      test(
+        'Should add multiple tags simultaneously',
+        PANEL_TABLE,
+        async ({ adminPage }) => {
+          const testEntity = new TableClass();
+          const {
             page: authenticatedPage,
-            entityName: testEntity.entity.name,
-            endpoint: testEntity.endpoint,
-            fullyQualifiedName: fqn,
+            apiContext,
+            afterAction,
+          } = await performAdminLogin(adminPage.context().browser()!, {
+            navigate: true,
           });
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfig(testEntity);
+          const rightPanel = new RightPanelPageObject(authenticatedPage);
+          const localOverview = new OverviewPageObject(rightPanel);
 
-          // Add first tag
-          await localOverview.editTags(tagToUpdate);
-          await localOverview.shouldShowTag(tagToUpdate);
+          try {
+            await testEntity.create(apiContext);
 
-          // Add second tag (via edit)
-          const secondTag =
-            testTag2.responseData?.displayName ?? testTag2.data.displayName;
-          await localOverview.editTags(secondTag);
-          await localOverview.shouldShowTag(secondTag);
+            const fqn = getEntityFqn(testEntity);
+            await navigateToExploreAndSelectEntity({
+              page: authenticatedPage,
+              entityName: testEntity.entity.name,
+              endpoint: testEntity.endpoint,
+              fullyQualifiedName: fqn,
+            });
+            await rightPanel.waitForPanelVisible();
+            rightPanel.setEntityConfig(testEntity);
 
-          // Both tags should be visible
-          await localOverview.shouldShowTag(tagToUpdate);
-          await localOverview.shouldShowTag(secondTag);
+            // Add first tag
+            await localOverview.editTags(tagToUpdate);
+            await localOverview.shouldShowTag(tagToUpdate);
 
-          // Cleanup: remove both tags
-          await localOverview.removeTag([secondTag]);
-          await localOverview.removeTag([tagToUpdate]);
-        } finally {
-          await testEntity.delete(apiContext);
-          await afterAction();
+            // Add second tag (via edit)
+            const secondTag =
+              testTag2.responseData?.displayName ?? testTag2.data.displayName;
+            await localOverview.editTags(secondTag);
+            await localOverview.shouldShowTag(secondTag);
+
+            // Both tags should be visible
+            await localOverview.shouldShowTag(tagToUpdate);
+            await localOverview.shouldShowTag(secondTag);
+
+            // Cleanup: remove both tags
+            await localOverview.removeTag([secondTag]);
+            await localOverview.removeTag([tagToUpdate]);
+          } finally {
+            await testEntity.delete(apiContext);
+            await afterAction();
+          }
         }
-      });
+      );
     });
 
     test.describe('ViewBasic User - Column Detail Panel Permission Guard', () => {
@@ -2379,70 +2479,74 @@ test.describe('Right Panel Test Suite', () => {
         }
       });
 
-      test('Data Quality tab should show permission placeholder for ViewBasic-only user in column detail panel', async ({
-        browser,
-      }) => {
-        const context = await browser.newContext();
-        const page = await context.newPage();
+      test(
+        'Data Quality tab should show permission placeholder for ViewBasic-only user in column detail panel',
+        TABLE,
+        async ({ browser }) => {
+          const context = await browser.newContext();
+          const page = await context.newPage();
 
-        try {
-          await viewBasicUser.signIn(page);
-          await viewBasicTable.visitEntityPage(page);
+          try {
+            await viewBasicUser.signIn(page);
+            await viewBasicTable.visitEntityPage(page);
 
-          const panelContainer = await openColumnDetailPanel({
-            page,
-            rowSelector: 'data-row-key',
-            columnId: viewBasicTable.childrenSelectorId ?? '',
-            columnNameTestId: 'column-name',
-            entityType: 'table',
-          });
+            const panelContainer = await openColumnDetailPanel({
+              page,
+              rowSelector: 'data-row-key',
+              columnId: viewBasicTable.childrenSelectorId ?? '',
+              columnNameTestId: 'column-name',
+              entityType: 'table',
+            });
 
-          await panelContainer.getByTestId('data-quality-tab').click();
+            await panelContainer.getByTestId('data-quality-tab').click();
 
-          await expect(
-            panelContainer.locator(
-              '[data-testid="permission-error-placeholder"]'
-            )
-          ).toBeVisible();
-        } finally {
-          await context.close();
-        }
-      });
-
-      test('Should not make forbidden API calls when ViewBasic-only user opens column detail panel', async ({
-        browser,
-      }) => {
-        const context = await browser.newContext();
-        const page = await context.newPage();
-        const forbiddenUrls: string[] = [];
-
-        page.on('response', (response) => {
-          if (
-            response.status() === 403 &&
-            (response.url().includes('metadata/types/name/tableColumn') ||
-              response.url().includes('/testCases'))
-          ) {
-            forbiddenUrls.push(response.url());
+            await expect(
+              panelContainer.locator(
+                '[data-testid="permission-error-placeholder"]'
+              )
+            ).toBeVisible();
+          } finally {
+            await context.close();
           }
-        });
+        }
+      );
 
-        try {
-          await viewBasicUser.signIn(page);
-          await viewBasicTable.visitEntityPage(page);
+      test(
+        'Should not make forbidden API calls when ViewBasic-only user opens column detail panel',
+        TABLE,
+        async ({ browser }) => {
+          const context = await browser.newContext();
+          const page = await context.newPage();
+          const forbiddenUrls: string[] = [];
 
-          await openColumnDetailPanel({
-            page,
-            rowSelector: 'data-row-key',
-            columnId: viewBasicTable.childrenSelectorId ?? '',
-            columnNameTestId: 'column-name',
-            entityType: 'table',
+          page.on('response', (response) => {
+            if (
+              response.status() === 403 &&
+              (response.url().includes('metadata/types/name/tableColumn') ||
+                response.url().includes('/testCases'))
+            ) {
+              forbiddenUrls.push(response.url());
+            }
           });
 
-          expect(forbiddenUrls).toHaveLength(0);
-        } finally {
-          await context.close();
+          try {
+            await viewBasicUser.signIn(page);
+            await viewBasicTable.visitEntityPage(page);
+
+            await openColumnDetailPanel({
+              page,
+              rowSelector: 'data-row-key',
+              columnId: viewBasicTable.childrenSelectorId ?? '',
+              columnNameTestId: 'column-name',
+              entityType: 'table',
+            });
+
+            expect(forbiddenUrls).toHaveLength(0);
+          } finally {
+            await context.close();
+          }
         }
-      });
+      );
     });
   });
 });

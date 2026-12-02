@@ -18,7 +18,9 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RECOGNIZER_FEEDBACK;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.STAGE_INSTANCE_STATE_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
+import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
@@ -35,6 +37,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -81,6 +84,7 @@ import org.openmetadata.service.context.center.MemoryDerivations;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
@@ -90,7 +94,9 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
+import org.openmetadata.service.tasks.IncidentWorkflowStages;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 import org.openmetadata.service.util.AsyncService;
@@ -203,10 +209,11 @@ public class CreateTask implements TaskListener {
       // A request can end (withdrawn, overridden, cancelled) or be revised while delivery is
       // still creating its task; that task is closed once this Flowable command commits.
       ReviewPolicy reviewPolicy =
-          new ReviewPolicy()
-              .withApprovalThreshold(approvalThreshold)
-              .withRejectionThreshold(rejectionThreshold)
-              .withPartialDecisions(partialDecisions(delegateTask));
+          reviewPolicy(
+              approvalThreshold,
+              rejectionThreshold,
+              partialDecisions(delegateTask),
+              task.getAssignees());
       ChangeRequestRun.from(varHandler)
           .filter(
               run ->
@@ -222,11 +229,20 @@ public class CreateTask implements TaskListener {
       // the task on the first resolution that moves it.
       boolean catalogCounts =
           reviewsChangeRequest(delegateTask) && reviewPolicy.getPartialDecisions();
-      delegateTask.setVariable("approvalThreshold", catalogCounts ? 1 : approvalThreshold);
-      delegateTask.setVariable("rejectionThreshold", catalogCounts ? 1 : rejectionThreshold);
+      int taskApprovalThreshold =
+          resolveApprovalThreshold(
+              WorkflowVariableResolver.stringVariable(
+                  delegateTask, WorkflowStartVariables.APPROVAL_MODE),
+              approvalThreshold,
+              task.getAssignees());
+      delegateTask.setVariable("approvalThreshold", catalogCounts ? 1 : taskApprovalThreshold);
+      delegateTask.setVariable(
+          "rejectionThreshold",
+          catalogCounts ? 1 : capAtUsersAbleToVote(rejectionThreshold, task.getAssignees()));
       delegateTask.setVariable("approversList", new ArrayList<String>());
       delegateTask.setVariable("rejectersList", new ArrayList<String>());
       delegateTask.setVariable("taskEntityId", task.getId().toString());
+      recordTaskOnStage(varHandler, task.getId());
 
       LOG.info(
           "[CreateTask] Created Task entity: id='{}', taskId='{}', type='{}', workflowInstanceId='{}'",
@@ -243,6 +259,29 @@ public class CreateTask implements TaskListener {
           exc);
       varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
       throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+    }
+  }
+
+  // Link the task to the stage record the stage listener opened for this node, so
+  // workflowInstanceStates shows which task the stage is waiting on. Written inside this command,
+  // like the stage record itself: the user task cannot be completed before the command commits, so
+  // no stage-end write can race this one. A task re-opened inside the same stage under its own id
+  // (a partial-decision review loop, a lifecycle task workflow) is recorded once. No stage record
+  // exists when the workflow does not store stage status.
+  private void recordTaskOnStage(WorkflowVariableHandler varHandler, UUID taskId) {
+    Object stageStateId = varHandler.getNodeVariable(STAGE_INSTANCE_STATE_ID_VARIABLE);
+    // Flowable returns process variables as untyped Object; WorkflowInstanceStageListener stores
+    // the stage record id as a UUID.
+    if (stageStateId instanceof UUID stageId) {
+      try {
+        ((WorkflowInstanceStateRepository)
+                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
+            .updateStageWithTask(taskId, stageId);
+      } catch (RuntimeException e) {
+        // Stage history is diagnostic; failing to link it must not fail the approval itself.
+        LOG.error(
+            "[CreateTask] Failed to record task '{}' on workflow stage '{}'", taskId, stageId, e);
+      }
     }
   }
 
@@ -350,21 +389,9 @@ public class CreateTask implements TaskListener {
     if (workflowInstanceIdObj != null) {
       return UUID.fromString(workflowInstanceIdObj.toString());
     }
-    String businessKey = resolveProcessBusinessKey(delegateTask.getProcessInstanceId());
+    String businessKey =
+        WorkflowHandler.getInstance().getProcessBusinessKey(delegateTask.getProcessInstanceId());
     return businessKey != null && !businessKey.isBlank() ? UUID.fromString(businessKey) : null;
-  }
-
-  private static String resolveProcessBusinessKey(String processInstanceId) {
-    if (processInstanceId == null || processInstanceId.isBlank()) {
-      return null;
-    }
-    org.flowable.engine.runtime.ProcessInstance processInstance =
-        WorkflowHandler.getInstance()
-            .getRuntimeService()
-            .createProcessInstanceQuery()
-            .processInstanceId(processInstanceId)
-            .singleResult();
-    return processInstance != null ? processInstance.getBusinessKey() : null;
   }
 
   private List<EntityReference> getAssignees(DelegateTask delegateTask) {
@@ -575,7 +602,7 @@ public class CreateTask implements TaskListener {
                 effectiveWorkflowDefinitionId, workflowStageId);
       }
       List<EntityReference> resolvedAssignees =
-          resolveExistingTaskAssignees(currentTask, assignees, requestedAssignees);
+          resolveExistingTaskAssignees(currentTask, assignees, requestedAssignees, workflowStageId);
       boolean preserveTerminalWorkflowState = isTerminalTaskStatus(currentTask.getStatus());
       if (!preserveTerminalWorkflowState) {
         updatedTask.setStatus(stageStatus != null ? stageStatus : updatedTask.getStatus());
@@ -611,15 +638,9 @@ public class CreateTask implements TaskListener {
       if (taskName != null && !taskName.isBlank()) {
         updatedTask.setName(taskName);
       }
-      if (taskDisplayName != null && !taskDisplayName.isBlank()) {
-        updatedTask.setDisplayName(taskDisplayName);
-      }
-      if (taskDescription != null && !taskDescription.isBlank()) {
-        updatedTask.setDescription(taskDescription);
-      }
-      if (requestedPriority != null) {
-        updatedTask.setPriority(requestedPriority);
-      }
+      // Display name, description and priority stay as stored: the start variables are a snapshot
+      // of the draft, so applying them on a stage advance would undo edits made since the start.
+      // ADR:2026-11-29-a-reused-workflow-task-keeps-its-stored-name-description-and-priority
       Long effectiveDueDate =
           resolveEffectiveDueDate(stageStatus, taskType, requestedPayload, requestedDueDate);
       if (effectiveDueDate != null) {
@@ -634,7 +655,7 @@ public class CreateTask implements TaskListener {
               entity,
               updatedTask.getPayload(),
               lifecycleMove,
-              pendingChange(delegateTask)));
+              previewChanges(delegateTask, entity, false)));
       updatedTask.setPayload(linkChangeRequest(updatedTask.getPayload(), delegateTask));
       if (requestedExternalReference != null) {
         updatedTask.setExternalReference(
@@ -734,7 +755,11 @@ public class CreateTask implements TaskListener {
     task.setPayload(mergeManualGrantReason(task.getPayload(), manualGrantReason));
     task.setPayload(
         approvalPayload(
-            taskType, entity, task.getPayload(), lifecycleMove, pendingChange(delegateTask)));
+            taskType,
+            entity,
+            task.getPayload(),
+            lifecycleMove,
+            previewChanges(delegateTask, entity, priorApprovalPayload == null)));
     task.setPayload(linkChangeRequest(task.getPayload(), delegateTask));
     if (requestedExternalReference != null) {
       task.setExternalReference(
@@ -784,7 +809,7 @@ public class CreateTask implements TaskListener {
     return task;
   }
 
-  private void supersedePriorApprovalTask(
+  void supersedePriorApprovalTask(
       DelegateTask delegateTask,
       TaskRepository taskRepository,
       EntityInterface<?> entity,
@@ -801,9 +826,12 @@ public class CreateTask implements TaskListener {
         // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
         // null).
         String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
-        taskRepository
-            .listNonTerminalTasksByEntityAndCategory(entity.getFullyQualifiedName(), taskCategory)
-            .stream()
+        List<Task> priors =
+            reviewsStaleRevision(delegateTask)
+                ? List.of()
+                : taskRepository.listNonTerminalTasksByEntityAndCategory(
+                    entity.getFullyQualifiedName(), taskCategory);
+        priors.stream()
             .filter(
                 prior ->
                     isSupersedablePriorApprovalTask(
@@ -958,10 +986,66 @@ public class CreateTask implements TaskListener {
     }
   }
 
+  /**
+   * The approval threshold a new task starts with. Under {@link
+   * WorkflowStartVariables#APPROVAL_MODE_ALL_ASSIGNEES} every assignee entry must approve, so the
+   * node's threshold is raised to the entry count; a team is one entry, covered by any member.
+   * Every other mode keeps the node's threshold.
+   *
+   * <p>The threshold never exceeds the number of users able to vote. The requester is removed from
+   * the assignees to prevent self-approval, so a node requiring two approvals from an owner and a
+   * reviewer would otherwise leave the task open forever when the reviewer made the change. A list
+   * holding a team is not capped, since any number of its members can vote.
+   * ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters
+   */
+  static int resolveApprovalThreshold(
+      String approvalMode, int nodeThreshold, List<EntityReference> assignees) {
+    int threshold =
+        WorkflowStartVariables.APPROVAL_MODE_ALL_ASSIGNEES.equals(approvalMode)
+            ? Math.max(nodeThreshold, assignees == null ? 0 : assignees.size())
+            : nodeThreshold;
+    return capAtUsersAbleToVote(threshold, assignees);
+  }
+
+  /**
+   * The policy a change request is decided by. Both thresholds get the same cap as the task's, or
+   * the only eligible reviewer's decision would read as reviewers failing to agree.
+   * ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters
+   */
+  static ReviewPolicy reviewPolicy(
+      int nodeApprovalThreshold,
+      int rejectionThreshold,
+      boolean partialDecisions,
+      List<EntityReference> assignees) {
+    return new ReviewPolicy()
+        .withApprovalThreshold(capAtUsersAbleToVote(nodeApprovalThreshold, assignees))
+        .withRejectionThreshold(capAtUsersAbleToVote(rejectionThreshold, assignees))
+        .withPartialDecisions(partialDecisions);
+  }
+
+  /**
+   * Caps an approval or rejection threshold at the users able to vote, so neither is out of reach
+   * once the requester is removed. ADR:2026-11-12-approval-threshold-never-exceeds-eligible-voters
+   */
+  static int capAtUsersAbleToVote(int threshold, List<EntityReference> assignees) {
+    boolean onlyUsers =
+        assignees != null
+            && !assignees.isEmpty()
+            && assignees.stream().allMatch(assignee -> Entity.USER.equals(assignee.getType()));
+    return onlyUsers ? Math.min(threshold, assignees.size()) : threshold;
+  }
+
   static List<EntityReference> resolveExistingTaskAssignees(
       Task existingTask,
       List<EntityReference> workflowAssignees,
-      List<EntityReference> requestedAssignees) {
+      List<EntityReference> requestedAssignees,
+      String targetStageId) {
+    if (existingTask.getType() == TaskEntityType.TestCaseResolution
+        && requestedAssignees != null
+        && requestedAssignees.isEmpty()
+        && isIncidentReturnToTriage(existingTask.getWorkflowStageId(), targetStageId)) {
+      return List.of();
+    }
     List<EntityReference> existingAssignees = existingTask.getAssignees();
     boolean hasExistingAssignees = existingAssignees != null && !existingAssignees.isEmpty();
     boolean hasRequestedAssignees = requestedAssignees != null && !requestedAssignees.isEmpty();
@@ -979,6 +1063,13 @@ public class CreateTask implements TaskListener {
       return requestedAssignees;
     }
     return existingAssignees;
+  }
+
+  private static boolean isIncidentReturnToTriage(String currentStageId, String targetStageId) {
+    return (IncidentWorkflowStages.NEW_STAGE_ID.equals(targetStageId)
+            && !Objects.equals(currentStageId, targetStageId))
+        || (IncidentWorkflowStages.ACK_STAGE_ID.equals(targetStageId)
+            && IncidentWorkflowStages.ASSIGNED_STAGE_ID.equals(currentStageId));
   }
 
   // Delegates to TaskRepository.isTerminalStatus so the two predicates can't drift when a new
@@ -1063,7 +1154,8 @@ public class CreateTask implements TaskListener {
     if (taskId != null && !taskId.isBlank()) {
       return UUID.fromString(taskId);
     }
-    String businessKey = resolveProcessBusinessKey(delegateTask.getProcessInstanceId());
+    String businessKey =
+        WorkflowHandler.getInstance().getProcessBusinessKey(delegateTask.getProcessInstanceId());
     if (businessKey == null || businessKey.isBlank()) {
       return null;
     }
@@ -1172,9 +1264,9 @@ public class CreateTask implements TaskListener {
       EntityInterface<?> entity,
       Object payload,
       LifecycleMove move,
-      ChangeDescription pending) {
+      PreviewChanges changes) {
     return move == null
-        ? applyProposedChangesIfApproval(taskType, entity, payload, pending)
+        ? applyProposedChangesIfApproval(taskType, entity, payload, changes)
         : withLifecycleMove(payload, move);
   }
 
@@ -1200,14 +1292,34 @@ public class CreateTask implements TaskListener {
    * description.
    */
   static Object applyProposedChangesIfApproval(
-      TaskEntityType taskType,
-      EntityInterface<?> entity,
-      Object payload,
-      ChangeDescription pending) {
+      TaskEntityType taskType, EntityInterface<?> entity, Object payload, PreviewChanges changes) {
     if (taskType != TaskEntityType.GlossaryApproval && taskType != TaskEntityType.RequestApproval) {
       return payload;
     }
-    return ChangePreviewUtils.buildProposedChangesPayload(entity, payload, pending);
+    return ChangePreviewUtils.buildProposedChangesPayload(
+        entity, payload, changes.pending(), changes.opening());
+  }
+
+  /**
+   * The changes an approval task previews: the pending revision a change-request run reviews, and,
+   * for a task that opens an approval cycle, the change of the version the triggering edit produced.
+   * The workflow's own writes (setting the status to In Review before the task exists) are stored
+   * after that edit, so the entity's latest change is not the edit under review. A task that
+   * supersedes an open approval carries its preview forward and folds in each edit's own hop
+   * instead, which keeps edits cancelled earlier in the cycle from coming back.
+   */
+  record PreviewChanges(ChangeDescription pending, ChangeDescription opening) {
+    static final PreviewChanges NONE = new PreviewChanges(null, null);
+  }
+
+  private static PreviewChanges previewChanges(
+      DelegateTask delegateTask, EntityInterface<?> entity, boolean opensCycle) {
+    final Object triggeringVersion =
+        new WorkflowVariableHandler(delegateTask)
+            .getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE);
+    return new PreviewChanges(
+        pendingChange(delegateTask),
+        opensCycle ? TriggeringChange.of(entity, triggeringVersion) : null);
   }
 
   private static Object linkChangeRequest(Object payload, DelegateTask delegateTask) {
@@ -1220,6 +1332,17 @@ public class CreateTask implements TaskListener {
   }
 
   // Whether this run reviews a change request: such a run carries the request in its variables.
+  // A change request's runs can finish out of order. The run of a revision the request has since
+  // replaced must leave the newer revision's live review alone; attachTask then closes its own
+  // task.
+  static boolean reviewsStaleRevision(DelegateTask delegateTask) {
+    return ChangeRequestRun.from(new WorkflowVariableHandler(delegateTask))
+        .filter(
+            run ->
+                !ChangeRequestService.isActiveRevision(run.changeRequestId(), run.revisionNumber()))
+        .isPresent();
+  }
+
   private static boolean reviewsChangeRequest(DelegateTask delegateTask) {
     return ChangeRequestRun.from(new WorkflowVariableHandler(delegateTask)).isPresent();
   }

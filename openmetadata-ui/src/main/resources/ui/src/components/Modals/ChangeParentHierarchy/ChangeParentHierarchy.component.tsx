@@ -32,18 +32,25 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { MoveGlossaryTermWebsocketResponse } from '../../../interface/governance/glossary.interface';
-import { moveGlossaryTerm } from '../../../rest/glossaryAPI';
+import {
+  getGlossaryTermsById,
+  moveGlossaryTerm,
+} from '../../../rest/glossaryAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { EntityStatusClass } from '../../../utils/EntityStatusUtils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import { getGlossaryPath } from '../../../utils/RouterUtils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
 import { GlossaryPickerValue } from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
 import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
 import { ChangeParentHierarchyProps } from './ChangeParentHierarchy.interface';
 
 const MAX_BUFFERED_EVENTS = 100;
+
+// ADR:2026-12-01-a-glossary-move-dialog-polls-when-its-socket-event-is-lost
+export const MOVE_POLL_INTERVAL_MS = 3000;
+export const MOVE_POLL_MAX_ATTEMPTS = 20;
 
 const MoveJobStatus = ({
   moveJob,
@@ -80,6 +87,16 @@ const ChangeParentHierarchy = ({
   const bufferedEvents = useRef(
     new Map<string, MoveGlossaryTermWebsocketResponse>()
   );
+  const pollTimer = useRef<ReturnType<typeof setTimeout>>();
+  // Bumped on every stop, so a poll whose fetch resolves after its run ended is ignored.
+  const pollRun = useRef(0);
+
+  const stopPolling = () => {
+    clearTimeout(pollTimer.current);
+    pollRun.current += 1;
+  };
+
+  useEffect(() => stopPolling, []);
 
   const hasReviewers = Boolean(
     selectedData.reviewers && selectedData.reviewers.length > 0
@@ -107,6 +124,7 @@ const ChangeParentHierarchy = ({
 
   const handleMoveJobUpdate = useCallback(
     (response: MoveGlossaryTermWebsocketResponse) => {
+      stopPolling();
       setMoveJob(response);
 
       if (response.status === 'COMPLETED') {
@@ -116,8 +134,41 @@ const ChangeParentHierarchy = ({
         setLoadingState((prev) => ({ ...prev, isSaving: false }));
       }
     },
-    [handleMoveSuccess]
+    [handleMoveSuccess, t]
   );
+
+  const pollMoveOutcome = (
+    jobId: string,
+    targetParentId: string,
+    run = pollRun.current,
+    attempt = 1
+  ) => {
+    pollTimer.current = setTimeout(async () => {
+      const term = await getGlossaryTermsById(selectedData.id).catch(
+        () => undefined
+      );
+      // The websocket event, an unmount or a resubmit may have ended this run during the fetch.
+      if (run !== pollRun.current) {
+        return;
+      }
+      if (term && (term.parent?.id ?? term.glossary?.id) === targetParentId) {
+        handleMoveJobUpdate({
+          jobId,
+          status: 'COMPLETED',
+          message: '',
+          fullyQualifiedName: term.fullyQualifiedName,
+        });
+      } else if (attempt < MOVE_POLL_MAX_ATTEMPTS) {
+        pollMoveOutcome(jobId, targetParentId, run, attempt + 1);
+      } else {
+        // The move may still be running: closing avoids a second Save starting another move.
+        stopPolling();
+        setLoadingState((prev) => ({ ...prev, isSaving: false }));
+        showInfoToast(t('message.please-refresh-the-page'));
+        onCancel();
+      }
+    }, MOVE_POLL_INTERVAL_MS);
+  };
 
   const handleSubmit = async () => {
     if (!selectedParent?.entity) {
@@ -136,8 +187,17 @@ const ChangeParentHierarchy = ({
         fullyQualifiedName: parent.fullyQualifiedName,
       });
 
-      submittedJobId.current = response.jobId;
       awaitingResponse.current = false;
+      // An approval workflow holds the move: no job runs, and the pending-change
+      // interceptor has already told the user the move awaits approval.
+      if (!response.jobId) {
+        bufferedEvents.current.clear();
+        setLoadingState((prev) => ({ ...prev, isSaving: false }));
+        onCancel();
+
+        return;
+      }
+      submittedJobId.current = response.jobId;
 
       const early = bufferedEvents.current.get(response.jobId);
       bufferedEvents.current.clear();
@@ -154,6 +214,7 @@ const ChangeParentHierarchy = ({
       };
 
       setMoveJob(jobData);
+      pollMoveOutcome(response.jobId, parent.id);
     } catch (error) {
       awaitingResponse.current = false;
       showErrorToast(error as AxiosError);

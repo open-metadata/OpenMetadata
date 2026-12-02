@@ -15,10 +15,14 @@ package org.openmetadata.service.secrets;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -29,6 +33,7 @@ import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -40,6 +45,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.WorkflowRepository;
+import org.openmetadata.service.secrets.converter.UnmatchedOptions;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
@@ -54,11 +60,17 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  */
 @Slf4j
 public class SecretsManagerUpdateService {
+  /** After this many unreadable registrations, discovery stops rather than looping on them. */
+  static final int MAX_EXTENSION_LOAD_ERRORS = 10;
+
+  private static final String UNLOADABLE_EXTENSION = "an extension that could not be loaded";
   private final SecretsManager secretManager;
   private final SecretsManager oldSecretManager;
   private final UserRepository userRepository;
   private final IngestionPipelineRepository ingestionPipelineRepository;
   private final WorkflowRepository workflowRepository;
+  private int repairedEntities;
+  private int failedEntities;
 
   private final Map<
           Class<? extends ServiceConnectionEntityInterface>, ServiceEntityRepository<?, ?>>
@@ -76,10 +88,58 @@ public class SecretsManagerUpdateService {
     this.oldSecretManager = SecretsManagerFactory.createSecretsManager(null, clusterName);
   }
 
+  /**
+   * The summary is logged only once every part has run; an update that stops on an error ends with
+   * that error instead, which the caller logs.
+   */
   public void updateEntities() {
     updateServices();
     updateBotUsers();
     updateIngestionPipelines();
+    updateWorkflows();
+    runExtensions(ServiceLoader.load(SecretsManagerUpdateExtension.class).iterator());
+    logSummary();
+  }
+
+  /**
+   * Runs every extension, even after one fails or cannot be loaded, and then fails the update if
+   * any did, so the command reports the failure instead of finishing as if every credential was
+   * updated. ADR:2026-10-30-distributions-update-their-own-credentials-through-an-extension
+   */
+  static void runExtensions(Iterator<SecretsManagerUpdateExtension> extensions) {
+    List<String> failed = new ArrayList<>();
+    int loadErrors = 0;
+    boolean exhausted = false;
+    while (!exhausted && loadErrors < MAX_EXTENSION_LOAD_ERRORS) {
+      try {
+        exhausted = !extensions.hasNext();
+        if (!exhausted) {
+          runExtension(extensions.next(), failed);
+        }
+      } catch (ServiceConfigurationError e) {
+        loadErrors++;
+        LOG.error("Skipping a secrets update extension that could not be loaded", e);
+        failed.add(UNLOADABLE_EXTENSION);
+      }
+    }
+    requireNoFailures(failed);
+  }
+
+  private static void runExtension(SecretsManagerUpdateExtension extension, List<String> failed) {
+    try {
+      LOG.info("Updating the secrets of extension [{}]", extension.name());
+      extension.updateSecrets();
+    } catch (RuntimeException e) {
+      LOG.error("Failed to update the secrets of extension [{}]", extension.name(), e);
+      failed.add(extension.name());
+    }
+  }
+
+  private static void requireNoFailures(List<String> failed) {
+    if (!failed.isEmpty()) {
+      throw new SecretsManagerUpdateException(
+          String.format("Failed to update the secrets of extensions %s", failed));
+    }
   }
 
   private void updateServices() {
@@ -92,6 +152,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateService(service);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update service [{}] with id [{}]: {}",
                     service.getName(),
@@ -112,6 +173,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateBotUser(botUser);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update bot user [{}] with id [{}]: {}",
                     botUser.getName(),
@@ -132,6 +194,7 @@ public class SecretsManagerUpdateService {
               try {
                 updateIngestionPipeline(ingestionPipeline);
               } catch (Exception e) {
+                failedEntities++;
                 LOG.error(
                     "Failed to update ingestion pipeline [{}] with id [{}]: {}",
                     ingestionPipeline.getName(),
@@ -142,12 +205,38 @@ public class SecretsManagerUpdateService {
             });
   }
 
+  /**
+   * Workflows (e.g. Test Connection requests) hold a service connection too, so a converter fix
+   * must reach the ones already stored, like it reaches services.
+   */
+  private void updateWorkflows() {
+    LOG.info(
+        "Updating workflows in case of an update on the JSON schema: [{}]",
+        secretManager.getSecretsManagerProvider().value());
+    retrieveWorkflows()
+        .forEach(
+            workflow -> {
+              try {
+                updateWorkflow(workflow);
+              } catch (Exception e) {
+                failedEntities++;
+                LOG.error(
+                    "Failed to update workflow [{}] with id [{}]: {}",
+                    workflow.getName(),
+                    workflow.getId(),
+                    e.getMessage());
+                // Continue processing other workflows instead of failing the entire migration
+              }
+            });
+  }
+
   private void updateService(ServiceEntityInterface serviceEntityInterface) {
     ServiceEntityRepository<?, ?> repository =
         connectionTypeRepositoriesMap.get(serviceEntityInterface.getConnection().getClass());
+    Set<UnmatchedOptions.Repair> repairs = new LinkedHashSet<>();
     try {
       ServiceEntityInterface service =
-          repository.getDao().findEntityById(serviceEntityInterface.getId());
+          repository.getDao().findEntityById(serviceEntityInterface.getId(), Include.ALL);
       // we have to decrypt using the old secrets manager and encrypt again with the new one
       service
           .getConnection()
@@ -163,8 +252,10 @@ public class SecretsManagerUpdateService {
                   service.getConnection().getConfig(),
                   service.getServiceType().value(),
                   service.getName(),
-                  repository.getServiceType()));
+                  repository.getServiceType(),
+                  UnmatchedOptions.repairOrRefuse(repairs::add)));
       repository.getDao().update(service);
+      logRepairs(repository.getEntityType(), service, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn(
           "Service entity {} not found during secrets migration. Skipping.",
@@ -188,8 +279,8 @@ public class SecretsManagerUpdateService {
           .listAfter(
               null,
               EntityUtil.Fields.EMPTY_FIELDS,
-              new ListFilter(),
-              serviceEntityRepository.getDao().listCount(new ListFilter()),
+              new ListFilter(Include.ALL),
+              serviceEntityRepository.getDao().listCount(new ListFilter(Include.ALL)),
               null)
           .getData()
           .stream()
@@ -360,8 +451,8 @@ public class SecretsManagerUpdateService {
           .listAfter(
               null,
               EntityUtil.Fields.EMPTY_FIELDS,
-              new ListFilter(),
-              workflowRepository.getDao().listCount(new ListFilter()),
+              new ListFilter(Include.ALL),
+              workflowRepository.getDao().listCount(new ListFilter(Include.ALL)),
               null)
           .getData();
     } catch (Exception e) {
@@ -370,13 +461,16 @@ public class SecretsManagerUpdateService {
   }
 
   private void updateIngestionPipeline(IngestionPipeline ingestionPipeline) {
+    Set<UnmatchedOptions.Repair> repairs = new LinkedHashSet<>();
     try {
       IngestionPipeline ingestion =
           ingestionPipelineRepository.getDao().findEntityById(ingestionPipeline.getId());
       // we have to decrypt using the old secrets manager and encrypt again with the new one
       oldSecretManager.decryptIngestionPipeline(ingestion);
-      secretManager.encryptIngestionPipeline(ingestion);
+      secretManager.encryptIngestionPipeline(
+          ingestion, UnmatchedOptions.repairOrRefuse(repairs::add));
       ingestionPipelineRepository.getDao().update(ingestion);
+      logRepairs(Entity.INGESTION_PIPELINE, ingestion, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn(
           "Ingestion pipeline {} not found during secrets migration. Skipping.",
@@ -387,16 +481,59 @@ public class SecretsManagerUpdateService {
   }
 
   private void updateWorkflow(Workflow workflow) {
+    Set<UnmatchedOptions.Repair> repairs = new LinkedHashSet<>();
     try {
-      Workflow workflowObject = workflowRepository.getDao().findEntityById(workflow.getId());
+      Workflow workflowObject =
+          workflowRepository.getDao().findEntityById(workflow.getId(), Include.ALL);
       // we have to decrypt using the old secrets manager and encrypt again with the new one
       workflowObject = oldSecretManager.decryptWorkflow(workflowObject);
-      workflowObject = secretManager.encryptWorkflow(workflowObject);
-      ingestionPipelineRepository.getDao().update(workflowObject);
+      workflowObject =
+          secretManager.encryptWorkflow(
+              workflowObject, UnmatchedOptions.repairOrRefuse(repairs::add));
+      workflowRepository.getDao().update(workflowObject);
+      logRepairs(Entity.WORKFLOW, workflowObject, repairs);
     } catch (EntityNotFoundException e) {
       LOG.warn("Workflow {} not found during secrets migration. Skipping.", workflow.getId());
     } catch (Exception e) {
       throw new SecretsManagerUpdateException(e.getMessage(), e.getCause());
     }
+  }
+
+  /**
+   * A value stored before a secret-bearing {@code oneOf} had to match one option is repaired when
+   * {@code migrate} stores it again, the way editing and saving the connection repairs it: the keys
+   * no option declares are removed. Nothing is removed silently, so each repair is logged with the
+   * names of the keys, never a value. A value that cannot be repaired fails its row, which stays as
+   * it is and is logged by the caller.
+   * ADR:2026-11-19-a-secret-bearing-oneof-value-must-match-one-option
+   */
+  private void logRepairs(
+      String entityType, EntityInterface<?> entity, Set<UnmatchedOptions.Repair> repairs) {
+    String name = entity.getName() == null ? entity.getId().toString() : entity.getName();
+    repairs.forEach(repair -> LOG.warn(removalLine(entityType, name, repair)));
+    repairedEntities += repairs.isEmpty() ? 0 : 1;
+  }
+
+  static String removalLine(String entityType, String entityName, UnmatchedOptions.Repair repair) {
+    return String.format(
+        "Upgrade removed keys %s that no option of %s declares from %s [%s]",
+        repair.removedKeys(), repair.subject(), entityType, entityName);
+  }
+
+  /** One line after the update, so an admin learns from the end of the log what to look for. */
+  private void logSummary() {
+    String summary = summaryLine(repairedEntities, failedEntities);
+    if (repairedEntities + failedEntities > 0) {
+      LOG.warn(summary);
+    } else {
+      LOG.info(summary);
+    }
+  }
+
+  static String summaryLine(int repaired, int failed) {
+    return String.format(
+        "Secrets update finished: %d repaired (each logged as \"Upgrade removed keys\"), %d could"
+            + " not be updated and keep their stored values (each logged as \"Failed to update\").",
+        repaired, failed);
   }
 }

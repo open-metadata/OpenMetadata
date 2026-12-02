@@ -28,6 +28,7 @@ import type {
 } from '../components/common/CustomPropertyTable/CustomPropertyTable.interface';
 import { EntityChangeOperations } from '../enums/VersionPage.enum';
 import type { EntityDiffProps } from '../interface/EntityVersion.interface';
+import { getReadableText } from './BlockEditorPureUtils';
 import {
   getChangedEntityNewValue,
   getChangedEntityOldValue,
@@ -84,6 +85,22 @@ export const getNormalDiffElement = (text: string) => {
   );
 };
 
+// The rich-text editor always wraps content in a block element. Anything else (column types like
+// `array<string>`, markdown such as `Map<K, V>`) is plain text and must keep its angle brackets.
+const EDITOR_HTML_PATTERN = /^\s*<(p|h[1-6]|ul|ol|pre|blockquote|div|table)\b/i;
+
+/**
+ * Rich-text descriptions are stored as HTML. Diffing that markup word by word splits tags, and each
+ * fragment is rendered as escaped text, so the version view showed literal `<p>` and `&#61;`.
+ * Diff what the reader sees instead: the text content, one line per block. When only one side is
+ * editor HTML (a Markdown import re-saved in the editor), the other side is Markdown and is reduced
+ * the same way, so the storage format alone never shows up as a change.
+ */
+const toDiffableTexts = (oldText: string, newText: string) =>
+  EDITOR_HTML_PATTERN.test(oldText) || EDITOR_HTML_PATTERN.test(newText)
+    ? [getReadableText(oldText), getReadableText(newText)]
+    : [oldText, newText];
+
 export const getTextDiff = (
   oldText: string,
   newText: string,
@@ -94,14 +111,20 @@ export const getTextDiff = (
     return latestText ?? '';
   }
 
+  // Version diff values are parsed from persisted JSON and may be non-strings;
+  // coerce before any string operation so a bad payload can't crash rendering.
+  const oldValue = toString(oldText);
+  const newValue = toString(newText);
+
   if (
-    newText?.includes(imagePlaceholder) ||
-    oldText?.includes(imagePlaceholder)
+    newValue.includes(imagePlaceholder) ||
+    oldValue.includes(imagePlaceholder)
   ) {
-    return newText;
+    return newValue;
   }
 
-  const diffArr = diffWords(toString(oldText), toString(newText));
+  const [oldDiffable, newDiffable] = toDiffableTexts(oldValue, newValue);
+  const diffArr = diffWords(oldDiffable, newDiffable);
 
   const result = diffArr.map((diff) => {
     if (diff.added) {

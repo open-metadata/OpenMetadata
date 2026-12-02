@@ -1,7 +1,6 @@
 package org.openmetadata.service.cache;
 
 import java.util.UUID;
-import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 public final class CacheKeys {
@@ -46,9 +45,22 @@ public final class CacheKeys {
     return ns + ":ctags:" + type + ":" + id.toString() + ":" + colFqnHash;
   }
 
+  /**
+   * Legacy full-JSON by-name key kept for invalidation during rolling upgrades from pods that
+   * stored entity JSON directly under {@code :en:}. New writes use {@link #entityIdByName}.
+   */
   public String entityByName(String type, String fqn) {
     String fqnHash = FullyQualifiedName.buildHash(fqn);
     return ns + ":en:" + type + ":" + fqnHash;
+  }
+
+  /**
+   * FQN-to-UUID pointer key for name-based entity lookups. Stores only the 36-char entity UUID
+   * instead of duplicating the full entity JSON stored under {@link #entity(String, UUID)}.
+   */
+  public String entityIdByName(String type, String fqn) {
+    String fqnHash = FullyQualifiedName.buildHash(fqn);
+    return ns + ":enid:" + type + ":" + fqnHash;
   }
 
   public String refByName(String type, String fqn) {
@@ -66,14 +78,6 @@ public final class CacheKeys {
 
   public String personaContextLock(UUID personaId) {
     return ns + ":pctx:lock:" + personaId;
-  }
-
-  public String credentialState(String credentialType, String userName) {
-    return ns + ":credential:" + credentialType + ":" + EntityUtil.hash(userName);
-  }
-
-  public String credentialMutationLock(String credentialType, String userName) {
-    return ns + ":credential:lock:" + credentialType + ":" + EntityUtil.hash(userName);
   }
 
   /**

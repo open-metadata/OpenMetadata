@@ -12,11 +12,20 @@
  */
 
 import { SlideoutMenu } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 
 export interface DrawerConfig {
   width?: number | string;
   onClose?: () => void;
+  /**
+   * Runs once before the drawer closes regardless of how the close is
+   * triggered: a programmatic `closeDrawer()` call, the header close button,
+   * the footer Cancel button, the Escape key, or a backdrop click. Use this for
+   * cleanup that must run on every close (e.g. resetting form state, discarding
+   * pending edits). It fires before `onClose`.
+   */
+  onBeforeClose?: () => void;
   onOpen?: () => void;
   closeOnEscape?: boolean;
   closeOnBackdrop?: boolean;
@@ -24,6 +33,11 @@ export interface DrawerConfig {
   defaultOpen?: boolean;
   testId?: string;
   className?: string;
+  /**
+   * Animates width changes over the Form Hint column's 240ms collapse, so the
+   * drawer and the column move together instead of the drawer snapping first.
+   */
+  animateWidth?: boolean;
 }
 
 export const useDrawer = (config: DrawerConfig = {}) => {
@@ -35,9 +49,10 @@ export const useDrawer = (config: DrawerConfig = {}) => {
   }, [config.onOpen]);
 
   const closeDrawer = useCallback(() => {
+    config.onBeforeClose?.();
     setOpen(false);
     config.onClose?.();
-  }, [config.onClose]);
+  }, [config.onBeforeClose, config.onClose]);
 
   const toggleDrawer = useCallback(() => {
     setOpen((prev) => !prev);
@@ -57,7 +72,17 @@ export const useDrawer = (config: DrawerConfig = {}) => {
   const drawer = useMemo(
     () => (
       <SlideoutMenu
-        className={config.className}
+        className={({ isEntering, isExiting }) =>
+          // Not while sliding in or out: `duration-*` also sets the slide
+          // animation's duration.
+          classNames(
+            config.className,
+            config.animateWidth &&
+              !isEntering &&
+              !isExiting &&
+              'tw:transition-[max-width] tw:duration-[240ms] tw:ease-in-out'
+          )
+        }
         data-testid={config.testId}
         isDismissable={config.closeOnBackdrop !== false}
         isKeyboardDismissDisabled={config.closeOnEscape === false}
@@ -73,6 +98,7 @@ export const useDrawer = (config: DrawerConfig = {}) => {
       config.testId,
       config.closeOnBackdrop,
       config.className,
+      config.animateWidth,
       config.closeOnEscape,
       config.width,
       handleOpenChange,

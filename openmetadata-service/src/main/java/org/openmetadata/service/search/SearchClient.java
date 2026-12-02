@@ -18,6 +18,7 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 public interface SearchClient
@@ -428,29 +429,38 @@ public interface SearchClient
           + renameNestedTagsScript("Classification")
           + TAG_RESEPARATION_SCRIPT;
 
-  /**
-   * Moves the documents of {@code params.oldParentFQN} and everything under it to {@code
-   * params.newParentFQN}. Only the leading FQN segments are rewritten: a substring replace would
-   * also rewrite a name that merely contains the old FQN.
-   */
+  // The selecting query is a prefix match, so it also picks up a sibling whose FQN merely starts
+  // with the same text (moving "Plan" would otherwise rewrite "Planning"). Rewrite only an FQN that
+  // equals the old parent or sits under it at a real "." boundary, so those siblings are a no-op.
+  // The outer variable is docFQN, not currentFQN: the tag fragment appended below declares its own
+  // currentFQN, and Painless rejects a redeclaration — reusing the name fails the whole script.
   String UPDATE_FQN_PREFIX_SCRIPT =
       """
-                  String fqn = ctx._source.fullyQualifiedName;
-                  if (fqn != null && (fqn.equals(params.oldParentFQN) || fqn.startsWith(params.oldParentFQN + '.'))) {
-                    String updatedFQN = params.newParentFQN + fqn.substring(params.oldParentFQN.length());
-                    ctx._source.fullyQualifiedName = updatedFQN;
-                    ctx._source.fqnDepth = updatedFQN.splitOnToken('.').length;
-                  }
-                  if (ctx._source.parent instanceof Map && ctx._source.parent.fullyQualifiedName != null) {
-                    String parentFQN = ctx._source.parent.fullyQualifiedName;
-                    if (parentFQN.equals(params.oldParentFQN) || parentFQN.startsWith(params.oldParentFQN + '.')) {
-                      ctx._source.parent.fullyQualifiedName = params.newParentFQN + parentFQN.substring(params.oldParentFQN.length());
+                  String docFQN = ctx._source.fullyQualifiedName;
+                  if (docFQN != null &&
+                      (docFQN.equals(params.oldParentFQN) || docFQN.startsWith(params.oldParentFQN + '.'))) {
+                  String updatedFQN = params.newParentFQN + docFQN.substring(params.oldParentFQN.length());
+                  ctx._source.fullyQualifiedName = updatedFQN;
+                  ctx._source.fqnDepth = updatedFQN.splitOnToken('.').length;
+                  if (ctx._source.containsKey('parent')) {
+                    if (ctx._source.parent.containsKey('fullyQualifiedName')) {
+                      String parentFQN = ctx._source.parent.fullyQualifiedName;
+                      if (parentFQN != null &&
+                          (parentFQN.equals(params.oldParentFQN) || parentFQN.startsWith(params.oldParentFQN + '.'))) {
+                        ctx._source.parent.fullyQualifiedName = params.newParentFQN + parentFQN.substring(params.oldParentFQN.length());
+                      }
                     }
                   }
-                  if (ctx._source.classification instanceof Map
-                      && params.oldParentFQN.equals(ctx._source.classification.fullyQualifiedName)) {
-                    ctx._source.classification.fullyQualifiedName = params.newParentFQN;
-                    ctx._source.classification.name = params.newParentFQN;
+                  }
+                  if (ctx._source.containsKey('classification')) {
+                    String classificationFQN = ctx._source.classification.fullyQualifiedName;
+                    if (classificationFQN != null &&
+                        (classificationFQN.equals(params.oldParentFQN) || classificationFQN.startsWith(params.oldParentFQN + '.'))) {
+                      ctx._source.classification.fullyQualifiedName = params.newParentFQN + classificationFQN.substring(params.oldParentFQN.length());
+                      if (ctx._source.classification.containsKey('name')) {
+                        ctx._source.classification.name = params.newParentFQN;
+                      }
+                    }
                   }
                   if (ctx._source.containsKey('tags')) {
                     for (int i = 0; i < ctx._source.tags.size(); i++) {
@@ -940,7 +950,21 @@ public interface SearchClient
           "tier",
           "changeDescription");
 
-  Set<String> FIELDS_TO_REMOVE_WHEN_NULL = Set.of("tier", "certification", "metricGroup");
+  Set<String> FIELDS_TO_REMOVE_WHEN_NULL =
+      Set.of(
+          "tier",
+          "certification",
+          "metricGroup",
+          "primaryEntity",
+          "sourceEntity",
+          "sourceFile",
+          "embedding",
+          "textToEmbed",
+          "textToLLMContext",
+          "fingerprint",
+          "parentId",
+          "chunkIndex",
+          "chunkCount");
 
   String FIELDS_TO_REMOVE = "fieldsToRemove";
 
@@ -961,13 +985,22 @@ public interface SearchClient
    * Executes a low-level request against the search engine and returns the raw response (the body
    * may be JSON or, for {@code _cat/*}, plain text). Backs the typed {@code /v1/test-support/search}
    * endpoints so integration tests can inspect index internals (counts, aliases, {@code
-   * _cat/indices}) against a remote cluster without a direct {@code :9200} connection. Not part of
-   * the normal query path.
+   * _cat/indices}) against a remote cluster without a direct {@code :9200} connection. Also used
+   * for engine-side validation of persona rule filters before persistence.
    */
   default RawSearchResponse rawSearchRequest(String method, String endpoint, String jsonBody)
       throws IOException {
     throw new UnsupportedOperationException(
         "rawSearchRequest is not supported by " + getClass().getSimpleName());
+  }
+
+  /**
+   * Renders this engine's typed query builders as query DSL JSON, for callers that compose raw
+   * requests for {@link #rawSearchRequest}.
+   */
+  default SearchQueryDsl getQueryDsl() {
+    throw new UnsupportedOperationException(
+        "getQueryDsl is not supported by " + getClass().getSimpleName());
   }
 
   default ExecutorService getAsyncExecutor() {

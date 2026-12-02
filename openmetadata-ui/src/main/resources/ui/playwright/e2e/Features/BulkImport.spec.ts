@@ -14,6 +14,7 @@ import { Locator, Page } from '@playwright/test';
 import { expect, test } from '../../support/fixtures/base';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { Domain } from '../../support/domain/Domain';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
@@ -27,6 +28,7 @@ import {
   createNewPage,
   getApiContext,
   redirectToHomePage,
+  waitForToastToDisappear,
 } from '../../utils/common';
 import {
   mockClipboardApi,
@@ -56,6 +58,30 @@ import {
   validateImportStatus,
 } from '../../utils/importUtils';
 import { waitForSearchIndexed } from '../../utils/polling';
+
+const SERVICE_IMPORT = migratedTo.split(
+  'src/test/browser/bulk-import/BulkImport.DatabaseService.browser.test.tsx',
+  'DatabaseHierarchyCsvImportIT#test_serviceImportCreatesHierarchyWithEveryField'
+);
+const DATABASE_IMPORT = migratedTo.split(
+  'src/test/browser/bulk-import/BulkImport.Database.browser.test.tsx',
+  'DatabaseHierarchyCsvImportIT#test_databaseImportAddsSchemasTableAndColumnToItsExport'
+);
+const SCHEMA_IMPORT = migratedTo.split(
+  'src/test/browser/bulk-import/BulkImport.DatabaseSchema.browser.test.tsx',
+  'DatabaseHierarchyCsvImportIT#test_schemaImportAddsTablesWithAColumnEach'
+);
+const TABLE_IMPORT = migratedTo.split(
+  'src/test/browser/bulk-import/BulkImport.Table.browser.test.tsx',
+  'DatabaseHierarchyCsvImportIT#test_tableImportReportsEveryColumnRowUpdated'
+);
+const KEYBOARD_DELETE = migratedTo.split(
+  'src/test/browser/bulk-import/BulkImportGrid.browser.test.tsx',
+  'DatabaseHierarchyCsvImportIT#test_reimportWithBlankFieldsClearsThem'
+);
+const RANGE_SELECTION = migratedTo.browser(
+  'src/test/browser/bulk-import/BulkImportGrid.browser.test.tsx'
+);
 
 // use the admin user to login
 test.use({
@@ -180,7 +206,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await redirectToHomePage(page);
   });
 
-  test('Database service', async ({ page }) => {
+  test('Database service', SERVICE_IMPORT, async ({ page }) => {
     // 6 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(600_000);
 
@@ -408,7 +434,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Database', async ({ page }) => {
+  test('Database', DATABASE_IMPORT, async ({ page }) => {
     // 5 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(500_000);
 
@@ -571,7 +597,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Database Schema', async ({ page }) => {
+  test('Database Schema', SCHEMA_IMPORT, async ({ page }) => {
     // 4 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(500_000);
 
@@ -707,7 +733,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Table', async ({ page }) => {
+  test('Table', TABLE_IMPORT, async ({ page }) => {
     test.setTimeout(300_000);
 
     const tableEntity = new TableClass();
@@ -784,7 +810,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Keyboard Delete selection', async ({ page }) => {
+  test('Keyboard Delete selection', KEYBOARD_DELETE, async ({ page }) => {
     test.slow(true);
 
     const dbEntity = new DatabaseClass();
@@ -910,7 +936,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     });
 
     await test.step('should verify the removed value from entity', async () => {
-      await page.getByTestId('alert-bar').waitFor({ state: 'detached' });
+      await waitForToastToDisappear(page, /details updated successfully/);
       await waitForAllLoadersToDisappear(page);
       const columnNameLink = page
         .getByTestId('column-name')
@@ -946,7 +972,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Range selection', async ({ page }) => {
+  test('Range selection', RANGE_SELECTION, async ({ page }) => {
     // 5 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(300_000);
 

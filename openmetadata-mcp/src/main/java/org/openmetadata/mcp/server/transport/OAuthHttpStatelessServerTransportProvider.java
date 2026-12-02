@@ -1,8 +1,11 @@
 package org.openmetadata.mcp.server.transport;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.socket.SocketAddressFilter.validatePrefixedTokenRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.net.InetAddresses;
 import io.modelcontextprotocol.server.McpTransportContextExtractor;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,13 +13,15 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.URI;
+import java.util.Arrays;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.mcp.AuthEnrichedMcpContextExtractor;
 import org.openmetadata.mcp.auth.AuthorizationCode;
 import org.openmetadata.mcp.auth.OAuthAuthorizationServerProvider;
@@ -30,17 +35,23 @@ import org.openmetadata.mcp.auth.exception.TokenException;
 import org.openmetadata.mcp.server.auth.handlers.AuthorizationHandler;
 import org.openmetadata.mcp.server.auth.handlers.RegistrationHandler;
 import org.openmetadata.mcp.server.auth.handlers.RevocationHandler;
+import org.openmetadata.mcp.server.auth.html.HtmlTemplates;
 import org.openmetadata.mcp.server.auth.middleware.ClientAuthenticator;
+import org.openmetadata.mcp.server.auth.model.AuthorizationErrorResponse;
+import org.openmetadata.mcp.server.auth.provider.UserSSOOAuthProvider;
 import org.openmetadata.mcp.server.auth.repository.OAuthClientRepository;
 import org.openmetadata.mcp.server.auth.repository.OAuthTokenRepository;
 import org.openmetadata.mcp.server.auth.util.ClientCredentialsExtractor;
 import org.openmetadata.mcp.server.auth.util.ClientCredentialsExtractor.InvalidClientCredentialsException;
+import org.openmetadata.mcp.server.auth.util.McpResourceUri;
 import org.openmetadata.mcp.server.auth.util.UriUtils;
-import org.openmetadata.schema.api.security.AuthenticationConfiguration;
-import org.openmetadata.schema.api.security.AuthenticationConfiguration.TokenValidationAlgorithm;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.service.security.JwtFilter;
+import org.openmetadata.service.security.McpClientPolicy;
+import org.openmetadata.service.security.TokenAudience;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
+import org.openmetadata.service.security.credentials.CredentialUnavailableException;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 
 /**
  * Extended transport provider that handles both MCP messages and OAuth routes. This class
@@ -82,6 +93,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
   private volatile String contextPath;
 
   static final String BEARER_PREFIX = "Bearer ";
+  private static final String RESOURCE_PARAM = "resource";
 
   // Headers a browser-based MCP client sends on its POST. Any header missing from this list makes
   // the CORS preflight fail, and the user just sees a network error.
@@ -103,9 +115,9 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
               AuthEnrichedMcpContextExtractor.CLIENT_NAME,
               AuthEnrichedMcpContextExtractor.ACTIVE_PERSONA_HEADER));
 
-  // After a 401 the client reads WWW-Authenticate to find this authorization server. Browsers hide
-  // response headers unless we expose them, so without this the client cannot start the OAuth flow.
-  private static final String CORS_EXPOSED_HEADERS = "WWW-Authenticate";
+  // Browsers hide response headers unless we expose them. A client reads WWW-Authenticate after a
+  // 401 to find this authorization server, and Retry-After after a 503 to know when to try again.
+  private static final String CORS_EXPOSED_HEADERS = "WWW-Authenticate, Retry-After";
 
   // Public key set for the tokens JWTTokenGenerator signs, MCP access tokens included.
   private static final String JWKS_PATH = "/api/v1/system/config/jwks";
@@ -117,8 +129,10 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
   private static final int REGISTRATION_MAX_PER_HOUR = 10;
   private static final int TOKEN_MAX_PER_MINUTE = 30;
   private static final int MAX_RATE_LIMIT_ENTRIES = 10_000;
-  private static final java.util.regex.Pattern IP_PATTERN =
-      java.util.regex.Pattern.compile("[0-9a-fA-F.:]+");
+  // Client metadata that passes RegistrationHandler's field limits is at most about 31 KB (ten
+  // 2048-character redirect URIs alone are 20 KiB); 64 KiB leaves room for an inline jwks.
+  // ADR:2026-11-02-mcp-request-bodies-are-bounded-before-parsing
+  static final int MAX_REGISTRATION_BODY_BYTES = 64 * 1024;
   private final java.util.concurrent.ConcurrentHashMap<
           String, java.util.concurrent.atomic.AtomicInteger>
       registrationAttempts = new java.util.concurrent.ConcurrentHashMap<>();
@@ -155,9 +169,9 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     // Create Authorization Server metadata (RFC 8414)
     // Endpoints are relative to /mcp prefix since servlet is mounted there
     List<String> supportedScopes = getSupportedScopesForProvider();
-    String issuer = baseUrl + mcpEndpoint;
+    final URI issuer = buildResourceUri(baseUrl, mcpEndpoint);
     OAuthMetadata metadata = new OAuthMetadata();
-    metadata.setIssuer(URI.create(issuer));
+    metadata.setIssuer(issuer);
     metadata.setAuthorizationEndpoint(URI.create(baseUrl + mcpEndpoint + "/authorize"));
     metadata.setTokenEndpoint(URI.create(baseUrl + mcpEndpoint + "/token"));
     metadata.setRegistrationEndpoint(URI.create(baseUrl + mcpEndpoint + "/register"));
@@ -175,16 +189,10 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     // Create Protected Resource metadata (RFC 9728) - MCP requirement
     this.resourceMetadataUrl =
         URI.create(baseUrl + mcpEndpoint + "/.well-known/oauth-protected-resource");
-    ProtectedResourceMetadata protectedResourceMetadata = new ProtectedResourceMetadata();
-    protectedResourceMetadata.setResource(URI.create(baseUrl + mcpEndpoint));
-    protectedResourceMetadata.setAuthorizationServers(List.of(URI.create(baseUrl + mcpEndpoint)));
-    protectedResourceMetadata.setScopesSupported(supportedScopes);
-    protectedResourceMetadata.setResourceDocumentation(URI.create(baseUrl + "/docs"));
-
     this.oauthMetadata = metadata;
-    this.protectedResourceMetadata = protectedResourceMetadata;
-    // Same ordering as rebuildMetadata: the metadata is in place before the issuer is published.
-    authProvider.setIssuer(issuer);
+    this.protectedResourceMetadata =
+        buildProtectedResourceMetadata(issuer, baseUrl, supportedScopes);
+    authProvider.setIssuer(issuer.toString());
     this.authorizationHandler = new AuthorizationHandler(authProvider);
     this.registrationHandler = new RegistrationHandler(new OAuthClientRepository());
     this.revocationHandler = new RevocationHandler(new OAuthTokenRepository());
@@ -192,7 +200,8 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     this.jwtFilter =
         new JwtFilter(
             SecurityConfigurationManager.getCurrentAuthConfig(),
-            SecurityConfigurationManager.getCurrentAuthzConfig());
+            SecurityConfigurationManager.getCurrentAuthzConfig(),
+            mcpTokenAudience());
 
     this.allowedOrigins = allowedOrigins;
 
@@ -246,7 +255,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       org.openmetadata.schema.api.security.AuthorizerConfiguration authzConfig,
       org.openmetadata.schema.api.configuration.MCPConfiguration mcpConfig) {
     // Tokens must be checked against the reloaded security settings, not the ones at startup.
-    this.jwtFilter = new JwtFilter(authConfig, authzConfig);
+    this.jwtFilter = new JwtFilter(authConfig, authzConfig, mcpTokenAudience());
     if (mcpConfig != null) {
       if (mcpConfig.getAllowedOrigins() != null) {
         updateAllowedOrigins(mcpConfig.getAllowedOrigins());
@@ -263,10 +272,10 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     LOG.info("Rebuilding OAuth metadata with new base URL: {}", baseUrl);
     warnIfBaseUrlMissesContextPath(baseUrl, contextPath);
     List<String> supportedScopes = getSupportedScopesForProvider();
-    String issuer = baseUrl + mcpEndpoint;
+    final URI issuer = buildResourceUri(baseUrl, mcpEndpoint);
 
     OAuthMetadata newMetadata = new OAuthMetadata();
-    newMetadata.setIssuer(URI.create(issuer));
+    newMetadata.setIssuer(issuer);
     newMetadata.setAuthorizationEndpoint(URI.create(baseUrl + mcpEndpoint + "/authorize"));
     newMetadata.setTokenEndpoint(URI.create(baseUrl + mcpEndpoint + "/token"));
     newMetadata.setRegistrationEndpoint(URI.create(baseUrl + mcpEndpoint + "/register"));
@@ -282,12 +291,8 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     addOpenIdDiscoveryFields(newMetadata, baseUrl);
     this.oauthMetadata = newMetadata;
 
-    ProtectedResourceMetadata newResourceMetadata = new ProtectedResourceMetadata();
-    newResourceMetadata.setResource(URI.create(baseUrl + mcpEndpoint));
-    newResourceMetadata.setAuthorizationServers(List.of(URI.create(baseUrl + mcpEndpoint)));
-    newResourceMetadata.setScopesSupported(supportedScopes);
-    newResourceMetadata.setResourceDocumentation(URI.create(baseUrl + "/docs"));
-    this.protectedResourceMetadata = newResourceMetadata;
+    this.protectedResourceMetadata =
+        buildProtectedResourceMetadata(issuer, baseUrl, supportedScopes);
 
     this.resourceMetadataUrl =
         URI.create(baseUrl + mcpEndpoint + "/.well-known/oauth-protected-resource");
@@ -297,9 +302,37 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     // the old one, and a client comparing the two would reject a valid authorization response.
     // Note this only closes the gap inside this method. A base URL change while a login is already
     // in progress still moves the issuer under that client, which no ordering here can prevent.
-    authProvider.setIssuer(issuer);
+    authProvider.setIssuer(issuer.toString());
 
     LOG.info("OAuth metadata rebuilt with base URL: {}", baseUrl);
+  }
+
+  private static URI buildResourceUri(final String baseUrl, final String endpoint) {
+    final String resource = baseUrl + endpoint;
+    if (McpResourceUri.canonicalize(resource).isEmpty()) {
+      LOG.error(
+          "Invalid MCP OAuth resource URI '{}'. Check the configured MCP base URL.",
+          McpResourceUri.describeForLogging(resource));
+    }
+    return URI.create(resource);
+  }
+
+  private static ProtectedResourceMetadata buildProtectedResourceMetadata(
+      final URI issuer, final String baseUrl, final List<String> scopes) {
+    final ProtectedResourceMetadata metadata = new ProtectedResourceMetadata();
+    metadata.setResource(issuer);
+    metadata.setAuthorizationServers(List.of(issuer));
+    metadata.setScopesSupported(scopes);
+    metadata.setResourceDocumentation(URI.create(baseUrl + "/docs"));
+    return metadata;
+  }
+
+  /**
+   * A token this endpoint accepts names its protected resource in {@code aud}, or carries no
+   * {@code aud} at all. ADR:2026-11-25-mcp-oauth-binds-tokens-to-the-canonical-resource
+   */
+  private TokenAudience mcpTokenAudience() {
+    return McpResourceUri.tokenAudienceOf(authProvider::getIssuer);
   }
 
   /**
@@ -351,6 +384,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     sanitized.remove("access_token");
     sanitized.remove("token");
     sanitized.remove("password");
+    sanitized.remove(RESOURCE_PARAM);
 
     // Replace code_challenge with indicator (still safe to log)
     if (sanitized.containsKey("code_challenge")) {
@@ -441,6 +475,9 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       try {
         validatePrefixedTokenRequest(jwtFilter, tokenWithType);
         authenticated = true;
+      } catch (CredentialUnavailableException e) {
+        LOG.debug("Bearer token could not be confirmed", e);
+        writeUnavailable(response, e.retryAfterSeconds());
       } catch (Exception e) {
         LOG.debug("Bearer token authentication failed", e);
         sendAuthErrorWithChallenge(response, AuthFailure.INVALID_TOKEN);
@@ -499,13 +536,12 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
    * ADR:2026-10-19-mcp-oauth-discovery-stays-inside-the-base-path
    */
   private static void addOpenIdDiscoveryFields(final OAuthMetadata metadata, final String baseUrl) {
-    final TokenValidationAlgorithm signingAlgorithm =
-        Optional.ofNullable(SecurityConfigurationManager.getCurrentAuthConfig())
-            .map(AuthenticationConfiguration::getTokenValidationAlgorithm)
-            .orElse(TokenValidationAlgorithm.RS_256);
     metadata.setJwksUri(URI.create(baseUrl + JWKS_PATH));
     metadata.setSubjectTypesSupported(List.of("public"));
-    metadata.setIdTokenSigningAlgValuesSupported(List.of(signingAlgorithm.value()));
+    // The tokens this server issues are signed with its own key, whatever the identity provider
+    // uses (ADR:2026-11-12-openmetadata-signs-its-own-tokens-with-rs256).
+    metadata.setIdTokenSigningAlgValuesSupported(
+        List.of(JWTTokenGenerator.SIGNING_ALGORITHM.value()));
   }
 
   /**
@@ -589,6 +625,24 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     writer.flush();
   }
 
+  /**
+   * 503 for a bearer token whose stored credential could not be confirmed. It carries no
+   * challenge: the token is not invalid, so the client retries it rather than starting OAuth again.
+   */
+  static void writeUnavailable(HttpServletResponse response, long retryAfterSeconds)
+      throws IOException {
+    response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
+    response.setContentType("application/json");
+    response.setCharacterEncoding("UTF-8");
+    response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+
+    PrintWriter writer = response.getWriter();
+    writer.write(
+        JsonRpcErrorBody.of(
+            null, JsonRpcErrorBody.UNAVAILABLE, CredentialUnavailableException.CLIENT_MESSAGE));
+    writer.flush();
+  }
+
   /** Builds the WWW-Authenticate challenge per RFC 6750 and the MCP spec. */
   static String buildAuthChallenge(
       AuthFailure failure, URI resourceMetadataUrl, List<String> scopes) {
@@ -630,6 +684,9 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       handleRevocationRequest(request, response);
     } else if (path.equals("/mcp/login") && basicAuthLoginServlet != null) {
       basicAuthLoginServlet.doPost(request, response);
+    } else if (path.equals(UserSSOOAuthProvider.CONSENT_PATH)
+        && authProvider instanceof UserSSOOAuthProvider ssoProvider) {
+      handleConsentRequest(ssoProvider, request, response);
     } else {
       // The MCP message endpoint. Everything below this line is written by the base transport,
       // which knows nothing about CORS: the 401 challenge, the JSON-RPC response, the SSE stream.
@@ -656,7 +713,12 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     response.setContentType("application/json");
     setCorsHeaders(request, response);
     response.setStatus(200);
-    getObjectMapper().writeValue(response.getOutputStream(), oauthMetadata);
+    final ObjectNode metadata = getObjectMapper().valueToTree(oauthMetadata);
+    if (!new McpClientPolicy(SecurityConfigurationManager.getCurrentMcpConfig())
+        .registrationEnabled()) {
+      metadata.remove("registration_endpoint");
+    }
+    getObjectMapper().writeValue(response.getOutputStream(), metadata);
   }
 
   private void handleProtectedResourceMetadataRequest(
@@ -688,23 +750,38 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
             .setRequestContext(request, response);
       }
 
+      List<String> resourceValues = extractResourceValues(request);
       AuthorizationHandler.AuthorizationResponse authResponse =
-          authorizationHandler.handle(params).join();
+          authorizationHandler.handle(params, resourceValues).join();
 
       String redirectUrl = authResponse.getRedirectUrl();
       if (redirectUrl != null && response.isCommitted()) {
-        // The SSO provider (active-session shortcut) already committed the response with a
-        // redirect to /mcp/callback. Any error redirect URL produced by AuthorizationHandler
-        // cannot be sent — the browser is already navigating away. Log and bail out.
+        // The SSO handler already committed the response, so a redirect URL produced by
+        // AuthorizationHandler cannot be sent: the browser is already navigating away.
         LOG.warn(
             "Cannot send MCP OAuth redirect — response already committed by SSO provider. "
                 + "Redirect target (sanitized): {}",
             sanitizeRedirectUrlForLogging(redirectUrl));
-      } else if (redirectUrl != null) {
+      } else if (redirectUrl != null && authResponse.isRedirect()) {
         response.setHeader("Location", redirectUrl);
         response.setHeader("Cache-Control", "no-store");
         setCorsHeaders(request, response);
         response.sendRedirect(redirectUrl);
+      } else if (redirectUrl != null) {
+        // An error for a remote web callback: the user follows it by clicking, never by itself.
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        response.setContentType("text/html; charset=UTF-8");
+        response.setHeader("Cache-Control", "no-store");
+        response
+            .getWriter()
+            .write(
+                HtmlTemplates.generateErrorReturnPage(
+                    "Authorization Failed",
+                    "The application's sign-in request could not be completed ("
+                        + authResponse.getError().getError()
+                        + ").",
+                    redirectUrl,
+                    UriUtils.describeRedirectTarget(URI.create(redirectUrl))));
       } else if (response.isCommitted()) {
         // SSO_REDIRECT_INITIATED: the provider (e.g. SAML AuthnRequest, or OIDC handleLogin)
         // already wrote the login redirect straight to the browser and committed the response.
@@ -712,15 +789,17 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         // would hit a closed stream (EofException).
         LOG.debug("SSO login redirect already initiated by provider; response committed");
       } else {
-        // No redirect URL — error case where redirect_uri is invalid or client is unknown.
-        // Per RFC 6749, display the error to the user instead of redirecting.
-        setCorsHeaders(request, response);
-        response.setContentType("application/json");
-        response.setStatus(400);
-        Map<String, String> error = new HashMap<>();
-        error.put("error", "invalid_request");
-        error.put("error_description", "Authorization request failed");
-        getObjectMapper().writeValue(response.getOutputStream(), error);
+        // No redirect URL — error case where redirect_uri is invalid, client is unknown, or policy
+        // blocks error callbacks. Per RFC 6749, display the error directly instead of redirecting.
+        final AuthorizationErrorResponse authError = authResponse.getError();
+        sendOAuthError(
+            request,
+            response,
+            HttpServletResponse.SC_BAD_REQUEST,
+            authError != null && !nullOrEmpty(authError.getError())
+                ? authError.getError()
+                : "invalid_request",
+            "Authorization request failed");
       }
 
     } catch (Exception ex) {
@@ -811,6 +890,8 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         throw new TokenException("invalid_request", "grant_type parameter is required");
       }
 
+      List<String> resourceValues = extractResourceValues(request);
+
       if ("authorization_code".equals(grantType)) {
         // Handle authorization code exchange
         String code = params.get("code");
@@ -820,6 +901,8 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         if (code == null || code.isEmpty()) {
           throw new TokenException("invalid_request", "code parameter is required");
         }
+
+        validateRequestedResource(resourceValues);
 
         // Load the authorization code to validate client_id and redirect_uri
         AuthorizationCode storedCode = authProvider.loadAuthorizationCode(client, code).join();
@@ -867,6 +950,9 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         if (refreshTokenValue == null || refreshTokenValue.isEmpty()) {
           throw new TokenException("invalid_request", "refresh_token parameter is required");
         }
+
+        validateRequestedResource(resourceValues);
+
         RefreshToken refreshToken = new RefreshToken();
         refreshToken.setToken(refreshTokenValue);
         refreshToken.setClientId(clientId);
@@ -913,7 +999,9 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       }
       getObjectMapper().writeValue(response.getOutputStream(), error);
     } catch (TokenException ex) {
-      LOG.error("Token request failed", ex);
+      if (!McpResourceUri.INVALID_TARGET_ERROR.equals(ex.getError())) {
+        LOG.error("Token request failed", ex);
+      }
       setCorsHeaders(request, response);
       response.setContentType("application/json");
       int status =
@@ -948,20 +1036,23 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
 
   /**
    * Extract client IP, trusting X-Forwarded-For only when the direct connection is from a
-   * loopback address (i.e. a local reverse proxy). This prevents external clients from spoofing
-   * XFF to bypass rate limiting. In-memory counters are per-JVM — consider a shared rate limiter
+   * loopback address (i.e. a local reverse proxy). That proxy must append or overwrite the
+   * connecting client's address; only its rightmost entry is trusted, never a supplied prefix.
+   * In-memory counters are per-JVM — consider a shared rate limiter
    * (Redis or DB-backed) for multi-node deployments.
    */
   private String getClientIp(HttpServletRequest request) {
     String remoteAddr = request.getRemoteAddr();
     if (isLoopback(remoteAddr)) {
-      String xff = request.getHeader("X-Forwarded-For");
+      final Enumeration<String> headers = request.getHeaders("X-Forwarded-For");
+      String xff = null;
+      while (headers != null && headers.hasMoreElements()) {
+        xff = headers.nextElement();
+      }
       if (xff != null && !xff.isEmpty()) {
-        String clientIp = xff.split(",")[0].trim();
-        if (!clientIp.isEmpty()
-            && clientIp.length() <= 45
-            && IP_PATTERN.matcher(clientIp).matches()) {
-          return clientIp;
+        final String clientIp = xff.substring(xff.lastIndexOf(',') + 1).trim();
+        if (clientIp.length() <= 45 && InetAddresses.isInetAddress(clientIp)) {
+          return InetAddresses.toAddrString(InetAddresses.forString(clientIp));
         }
       }
     }
@@ -1008,6 +1099,21 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
 
   private void handleRegistrationRequest(HttpServletRequest request, HttpServletResponse response)
       throws IOException {
+    if (!new McpClientPolicy(SecurityConfigurationManager.getCurrentMcpConfig())
+        .registrationEnabled()) {
+      setCorsHeaders(request, response);
+      response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+      response.setContentType("application/json");
+      getObjectMapper()
+          .writeValue(
+              response.getOutputStream(),
+              Map.of(
+                  "error",
+                  "access_denied",
+                  "error_description",
+                  "Dynamic client registration is disabled"));
+      return;
+    }
     try {
       String clientIp = getClientIp(request);
       if (isRegistrationRateLimited(clientIp)) {
@@ -1024,9 +1130,22 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
 
       LOG.info("Client registration request received");
 
+      // Registration needs no credentials and RegistrationHandler only checks the parsed object,
+      // so the body is bounded before Jackson reads it.
+      byte[] body = readBody(request, MAX_REGISTRATION_BODY_BYTES);
+      if (body == null) {
+        LOG.warn("Registration request body exceeds {} bytes", MAX_REGISTRATION_BODY_BYTES);
+        sendOAuthError(
+            request,
+            response,
+            HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
+            "invalid_client_metadata",
+            "Registration request is too large");
+        return;
+      }
+
       // Parse registration request
-      OAuthClientMetadata metadata =
-          getObjectMapper().readValue(request.getInputStream(), OAuthClientMetadata.class);
+      OAuthClientMetadata metadata = getObjectMapper().readValue(body, OAuthClientMetadata.class);
 
       // Register client
       OAuthClientInformation clientInfo = registrationHandler.handle(metadata).join();
@@ -1131,31 +1250,52 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         return;
       }
 
-      revocationHandler.revokeToken(token, tokenTypeHint).join();
+      revocationHandler.revokeToken(token, tokenTypeHint, credentials.clientId()).join();
 
       setCorsHeaders(request, response);
       response.setStatus(200);
       LOG.info("Token revocation completed successfully");
 
     } catch (CompletionException ex) {
-      // Per RFC 7009, return 200 for "token not found" to prevent token guessing
-      // But return 500 for actual server errors
-      Throwable cause = ex.getCause();
-      if (cause instanceof IllegalArgumentException) {
-        // Token not found or invalid - this is OK per RFC 7009
-        LOG.debug("Token revocation: token not found or invalid", ex);
-        setCorsHeaders(request, response);
-        response.setStatus(200);
-      } else {
-        // Actual server error
-        LOG.error("Token revocation failed with server error", ex);
-        sendOAuthError(
-            request, response, 500, "server_error", "Token revocation failed due to server error");
-      }
+      // RevocationHandler answers an unknown token 200 (RFC 7009); only server errors get here.
+      LOG.error("Token revocation failed with server error", ex);
+      sendOAuthError(
+          request, response, 500, "server_error", "Token revocation failed due to server error");
     } catch (Exception ex) {
       LOG.error("Unexpected error during token revocation", ex);
       sendOAuthError(
           request, response, 500, "server_error", "Unexpected error during token revocation");
+    }
+  }
+
+  /**
+   * Browser-facing like /mcp/login: the consent page served after an SSO sign-in posts the user's
+   * decision here. The provider answers the browser itself; this turns the two failures it can
+   * raise into a plain error page instead of a raw container one.
+   */
+  private void handleConsentRequest(
+      UserSSOOAuthProvider ssoProvider, HttpServletRequest request, HttpServletResponse response)
+      throws IOException {
+    try {
+      ssoProvider.handleConsentDecision(request, response);
+    } catch (IllegalStateException ex) {
+      // The client was removed or its redirect URI changed after the consent page was served.
+      LOG.warn("MCP consent no longer matches a registered client: {}", ex.getMessage());
+      sendConsentError(
+          response,
+          HttpServletResponse.SC_BAD_REQUEST,
+          "This application is no longer registered. Please restart the authorization flow.");
+    } catch (JdbiException ex) {
+      LOG.error("MCP consent processing failed", ex);
+      sendConsentError(
+          response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Consent processing failed");
+    }
+  }
+
+  private static void sendConsentError(HttpServletResponse response, int status, String message)
+      throws IOException {
+    if (!response.isCommitted()) {
+      response.sendError(status, message);
     }
   }
 
@@ -1177,6 +1317,18 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     body.put("error", error);
     body.put("error_description", description);
     getObjectMapper().writeValue(response.getOutputStream(), body);
+  }
+
+  private static List<String> extractResourceValues(HttpServletRequest request) {
+    final String[] values = request.getParameterValues(RESOURCE_PARAM);
+    return values != null ? Arrays.asList(values) : null;
+  }
+
+  private void validateRequestedResource(List<String> resourceValues) throws TokenException {
+    if (!McpResourceUri.validateRequested(resourceValues, authProvider.getIssuer(), "/mcp/token")) {
+      throw new TokenException(
+          McpResourceUri.INVALID_TARGET_ERROR, McpResourceUri.INVALID_TARGET_DESCRIPTION);
+    }
   }
 
   private static String sanitizeRedirectUrlForLogging(String url) {

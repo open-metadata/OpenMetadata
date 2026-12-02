@@ -285,6 +285,37 @@ jest.mock('../../rest/miscAPI', () => ({
   getUserAndTeamSearch: jest
     .fn()
     .mockImplementation(() => Promise.resolve({ data: [] })),
+  postAggregateFieldOptions: jest.fn().mockResolvedValue({
+    data: {
+      aggregations: {
+        'sterms#testCaseResolutionStatusDetails.assignee.id': {
+          buckets: [
+            {
+              'top_hits#top': {
+                hits: {
+                  hits: [
+                    {
+                      _source: {
+                        testCaseResolutionStatusDetails: {
+                          assignee: {
+                            id: 'user-1',
+                            type: 'user',
+                            name: 'user1',
+                            displayName: 'User One',
+                            deleted: false,
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  }),
 }));
 jest.mock('../../rest/userAPI', () => ({
   getUsers: jest.fn().mockImplementation(() => Promise.resolve({ data: [] })),
@@ -533,6 +564,43 @@ describe('IncidentManagerPage', () => {
       { replace: true }
     );
     expect(screen.queryByTestId('select-owner-tabs')).not.toBeInTheDocument();
+  });
+
+  it('offers only the users and teams some incident is assigned to', async () => {
+    const mockSearchQuery = require('../../rest/searchAPI').searchQuery;
+    await act(async () => {
+      render(<IncidentManager />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('select-assignee'));
+    });
+
+    expect(
+      screen.getByRole('tab', { name: /label.team-plural/ })
+    ).toHaveTextContent('0');
+    expect(
+      screen.getByRole('tab', { name: /label.user-plural/ })
+    ).toHaveTextContent('1');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('tab', { name: /label.user-plural/ }));
+    });
+
+    expect(
+      within(screen.getByTestId('owner-select-users-panel')).getAllByTestId(
+        'owner-option'
+      )
+    ).toHaveLength(1);
+    expect(screen.getByTestId('owner-select-users-panel')).toHaveTextContent(
+      'User One'
+    );
+    // The picker lists the assignees it was given, not the user/team indexes.
+    expect(mockSearchQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ searchIndex: 'user' })
+    );
+    expect(mockSearchQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ searchIndex: 'team' })
+    );
   });
 
   it('clears a URL-selected assignee after reopening the picker without needing a combobox', async () => {
@@ -802,6 +870,9 @@ describe('IncidentManagerPage', () => {
         dateField: 'updatedAt',
         key: 'last7days',
         title: 'Last 7 days',
+        currentPage: 5,
+        cursorType: 'after',
+        cursorValue: 'foo',
         domain: 'Finance',
       }),
     });
@@ -874,27 +945,31 @@ describe('IncidentManagerPage', () => {
       mockHandlePageSizeChange.mockClear();
     });
 
-    it('should fetch next page when Next is clicked', async () => {
+    // usePaging is mocked, so a click cannot move `currentPage`; the click must
+    // only hand the page to usePaging, whose change drives the single fetch
+    // (covered with the real usePaging in useIncidentManagerListPage.integration.test).
+    const clickAndCountListRequests = async (testId: string) => {
+      const listMock = getListTestCaseIncidentStatusFromSearch as jest.Mock;
+      const button = await screen.findByTestId(testId);
+      const callsBefore = listMock.mock.calls.length;
+      await act(async () => {
+        fireEvent.click(button);
+      });
+
+      return listMock.mock.calls.length - callsBefore;
+    };
+
+    it('should move to the next page when Next is clicked', async () => {
       const { mockHandlePageChange } = require('../../hooks/paging/usePaging');
       await act(async () => {
         render(<IncidentManager />);
       });
 
-      const nextButton = await screen.findByTestId('pagination-next');
-      await act(async () => {
-        fireEvent.click(nextButton);
-      });
-
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 10,
-        })
-      );
+      expect(await clickAndCountListRequests('pagination-next')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(2);
     });
 
-    it('should fetch previous page when Previous is clicked', async () => {
+    it('should move to the previous page when Previous is clicked', async () => {
       const usePagingModule = require('../../hooks/paging/usePaging');
       const { usePaging, mockHandlePageChange } = usePagingModule;
       usePaging.mockReturnValue({
@@ -911,50 +986,23 @@ describe('IncidentManagerPage', () => {
         render(<IncidentManager />);
       });
 
-      const previousButton = await screen.findByTestId('pagination-previous');
-      await act(async () => {
-        fireEvent.click(previousButton);
-      });
-
       expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 0,
-        })
+        expect.objectContaining({ limit: 10, offset: 10 })
       );
+      expect(await clickAndCountListRequests('pagination-previous')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(1);
     });
 
-    it('should fetch correct page when page number is clicked', async () => {
+    it('should move to the clicked page number', async () => {
       const { mockHandlePageChange } = require('../../hooks/paging/usePaging');
       await act(async () => {
         render(<IncidentManager />);
       });
 
-      const page2Button = await screen.findByTestId('pagination-page-2');
-      await act(async () => {
-        fireEvent.click(page2Button);
-      });
-
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 10,
-        })
-      );
+      expect(await clickAndCountListRequests('pagination-page-2')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(2);
 
-      const page3Button = await screen.findByTestId('pagination-page-3');
-      await act(async () => {
-        fireEvent.click(page3Button);
-      });
-
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 20,
-        })
-      );
+      expect(await clickAndCountListRequests('pagination-page-3')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(3);
     });
 

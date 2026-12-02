@@ -10,14 +10,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -26,22 +32,35 @@ import org.openmetadata.schema.api.data.CreateQuery;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.query.QueryResource;
 
 /**
@@ -56,6 +75,8 @@ import org.openmetadata.service.resources.query.QueryResource;
 public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+  // A cursor that stops advancing would page forever; cap it and let the assertion report it.
+  private static final int MAX_SAME_NAME_PAGES = 10;
 
   // Query has special name handling (null names allowed, uses checksum)
   // Query doesn't support dataProducts field
@@ -171,18 +192,19 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
     try {
       return SdkClients.adminClient().databaseServices().getByName(serviceName);
     } catch (Exception e) {
-      org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-          org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-              .hostPort("localhost:5432")
-              .username("test")
-              .build();
-
-      return org.openmetadata.sdk.fluent.DatabaseServices.builder()
-          .name(serviceName)
-          .connection(conn)
-          .description("Test Postgres service for Query tests")
-          .create();
+      return createDatabaseService(serviceName);
     }
+  }
+
+  private DatabaseService createDatabaseService(String serviceName) {
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
+
+    return DatabaseServices.builder()
+        .name(serviceName)
+        .connection(conn)
+        .description("Test Postgres service for Query tests")
+        .create();
   }
 
   @Override
@@ -440,6 +462,275 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(() -> assertQueryListedForTable(client, table, query.getId(), false));
+  }
+
+  /**
+   * A query takes the domain of the assets it is used in, so every write that attaches it to an
+   * asset needs EditQueries on that asset: PATCH and bulk PUT as much as create, PUT and /usage. The
+   * curator owns the query and one table, so attaching that table proves the query itself may be
+   * edited and a denial names the asset, not the query.
+   */
+  @Test
+  void test_queryWritesNeedEditQueriesOnTheAssetsTheyAttach(TestNamespace ns) throws Exception {
+    User curator = createCurator(ns);
+    OpenMetadataClient curatorClient =
+        SdkClients.createClient(curator.getName(), curator.getEmail(), new String[] {});
+    Table owned = createTableOwnedBy(ns, "attach_owned", curator);
+    Table alsoOwned = createTableOwnedBy(ns, "attach_also_owned", curator);
+    Table foreign = createTableOwnedBy(ns, "attach_foreign", null);
+    CreateQuery request = curatedQuery(ns, "attach", curator, owned);
+    Query query = createEntity(request);
+
+    curatorClient.queries().patch(query.getId(), attachPatch(alsoOwned));
+    assertUsedIn(query, owned, alsoOwned);
+
+    assertDeniedEditQueries(
+        () -> curatorClient.queries().patch(query.getId(), attachPatch(foreign)));
+    assertDeniedEditQueries(
+        () ->
+            curatorClient
+                .queries()
+                .update(query.getId(), usedIn(request, owned, alsoOwned, foreign)));
+    assertBulkItemDeniedEditQueries(
+        curatorClient
+            .queries()
+            .bulkCreateOrUpdate(List.of(usedIn(request, owned, alsoOwned, foreign))));
+    assertUsedIn(query, owned, alsoOwned);
+  }
+
+  /** Detaching a query from an asset curates that asset's queries just as attaching does. */
+  @Test
+  void test_queryWritesNeedEditQueriesOnTheAssetsTheyDetach(TestNamespace ns) throws Exception {
+    User curator = createCurator(ns);
+    OpenMetadataClient curatorClient =
+        SdkClients.createClient(curator.getName(), curator.getEmail(), new String[] {});
+    Table owned = createTableOwnedBy(ns, "detach_owned", curator);
+    Table foreign = createTableOwnedBy(ns, "detach_foreign", null);
+    CreateQuery request = curatedQuery(ns, "detach", curator, owned);
+    Query query = createEntity(usedIn(request, owned, foreign));
+
+    JsonNode keepOnlyOwned =
+        OBJECT_MAPPER.readTree(
+            "[{\"op\":\"replace\",\"path\":\"/queryUsedIn\",\"value\":[{\"id\":\""
+                + owned.getId()
+                + "\",\"type\":\"table\"}]}]");
+    assertDeniedEditQueries(() -> curatorClient.queries().patch(query.getId(), keepOnlyOwned));
+    assertDeniedEditQueries(
+        () -> curatorClient.queries().update(query.getId(), usedIn(request, owned)));
+    assertBulkItemDeniedEditQueries(
+        curatorClient.queries().bulkCreateOrUpdate(List.of(usedIn(request, owned))));
+    assertUsedIn(query, owned, foreign);
+  }
+
+  private User createCurator(TestNamespace ns) {
+    String name = "query_curator_" + UUID.randomUUID().toString().substring(0, 8);
+    CreateUser createUser = new CreateUser().withName(name).withEmail(name + "@test.om.org");
+    return ns.trackRoot(Entity.USER, SdkClients.adminClient().users().create(createUser));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpMethod.class,
+      names = {"POST", "PUT"})
+  void queryCreationAllowsTableOwners(HttpMethod method, TestNamespace ns) {
+    final User curator = createOwnerRestrictedCurator(ns);
+    final Table owned = createTableOwnedBy(ns, "create_owned", curator);
+    final CreateQuery request =
+        curatedQuery(ns, "owned_create_" + method.name(), curator, owned).withOwners(null);
+    final Query created =
+        curatorClient(curator).getHttpClient().execute(method, "/v1/queries", request, Query.class);
+
+    assertEquals(request.getName(), created.getName());
+    assertUsedIn(created, owned);
+  }
+
+  @Test
+  void bulkQueryCreationAllowsTableOwners(TestNamespace ns) {
+    final User curator = createOwnerRestrictedCurator(ns);
+    final Table owned = createTableOwnedBy(ns, "bulk_owned", curator);
+    final CreateQuery request = curatedQuery(ns, "owned_bulk", curator, owned).withOwners(null);
+    final BulkOperationResult result =
+        curatorClient(curator).queries().bulkCreateOrUpdate(List.of(request));
+
+    assertEquals(0, result.getNumberOfRowsFailed(), String.valueOf(result.getFailedRequest()));
+    assertEquals(1, result.getNumberOfRowsProcessed());
+    final Query created =
+        SdkClients.adminClient()
+            .queries()
+            .getByName(
+                getOrCreateDatabaseService(ns).getFullyQualifiedName() + "." + request.getName());
+    assertUsedIn(created, owned);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpMethod.class,
+      names = {"POST", "PUT"})
+  void queryCreationRejectsSelfAssignedOwners(HttpMethod method, TestNamespace ns) {
+    final User curator = createOwnerRestrictedCurator(ns);
+    final Table foreign = createTableOwnedBy(ns, "create_foreign", null);
+    final CreateQuery request = curatedQuery(ns, "foreign_create", curator, foreign);
+    final OpenMetadataException denied =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                curatorClient(curator)
+                    .getHttpClient()
+                    .execute(method, "/v1/queries", request, Query.class));
+
+    assertEquals(403, denied.getStatusCode(), denied.getMessage());
+    assertTrue(denied.getMessage().contains("Create"), denied.getMessage());
+  }
+
+  @Test
+  void queryCreationStillRequiresEditQueriesOnEveryTarget(TestNamespace ns) {
+    final User curator = createOwnerRestrictedCurator(ns);
+    final Table owned = createTableOwnedBy(ns, "create_allowed", curator);
+    final Table foreign = createTableOwnedBy(ns, "create_denied", null);
+    final CreateQuery request =
+        usedIn(curatedQuery(ns, "mixed_create", curator, owned), owned, foreign).withOwners(null);
+
+    assertDeniedEditQueries(() -> curatorClient(curator).queries().create(request));
+  }
+
+  @Test
+  void queryCreationAllowsInheritedTableOwners(TestNamespace ns) {
+    final User curator = createOwnerRestrictedCurator(ns);
+    final Table table = createTableOwnedBy(ns, "inherited_owner", null);
+    final DatabaseSchema schema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .get(table.getDatabaseSchema().getId().toString(), "owners");
+    schema.setOwners(List.of(curator.getEntityReference()));
+    SdkClients.adminClient().databaseSchemas().update(schema.getId(), schema);
+    final Query created =
+        curatorClient(curator)
+            .queries()
+            .create(curatedQuery(ns, "inherited_create", curator, table).withOwners(null));
+
+    assertUsedIn(created, table);
+  }
+
+  @Test
+  void queryCreationAllowsServiceOwnersWithoutTableTargets(TestNamespace ns) {
+    final User curator = createOwnerRestrictedCurator(ns);
+    final DatabaseService service = getOrCreateDatabaseService(ns);
+    service.setOwners(List.of(curator.getEntityReference()));
+    SdkClients.adminClient().databaseServices().update(service.getId(), service);
+    final CreateQuery request =
+        new CreateQuery()
+            .withName(ns.prefix("service_owned_query"))
+            .withQuery("SELECT '" + ns.uniqueShortId() + "'")
+            .withService(service.getFullyQualifiedName());
+    final Query created = curatorClient(curator).queries().create(request);
+
+    assertEquals(request.getName(), created.getName());
+  }
+
+  private User createOwnerRestrictedCurator(TestNamespace ns) {
+    ns.trackRoot(Entity.DATABASE_SERVICE, getOrCreateDatabaseService(ns));
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.shortPrefix("query_owner_policy"))
+                        .withRules(
+                            List.of(
+                                queryCreateRule(Rule.Effect.ALLOW, "isOwner()"),
+                                queryCreateRule(Rule.Effect.DENY, "!isOwner()")))));
+    final Role role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.shortPrefix("query_owner_role"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final String name = ns.shortPrefix("query_owner");
+    return ns.trackRoot(
+        Entity.USER,
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.om.org")
+                    .withRoles(List.of(role.getId()))));
+  }
+
+  private static Rule queryCreateRule(Rule.Effect effect, String condition) {
+    return new Rule()
+        .withName("queryCreate" + effect)
+        .withEffect(effect)
+        .withResources(List.of(Entity.QUERY))
+        .withOperations(List.of(MetadataOperation.CREATE))
+        .withCondition(condition);
+  }
+
+  private static OpenMetadataClient curatorClient(User curator) {
+    return SdkClients.createClient(curator.getName(), curator.getEmail(), new String[] {});
+  }
+
+  private Table createTableOwnedBy(TestNamespace ns, String suffix, User owner) {
+    CreateTable request =
+        new CreateTable()
+            .withName("t_q_" + suffix + "_" + ns.shortPrefix())
+            .withDatabaseSchema(getOrCreateTable(ns).getDatabaseSchema().getFullyQualifiedName())
+            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
+    if (owner != null) {
+      request.withOwners(List.of(owner.getEntityReference()));
+    }
+    return SdkClients.adminClient().tables().create(request);
+  }
+
+  private CreateQuery curatedQuery(TestNamespace ns, String suffix, User curator, Table usedIn) {
+    String name = ns.prefix("curated_" + suffix);
+    return new CreateQuery()
+        .withName(name)
+        .withQuery("SELECT * FROM " + name)
+        .withOwners(List.of(curator.getEntityReference()))
+        .withQueryUsedIn(List.of(usedIn.getEntityReference()))
+        .withService(getOrCreateDatabaseService(ns).getFullyQualifiedName())
+        .withQueryDate(System.currentTimeMillis());
+  }
+
+  private static CreateQuery usedIn(CreateQuery request, Table... tables) {
+    return JsonUtils.deepCopy(request, CreateQuery.class)
+        .withQueryUsedIn(Arrays.stream(tables).map(Table::getEntityReference).toList());
+  }
+
+  private static JsonNode attachPatch(Table table) throws Exception {
+    return OBJECT_MAPPER.readTree(
+        "[{\"op\":\"add\",\"path\":\"/queryUsedIn/-\",\"value\":{\"id\":\""
+            + table.getId()
+            + "\",\"type\":\"table\"}}]");
+  }
+
+  private static void assertDeniedEditQueries(Executable write) {
+    OpenMetadataException denied = assertThrows(OpenMetadataException.class, write);
+    assertEquals(403, denied.getStatusCode(), denied.getMessage());
+    assertTrue(denied.getMessage().contains("EditQueries"), denied.getMessage());
+  }
+
+  private static void assertBulkItemDeniedEditQueries(BulkOperationResult result) {
+    assertEquals(1, result.getNumberOfRowsFailed(), String.valueOf(result.getFailedRequest()));
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertTrue(
+        result.getFailedRequest().getFirst().getMessage().contains("EditQueries"),
+        result.getFailedRequest().getFirst().getMessage());
+  }
+
+  private void assertUsedIn(Query query, Table... tables) {
+    assertEquals(
+        Arrays.stream(tables).map(Table::getId).collect(Collectors.toSet()),
+        getEntityWithFields(query.getId().toString(), "queryUsedIn").getQueryUsedIn().stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet()));
   }
 
   @Test
@@ -870,6 +1161,64 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
 
     assertNotNull(response.getData());
     assertTrue(response.getData().size() >= 3);
+  }
+
+  /**
+   * Query names are unique only within a service, so the queries used in one table can share a
+   * name. Paging them by entityId one at a time must fall back to id inside a group of equal names.
+   */
+  @Test
+  void list_queriesOfEntityWithSameNameInSeveralServices(TestNamespace ns) {
+    final Table table = getOrCreateTable(ns);
+    createSameNamedQueries(ns, table, 3);
+
+    final List<UUID> onePage = ids(listQueriesOf(table, 100, null));
+    assertEquals(3, onePage.size());
+    assertEquals(
+        onePage, pageQueriesOf(table), "pages must not skip or repeat queries with equal names");
+  }
+
+  private void createSameNamedQueries(TestNamespace ns, Table table, int count) {
+    final String name = ns.prefix("same_name");
+    for (int i = 0; i < count; i++) {
+      final DatabaseService service =
+          ns.trackRoot(
+              Entity.DATABASE_SERVICE, createDatabaseService(ns.shortPrefix("pg_q_same_" + i)));
+      createEntity(
+          new CreateQuery()
+              .withName(name)
+              .withQuery("SELECT " + i + " FROM same_name_paging")
+              .withQueryUsedIn(List.of(table.getEntityReference()))
+              .withService(service.getFullyQualifiedName())
+              .withDuration(0.0)
+              .withQueryDate(System.currentTimeMillis()));
+    }
+  }
+
+  private List<UUID> pageQueriesOf(Table table) {
+    final List<UUID> paged = new ArrayList<>();
+    String after = null;
+    int pages = 0;
+    do {
+      final ListResponse<Query> response = listQueriesOf(table, 1, after);
+      paged.addAll(ids(response));
+      after = response.getPaging().getAfter();
+      pages++;
+    } while (after != null && pages < MAX_SAME_NAME_PAGES);
+    return paged;
+  }
+
+  private ListResponse<Query> listQueriesOf(Table table, int limit, String after) {
+    return listEntities(
+        new ListParams()
+            .setLimit(limit)
+            .setAfter(after)
+            .addQueryParam("entityId", table.getId().toString())
+            .addQueryParam("entityType", Entity.TABLE));
+  }
+
+  private static List<UUID> ids(ListResponse<Query> response) {
+    return response.getData().stream().map(Query::getId).toList();
   }
 
   @Test

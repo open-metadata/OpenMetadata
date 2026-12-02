@@ -24,9 +24,10 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Header fixtures are the OPTIONS {@code /<dataset>/data} responses captured from real servers:
- * the shipped {@code docker/rdf-store} image, a dataset created through {@code POST /$/datasets} on
- * that image, Apache Jena Fuseki 6.2.0 without the extension, a dataset served with
- * {@code fuseki:serviceReadGraphStore}, and a path with no dataset behind it.
+ * a dataset provisioned by the OpenMetadata Fuseki image, a dataset created through {@code POST
+ * /$/datasets} on a server whose union default graph and deadlines are set per assembler rather
+ * than server-wide, Apache Jena Fuseki 6.2.0 without the extension, a dataset served with {@code
+ * fuseki:serviceReadGraphStore}, and a path with no dataset behind it.
  */
 class FusekiWriteCapabilitiesTest {
   private static final String SERVER = "http://fuseki:3030";
@@ -87,15 +88,18 @@ class FusekiWriteCapabilitiesTest {
   }
 
   @Test
-  void stockFusekiIsUsableWithTheClientsOwnBudgetAndDeadline() {
-    final FusekiWriteCapabilities capabilities = negotiate(200, STOCK_FUSEKI);
+  void stockFusekiFailsNamingTheExtensionAndHowToEnableIt() {
+    final RdfStorageUnsupportedException failure =
+        assertThrows(RdfStorageUnsupportedException.class, () -> negotiate(200, STOCK_FUSEKI));
 
-    assertEquals(CLIENT_BUDGET, Math.min(CLIENT_BUDGET, capabilities.maxBytes()));
-    assertEquals(CLIENT_DEADLINE, Math.min(capabilities.timeoutMillis(), CLIENT_DEADLINE));
-    assertEquals(1, capabilities.missingGuarantees().size());
-    assertTrue(
-        capabilities.missingGuarantees().getFirst().contains("Graph Store extension"),
-        capabilities.missingGuarantees().toString());
+    assertEquals(
+        "Fuseki dataset 'openmetadata' at http://fuseki:3030 does not run the OpenMetadata Graph"
+            + " Store extension: run the openmetadata/fuseki image with"
+            + " OPENMETADATA_EXTENSION_ENABLED=true, or put the extension jar on the classpath of a"
+            + " Fuseki started with FusekiServerPlainCmd. Without it, Fuseki 6.3 refuses an RDF Thrift"
+            + " row over 100 KB, so a rebuild would drop every entity with a longer description or"
+            + " query",
+        failure.getMessage());
   }
 
   @Test
@@ -121,18 +125,18 @@ class FusekiWriteCapabilitiesTest {
 
   @Test
   void writableGraphStoreIsRecognisedWhateverTheListSpacing() {
-    final Map<String, List<String>> headers = new HashMap<>(STOCK_FUSEKI);
+    final Map<String, List<String>> headers = new HashMap<>(PROVISIONED);
     headers.put(ALLOW, List.of("GET, HEAD, OPTIONS, PUT, POST"));
 
-    assertEquals(1, negotiate(200, headers).missingGuarantees().size());
+    assertEquals(List.of(), negotiate(200, headers).missingGuarantees());
   }
 
   @Test
   void graphStoreWithoutAnAllowHeaderIsNotJudgedReadOnly() {
-    final Map<String, List<String>> headers = new HashMap<>(STOCK_FUSEKI);
+    final Map<String, List<String>> headers = new HashMap<>(PROVISIONED);
     headers.remove(ALLOW);
 
-    assertEquals(1, negotiate(200, headers).missingGuarantees().size());
+    assertEquals(List.of(), negotiate(200, headers).missingGuarantees());
   }
 
   @Test

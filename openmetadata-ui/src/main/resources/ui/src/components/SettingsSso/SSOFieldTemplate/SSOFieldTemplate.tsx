@@ -14,7 +14,6 @@
 import { Badge } from '@openmetadata/ui-core-components';
 import { FieldTemplateProps } from '@rjsf/utils';
 import classNames from 'classnames';
-import { FunctionComponent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEPRECATED_SSO_PROPERTIES } from '../../../constants/Services.constant';
 
@@ -39,12 +38,12 @@ const SSOFieldLabel = ({
   // The rjsf-rendered control carries this id, so htmlFor is the association;
   // the deprecated rule additionally demands DOM nesting of the control.
   // eslint-disable-next-line jsx-a11y/label-has-for -- associated via htmlFor
-  <label
-    className={classNames('control-label', {
-      'sso-deprecated-field-label': isDeprecated,
-    })}
-    htmlFor={id}>
-    {label}
+  <label className="control-label" htmlFor={id}>
+    {/* Only the field name is faded; the badge keeps the core Badge look. */}
+    <span
+      className={classNames({ 'sso-deprecated-field-label': isDeprecated })}>
+      {label}
+    </span>
     {required && <span className="required">*</span>}
     {isDeprecated && <DeprecatedBadge />}
   </label>
@@ -65,9 +64,7 @@ const SSOFieldControl = ({
     children
   );
 
-export const SSOFieldTemplate: FunctionComponent<FieldTemplateProps> = (
-  props
-) => {
+export const SSOFieldTemplate = <T,>(props: FieldTemplateProps<T>) => {
   const {
     id,
     label,

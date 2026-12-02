@@ -2,7 +2,6 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.service.Entity.WORKFLOW;
 
-import java.util.ArrayList;
 import java.util.List;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.entity.automations.Workflow;
@@ -11,6 +10,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.automations.WorkflowResource;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -48,36 +48,34 @@ public class WorkflowRepository extends EntityRepository<Workflow> {
   }
 
   @Override
+  protected Workflow restorePatchSecrets(Workflow original, Workflow updated) {
+    return EntityMaskerFactory.getEntityMasker().unmaskWorkflow(updated, original);
+  }
+
+  @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("openMetadataServerConnection");
   }
 
   @Override
+  protected boolean isStoragePreparationSideEffecting() {
+    return true;
+  }
+
+  @Override
+  protected Workflow prepareForStorage(Workflow entity) {
+    final SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
+    return secretsManager == null ? entity : secretsManager.encryptWorkflow(entity);
+  }
+
+  @Override
   public void storeEntity(Workflow entity, boolean update) {
-    SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
-
-    if (secretsManager != null) {
-      entity = secretsManager.encryptWorkflow(entity);
-    }
-
     store(entity, update);
   }
 
+  @Override
   public void storeEntities(List<Workflow> workflows) {
-    List<String> fqns = new ArrayList<>(workflows.size());
-    List<String> jsons = new ArrayList<>(workflows.size());
-    SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
-
-    for (Workflow workflow : workflows) {
-      if (secretsManager != null) {
-        workflow = secretsManager.encryptWorkflow(workflow);
-      }
-
-      fqns.add(workflow.getFullyQualifiedName());
-      jsons.add(serializeForStorage(workflow));
-    }
-
-    dao.insertMany(dao.getTableName(), dao.getNameHashColumn(), fqns, jsons);
+    storeMany(workflows);
   }
 
   /** Remove the secrets from the secret manager */

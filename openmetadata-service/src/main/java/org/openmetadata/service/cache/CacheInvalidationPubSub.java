@@ -57,6 +57,22 @@ public class CacheInvalidationPubSub {
    */
   public static final String TYPE_SETTINGS = "settings";
 
+  /**
+   * Non-entity signal: a credential changed, with the principal name in {@code fqn}. Peers re-read
+   * that principal's credentials on their next sweep step instead of at their next sweep. The
+   * database stays the source of truth, so a lost message only delays the change.
+   */
+  public static final String TYPE_CREDENTIAL = "credential";
+
+  /**
+   * Non-entity signal, with {@link #OP_REVOKE}: close a user's push-feed sockets, the user id in
+   * {@code id}. With a session id in {@code fqn} only that session's sockets close (a revoked
+   * session); without one, all of them (a deleted user).
+   */
+  public static final String TYPE_SESSION = "session";
+
+  public static final String OP_REVOKE = "revoke";
+
   private final CacheConfig.Redis redisConfig;
   @Getter private final String instanceId;
   private final AtomicBoolean running = new AtomicBoolean(false);

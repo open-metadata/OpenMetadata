@@ -11,10 +11,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -39,6 +41,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StageStatsTracker;
@@ -50,8 +53,7 @@ import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.OsUtils;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
-import org.openmetadata.service.search.vector.VectorDocBuilder;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch._types.Script;
@@ -72,6 +74,9 @@ class OpenSearchBulkSinkBehaviorTest {
     indexMapping = mock(IndexMapping.class);
 
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
+    lenient()
+        .when(searchClient.getBulkConnectionBudget())
+        .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));
     when(searchRepository.getIndexMapping(ENTITY_TYPE)).thenReturn(indexMapping);
     when(searchRepository.getClusterAlias()).thenReturn("cluster");
     when(indexMapping.getIndexName("cluster")).thenReturn("table_index");
@@ -187,17 +192,15 @@ class OpenSearchBulkSinkBehaviorTest {
                     + "\"chunkIndex\":0,\"chunkCount\":1,\"parentId\":\""
                     + entityId
                     + "\"}");
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
+    VectorIndexService vectorService = mock(VectorIndexService.class);
     EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
     when(vectorService.getEmbeddingClient()).thenReturn(embeddingClient);
     when(embeddingClient.getDimension()).thenReturn(2);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
 
     try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
             mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<Entity> entityMock = mockStatic(Entity.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
+        MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 2000L);
       OpenSearchBulkSink.CustomBulkProcessor processor =
           processorConstruction.constructed().getFirst();
@@ -643,66 +646,6 @@ class OpenSearchBulkSinkBehaviorTest {
   }
 
   @Test
-  void enrichWithEmbeddingReusesCachedFieldsWhenServiceReportsMatch() throws Exception {
-    // The service-layer two-step fetch already pre-filters to fingerprint matches; if an entry is
-    // present in the map, the splice path is taken without any further fingerprint check.
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    // A real entity always resolves a reference; the bulk sink consults it via
-    // Entity.isVectorEmbeddable to keep restricted ContextMemory out of the vector index.
-    when(entity.getEntityReference()).thenReturn(new EntityReference().withType("table"));
-
-    StageStatsTracker tracker = mock(StageStatsTracker.class);
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-
-    ObjectMapper mapper = new ObjectMapper();
-    JsonNode cached =
-        mapper.readTree(
-            "{\"fingerprint\":\"fp-unchanged\",\"embedding\":[0.1,0.2,0.3],"
-                + "\"textToEmbed\":\"cached-text\",\"textToLLMContext\":\"cached-ctx\","
-                + "\"chunkIndex\":0,\"chunkCount\":1,\"parentId\":\""
-                + entityId
-                + "\"}");
-    Map<String, JsonNode> existingEmbeddingsById = Map.of(entityId.toString(), cached);
-
-    String entityJson = "{\"name\":\"my-table\",\"description\":\"desc\"}";
-
-    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
-            mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
-
-      OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
-
-      Method enrich =
-          OpenSearchBulkSink.class.getDeclaredMethod(
-              "enrichWithEmbedding",
-              EntityInterface.class,
-              String.class,
-              Map.class,
-              StageStatsTracker.class,
-              String.class);
-      enrich.setAccessible(true);
-      String result =
-          (String) enrich.invoke(sink, entity, entityJson, existingEmbeddingsById, tracker, null);
-
-      verify(vectorService, never()).generateEmbeddingFields(any());
-      verify(tracker).recordVector(StatsResult.SUCCESS);
-
-      JsonNode resultNode = mapper.readTree(result);
-      assertEquals("my-table", resultNode.get("name").asText());
-      assertEquals("fp-unchanged", resultNode.get("fingerprint").asText());
-      JsonNode embedding = resultNode.get("embedding");
-      assertNotNull(embedding);
-      assertTrue(embedding.isArray());
-      assertEquals(3, embedding.size());
-      assertEquals("cached-text", resultNode.get("textToEmbed").asText());
-    }
-  }
-
-  @Test
   void addEntityFallsBackToEmptyContextWhenEntityNotInMap() throws Exception {
     EntityInterface<?> entity = mock(EntityInterface.class);
     when(entity.getId()).thenReturn(UUID.randomUUID());
@@ -745,325 +688,70 @@ class OpenSearchBulkSinkBehaviorTest {
   }
 
   /**
-   * Stubs the recompute (non-cached) embedding path introduced with multi-chunk indexing: the sink
-   * builds chunk docs once via {@link VectorDocBuilder#fromEntity}, splices chunk 0's legacy
-   * embedding fields into the staged doc, and writes the chunks. Returns the chunk-doc list so the
-   * caller can verify {@code writeEntityChunks} received it.
+   * A live bulk write has no partition, so nothing retries its misses at a partition end. The sink
+   * retries them once it has flushed its documents, when it closes, and counts them.
    */
-  private static List<Map<String, Object>> stubRecompute(
-      MockedStatic<VectorDocBuilder> docBuilderMock,
-      MockedStatic<OpenSearchVectorService> vectorServiceMock,
-      EntityInterface<?> entity,
-      String fingerprint,
-      List<Double> embedding,
-      String textToEmbed) {
-    Map<String, Object> chunk0 = new HashMap<>();
-    chunk0.put("fingerprint", fingerprint);
-    chunk0.put("embedding", embedding);
-    chunk0.put("textToEmbed", textToEmbed);
-    chunk0.put("chunkIndex", 0);
-    chunk0.put("chunkCount", 1);
-    List<Map<String, Object>> chunkDocs = List.of(chunk0);
-    Map<String, Object> legacyFields = new HashMap<>();
-    legacyFields.put("fingerprint", fingerprint);
-    legacyFields.put("embedding", embedding);
-    legacyFields.put("textToEmbed", textToEmbed);
-    docBuilderMock.when(() -> VectorDocBuilder.fromEntity(eq(entity), any())).thenReturn(chunkDocs);
-    vectorServiceMock
-        .when(() -> OpenSearchVectorService.legacyEmbeddingFields(chunk0))
-        .thenReturn(legacyFields);
-    return chunkDocs;
-  }
-
-  private static EmbeddingClient availableClient() {
-    EmbeddingClient client = mock(EmbeddingClient.class);
-    when(client.isAvailable()).thenReturn(true);
-    return client;
-  }
-
   @Test
-  void enrichWithEmbeddingRecomputesWhenNoCachedEntryAvailable() throws Exception {
-    // When the service-layer fetch returns nothing for this entity (cache miss or fingerprint
-    // mismatch filtered upstream), the call site must regenerate embeddings.
+  void aChunkMissOfAWriteWithoutAPartitionIsRetriedWhenTheSinkCloses() throws Exception {
     EntityInterface<?> entity = mock(EntityInterface.class);
     UUID entityId = UUID.randomUUID();
+    EntityReference reference = new EntityReference().withId(entityId).withType(Entity.TABLE);
     when(entity.getId()).thenReturn(entityId);
-    // A real entity always resolves a reference; the bulk sink consults it via
-    // Entity.isVectorEmbeddable to keep restricted ContextMemory out of the vector index.
-    when(entity.getEntityReference()).thenReturn(new EntityReference().withType("table"));
-
-    StageStatsTracker tracker = mock(StageStatsTracker.class);
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    EmbeddingClient embeddingClient = availableClient();
+    when(entity.getEntityReference()).thenReturn(reference);
+    VectorIndexService vectorService = mock(VectorIndexService.class);
+    EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
+    when(embeddingClient.getDimension()).thenReturn(3);
+    when(embeddingClient.isAvailable()).thenReturn(true);
     when(vectorService.getEmbeddingClient()).thenReturn(embeddingClient);
+    when(vectorService.backfillEntityChunks(entity, null)).thenReturn(false, true);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+    JsonNode storedEmbedding =
+        new ObjectMapper().readTree("{\"fingerprint\":\"fp\",\"embedding\":[0.1,0.2,0.3]}");
+    OpenSearchBulkSink sink;
 
-    Map<String, JsonNode> existingEmbeddingsById = Collections.emptyMap();
-    String entityJson = "{\"name\":\"my-table\"}";
-
-    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
+    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> ignored =
             mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class);
-        MockedStatic<VectorDocBuilder> docBuilderMock = mockStatic(VectorDocBuilder.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
-      List<Map<String, Object>> chunkDocs =
-          stubRecompute(
-              docBuilderMock,
-              vectorServiceMock,
-              entity,
-              "fp-new",
-              List.of(0.9, 0.8, 0.7),
-              "fresh-text");
+        MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      entityMock.when(() -> Entity.getEntityTypeFromObject(entity)).thenReturn(Entity.TABLE);
+      entityMock.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(true);
+      entityMock
+          .when(() -> Entity.buildSearchIndex(Entity.TABLE, entity))
+          .thenReturn(new StubSearchIndex(Map.of("name", "orders")));
+      entityMock
+          .when(() -> Entity.getEntity(reference, "*", Include.NON_DELETED))
+          .thenReturn(entity);
+      invokePrivate(
+          sink,
+          "addEntity",
+          new Class<?>[] {
+            EntityInterface.class,
+            String.class,
+            ReindexContext.class,
+            StageStatsTracker.class,
+            boolean.class,
+            Map.class,
+            Map.class,
+            boolean.class,
+            Map.class
+          },
+          entity,
+          "table_index",
+          null,
+          null,
+          true,
+          Map.of(entityId.toString(), storedEmbedding),
+          Map.of(),
+          false,
+          Map.of());
 
-      OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
-
-      Method enrich =
-          OpenSearchBulkSink.class.getDeclaredMethod(
-              "enrichWithEmbedding",
-              EntityInterface.class,
-              String.class,
-              Map.class,
-              StageStatsTracker.class,
-              String.class);
-      enrich.setAccessible(true);
-      String result =
-          (String) enrich.invoke(sink, entity, entityJson, existingEmbeddingsById, tracker, null);
-
-      verify(vectorService).writeEntityChunks(entityId.toString(), chunkDocs, null);
-      verify(tracker).recordVector(StatsResult.SUCCESS);
-
-      ObjectMapper mapper = new ObjectMapper();
-      JsonNode resultNode = mapper.readTree(result);
-      assertEquals("fp-new", resultNode.get("fingerprint").asText());
-      assertEquals("fresh-text", resultNode.get("textToEmbed").asText());
+      sink.close();
     }
-  }
 
-  @Test
-  void enrichWithEmbeddingRecomputesWhenCachedEntryHasNoEmbedding() throws Exception {
-    // Defensive: even if the service layer ever admits an entry without an embedding (e.g. a doc
-    // indexed before embeddings were enabled), the splice site must not blindly trust it.
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    // A real entity always resolves a reference; the bulk sink consults it via
-    // Entity.isVectorEmbeddable to keep restricted ContextMemory out of the vector index.
-    when(entity.getEntityReference()).thenReturn(new EntityReference().withType("table"));
-
-    StageStatsTracker tracker = mock(StageStatsTracker.class);
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    EmbeddingClient embeddingClient = availableClient();
-    when(vectorService.getEmbeddingClient()).thenReturn(embeddingClient);
-
-    ObjectMapper mapper = new ObjectMapper();
-    JsonNode cachedWithoutEmbedding = mapper.readTree("{\"fingerprint\":\"fp-old\"}");
-    Map<String, JsonNode> existingEmbeddingsById =
-        Map.of(entityId.toString(), cachedWithoutEmbedding);
-
-    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
-            mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class);
-        MockedStatic<VectorDocBuilder> docBuilderMock = mockStatic(VectorDocBuilder.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
-      List<Map<String, Object>> chunkDocs =
-          stubRecompute(
-              docBuilderMock, vectorServiceMock, entity, "fp-new", List.of(0.1, 0.2, 0.3), "text");
-
-      OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
-      Method enrich =
-          OpenSearchBulkSink.class.getDeclaredMethod(
-              "enrichWithEmbedding",
-              EntityInterface.class,
-              String.class,
-              Map.class,
-              StageStatsTracker.class,
-              String.class);
-      enrich.setAccessible(true);
-
-      String result =
-          (String)
-              enrich.invoke(
-                  sink, entity, "{\"name\":\"x\"}", existingEmbeddingsById, tracker, null);
-
-      verify(vectorService).writeEntityChunks(entityId.toString(), chunkDocs, null);
-      verify(tracker).recordVector(StatsResult.SUCCESS);
-      assertEquals("fp-new", mapper.readTree(result).get("fingerprint").asText());
-    }
-  }
-
-  @Test
-  void enrichWithEmbeddingRecomputesWhenCachedNodeIsNotAnObject() throws Exception {
-    // Defensive: a malformed _source (array or scalar instead of object) must not crash the splice
-    // path; we fall through to regeneration.
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    // A real entity always resolves a reference; the bulk sink consults it via
-    // Entity.isVectorEmbeddable to keep restricted ContextMemory out of the vector index.
-    when(entity.getEntityReference()).thenReturn(new EntityReference().withType("table"));
-
-    StageStatsTracker tracker = mock(StageStatsTracker.class);
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    EmbeddingClient embeddingClient = availableClient();
-    when(vectorService.getEmbeddingClient()).thenReturn(embeddingClient);
-
-    ObjectMapper mapper = new ObjectMapper();
-    JsonNode arrayInsteadOfObject = mapper.readTree("[1,2,3]");
-    Map<String, JsonNode> existingEmbeddingsById =
-        Map.of(entityId.toString(), arrayInsteadOfObject);
-
-    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
-            mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class);
-        MockedStatic<VectorDocBuilder> docBuilderMock = mockStatic(VectorDocBuilder.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
-      List<Map<String, Object>> chunkDocs =
-          stubRecompute(
-              docBuilderMock, vectorServiceMock, entity, "fp-new", List.of(0.4, 0.5, 0.6), "text");
-
-      OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
-      Method enrich =
-          OpenSearchBulkSink.class.getDeclaredMethod(
-              "enrichWithEmbedding",
-              EntityInterface.class,
-              String.class,
-              Map.class,
-              StageStatsTracker.class,
-              String.class);
-      enrich.setAccessible(true);
-
-      String result =
-          (String)
-              enrich.invoke(
-                  sink, entity, "{\"name\":\"y\"}", existingEmbeddingsById, tracker, null);
-
-      verify(vectorService).writeEntityChunks(entityId.toString(), chunkDocs, null);
-      verify(tracker).recordVector(StatsResult.SUCCESS);
-      assertEquals("fp-new", mapper.readTree(result).get("fingerprint").asText());
-    }
-  }
-
-  @Test
-  void enrichWithEmbeddingRecomputesWhenCachedDimensionMismatchesClient() throws Exception {
-    // Reuse is keyed only on entity content (fingerprint / updatedAt), which does NOT change when
-    // the embedding model/dimension changes. A cached vector whose length no longer matches the
-    // active client's dimension must be regenerated — otherwise an old-dimension vector would be
-    // spliced into a staged index built for the new dimension and silently rejected by the knn
-    // field. This is the recreate-after-model-change dimension mismatch.
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    // A real entity always resolves a reference; the bulk sink consults it via
-    // Entity.isVectorEmbeddable to keep restricted ContextMemory out of the vector index.
-    when(entity.getEntityReference()).thenReturn(new EntityReference().withType("table"));
-
-    StageStatsTracker tracker = mock(StageStatsTracker.class);
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    EmbeddingClient embeddingClient = availableClient();
-    when(embeddingClient.getDimension()).thenReturn(4);
-    when(vectorService.getEmbeddingClient()).thenReturn(embeddingClient);
-
-    ObjectMapper mapper = new ObjectMapper();
-    // Cached embedding has 3 dims; the active client now reports 4 -> must NOT be reused.
-    JsonNode staleDimensionCached =
-        mapper.readTree(
-            "{\"fingerprint\":\"fp-unchanged\",\"embedding\":[0.1,0.2,0.3],\"parentId\":\""
-                + entityId
-                + "\"}");
-    Map<String, JsonNode> existingEmbeddingsById =
-        Map.of(entityId.toString(), staleDimensionCached);
-
-    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
-            mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class);
-        MockedStatic<VectorDocBuilder> docBuilderMock = mockStatic(VectorDocBuilder.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
-      List<Map<String, Object>> chunkDocs =
-          stubRecompute(
-              docBuilderMock,
-              vectorServiceMock,
-              entity,
-              "fp-new",
-              List.of(0.1, 0.2, 0.3, 0.4),
-              "text");
-
-      OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
-      Method enrich =
-          OpenSearchBulkSink.class.getDeclaredMethod(
-              "enrichWithEmbedding",
-              EntityInterface.class,
-              String.class,
-              Map.class,
-              StageStatsTracker.class,
-              String.class);
-      enrich.setAccessible(true);
-
-      String result =
-          (String)
-              enrich.invoke(
-                  sink, entity, "{\"name\":\"z\"}", existingEmbeddingsById, tracker, null);
-
-      verify(vectorService).writeEntityChunks(entityId.toString(), chunkDocs, null);
-      verify(tracker).recordVector(StatsResult.SUCCESS);
-      JsonNode resultNode = mapper.readTree(result);
-      assertEquals("fp-new", resultNode.get("fingerprint").asText());
-      assertEquals(4, resultNode.get("embedding").size());
-    }
-  }
-
-  @Test
-  void enrichWithEmbeddingSkipsGenerationWhenProviderUnavailable() throws Exception {
-    // Circuit open (provider unavailable): index the entity without embeddings and count it a
-    // success, never calling the provider or writing chunks — a transient outage must not fail
-    // every entity in the reindex. The embedding self-heals on the next run.
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    // A real entity always resolves a reference; the bulk sink consults it via
-    // Entity.isVectorEmbeddable to keep restricted ContextMemory out of the vector index.
-    when(entity.getEntityReference()).thenReturn(new EntityReference().withType("table"));
-
-    StageStatsTracker tracker = mock(StageStatsTracker.class);
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    EmbeddingClient unavailableClient = mock(EmbeddingClient.class);
-    when(unavailableClient.isAvailable()).thenReturn(false);
-    when(vectorService.getEmbeddingClient()).thenReturn(unavailableClient);
-
-    Map<String, JsonNode> existingEmbeddingsById = Collections.emptyMap();
-
-    try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
-            mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
-        MockedStatic<OpenSearchVectorService> vectorServiceMock =
-            mockStatic(OpenSearchVectorService.class);
-        MockedStatic<VectorDocBuilder> docBuilderMock = mockStatic(VectorDocBuilder.class)) {
-      vectorServiceMock.when(OpenSearchVectorService::getInstance).thenReturn(vectorService);
-
-      OpenSearchBulkSink sink = new OpenSearchBulkSink(searchRepository, 10, 2, 1000L);
-      Method enrich =
-          OpenSearchBulkSink.class.getDeclaredMethod(
-              "enrichWithEmbedding",
-              EntityInterface.class,
-              String.class,
-              Map.class,
-              StageStatsTracker.class,
-              String.class);
-      enrich.setAccessible(true);
-
-      String result =
-          (String)
-              enrich.invoke(
-                  sink, entity, "{\"name\":\"my-table\"}", existingEmbeddingsById, tracker, null);
-
-      docBuilderMock.verify(() -> VectorDocBuilder.fromEntity(any(), any()), never());
-      verify(vectorService, never()).writeEntityChunks(any(), any(), any());
-      verify(tracker).recordVector(StatsResult.SUCCESS);
-      JsonNode resultNode = new ObjectMapper().readTree(result);
-      assertEquals("my-table", resultNode.get("name").asText());
-      assertFalse(resultNode.has("embedding"));
-    }
+    verify(vectorService, times(2)).backfillEntityChunks(entity, null);
+    assertEquals(1, sink.getVectorStats().getSuccessRecords());
+    assertEquals(0, sink.getVectorStats().getFailedRecords());
   }
 
   private Object invokePrivate(

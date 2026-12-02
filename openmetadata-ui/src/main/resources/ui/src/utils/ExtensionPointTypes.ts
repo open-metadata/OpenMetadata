@@ -12,18 +12,26 @@
  */
 
 import { ComponentType, FC, ReactElement, ReactNode } from 'react';
+import type { PagingHandlerParams } from '../components/common/NextPrevious/NextPrevious.interface';
 import {
   TaskDetailDescriptor,
   TaskStatTilesProps,
 } from '../components/discovery/personal-space/InboxPage/taskDetail.types';
 import type { ProfileHeaderOverride } from '../components/discovery/personal-space/Profile/profileNavConfig';
+import type {
+  Agent,
+  AgentRun,
+} from '../components/ServiceAgents/AgentsPage.interface';
 import { PluginRouteProps } from '../components/Settings/Applications/plugins/AppPlugin';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { ServiceCategory } from '../enums/service.enum';
+import type { IngestionPipeline } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { Task } from '../generated/entity/tasks/task';
 import { User } from '../generated/entity/teams/user';
 import { EntityReference } from '../generated/entity/type';
+import type { UsePagingInterface } from '../hooks/paging/usePaging';
 import { ServicesType } from '../interface/service.interface';
+import type { CollateAgentAutomation } from '../rest/applicationAPI';
 
 /**
  * Extension Point Type Definitions
@@ -75,8 +83,24 @@ export interface PluginEntityDetailsContext {
    * title, actions) without needing a separate route. Only provided by
    * ProfilePage when it maps contributed tabs; other consumers leave it absent.
    * Pass `null` to clear the override and restore the default header.
+   * The first breadcrumb is replaced by the sidebar group label
+   * (ADR:2026-11-16-settings-breadcrumb-root-is-the-sidebar-group).
+   * On a team tab's sub-page (Members) the team header keeps its own trail:
+   * only `title`, `description` and `actions` are used.
    */
   onHeaderChange?: (override: ProfileHeaderOverride | null) => void;
+  /**
+   * The tab's own route below its key, when the host renders it as a panel-level
+   * sub-page (the Members team panel). Absent while the tab renders in place.
+   */
+  subPath?: string;
+  /**
+   * Opens one of this tab's sub-pages as a panel-level page, replacing the
+   * host's own chrome — or returns to the host when called with no sub-path.
+   * Only provided by hosts that support it; others leave it absent, and the tab
+   * is expected to fall back to rendering in place.
+   */
+  onNavigate?: (subPath?: string) => void;
 }
 
 // ============================================================================
@@ -330,18 +354,74 @@ export interface SlotContribution {
 }
 
 /**
- * Props for a `SERVICE_DETAILS_TEST_CONNECTION_ACTIONS` contribution: the page
- * context plus the test's raw log (the same text "Copy log" copies) and a
- * callback that closes the test connection dialog.
+ * Props for a `SERVICE_DETAILS_TEST_CONNECTION_ACTIONS` contribution: the
+ * service under test (unsaved while it is being created), the test's raw log
+ * (the same text "Copy log" copies) and a callback that closes the test
+ * connection dialog.
  */
-export type TestConnectionActionProps = PluginEntityDetailsContext & {
+export interface TestConnectionActionProps {
+  serviceType: string;
+  serviceName?: string;
   failure: string;
   onClose: () => void;
-};
+}
 
 export interface TestConnectionActionContribution {
   key: string;
   component: ComponentType<TestConnectionActionProps>;
+}
+
+/** The AutoPilot trigger with the live state that disables it while a run is in flight. */
+export interface AutoPilotAction {
+  onTrigger: () => Promise<void>;
+  isLoading: boolean;
+  isDisabled: boolean;
+  disabledMessage?: string;
+}
+
+/**
+ * Props for a `SERVICE_DETAILS_AI_AGENTS_WIDGET` contribution. The page owns the AI automations
+ * list (and its refresh) so the Agents tab badge and the Insights tab read the same one.
+ */
+export interface AiAgentsWidgetProps {
+  serviceCategory: ServiceCategory;
+  serviceDetails: ServicesType;
+  collateAgentsList: CollateAgentAutomation[];
+  collateAgentPagingInfo: UsePagingInterface;
+  isCollateAgentLoading: boolean;
+  autoPilotAction: AutoPilotAction;
+  onCollateAgentPageChange: (params: PagingHandlerParams) => void;
+  onRefresh: () => void;
+}
+
+export interface AiAgentsWidgetContribution {
+  key: string;
+  component: ComponentType<AiAgentsWidgetProps>;
+}
+
+/** Props for a `SERVICE_DETAILS_ADD_AGENT_ACTION` contribution. */
+export interface AddAgentActionProps {
+  serviceCategory: ServiceCategory;
+  serviceDetails: ServicesType;
+  serviceName: string;
+  ingestionList: IngestionPipeline[];
+}
+
+export interface AddAgentActionContribution {
+  key: string;
+  component: ComponentType<AddAgentActionProps>;
+}
+
+/** Props for a `SERVICE_DETAILS_AGENT_RUN_ACTIONS` contribution: a failed or partial run. */
+export interface AgentRunActionProps {
+  agent: Agent;
+  run: AgentRun;
+  onClose: () => void;
+}
+
+export interface AgentRunActionContribution {
+  key: string;
+  component: ComponentType<AgentRunActionProps>;
 }
 
 /**

@@ -1,5 +1,6 @@
 package org.openmetadata.service.security.policyevaluator;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.getUniqueTags;
 import static org.openmetadata.service.util.EntityUtil.mergedInheritedEntityRefs;
@@ -15,6 +16,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.Query;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -36,6 +39,7 @@ public class CreateResourceContext<T extends EntityInterface<?>>
   private final EntityRepository<T> entityRepository;
   private final T entity; // Entity being created
   private List<EntityInterface<?>> parentEntities;
+  private List<EntityReference> queryTableOwners;
   // Resolved on first use by a service condition; the flag is separate because "no service" is a
   // valid null result.
   private EntityInterface<?> serviceEntity;
@@ -46,6 +50,17 @@ public class CreateResourceContext<T extends EntityInterface<?>>
     this.entityRepository = (EntityRepository<T>) Entity.getEntityRepository(resource);
     this.entity = entity;
     setParents(entity);
+  }
+
+  /** For an entity whose parents are not all stored yet (e.g. created by earlier import rows). */
+  public CreateResourceContext(
+      @NonNull String resource,
+      @NotNull T entity,
+      @NonNull List<? extends EntityInterface<?>> parents) {
+    this.resource = resource;
+    this.entityRepository = (EntityRepository<T>) Entity.getEntityRepository(resource);
+    this.entity = entity;
+    this.parentEntities = List.copyOf(parents);
   }
 
   @Override
@@ -59,7 +74,24 @@ public class CreateResourceContext<T extends EntityInterface<?>>
         owners = mergedInheritedEntityRefs(owners, parent.getOwners());
       }
     }
-    return owners;
+    return entity instanceof Query query
+        ? mergedInheritedEntityRefs(owners, getQueryTableOwners(query))
+        : owners;
+  }
+
+  /** Ownership rules may run repeatedly; resolve persisted table owners once per create context. */
+  private List<EntityReference> getQueryTableOwners(final Query query) {
+    if (queryTableOwners == null) {
+      final List<EntityReference> references =
+          listOrEmpty(query.getQueryUsedIn()).stream()
+              .filter(reference -> Entity.TABLE.equals(reference.getType()))
+              .toList();
+      final List<Table> tables =
+          Entity.getEntitiesForInheritance(references, Entity.FIELD_OWNERS, Include.NON_DELETED);
+      queryTableOwners =
+          tables.stream().flatMap(table -> listOrEmpty(table.getOwners()).stream()).toList();
+    }
+    return queryTableOwners;
   }
 
   @Override
@@ -100,6 +132,28 @@ public class CreateResourceContext<T extends EntityInterface<?>>
       }
     }
     return domains;
+  }
+
+  /**
+   * The domains of the persisted parents the entity is created in. A parent that is itself a
+   * domain counts as its own domain, as {@link ResourceContext#getDomains()} has it.
+   */
+  public List<EntityReference> getContainerDomains() {
+    List<EntityReference> domains = new ArrayList<>();
+    for (EntityInterface<?> parent : listOrEmpty(parentEntities)) {
+      EntityReference parentReference = parent.getEntityReference();
+      if (parentReference != null && Entity.DOMAIN.equals(parentReference.getType())) {
+        domains = mergedInheritedEntityRefs(domains, List.of(parentReference));
+      } else if (parent.getDomains() != null) {
+        domains = mergedInheritedEntityRefs(domains, parent.getDomains());
+      }
+    }
+    return domains;
+  }
+
+  /** The domains the create request names for the entity itself. */
+  public List<EntityReference> getRequestedDomains() {
+    return entity == null ? List.of() : listOrEmpty(entity.getDomains());
   }
 
   /**
@@ -182,46 +236,53 @@ public class CreateResourceContext<T extends EntityInterface<?>>
     if (entityRepository.isSupportsReviewers()) {
       fields.getFieldList().add(Entity.FIELD_REVIEWERS);
     }
+    EntityInterface<?> directParent;
     try {
       // First, check direct parent, which are always singular
-      EntityInterface<?> directParent = entityRepository.getParentEntity(entity, fields.toString());
-      if (directParent != null) {
-        parentEntities = List.of(directParent);
-      } else {
-        // If direct parent is not found, check for root-level parent
-        parentEntities = resolveRootParentEntities(entity, fields);
-      }
+      directParent = entityRepository.getParentEntity(entity, fields.toString());
     } catch (EntityNotFoundException e) {
-      parentEntities = null;
+      // The create fails when the repository validates the missing parent.
+      directParent = null;
     }
+    parentEntities =
+        directParent != null
+            ? List.of(directParent)
+            : resolveRootParentEntities(entity, fields); // root-level parent
   }
 
+  /**
+   * The root parents named by the entity. A reference without an id is loaded by name, and one that
+   * cannot be loaded fails the request: skipping it would authorize the create as if the entity had
+   * no parent (ADR:2026-11-03-a-create-is-authorized-against-its-stored-container).
+   */
   private List<EntityInterface<?>> resolveRootParentEntities(T entity, Fields fields) {
-    try {
-      List<EntityReference> rootReferences =
-          switch (entityRepository.getEntityType()) {
-            case Entity.GLOSSARY_TERM -> List.of(((GlossaryTerm) entity).getGlossary());
-            case Entity.TAG -> List.of(((Tag) entity).getClassification());
-            case Entity.DATA_PRODUCT -> entity.getDomains();
-            case Entity.TEAM -> ((Team) entity).getParents();
-            default -> null;
-          };
+    List<EntityReference> rootReferences =
+        switch (resource) {
+          case Entity.GLOSSARY_TERM -> List.of(((GlossaryTerm) entity).getGlossary());
+          case Entity.TAG -> List.of(((Tag) entity).getClassification());
+          case Entity.DATA_PRODUCT -> entity.getDomains();
+          case Entity.TEAM -> ((Team) entity).getParents();
+          default -> null;
+        };
 
-      if (nullOrEmpty(rootReferences)) return null;
-      List<EntityInterface<?>> parentEntities = new ArrayList<>();
+    if (nullOrEmpty(rootReferences)) return null;
+    List<EntityInterface<?>> parentEntities = new ArrayList<>();
 
-      for (EntityReference rootReference : rootReferences) {
-        if (rootReference == null || rootReference.getId() == null) {
-          LOG.warn("Root reference is null or does not have an ID: {}", rootReference);
-          continue;
-        }
-        EntityRepository<?> rootRepository = Entity.getEntityRepository(rootReference.getType());
-        parentEntities.add(rootRepository.get(null, rootReference.getId(), fields));
+    for (EntityReference rootReference : rootReferences) {
+      if (rootReference == null) {
+        continue;
       }
-      return parentEntities;
-    } catch (Exception e) {
-      LOG.error("Failed to resolve parent entity: {}", e.getMessage(), e);
-      return null;
+      EntityRepository<?> rootRepository = Entity.getEntityRepository(rootReference.getType());
+      if (rootReference.getId() != null) {
+        parentEntities.add(rootRepository.get(null, rootReference.getId(), fields));
+      } else if (rootReference.getFullyQualifiedName() != null) {
+        parentEntities.add(
+            rootRepository.getByName(null, rootReference.getFullyQualifiedName(), fields));
+      } else {
+        throw new IllegalArgumentException(
+            "A " + rootReference.getType() + " reference needs an id or a name");
+      }
     }
+    return parentEntities;
   }
 }

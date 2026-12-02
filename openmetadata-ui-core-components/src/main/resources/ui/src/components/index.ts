@@ -98,6 +98,7 @@ export * from './application/form-field/form-field.types';
 export * from './application/form-field/form-item-label';
 export * from './application/form-field/fields/color-picker-field';
 export * from './application/form-field/fields/icon-picker-field';
+export { CoverImageUploadField } from './application/form-field/fields/cover-image-upload-field';
 export * from './application/form-field/field-doc-panel';
 export * from './application/form-field/field-doc-popover';
 export {
@@ -147,6 +148,12 @@ export * from './application/file-upload/file-upload';
 export * from './application/filter-bar/filter-bar';
 export * from './application/filter-select/filter-select';
 export * from './application/filter-select/filter-select.types';
+// Active-filter look for toolbar triggers built on Dropdown rather than FilterSelect
+// (ADR:2026-11-06-filter-triggers-turn-brand-only-when-filtering).
+export {
+  selectedTriggerClassName,
+  TriggerCountBadge,
+} from './application/filter-select/filter-select.shared';
 export * from './application/date-picker/calendar';
 export * from './application/date-picker/cell';
 export * from './application/date-picker/date-input';
@@ -164,8 +171,10 @@ export * from './application/pagination/pagination-base';
 export * from './application/pagination/pagination-dot';
 export * from './application/pagination/pagination-line';
 export * from './application/popover/popover';
+export * from './application/confirm-popover/confirm-popover';
 export * from './application/progress-steps/progress-steps';
 export { SlideoutMenu } from './application/slideout-menus/slideout-menu';
+export * from './application/scroll-shadow/scroll-shadow';
 export * from './application/table/table';
 export {
   GridList,
