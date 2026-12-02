@@ -22,16 +22,19 @@ to find every test they made and change it by hand.
 
 **A check is proposed before it is a test.** The server files one suggestion task for each check
 (`suggestionType` `TestCase`, `fieldPath` `testCases`), about the table the check belongs to.
-Approving it creates the test case as the approver. So the approver needs `CreateTests` on the
-table, as a request to create a test case does, and the right to resolve the task, which the
-assignees, the owners of the table and the administrators have. Rejecting creates nothing. The
-reconcile assigns the task to the owners of the table who may create tests on it, and when none
-of them may, to the owners of the ontology who may. A team stands for its users. When nobody
-qualifies, the task is filed with no assignee, and the server gives it to the owners of the
-table, as it does any task filed with no assignee. Those owners may reject the task but may not
-approve it, so an administrator approves it. A table with no owner leaves such a task with no
-assignee, and an administrator resolves it. Its source is `Ingestion`, because a deterministic
-compile of a shape wrote it, and no agent or model did.
+Approving it creates the test case as the approver, and rejecting it creates nothing. A resolve of
+either kind needs the right to resolve the task, which the assignees, the owners of the table and
+the administrators have. As for any task that changes an entity, the server also asks on every
+resolve for the right to make the change, here `CreateTests` or `EditAll` on the table
+(`TaskRepository.validateUnderlyingEntityPermission`). A denial of `CreateTests` refuses that check
+whatever else is allowed (`DefaultAuthorizer.authorizeRequests`). The reconcile assigns the task to
+the owners of the table who may create tests on it, and when none of them may, to the owners of the
+ontology who may. A team stands for its users. When nobody qualifies, the task is filed with no
+assignee, and the server gives it to the owners of the table, as it does any task filed with no
+assignee. An owner denied `CreateTests` may then neither approve nor reject it, so an administrator
+resolves it. A table with no owner leaves such a task with no assignee, and an administrator
+resolves it. Its source is `Ingestion`, because a deterministic compile of a shape wrote it, and no
+agent or model did.
 
 **A test is not kept in a review state.** The runner reads every test case of a suite and no status of
 it, so a test that waits for a decision would run. The proposal is the task and the test does not
