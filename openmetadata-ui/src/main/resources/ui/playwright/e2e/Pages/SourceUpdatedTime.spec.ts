@@ -19,9 +19,8 @@ import { redirectToHomePage } from '../../utils/common';
 import { test } from '../fixtures/pages';
 
 const HOUR = 60 * 60 * 1000;
-// Old enough to fall outside any relative-time rounding window, recent enough
-// to read as hours rather than days.
 const HOURS_SINCE_SOURCE_UPDATE = 2;
+const EXACT_DATE_TIME = /^[A-Z][a-z]{2} \d{2}, \d{4}, \d{2}:\d{2}( [AP]M)?$/;
 
 const table = new TableClass();
 const dashboard = new DashboardClass();
@@ -92,9 +91,7 @@ test.describe('Asset source update time in the entity header', () => {
       const sourceUpdated = header.getByTestId('source-updated-at');
 
       await expect(header.getByText('Updated at source')).toBeVisible();
-      await expect(sourceUpdated).toHaveText(
-        `${HOURS_SINCE_SOURCE_UPDATE} hours ago`
-      );
+      await expect(sourceUpdated).toHaveText(EXACT_DATE_TIME);
 
       // React Aria opens a tooltip on hover only after a pointer press on the
       // page; keyboard focus on the trigger opens it regardless.
