@@ -95,7 +95,8 @@ export const observabilityModule: AppModule = {
       // LiveRefreshBoundary reloads the page when a testCase/testSuite change
       // arrives (registry → markRouteDirty) without remounting the layout. The
       // tab routes below have dynamic segments, so they are never cached and
-      // listen to this base path, the one the registry marks dirty.
+      // listen to this base path, the one the registry marks dirty
+      // (ADR:2026-12-02-a-non-cacheable-route-listens-to-its-cacheable-base-path).
       element: (
         <ObservabilityLayout>
           <LiveRefreshBoundary>

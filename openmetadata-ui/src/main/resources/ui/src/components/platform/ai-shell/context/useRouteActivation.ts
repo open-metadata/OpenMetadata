@@ -61,7 +61,8 @@ export const useRouteActivation = (
   const pathRef = useRef<string | undefined>(undefined);
   // A route with a dynamic segment is never kept alive: it renders through the fallback
   // <Routes>, so no path is active while it is mounted, and it unmounts as soon as it is
-  // left. Such a page is therefore visible for as long as no cacheable path takes over.
+  // left. Such a page is therefore visible for as long as no cacheable path takes over
+  // (ADR:2026-12-02-a-non-cacheable-route-listens-to-its-cacheable-base-path).
   const renderedOutsideCacheRef = useRef<boolean | undefined>(undefined);
   if (renderedOutsideCacheRef.current === undefined) {
     renderedOutsideCacheRef.current = store?.getActivePath() === undefined;
