@@ -86,13 +86,6 @@ class ColumnRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ViewRow:
-    schema_name: str
-    name: str
-    definition: str
-
-
-@dataclass(frozen=True, slots=True)
 class ProfileStatRow:
     column_name: str | None
     row_count: int | None = None
@@ -148,8 +141,6 @@ class CatalogReader(Protocol):
 
     def list_columns(self, schema: str, table: str) -> Sequence[ColumnRow]: ...
 
-    def list_views(self) -> Sequence[ViewRow]: ...
-
     def get_table_partition_details(
         self, schema: str, table: str
     ) -> TablePartitionRecord | None: ...
@@ -176,14 +167,12 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
         ddls: Mapping[tuple[str, str], str] | None = None,
         partitions: dict[tuple[str, str], str] | None = None,
     ) -> None:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
         self._ddls = dict(ddls or {})
         self._partitions = dict(partitions or {})
 
@@ -199,9 +188,6 @@ class SequenceCatalogReader:
             for row in self._columns
             if row.schema_name == schema and row.table_name == table
         ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        return self._views
 
     def get_table_ddl(self, schema: str, table: str) -> str | None:
         return self._ddls.get((schema, table))
@@ -428,23 +414,6 @@ class CursorCatalogReader:
                 comment=_blank_to_none(row[6]),
                 is_nullable=nullable_flag(row[8]),
             )
-            for row in rows
-        ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        # Official DORIS_VIEW_DEFINITIONS selects '' as view_def and uses
-        # invalid SQL (`engine in ['MaterializedView', 'View']`). The
-        # fork keeps information_schema.views.view_definition instead of
-        # inventing SHOW CREATE VIEW or copying that empty query.
-        rows = self._fetch(
-            """
-            SELECT table_schema, table_name, view_definition
-            FROM information_schema.views
-            ORDER BY table_schema, table_name
-            """
-        )
-        return [
-            ViewRow(schema_name=row[0], name=row[1], definition=row[2] or "")
             for row in rows
         ]
 

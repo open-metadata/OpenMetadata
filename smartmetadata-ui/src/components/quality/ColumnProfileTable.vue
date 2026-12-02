@@ -52,12 +52,14 @@ const props = withDefaults(
     permissionsLoaded?: boolean;
     viewDataProfile?: boolean;
     permissions?: OperationPermissions;
+    isSharded?: boolean;
   }>(),
   {
     tableId: undefined,
     permissionsLoaded: false,
     viewDataProfile: false,
     permissions: undefined,
+    isSharded: false,
   },
 );
 
@@ -240,6 +242,7 @@ onBeforeUnmount(() => {
       :test-case-summary="testCaseSummary"
       :table-id="tableId"
       :permissions="permissions"
+      :is-sharded="isSharded"
       @edit-metric="emit('edit-metric', $event)"
       @metric-deleted="emit('metric-deleted')"
     />

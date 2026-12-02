@@ -33,7 +33,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from smartmetadata_ingestion.connectors.profile_sql import is_string_type
+from smartmetadata_ingestion.connectors.profile_sql import (
+    can_hold_empty_string,
+    is_numeric_type,
+    is_string_type,
+)
 from smartmetadata_ingestion.data_quality import sql as dq_sql
 from smartmetadata_ingestion.data_quality.models import (
     PulledTestCase,
@@ -161,44 +165,6 @@ def parse_set_param(raw: str, *, boolean_column: bool) -> list[Any]:
             for item in parsed
         ]
     return parsed
-
-
-# Data types that cannot hold '' (official `NullMissingCount`: comparing
-# them against '' errors on some dialects or counts real values as missing).
-_NON_EMPTY_TOKENS = (
-    "int",
-    "bigint",
-    "smallint",
-    "tinyint",
-    "decimal",
-    "numeric",
-    "float",
-    "double",
-    "real",
-    "number",
-    "money",
-    "serial",
-    "date",
-    "time",
-    "timestamp",
-    "bool",
-    "uuid",
-    "json",
-    "array",
-    "interval",
-    "enum",
-)
-
-
-def can_hold_empty_string(data_type: str | None) -> bool:
-    """Whether ``col = ''`` is meaningful for the column type.
-
-    Unknown types fall through to True, like the official metric.
-    """
-    if data_type is None:
-        return True
-    lowered = data_type.lower()
-    return not any(token in lowered for token in _NON_EMPTY_TOKENS)
 
 
 class Validator(ABC):
@@ -480,6 +446,35 @@ class _AggregateBetweenValidator(Validator):
     def _aggregate_sql(self, column_sql: str) -> str:
         raise NotImplementedError
 
+    def _require_computable_aggregate(self, metric_name: str) -> None:
+        """Fail closed before issuing SQL when pin's metric for this
+        validator returns None.
+
+        Pin's Min/Max/Median ``fn()`` returns None for columns that are
+        neither quantifiable nor concatenable (``static/min.py``,
+        ``static/max.py``, ``window/median.py``; ENUM is in neither set,
+        ``orm/registry.py`` QUANTIFIABLE_SET / CONCATENABLE_SET), and
+        the official validator aborts the case instead of comparing a
+        value. Running the aggregate over the raw values would return
+        a string and crash the float comparison in ``run()``, so fail
+        closed here; the workflow turns the WorkflowError into a
+        per-case Aborted result.
+
+        Date-time columns fail closed here too, although pin's Min/Max
+        compute them: the product's bounds are floats and the shared
+        ``run()`` cannot compare a datetime, so running the SQL would
+        crash the same way. Full date-time-bound support is a separate
+        gap, not invented here.
+        """
+        data_type = self._column_data_type()
+        if not is_numeric_type(data_type) and not is_string_type(data_type):
+            raise WorkflowError(
+                f"test case {self.test_case.fully_qualified_name!r} cannot "
+                f"compute a {metric_name} for column {self._column()!r} of type "
+                f"{data_type!r}: official {metric_name.capitalize()} is None "
+                "for columns that are neither quantifiable nor concatenable"
+            )
+
     def run(self) -> TestCaseResultRecord:
         table = self._table_sql()
         column = self._column_sql()
@@ -519,7 +514,15 @@ class ColumnValueMinToBeBetweenValidator(_AggregateBetweenValidator):
     max_param = "maxValueForMinInCol"
     metric_name = "min"
 
+    def run(self) -> TestCaseResultRecord:
+        self._require_computable_aggregate("min")
+        return super().run()
+
     def _aggregate_sql(self, column_sql: str) -> str:
+        # Pin Min.fn: concatenable columns take the min of the length
+        # (static/min.py: MinFn(LenFn(col))).
+        if is_string_type(self._column_data_type()):
+            column_sql = dq_sql.length_sql(self.dialect, column_sql)
         return f"MIN({column_sql})"
 
 
@@ -529,7 +532,15 @@ class ColumnValueMaxToBeBetweenValidator(_AggregateBetweenValidator):
     max_param = "maxValueForMaxInCol"
     metric_name = "max"
 
+    def run(self) -> TestCaseResultRecord:
+        self._require_computable_aggregate("max")
+        return super().run()
+
     def _aggregate_sql(self, column_sql: str) -> str:
+        # Pin Max.fn: concatenable columns take the max of the length
+        # (static/max.py: MaxFn(LenFn(col))).
+        if is_string_type(self._column_data_type()):
+            column_sql = dq_sql.length_sql(self.dialect, column_sql)
         return f"MAX({column_sql})"
 
 
@@ -560,6 +571,10 @@ class ColumnValueMedianToBeBetweenValidator(_AggregateBetweenValidator):
     min_param = "minValueForMedianInCol"
     max_param = "maxValueForMedianInCol"
     metric_name = "median"
+
+    def run(self) -> TestCaseResultRecord:
+        self._require_computable_aggregate("median")
+        return super().run()
 
     def _aggregate_sql(self, column_sql: str) -> str:
         if is_string_type(self._column_data_type()):

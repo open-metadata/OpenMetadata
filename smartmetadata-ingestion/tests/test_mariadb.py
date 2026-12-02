@@ -20,7 +20,6 @@ from smartmetadata_ingestion.connectors.mariadb_common import (
     SequenceCatalogReader,
     SequenceProfileReader,
     TableRow,
-    ViewRow,
     ProfileStatRow,
     SampleRow,
     mariadb_connect,
@@ -67,9 +66,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("sales", "orders", "id", "bigint", 1),
             ColumnRow("sales", "orders", "email", "varchar", 2, 256),
             ColumnRow("sales", "orders_v", "id", "bigint", 1),
-        ],
-        views=[
-            ViewRow("sales", "orders_v", "SELECT id FROM sales.orders"),
         ],
     )
 

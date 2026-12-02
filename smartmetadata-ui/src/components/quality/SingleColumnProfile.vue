@@ -30,7 +30,9 @@ import type { TestCaseCountByStatus } from '@/quality/testCaseSummary';
 import type { OperationPermissions } from '@/api/permissions';
 import type { CustomMetricRecord } from '@/api/customMetrics';
 import CustomMetricGraphs from './CustomMetricGraphs.vue';
+import ExecutionSource from './ExecutionSource.vue';
 import NoProfilerDocsMessage from './NoProfilerDocsMessage.vue';
+import ProfileExecutionSource from './ProfileExecutionSource.vue';
 import ColumnSummary from './ColumnSummary.vue';
 
 const props = defineProps<{
@@ -40,6 +42,7 @@ const props = defineProps<{
   testCaseSummary?: Record<string, TestCaseCountByStatus>;
   tableId?: string;
   permissions?: OperationPermissions;
+  isSharded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -191,6 +194,32 @@ const cardinalitySeriesList = computed(() =>
   ].filter((item): item is ChartSeries => item !== null),
 );
 
+/**
+ * Pin DataDistributionHistogram / CardinalityDistributionChart render one
+ * ExecutionSource per day panel, above that day's graph. This card merges
+ * both days into one chart, so the sources of the profiles that actually
+ * feed the chart are shown in the same first-day-then-current-day order.
+ */
+const histogramSourceProfiles = computed(() => {
+  const profiles = [firstDay.value, currentDay.value].filter(
+    (profile): profile is ColumnProfile => Boolean(profile?.histogram),
+  );
+  return [...new Set(profiles)];
+});
+
+const cardinalitySourceProfiles = computed(() => {
+  // Same "contributes a series" condition as cardinalitySeries().
+  const profiles = [firstDay.value, currentDay.value].filter(
+    (profile): profile is ColumnProfile => {
+      const distribution = profile?.cardinalityDistribution;
+      return Boolean(
+        distribution && !distribution.allValuesUnique && distribution.categories?.length,
+      );
+    },
+  );
+  return [...new Set(profiles)];
+});
+
 async function fetchColumnProfilerData(): Promise<void> {
   if (!props.activeColumnFqn) {
     columnProfilerData.value = [];
@@ -249,6 +278,7 @@ watch(
     </div>
 
     <NoProfilerDocsMessage v-if="!isProfilingEnabled" />
+    <ProfileExecutionSource :profiles="columnProfilerData" :is-sharded="isSharded" />
     <div class="single-column-profile__card" data-testid="count-metrics">
       <Typography.Text strong>{{ t('label.data-count-plural') }}</Typography.Text>
       <SmChart kind="line" test-id="count-metric-chart" :series="seriesFor(columnMetric.countMetrics)" :empty="noProfilerMessage" :height="240" />
@@ -271,6 +301,12 @@ watch(
     </div>
     <div v-if="firstDay?.histogram || currentDay?.histogram" class="single-column-profile__card" data-testid="histogram-metrics">
       <Typography.Text strong>{{ t('label.data-distribution') }}</Typography.Text>
+      <ExecutionSource
+        v-for="(profile, index) in histogramSourceProfiles"
+        :key="index"
+        :is-sharded="isSharded"
+        :source="profile.executionSource"
+      />
       <SmChart kind="bar" test-id="histogram-metric-chart" :series="histogramSeriesList" :empty="noProfilerMessage" :height="240" />
     </div>
     <div
@@ -279,6 +315,12 @@ watch(
       data-testid="cardinality-distribution-metrics"
     >
       <Typography.Text strong>{{ t('label.cardinality') }}</Typography.Text>
+      <ExecutionSource
+        v-for="(profile, index) in cardinalitySourceProfiles"
+        :key="index"
+        :is-sharded="isSharded"
+        :source="profile.executionSource"
+      />
       <p v-if="firstDay?.cardinalityDistribution?.allValuesUnique || currentDay?.cardinalityDistribution?.allValuesUnique">
         {{ t('asset.columns.allValuesUnique') }}
       </p>

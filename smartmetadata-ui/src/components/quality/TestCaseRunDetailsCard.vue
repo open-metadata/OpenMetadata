@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Tag } from 'ant-design-vue';
 import type { TestCase, TestCaseResult } from '@/types/quality';
 import RunExecutionError from '@/components/quality/RunExecutionError.vue';
+import RunExecutionSource from '@/components/quality/RunExecutionSource.vue';
 import { formatRunDuration, getRunDetails, isTimeoutError } from '@/quality/runDetailsCard.utils';
 import { getRunScopeBadges, ThresholdSamplingKind } from '@/quality/testCaseThreshold.utils';
 import { getRunThresholdSectionCells } from '@/quality/runDetailsThresholdDisplay.utils';
@@ -147,6 +148,8 @@ function sampleBadgeLabel(): string {
         <dd data-testid="run-details-difference">{{ details.differenceText }}</dd>
       </div>
     </dl>
+
+    <RunExecutionSource :test-case="testCase" :result="selectedRun" />
 
     <dl
       v-if="thresholdCells?.length"

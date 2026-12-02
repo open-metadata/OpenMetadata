@@ -72,12 +72,14 @@ const props = withDefaults(
     permissionsLoaded?: boolean;
     viewDataProfile?: boolean;
     permissions?: OperationPermissions | null;
+    isSharded?: boolean;
   }>(),
   {
     permissionsLoaded: false,
     viewDataProfile: false,
     permissions: null,
     columns: () => [],
+    isSharded: false,
   },
 );
 
@@ -333,6 +335,7 @@ onMounted(() => {
         :permissions-loaded="permissionsLoaded"
         :view-data-profile="viewDataProfile"
         :permissions="permissions ?? undefined"
+        :is-sharded="isSharded"
         @edit-metric="onEditMetric"
         @metric-deleted="loadCustomMetrics"
       />
@@ -347,6 +350,7 @@ onMounted(() => {
         :permissions-loaded="permissionsLoaded"
         :view-data-profile="viewDataProfile"
         :permissions="permissions ?? undefined"
+        :is-sharded="isSharded"
         @open-data-quality="onSubTabChange(DATA_QUALITY)"
         @edit-metric="onEditMetric"
         @metric-deleted="loadCustomMetrics"

@@ -61,6 +61,3 @@ def test_cursor_reader_uses_information_schema() -> None:
     assert columns[0].name == "id"
     assert columns[0].is_nullable is False
 
-    cursor.rows = [("public", "orders_v", "SELECT 1")]
-    views = reader.list_views()
-    assert views[0].name == "orders_v"

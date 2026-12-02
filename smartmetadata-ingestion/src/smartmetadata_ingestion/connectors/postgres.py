@@ -93,13 +93,6 @@ class ColumnRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ViewRow:
-    schema_name: str
-    name: str
-    definition: str
-
-
-@dataclass(frozen=True, slots=True)
 class PolicyTagRow:
     """One ``pg_policy`` row: a Postgres policy tag on a table.
 
@@ -123,8 +116,6 @@ class CatalogReader(Protocol):
 
     def list_policy_tags(self, schema: str, database: str) -> Sequence[PolicyTagRow]: ...
 
-    def list_views(self) -> Sequence[ViewRow]: ...
-
 
 class SequenceCatalogReader:
     """In-memory catalog used by tests and the static dry-run path."""
@@ -135,7 +126,6 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
         procedures: Sequence[ProcedureRow] = (),
         constraints: Sequence[ConstraintRow] = (),
         samples: Mapping[tuple[str, str], list[Any]] | None = None,
@@ -144,7 +134,6 @@ class SequenceCatalogReader:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
         self._procedures = list(procedures)
         self._constraints = list(constraints)
         self._samples = dict(samples or {})
@@ -160,9 +149,6 @@ class SequenceCatalogReader:
         return [
             row for row in self._columns if row.schema_name == schema and row.table_name == table
         ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        return self._views
 
     def list_procedures(self, schema: str) -> Sequence[ProcedureRow]:
         return [row for row in self._procedures if row.schema_name == schema]
@@ -230,16 +216,6 @@ class CursorCatalogReader:
             )
             for row in rows
         ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        rows = self._fetch(
-            """
-            SELECT table_schema, table_name, view_definition
-            FROM information_schema.views
-            ORDER BY table_schema, table_name
-            """
-        )
-        return [ViewRow(schema_name=row[0], name=row[1], definition=row[2] or "") for row in rows]
 
     def list_procedures(self, schema: str) -> Sequence[ProcedureRow]:
         rows = self._fetch(

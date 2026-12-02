@@ -468,6 +468,147 @@ def test_workflow_pulled_unknown_definition_aborts_case_not_run() -> None:
     client.close()
 
 
+def test_workflow_pulled_enum_median_aborts_case_not_run() -> None:
+    # PDR-1, pin-behavior parity: official Median.fn returns None for ENUM
+    # (neither quantifiable nor concatenable), so the official validator
+    # aborts the case instead of comparing a value. The product must do
+    # the same — Aborted, no SQL issued, the run continues.
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/tables/name/warehouse.analytics.public.orders"):
+            return httpx.Response(
+                200,
+                json=_table_entity(
+                    columns=[
+                        {"name": "id", "dataType": "INT", "constraint": "PRIMARY_KEY"},
+                        {"name": "status", "dataType": "ENUM"},
+                    ]
+                ),
+            )
+        if path.endswith("/dataQuality/testSuites/suite-1"):
+            return httpx.Response(200, json={"id": "suite-1", "name": "s"})
+        if path.endswith("/dataQuality/testCases"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        _case_payload(
+                            name="orders_status_median",
+                            definition="columnValueMedianToBeBetween",
+                            entity_link="<#E::table::warehouse.analytics.public.orders::columns::status>",
+                            params=[
+                                {"name": "minValueForMedianInCol", "value": "1"},
+                                {"name": "maxValueForMedianInCol", "value": "10"},
+                            ],
+                        )
+                    ]
+                },
+            )
+        return httpx.Response(200, json={})
+
+    seen_sql: list[str] = []
+
+    def execute(sql: str) -> None:
+        seen_sql.append(sql)
+        raise AssertionError("no SQL should run for an uncomputable median")
+
+    client = RestClient(_jwt_server(), transport=httpx.MockTransport(handler))
+    sink = _CollectingSink()
+    report = run_workflow(
+        _pulled_workflow_config(entity_fqn="warehouse.analytics.public.orders"),
+        client=client,
+        source=_StubSource(),
+        sink=sink,
+        execute=execute,
+    )
+    assert report.failed == 0
+    assert len(sink.written) == 1
+    assert sink.written[0].test_case_status == "Aborted"
+    assert seen_sql == []
+    assert "cannot compute a median" in (sink.written[0].result or "")
+    client.close()
+
+
+@pytest.mark.parametrize(
+    "definition,min_param,max_param,metric",
+    [
+        (
+            "columnValueMinToBeBetween",
+            "minValueForMinInCol",
+            "maxValueForMinInCol",
+            "min",
+        ),
+        (
+            "columnValueMaxToBeBetween",
+            "minValueForMaxInCol",
+            "maxValueForMaxInCol",
+            "max",
+        ),
+    ],
+)
+def test_workflow_pulled_enum_min_max_aborts_case_not_run(
+    definition, min_param, max_param, metric
+) -> None:
+    # PDR pending-1, same shape as the median workflow test: pin's
+    # Min/Max.fn returns None for ENUM, so the official validator aborts
+    # the case instead of comparing a value. The product must do the
+    # same — Aborted, no SQL issued, the run continues.
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/tables/name/warehouse.analytics.public.orders"):
+            return httpx.Response(
+                200,
+                json=_table_entity(
+                    columns=[
+                        {"name": "id", "dataType": "INT", "constraint": "PRIMARY_KEY"},
+                        {"name": "status", "dataType": "ENUM"},
+                    ]
+                ),
+            )
+        if path.endswith("/dataQuality/testSuites/suite-1"):
+            return httpx.Response(200, json={"id": "suite-1", "name": "s"})
+        if path.endswith("/dataQuality/testCases"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        _case_payload(
+                            name=f"orders_status_{metric}",
+                            definition=definition,
+                            entity_link="<#E::table::warehouse.analytics.public.orders::columns::status>",
+                            params=[
+                                {"name": min_param, "value": "1"},
+                                {"name": max_param, "value": "10"},
+                            ],
+                        )
+                    ]
+                },
+            )
+        return httpx.Response(200, json={})
+
+    seen_sql: list[str] = []
+
+    def execute(sql: str) -> None:
+        seen_sql.append(sql)
+        raise AssertionError(f"no SQL should run for an uncomputable {metric}")
+
+    client = RestClient(_jwt_server(), transport=httpx.MockTransport(handler))
+    sink = _CollectingSink()
+    report = run_workflow(
+        _pulled_workflow_config(entity_fqn="warehouse.analytics.public.orders"),
+        client=client,
+        source=_StubSource(),
+        sink=sink,
+        execute=execute,
+    )
+    assert report.failed == 0
+    assert len(sink.written) == 1
+    assert sink.written[0].test_case_status == "Aborted"
+    assert seen_sql == []
+    assert f"cannot compute a {metric}" in (sink.written[0].result or "")
+    client.close()
+
+
 def test_workflow_fqn_plus_inline_cases_is_a_config_error() -> None:
     config = _pulled_workflow_config(entity_fqn="warehouse.analytics.public.orders")
     # Inline cases are transitional compat only; they must not combine

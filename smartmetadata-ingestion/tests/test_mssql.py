@@ -18,7 +18,6 @@ from smartmetadata_ingestion.connectors.mssql_common import (
     SequenceCatalogReader,
     SequenceProfileReader,
     TableRow,
-    ViewRow,
     ProfileStatRow,
     SampleRow,
     normalize_scheme,
@@ -72,14 +71,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("AdventureWorks", "Sales", "Orders", "Id", "int", 1),
             ColumnRow("AdventureWorks", "Sales", "Orders", "Email", "nvarchar", 2, 256),
             ColumnRow("AdventureWorks", "Sales", "Orders_V", "Id", "int", 1),
-        ],
-        views=[
-            ViewRow(
-                "AdventureWorks",
-                "Sales",
-                "Orders_V",
-                "SELECT Id FROM Sales.Orders",
-            ),
         ],
     )
 

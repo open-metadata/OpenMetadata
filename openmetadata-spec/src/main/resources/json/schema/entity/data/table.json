@@ -474,6 +474,9 @@
             "description": "Data for a single row of the table within the same order as columns fields.",
             "type": "array"
           }
+        },
+        "executionSource": {
+          "$ref": "../../type/tableExecutionSource.json"
         }
       },
       "additionalProperties": false

@@ -20,7 +20,6 @@ from smartmetadata_ingestion.connectors.doris_common import (
     SequenceCatalogReader,
     SequenceProfileReader,
     TableRow,
-    ViewRow,
     ProfileStatRow,
     SampleRow,
     build_service_connection_config,
@@ -72,9 +71,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("sales", "orders", "id", "bigint", 1),
             ColumnRow("sales", "orders", "email", "varchar", 2, 256),
             ColumnRow("sales", "orders_v", "id", "bigint", 1),
-        ],
-        views=[
-            ViewRow("sales", "orders_v", "SELECT id FROM sales.orders"),
         ],
     )
 
@@ -169,7 +165,6 @@ def test_doris_source_maps_versioned_and_native_types() -> None:
             ColumnRow("sales", "events", "name", "varchar", 7, 128),
             ColumnRow("sales", "events", "note", "varchar", 8),
         ],
-        views=[],
     )
     source = DorisSource(
         SourceConfig(

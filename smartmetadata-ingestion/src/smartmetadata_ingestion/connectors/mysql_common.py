@@ -58,13 +58,6 @@ class ColumnRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ViewRow:
-    schema_name: str
-    name: str
-    definition: str
-
-
-@dataclass(frozen=True, slots=True)
 class ProfileStatRow:
     column_name: str | None
     row_count: int | None = None
@@ -117,7 +110,6 @@ class CatalogReader(Protocol):
     def list_schemas(self) -> Sequence[SchemaRow]: ...
     def list_tables(self, schema: str) -> Sequence[TableRow]: ...
     def list_columns(self, schema: str, table: str) -> Sequence[ColumnRow]: ...
-    def list_views(self) -> Sequence[ViewRow]: ...
 
 
 class ProfileReader(Protocol):
@@ -140,12 +132,10 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
     ) -> None:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
 
     def list_schemas(self) -> Sequence[SchemaRow]:
         return self._schemas
@@ -159,9 +149,6 @@ class SequenceCatalogReader:
             for row in self._columns
             if row.schema_name == schema and row.table_name == table
         ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        return self._views
 
 
 class SequenceProfileReader:
@@ -379,19 +366,6 @@ class CursorCatalogReader:
                 char_length=row[5],
                 comment=_blank_to_none(row[6]),
             )
-            for row in rows
-        ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        rows = self._fetch(
-            """
-            SELECT table_schema, table_name, view_definition
-            FROM information_schema.views
-            ORDER BY table_schema, table_name
-            """
-        )
-        return [
-            ViewRow(schema_name=row[0], name=row[1], definition=row[2] or "")
             for row in rows
         ]
 

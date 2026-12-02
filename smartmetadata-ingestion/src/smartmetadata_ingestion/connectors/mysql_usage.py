@@ -47,6 +47,16 @@ class MysqlUsageSource(QueryLogSource):
         #     return query.decode(errors="ignore").replace("\\n", "\n")
         # Official base UsageSource.format_query handles str the same way
         # as format_query_text. CSV rows and some drivers arrive as str.
+        # memoryview is rejected like the shared QueryLogSource default
+        # (PDR-4): Pydantic v2 rejects it for TableQuery.query, and
+        # str() would turn it into "<memory at 0x...>"; the per-row
+        # handler skips the row.
+        if isinstance(query, memoryview):
+            raise TypeError(
+                "memoryview query text is not supported: official "
+                "TableQuery.query is str and Pydantic v2 rejects "
+                "memoryview (string_type); the caller skips this row"
+            )
         if isinstance(query, (bytes, bytearray)):
             return query.decode(errors="ignore").replace("\\n", "\n")
         return format_query_text(str(query))

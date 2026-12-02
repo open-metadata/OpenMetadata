@@ -80,6 +80,8 @@ export interface TestCaseErrorDetails {
 
 /** Official testCaseEvaluationScope (openmetadata-spec tests/basic.json). */
 export interface TestCaseEvaluationScope {
+  /** Pin `tests/basic.json`: `$ref: ../type/tableExecutionSource.json`. */
+  executionSource?: ExecutionSource;
   sampled?: boolean;
   profileSample?: number;
   profileSampleType?: 'PERCENTAGE' | 'ROWS';
@@ -521,6 +523,8 @@ export interface CreateEventSubscriptionRequest {
 export interface TableSampleData {
   columns: string[];
   rows: string[][];
+  /** Pin `SampleDataTable.component.tsx:177-179` reads `sampleData.executionSource`. */
+  executionSource?: ExecutionSource;
 }
 
 export interface TopicSampleData {
@@ -548,6 +552,8 @@ export interface ExecutionSource {
   databaseName?: string;
   schemaName?: string;
   tableName?: string;
+  /** Pin `tableExecutionSource.json`: optional shard date (`format: date`). */
+  shardDate?: string;
 }
 
 export interface ColumnProfile {

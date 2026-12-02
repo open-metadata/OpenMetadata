@@ -23,6 +23,7 @@ import type {
   TableSampleData,
 } from '@/types/quality';
 import { ApiError, apiRequest } from './client';
+import { mapExecutionSource } from './profiler';
 
 export const TEST_CASE_FIELDS =
   'owners,tags,domains,dataProducts,testSuite,testDefinition,testSuites,incidentId,incidentStatus,testCaseResult,useDynamicAssertion,computePassedFailedRowCount,dataQualityDimension';
@@ -108,6 +109,7 @@ function mapEvaluationScope(value: unknown): TestCaseEvaluationScope | undefined
   }
   const profileSampleType = asString(rec.profileSampleType);
   return {
+    executionSource: mapExecutionSource(rec.executionSource),
     sampled: rec.sampled === true,
     profileSample: asNumber(rec.profileSample),
     profileSampleType:

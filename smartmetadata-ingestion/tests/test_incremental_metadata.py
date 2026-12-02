@@ -414,7 +414,9 @@ def test_snowflake_incremental_listing_queries_account_usage() -> None:
         include_transient=True,
         include_views=True,
     )
-    assert len(calls) == 1
+    # The listing query plus the separate COMMENT fetch (pin
+    # get_table_comment): two queries, listing first.
+    assert len(calls) == 2
     sql, params = calls[0]
     assert '"SNOWFLAKE"."ACCOUNT_USAGE"' in sql
     assert "NAME_LAST_DDL >= %s" in sql
@@ -441,6 +443,120 @@ def test_snowflake_incremental_listing_excludes_views_when_configured() -> None:
     sql, _ = calls[0]
     assert "TABLE_TYPE != 'VIEW'" in sql
     assert "COALESCE(IS_TRANSIENT, 'NO') != 'YES'" in sql
+
+
+def test_snowflake_incremental_listing_attaches_table_comments() -> None:
+    from smartmetadata_ingestion.connectors.snowflake import CursorCatalogReader
+
+    listing = [
+        ("ORDERS", None, "BASE TABLE"),
+        ("PLAIN", None, "BASE TABLE"),
+    ]
+    comments = [("ORDERS", "Orders fact table")]
+
+    class _RoutingCursor:
+        def __init__(self, calls: list) -> None:
+            self._calls = calls
+            self._sql = ""
+
+        def execute(self, sql: str, params: tuple = ()) -> None:
+            self._calls.append((sql, params))
+            self._sql = sql
+
+        def fetchall(self) -> list[tuple]:
+            if "INFORMATION_SCHEMA.TABLES" in self._sql:
+                return list(comments)
+            return list(listing)
+
+        def close(self) -> None:
+            return None
+
+    class _RoutingConnection:
+        def __init__(self, calls: list) -> None:
+            self._calls = calls
+
+        def cursor(self) -> _RoutingCursor:
+            return _RoutingCursor(self._calls)
+
+        def __enter__(self) -> _RoutingConnection:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    calls: list = []
+    reader = CursorCatalogReader(
+        lambda: _RoutingConnection(calls),
+        account_usage="SNOWFLAKE.ACCOUNT_USAGE",
+    )
+    result = reader.list_incremental_tables(
+        "ANALYTICS",
+        "PUBLIC",
+        start_timestamp_ms=1_700_000_000_000,
+        include_transient=True,
+        include_views=True,
+    )
+    assert [(row.name, row.comment) for row in result] == [
+        ("ORDERS", "Orders fact table"),
+        ("PLAIN", None),
+    ]
+    assert len(calls) == 2
+    comment_sql, comment_params = calls[1]
+    assert "COMMENT" in comment_sql
+    assert "INFORMATION_SCHEMA.TABLES" in comment_sql
+    assert comment_params == ("PUBLIC",)
+
+
+def test_snowflake_incremental_listing_keeps_tables_when_comment_fetch_fails() -> None:
+    from smartmetadata_ingestion.connectors.snowflake import CursorCatalogReader
+
+    listing = [("ORDERS", None, "BASE TABLE")]
+
+    class _FailingCommentCursor:
+        def __init__(self, calls: list) -> None:
+            self._calls = calls
+            self._sql = ""
+
+        def execute(self, sql: str, params: tuple = ()) -> None:
+            self._calls.append((sql, params))
+            self._sql = sql
+
+        def fetchall(self) -> list[tuple]:
+            if "INFORMATION_SCHEMA.TABLES" in self._sql:
+                raise RuntimeError("insufficient privileges")
+            return list(listing)
+
+        def close(self) -> None:
+            return None
+
+    class _FailingCommentConnection:
+        def __init__(self, calls: list) -> None:
+            self._calls = calls
+
+        def cursor(self) -> _FailingCommentCursor:
+            return _FailingCommentCursor(self._calls)
+
+        def __enter__(self) -> _FailingCommentConnection:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    calls: list = []
+    reader = CursorCatalogReader(
+        lambda: _FailingCommentConnection(calls),
+        account_usage="SNOWFLAKE.ACCOUNT_USAGE",
+    )
+    result = reader.list_incremental_tables(
+        "ANALYTICS",
+        "PUBLIC",
+        start_timestamp_ms=1_700_000_000_000,
+        include_transient=True,
+        include_views=True,
+    )
+    # Pin's get_table_description likewise warns and continues: a
+    # failed comment fetch drops descriptions, never the run.
+    assert [(row.name, row.comment) for row in result] == [("ORDERS", None)]
 
 
 # --- Source-level incremental filtering ------------------------------------
@@ -593,6 +709,63 @@ def test_snowflake_source_incremental_only_yields_changed_tables() -> None:
     assert source.deleted_table_fqns() == [
         "snowflake-svc.ANALYTICS.PUBLIC.DROPPED"
     ]
+
+
+def test_snowflake_source_incremental_carries_table_description() -> None:
+    from smartmetadata_ingestion.connectors.snowflake import (
+        ColumnRow,
+        DatabaseRow,
+        IncrementalTableRow,
+        SchemaRow,
+        SequenceCatalogReader,
+        SnowflakeSource,
+    )
+    from smartmetadata_ingestion.incremental import ResolvedIncremental
+    from smartmetadata_ingestion.records import TableRecord
+
+    reader = SequenceCatalogReader(
+        databases=[DatabaseRow("ANALYTICS")],
+        schemas=[SchemaRow("ANALYTICS", "PUBLIC")],
+        tables=[],
+        columns=[
+            ColumnRow("ANALYTICS", "PUBLIC", "ORDERS", "id", "NUMBER", 1),
+        ],
+        incremental_tables={
+            ("ANALYTICS", "PUBLIC"): [
+                IncrementalTableRow(
+                    name="ORDERS",
+                    table_type="BASE TABLE",
+                    deleted=False,
+                    comment="Orders fact table",
+                ),
+                IncrementalTableRow(
+                    name="PLAIN", table_type="BASE TABLE", deleted=False
+                ),
+            ]
+        },
+    )
+    config = SourceConfig(
+        type="snowflake",
+        service_name="snowflake-svc",
+        connection={
+            "account": "acct",
+            "username": "admin",
+            "password": "secret",
+            "database": "ANALYTICS",
+        },
+        include_schemas=["PUBLIC"],
+    )
+    source = SnowflakeSource(
+        config,
+        reader=reader,
+        incremental=ResolvedIncremental(
+            enabled=True, start_timestamp_ms=1_700_000_000_000
+        ),
+    )
+    records = list(source.produce())
+    tables = {r.name: r for r in records if isinstance(r, TableRecord)}
+    assert tables["ORDERS"].description == "Orders fact table"
+    assert tables["PLAIN"].description is None
 
 
 def test_snowflake_source_full_run_uses_regular_listing() -> None:

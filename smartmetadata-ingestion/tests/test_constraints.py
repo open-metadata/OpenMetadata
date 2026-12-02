@@ -497,7 +497,6 @@ def test_postgres_source_emits_constraints_and_column_kinds() -> None:
             PgColumnRow("public", "orders", "note", "text", 3, is_nullable=True),
             PgColumnRow("public", "orders", "opt", "text", 4),
         ],
-        views=[],
         constraints=_rows(),
     )
     source = PostgresSource(
@@ -555,8 +554,6 @@ class _MinimalReader:
     def list_columns(self, schema, table):
         return [PgColumnRow("public", "orders", "id", "integer", 1, is_nullable=False)]
 
-    def list_views(self):
-        return []
 
 
 def test_source_without_constraint_reader_still_derives_not_null() -> None:

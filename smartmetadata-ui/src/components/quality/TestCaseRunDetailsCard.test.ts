@@ -71,6 +71,18 @@ describe('TestCaseRunDetailsCard threshold and scope', () => {
     wrapper.unmount();
   });
 
+  it('shows the run execution source between the details grid and the threshold section', () => {
+    const wrapper = mountCard({
+      ...rowRun('Failed', 120, 9861),
+      evaluationScope: {
+        executionSource: { databaseName: 'analytics', schemaName: 'public', tableName: 'orders' },
+      },
+    });
+    expect(wrapper.find('[data-testid="run-execution-source"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="run-execution-source"]').text()).toContain('analytics.public.orders');
+    wrapper.unmount();
+  });
+
   it('shows duration with timeout wording', () => {
     const wrapper = mountCard({
       ...rowRun('Aborted', 0, 0),

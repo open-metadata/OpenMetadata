@@ -45,7 +45,38 @@ describe('profiler API', () => {
     const sample = await getTableSampleData('tbl-1');
     expect(sample.columns).toEqual(['id', 'name']);
     expect(sample.rows[0]).toEqual(['1', 'a']);
+    expect(sample.executionSource).toBeUndefined();
     expect(lastFetch().url).toContain('/api/v1/tables/tbl-1/sampleData');
+  });
+
+  it('passes the sample-data execution source through, shard date included', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            sampleData: {
+              columns: ['id'],
+              rows: [[1]],
+              executionSource: {
+                databaseName: 'analytics',
+                schemaName: 'public',
+                tableName: 'orders',
+                shardDate: '2026-01-01',
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    const sample = await getTableSampleData('tbl-1');
+    expect(sample.executionSource).toEqual({
+      databaseName: 'analytics',
+      schemaName: 'public',
+      tableName: 'orders',
+      shardDate: '2026-01-01',
+    });
   });
 
   it('reads topic sample data from GET /v1/topics/{id}/sampleData', async () => {
@@ -122,7 +153,7 @@ describe('profiler API', () => {
               createDateTime: '2026-01-02T03:04:05Z',
               profileSample: 50,
               profileSampleType: 'PERCENTAGE',
-              executionSource: { databaseName: 'analytics', schemaName: 'public', tableName: 'orders' },
+              executionSource: { databaseName: 'analytics', schemaName: 'public', tableName: 'orders', shardDate: '2026-01-01' },
               customMetrics: [{ name: 'avg_age', value: 42 }],
             },
             columns: [
@@ -174,7 +205,7 @@ describe('profiler API', () => {
     expect(profile.createDateTime).toBe('2026-01-02T03:04:05Z');
     expect(profile.profileSample).toBe(50);
     expect(profile.profileSampleType).toBe('PERCENTAGE');
-    expect(profile.executionSource).toEqual({ databaseName: 'analytics', schemaName: 'public', tableName: 'orders' });
+    expect(profile.executionSource).toEqual({ databaseName: 'analytics', schemaName: 'public', tableName: 'orders', shardDate: '2026-01-01' });
     expect(profile.customMetrics).toEqual([{ name: 'avg_age', value: 42 }]);
     const column = profile.columns[0];
     expect(column?.valuesCount).toBe(10);

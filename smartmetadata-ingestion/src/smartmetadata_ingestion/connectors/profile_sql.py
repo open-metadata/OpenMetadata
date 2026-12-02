@@ -622,17 +622,33 @@ def is_time_type(data_type: str | None) -> bool:
     return base in {"time", "time without time zone", "time with time zone"}
 
 
-def _can_hold_empty_string(data_type: str | None) -> bool:
-    """Pin ``can_hold_empty_string`` (null_missing_count.py): False for
-    quantifiable and date-time columns, and for the
+def can_hold_empty_string(data_type: str | None) -> bool:
+    """Pin ``can_hold_empty_string`` (null_missing_count.py:57-78): False
+    for quantifiable and date-time columns, and for the 9
     NON_EMPTY_STRING_TYPES — Boolean, UUID, IP, Time, Interval, Enum,
-    JSON, ARRAY. Every other type, including unrecognized ones, counts
-    empty strings. ``bit`` reads as MSSQL BIT (Boolean); Postgres BIT is
-    the rare miss here, and ``''`` against it is meaningless either way.
+    JSON, ARRAY, CustomArray. Every other type, including unrecognized
+    ones, counts empty strings — MAP and STRUCT included: pin's SQAMap
+    is a String subclass and SQAStruct a String-impl decorator, so pin's
+    own function returns True for both (verified by running it).
+
+    Two exclusions stay, both from the same literal rule, not from the
+    old blanket container guard: SET (pin's SQASet subclasses ARRAY,
+    sqa_types.py:62) and BIT (pin never counts '' for it — OM BIT has no
+    converter mapping and falls to NullType, which NOT_COMPUTE drops,
+    converter/common.py:136, registry.py:130-148; MSSQL BIT is a Boolean
+    subclass). ARRAY spellings stay excluded as well.
     """
-    if is_numeric_type(data_type) or is_datetime_type(data_type):
-        return False
     if _is_complex_type(data_type):
+        # Only ARRAY spellings stay excluded (ARRAY and CustomArray are
+        # in pin's 9). MAP/STRUCT count empty strings; the head word
+        # decides, so a nested "array" inside map<..., array<...>>
+        # cannot flip the column's own type.
+        lowered = (data_type or "").lower()
+        if "[]" in lowered:
+            return False
+        head = re.split(r"[^a-z0-9]+", lowered.strip(), maxsplit=1)[0]
+        return head != "array"
+    if is_numeric_type(data_type) or is_datetime_type(data_type):
         return False
     return not bool(
         _type_words(data_type)
@@ -649,6 +665,7 @@ def _can_hold_empty_string(data_type: str | None) -> bool:
             "set",
             "json",
             "jsonb",
+            "array",
         }
     )
 
@@ -1155,7 +1172,7 @@ class SqlProfileReader:
         if wanted("valuesCount"):
             add("values_count", f"COUNT({column})")
         if wanted("nullMissingCount"):
-            if _can_hold_empty_string(data_type):
+            if can_hold_empty_string(data_type):
                 add(
                     "null_missing_count",
                     f"SUM(CASE WHEN {column} IS NULL THEN 1 WHEN {column} = '' THEN 1 ELSE 0 END)",

@@ -82,14 +82,6 @@ class ColumnRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ViewRow:
-    database_name: str
-    schema_name: str
-    name: str
-    definition: str
-
-
-@dataclass(frozen=True, slots=True)
 class TagRow:
     """One ``information_schema`` tag row (pin databricks/queries.py:69-92
     and unitycatalog/queries.py:17-31).
@@ -164,8 +156,6 @@ class CatalogReader(Protocol):
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]: ...
 
-    def list_views(self, database: str) -> Sequence[ViewRow]: ...
-
     def list_changed_tables(
         self, catalog: str, start_timestamp_ms: int
     ) -> Sequence[tuple[Any, ...]]: ...
@@ -208,7 +198,6 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
         ddls: Mapping[tuple[str, str, str], str] | None = None,
         changed_tables: Mapping[str, Sequence[tuple[Any, ...]]] | None = None,
         deleted_tables: Mapping[str, Sequence[tuple[Any, ...]]] | None = None,
@@ -221,7 +210,6 @@ class SequenceCatalogReader:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
         self._ddls = dict(ddls or {})
         self._changed_tables = dict(changed_tables or {})
         self._deleted_tables = dict(deleted_tables or {})
@@ -251,9 +239,6 @@ class SequenceCatalogReader:
             and row.schema_name == schema
             and row.table_name == table
         ]
-
-    def list_views(self, database: str) -> Sequence[ViewRow]:
-        return [row for row in self._views if row.database_name == database]
 
     def list_changed_tables(
         self, catalog: str, start_timestamp_ms: int
@@ -537,26 +522,6 @@ class CursorCatalogReader:
                 char_length=row[6],
                 comment=_blank_to_none(row[7]),
                 is_nullable=nullable_flag(row[8]),
-            )
-            for row in rows
-        ]
-
-    def list_views(self, database: str) -> Sequence[ViewRow]:
-        rows = self._fetch(
-            """
-            SELECT table_catalog, table_schema, table_name, view_definition
-            FROM system.information_schema.views
-            WHERE table_catalog = ?
-            ORDER BY table_schema, table_name
-            """,
-            (database,),
-        )
-        return [
-            ViewRow(
-                database_name=row[0],
-                schema_name=row[1],
-                name=row[2],
-                definition=row[3] or "",
             )
             for row in rows
         ]

@@ -20,6 +20,7 @@ import {
   listTestCaseDimensionResults,
   listTestCases,
   listTestCasesBySearch,
+  mapTestCaseResult,
   restoreTestCase,
   updateTestCase,
 } from './testCases';
@@ -299,5 +300,36 @@ describe('testCases API', () => {
       vi.fn(async () => new Response('not found', { status: 404 })),
     );
     await expect(isTestCaseSearchListAvailable()).resolves.toBe(false);
+  });
+
+  it('keeps the run evaluation scope execution source, shard date included', () => {
+    const result = mapTestCaseResult({
+      timestamp: 10,
+      testCaseStatus: 'Success',
+      evaluationScope: {
+        sampled: true,
+        profileSample: 10,
+        profileSampleType: 'PERCENTAGE',
+        executionSource: {
+          databaseName: 'analytics',
+          schemaName: 'public',
+          tableName: 'orders',
+          shardDate: '2026-01-01',
+        },
+      },
+    });
+    expect(result?.evaluationScope).toEqual({
+      executionSource: {
+        databaseName: 'analytics',
+        schemaName: 'public',
+        tableName: 'orders',
+        shardDate: '2026-01-01',
+      },
+      sampled: true,
+      profileSample: 10,
+      profileSampleType: 'PERCENTAGE',
+      partitioned: false,
+      partitionColumnName: undefined,
+    });
   });
 });

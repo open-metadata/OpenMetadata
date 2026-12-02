@@ -20,7 +20,6 @@ from smartmetadata_ingestion.connectors.databricks_common import (
     SchemaRow,
     SequenceCatalogReader,
     TableRow,
-    ViewRow,
     classify_auth,
     server_hostname,
     run_connection_test,
@@ -80,9 +79,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("main", "default", "ORDERS", "ID", "BIGINT", 1),
             ColumnRow("main", "default", "ORDERS", "EMAIL", "STRING", 2, 256),
             ColumnRow("main", "default", "ORDERS_V", "ID", "BIGINT", 1),
-        ],
-        views=[
-            ViewRow("main", "default", "ORDERS_V", "SELECT ID FROM default.ORDERS"),
         ],
     )
 

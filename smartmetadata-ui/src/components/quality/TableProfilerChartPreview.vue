@@ -30,6 +30,7 @@ import {
 import CustomMetricGraphs from './CustomMetricGraphs.vue';
 import NoProfilerBanner from './NoProfilerBanner.vue';
 import NoProfilerDocsMessage from './NoProfilerDocsMessage.vue';
+import ProfileExecutionSource from './ProfileExecutionSource.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -41,6 +42,7 @@ const props = withDefaults(
     permissionsLoaded?: boolean;
     viewDataProfile?: boolean;
     permissions?: OperationPermissions;
+    isSharded?: boolean;
   }>(),
   {
     entityFqn: undefined,
@@ -51,6 +53,7 @@ const props = withDefaults(
     permissionsLoaded: false,
     viewDataProfile: false,
     permissions: undefined,
+    isSharded: false,
   },
 );
 
@@ -61,6 +64,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const route = useRoute();
+const tableProfiles = ref<TableProfile[]>([]);
 const rowPoints = ref(calculateRowCountMetrics([]));
 const operationPoints = ref(calculateSystemMetrics([]));
 const showSystemMetrics = ref(false);
@@ -109,6 +113,7 @@ const emptyText = computed(() =>
 
 async function load(): Promise<void> {
   if (!props.entityFqn) {
+    tableProfiles.value = [];
     rowPoints.value = [];
     operationPoints.value = [];
     showSystemMetrics.value = false;
@@ -121,11 +126,13 @@ async function load(): Promise<void> {
       listTableProfiles(props.entityFqn, range.startTs, range.endTs).catch((error) => { throw error; }),
       listSystemProfiles(props.entityFqn, range.startTs, range.endTs).catch(() => []),
     ]);
+    tableProfiles.value = profiles;
     rowPoints.value = calculateRowCountMetrics(profiles);
     operationPoints.value = calculateSystemMetrics(system);
     showSystemMetrics.value = system.length > 0;
     customMetricData.value = calculateCustomMetrics(profiles, props.customMetrics);
   } catch {
+    tableProfiles.value = [];
     rowPoints.value = [];
     operationPoints.value = [];
     showSystemMetrics.value = false;
@@ -173,6 +180,7 @@ watch(
       </div>
     </template>
     <div class="table-profiler-chart-preview__metrics" data-testid="table-profiler-chart-metrics">
+      <ProfileExecutionSource :profiles="tableProfiles" :is-sharded="isSharded" />
       <div data-testid="row-metrics">
         <Typography.Text strong>{{ t('label.data-volume') }}</Typography.Text>
         <SmChart kind="area" test-id="table-profiler-row-count-chart" :series="rowSeries" :empty="emptyText" :height="240" />

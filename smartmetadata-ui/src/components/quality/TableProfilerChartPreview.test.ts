@@ -28,7 +28,7 @@ describe('TableProfilerChartPreview (official showHeader=false TableProfilerChar
         if (url.includes('/tableProfile')) {
           return jsonResponse({
             data: [
-              { timestamp: 2, rowCount: 20, customMetrics: [{ name: 'row_ratio', value: 0.4 }] },
+              { timestamp: 2, rowCount: 20, executionSource: { databaseName: 'analytics', schemaName: 'public', tableName: 'orders' }, customMetrics: [{ name: 'row_ratio', value: 0.4 }] },
               { timestamp: 1, rowCount: 10, customMetrics: [{ name: 'row_ratio', value: 0.2 }] },
             ],
             paging: { total: 2 },
@@ -70,6 +70,20 @@ describe('TableProfilerChartPreview (official showHeader=false TableProfilerChar
     const urls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]));
     expect(urls.some((url) => url.includes('/api/v1/tables/db.schema.tbl/tableProfile') && url.includes('startTs='))).toBe(true);
     expect(urls.some((url) => url.includes('/api/v1/tables/db.schema.tbl/systemProfile') && url.includes('endTs='))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('shows the latest table profile execution source above the row metrics', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] });
+    await router.push('/');
+    await router.isReady();
+    const wrapper = mount(TableProfilerChartPreview, {
+      props: { entityFqn: 'db.schema.tbl', customMetrics: [{ name: 'row_ratio' }] },
+      global: { plugins: [Antd, router, createTestI18n('zh-CN')] },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="latest-profile-execution-source"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="latest-profile-execution-source"]').text()).toContain('analytics.public.orders');
     wrapper.unmount();
   });
 });

@@ -19,7 +19,6 @@ from smartmetadata_ingestion.connectors.postgres import (
     SchemaRow,
     SequenceCatalogReader,
     TableRow,
-    ViewRow,
 )
 from smartmetadata_ingestion.records import (
     DatabaseRecord,
@@ -45,9 +44,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("public", "orders", "id", "integer", 1),
             ColumnRow("public", "orders", "email", "character varying", 2, 128),
             ColumnRow("public", "orders_v", "id", "integer", 1),
-        ],
-        views=[
-            ViewRow("public", "orders_v", "SELECT id FROM public.orders"),
         ],
     )
 
@@ -97,7 +93,6 @@ def test_postgres_data_length_gated_by_mapped_type() -> None:
             ColumnRow("public", "docs", "title", "character varying", 3, 128),
             ColumnRow("public", "docs", "note", "character varying", 4),
         ],
-        views=[],
     )
     source = PostgresSource(
         SourceConfig(
@@ -152,7 +147,6 @@ from smartmetadata_ingestion.connectors.postgres_common import (
     SequenceCatalogReader as PgSequenceCatalogReader,
     SequenceProfileReader as PgSequenceProfileReader,
     TableRow as PgTableRow,
-    ViewRow as PgViewRow,
     run_connection_test as pg_run_connection_test,
 )
 from smartmetadata_ingestion.connectors.postgres_profiler import (

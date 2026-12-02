@@ -271,7 +271,6 @@ def _snowflake_reader() -> SnowflakeReader:
             SnowflakeColumnRow("ANALYTICS", "PUBLIC", "ORDERS", "ID", "NUMBER", 1),
             SnowflakeColumnRow("ANALYTICS", "PUBLIC", "ORDERS", "EMAIL", "VARCHAR", 2, 256),
         ],
-        views=[],
         database_tags=[
             SnowflakeTagRow(
                 tag_name="COST", tag_value="high", object_database="ANALYTICS"

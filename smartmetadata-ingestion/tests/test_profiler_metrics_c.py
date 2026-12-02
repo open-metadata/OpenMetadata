@@ -56,9 +56,9 @@ from smartmetadata_ingestion.connectors.postgres_profiler import (
     PostgresProfilerInterface,
 )
 from smartmetadata_ingestion.connectors.profile_sql import (
-    _can_hold_empty_string,
     _is_not_compute_type,
     _typed_value,
+    can_hold_empty_string,
     is_datetime_type,
     is_enum_type,
     is_numeric_type,
@@ -914,13 +914,22 @@ def test_null_missing_count_overwrites_null_count() -> None:
         ("timestamp without time zone", False),
         ("json", False),
         ("interval", False),
+        ("bit", False),
+        ("set", False),
+        ("map<string,string>", True),
+        ("struct<a:int>", True),
+        ("array<string>", False),
+        ("integer[]", False),
     ],
 )
 def test_null_missing_count_empty_string_arm_by_type(data_type, counts_empty) -> None:
-    # Pin can_hold_empty_string (null_missing_count.py): the '' arm runs
-    # for string-like columns only — never for numerics, datetimes,
-    # booleans, UUIDs, enums, intervals or containers. ENUM was
-    # previously counted (it was classified as string), exactly backwards.
+    # Pin can_hold_empty_string (null_missing_count.py:57-78): the '' arm
+    # runs for string-like columns only — never for numerics, datetimes,
+    # booleans, UUIDs, enums, intervals, JSON or ARRAY-family types
+    # (SET counts as ARRAY: pin's SQASet subclasses it). MAP/STRUCT do
+    # count: pin's SQAMap is a String subclass, SQAStruct a String-impl
+    # decorator. ENUM was previously counted (it was classified as
+    # string), exactly backwards.
     string_row = (0, 4, 1, 5, 3.0, 4, 0, 12, 1.0, 3, 2, 4, 5, 1)
     numeric_row = (0, 4, 1, 10, 5.5, 4, 0, 22, 2.0, 5, 3, 8, None, None)
     other_row = (0, 4, None, None, None, 4, 0, None, None, None, None)
@@ -976,10 +985,23 @@ def test_type_classification_word_boundaries() -> None:
     assert is_time_type("time without time zone")
     assert not is_time_type("timestamp without time zone")
     assert not is_time_type("datetime")
-    assert not _can_hold_empty_string("enum")
-    assert not _can_hold_empty_string("uuid")
-    assert not _can_hold_empty_string("interval")
-    assert _can_hold_empty_string("character varying")
+    assert not can_hold_empty_string("enum")
+    assert not can_hold_empty_string("uuid")
+    assert not can_hold_empty_string("interval")
+    # Pin literal rule (null_missing_count.py:57-78, verified by running
+    # pin's function): MAP/STRUCT count '' (SQAMap is a String subclass,
+    # SQAStruct a String-impl decorator); SET does not (SQASet subclasses
+    # ARRAY); BIT does not (OM BIT falls to NullType, dropped by
+    # NOT_COMPUTE); ARRAY spellings do not.
+    assert not can_hold_empty_string("bit")
+    assert not can_hold_empty_string("set")
+    assert can_hold_empty_string("map<string,string>")
+    assert can_hold_empty_string("struct<a:int>")
+    assert can_hold_empty_string("struct<ts:timestamp>")
+    assert can_hold_empty_string("map<string,array<int>>")
+    assert not can_hold_empty_string("array<string>")
+    assert not can_hold_empty_string("integer[]")
+    assert can_hold_empty_string("character varying")
     assert _is_not_compute_type(None)
     assert _is_not_compute_type("json")
     assert _is_not_compute_type("integer[]")

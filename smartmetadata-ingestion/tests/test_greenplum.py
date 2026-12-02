@@ -19,7 +19,6 @@ from smartmetadata_ingestion.connectors.greenplum_common import (
     SequenceCatalogReader,
     SequenceProfileReader,
     TableRow,
-    ViewRow,
     ProfileStatRow,
     SampleRow,
     run_connection_test,
@@ -68,9 +67,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("analytics", "public", "orders", "id", "bigint", 1),
             ColumnRow("analytics", "public", "orders", "email", "varchar", 2, 256),
             ColumnRow("analytics", "public", "orders_v", "id", "bigint", 1),
-        ],
-        views=[
-            ViewRow("analytics", "public", "orders_v", "SELECT id FROM public.orders"),
         ],
     )
 

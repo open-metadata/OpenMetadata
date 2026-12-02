@@ -397,6 +397,101 @@ def test_median_sql_per_dialect_mysql_renders_and_mariadb_fails_closed() -> None
         )
 
 
+def test_median_on_enum_column_fails_closed() -> None:
+    # PDR-1: L6 removed "enum" from is_string_type (pin: ENUM is neither
+    # quantifiable nor concatenable, so official Median.fn returns None).
+    # The validator must fail closed instead of running percentile over the
+    # raw ENUM values and comparing the returned string against the float
+    # bounds (TypeError in _AggregateBetweenValidator.run).
+    enum_table = _table(
+        columns=COLUMNS + (TableColumnInfo(name="status", data_type="ENUM"),)
+    )
+    with pytest.raises(WorkflowError, match="median"):
+        _run(
+            "columnValueMedianToBeBetween",
+            {"percentile_cont(0.50)": "active"},
+            column="status",
+            params={"minValueForMedianInCol": "1", "maxValueForMedianInCol": "10"},
+            table=enum_table,
+        )
+
+
+@pytest.mark.parametrize(
+    "definition,min_param,max_param,aggregate,metric",
+    [
+        (
+            "columnValueMinToBeBetween",
+            "minValueForMinInCol",
+            "maxValueForMinInCol",
+            "MIN(",
+            "min",
+        ),
+        (
+            "columnValueMaxToBeBetween",
+            "minValueForMaxInCol",
+            "maxValueForMaxInCol",
+            "MAX(",
+            "max",
+        ),
+    ],
+)
+def test_min_max_on_enum_column_fails_closed(
+    definition, min_param, max_param, aggregate, metric
+) -> None:
+    # PDR pending-1: same shape as the median case — pin's Min/Max.fn
+    # returns None for ENUM (static/min.py, static/max.py: neither
+    # concatenable, quantifiable, nor date-time), so the official
+    # validator aborts instead of comparing a string against the float
+    # bounds (TypeError in _AggregateBetweenValidator.run).
+    enum_table = _table(
+        columns=COLUMNS + (TableColumnInfo(name="status", data_type="ENUM"),)
+    )
+    with pytest.raises(WorkflowError, match=metric):
+        _run(
+            definition,
+            {aggregate: "active"},
+            column="status",
+            params={min_param: "1", max_param: "10"},
+            table=enum_table,
+        )
+
+
+@pytest.mark.parametrize(
+    "definition,min_param,max_param,aggregate",
+    [
+        (
+            "columnValueMinToBeBetween",
+            "minValueForMinInCol",
+            "maxValueForMinInCol",
+            "MIN(",
+        ),
+        (
+            "columnValueMaxToBeBetween",
+            "minValueForMaxInCol",
+            "maxValueForMaxInCol",
+            "MAX(",
+        ),
+    ],
+)
+def test_min_max_on_string_column_uses_length(
+    definition, min_param, max_param, aggregate
+) -> None:
+    # Pin Min/Max.fn takes the min/max of the length for concatenable
+    # columns (MinFn(LenFn(col))); without the wrap the raw string
+    # crashes the float comparison, like the ENUM case.
+    record, execute = _run(
+        definition,
+        {aggregate: 3},
+        column="email",
+        params={min_param: "1", max_param: "10"},
+    )
+    assert record.test_case_status == "Success"
+    assert execute.seen[0] == (
+        f'SELECT {aggregate}CHAR_LENGTH("email")) '
+        'FROM "analytics"."public"."orders"'
+    )
+
+
 def test_in_set_match_enum_and_any() -> None:
     record, execute = _run(
         "columnValuesToBeInSet",
@@ -549,6 +644,48 @@ def test_missing_count() -> None:
     )
     assert record.test_case_status == "Success"
     assert "= ''" not in execute.seen[0]
+
+
+@pytest.mark.parametrize(
+    "data_type,counts_empty",
+    [
+        ("bit", False),
+        ("set", False),
+        ("array<string>", False),
+        ("map<string,string>", True),
+        ("struct<a:int>", True),
+        ("enum", False),
+        ("uuid", False),
+        ("json", False),
+        ("varchar", True),
+        ("int", False),
+        ("point", True),
+    ],
+)
+def test_missing_count_empty_string_predicate_matches_profiler_rule(
+    data_type, counts_empty
+) -> None:
+    # PDR pending-3: the DQ copy of can_hold_empty_string used to disagree
+    # with the profiler's pin-verified rule on bit/set (and on POINT,
+    # uniqueidentifier, inet, and nested arrays, via substring matching).
+    # Both paths now share one function
+    # (profile_sql.can_hold_empty_string, pin null_missing_count.py:57-78);
+    # lock the missing-count predicate per type.
+    table = _table(
+        columns=COLUMNS + (TableColumnInfo(name="probe", data_type=data_type),)
+    )
+    record, execute = _run(
+        "columnValuesMissingCount",
+        {"WHERE": 1},
+        column="probe",
+        params={"missingCountValue": "1"},
+        table=table,
+    )
+    assert record.test_case_status == "Success"
+    if counts_empty:
+        assert "\"probe\" = ''" in execute.seen[0]
+    else:
+        assert "\"probe\" = ''" not in execute.seen[0]
 
 
 # -- table validators -------------------------------------------------------

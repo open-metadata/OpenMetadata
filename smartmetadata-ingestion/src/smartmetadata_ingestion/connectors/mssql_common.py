@@ -75,14 +75,6 @@ class ColumnRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ViewRow:
-    database_name: str
-    schema_name: str
-    name: str
-    definition: str
-
-
-@dataclass(frozen=True, slots=True)
 class ProfileStatRow:
     column_name: str | None
     row_count: int | None = None
@@ -140,8 +132,6 @@ class CatalogReader(Protocol):
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]: ...
 
-    def list_views(self, database: str) -> Sequence[ViewRow]: ...
-
 
 class ProfileReader(Protocol):
     def profile_table(
@@ -168,7 +158,6 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
         procedures: Sequence[ProcedureRow] = (),
         constraints: Sequence[ConstraintRow] = (),
     ) -> None:
@@ -176,7 +165,6 @@ class SequenceCatalogReader:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
         self._procedures = list(procedures)
         self._constraints = list(constraints)
 
@@ -201,9 +189,6 @@ class SequenceCatalogReader:
             and row.schema_name == schema
             and row.table_name == table
         ]
-
-    def list_views(self, database: str) -> Sequence[ViewRow]:
-        return [row for row in self._views if row.database_name == database]
 
     def list_procedures(self, database: str, schema: str) -> Sequence[ProcedureRow]:
         return [
@@ -457,24 +442,6 @@ class CursorCatalogReader:
                 ordinal_position=int(row[4]),
                 char_length=row[5],
                 is_nullable=nullable_flag(row[6]),
-            )
-            for row in rows
-        ]
-
-    def list_views(self, database: str) -> Sequence[ViewRow]:
-        rows = self._fetch(
-            """
-            SELECT TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION
-            FROM INFORMATION_SCHEMA.VIEWS
-            ORDER BY TABLE_SCHEMA, TABLE_NAME
-            """
-        )
-        return [
-            ViewRow(
-                database_name=database,
-                schema_name=row[0],
-                name=row[1],
-                definition=row[2] or "",
             )
             for row in rows
         ]

@@ -494,3 +494,23 @@ def test_iter_search_refuses_stalled_cursor() -> None:
     with RestClient(_jwt_server(), transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(Exception, match="cannot page"):
             list(client.iter_search("table_search_index", "{}"))
+
+
+def test_iter_search_raises_rest_error_on_failed_page() -> None:
+    # L2 named deviation, locked: a failed page fails the run
+    # (fail-fast) instead of pin's silent stop after three bad pages
+    # (es_mixin._paginate_es_internal), which would silently truncate
+    # the enumeration and drop lineage. 500 is not a retry status
+    # (rest._RETRY_STATUSES is 429/502/503/504), so it surfaces on
+    # the first attempt with no retry.
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(500, json={"message": "internal error"})
+
+    with RestClient(_jwt_server(), transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(RestError) as excinfo:
+            list(client.iter_search("table_search_index", "{}"))
+    assert excinfo.value.status_code == 500
+    assert calls["n"] == 1

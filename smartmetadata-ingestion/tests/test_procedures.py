@@ -420,7 +420,6 @@ def test_postgres_source_emits_procedures_after_tables() -> None:
         schemas=[PgSchemaRow("public")],
         tables=[],
         columns=[],
-        views=[],
         procedures=[
             ProcedureRow(schema_name="public", name="calc", definition="SELECT 1"),
         ],
@@ -452,7 +451,6 @@ def test_postgres_source_procedure_emission_honors_gate_and_pattern() -> None:
             schemas=[PgSchemaRow("public")],
             tables=[],
             columns=[],
-            views=[],
             procedures=[ProcedureRow(schema_name="public", name="calc")],
         )
         config = {
@@ -484,7 +482,6 @@ def test_snowflake_source_emits_procedures_per_schema() -> None:
         schemas=[SnowSchemaRow("ANALYTICS", "PUBLIC")],
         tables=[],
         columns=[],
-        views=[],
         procedures=[
             ProcedureRow(
                 database_name="ANALYTICS",

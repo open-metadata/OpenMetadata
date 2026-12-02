@@ -2489,6 +2489,7 @@ onMounted(() => {
               :topic-sample="topicSample"
               :observability-error="observabilityError"
               :entity-type="entityType"
+              :is-sharded="asset.tableType === 'Sharded'"
             />
           </template>
       </template>
@@ -2560,6 +2561,7 @@ onMounted(() => {
               :entity-type="entityType"
               :table-id="asset.id"
               :columns="asset.schemaRows"
+              :is-sharded="asset.tableType === 'Sharded'"
             />
           </template>
       </template>

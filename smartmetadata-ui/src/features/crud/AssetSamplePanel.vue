@@ -6,13 +6,18 @@
 import { useI18n } from 'vue-i18n';
 import { Alert, Table, Typography } from 'ant-design-vue';
 import type { TableSampleData, TopicSampleData } from '@/types/quality';
+import ExecutionSource from '@/components/quality/ExecutionSource.vue';
 
-defineProps<{
-  tableSample: TableSampleData | null;
-  topicSample: TopicSampleData | null;
-  observabilityError: string;
-  entityType: string;
-}>();
+withDefaults(
+  defineProps<{
+    tableSample: TableSampleData | null;
+    topicSample: TopicSampleData | null;
+    observabilityError: string;
+    entityType: string;
+    isSharded?: boolean;
+  }>(),
+  { isSharded: false },
+);
 
 const { t } = useI18n();
 </script>
@@ -29,6 +34,7 @@ const { t } = useI18n();
         :message="observabilityError"
         class="detail__alert"
       />
+      <ExecutionSource :is-sharded="isSharded" :source="tableSample?.executionSource" />
       <Table
         v-if="tableSample"
         data-testid="asset-sample-table"

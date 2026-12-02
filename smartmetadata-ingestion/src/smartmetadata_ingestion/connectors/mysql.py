@@ -93,21 +93,12 @@ class ColumnRow:
     is_nullable: bool | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class ViewRow:
-    schema_name: str
-    name: str
-    definition: str
-
-
 class CatalogReader(Protocol):
     def list_schemas(self) -> Sequence[SchemaRow]: ...
 
     def list_tables(self, schema: str) -> Sequence[TableRow]: ...
 
     def list_columns(self, schema: str, table: str) -> Sequence[ColumnRow]: ...
-
-    def list_views(self) -> Sequence[ViewRow]: ...
 
 
 class SequenceCatalogReader:
@@ -119,7 +110,6 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
         procedures: Sequence[ProcedureRow] = (),
         constraints: Sequence[ConstraintRow] = (),
         ddls: Mapping[tuple[str, str], str] | None = None,
@@ -128,7 +118,6 @@ class SequenceCatalogReader:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
         self._procedures = list(procedures)
         self._constraints = list(constraints)
         self._ddls = dict(ddls or {})
@@ -144,9 +133,6 @@ class SequenceCatalogReader:
         return [
             row for row in self._columns if row.schema_name == schema and row.table_name == table
         ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        return self._views
 
     def list_procedures(self, schema: str) -> Sequence[ProcedureRow]:
         return [row for row in self._procedures if row.schema_name == schema]
@@ -221,16 +207,6 @@ class CursorCatalogReader:
             )
             for row in rows
         ]
-
-    def list_views(self) -> Sequence[ViewRow]:
-        rows = self._fetch(
-            """
-            SELECT table_schema, table_name, view_definition
-            FROM information_schema.views
-            ORDER BY table_schema, table_name
-            """
-        )
-        return [ViewRow(schema_name=row[0], name=row[1], definition=row[2] or "") for row in rows]
 
     def list_procedures(self, schema: str) -> Sequence[ProcedureRow]:
         rows = self._fetch(

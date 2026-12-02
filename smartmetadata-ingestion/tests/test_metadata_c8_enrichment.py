@@ -299,7 +299,6 @@ def test_mysql_source_emits_ddl_and_lifecycle_when_present() -> None:
             )
         ],
         columns=[],
-        views=[],
         ddls={("app", "orders"): "CREATE TABLE orders (id INT)"},
     )
     source = MysqlSource(
@@ -325,7 +324,6 @@ def test_mysql_source_without_ddl_leaves_definition_empty() -> None:
         schemas=[MysqlSchemaRow("app")],
         tables=[MysqlTableRow("app", "orders", "BASE TABLE")],
         columns=[],
-        views=[],
     )
     source = MysqlSource(
         SourceConfig(
@@ -341,7 +339,7 @@ def test_mysql_source_without_ddl_leaves_definition_empty() -> None:
 
 
 def test_postgres_source_with_include_ddl_fails_loud() -> None:
-    reader = PgSequenceReader(schemas=[PgSchemaRow("public")], tables=[], columns=[], views=[])
+    reader = PgSequenceReader(schemas=[PgSchemaRow("public")], tables=[], columns=[])
     source = PostgresSource(
         SourceConfig(
             type="postgres",
@@ -435,7 +433,6 @@ def test_postgres_source_infers_json_children_from_samples() -> None:
         schemas=[PgSchemaRow("public")],
         tables=[PgTableRow("public", "events", "BASE TABLE")],
         columns=[PgColumnRow("public", "events", "payload", "jsonb", 1)],
-        views=[],
         samples={("public", "events", "payload"): ['{"user": "alice", "n": 1}']},
     )
     source = PostgresSource(
@@ -465,7 +462,6 @@ def test_postgres_source_without_extraction_leaves_json_columns_flat() -> None:
         schemas=[PgSchemaRow("public")],
         tables=[PgTableRow("public", "events", "BASE TABLE")],
         columns=[PgColumnRow("public", "events", "payload", "jsonb", 1)],
-        views=[],
         samples={("public", "events", "payload"): ['{"user": "alice"}']},
     )
     source = PostgresSource(
@@ -492,7 +488,6 @@ def test_mssql_source_with_extraction_fails_loud() -> None:
         schemas=[mssql_common.SchemaRow("db", "dbo")],
         tables=[],
         columns=[],
-        views=[],
     )
     source = MssqlSource(
         SourceConfig(

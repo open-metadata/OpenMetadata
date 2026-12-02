@@ -669,6 +669,12 @@ class QueryLogSource:
         path still unescapes ``\\n`` the way official
         ``UsageSource.format_query`` does.
         """
+        if isinstance(query, memoryview):
+            raise TypeError(
+                "memoryview query text is not supported: official "
+                "TableQuery.query is str and Pydantic v2 rejects "
+                "memoryview (string_type); the caller skips this row"
+            )
         if isinstance(query, (bytes, bytearray)):
             return bytes(query).decode("utf-8")
         return format_query_text(str(query))

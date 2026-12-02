@@ -51,7 +51,7 @@ function mapSampleRows(value: unknown): string[][] {
   });
 }
 
-function mapExecutionSource(value: unknown): ExecutionSource | undefined {
+export function mapExecutionSource(value: unknown): ExecutionSource | undefined {
   const rec = asRecord(value);
   if (!rec) {
     return undefined;
@@ -60,8 +60,11 @@ function mapExecutionSource(value: unknown): ExecutionSource | undefined {
     databaseName: asString(rec.databaseName) || undefined,
     schemaName: asString(rec.schemaName) || undefined,
     tableName: asString(rec.tableName) || undefined,
+    shardDate: asString(rec.shardDate) || undefined,
   };
-  return source.databaseName || source.schemaName || source.tableName ? source : undefined;
+  return source.databaseName || source.schemaName || source.tableName || source.shardDate
+    ? source
+    : undefined;
 }
 
 function mapCustomMetrics(value: unknown): CustomMetricValue[] | undefined {
@@ -180,6 +183,7 @@ export async function getTableSampleData(id: string): Promise<TableSampleData> {
   return {
     columns,
     rows: mapSampleRows(sample.rows),
+    executionSource: mapExecutionSource(sample.executionSource),
   };
 }
 

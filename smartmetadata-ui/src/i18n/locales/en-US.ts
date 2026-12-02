@@ -183,6 +183,7 @@ const enUS = {
     'entity-version': '{entity} Version',
     'entity-version-detail-plural': '{entity} Version Details',
     'execution-history': 'Execution History',
+    'execution-source': 'Measured physical table',
     'exit-version-history': 'Exit Version History',
     'export-odcs': 'Export as ODCS',
     'feature-plural': 'Features',
@@ -1508,6 +1509,7 @@ const enUS = {
     'entity-maximum-size': '{entity} can be a maximum of {max} characters',
     'entity-size-less-than': '{entity} size cannot be less than {min}',
     'existing-contract-detected': 'This entity already has an existing contract.',
+    'execution-source-unavailable': 'Physical execution scope unavailable.',
     'field-is-value': '{field} is {value}',
     'cron-invalid-field-count':
       'Cron expression must have exactly 5 fields (minute hour day-of-month month day-of-week)',

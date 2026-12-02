@@ -22,7 +22,6 @@ from smartmetadata_ingestion.connectors.mysql import (
     SchemaRow,
     SequenceCatalogReader,
     TableRow,
-    ViewRow,
     _pymysql_connect,
 )
 from smartmetadata_ingestion.connectors.mysql_common import mysql_connect, system_schemas
@@ -51,9 +50,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("app", "orders", "id", "int", 1, comment="pk"),
             ColumnRow("app", "orders", "email", "varchar", 2, 128),
             ColumnRow("app", "orders_v", "id", "int", 1),
-        ],
-        views=[
-            ViewRow("app", "orders_v", "SELECT id FROM app.orders"),
         ],
     )
 
@@ -268,7 +264,6 @@ def test_mysql_data_length_gated_by_mapped_type() -> None:
             ColumnRow("app", "flows", "name", "varchar", 3, 128),
             ColumnRow("app", "flows", "note", "varchar", 4),
         ],
-        views=[],
     )
     source = MysqlSource(
         SourceConfig(
@@ -394,8 +389,6 @@ def test_mysql_cursor_reader_uses_information_schema() -> None:
     columns = reader.list_columns("app", "orders")
     assert columns[0].comment == "pk"
     assert columns[0].is_nullable is False
-    cursor.rows = [("app", "orders_v", "SELECT 1")]
-    assert reader.list_views()[0].name == "orders_v"
     assert cursor.closed is True
 
 

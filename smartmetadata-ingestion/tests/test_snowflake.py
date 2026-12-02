@@ -18,7 +18,6 @@ from smartmetadata_ingestion.connectors.snowflake import (
     SequenceCatalogReader,
     SnowflakeSource,
     TableRow,
-    ViewRow,
     _snowflake_connect,
     quote_snowflake_ident,
 )
@@ -52,9 +51,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("ANALYTICS", "PUBLIC", "ORDERS", "ID", "NUMBER", 1),
             ColumnRow("ANALYTICS", "PUBLIC", "ORDERS", "EMAIL", "VARCHAR", 2, 256),
             ColumnRow("ANALYTICS", "PUBLIC", "ORDERS_V", "ID", "NUMBER", 1),
-        ],
-        views=[
-            ViewRow("ANALYTICS", "PUBLIC", "ORDERS_V", "SELECT ID FROM PUBLIC.ORDERS"),
         ],
     )
 
@@ -160,8 +156,6 @@ def test_snowflake_cursor_reader_scopes_information_schema() -> None:
     columns = reader.list_columns("ANALYTICS", "PUBLIC", "ORDERS")
     assert columns[0].name == "ID"
     assert columns[0].is_nullable is True
-    cursor.rows = [("ANALYTICS", "PUBLIC", "ORDERS_V", "SELECT 1")]
-    assert reader.list_views("ANALYTICS")[0].name == "ORDERS_V"
     assert cursor.closed is True
 
 

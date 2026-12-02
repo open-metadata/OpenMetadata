@@ -15,7 +15,6 @@ from smartmetadata_ingestion.connectors.databricks_common import (
     SchemaRow,
     SequenceCatalogReader,
     TableRow,
-    ViewRow,
     run_connection_test,
 )
 from smartmetadata_ingestion.connectors.unitycatalog import UnityCatalogSource
@@ -54,7 +53,6 @@ def _reader() -> SequenceCatalogReader:
             ColumnRow("main", "default", "GMV", "VALUE", "DOUBLE", 1),
             ColumnRow("main", "default", "ORDERS_V", "ID", "BIGINT", 1),
         ],
-        views=[ViewRow("main", "default", "ORDERS_V", "SELECT ID FROM default.ORDERS")],
     )
 
 

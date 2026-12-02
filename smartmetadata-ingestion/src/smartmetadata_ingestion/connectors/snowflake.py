@@ -98,11 +98,19 @@ class TableRow:
 @dataclass(frozen=True, slots=True)
 class IncrementalTableRow:
     """One row of the incremental table listing: a table changed
-    since the watermark, or dropped since it (``deleted``)."""
+    since the watermark, or dropped since it (``deleted``).
+
+    ``comment`` is the table COMMENT fetched separately from the
+    listing (pin ``get_table_comment`` → ``SNOWFLAKE_GET_COMMENTS``):
+    the incremental listing query itself carries no COMMENT column,
+    yet incremental tables still get a description, exactly as in
+    official's per-table processing.
+    """
 
     name: str
     table_type: str
     deleted: bool = False
+    comment: str | None = None
 
 
 # Incremental table listing (official
@@ -156,14 +164,6 @@ class ColumnRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ViewRow:
-    database_name: str
-    schema_name: str
-    name: str
-    definition: str
-
-
-@dataclass(frozen=True, slots=True)
 class TagRow:
     """One ``tag_references`` row (pin snowflake/queries.py:94,104,117).
 
@@ -188,8 +188,6 @@ class CatalogReader(Protocol):
     def list_tables(self, database: str, schema: str) -> Sequence[TableRow]: ...
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]: ...
-
-    def list_views(self, database: str) -> Sequence[ViewRow]: ...
 
     def list_incremental_tables(
         self,
@@ -216,7 +214,6 @@ class SequenceCatalogReader:
         schemas: Sequence[SchemaRow] = (),
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
-        views: Sequence[ViewRow] = (),
         procedures: Sequence[ProcedureRow] = (),
         constraints: Sequence[ConstraintRow] = (),
         ddls: Mapping[tuple[str, str, str], str] | None = None,
@@ -230,7 +227,6 @@ class SequenceCatalogReader:
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
-        self._views = list(views)
         self._procedures = list(procedures)
         self._constraints = list(constraints)
         self._ddls = dict(ddls or {})
@@ -272,9 +268,6 @@ class SequenceCatalogReader:
             and row.schema_name == schema
             and row.table_name == table
         ]
-
-    def list_views(self, database: str) -> Sequence[ViewRow]:
-        return [row for row in self._views if row.database_name == database]
 
     def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]:
         return [
@@ -397,14 +390,51 @@ class CursorCatalogReader:
             sql,
             (database, schema, start_timestamp_ms, start_timestamp_ms),
         )
+        comments = self._table_comments(database, schema)
         return [
             IncrementalTableRow(
                 name=row[0],
                 table_type=row[2] or "BASE TABLE",
                 deleted=row[1] is not None,
+                comment=None if row[1] is not None else comments.get(row[0]),
             )
             for row in rows
         ]
+
+    def _table_comments(self, database: str, schema: str) -> Mapping[str, str]:
+        """COMMENT per table in one schema.
+
+        Pin ``get_table_comment`` runs the schema-wide
+        ``SNOWFLAKE_GET_COMMENTS`` query (``information_schema.TABLES``)
+        and looks each table up in the result; this is the same fetch,
+        scoped to the schema being listed. A failure here only drops
+        descriptions — pin's ``get_table_description`` likewise warns
+        and continues — so a role without INFORMATION_SCHEMA access
+        never aborts the incremental run.
+        """
+        try:
+            ident = quote_snowflake_ident(database)
+            rows = self._fetch(
+                f"""
+                SELECT TABLE_NAME, COMMENT
+                FROM {ident}.INFORMATION_SCHEMA.TABLES
+                WHERE TABLE_SCHEMA = %s AND COMMENT IS NOT NULL
+                """,
+                (schema,),
+            )
+        except Exception as exc:
+            logger.warning(
+                "skipping Snowflake table comments for %s.%s: %s",
+                database,
+                schema,
+                exc,
+            )
+            return {}
+        return {
+            row[0]: comment
+            for row in rows
+            if (comment := _blank_to_none(row[1])) is not None
+        }
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]:
         ident = quote_snowflake_ident(database)
@@ -429,25 +459,6 @@ class CursorCatalogReader:
                 char_length=row[6],
                 comment=_blank_to_none(row[7]),
                 is_nullable=nullable_flag(row[8]),
-            )
-            for row in rows
-        ]
-
-    def list_views(self, database: str) -> Sequence[ViewRow]:
-        ident = quote_snowflake_ident(database)
-        rows = self._fetch(
-            f"""
-            SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION
-            FROM {ident}.INFORMATION_SCHEMA.VIEWS
-            ORDER BY TABLE_SCHEMA, TABLE_NAME
-            """
-        )
-        return [
-            ViewRow(
-                database_name=row[0],
-                schema_name=row[1],
-                name=row[2],
-                definition=row[3] or "",
             )
             for row in rows
         ]
@@ -881,9 +892,10 @@ class SnowflakeSource:
         On an incremental run the account-usage listing replaces the
         full listing: only changed tables are produced, and dropped
         tables are recorded for the workflow's delete step instead
-        (official ``SnowflakeTableList.get_deleted``). The incremental
-        listing carries no comment, so changed tables ingest without
-        a description — as in official.
+        (official ``SnowflakeTableList.get_deleted``). The listing
+        rows already carry each table's COMMENT (fetched separately,
+        as in official's ``get_table_comment``), so changed tables
+        ingest with their description.
         """
         if self._incremental is not None and self._incremental.enabled:
             start_ms = self._incremental.start_timestamp_ms
@@ -915,6 +927,7 @@ class SnowflakeSource:
                         schema_name=schema,
                         name=row.name,
                         table_type=row.table_type,
+                        comment=row.comment,
                     )
                 )
             return tables

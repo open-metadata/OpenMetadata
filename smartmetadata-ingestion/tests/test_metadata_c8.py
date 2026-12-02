@@ -402,7 +402,6 @@ def _postgres_source(**config_overrides) -> PostgresSource:
             ColumnRow("public", "orders", "id", "integer", 1),
             ColumnRow("public", "orders_v", "id", "integer", 1),
         ],
-        views=[],
     )
     return PostgresSource(SourceConfig(**config), reader=reader)
 
