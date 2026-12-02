@@ -1,7 +1,7 @@
 # Authorization caches retire generations after commit and load from fresh entity reads
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-13 (initial) · v2 2026-12-02 (user-context TTL is two minutes)
+- **Revisions:** v1 2026-10-13 (initial)
 - **Deciders:** Felipe Cardoso
 - **Guard:** `RevocableLoadingCacheTest`, `SubjectCacheTest`, `CacheBundleTest`,
   `McpServerRequestContextTest`, `PolicyRevocationConcurrencyIT`, `RdfPolicyRevocationIT`
@@ -57,9 +57,3 @@ and equivalent deterministic race coverage.
 The guarantee is local: a new authorization decision after a successful response uses the committed
 policy on that server. Redis propagation to peers remains asynchronous; already authorized calls
 are not cancelled. A global synchronous revocation barrier is a separate decision.
-
-## Amendment: user-context TTL is two minutes
-
-The fifteen-minute user-context TTL above is now two minutes, the same as policies. Redis pub/sub
-evicts peers only when the writing pod's Redis is up, so the TTL is what bounds every other case;
-see ADR:2026-10-13-user-auth-context-expires-after-2-minutes.

@@ -120,10 +120,6 @@ final class RevocableLoadingCache<V> {
     }
   }
 
-  Duration expireAfterWrite() {
-    return expireAfterWrite;
-  }
-
   CacheStats stats() {
     return statistics.snapshot();
   }

@@ -747,7 +747,7 @@ public class DomainRepository extends EntityRepository<Domain> {
 
   // Cached user contexts hold domain FQNs, which a rename or delete changes. This pod drops them
   // now; every pod drops them once the change commits, as a peer told earlier could reload the
-  // old rows.
+  // old rows. See ADR:2026-10-13-domain-rename-or-delete-drops-every-cached-user-context
   private static void dropUserContextsNowAndEverywhereAfterCommit() {
     SubjectCache.invalidateAllUserContexts();
     PostCommitActionQueue.runOrDefer(SubjectCache::invalidateAllUserContextsEverywhere);

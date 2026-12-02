@@ -107,12 +107,7 @@ public class SubjectCache {
 
   private static final int DEFAULT_MAX_ENTRIES = 10000;
   static final Duration POLICIES_TTL = Duration.ofMinutes(2);
-
-  /**
-   * Redis pub/sub evicts peers sooner, but only when the writing pod's Redis is up; this bounds how
-   * long any pod serves an old context. See ADR:2026-10-13-user-auth-context-expires-after-2-minutes
-   */
-  static final Duration USER_CONTEXT_TTL = Duration.ofMinutes(2);
+  private static final Duration USER_CONTEXT_TTL = Duration.ofMinutes(15);
 
   // Bumped whenever the compiled policy caches are dropped wholesale, which is what a policy-rule
   // or
@@ -152,15 +147,14 @@ public class SubjectCache {
 
   private SubjectCache() {}
 
-  /** Rebuild auth caches with configured max entries; both keep their fixed 2-minute TTL. */
+  /**
+   * Rebuild auth caches with configured max entries. TTLs are kept at their original values
+   * (2 min for policies, 15 min for user context) because they serve different freshness needs.
+   */
   public static void initCaches(int maxEntries) {
     USER_POLICIES_CACHE.resize(maxEntries);
     USER_CONTEXT_CACHE.resize(maxEntries);
     LOG.info("Auth caches initialized: maxEntries={}", maxEntries);
-  }
-
-  static Duration userContextExpiry() {
-    return USER_CONTEXT_CACHE.expireAfterWrite();
   }
 
   public static List<PolicyContext> getPolicies(String userName) {
