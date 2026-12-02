@@ -19,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -3744,7 +3745,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         "a status-filtered level lists that level only");
 
     String childName = child.getName();
-    for (String q : List.of(childName.toLowerCase(), childName.toUpperCase())) {
+    for (String q :
+        List.of(childName.toLowerCase(Locale.ROOT), childName.toUpperCase(Locale.ROOT))) {
       assertEquals(
           Set.of(childName),
           names(searchGlossaryTerms(client, q, glossaryFqn, "Draft", 50, 0).getData()),
