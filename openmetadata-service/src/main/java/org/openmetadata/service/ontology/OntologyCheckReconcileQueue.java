@@ -43,7 +43,7 @@ public final class OntologyCheckReconcileQueue {
   private final ExecutorService executor;
   private final Map<UUID, Pending> pending = new HashMap<>();
   private final Set<UUID> running = new HashSet<>();
-  private final Map<UUID, Integer> writes = new HashMap<>();
+  private final Map<UUID, Outcome> totals = new HashMap<>();
 
   private record Pending(Scope scope, String user) {
     Pending merge(final Pending later) {
@@ -115,7 +115,7 @@ public final class OntologyCheckReconcileQueue {
     try {
       final Outcome outcome = reconciler.run(ontologyId, request.scope(), request.user());
       synchronized (this) {
-        writes.merge(ontologyId, outcome.writes(), Integer::sum);
+        totals.merge(ontologyId, outcome, Outcome::plus);
       }
       LOG.info("[OntologyChecks] Reconciled ontology {}: {}", ontologyId, outcome);
     } catch (final RuntimeException failed) {
@@ -123,9 +123,14 @@ public final class OntologyCheckReconcileQueue {
     }
   }
 
-  /** The writes that the jobs of an ontology have made on this server so far. */
-  public synchronized int writesMade(final UUID ontologyId) {
-    return writes.getOrDefault(ontologyId, 0);
+  /** The writes that the jobs of an ontology have made on this server so far, by kind. */
+  public synchronized Outcome outcomeSoFar(final UUID ontologyId) {
+    return totals.getOrDefault(ontologyId, Outcome.NONE);
+  }
+
+  /** How many writes the jobs of an ontology have made on this server so far. */
+  public int writesMade(final UUID ontologyId) {
+    return outcomeSoFar(ontologyId).writes();
   }
 
   /** Waits until no job runs or waits, and says whether that happened within the time. */

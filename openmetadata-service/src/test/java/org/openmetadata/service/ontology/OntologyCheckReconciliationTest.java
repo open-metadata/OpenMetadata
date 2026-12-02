@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.ontology.OntologyCheckReconciler.Outcome;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Binding;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.CancelTask;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Checks;
@@ -283,6 +284,45 @@ class OntologyCheckReconciliationTest {
             List.of(test(ID_1, "a", "d1", TestState.DELETED_BY_RECONCILE)),
             List.of(approvedTestOf(ID_1)));
     assertEquals(List.of(new RestoreTest(ID_1)), writes);
+  }
+
+  @Test
+  void aRestoreIsReportedAsARestoreAndNotAsAnUpdate() {
+    final List<Write> writes =
+        decide(
+            new Checks(List.of(check("a", "d1", REV_3))),
+            List.of(test(ID_1, "a", "d1", TestState.DELETED_BY_RECONCILE)),
+            List.of(approvedTestOf(ID_1)));
+
+    assertEquals(new Outcome(0, 0, 0, 0, 1, 0, 0), Outcome.tally(writes, 0));
+  }
+
+  @Test
+  void aRestoreThatAlsoChangedTheContentIsReportedAsARestoreAndAnUpdate() {
+    final List<Write> writes =
+        decide(
+            new Checks(List.of(check("a", "d2", REV_4))),
+            List.of(test(ID_1, "a", "d1", TestState.DELETED_BY_RECONCILE)),
+            List.of(approvedTestOf(ID_1)));
+
+    assertEquals(new Outcome(0, 0, 0, 1, 1, 0, 0), Outcome.tally(writes, 0));
+  }
+
+  @Test
+  void everyKindOfWriteIsCountedOnceAndTheRefusedCountIsKept() {
+    final List<Write> writes =
+        List.of(
+            new CreateTask(CLASS, "a"),
+            new ReplaceTask(ID_2, CLASS, "b"),
+            new CancelTask(ID_3, "gone"),
+            new UpdateTest(ID_1, CLASS, "c"),
+            new RestoreTest(ID_4),
+            new DeleteTest(ID_1));
+
+    final Outcome outcome = Outcome.tally(writes, 2);
+
+    assertEquals(new Outcome(1, 1, 1, 1, 1, 1, 2), outcome);
+    assertEquals(6, outcome.writes());
   }
 
   @Test

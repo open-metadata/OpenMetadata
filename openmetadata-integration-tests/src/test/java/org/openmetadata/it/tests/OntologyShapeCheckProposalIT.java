@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -58,11 +59,13 @@ import org.openmetadata.schema.api.data.OntologyShapeCheck;
 import org.openmetadata.schema.api.data.OntologyShapeCheckProposalState;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -72,6 +75,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ontology.OntologyCheckReconcileAccess;
 import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
+import org.openmetadata.service.ontology.OntologyCheckReconciler.Outcome;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.Shape;
@@ -786,6 +790,30 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
         .executeForString(HttpMethod.DELETE, "/v1/dataQuality/testCases/" + id + query, null);
   }
 
+  /** The incidents of a test as "stateId type", one for each incident, at their latest state. */
+  private static List<String> incidents(final String testFqn) {
+    final JsonNode data =
+        JsonUtils.readTree(
+            admin()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/dataQuality/testCases/testCaseIncidentStatus?testCaseFQN="
+                        + java.net.URLEncoder.encode(
+                            testFqn, java.nio.charset.StandardCharsets.UTF_8)
+                        + "&latest=true&limit=10",
+                    null));
+    final List<String> found = new ArrayList<>();
+    data.path("data")
+        .forEach(
+            one ->
+                found.add(
+                    one.path("stateId").asText()
+                        + " "
+                        + one.path("testCaseResolutionStatusType").asText()));
+    return found;
+  }
+
   @Test
   void olderComesBack(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "older");
@@ -816,6 +844,17 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
                   "Failed",
                   "result",
                   "3 violations"));
+      final String testFqn = accepted.getProposal().getTestCase().getFullyQualifiedName();
+      await().atMost(30, TimeUnit.SECONDS).until(() -> incidents(testFqn).size() == 1);
+      admin()
+          .testCaseResolutionStatuses()
+          .create(
+              new CreateTestCaseResolutionStatus()
+                  .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Ack)
+                  .withTestCaseReference(testFqn));
+      final List<String> incidentBefore = incidents(testFqn);
+      assertEquals(1, incidentBefore.size());
+      assertTrue(incidentBefore.getFirst().endsWith(" Ack"), incidentBefore.toString());
       setConstraints(shape, List.of());
       final OntologyRelease second = release(ns, ontology);
       assertEquals(0, generatedTests(tableFqn));
@@ -835,6 +874,13 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
       assertEquals(
           org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
           back.getProposal().getLatestResultStatus());
+      assertEquals(incidentBefore, incidents(testFqn));
+      final Outcome restored =
+          OntologyCheckReconcileQueue.instance().outcomeSoFar(ontology.getId());
+      assertEquals(1, restored.deleted());
+      assertEquals(1, restored.restored());
+      assertEquals(0, restored.updated());
+      assertEquals(0, restored.refused());
 
       deleteTest(testId, "?recursive=true");
       assertEquals(0, generatedTests(tableFqn));

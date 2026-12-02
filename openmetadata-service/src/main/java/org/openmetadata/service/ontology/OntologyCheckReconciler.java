@@ -147,11 +147,48 @@ public final class OntologyCheckReconciler {
     }
   }
 
-  /** The writes a run made, by kind. */
+  /** The writes a run made, by kind, and the failures it counted as refused. */
   public record Outcome(
-      int created, int replaced, int cancelled, int updated, int deleted, int refused) {
+      int created,
+      int replaced,
+      int cancelled,
+      int updated,
+      int restored,
+      int deleted,
+      int refused) {
+    static final Outcome NONE = new Outcome(0, 0, 0, 0, 0, 0, 0);
+
     public int writes() {
-      return created + replaced + cancelled + updated + deleted;
+      return created + replaced + cancelled + updated + restored + deleted;
+    }
+
+    Outcome plus(final Outcome other) {
+      return new Outcome(
+          created + other.created,
+          replaced + other.replaced,
+          cancelled + other.cancelled,
+          updated + other.updated,
+          restored + other.restored,
+          deleted + other.deleted,
+          refused + other.refused);
+    }
+
+    /** What the writes that were made add up to, by kind. */
+    static Outcome tally(final List<Write> made, final int refused) {
+      return made.stream()
+          .map(Outcome::one)
+          .reduce(new Outcome(0, 0, 0, 0, 0, 0, refused), Outcome::plus);
+    }
+
+    private static Outcome one(final Write write) {
+      return switch (write) {
+        case CreateTask ignored -> new Outcome(1, 0, 0, 0, 0, 0, 0);
+        case ReplaceTask ignored -> new Outcome(0, 1, 0, 0, 0, 0, 0);
+        case CancelTask ignored -> new Outcome(0, 0, 1, 0, 0, 0, 0);
+        case UpdateTest ignored -> new Outcome(0, 0, 0, 1, 0, 0, 0);
+        case RestoreTest ignored -> new Outcome(0, 0, 0, 0, 1, 0, 0);
+        case DeleteTest ignored -> new Outcome(0, 0, 0, 0, 0, 1, 0);
+      };
     }
   }
 
@@ -169,7 +206,7 @@ public final class OntologyCheckReconciler {
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
       final Optional<Release> active = activeRelease(ontologyId);
       if (active.isEmpty()) {
-        return new Outcome(0, 0, 0, 0, 0, 0);
+        return Outcome.NONE;
       }
       final Map<UUID, Held> tests = generatedTests();
       final Map<UUID, Proposed> tasks = suggestions();
@@ -448,46 +485,30 @@ public final class OntologyCheckReconciler {
       final Map<UUID, Found> found,
       final Map<UUID, Held> tests,
       final Map<UUID, Proposed> tasks) {
-    final int[] counts = new int[7];
+    final List<Write> made = new ArrayList<>();
+    int failed = 0;
     for (final Write write : writes) {
       try {
         switch (write) {
-          case CreateTask create -> {
-            createTask(ontologyId, user, planned(found, create.classId(), create.identity()));
-            counts[0]++;
-          }
-          case ReplaceTask replace -> {
-            replaceTask(
-                user, replace.taskId(), planned(found, replace.classId(), replace.identity()));
-            counts[1]++;
-          }
-          case CancelTask cancel -> {
-            cancelTask(user, cancel);
-            counts[2]++;
-          }
-          case UpdateTest update -> {
-            updateTest(user, update.testId(), planned(found, update.classId(), update.identity()));
-            counts[3]++;
-          }
-          case DeleteTest delete -> {
-            deleteTest(delete.testId());
-            counts[4]++;
-          }
-          case RestoreTest restore -> {
-            restoreTest(restore.testId());
-            counts[6]++;
-          }
+          case CreateTask create -> createTask(
+              ontologyId, user, planned(found, create.classId(), create.identity()));
+          case ReplaceTask replace -> replaceTask(
+              user, replace.taskId(), planned(found, replace.classId(), replace.identity()));
+          case CancelTask cancel -> cancelTask(user, cancel);
+          case UpdateTest update -> updateTest(
+              user, update.testId(), planned(found, update.classId(), update.identity()));
+          case DeleteTest delete -> deleteTest(delete.testId());
+          case RestoreTest restore -> restoreTest(restore.testId());
         }
-      } catch (final RuntimeException failed) {
-        counts[5]++;
-        LOG.warn("[OntologyChecks] A write of the reconcile failed: {}", write, failed);
+        made.add(write);
+      } catch (final RuntimeException failure) {
+        failed++;
+        LOG.warn("[OntologyChecks] A write of the reconcile failed: {}", write, failure);
       }
     }
-    found.values().stream()
-        .filter(one -> one.decision() instanceof Refused)
-        .forEach(one -> counts[5]++);
-    return new Outcome(
-        counts[0], counts[1], counts[2], counts[3] + counts[6], counts[4], counts[5]);
+    final long refusedCompiles =
+        found.values().stream().filter(one -> one.decision() instanceof Refused).count();
+    return Outcome.tally(made, failed + (int) refusedCompiles);
   }
 
   private static Planned planned(
