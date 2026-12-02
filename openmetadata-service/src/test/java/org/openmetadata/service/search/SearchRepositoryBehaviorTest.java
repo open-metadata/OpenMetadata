@@ -37,6 +37,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auth.oauth2.GoogleCredentials;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -78,6 +79,8 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig.Provider;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -135,6 +138,8 @@ import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.slf4j.LoggerFactory;
 import os.org.opensearch.client.opensearch._types.ErrorResponse;
@@ -4166,6 +4171,27 @@ class SearchRepositoryBehaviorTest {
         () -> repository.createEmbeddingClient(embeddingConfigWithProvider(Provider.DJL)));
   }
 
+  @Test
+  void googleEmbeddingsUseVertexOnlyWhenProjectIsSet() throws Exception {
+    LLMConfiguration config = embeddingConfigWithProvider(Provider.GOOGLE);
+    config.getEmbeddings().setGoogle(new LLMGoogleEmbeddingConfig());
+    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture").withVertexProject("   "));
+    try (var adc = mockStatic(GoogleCredentials.class)) {
+      assertInstanceOf(GoogleEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verifyNoInteractions();
+      GoogleCredentials credentials = mock(GoogleCredentials.class);
+      adc.when(GoogleCredentials::getApplicationDefault).thenReturn(credentials);
+      config.getGoogle().withVertexProject("test-project");
+      assertInstanceOf(
+          VertexAIEmbeddingClient.class,
+          repository.createEmbeddingClient(config),
+          "Setting vertexProject selects Vertex AI embeddings even when apiKey is set for chat");
+      config.getGoogle().withApiKey(null);
+      assertInstanceOf(VertexAIEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verify(GoogleCredentials::getApplicationDefault, times(2));
+    }
+  }
+
   private LLMConfiguration embeddingConfigWithProvider(Provider provider) {
     return new LLMConfiguration().withEmbeddings(new LLMEmbeddingsConfig().withProvider(provider));
   }
@@ -4226,7 +4252,6 @@ class SearchRepositoryBehaviorTest {
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
-    verify(vectorService).ensureHybridSearchPipeline(0.6, 0.4);
   }
 
   @Test
@@ -4287,29 +4312,13 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void updateHybridSearchPipelineDelegatesOnlyForOpenSearchVectorService() throws Exception {
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    setPrivateField(repository, "vectorIndexService", vectorService);
-
-    repository.updateHybridSearchPipeline(0.7, 0.3);
-
-    verify(vectorService).ensureHybridSearchPipeline(0.7, 0.3);
-
-    setPrivateField(repository, "vectorIndexService", mock(VectorIndexService.class));
-    repository.updateHybridSearchPipeline(0.8, 0.2);
-  }
-
-  @Test
-  void checkHybridSearchPipelineChecksTheWeightsSearchWillSend() throws Exception {
+  void getHybridWeightsReadsTheAdminWeightsOfTheSearchSettings() throws Exception {
     SearchRepository openSearchRepository =
         newRepository(
             Map.of(Entity.TABLE, TABLE_MAPPING),
             "cluster",
             ElasticSearchConfiguration.SearchType.OPENSEARCH,
             new NaturalLanguageSearchConfiguration().withSemanticSearchEnabled(true));
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    when(vectorService.checkHybridSearchPipeline(0.7, 0.7)).thenReturn(Optional.of("rejected"));
-    setPrivateField(openSearchRepository, "vectorIndexService", vectorService);
     SearchSettings adminWeights =
         new SearchSettings()
             .withGlobalSettings(
@@ -4320,11 +4329,28 @@ class SearchRepositoryBehaviorTest {
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
           .thenReturn(adminWeights);
 
-      assertEquals(Optional.of("rejected"), openSearchRepository.checkHybridSearchPipeline());
+      assertEquals(
+          new SearchRepository.HybridWeights(0.7, 0.7), openSearchRepository.getHybridWeights());
     }
+  }
 
-    setPrivateField(openSearchRepository, "vectorIndexService", mock(VectorIndexService.class));
-    assertEquals(Optional.empty(), openSearchRepository.checkHybridSearchPipeline());
+  @Test
+  void getHybridWeightsFallsBackToTheDefaultsWithoutNaturalLanguageSearchConfiguration() {
+    SearchRepository unconfiguredRepository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.ELASTICSEARCH,
+            null);
+
+    try (MockedStatic<SettingsCache> settingsCacheMock = mockStatic(SettingsCache.class)) {
+      settingsCacheMock
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(null);
+
+      assertEquals(
+          new SearchRepository.HybridWeights(0.6, 0.4), unconfiguredRepository.getHybridWeights());
+    }
   }
 
   @Test

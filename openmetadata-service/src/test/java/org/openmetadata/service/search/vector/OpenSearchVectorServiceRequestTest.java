@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.vector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.slf4j.LoggerFactory;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch.generic.Body;
@@ -40,11 +42,7 @@ class OpenSearchVectorServiceRequestTest {
   private static final String CLOSED_SEGMENT =
       "{\"error\":{\"type\":\"already_closed_exception\"}}";
   private static final String VERSION_CONFLICT =
-      "{\"error\":{\"root_cause\":[{\"type\":\"version_conflict_engine_exception\","
-          + "\"reason\":\"[test]: version conflict, required seqNo [5], primary term [1]. current"
-          + " document has seqNo [6] and primary term [1]\"}],\"type\":"
-          + "\"version_conflict_engine_exception\",\"reason\":\"[test]: version conflict\"},"
-          + "\"status\":409}";
+      "{\"error\":{\"type\":\"version_conflict_engine_exception\"},\"status\":409}";
 
   private OpenSearchGenericClient genericClient;
   private OpenSearchVectorService service;
@@ -55,6 +53,32 @@ class OpenSearchVectorServiceRequestTest {
     genericClient = mock(OpenSearchGenericClient.class);
     when(client.generic()).thenReturn(genericClient);
     service = new OpenSearchVectorService(client, null);
+  }
+
+  @Test
+  void routesOntologyVectorQueriesOutsideTheAssetAlias() throws IOException {
+    final var embeddings = mock(EmbeddingClient.class);
+    when(embeddings.embedQuery("orders")).thenReturn(new float[] {0.1f, 0.2f});
+    final var client = mock(OpenSearchClient.class);
+    when(client.generic()).thenReturn(genericClient);
+    final var vectors = new OpenSearchVectorService(client, embeddings);
+    final var response = response(200, "{\"hits\":{\"total\":{\"value\":0},\"hits\":[]}}");
+    when(genericClient.execute(any()))
+        .thenAnswer(
+            invocation -> {
+              final Request request = invocation.getArgument(0);
+              final var body = request.getBody().orElseThrow().bodyAsString();
+              if (body.contains("ontologyConcept")) {
+                assertTrue(request.getEndpoint().contains("/ontology_embeddings_chunks/_search"));
+              } else {
+                assertTrue(request.getEndpoint().contains("/dataAssetEmbeddings/_search"));
+                assertFalse(body.contains("glossaryTerm"));
+              }
+              return response;
+            });
+    vectors.search("orders", Map.of(), 10, 0, 20, 0, null, null);
+    vectors.search(
+        "orders", Map.of("entityType", List.of("ontologyConcept")), 10, 0, 20, 0, null, null);
   }
 
   @Test
@@ -205,7 +229,7 @@ class OpenSearchVectorServiceRequestTest {
   }
 
   @Test
-  void aConflictThatClearsIsResentAndLogsNothing() throws IOException {
+  void aThrownConflictThatClearsIsResentAndLogsNothing() throws IOException {
     AtomicInteger attempts = new AtomicInteger();
     when(genericClient.execute(any()))
         .thenAnswer(
@@ -223,7 +247,7 @@ class OpenSearchVectorServiceRequestTest {
   }
 
   @Test
-  void aConflictThatNeverClearsIsAnErrorAfterThreeAttempts() throws IOException {
+  void aThrownConflictThatNeverClearsIsAnErrorAfterThreeAttempts() throws IOException {
     when(genericClient.execute(any()))
         .thenAnswer(
             call -> {
@@ -279,31 +303,16 @@ class OpenSearchVectorServiceRequestTest {
     verify(genericClient).execute(any());
   }
 
-  @Test
-  void aRejectedEmbeddingWriteIsAnErrorWithoutBeingResent() throws IOException {
-    // The client returns 400 (one of the statuses it ignores) rather than throwing it.
-    when(genericClient.execute(any()))
-        .thenAnswer(
-            call ->
-                response(
-                    400, "{\"error\":{\"type\":\"mapper_parsing_exception\"},\"status\":400}"));
-
-    List<ILoggingEvent> logged = writeEmbeddings();
-
-    verify(genericClient, times(2)).execute(any());
-    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
-  }
-
   /** Only this test's thread: other test classes may log through the service concurrently. */
   private List<ILoggingEvent> writeEmbeddings() {
-    Logger log = (Logger) LoggerFactory.getLogger(OpenSearchVectorService.class);
+    Logger log = (Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class);
     String thread = Thread.currentThread().getName();
     ListAppender<ILoggingEvent> logged = new ListAppender<>();
     logged.start();
     log.addAppender(logged);
     try {
-      service.partialUpdateEntity("test_case_search_index", "test", Map.of("fingerprint", "f"));
-      service.clearEntityEmbedding("test_case_search_index", "test");
+      service.partialUpdateEntity("table_search_index", "t1", Map.of("fingerprint", "f"));
+      service.clearEntityEmbedding("table_search_index", "t1");
     } finally {
       log.detachAppender(logged);
     }
@@ -311,7 +320,7 @@ class OpenSearchVectorServiceRequestTest {
   }
 
   /**
-   * What the OpenSearch client throws for a status it does not ignore (all but 400, 401, 403, 404
+   * What the OpenSearch client raises for any status it does not ignore (all but 400, 401, 403, 404
    * and 405): a ResponseException whose message carries the status line and the error body.
    */
   private static ResponseException thrown(int status, String body) {

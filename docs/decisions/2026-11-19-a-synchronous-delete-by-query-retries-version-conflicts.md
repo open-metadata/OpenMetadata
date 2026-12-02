@@ -1,10 +1,11 @@
 # A synchronous delete-by-query proceeds past version conflicts and retries them against a refreshed index
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-19 (initial)
+- **Revisions:** v1 2026-11-19 (initial); v2 2026-12-02 (deletes by fields, which #36497 set to
+  proceed past conflicts, now retry them too)
 - **Deciders:** Sonika Shah
-- **Guard:** `ElasticSearchEntityManagerDeleteByScriptRetryTest`;
-  `OpenSearchEntityManagerDeleteByScriptRetryTest` (shared `ScriptedDeleteRetryTestBase`);
+- **Guard:** `ElasticSearchEntityManagerDeleteByScriptRetryIT`;
+  `OpenSearchEntityManagerDeleteByScriptRetryIT` (shared `ScriptedDeleteRetryBase`);
   `TestCaseSnapshotStoreTest`; reviewer for delete helpers added later
 - **Related:** #36292 (scripted delete retry);
   ADR:2026-10-09-synchronous-update-by-query-retries-version-conflicts
@@ -16,7 +17,8 @@ one by the version it saw. A document rewritten since that refresh, for example 
 updated by the previous table change, is a version conflict. With the default `abort` the request
 fails with 409 and deletes nothing; the caller then skips the rest of its work (a table's column
 entries are not rebuilt, a deleted parent's children stay searchable). #36292 fixed this for the
-scripted delete only; deletes by fields, by FQN prefix and by range still aborted.
+scripted delete only; deletes by FQN prefix and by range still aborted, and #36497 let deletes by
+fields proceed past conflicts but left the conflicted documents behind with a warning.
 
 ## Decision
 

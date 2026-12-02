@@ -12,7 +12,8 @@
  */
 
 import { findLastIndex, isEmpty, sumBy } from 'lodash';
-import Showdown from 'showdown';
+import { Marked, Renderer } from 'marked';
+import emojiShortcodes from '../constants/common/emojiShortcodes.json';
 import { ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import {
   getEntityDetail,
@@ -64,10 +65,8 @@ export const convertMarkdownFormatToHtmlString = (markdown: string) => {
   return updatedMessage;
 };
 
-// Lists and tables are structural markup the markdown converter cannot round
-// trip: Showdown hashes such markup as inline spans and its unhash pass gives
-// up after 10 levels of nesting, leaking `\u00a8C<n>C` placeholders into the
-// rendered output. Content carrying one is always treated as HTML.
+// Already-rendered lists and tables bypass markdown parsing so editor attributes
+// and nested HTML structure survive unchanged.
 const STRUCTURAL_HTML_SELECTOR = 'ul, ol, table';
 
 // A fenced block or a code span holds a literal example. `DOMParser` has no
@@ -181,17 +180,87 @@ export const isHTMLString = (content: string) => {
   }
 };
 
-const _convertMarkdownStringToHtmlString = new Showdown.Converter({
-  ghCodeBlocks: true,
-  encodeEmails: false,
-  ellipsis: false,
-  simplifiedAutoLink: true,
-  tables: true,
-  strikethrough: true,
-  simpleLineBreaks: true,
-  openLinksInNewWindow: true,
-  emoji: true,
-  underline: true,
+// Generated from emojibase-data by scripts/generate-emoji-shortcodes.mjs.
+const emojiByShortcode = new Map<string, string>(
+  Object.entries(emojiShortcodes)
+);
+const defaultMarkdownRenderer = new Renderer();
+
+// CommonMark block parsing preserves each level of two-space-indented lists.
+const markdownConverter = new Marked({
+  gfm: true,
+  breaks: true,
+  tokenizer: {
+    del(source) {
+      // Single tildes are literal in existing descriptions; false delegates
+      // double tildes to Marked's built-in strikethrough rule.
+      return source.startsWith('~~') ? false : undefined;
+    },
+  },
+  renderer: {
+    // Preview truncation depends on the newline text following each break.
+    br: () => '<br>\n',
+    link(href, title, text) {
+      // Delegate URL/title escaping to marked before adding external-link attributes.
+      return defaultMarkdownRenderer
+        .link(href, title, text)
+        .replace(
+          /^<a ([^>]+)>/,
+          '<a $1 target="_blank" rel="noopener noreferrer">'
+        );
+    },
+  },
+  extensions: [
+    {
+      name: 'em',
+      renderer(token) {
+        const content = this.parser.parseInline(token.tokens ?? []);
+        let html = `<em>${content}</em>`;
+        if (token.raw.startsWith('___') && token.raw.endsWith('___')) {
+          html = content;
+        } else if (token.raw.startsWith('_')) {
+          html = `_${content}_`;
+        }
+
+        return html;
+      },
+    },
+    {
+      name: 'strong',
+      renderer(token) {
+        // Existing descriptions use double underscores for underline rather than bold.
+        const tag = token.raw.startsWith('__') ? 'u' : 'strong';
+
+        return `<${tag}>${this.parser.parseInline(
+          token.tokens ?? []
+        )}</${tag}>`;
+      },
+    },
+    {
+      name: 'emoji',
+      level: 'inline',
+      start: (source) => source.search(/:[a-zA-Z0-9_+-]+:/),
+      tokenizer(source) {
+        const match = /^:([a-zA-Z0-9_+-]+):/.exec(source);
+
+        if (!match) {
+          return undefined;
+        }
+
+        const [, shortcode] = match;
+
+        const html = emojiByShortcode.get(shortcode);
+
+        // Unknown shortcodes can contain URL schemes; leave them to Marked's autolinker.
+        return html === undefined
+          ? undefined
+          : { type: 'emoji', raw: match[0], html };
+      },
+      renderer(token) {
+        return token.html;
+      },
+    },
+  ],
 });
 
 /**
@@ -201,7 +270,7 @@ const _convertMarkdownStringToHtmlString = new Showdown.Converter({
 export const getHtmlStringFromMarkdownString = (content: string) => {
   return isHTMLString(content)
     ? content
-    : _convertMarkdownStringToHtmlString.makeHtml(content);
+    : markdownConverter.parser(markdownConverter.lexer(content)).trimEnd();
 };
 
 const MENTION_OR_HASHTAG_SELECTOR =
@@ -416,26 +485,20 @@ export const getTrimmedHtmlContent = (html: string, limit: number) => {
   return doc.body.innerHTML;
 };
 
-/**
- * Checks whether a block-editor HTML string represents empty content.
- * Treats null/undefined/empty strings, whitespace-only strings, and
- * single empty `<p>` tags as empty.
- */
+/** Text, mentions and embedded media count as content; layout-only markup does not. */
 export const isDescriptionContentEmpty = (content: string) => {
   if (isEmpty(content)) {
     return true;
   }
 
-  const trimmedContent = content.trim();
+  const doc = new DOMParser().parseFromString(content, 'text/html');
 
-  if (trimmedContent === '') {
-    return true;
-  }
-
-  const emptyPRegex =
-    /^[ \t\r\n]*<p(?:\s[^>]*)?>[ \t\r\n\u00A0]*<\/p>[ \t\r\n]*$/i;
-
-  return emptyPRegex.test(trimmedContent);
+  return (
+    !doc.body.textContent?.trim() &&
+    !doc.body.querySelector(
+      'img, video, audio, iframe, hr, [data-type="mention"], [data-type="file-attachment"]'
+    )
+  );
 };
 
 /**
@@ -447,6 +510,32 @@ export const getTextFromHtmlString = (description?: string): string => {
   }
 
   return description.replace(/<[^>]{1,1000}>/g, '').trim();
+};
+
+const READABLE_BLOCK_END =
+  /<\/(p|li|h[1-6]|div|pre|blockquote|tr)>|<br\s*\/?>/gi;
+
+/**
+ * The text a reader sees, one line per block, whether the value is stored as
+ * Markdown (CSV import, API) or as editor HTML. Comparing two descriptions in
+ * different formats only shows the real edit once both are reduced to this.
+ */
+export const getReadableText = (content?: string): string => {
+  if (!content) {
+    return '';
+  }
+
+  const html = getHtmlStringFromMarkdownString(content).replace(
+    READABLE_BLOCK_END,
+    (tag) => `${tag}\n`
+  );
+  const text =
+    new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+
+  return text
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n\s*/g, '\n')
+    .trim();
 };
 
 export const stripPendingUploadNodes = (html: string): string => {

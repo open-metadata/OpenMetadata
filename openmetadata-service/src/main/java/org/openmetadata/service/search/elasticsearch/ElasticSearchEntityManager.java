@@ -262,13 +262,22 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       return;
     }
 
+    deleteWithRetry(buildDeleteByFieldsRequest(indexNames, fieldAndValue));
+  }
+
+  /**
+   * A reindex can rewrite matched child docs between the scroll and the delete; with the default
+   * conflicts=abort the whole cleanup failed with 409, so the request proceeds past conflicts and
+   * {@link #deleteWithRetry} retries them.
+   */
+  DeleteByQueryRequest buildDeleteByFieldsRequest(
+      List<String> indexNames, List<Pair<String, String>> fieldAndValue) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
     for (Pair<String, String> p : fieldAndValue) {
       boolQueryBuilder.must(
           Query.of(q -> q.term(t -> t.field(p.getKey()).value(FieldValue.of(p.getValue())))));
     }
-
-    deleteWithRetry(deleteRequest(indexNames, Query.of(q -> q.bool(boolQueryBuilder.build()))));
+    return deleteRequest(indexNames, Query.of(q -> q.bool(boolQueryBuilder.build())));
   }
 
   @Override
@@ -608,7 +617,13 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       Pair<String, Map<String, Object>> updates)
       throws IOException {
     if (!isClientAvailable) {
-      LOG.error("ElasticSearch client is not available. Cannot update children for indices.");
+      throw new IOException(
+          "ElasticSearch client is not available. Cannot update children for indices.");
+    }
+    final Query query = anyOfFieldQuery(field, values);
+    final List<String> indices = indicesHoldingMatches(indexNames, query);
+    if (indices.isEmpty()) {
+      LOG.debug("No documents match {} in {}; nothing to update", values, indexNames);
       return;
     }
     Map<String, JsonData> params =
@@ -617,8 +632,8 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     UpdateByQueryRequest request =
         UpdateByQueryRequest.of(
             u ->
-                u.index(indexNames)
-                    .query(anyOfFieldQuery(field, values))
+                u.index(indices)
+                    .query(query)
                     .conflicts(Conflicts.Proceed)
                     .script(
                         s ->
@@ -627,9 +642,9 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                                 .params(params))
                     .refresh(true));
 
-    runReconciled("updateChildren", request, true);
+    runReconciled("updateChildren", request, true).requireComplete();
 
-    LOG.info("Successfully updated children in ElasticSearch for indices: {}", indexNames);
+    LOG.info("Successfully updated children in ElasticSearch for indices: {}", indices);
   }
 
   /**
@@ -675,9 +690,12 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     List<FieldValue> fieldValues = values.stream().map(FieldValue::of).toList();
     List<Query> matches = new ArrayList<>(nestedTermsQueries(nestedPaths, field, values));
     for (String path : objectPaths) {
-      matches.add(
-          Query.of(
-              q -> q.terms(t -> t.field(path + "." + field).terms(tv -> tv.value(fieldValues)))));
+      // A copy no mapping declares, such as a subdomain's parent, is mapped dynamically as text,
+      // which splits an id into tokens; its keyword sub-field holds the whole id.
+      for (String idField : List.of(path + "." + field, path + "." + field + ".keyword")) {
+        matches.add(
+            Query.of(q -> q.terms(t -> t.field(idField).terms(tv -> tv.value(fieldValues)))));
+      }
     }
     updateAnyMatchInBackground(indexNames, matches, updates);
   }
@@ -835,8 +853,26 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   public void updateByFqnPrefix(
       String indexName, String oldParentFQN, String newParentFQN, String prefixFieldCondition) {
     try {
+      // The entity itself or one under it: a bare prefix also matches a sibling whose name merely
+      // starts with the same text ("svc.raw" would match "svc.rawdata").
       Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldParentFQN)));
+          Query.of(
+              q ->
+                  q.bool(
+                      b ->
+                          b.should(
+                                  s ->
+                                      s.term(
+                                          t ->
+                                              t.field(prefixFieldCondition)
+                                                  .value(FieldValue.of(oldParentFQN))))
+                              .should(
+                                  s ->
+                                      s.prefix(
+                                          p ->
+                                              p.field(prefixFieldCondition)
+                                                  .value(oldParentFQN + Entity.SEPARATOR)))
+                              .minimumShouldMatch("1")));
 
       Map<String, JsonData> params =
           Map.of(
@@ -856,7 +892,10 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                                   .params(params))
                       .refresh(true));
 
-      runReconciled("updateByFqnPrefix", request, !newParentFQN.contains(oldParentFQN));
+      runReconciled(
+          "updateByFqnPrefix",
+          request,
+          UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldParentFQN, newParentFQN));
 
       LOG.info("Successfully propagated FQN updates for parent FQN: {}", oldParentFQN);
 
@@ -1103,28 +1142,32 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   // global alias that is one per shard of every index, so a busy node exhausts its open scroll
   // contexts and the engine retries for about a minute before failing with 429 (#37466). A size-0
   // search opens none, so it picks the indices to rewrite.
-  private List<String> indicesHoldingMatches(String indexOrAlias, Query query) throws IOException {
+  private List<String> indicesHoldingMatches(final List<String> indexNames, final Query query)
+      throws IOException {
     SearchResponse<JsonData> response =
         client.search(
             s ->
-                s.index(indexOrAlias)
+                s.index(indexNames)
                     .size(0)
                     .query(query)
                     .aggregations(
                         MATCHING_INDICES,
                         a -> a.terms(t -> t.field("_index").size(MAX_MATCHING_INDICES))),
             JsonData.class);
+    if (Boolean.TRUE.equals(response.timedOut())) {
+      throw new IOException("Search for matching indices timed out in " + indexNames);
+    }
     // A shard the search could not reach may hold a match, so the rename goes to the retry queue.
     if (response.shards().failed().intValue() > 0) {
       throw new IOException(
           "Search for the indices tagged in '%s' failed on %s shards"
-              .formatted(indexOrAlias, response.shards().failed()));
+              .formatted(indexNames, response.shards().failed()));
     }
     final List<String> indices =
         response.aggregations().get(MATCHING_INDICES).sterms().buckets().array().stream()
             .map(bucket -> bucket.key().stringValue())
             .toList();
-    return indices.size() < MAX_MATCHING_INDICES ? indices : List.of(indexOrAlias);
+    return indices.size() < MAX_MATCHING_INDICES ? indices : List.copyOf(indexNames);
   }
 
   @Override
@@ -1142,7 +1185,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
       List<String> indices =
           indicesHoldingMatches(
-              Entity.getSearchRepository().getIndexOrAliasName(indexName), prefixQuery);
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(indexName)), prefixQuery);
       if (indices.isEmpty()) {
         LOG.info("No search documents are tagged under {}; nothing to rewrite", oldFqnPrefix);
         return;

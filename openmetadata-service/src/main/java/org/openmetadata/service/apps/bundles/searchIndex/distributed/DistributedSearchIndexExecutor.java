@@ -1386,12 +1386,12 @@ public class DistributedSearchIndexExecutor {
       return false;
     }
 
-    EntityReindexContext entityContext =
-        EntityReindexContextMapper.fromStagedContext(stagedIndexContext, entityType);
-    if (entityContext.getStagedIndex() == null) {
+    if (stagedIndexContext.getStagedIndex(entityType).isEmpty()) {
       LOG.debug("No staged index for entity '{}', skipping promotion", entityType);
       return true;
     }
+    EntityReindexContext entityContext =
+        EntityReindexContextMapper.fromStagedContext(stagedIndexContext, entityType);
 
     boolean promoted = false;
     try {
