@@ -1002,6 +1002,26 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     memorySourceLifecycle().releaseExtractedMemories(pageId, KNOWLEDGE_PAGE_ENTITY);
   }
 
+  /**
+   * A page delete is always permanent (a page has no deleted field), so it always releases its
+   * memories, but a memory a person decided (its release was refused) keeps its source edge until
+   * cleanup() runs. Capture such memories while that edge stands, and reindex them once cleanup has
+   * committed, so the search document no longer names the deleted page. A refresh inside {@link
+   * #hardDeleteAdditionalChildren} would re-embed the page before the edge is gone.
+   */
+  @Override
+  protected Runnable preparePostDeleteCleanup(List<Page> pages) {
+    List<Runnable> reindexRefused =
+        pages.stream()
+            .map(
+                page ->
+                    memorySourceLifecycle()
+                        .reindexRefusedMemoriesAfterSourceDelete(
+                            page.getId(), KNOWLEDGE_PAGE_ENTITY))
+            .toList();
+    return () -> reindexRefused.forEach(Runnable::run);
+  }
+
   private MemorySourceLifecycle memorySourceLifecycle() {
     return new MemorySourceLifecycle(
         (ContextMemoryRepository) Entity.getEntityRepository(Entity.CONTEXT_MEMORY));
