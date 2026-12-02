@@ -97,6 +97,7 @@ import org.openmetadata.service.monitoring.IngestionProgressTracker.ProgressStat
 import org.openmetadata.service.monitoring.IngestionProgressTracker.ServiceProgressSnapshot;
 import org.openmetadata.service.monitoring.ServiceProgressStreamer;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
+import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 import org.openmetadata.service.resources.services.ingestionpipelines.ProgressSseManager;
 import org.openmetadata.service.secrets.DBSecretsManager;
 import org.openmetadata.service.secrets.SecretMapOwnership;
@@ -187,6 +188,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * authorization, the domain filter and cursor validation shared with the normal list, so the two
    * orderings cannot drift (collate#3919).
    */
+  /** As a change event recorded from a response: ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots */
+  @Override
+  protected IngestionPipeline forChangeEvent(IngestionPipeline entity) {
+    return IngestionPipelineSecrets.withoutApplicationConfig(entity);
+  }
+
   @Override
   public ResultList<IngestionPipeline> listAfter(
       UriInfo uriInfo, Fields fields, ListFilter filter, int limitParam, String after) {

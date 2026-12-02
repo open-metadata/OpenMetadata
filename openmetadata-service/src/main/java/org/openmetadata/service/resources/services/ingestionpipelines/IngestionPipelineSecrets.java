@@ -14,9 +14,14 @@
 package org.openmetadata.service.resources.services.ingestionpipelines;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.secrets.SecretsManager;
@@ -35,6 +40,9 @@ import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
  */
 public final class IngestionPipelineSecrets {
 
+  private static final List<String> APPLICATION_CONFIG_FIELDS =
+      List.of("appConfig", "appPrivateConfig");
+
   private IngestionPipelineSecrets() {}
 
   /**
@@ -48,6 +56,7 @@ public final class IngestionPipelineSecrets {
       IngestionPipeline ingestionPipeline,
       boolean forceNotMask) {
     SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
+    boolean masked = authorizer.shouldMaskPasswords(securityContext) && !forceNotMask;
     try {
       authorizer.authorize(
           securityContext,
@@ -56,12 +65,89 @@ public final class IngestionPipelineSecrets {
     } catch (AuthorizationException e) {
       ingestionPipeline.getSourceConfig().setConfig(null);
     }
+    if (masked) {
+      removeApplicationConfig(ingestionPipeline);
+    }
     secretsManager.decryptIngestionPipeline(ingestionPipeline);
     setOpenMetadataServerConnection(config, ingestionPipeline, forceNotMask, secretsManager);
 
-    if (authorizer.shouldMaskPasswords(securityContext) && !forceNotMask) {
+    if (masked) {
       EntityMaskerFactory.getEntityMasker().maskIngestionPipeline(ingestionPipeline);
     }
+  }
+
+  /**
+   * The application configuration of {@code ingestionPipeline} as a caller of {@code
+   * securityContext} reads it: kept for a bot, left out for anyone else. For a response that returns
+   * the pipeline as stored, without {@link #decryptOrNullify}.
+   */
+  public static IngestionPipeline forCaller(
+      Authorizer authorizer, SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
+    if (authorizer.shouldMaskPasswords(securityContext)) {
+      removeApplicationConfig(ingestionPipeline);
+    }
+    return ingestionPipeline;
+  }
+
+  /**
+   * Leaves out an application pipeline's {@code appConfig} and {@code appPrivateConfig}. The app
+   * reads them with its bot, and people read and edit an app's configuration on the App entity.
+   * ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots
+   */
+  public static void removeApplicationConfig(IngestionPipeline ingestionPipeline) {
+    if (isApplicationPipeline(ingestionPipeline)) {
+      Map<String, Object> config = configOf(ingestionPipeline);
+      APPLICATION_CONFIG_FIELDS.forEach(config::remove);
+      ingestionPipeline.getSourceConfig().setConfig(config);
+    }
+  }
+
+  /**
+   * {@code ingestionPipeline} as a change event records it, whoever made the change: an application
+   * pipeline is copied without its application configuration, since admins and alert destinations
+   * read change events. Any other pipeline is returned as it is.
+   */
+  public static IngestionPipeline withoutApplicationConfig(IngestionPipeline ingestionPipeline) {
+    return isApplicationPipeline(ingestionPipeline)
+        ? copyWithoutApplicationConfig(ingestionPipeline)
+        : ingestionPipeline;
+  }
+
+  private static IngestionPipeline copyWithoutApplicationConfig(
+      IngestionPipeline ingestionPipeline) {
+    IngestionPipeline copy = JsonUtils.deepCopy(ingestionPipeline, IngestionPipeline.class);
+    removeApplicationConfig(copy);
+    return copy;
+  }
+
+  /**
+   * A write that leaves out an application pipeline's {@code appConfig} or {@code
+   * appPrivateConfig} keeps the stored one, so a pipeline read without them and sent back unchanged
+   * keeps its app's configuration.
+   */
+  public static void keepStoredApplicationConfig(
+      IngestionPipeline ingestionPipeline, IngestionPipeline storedIngestionPipeline) {
+    if (isApplicationPipeline(ingestionPipeline)
+        && isApplicationPipeline(storedIngestionPipeline)) {
+      Map<String, Object> incoming = configOf(ingestionPipeline);
+      Map<String, Object> stored = configOf(storedIngestionPipeline);
+      APPLICATION_CONFIG_FIELDS.stream()
+          .filter(field -> incoming.get(field) == null && stored.get(field) != null)
+          .forEach(field -> incoming.put(field, stored.get(field)));
+      ingestionPipeline.getSourceConfig().setConfig(incoming);
+    }
+  }
+
+  private static boolean isApplicationPipeline(IngestionPipeline ingestionPipeline) {
+    return ingestionPipeline != null
+        && PipelineType.APPLICATION.equals(ingestionPipeline.getPipelineType())
+        && ingestionPipeline.getSourceConfig() != null
+        && ingestionPipeline.getSourceConfig().getConfig() != null;
+  }
+
+  /** A copy of the source config as a map, whatever keys a stored pipeline carries. */
+  private static Map<String, Object> configOf(IngestionPipeline ingestionPipeline) {
+    return new LinkedHashMap<>(JsonUtils.getMap(ingestionPipeline.getSourceConfig().getConfig()));
   }
 
   /**

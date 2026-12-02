@@ -1,7 +1,7 @@
 # MCP responses mask stored credentials for every caller, and patch_entity does not reach a service's connection
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-20 (initial) · v2 2026-12-01 (service connection visibility)
+- **Revisions:** v1 2026-10-20 (initial) · v2 2026-12-01 (service connection visibility) · v3 2026-12-02 (application pipeline configuration)
 - **Deciders:** Vishnu Jain
 - **Guard:** `McpResponseUtilsTest`, `PatchEntityToolTest#execute_rejectsPatchesThatReachAServiceConnection`
 - **Related:** #34566
@@ -40,3 +40,9 @@ MCP entity details return a service's `connection` only to callers with `EDIT_AL
 using the permission check shared with REST. Other callers read the service without its connection.
 A permitted connection still has its password fields masked, including for bots, as required above.
 See ADR:2026-10-26-service-connection-visibility-follows-edit-permission.
+
+## Amendment 2026-12-02: application pipeline configuration
+
+An application pipeline's `appConfig` and `appPrivateConfig` are left out of MCP responses for every
+caller, bots included, after its source config is masked. See
+ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots.

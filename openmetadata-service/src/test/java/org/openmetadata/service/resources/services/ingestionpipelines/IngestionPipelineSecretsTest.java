@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,13 +35,16 @@ import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
+import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
@@ -123,5 +127,138 @@ class IngestionPipelineSecretsTest {
 
     assertNull(pipeline.getOpenMetadataServerConnection());
     assertTrue(builderArguments.isEmpty());
+  }
+
+  private static IngestionPipeline applicationPipeline(Object appConfig, Object privateConfig) {
+    return storedPipeline()
+        .withPipelineType(PipelineType.APPLICATION)
+        .withSourceConfig(
+            new SourceConfig()
+                .withConfig(
+                    new ApplicationPipeline()
+                        .withSourcePythonClass("exporter.App")
+                        .withAppConfig(appConfig)
+                        .withAppPrivateConfig(privateConfig)));
+  }
+
+  private static ApplicationPipeline config(IngestionPipeline pipeline) {
+    return JsonUtils.convertValue(
+        pipeline.getSourceConfig().getConfig(), ApplicationPipeline.class);
+  }
+
+  @Test
+  void aResponseToAPersonLeavesOutTheApplicationConfig() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext person = mock(SecurityContext.class);
+    when(authorizer.shouldMaskPasswords(person)).thenReturn(true);
+    IngestionPipeline pipeline =
+        applicationPipeline(Map.of("type", "MetadataExporter"), Map.of("token", "t"));
+    EntityMaskerFactory.createEntityMasker();
+
+    IngestionPipelineSecrets.decryptOrNullify(authorizer, person, config, pipeline, false);
+
+    assertNull(config(pipeline).getAppConfig());
+    assertNull(config(pipeline).getAppPrivateConfig());
+    assertEquals("exporter.App", config(pipeline).getSourcePythonClass());
+  }
+
+  @Test
+  void aBotAndADeployKeepTheApplicationConfig() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext bot = mock(SecurityContext.class);
+    SecurityContext person = mock(SecurityContext.class);
+    when(authorizer.shouldMaskPasswords(person)).thenReturn(true);
+    IngestionPipeline forBot = applicationPipeline(Map.of("type", "Exporter"), Map.of("k", "v"));
+    IngestionPipeline forDeploy = applicationPipeline(Map.of("type", "Exporter"), Map.of("k", "v"));
+
+    IngestionPipelineSecrets.decryptOrNullify(authorizer, bot, config, forBot, false);
+    IngestionPipelineSecrets.decryptOrNullify(authorizer, person, config, forDeploy, true);
+
+    for (IngestionPipeline pipeline : List.of(forBot, forDeploy)) {
+      assertEquals(Map.of("type", "Exporter"), config(pipeline).getAppConfig());
+      assertEquals(Map.of("k", "v"), config(pipeline).getAppPrivateConfig());
+    }
+  }
+
+  @Test
+  void forCallerLeavesOutTheApplicationConfigForAPersonOnly() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext person = mock(SecurityContext.class);
+    when(authorizer.shouldMaskPasswords(person)).thenReturn(true);
+
+    IngestionPipeline toPerson =
+        IngestionPipelineSecrets.forCaller(
+            authorizer, person, applicationPipeline(Map.of("a", "b"), Map.of("c", "d")));
+    IngestionPipeline toBot =
+        IngestionPipelineSecrets.forCaller(
+            authorizer,
+            mock(SecurityContext.class),
+            applicationPipeline(Map.of("a", "b"), Map.of("c", "d")));
+
+    assertNull(config(toPerson).getAppConfig());
+    assertNull(config(toPerson).getAppPrivateConfig());
+    assertEquals(Map.of("a", "b"), config(toBot).getAppConfig());
+  }
+
+  @Test
+  void otherPipelinesAreLeftAsTheyAre() {
+    IngestionPipeline lineage = storedPipeline();
+    SourceConfig sourceConfig = lineage.getSourceConfig();
+
+    IngestionPipelineSecrets.removeApplicationConfig(lineage);
+    IngestionPipelineSecrets.removeApplicationConfig(
+        storedPipeline().withPipelineType(PipelineType.APPLICATION));
+
+    assertSame(sourceConfig, lineage.getSourceConfig());
+    assertNull(sourceConfig.getConfig());
+  }
+
+  @Test
+  void aStoredConfigWithKeysOutsideTheSchemaIsReadToo() {
+    IngestionPipeline pipeline =
+        storedPipeline()
+            .withPipelineType(PipelineType.APPLICATION)
+            .withSourceConfig(
+                new SourceConfig()
+                    .withConfig(
+                        Map.of(
+                            "type", "Application",
+                            "appConfig", Map.of("a", "b"),
+                            "legacyField", "kept")));
+
+    IngestionPipelineSecrets.removeApplicationConfig(pipeline);
+
+    assertEquals(
+        Map.of("type", "Application", "legacyField", "kept"),
+        pipeline.getSourceConfig().getConfig());
+  }
+
+  @Test
+  void aChangeEventRecordsACopyWithoutTheApplicationConfig() {
+    IngestionPipeline pipeline = applicationPipeline(Map.of("a", "b"), Map.of("c", "d"));
+    IngestionPipeline lineage = storedPipeline();
+
+    IngestionPipeline recorded = IngestionPipelineSecrets.withoutApplicationConfig(pipeline);
+
+    assertNull(config(recorded).getAppConfig());
+    assertNull(config(recorded).getAppPrivateConfig());
+    assertEquals(Map.of("a", "b"), config(pipeline).getAppConfig());
+    assertSame(lineage, IngestionPipelineSecrets.withoutApplicationConfig(lineage));
+  }
+
+  @Test
+  void aWriteWithoutTheApplicationConfigKeepsTheStoredOne() {
+    IngestionPipeline stored = applicationPipeline(Map.of("a", "stored"), Map.of("p", "stored"));
+    IngestionPipeline omitted = applicationPipeline(null, null);
+    IngestionPipeline replaced = applicationPipeline(Map.of("a", "new"), null);
+
+    IngestionPipelineSecrets.keepStoredApplicationConfig(omitted, stored);
+    IngestionPipelineSecrets.keepStoredApplicationConfig(replaced, stored);
+    IngestionPipelineSecrets.keepStoredApplicationConfig(replaced, null);
+
+    assertEquals(Map.of("a", "stored"), config(omitted).getAppConfig());
+    assertEquals(Map.of("p", "stored"), config(omitted).getAppPrivateConfig());
+    assertEquals(Map.of("a", "new"), config(replaced).getAppConfig());
+    assertEquals(Map.of("p", "stored"), config(replaced).getAppPrivateConfig());
   }
 }

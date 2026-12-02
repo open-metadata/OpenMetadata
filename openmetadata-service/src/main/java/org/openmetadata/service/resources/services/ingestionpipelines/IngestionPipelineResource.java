@@ -1067,7 +1067,7 @@ public class IngestionPipelineResource
     ForcedDeleteResult result = repository.forceDelete(userName, id);
     limits.invalidateCache(entityType);
     addHref(uriInfo, result.response().entity());
-    return toForceDeleteResponse(result);
+    return withRedactedEntity(toForceDeleteResponse(result), forCaller(securityContext));
   }
 
   private void authorizeForceDelete(SecurityContext securityContext, UUID id) {
@@ -1429,7 +1429,9 @@ public class IngestionPipelineResource
     // triggeredBy is an audit field recorded from the trigger request itself; whoever reports
     // run progress must not be able to set it or change it.
     pipelineStatus.setTriggeredBy(null);
-    return repository.addPipelineStatus(uriInfo, fqn, pipelineStatus).toResponse();
+    return withRedactedEntity(
+        repository.addPipelineStatus(uriInfo, fqn, pipelineStatus).toResponse(),
+        forCaller(securityContext));
   }
 
   @GET
@@ -1565,7 +1567,7 @@ public class IngestionPipelineResource
     OperationContext operationContext = new OperationContext(entityType, MetadataOperation.DELETE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     IngestionPipeline ingestionPipeline = repository.deletePipelineStatus(id);
-    return addHref(uriInfo, ingestionPipeline);
+    return addHref(uriInfo, forCaller(securityContext).apply(ingestionPipeline));
   }
 
   /**
@@ -1581,6 +1583,8 @@ public class IngestionPipelineResource
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
           ingestionPipeline, originalIngestionPipeline);
     }
+    IngestionPipelineSecrets.keepStoredApplicationConfig(
+        ingestionPipeline, originalIngestionPipeline);
     EntityMaskerFactory.getEntityMasker()
         .unmaskIngestionPipeline(ingestionPipeline, originalIngestionPipeline);
   }
@@ -1737,6 +1741,42 @@ public class IngestionPipelineResource
   protected Optional<UnaryOperator<IngestionPipeline>> snapshotRedaction(
       SecurityContext securityContext) {
     return Optional.of(pipeline -> masked(securityContext, pipeline));
+  }
+
+  /** For a response that carries the pipeline as stored rather than as a read returns it. */
+  private UnaryOperator<IngestionPipeline> forCaller(SecurityContext securityContext) {
+    return pipeline -> IngestionPipelineSecrets.forCaller(authorizer, securityContext, pipeline);
+  }
+
+  @Override
+  public Response delete(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      UUID id,
+      boolean recursive,
+      boolean hardDelete) {
+    return withRedactedEntity(
+        super.delete(uriInfo, securityContext, id, recursive, hardDelete),
+        forCaller(securityContext));
+  }
+
+  @Override
+  public Response deleteByName(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      String name,
+      boolean recursive,
+      boolean hardDelete) {
+    return withRedactedEntity(
+        super.deleteByName(uriInfo, securityContext, name, recursive, hardDelete),
+        forCaller(securityContext));
+  }
+
+  @Override
+  public Response restoreEntity(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id, boolean async) {
+    return withRedactedEntity(
+        super.restoreEntity(uriInfo, securityContext, id, async), forCaller(securityContext));
   }
 
   @Override
