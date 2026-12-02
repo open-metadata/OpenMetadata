@@ -1356,6 +1356,7 @@
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/DataContract/**",
         "openmetadata-ui/src/main/resources/ui/src/utils/DataContract/**",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/governance/dataContract/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/DataContractRedirectPage/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/contractAPI.ts",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/DataContractRepository.java"
@@ -1746,6 +1747,14 @@
         "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
+    },
+    {
+      "_comment": "The asset health widget's data hook on the table page; its spec reads the widget's rows.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/DataAssets/AssetHealthWidget/**"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Pages/AssetHealthWidget.spec.ts"]
     },
     {
       "_comment": "The header info builders and ExtraInfoLabel render the metadata row on every entity page header. Entity.spec.ts checks that row per entity type; the two life cycle specs read its Created Time and Updated at source fields.",
