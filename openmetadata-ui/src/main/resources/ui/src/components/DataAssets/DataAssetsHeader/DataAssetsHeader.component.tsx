@@ -87,6 +87,7 @@ import {
   getDataAssetsHeaderInfo,
   getSourceUpdatedAtProperty,
 } from '../../../utils/DataAssetsHeader.utils';
+import { saveDomainViaApi } from '../../../utils/DomainSyncUtils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
@@ -98,7 +99,6 @@ import { getEntityTypeFromServiceCategory } from '../../../utils/ServicePureUtil
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import tableClassBase from '../../../utils/TableClassBase';
-import { saveDomainViaApi } from '../../../utils/DomainSyncUtils';
 import { getTierTags } from '../../../utils/TablePureUtils';
 import { getTagName, getTagRedirectLink } from '../../../utils/TagsPureUtils';
 import { getTagTooltip } from '../../../utils/TagsUtils';
@@ -112,7 +112,6 @@ import ManageButton from '../../common/EntityPageInfos/ManageButton/ManageButton
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import { getGlossaryHomeCrumb } from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.utils';
 import TitleBreadcrumbSkeleton from '../../common/Skeleton/BreadCrumb/TitleBreadcrumbSkeleton.component';
-import { AssetsUnion } from '../AssetsSelectionModal/AssetSelectionModal.interface';
 import RetentionPeriod, {
   formatRetentionPeriod,
 } from '../../Database/RetentionPeriod/RetentionPeriod.component';
@@ -125,6 +124,7 @@ import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicato
 import SuggestionsAlert from '../../Suggestions/SuggestionsAlert/SuggestionsAlert';
 import { useSuggestionsContext } from '../../Suggestions/SuggestionsProvider/SuggestionsProvider';
 import { TagChipTooltip } from '../../Tag/TagChipTooltip/TagChipTooltip';
+import { AssetsUnion } from '../AssetsSelectionModal/AssetSelectionModal.interface';
 import EntityHeaderProperties from '../EntityHeaderProperties/EntityHeaderProperties';
 import { HeaderProperty } from '../EntityHeaderProperties/EntityHeaderProperties.types';
 import './data-asset-header.less';
