@@ -43,6 +43,7 @@
     "./ui-pr-recording",
     "./vendor",
     "./verification",
+    "./writing-browser-tests",
     "./writing-playwright-tests"
   ],
   "commands": []
