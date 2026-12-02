@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
@@ -37,6 +38,7 @@ import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.domains.DataProductPortsView;
+import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Dashboard;
@@ -57,9 +59,11 @@ import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -68,10 +72,12 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for DataProduct entity operations.
@@ -655,6 +661,365 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     assertEquals(ApiStatus.SUCCESS, removeResult.getStatus());
     assertEquals(2, removeResult.getNumberOfRowsProcessed());
     assertEquals(2, removeResult.getNumberOfRowsPassed());
+  }
+
+  @Test
+  void test_subdomainAssetJoinsParentDomainDataProduct(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_tree");
+    Domain retail = createSubDomain(ns, "retail", createSubDomain(ns, "emea", sales));
+    Domain salesOps =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(sales.getName() + "ops")
+                    .withDescription("Root domain sharing the parent's name prefix")
+                    .withDomainType(DomainType.AGGREGATE));
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_tree"))
+                .withDescription("Data product of the parent domain")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table retailTable = createTestTable(ns, "retail_table", retail);
+    Table salesOpsTable = createTestTable(ns, "sales_ops_table", salesOps);
+
+    BulkOperationResult added =
+        bulkAddAssetsWithResult(
+            product.getFullyQualifiedName(),
+            new BulkAssets().withAssets(List.of(retailTable.getEntityReference())));
+    assertEquals(ApiStatus.SUCCESS, added.getStatus());
+    Table stored =
+        SdkClients.adminClient().tables().get(retailTable.getId().toString(), "dataProducts");
+    assertTrue(hasDataProduct(stored.getDataProducts(), product.getId()));
+    stored.setDescription("edited while holding a parent-domain data product");
+    SdkClients.adminClient().tables().update(stored.getId().toString(), stored);
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            bulkAddAssetsWithResult(
+                product.getFullyQualifiedName(),
+                new BulkAssets().withAssets(List.of(salesOpsTable.getEntityReference()))),
+        "A domain whose name only shares the parent's prefix is not a subdomain");
+  }
+
+  @Test
+  void test_domainChangeRehomesSubdomainAssets(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_move");
+    Domain emea = createSubDomain(ns, "emea_move", sales);
+    Domain marketing = createTestDomain(ns, "marketing_move");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_move"))
+                .withDescription("Data product whose domain will move")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table emeaTable = createTestTable(ns, "emea_table", emea);
+    var emeaSchema = createSchemaWithDomain(ns, "emea_move_schema", emea);
+    Table inheritingTable = createChildTable(ns, "emea_move_child", emeaSchema, null);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets()
+            .withAssets(
+                List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
+    Awaitility.await("inheriting asset indexed under the subdomain")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(() -> assertTrue(domainAssetsContain(emea, inheritingTable.getId())));
+
+    moveDataProductDomain(product, marketing);
+
+    Awaitility.await("inheriting asset re-indexed out of the old subdomain")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertFalse(domainAssetsContain(emea, inheritingTable.getId()));
+              assertTrue(domainAssetsContain(marketing, inheritingTable.getId()));
+            });
+
+    Table moved =
+        SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
+    assertEquals(
+        List.of(marketing.getId()),
+        listOrEmpty(moved.getDomains()).stream().map(EntityReference::getId).toList(),
+        "A subdomain asset must leave the old domain's subtree, not gain a second domain");
+    moved.setDescription("edited after its data product moved domain");
+    SdkClients.adminClient().tables().update(moved.getId().toString(), moved);
+  }
+
+  @Test
+  void test_domainWideningKeepsCoveredSubdomainAssets(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_widen");
+    Domain emea = createSubDomain(ns, "emea_widen", sales);
+    Domain retail = createSubDomain(ns, "retail_widen", emea);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_emea_widen"))
+                .withDescription("Data product widened to its parent domain")
+                .withDomains(List.of(emea.getFullyQualifiedName())));
+    Table retailTable = createTestTable(ns, "retail_widen_table", retail);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(retailTable.getEntityReference())));
+
+    moveDataProductDomain(product, sales);
+
+    Table kept =
+        SdkClients.adminClient()
+            .tables()
+            .get(retailTable.getId().toString(), "domains,dataProducts");
+    assertEquals(
+        List.of(retail.getId()),
+        listOrEmpty(kept.getDomains()).stream().map(EntityReference::getId).toList(),
+        "An asset in a subdomain the new domain still covers keeps its own domain");
+    assertTrue(hasDataProduct(kept.getDataProducts(), product.getId()));
+
+    var retailSchema = createSchemaWithDomain(ns, "retail_widen_schema", retail);
+    Table inheritingTable = createChildTable(ns, "retail_widen_child", retailSchema, null);
+    moveDataProductDomain(product, emea);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(inheritingTable.getEntityReference())));
+
+    moveDataProductDomain(product, sales);
+
+    Table inheritor =
+        SdkClients.adminClient()
+            .tables()
+            .get(inheritingTable.getId().toString(), "domains,dataProducts");
+    assertEquals(
+        List.of(retail.getId()),
+        listOrEmpty(inheritor.getDomains()).stream().map(EntityReference::getId).toList(),
+        "An asset inheriting a covered subdomain keeps inheriting it rather than being pinned");
+    assertTrue(
+        listOrEmpty(inheritor.getDomains()).stream()
+            .allMatch(domain -> Boolean.TRUE.equals(domain.getInherited())));
+  }
+
+  @Test
+  void test_domainMoveKeepsParentDomainLineageOfAnotherAsset(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_lineage");
+    Domain emea = createSubDomain(ns, "emea_lineage", sales);
+    Domain target = createTestDomain(ns, "target_lineage");
+    Domain marketing = createTestDomain(ns, "marketing_lineage");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_lineage"))
+                .withDescription("Data product whose subdomain asset moves away")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table salesTable = createTestTable(ns, "sales_lineage_table", sales);
+    Table emeaTable = createTestTable(ns, "emea_lineage_table", emea);
+    Table targetTable = createTestTable(ns, "target_lineage_table", target);
+    addTableLineage(salesTable, targetTable);
+    addTableLineage(emeaTable, targetTable);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    moveDataProductDomain(product, marketing);
+
+    assertNotNull(
+        domainLineage(sales, target),
+        "Moving a subdomain asset must not drop the parent domain edge another asset supports");
+    assertNull(domainLineage(emea, target));
+  }
+
+  private void addTableLineage(Table from, Table to) {
+    SdkClients.adminClient()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(from.getEntityReference())
+                        .withToEntity(to.getEntityReference())));
+  }
+
+  private static Object domainLineage(Domain from, Domain to) {
+    return Entity.getCollectionDAO()
+        .relationshipDAO()
+        .getRecord(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal());
+  }
+
+  @Test
+  void test_domainPageMoveWithinSubtreeKeepsDataProduct(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_page");
+    Domain emea = createSubDomain(ns, "emea_page", sales);
+    Domain retail = createSubDomain(ns, "retail_page", emea);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_page"))
+                .withDescription("Data product of the top domain")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table retailTable = createTestTable(ns, "retail_page_table", retail);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(retailTable.getEntityReference())));
+
+    BulkOperationResult moved =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/domains/" + emea.getFullyQualifiedName() + "/assets/add",
+                new BulkAssets().withAssets(List.of(retailTable.getEntityReference())),
+                BulkOperationResult.class);
+    assertEquals(ApiStatus.SUCCESS, moved.getStatus());
+
+    Table stored =
+        SdkClients.adminClient()
+            .tables()
+            .get(retailTable.getId().toString(), "domains,dataProducts");
+    assertTrue(
+        listOrEmpty(stored.getDomains()).stream().anyMatch(d -> d.getId().equals(emea.getId())));
+    assertTrue(
+        hasDataProduct(stored.getDataProducts(), product.getId()),
+        "Moving an asset within the data product's domain subtree must keep the data product");
+  }
+
+  @Test
+  void test_hardDeletingSubdomainDetachesParentDomainDataProduct(TestNamespace ns)
+      throws Exception {
+    Domain sales = createTestDomain(ns, "sales_delete");
+    Domain emea = createSubDomain(ns, "emea_delete", sales);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_delete"))
+                .withDescription("Data product of the surviving parent domain")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table emeaTable = createTestTable(ns, "emea_delete_table", emea);
+    var emeaSchema = createSchemaWithDomain(ns, "emea_delete_schema", emea);
+    Table inheritingTable = createChildTable(ns, "emea_delete_child", emeaSchema, null);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets()
+            .withAssets(
+                List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
+
+    SdkClients.adminClient()
+        .domains()
+        .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    Table orphan =
+        SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
+    assertFalse(
+        hasDataProduct(orphan.getDataProducts(), product.getId()),
+        "An asset left without a domain must not keep a data product it can no longer match");
+    orphan.setDescription("edited after its subdomain was deleted");
+    SdkClients.adminClient().tables().update(orphan.getId().toString(), orphan);
+
+    Table inheritor =
+        SdkClients.adminClient()
+            .tables()
+            .get(inheritingTable.getId().toString(), "domains,dataProducts");
+    assertFalse(
+        hasDataProduct(inheritor.getDataProducts(), product.getId()),
+        "A descendant that inherited the deleted subdomain must lose the data product too");
+    inheritor.setDescription("edited after its inherited subdomain was deleted");
+    SdkClients.adminClient().tables().update(inheritor.getId().toString(), inheritor);
+  }
+
+  @Test
+  void test_hardDeletingSubdomainKeepsDataProductTheContainerStillMatches(TestNamespace ns)
+      throws Exception {
+    Domain sales = createTestDomain(ns, "sales_fallback");
+    Domain emea = createSubDomain(ns, "emea_fallback", sales);
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_fallback"))
+                .withDescription("Data product the asset still matches through its schema")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    var salesSchema = createSchemaWithDomain(ns, "sales_fallback_schema", sales);
+    Table emeaTable = createChildTable(ns, "emea_fallback_table", salesSchema, emea);
+    bulkAddAssets(
+        product.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(emeaTable.getEntityReference())));
+
+    SdkClients.adminClient()
+        .domains()
+        .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    Table inheritor =
+        SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
+    assertTrue(
+        hasDataProduct(inheritor.getDataProducts(), product.getId()),
+        "An asset that now inherits the data product's domain from its schema keeps it");
+  }
+
+  @Test
+  void test_forgedDomainFqnCannotBypassTheDomainRule(TestNamespace ns) throws Exception {
+    Domain sales = createTestDomain(ns, "sales_forged");
+    Domain salesOps = createTestDomain(ns, "sales_forged_ops");
+    DataProduct product =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_sales_forged"))
+                .withDescription("Data product a forged FQN must not reach")
+                .withDomains(List.of(sales.getFullyQualifiedName())));
+    Table opsTable = createTestTable(ns, "ops_forged_table", salesOps);
+
+    Table forged =
+        SdkClients.adminClient().tables().get(opsTable.getId().toString(), "domains,dataProducts");
+    forged.setDomains(
+        List.of(
+            new EntityReference()
+                .withId(salesOps.getId())
+                .withType("domain")
+                .withFullyQualifiedName(sales.getFullyQualifiedName() + ".forged")));
+    forged.setDataProducts(List.of(product.getEntityReference()));
+
+    // The rule must judge the asset's domain by its stored FQN, not the one in the request.
+    // The SDK wraps the 400 from update() in a generic OpenMetadataException.
+    OpenMetadataException rejected =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
+    assertTrue(
+        rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
+    assertFalse(
+        hasDataProduct(
+            SdkClients.adminClient()
+                .tables()
+                .get(opsTable.getId().toString(), "dataProducts")
+                .getDataProducts(),
+            product.getId()));
+  }
+
+  private boolean domainAssetsContain(Domain domain, UUID assetId) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/domains/" + domain.getId() + "/assets?limit=100&offset=0",
+                null,
+                RequestOptions.builder().build());
+    return response.contains("\"id\":\"" + assetId + "\"");
+  }
+
+  private Domain createSubDomain(TestNamespace ns, String suffix, Domain parent) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(suffix))
+                .withDescription("Test subdomain " + suffix)
+                .withDomainType(DomainType.AGGREGATE)
+                .withParent(parent.getFullyQualifiedName()));
+  }
+
+  private void moveDataProductDomain(DataProduct dataProduct, Domain targetDomain) {
+    DataProduct current =
+        SdkClients.adminClient().dataProducts().get(dataProduct.getId().toString(), "domains");
+    current.setDomains(List.of(targetDomain.getEntityReference()));
+    SdkClients.adminClient().dataProducts().update(current.getId().toString(), current);
   }
 
   @Test

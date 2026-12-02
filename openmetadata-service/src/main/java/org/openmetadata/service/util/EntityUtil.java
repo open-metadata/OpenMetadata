@@ -1146,6 +1146,20 @@ public final class EntityUtil {
     }
   }
 
+  /** Comma-separated ids of {@code domain} and of every domain nested under it. */
+  public static String domainAndSubDomainIds(EntityReference domain) {
+    String fqn = domain.getFullyQualifiedName();
+    if (nullOrEmpty(fqn)) {
+      return domain.getId().toString();
+    }
+    String fqnHash = FullyQualifiedName.buildHash(fqn);
+    List<String> ids =
+        Entity.getCollectionDAO()
+            .domainDAO()
+            .listSubtreeIds(fqnHash, fqnHash + Entity.SEPARATOR + "%");
+    return ids.isEmpty() ? domain.getId().toString() : String.join(",", ids);
+  }
+
   /**
    * Restricts a Domain listing to the user's own domains and their sub-domains when the user is
    * domain-restricted (holds {@code DomainOnlyAccessRole}). Domains are not themselves tagged with a

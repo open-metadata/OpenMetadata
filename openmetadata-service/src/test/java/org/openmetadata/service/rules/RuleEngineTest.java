@@ -4,14 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.Answers;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.configuration.EntityRulesSettings;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -22,7 +27,9 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.DataContractRepository;
+import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 
@@ -269,6 +276,54 @@ class RuleEngineTest {
       entity.when(Entity::getCollectionDAO).thenReturn(collectionDao);
 
       assertEquals(true, RuleEngine.getInstance().apply(DATA_PRODUCT_DOMAIN_RULE, facts));
+    }
+  }
+
+  @Test
+  void assetInASubdomainOfTheDataProductDomainSatisfiesTheDomainRule() {
+    EntityReference parent = domainRef("Sales");
+    EntityReference grandchild = domainRef("Sales.Emea.Retail");
+    EntityReference prefixSibling = domainRef("SalesOps");
+
+    assertEquals(true, applyDomainRule(parent, grandchild, parent, grandchild, prefixSibling));
+    assertEquals(false, applyDomainRule(parent, prefixSibling, parent, grandchild, prefixSibling));
+    assertEquals(false, applyDomainRule(grandchild, parent, parent, grandchild, prefixSibling));
+
+    EntityReference forgedSibling =
+        domainRef("Sales.forged").withId(prefixSibling.getId()).withName(prefixSibling.getName());
+    assertEquals(
+        false,
+        applyDomainRule(parent, forgedSibling, parent, grandchild, prefixSibling),
+        "The asset's domain FQN from the request is not trusted; the stored one is used");
+  }
+
+  private static EntityReference domainRef(String fqn) {
+    return ref(Entity.DOMAIN).withFullyQualifiedName(fqn);
+  }
+
+  /** Apply the rule to an asset in {@code assetDomain} holding a data product in {@code dpDomain}. */
+  private static Object applyDomainRule(
+      EntityReference dpDomain, EntityReference assetDomain, EntityReference... knownDomains) {
+    EntityReference dataProduct = ref(Entity.DATA_PRODUCT);
+    Map<UUID, EntityReference> domainsById = new HashMap<>();
+    for (EntityReference domain : knownDomains) {
+      domainsById.put(domain.getId(), domain);
+    }
+    EntityRelationshipRepository relationshipRepository = mock(EntityRelationshipRepository.class);
+    CollectionDAO collectionDao = mock(CollectionDAO.class, Answers.RETURNS_DEEP_STUBS);
+    when(relationshipRepository.getEntityReferences(anyList(), any()))
+        .thenReturn(List.of(dpDomain));
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getEntityRelationshipRepository).thenReturn(relationshipRepository);
+      entity.when(Entity::getCollectionDAO).thenReturn(collectionDao);
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.DOMAIN), anyList(), any()))
+          .thenAnswer(
+              call -> call.<List<UUID>>getArgument(1).stream().map(domainsById::get).toList());
+      return RuleEngine.getInstance()
+          .apply(
+              DATA_PRODUCT_DOMAIN_RULE,
+              Map.of("dataProducts", List.of(dataProduct), "domains", List.of(assetDomain)));
     }
   }
 
