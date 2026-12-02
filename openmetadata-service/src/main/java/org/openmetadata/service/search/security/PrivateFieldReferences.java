@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -42,6 +43,7 @@ import java.util.stream.Collectors;
 final class PrivateFieldReferences {
   private static final String EMAIL = "email";
   private static final List<String> EMAIL_FIELDS = List.of(EMAIL, EMAIL + ".keyword");
+  private static final Pattern MODIFIER_NUMBER = Pattern.compile("[0-9]+(?:\\.[0-9]+)?");
   private static final String WILDCARD = "*";
   private static final Set<String> FIELD_PARAMETERS =
       Set.of("field", "fields", "default_field", "path");
@@ -61,6 +63,17 @@ final class PrivateFieldReferences {
           .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
   private PrivateFieldReferences() {}
+
+  private static boolean isDoubleBooleanOperator(String query, int idx) {
+    return idx + 1 < query.length()
+        && ((query.charAt(idx) == '&' && query.charAt(idx + 1) == '&')
+            || (query.charAt(idx) == '|' && query.charAt(idx + 1) == '|'));
+  }
+
+  private static int endOfModifierNumber(String query, int start) {
+    Matcher number = MODIFIER_NUMBER.matcher(query).region(start, query.length());
+    return number.lookingAt() ? number.end() : start;
+  }
 
   /** Whether a field name or field pattern, boosted or not ({@code email^2}), covers a private one. */
   static boolean isPrivateField(String fieldOrPattern) {
@@ -231,12 +244,19 @@ final class PrivateFieldReferences {
     }
 
     private void readUnquoted(char character) {
+      boolean doubleOperator = isDoubleBooleanOperator(query, position);
       if (Character.isWhitespace(character)) {
         endTerm();
       } else if (TERM_ENDS.indexOf(character) >= 0
+          || doubleOperator
           || (term.isEmpty() && PREFIX_OPERATORS.indexOf(character) >= 0)) {
         endTerm();
         termBeforeSpace = null;
+        if (character == '^' || character == '~') {
+          position = endOfModifierNumber(query, position + 1) - 1;
+        } else if (doubleOperator) {
+          position++;
+        }
       } else {
         term.append(character);
       }
@@ -402,7 +422,7 @@ final class PrivateFieldReferences {
         readQuotedOrRegex(ch);
       } else if (ch == '[' || ch == '{') {
         readRange();
-      } else if (isDoubleBooleanOperator(position)) {
+      } else if (isDoubleBooleanOperator(query, position)) {
         if (expectingFieldValue) {
           unqualified = true;
         } else {
@@ -419,12 +439,6 @@ final class PrivateFieldReferences {
       } else {
         readBareTerm();
       }
-    }
-
-    private boolean isDoubleBooleanOperator(int idx) {
-      return idx + 1 < query.length()
-          && ((query.charAt(idx) == '&' && query.charAt(idx + 1) == '&')
-              || (query.charAt(idx) == '|' && query.charAt(idx + 1) == '|'));
     }
 
     private void readQuotedOrRegex(char delimiter) {
@@ -504,7 +518,7 @@ final class PrivateFieldReferences {
           }
         } else if (Character.isWhitespace(ch)
             || DELIMITERS.indexOf(ch) >= 0
-            || isDoubleBooleanOperator(position)) {
+            || isDoubleBooleanOperator(query, position)) {
           break;
         } else {
           token.append(ch);
@@ -547,13 +561,12 @@ final class PrivateFieldReferences {
     private void skipOptionalModifier() {
       while (position < query.length()
           && (query.charAt(position) == '^' || query.charAt(position) == '~')) {
-        position++;
-        while (position < query.length()
-            && !Character.isWhitespace(query.charAt(position))
-            && DELIMITERS.indexOf(query.charAt(position)) < 0
-            && !isDoubleBooleanOperator(position)) {
-          position++;
+        char modifier = query.charAt(position++);
+        int end = endOfModifierNumber(query, position);
+        if (modifier == '^' && end == position) {
+          unqualified = true;
         }
+        position = end;
       }
     }
 
