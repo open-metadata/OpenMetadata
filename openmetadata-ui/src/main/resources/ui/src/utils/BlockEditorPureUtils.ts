@@ -13,7 +13,7 @@
 
 import { findLastIndex, isEmpty, sumBy } from 'lodash';
 import { Marked, Renderer } from 'marked';
-import Showdown from 'showdown';
+import emojiShortcodes from '../constants/common/emojiShortcodes.json';
 import { ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import {
   getEntityDetail,
@@ -180,11 +180,10 @@ export const isHTMLString = (content: string) => {
   }
 };
 
-// Keep the existing emoji vocabulary without adding a second emoji package.
-const emojiConverter = new Showdown.Converter({
-  emoji: true,
-  literalMidWordUnderscores: true,
-});
+// Generated from emojibase-data by scripts/generate-emoji-shortcodes.mjs.
+const emojiByShortcode = new Map<string, string>(
+  Object.entries(emojiShortcodes)
+);
 const defaultMarkdownRenderer = new Renderer();
 
 // CommonMark block parsing preserves each level of two-space-indented lists.
@@ -213,6 +212,20 @@ const markdownConverter = new Marked({
   },
   extensions: [
     {
+      name: 'em',
+      renderer(token) {
+        const content = this.parser.parseInline(token.tokens ?? []);
+        let html = `<em>${content}</em>`;
+        if (token.raw.startsWith('___') && token.raw.endsWith('___')) {
+          html = content;
+        } else if (token.raw.startsWith('_')) {
+          html = `_${content}_`;
+        }
+
+        return html;
+      },
+    },
+    {
       name: 'strong',
       renderer(token) {
         // Existing descriptions use double underscores for underline rather than bold.
@@ -228,17 +241,18 @@ const markdownConverter = new Marked({
       level: 'inline',
       start: (source) => source.search(/:[a-zA-Z0-9_+-]+:/),
       tokenizer(source) {
-        const match = /^:[a-zA-Z0-9_+-]+:/.exec(source);
+        const match = /^:([a-zA-Z0-9_+-]+):/.exec(source);
 
         if (!match) {
           return undefined;
         }
 
-        // A shortcode renders as one paragraph; only its inline content is needed.
-        const html = emojiConverter.makeHtml(match[0]).slice(3, -4);
+        const [, shortcode] = match;
+
+        const html = emojiByShortcode.get(shortcode);
 
         // Unknown shortcodes can contain URL schemes; leave them to Marked's autolinker.
-        return html === match[0]
+        return html === undefined
           ? undefined
           : { type: 'emoji', raw: match[0], html };
       },
@@ -496,6 +510,32 @@ export const getTextFromHtmlString = (description?: string): string => {
   }
 
   return description.replace(/<[^>]{1,1000}>/g, '').trim();
+};
+
+const READABLE_BLOCK_END =
+  /<\/(p|li|h[1-6]|div|pre|blockquote|tr)>|<br\s*\/?>/gi;
+
+/**
+ * The text a reader sees, one line per block, whether the value is stored as
+ * Markdown (CSV import, API) or as editor HTML. Comparing two descriptions in
+ * different formats only shows the real edit once both are reduced to this.
+ */
+export const getReadableText = (content?: string): string => {
+  if (!content) {
+    return '';
+  }
+
+  const html = getHtmlStringFromMarkdownString(content).replace(
+    READABLE_BLOCK_END,
+    (tag) => `${tag}\n`
+  );
+  const text =
+    new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+
+  return text
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n\s*/g, '\n')
+    .trim();
 };
 
 export const stripPendingUploadNodes = (html: string): string => {

@@ -114,6 +114,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlossaryTerm> {
+
   // Disable tests that don't apply to GlossaryTerm
   {
     supportsFollowers = false; // GlossaryTerm doesn't support followers directly
@@ -124,6 +125,12 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     supportsImportExport = false;
     supportsDataProductAssetsSearch = false;
     supportsListHistoryByTimestamp = true;
+  }
+
+  /** The glossary term picker searches this index, so a deleted glossary term must leave it. */
+  @Test
+  void test_hardDeletedGlossaryTerm_leavesTheGlossaryTermSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
   }
 
   private Glossary lastCreatedGlossary;

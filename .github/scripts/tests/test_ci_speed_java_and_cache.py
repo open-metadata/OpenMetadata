@@ -21,8 +21,10 @@ local composite action or reusable workflow. Writers stay on push / schedule
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -41,14 +43,7 @@ excludes_pull_request = _security.excludes_pull_request
 # Exact PR-reachable cache writers outside this change's ownership. Each entry
 # must still be a real violation (see the staleness test), so the list can only
 # shrink, and any other writer in the same workflow still fails the guard.
-KNOWN_UNOWNED_WRITERS = {
-    # Saves ~/.m2 on every PR with no event gate; runs on pull_request and
-    # workflow_dispatch only, so it needs a main-scoped writer before gating.
-    (
-        ".github/workflows/maven-sonar-build.yml: jobs.maven-sonarcloud-ci"
-        " > Save Maven dependencies: actions/cache/save"
-    ),
-}
+KNOWN_UNOWNED_WRITERS: set[str] = set()
 
 # Third-party composites that save a cache internally, where the guard cannot
 # read their steps. Verified in each action.yml at the pinned version.
@@ -388,7 +383,17 @@ def test_guard_flags_third_party_composite_writers(tmp_path: Path) -> None:
     assert pull_request_cache_writers(tmp_path)
 
 
-def test_allowlist_covers_only_the_exact_existing_writer(tmp_path: Path) -> None:
+def test_allowlist_covers_only_the_exact_existing_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        __import__(__name__),
+        "KNOWN_UNOWNED_WRITERS",
+        {
+            ".github/workflows/maven-sonar-build.yml: jobs.maven-sonarcloud-ci"
+            " > Save Maven dependencies: actions/cache/save"
+        },
+    )
     write(
         tmp_path,
         ".github/workflows/maven-sonar-build.yml",
@@ -413,8 +418,16 @@ def test_allowlist_covers_only_the_exact_existing_writer(tmp_path: Path) -> None
 
 
 def test_allowlist_does_not_hide_a_second_writer_with_the_same_name(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        __import__(__name__),
+        "KNOWN_UNOWNED_WRITERS",
+        {
+            ".github/workflows/maven-sonar-build.yml: jobs.maven-sonarcloud-ci"
+            " > Save Maven dependencies: actions/cache/save"
+        },
+    )
     save = {"name": "Save Maven dependencies", "uses": "actions/cache/save@v6"}
     write(
         tmp_path,
@@ -470,33 +483,145 @@ def steps_of(workflow: str, job: str) -> list[dict]:
     return load(WORKFLOWS / workflow)["jobs"][job]["steps"]
 
 
+EXPANDED_ACTIONS = ("./.github/actions/java-", "./.github/actions/build-backend-image")
+
+
+def java_steps(workflow: str, job: str) -> list[dict]:
+    # Each Java stage is a composite; expand them in place to see their commands.
+    return [
+        stage
+        for step in steps_of(workflow, job)
+        for stage in (
+            load(ROOT / step["uses"][2:] / "action.yml")["runs"]["steps"]
+            if step.get("uses", "").startswith(EXPANDED_ACTIONS)
+            else [step]
+        )
+    ]
+
+
 def index_of(steps: list[dict], predicate) -> int:
     return next(i for i, step in enumerate(steps) if predicate(step))
 
 
 MAVEN_JOBS = [
-    "openmetadata-service-unit-tests",
-    "k8s_operator-unit-tests",
-    "docker-image-smoke-test",
+    ("ci-pr.yml", "backend-checks-status"),
+    ("ci-merge-queue.yml", "backend-checks"),
+    ("ci-merge-queue.yml", "k8s_operator-unit-tests"),
+    ("reusable-build-backend.yml", "build"),
 ]
 
 
-@pytest.mark.parametrize("job", MAVEN_JOBS)
-def test_unit_test_jobs_still_restore_maven_on_prs_and_save_on_main(job: str) -> None:
-    steps = steps_of("openmetadata-service-unit-tests.yml", job)
-    restore = index_of(
-        steps, lambda s: s.get("uses", "").startswith("actions/cache/restore@")
-    )
-    save = index_of(
-        steps, lambda s: s.get("uses", "").startswith("actions/cache/save@")
+# The Java composites leave Maven and the JDK to their caller, so every job that
+# runs one restores Maven before its first build.
+@pytest.mark.parametrize(("workflow", "job"), MAVEN_JOBS)
+def test_java_jobs_restore_maven_before_build(workflow: str, job: str) -> None:
+    steps = java_steps(workflow, job)
+    hydrate = index_of(
+        steps, lambda s: s.get("uses") == "./.github/actions/hydrate-maven-cache"
     )
     first_mvn = index_of(steps, lambda s: "mvn " in s.get("run", ""))
-    assert restore < first_mvn < save
-    assert steps[restore]["with"]["path"] == steps[save]["with"]["path"] == "~/.m2"
-    assert not excludes_pull_request(steps[restore].get("if", ""))
-    # Saved after the build so the entry holds what the build downloaded, and
-    # only from push (main), the scope every PR can read.
-    assert steps[save]["if"].replace(" ", "").startswith("github.event_name=='push'")
+    assert hydrate < first_mvn
+    assert not excludes_pull_request(steps[hydrate].get("if", ""))
+    assert not any(
+        step.get("uses", "").startswith(("actions/cache@", "actions/cache/save@"))
+        for step in steps
+    )
+
+
+def test_pr_smoke_builds_its_own_image_only_when_selected() -> None:
+    # No other PR check uses the server image, so the backend job builds it
+    # itself instead of waiting for a separate build job and an artifact.
+    jobs = load(WORKFLOWS / "ci-pr.yml")["jobs"]
+    assert "backend" not in jobs
+    steps = steps_of("ci-pr.yml", "backend-checks-status")
+    image = index_of(steps, lambda s: s.get("id") == "backend-image")
+    smoke = index_of(steps, lambda s: s.get("id") == "docker-smoke")
+    assert image < smoke
+    assert steps[image]["uses"] == "./.github/actions/build-backend-image"
+    assert "needs.plan.outputs.docker-smoke == 'true'" in steps[image]["if"]
+    assert "steps.backend-image.outcome == 'success'" in steps[smoke]["if"]
+    # The smoke test reads the image this job built, not a downloaded one.
+    assert not any("load-backend-image" in s.get("uses", "") for s in java_steps("ci-pr.yml", "backend-checks-status"))
+
+
+def test_shared_backend_build_saves_the_image_the_loader_reads() -> None:
+    builder = load(WORKFLOWS / "reusable-build-backend.yml")["jobs"]["build"]
+    [build] = [s for s in builder["steps"] if s.get("uses") == "./.github/actions/build-backend-image"]
+    [upload] = [s for s in builder["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert build["with"]["archive"] == upload["with"]["path"]
+
+
+def test_merge_queue_smoke_uses_the_workflow_backend_image() -> None:
+    workflow = "ci-merge-queue.yml"
+    jobs = load(WORKFLOWS / workflow)["jobs"]
+    assert "backend" in jobs["docker-image-smoke-test"]["needs"]
+    assert jobs["backend"]["uses"] == "./.github/workflows/reusable-build-backend.yml"
+    assert "needs.plan.outputs.docker-smoke == 'true'" in jobs["backend"]["if"]
+
+    loader = ROOT / ".github/actions/load-backend-image/action.yml"
+    [download] = [
+        step
+        for step in load(loader)["runs"]["steps"]
+        if "download-artifact" in step.get("uses", "")
+    ]
+    builder = load(WORKFLOWS / "reusable-build-backend.yml")["jobs"]["build"]
+    [upload] = [
+        step for step in builder["steps"] if "upload-artifact" in step.get("uses", "")
+    ]
+    assert download["with"]["name"] == upload["with"]["name"]
+    assert any(
+        step.get("uses") == "./.github/actions/load-backend-image"
+        for step in java_steps(workflow, "docker-image-smoke-test")
+    )
+
+
+def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests() -> None:
+    jobs = load(WORKFLOWS / "ci-merge-queue.yml")["jobs"]
+
+    # Integration-test build runs once and shares its artifact across all 3 profiles.
+    build_steps = java_steps("ci-merge-queue.yml", "integration-test-build")
+    assert any(
+        s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in build_steps
+    )
+    assert not any(
+        s.get("uses", "").startswith("actions/cache@")
+        and (s.get("with") or {}).get("path") == "~/.m2"
+        for s in build_steps
+    )
+
+    reusable_steps = load(WORKFLOWS / "reusable-java-integration-lanes.yml")["jobs"][
+        "integration-test-lanes"
+    ]["steps"]
+    assert any(
+        s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in reusable_steps
+    )
+    assert not any(
+        s.get("uses", "").startswith("actions/cache@")
+        and (s.get("with") or {}).get("path") == "~/.m2"
+        for s in reusable_steps
+    )
+
+    rollup_needs = jobs["backend-checks-status"]["needs"]
+    assert "integration-test-build" in rollup_needs
+    for profile_job in (
+        "it-mysql-elasticsearch",
+        "it-postgres-opensearch",
+        "it-postgres-elasticsearch-redis",
+    ):
+        assert profile_job in rollup_needs
+        job = jobs[profile_job]
+        assert job["uses"] == "./.github/workflows/reusable-java-integration-lanes.yml"
+        assert "backend-checks" in job["needs"]
+        assert "integration-test-build" in job["needs"]
+        # `!cancelled()` overrides GitHub's implicit `success()`, so IT-only paths
+        # (where unit tests are legitimately skipped) still run Stage 2.
+        assert "!cancelled()" in job["if"]
+        assert "needs.plan.result == 'success'" in job["if"]
+        assert (
+            "(needs.backend-checks.result == 'success' || needs.backend-checks.result == 'skipped')"
+            in job["if"]
+        )
+        assert job["with"]["artifact_name"] == "java-it-build-${{ github.run_id }}"
 
 
 # ---------------------------------------------------------------------------
@@ -513,14 +638,12 @@ def mvn_command(steps: list[dict]) -> list[str]:
     return shlex.split(script.replace("\\\n", " "))
 
 
-def test_service_unit_tests_run_in_one_jvm_without_jacoco() -> None:
-    steps = steps_of(
-        "openmetadata-service-unit-tests.yml", "openmetadata-service-unit-tests"
-    )
+def test_service_unit_tests_use_pom_forks_without_jacoco() -> None:
+    steps = java_steps("ci-pr.yml", "backend-checks-status")
     command = mvn_command(steps)
-    # Tests share static registries (Entity's repository map); split across forks
-    # they meet another order and fail (RdfLiveWriterTest, PR #37493).
-    assert not any(arg.startswith("-DforkCount") for arg in command)
+    assert not any(
+        arg.startswith(("-DforkCount", "-DunitTests.forkCount")) for arg in command
+    )
     assert not any(
         arg.startswith("-P") and "static-code-analysis" in arg for arg in command
     )
@@ -532,35 +655,103 @@ def test_service_unit_tests_run_in_one_jvm_without_jacoco() -> None:
 
 
 def test_service_unit_tests_skip_the_unused_apt_and_antlr_installs() -> None:
-    steps = steps_of(
-        "openmetadata-service-unit-tests.yml", "openmetadata-service-unit-tests"
-    )
+    steps = java_steps("ci-pr.yml", "backend-checks-status")
     scripts = " ".join(s.get("run", "") for s in steps)
     assert "apt-get" not in scripts
     assert "install_antlr_cli" not in scripts
 
 
 # ---------------------------------------------------------------------------
-# O-4: java-checkstyle restores Maven read-only and no longer purges disk.
+# O-4: one combined Java check with native stage failures and a structured summary.
 # ---------------------------------------------------------------------------
 
 
-def test_java_checkstyle_restores_the_shared_maven_cache_without_purging_disk() -> None:
-    steps = steps_of("java-checkstyle.yml", "java-checkstyle")
-    assert not any("free-disk-space" in s.get("uses", "") for s in steps)
-    restore = index_of(
-        steps, lambda s: s.get("uses", "").startswith("actions/cache/restore@")
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci-pr.yml", "backend-checks-status"), ("ci-merge-queue.yml", "backend-checks")],
+)
+def test_java_checkstyle_is_unified_fail_fast_in_backend_job(workflow: str, job: str) -> None:
+    # The queue's gate waits for the job; on PRs the gate is the job itself.
+    if job != "backend-checks-status":
+        assert job in load(WORKFLOWS / workflow)["jobs"]["backend-checks-status"]["needs"]
+
+    steps = steps_of(workflow, job)
+    checkstyle = index_of(steps, lambda s: s.get("id") == "checkstyle")
+    unit_tests = index_of(steps, lambda s: s.get("id") == "unit-tests")
+    report_action = "./.github/actions/java-backend-report"
+    summarize = index_of(steps, lambda s: s.get("uses") == report_action)
+    assert checkstyle < unit_tests < summarize
+    # Each stage is its own composite step, so each fails natively.
+    assert steps[checkstyle]["uses"] == "./.github/actions/java-checkstyle"
+    assert steps[unit_tests]["uses"] == "./.github/actions/java-service-unit-tests"
+    stages = {
+        index: load(ROOT / steps[index]["uses"][2:] / "action.yml")["runs"]["steps"]
+        for index in (checkstyle, unit_tests)
+    }
+    assert any("spotless:apply" in s.get("run", "") for s in stages[checkstyle])
+    assert "steps.checkstyle.outcome == 'success'" in steps[unit_tests]["if"]
+    for index in (checkstyle, unit_tests):
+        assert steps[index].get("continue-on-error", "false") == "false"
+        for stage in stages[index]:
+            assert not stage.get("continue-on-error", False)
+    assert "always()" in steps[summarize]["if"]
+    assert steps[summarize]["with"] == {
+        "checkstyle-outcome": "${{ steps.checkstyle.outcome }}",
+        "unit-tests-outcome": "${{ steps.unit-tests.outcome }}",
+    }
+    report_steps = load(ROOT / report_action[2:] / "action.yml")["runs"]["steps"]
+    reports = next(
+        s for s in report_steps if s.get("uses", "").startswith("actions/upload-artifact@")
     )
-    assert restore < index_of(steps, lambda s: "mvn " in s.get("run", ""))
-    # Same key scheme the unit-test jobs save from main, so a PR hits it.
-    [unit_restore] = [
-        s
-        for s in steps_of(
-            "openmetadata-service-unit-tests.yml", "openmetadata-service-unit-tests"
-        )
-        if s.get("uses", "").startswith("actions/cache/restore@")
-    ]
-    assert steps[restore]["with"] == unit_restore["with"]
+    assert "inputs.unit-tests-outcome == 'failure'" in reports["if"]
+
+
+def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
+    # Newly published GHCR packages default to private until an admin makes them
+    # public, so every GHCR cache pull must authenticate with GITHUB_TOKEN
+    # (ADR:2026-11-24-ci-caches-live-in-ghcr-with-actions-cache-fallback).
+    hydrate = load(ROOT / ".github/actions/hydrate-maven-cache/action.yml")
+    ghcr_step = next(
+        s for s in hydrate["runs"]["steps"] if s.get("id") == "ghcr"
+    )
+    assert "github.token" in ghcr_step["env"]["GHCR_TOKEN"]
+    assert "docker login ghcr.io" in ghcr_step["run"]
+
+    pw_steps = load(WORKFLOWS / "reusable-playwright-e2e.yml")["jobs"][
+        "prepare-ingestion-image"
+    ]["steps"]
+    pw_ghcr = next(s for s in pw_steps if s.get("id") == "ghcr-ingestion")
+    assert "GITHUB_TOKEN" in pw_ghcr["env"]["GHCR_TOKEN"]
+    assert "docker login ghcr.io" in pw_ghcr["run"]
+
+    # Playwright ingestion image publishes to GHCR (never Actions cache) and stays off PR/MQ.
+    push_steps = [s for s in pw_steps if "docker push" in s.get("run", "")]
+    assert len(push_steps) == 1
+    assert "github.event_name != 'merge_group'" in push_steps[0]["if"]
+    assert "github.event_name != 'pull_request'" in push_steps[0]["if"]
+    assert "prune_ghcr_package.py" in push_steps[0]["run"]
+    assert not any(
+        s.get("uses", "").startswith("actions/cache/save@") for s in pw_steps
+    )
+
+    for wf in (
+        "ci-pr.yml",
+        "reusable-java-integration-lanes.yml",
+        "reusable-build-backend.yml",
+        "ci-merge-queue.yml",
+        "ci-nightly.yml",
+        "py-cli-e2e-tests-v2.yml",
+    ):
+        perms = load(WORKFLOWS / wf).get("permissions") or {}
+        assert perms.get("packages") == "read", f"{wf} needs packages: read"
+
+    for wf in (
+        "playwright-postgresql-e2e.yml",
+        "postgresql-nightly-e2e.yml",
+        "mysql-nightly-e2e.yml",
+    ):
+        perms = load(WORKFLOWS / wf)["jobs"]["playwright"].get("permissions") or {}
+        assert perms.get("packages") == "read", f"{wf}:playwright needs packages: read"
 
 
 # ---------------------------------------------------------------------------
@@ -588,3 +779,25 @@ def test_cache_ui_dist_is_restore_only_on_prs_and_signals_hits_from_both_paths()
         "steps.cache.outputs.cache-hit == 'true' || "
         "steps.cache-readonly.outputs.cache-hit == 'true'"
     )
+
+
+def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
+    # The operator tests and the smoke test were separate jobs, independent of
+    # checkstyle; as steps they keep running after an earlier step fails.
+    steps = steps_of("ci-pr.yml", "backend-checks-status")
+    order = [s.get("id") for s in steps if s.get("id")]
+    assert order == ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"]
+    for step in steps:
+        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke"}:
+            assert step["if"].startswith("${{ !cancelled() && "), step["id"]
+    # Maven and the JDK are set up once, before the first Java step, whenever
+    # any Java step is selected.
+    setup = [s for s in steps[: index_of(steps, lambda s: s.get("id") == "checkstyle")] if "if" in s]
+    assert [s.get("uses", "").partition("@")[0] for s in setup] == [
+        "./.github/actions/hydrate-maven-cache",
+        "actions/setup-java",
+    ]
+    for step in setup:
+        assert step["if"] == (
+            "${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}"
+        )

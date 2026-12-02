@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.tools;
 
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -32,6 +33,9 @@ import org.openmetadata.service.secrets.masker.EntityMasker;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ServiceConnectionAccess;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 public final class McpResponseUtils {
   private static final Set<String> NOISE_FIELDS =
@@ -83,6 +87,7 @@ public final class McpResponseUtils {
   private static final String CHANGED_KEY = "changed";
   private static final String UPDATED = "updated";
   private static final String OPERATION_KEY = "_operation";
+  private static final String CONNECTION_KEY = "connection";
   private static final String DELETED_KEY = "deleted";
   private static final String PENDING_APPROVAL = "pendingApproval";
   private static final String CHANGE_REQUEST_ID_KEY = "changeRequestId";
@@ -122,6 +127,32 @@ public final class McpResponseUtils {
       case ServiceEntityInterface service -> maskConnection(service, masker);
       default -> entity;
     };
+  }
+
+  /**
+   * Hides a service connection before masking, so a legacy config cannot prevent a viewer from
+   * reading ordinary service details. Test suites have only a placeholder connection.
+   * ADR:2026-10-26-service-connection-visibility-follows-edit-permission
+   */
+  public static EntityInterface<?> maskSecretsForCaller(
+      final EntityInterface<?> entity,
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final ResourceContextInterface resourceContext) {
+    final EntityInterface<?> result;
+    if (entity instanceof ServiceEntityInterface service
+        && service.getConnection() != null
+        && Entity.getEntityRepository(Entity.getEntityTypeFromObject(entity))
+            instanceof ServiceEntityRepository<?, ?>
+        && !ServiceConnectionAccess.canEditConnection(
+            authorizer, securityContext, resourceContext)) {
+      final Map<String, Object> visible = JsonUtils.getMap(service);
+      visible.remove(CONNECTION_KEY);
+      result = JsonUtils.convertValue(visible, entity.getClass());
+    } else {
+      result = maskSecrets(entity);
+    }
+    return result;
   }
 
   private static EntityInterface<?> maskConnection(

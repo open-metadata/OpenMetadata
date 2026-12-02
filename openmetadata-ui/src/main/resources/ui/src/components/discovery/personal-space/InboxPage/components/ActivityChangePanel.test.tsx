@@ -147,4 +147,24 @@ describe('ActivityChangePanel', () => {
     expect(screen.getByText('New text')).toBeInTheDocument();
     expect(screen.queryByText('+1')).not.toBeInTheDocument();
   });
+
+  // An approval's field path has no i18n key, so it arrives already labelled.
+  it('names the field with a translated label over its key', () => {
+    render(
+      <ActivityChangePanel
+        change={{
+          labelKey: 'label.field',
+          label: 'Columns › customer_id › Description',
+          before: ['Old text'],
+          after: ['New text'],
+          isText: true,
+        }}
+      />
+    );
+
+    expect(
+      screen.getByText('Columns › customer_id › Description')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('label.field')).not.toBeInTheDocument();
+  });
 });

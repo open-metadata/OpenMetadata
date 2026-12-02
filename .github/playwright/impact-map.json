@@ -38,10 +38,6 @@
       "specs": ["playwright/e2e/Features/DataAssetRulesDisabled.spec.ts"]
     },
     {
-      "projects": ["SearchRBAC"],
-      "specs": ["playwright/e2e/Flow/SearchRBAC.spec.ts"]
-    },
-    {
       "projects": ["DomainIsolation"],
       "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
     },
@@ -89,6 +85,18 @@
   ],
   "mappings": [
     {
+      "_comment": "Task Form designer: field builder, schema round-trip, and the custom forms a task workflow renders from it.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/pages/TaskFormSettingsPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/TaskFormDesignerUtils*"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
+        "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts"
+      ]
+    },
+    {
       "_comment": "MCP administrator controls and client revocation.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/mcp/**",
@@ -113,14 +121,6 @@
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/DataQuality/IncidentManagerSqlQuery.spec.ts"
       ]
-    },
-    {
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/playwright/e2e/search-rbac.setup.ts",
-        "openmetadata-ui/src/main/resources/ui/playwright/e2e/search-rbac.teardown.ts"
-      ],
-      "projects": ["SearchRBAC"],
-      "specs": ["playwright/e2e/Flow/SearchRBAC.spec.ts"]
     },
     {
       "_comment": "The Data Insight page, its provider, tabs and chart cards.",
@@ -160,6 +160,7 @@
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Lineage/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Entity/EntityLineage/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/Entity/EntityInfoDrawer/EdgeInfoDrawer*",
         "openmetadata-ui/src/main/resources/ui/src/components/LineageTable/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/Lineage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/PlatformLineage/**",
@@ -206,8 +207,7 @@
         "ImportExport",
         "search-nightly",
         "Reindex",
-        "GlobalSettings",
-        "SearchRBAC"
+        "GlobalSettings"
       ],
       "specs": [
         "playwright/e2e/**/Explore*.spec.ts",
@@ -372,6 +372,18 @@
       ]
     },
     {
+      "_comment": "The AI-mode service page's Agents tab: which fetch of the agent list blanks it for the loading state, and which only marks a refresh. The spec stubs the status and progress endpoints, so chromium alone is enough.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/ConnectionServiceDetailsPage/ServiceAgentsTab*",
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/ConnectionServiceDetailsPage/useServiceAgents*",
+        "openmetadata-ui/src/main/resources/ui/src/components/ServiceAgents/**"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/AIMode/ServiceAgentsTabRefetch.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Glossary/**",
         "openmetadata-ui/src/main/resources/ui/src/components/governance/glossary/**",
@@ -481,11 +493,10 @@
         "openmetadata-ui/src/main/resources/ui/src/components/Auth/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/Login/**"
       ],
-      "projects": ["chromium", "Basic", "Ingestion", "SearchRBAC", "ImportExport"],
+      "projects": ["chromium", "Basic", "Ingestion", "ImportExport"],
       "specs": [
         "playwright/e2e/**/*Permission*.spec.ts",
-        "playwright/e2e/Auth/Login*.spec.ts",
-        "playwright/e2e/Flow/SearchRBAC.spec.ts"
+        "playwright/e2e/Auth/Login*.spec.ts"
       ]
     },
     {
@@ -1100,6 +1111,19 @@
       ]
     },
     {
+      "_comment": "AI-mode global search (Cmd/Ctrl+K): the modal, its results hook, tabs, filters and summary panel, plus the Explore quick filters and sort dropdown it embeds. The generated map only links the few files the spec's imports reach, so a change to the results hook or the modal would otherwise skip this spec.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/platform/ai-shell/GlobalSearch/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/platform/ai-shell/Sidebar/SidebarSearchButton.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/components/Explore/ExploreQuickFilters.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/components/Explore/ExploreSortDropdown/**"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts"
+      ]
+    },
+    {
       "_comment": "System announcements: Settings > Notifications > Announcements (list, form, routed pages) and its AI-mode settings-modal section.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/announcements/**",
@@ -1132,6 +1156,22 @@
         "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
         "playwright/e2e/Features/Announcements/AnnouncementEntity.spec.ts",
         "playwright/e2e/Features/Announcements/EntityHeaderAnnouncements.spec.ts"
+      ]
+    },
+    {
+      "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
+      "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
+      ],
+      "specs": [
+        "playwright/e2e/Features/Announcements/*.spec.ts",
+        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
+        "playwright/e2e/Pages/Entity.spec.ts",
+        "playwright/e2e/Pages/ServiceEntity.spec.ts",
+        "playwright/e2e/Pages/Domains.spec.ts",
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
+        "playwright/e2e/Features/LandingPageWidgets/LandingPageCriticalAnnouncements.spec.ts"
       ]
     },
     {
@@ -1601,6 +1641,17 @@
       ]
     },
     {
+      "_comment": "An approval task's proposed changes, read by the Inbox task panel and the classic task tab.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/utils/ProposedChangesUtils*"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/AIMode/InboxTasks.spec.ts",
+        "playwright/e2e/Features/Glossary/GlossaryWorkflow.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "openmetadata-ui/src/main/resources/ui/playwright/e2e/VisualRegression/__snapshots__/**"
       ],
@@ -1717,6 +1768,7 @@
       "_comment": "The navbar domain scope applied to every request (withDomainFilter, also read by the batched Data Quality report) and the subdomain glyph in the scope picker. The DomainIsolation specs select a domain and check each surface narrows to it.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.test.tsx",
         "openmetadata-ui/src/main/resources/ui/src/assets/svg/ic-subdomain.svg"
       ],
       "projects": ["DomainIsolation"],
