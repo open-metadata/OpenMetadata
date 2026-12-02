@@ -60,6 +60,7 @@ import {
 } from '../../constants/constants';
 import { SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME } from '../../constants/ServiceInsightsTab.constants';
 import {
+  LEGACY_INGESTIONS_TAB,
   OPEN_METADATA,
   SERVICE_INGESTION_PIPELINE_TYPES,
 } from '../../constants/Services.constant';
@@ -252,6 +253,20 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchHostIp();
     }
   }, [isAirflowAvailable]);
+
+  useEffect(() => {
+    if (tab === LEGACY_INGESTIONS_TAB) {
+      navigate(
+        getServiceDetailsPath(
+          decodedServiceFQN,
+          serviceCategory,
+          EntityTabs.AGENTS,
+          ServiceAgentSubTabs.METADATA
+        ),
+        { replace: true }
+      );
+    }
+  }, [tab, decodedServiceFQN, serviceCategory]);
 
   const USERId = currentUser?.id ?? '';
   const {
