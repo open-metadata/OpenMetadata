@@ -246,7 +246,7 @@ describe('EntityHeaderProperties', () => {
       ).toBeDisabled();
     });
 
-    it('says when every matching property is pinned, or none is', async () => {
+    it('says when every matching property is pinned, or that nothing matched', async () => {
       const { panel } = await openPanel({
         properties: [
           ...standardProperties.map(({ id }) => id),
@@ -267,13 +267,38 @@ describe('EntityHeaderProperties', () => {
       );
 
       expect(
+        await within(panel).findByText('message.no-match-found')
+      ).toBeVisible();
+      expect(
+        within(panel).queryByText('message.no-matching-properties-in-header')
+      ).not.toBeInTheDocument();
+      expect(
+        within(panel).queryByText('message.every-matching-property-in-header')
+      ).not.toBeInTheDocument();
+    });
+
+    it('lists only the locked property when the search finds nothing else', async () => {
+      const { panel } = await openPanel();
+
+      await user.type(
+        within(panel).getByTestId('header-property-search'),
+        'notes'
+      );
+
+      expect(
         await within(panel).findByText(
           'message.no-matching-properties-in-header'
         )
       ).toBeVisible();
       expect(
-        within(panel).getByText('message.every-matching-property-in-header')
+        within(panel).getByTestId('unsupported-header-property-extension.notes')
       ).toBeVisible();
+      expect(
+        within(panel).queryByTestId('unpinned-header-properties')
+      ).not.toBeInTheDocument();
+      expect(
+        within(panel).queryByText('message.every-matching-property-in-header')
+      ).not.toBeInTheDocument();
     });
 
     it('narrows both lists by filter and search, without the fit marker', async () => {

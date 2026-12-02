@@ -247,6 +247,78 @@ const UnsupportedPropertyRow = memo(
   }
 );
 
+const UnpinnedSection = ({
+  properties,
+  hasPinned,
+  onToggle,
+}: {
+  properties: HeaderProperty[];
+  hasPinned: boolean;
+  onToggle: (id: string) => void;
+}) => {
+  const { t } = useTranslation();
+
+  if (!hasPinned && properties.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      <ListHeading
+        caption={t('message.still-on-custom-properties-tab')}
+        title={t('label.not-in-header')}
+      />
+      <ul
+        className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0"
+        data-testid="unpinned-header-properties">
+        {properties.map((property) => (
+          <UnpinnedPropertyRow
+            key={property.id}
+            property={property}
+            onToggle={onToggle}
+          />
+        ))}
+      </ul>
+      {properties.length === 0 && (
+        <EmptyListNote>
+          {t('message.every-matching-property-in-header')}
+        </EmptyListNote>
+      )}
+    </>
+  );
+};
+
+const UnsupportedSection = ({
+  properties,
+  supportedTypes,
+}: {
+  properties: HeaderProperty[];
+  supportedTypes: string;
+}) => {
+  const { t } = useTranslation();
+
+  if (properties.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      <ListHeading title={t('label.cant-be-shown-in-header')} />
+      <ul
+        className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0"
+        data-testid="unsupported-header-properties">
+        {properties.map((property) => (
+          <UnsupportedPropertyRow
+            key={property.id}
+            property={property}
+            supportedTypes={supportedTypes}
+          />
+        ))}
+      </ul>
+    </>
+  );
+};
+
 const FitMarker = () => {
   const { t } = useTranslation();
 
@@ -373,6 +445,8 @@ const CustomizeEntityHeaderPanel = ({
       };
     }, [properties, draft, filter, debouncedQuery]);
 
+  const hasMatches = pinned.length + unpinned.length + unsupported.length > 0;
+
   const filterCounts = useMemo(
     () =>
       Object.values(HeaderPropertyFilter).map((value) => ({
@@ -485,103 +559,83 @@ const CustomizeEntityHeaderPanel = ({
       </div>
 
       <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-6 tw:pt-2 tw:pb-6">
-        <ListHeading
-          caption={t('message.drag-to-set-priority')}
-          title={t('label.in-header')}
-        />
-        <GridList
-          aria-label={t('label.in-header')}
-          className="tw:flex tw:flex-col tw:gap-0.5"
-          data-testid="pinned-header-properties"
-          dependencies={[rankById, fittingIds, lastFittingId, isFiltered]}
-          dragAndDropHooks={dragAndDropHooks}
-          items={pinned}
-          renderEmptyState={() => (
-            <EmptyListNote>
-              {t('message.no-matching-properties-in-header')}
-            </EmptyListNote>
-          )}>
-          {(property) => (
-            <GridListItem
-              className={({ isDragging, isFocusVisible }) =>
-                classNames('tw:rounded-lg tw:outline-none', {
-                  'tw:opacity-50': isDragging,
-                  'tw:outline-2 tw:outline-focus-ring': isFocusVisible,
-                })
-              }
-              data-testid={`pinned-header-property-${property.id}`}
-              id={property.id}
-              textValue={property.label}>
-              <div
-                className={classNames(
-                  ROW_CLASS_NAME,
-                  'tw:bg-primary_alt tw:px-2'
-                )}>
-                <AriaButton
-                  aria-label={t('label.move-the-entity', {
-                    entity: property.label,
-                  })}
-                  className="tw:flex tw:h-6 tw:w-5 tw:cursor-grab tw:items-center tw:justify-center tw:rounded tw:text-fg-quaternary"
-                  slot="drag">
-                  <DotsGrid size={16} />
-                </AriaButton>
-                <span
-                  className={classNames(
-                    'tw:flex tw:size-5.5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:text-xs tw:font-semibold tw:tabular-nums',
-                    fittingIds.has(property.id)
-                      ? 'tw:bg-brand-primary tw:text-brand-secondary'
-                      : 'tw:bg-secondary tw:text-tertiary'
-                  )}>
-                  {rankById.get(property.id)}
-                </span>
-                <PropertyLabel isPinned property={property} />
-                <PropertyToggle
-                  isPinned
-                  property={property}
-                  onToggle={handleToggle}
-                />
-              </div>
-              {!isFiltered && property.id === lastFittingId && <FitMarker />}
-            </GridListItem>
-          )}
-        </GridList>
+        {hasMatches ? (
+          <>
+            <ListHeading
+              caption={t('message.drag-to-set-priority')}
+              title={t('label.in-header')}
+            />
+            <GridList
+              aria-label={t('label.in-header')}
+              className="tw:flex tw:flex-col tw:gap-0.5"
+              data-testid="pinned-header-properties"
+              dependencies={[rankById, fittingIds, lastFittingId, isFiltered]}
+              dragAndDropHooks={dragAndDropHooks}
+              items={pinned}
+              renderEmptyState={() => (
+                <EmptyListNote>
+                  {t('message.no-matching-properties-in-header')}
+                </EmptyListNote>
+              )}>
+              {(property) => (
+                <GridListItem
+                  className={({ isDragging, isFocusVisible }) =>
+                    classNames('tw:rounded-lg tw:outline-none', {
+                      'tw:opacity-50': isDragging,
+                      'tw:outline-2 tw:outline-focus-ring': isFocusVisible,
+                    })
+                  }
+                  data-testid={`pinned-header-property-${property.id}`}
+                  id={property.id}
+                  textValue={property.label}>
+                  <div
+                    className={classNames(
+                      ROW_CLASS_NAME,
+                      'tw:bg-primary_alt tw:px-2'
+                    )}>
+                    <AriaButton
+                      aria-label={t('label.move-the-entity', {
+                        entity: property.label,
+                      })}
+                      className="tw:flex tw:h-6 tw:w-5 tw:cursor-grab tw:items-center tw:justify-center tw:rounded tw:text-fg-quaternary"
+                      slot="drag">
+                      <DotsGrid size={16} />
+                    </AriaButton>
+                    <span
+                      className={classNames(
+                        'tw:flex tw:size-5.5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:text-xs tw:font-semibold tw:tabular-nums',
+                        fittingIds.has(property.id)
+                          ? 'tw:bg-brand-primary tw:text-brand-secondary'
+                          : 'tw:bg-secondary tw:text-tertiary'
+                      )}>
+                      {rankById.get(property.id)}
+                    </span>
+                    <PropertyLabel isPinned property={property} />
+                    <PropertyToggle
+                      isPinned
+                      property={property}
+                      onToggle={handleToggle}
+                    />
+                  </div>
+                  {!isFiltered && property.id === lastFittingId && (
+                    <FitMarker />
+                  )}
+                </GridListItem>
+              )}
+            </GridList>
 
-        <ListHeading
-          caption={t('message.still-on-custom-properties-tab')}
-          title={t('label.not-in-header')}
-        />
-        <ul
-          className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0"
-          data-testid="unpinned-header-properties">
-          {unpinned.map((property) => (
-            <UnpinnedPropertyRow
-              key={property.id}
-              property={property}
+            <UnpinnedSection
+              hasPinned={pinned.length > 0}
+              properties={unpinned}
               onToggle={handleToggle}
             />
-          ))}
-        </ul>
-        {unpinned.length === 0 && (
-          <EmptyListNote>
-            {t('message.every-matching-property-in-header')}
-          </EmptyListNote>
-        )}
-
-        {unsupported.length > 0 && (
-          <>
-            <ListHeading title={t('label.cant-be-shown-in-header')} />
-            <ul
-              className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0"
-              data-testid="unsupported-header-properties">
-              {unsupported.map((property) => (
-                <UnsupportedPropertyRow
-                  key={property.id}
-                  property={property}
-                  supportedTypes={supportedTypes}
-                />
-              ))}
-            </ul>
+            <UnsupportedSection
+              properties={unsupported}
+              supportedTypes={supportedTypes}
+            />
           </>
+        ) : (
+          <EmptyListNote>{t('message.no-match-found')}</EmptyListNote>
         )}
       </div>
 
