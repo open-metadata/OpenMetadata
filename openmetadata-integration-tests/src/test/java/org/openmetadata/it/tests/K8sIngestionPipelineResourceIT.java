@@ -26,6 +26,7 @@ import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.V1ConfigMap;
 import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobList;
+import io.kubernetes.client.openapi.models.V1Job;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1OwnerReference;
 import io.kubernetes.client.openapi.models.V1Pod;
@@ -169,6 +170,21 @@ public class K8sIngestionPipelineResourceIT {
     return client.getHttpClient().execute(HttpMethod.POST, path, null, IngestionPipeline.class);
   }
 
+  private List<V1Job> pipelineJobs(String sanitizedPipelineName) throws ApiException {
+    return batchApi
+        .listNamespacedJob(K8S_NAMESPACE)
+        .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
+        .execute()
+        .getItems();
+  }
+
+  /** Whether the Job has a pod running, which is what the kill counts as a running job. */
+  private static boolean isActive(V1Job job) {
+    return job.getStatus() != null
+        && job.getStatus().getActive() != null
+        && job.getStatus().getActive() > 0;
+  }
+
   private List<V1Pod> pipelinePods(String sanitizedPipelineName) throws ApiException {
     return coreApi
         .listNamespacedPod(K8S_NAMESPACE)
@@ -183,12 +199,7 @@ public class K8sIngestionPipelineResourceIT {
    */
   private long orphanedPods(String sanitizedPipelineName) throws ApiException {
     Set<String> jobNames =
-        batchApi
-            .listNamespacedJob(K8S_NAMESPACE)
-            .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
-            .execute()
-            .getItems()
-            .stream()
+        pipelineJobs(sanitizedPipelineName).stream()
             .filter(job -> job.getMetadata().getDeletionTimestamp() == null)
             .map(job -> job.getMetadata().getName())
             .collect(Collectors.toSet());
@@ -416,12 +427,15 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Wait for the run's pod, so the kill has a pod to stop
+    // Wait for the run's Job to have its pod, so the kill has a running job to stop
     Awaitility.await()
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
         .ignoreExceptions()
-        .until(() -> !pipelinePods(sanitizedName).isEmpty());
+        .until(
+            () ->
+                pipelineJobs(sanitizedName).stream()
+                    .anyMatch(K8sIngestionPipelineResourceIT::isActive));
 
     PipelineServiceClientResponse response = killPipeline(pipeline);
     assertEquals(200, response.getCode());
@@ -433,19 +447,9 @@ public class K8sIngestionPipelineResourceIT {
         .pollInterval(2, TimeUnit.SECONDS)
         .ignoreExceptions()
         .until(
-            () -> {
-              V1JobList jobs =
-                  batchApi
-                      .listNamespacedJob(K8S_NAMESPACE)
-                      .labelSelector("app.kubernetes.io/pipeline=" + sanitizedName)
-                      .execute();
-              return jobs.getItems().stream()
-                  .noneMatch(
-                      job ->
-                          job.getStatus() != null
-                              && job.getStatus().getActive() != null
-                              && job.getStatus().getActive() > 0);
-            });
+            () ->
+                pipelineJobs(sanitizedName).stream()
+                    .noneMatch(K8sIngestionPipelineResourceIT::isActive));
 
     // The killed run's pod is deleted with its Job instead of running on without an owner
     Awaitility.await()
