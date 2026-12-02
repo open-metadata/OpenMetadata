@@ -1,6 +1,7 @@
 package org.openmetadata.service.resources.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
@@ -433,6 +434,58 @@ class VectorSearchResourceTest {
       verify(mockVectorService)
           .search(eq("orders"), anyMap(), eq(10), eq(0), eq(50), anyDouble(), any(), eq(admin));
       verifyNoInteractions(mockAuthorizer);
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void testVectorSearchPreservesNullPaginationMetadataWhenLiveAuthDropsHit() {
+    UUID callerId = UUID.randomUUID();
+    UUID allowedTableId = UUID.randomUUID();
+    SubjectContext caller =
+        new SubjectContext(new User().withId(callerId).withName("reader").withIsAdmin(false), null);
+
+    Table allowedTable = new Table().withId(allowedTableId).withName("public_orders");
+    EntityRepository<Table> tableRepo = mock(EntityRepository.class);
+    when(tableRepo.getEntityType()).thenReturn(Entity.TABLE);
+    when(tableRepo.getFields(any(String.class))).thenReturn(Fields.EMPTY_FIELDS);
+    when(tableRepo.get(isNull(), anyList(), any(Fields.class), eq(Include.ALL)))
+        .thenReturn(List.of(allowedTable));
+    doNothing()
+        .when(mockAuthorizer)
+        .authorize(eq(mockSecurityContext), any(OperationContext.class), any());
+
+    VectorSearchRequest request = new VectorSearchRequest();
+    request.query = "orders";
+    request.size = 2;
+    request.k = 50;
+    List<Map<String, Object>> hits =
+        List.of(
+            Map.of("entityType", Entity.TABLE, "parentId", "not-a-uuid"),
+            Map.of("entityType", Entity.TABLE, "parentId", allowedTableId.toString()));
+    VectorSearchResponse vectorResponse = new VectorSearchResponse(5L, hits, null, null);
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<DefaultAuthorizer> authMock = mockStatic(DefaultAuthorizer.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(mockSearchRepository);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(tableRepo);
+      authMock
+          .when(() -> DefaultAuthorizer.getSubjectContext(mockSecurityContext))
+          .thenReturn(caller);
+      when(mockSearchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+      when(mockSearchRepository.getVectorIndexService()).thenReturn(mockVectorService);
+      when(mockVectorService.search(
+              eq("orders"), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), eq(caller)))
+          .thenReturn(vectorResponse);
+
+      Response response = resource.vectorSearchPost(mockSecurityContext, request);
+
+      assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+      VectorSearchResponse body = (VectorSearchResponse) response.getEntity();
+      assertEquals(1, body.getHits().size());
+      assertEquals(allowedTableId.toString(), body.getHits().getFirst().get("parentId"));
+      assertNull(body.getTotalHits(), "Unknown totalHits must stay null when hits are dropped");
+      assertNull(body.hasMore, "Unknown hasMore must stay null when hits are dropped");
     }
   }
 }

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TLA_VERSION="${TLA_VERSION:-1.8.0}"
-TLA_SHA256="${TLA_SHA256:-df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469}"
+TLA_VERSION="${TLA_VERSION:-1.7.4}"
+TLA_SHA256="${TLA_SHA256:-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88}"
 CACHE_DIR="${TLA_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/openmetadata-tla}"
 TLA_JAR="${TLA2TOOLS_JAR:-$CACHE_DIR/tla2tools-${TLA_VERSION}.jar}"
 TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"

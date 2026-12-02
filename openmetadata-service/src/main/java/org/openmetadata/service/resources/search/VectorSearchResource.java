@@ -116,9 +116,11 @@ public class VectorSearchResource {
         response.hits = viewableHits(securityContext, response.hits);
         int after = response.hits == null ? 0 : response.hits.size();
         int dropped = before - after;
-        if (dropped > 0) {
+        if (dropped > 0 && response.totalHits != null) {
           response.totalHits = Math.max(0L, response.totalHits - dropped);
-          response.hasMore = response.hasMore && (effectiveFrom + after < response.totalHits);
+          if (response.hasMore != null) {
+            response.hasMore = response.hasMore && (effectiveFrom + after < response.totalHits);
+          }
         }
       }
       return Response.ok(response).build();
