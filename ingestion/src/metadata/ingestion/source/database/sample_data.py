@@ -1041,12 +1041,7 @@ class SampleDataSource(Source):  # pylint: disable=too-many-instance-attributes,
                     quality_expectations = contract_data.pop("qualityExpectations", None)
                     if quality_expectations:
                         contract_data["qualityExpectations"] = [
-                            {
-                                "id": self.metadata.get_by_name(
-                                    entity=TestCase, fqn=expectation, fields=["testSuite", "testDefinition"]
-                                ).id.root,
-                                "type": "testCase",
-                            }
+                            {"id": self._get_test_case_id(expectation), "type": "testCase"}
                             for expectation in quality_expectations
                         ]
                     data_contract_request = CreateDataContractRequest(**contract_data)
@@ -1085,6 +1080,13 @@ class SampleDataSource(Source):  # pylint: disable=too-many-instance-attributes,
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _get_test_case_id(self, fqn: str):
+        """Resolve a contract quality expectation to its test case id"""
+        test_case = self.metadata.get_by_name(entity=TestCase, fqn=fqn, fields=["testSuite", "testDefinition"])
+        if test_case is None:
+            raise ValueError(f"Test case [{fqn}] not found for data contract quality expectation")
+        return test_case.id.root
 
     def _ingest_data_contract_results(self, table_fqn: str):
         """

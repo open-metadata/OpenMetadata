@@ -243,7 +243,9 @@ class TestCaseResolutionStatusRepositoryTest {
   void updatedFieldsResolveTheUpdatingUserToAReferenceWithAnId() {
     final EntityReference userReference = createUserReference("incident-user");
     final TestCaseResolutionStatus status = createIncident(TestCaseResolutionStatusTypes.Ack);
+    final CollectionDAO collection = mock(CollectionDAO.class);
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collection);
       entity
           .when(() -> Entity.getEntityReferenceByName(Entity.USER, "incident-user", Include.ALL))
           .thenReturn(userReference);
