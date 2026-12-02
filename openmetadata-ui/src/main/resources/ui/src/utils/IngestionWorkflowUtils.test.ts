@@ -28,7 +28,9 @@ import {
   cleanWorkFlowData,
   getMetadataSchemaByServiceCategory,
   getSchemaByWorkflowType,
+  validateIngestionWorkflowData,
   validateOwnerConfigMaps,
+  validateSpacyModel,
 } from './IngestionWorkflowUtils';
 
 const MOCK_WORKFLOW_DATA = {
@@ -279,5 +281,92 @@ describe('validateOwnerConfigMaps', () => {
 
   it('ignores forms without ownerConfig', () => {
     expect(validate({ type: 'DashboardMetadata' })).toEqual([]);
+  });
+});
+
+describe('spacyModel workflow data helpers', () => {
+  const validate = (formData: Record<string, unknown>) =>
+    toErrorList(
+      unwrapErrorHandler(
+        validateSpacyModel(formData as Pipeline, createErrorHandler(formData))
+      )
+    );
+
+  it('cleanWorkFlowData trims spacyModel and drops blank values', () => {
+    expect(
+      cleanWorkFlowData({
+        type: 'AutoClassification',
+        spacyModel: '  en_core_web_trf  ',
+      } as Pipeline)
+    ).toStrictEqual({
+      type: 'AutoClassification',
+      spacyModel: 'en_core_web_trf',
+    });
+
+    expect(
+      cleanWorkFlowData({
+        type: 'AutoClassification',
+        spacyModel: '   ',
+      } as Pipeline)
+    ).toStrictEqual({
+      type: 'AutoClassification',
+    });
+  });
+
+  it('validateSpacyModel accepts omitted or valid package names and rejects invalid values', () => {
+    expect(validate({ type: 'AutoClassification' })).toEqual([]);
+    expect(
+      validate({ type: 'AutoClassification', spacyModel: 'en_core_web_trf' })
+    ).toEqual([]);
+    expect(
+      validate({ type: 'AutoClassification', spacyModel: 'a'.repeat(128) })
+    ).toEqual([]);
+
+    for (const invalid of [
+      '../evil',
+      '/opt/model',
+      'blank:en',
+      'a b',
+      '',
+      'a'.repeat(129),
+    ]) {
+      const errors = validate({
+        type: 'AutoClassification',
+        spacyModel: invalid,
+      });
+
+      expect(errors).toEqual([
+        expect.objectContaining({
+          property: '.spacyModel',
+          message: 'message.field-text-is-invalid',
+        }),
+      ]);
+    }
+  });
+
+  it('validateIngestionWorkflowData runs both ownerConfig and spacyModel checks', () => {
+    const formData: Record<string, unknown> = {
+      type: 'AutoClassification',
+      spacyModel: '../evil',
+      ownerConfig: { table: { orders: {} } },
+    };
+    const errors = toErrorList(
+      unwrapErrorHandler(
+        validateIngestionWorkflowData(formData, createErrorHandler(formData))
+      )
+    );
+
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          property: '.spacyModel',
+          message: 'message.field-text-is-invalid',
+        }),
+        expect.objectContaining({
+          property: '.ownerConfig.table.orders',
+          message: 'message.field-text-is-required',
+        }),
+      ])
+    );
   });
 });

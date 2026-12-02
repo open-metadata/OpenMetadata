@@ -1,45 +1,26 @@
-# Ingestion loads spaCy model overrides locally
+# Ingestion loads per-workflow spaCy model overrides locally
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-30 (block Presidio auto-download on overrides and isolate per-column parse memo by NLP engine identity)
-- **Deciders:** iamkiayun
-- **Guard:** `test_model_loading.py`, `test_tag_analyzer_any_language.py`, `test_model_registry.py`
-- **Related:** https://github.com/open-metadata/OpenMetadata/issues/32073, https://github.com/open-metadata/OpenMetadata/pull/38551, ADR:2026-11-03-classification-model-outages-fail-after-sampling, ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-30 (block Presidio auto-download on overrides) · v3 2026-12-02 (configure per-workflow `spacyModel` in Auto Classification schemas/UI instead of process env vars; restrict overrides to installed spaCy model packages)
+- **Deciders:** iamkiayun, stout-yeoman
+- **Guard:** `test_model_loading.py`, `test_presidio_utils.py`, `test_tag_analyzer_any_language.py`, `test_tag_processor.py`, `IngestionPipelineRepositoryTest`, `IngestionWorkflowForm.test.tsx`
+- **Related:** https://github.com/open-metadata/OpenMetadata/issues/32073, https://github.com/open-metadata/OpenMetadata/pull/38551, ADR:2026-11-03-classification-model-outages-fail-after-sampling
 
 ## Context
 
-Deployments may need a spaCy model trained to recognize names and other entities in their data.
-They need to select it per classification language while keeping model provisioning reproducible.
+Deployments may need a stronger or custom spaCy model (such as `en_core_web_trf` for uppercase names in a French workflow) on one Auto Classification pipeline while keeping the faster default CNN models on every other workflow, and while keeping release-pinned model provisioning reproducible.
 
 ## Decision
 
-The ingestion runner reads `OM_PII_SPACY_MODEL_<LANG>` when loading a model, where `<LANG>` is
-the uppercase `ClassificationLanguage` value. An override names an installed spaCy package or a
-local model path. A blank value counts as unset.
+The three Auto Classification pipeline schemas (`databaseServiceAutoClassificationPipeline.json`, `storageServiceAutoClassificationPipeline.json`, and `messagingServiceAutoClassificationPipeline.json`) expose an optional `spacyModel` string field alongside `classificationLanguage`, rendered in the Auto Classification UI. Leaving `spacyModel` blank keeps the release-pinned default model for the selected `classificationLanguage`.
 
-In an `any` workflow, recognizers configured for `any` use `OM_PII_SPACY_MODEL_ANY` when set.
-Otherwise they follow English model selection, including `OM_PII_SPACY_MODEL_EN` when set.
-Language-specific recognizers follow their own language selection. Without an override, language
-selection uses the release-pinned models.
+When `spacyModel` is set:
 
-Overrides apply only at runtime and are never downloaded. If the configured model cannot load,
-the runner raises a `ClassificationModelLoadError` in the `configured_model_load` phase.
-`metadata install-classification-models` and image provisioning through
-`AUTO_CLASSIFICATION_LANGUAGES` use the release-pinned registry.
+1. JSON Schema validation, server-side `IngestionPipelineRepository.prepare()` validation (covering create, PUT, and PATCH), UI validation, and ingestion runtime validation all require a plain spaCy package identifier matching `^[A-Za-z][A-Za-z0-9_]*$` (max 128 chars). At runtime, `_load_configured_spacy_model` additionally requires the name to appear in `spacy.util.get_installed_models()` before calling `spacy.load`, preventing filesystem paths, `blank:` shortcuts, or arbitrary non-model Python modules from being loaded from UI/API pipeline configuration.
+2. Configured overrides are loaded once via `_PreloadedSpacyNlpEngine` and are never downloaded at runtime (neither by OpenMetadata nor by Presidio's `SpacyNlpEngine._download_spacy_model_if_needed`). If the package is not installed or fails to load, the runner raises `ClassificationModelLoadError` in the `configured_model_load` phase and follows `ADR:2026-11-03-classification-model-outages-fail-after-sampling`.
+3. For a specific `classificationLanguage` (such as `fr`), the configured `spacyModel` is registered under that Presidio language code so recognizers for that language and `any` run against it. For a workflow with `classificationLanguage: any`, `TagAnalyzer` reuses the single preloaded `spacyModel` engine and column-scoped `NlpArtifacts` memo across all recognizer language groups instead of loading separate per-language copies.
+4. `metadata install-classification-models` and `AUTO_CLASSIFICATION_LANGUAGES` continue to provision only the release-pinned OpenMetadata models.
 
 ## Consequences
 
-Operators install or mount custom models in the ingestion runner's environment before running
-classification. The load error directs them to repair the local model, and the workflow handles
-it according to ADR:2026-11-03-classification-model-outages-fail-after-sampling.
-
-## Amendment
-
-v2: Configured runtime overrides construct a local-only `SpacyNlpEngine` subclass that disables
-Presidio's built-in `_download_spacy_model_if_needed` fallback, ensuring spaCy shortcuts such as
-`blank:en` or vanished paths never trigger `spacy.cli.download`. The per-column `NlpArtifacts`
-memo in `TagAnalyzer` keys entries on `(id(nlp_engine), language, value)` and retains the engine
-reference alongside the cached artifacts for the memo's lifetime. In an `any` workflow, both
-`OM_PII_SPACY_MODEL_ANY` and `OM_PII_SPACY_MODEL_EN` run with Presidio language code `"en"`, so
-keying on engine identity prevents distinct overrides from reusing each other's cached parses while
-preserving reuse across tags that share the same loaded engine.
+Pipeline owners can opt individual Auto Classification workflows into models such as `en_core_web_trf` directly from the UI or YAML without affecting other workflows. Operators still install the chosen spaCy model package in the ingestion runner's Python environment ahead of time; if it is absent, sampling finishes and the workflow reports an actionable `configured_model_load` error.

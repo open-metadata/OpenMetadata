@@ -488,26 +488,17 @@ class TestAnalyzeWithAnyLanguageRecognizerRealPresidia:
         assert result.score > 0
 
 
-@pytest.mark.parametrize(
-    ("recognizer_language", "expected_match"),
-    [(ClassificationLanguage.any, True), (ClassificationLanguage.en, False)],
-)
-def test_any_language_recognition_uses_the_matching_local_model(
-    pii_classification, column, tmp_path, monkeypatch, recognizer_language, expected_match
-):
-    samples = ["Tarin Vosson", "Serel Merrow"]
-    any_model_path = tmp_path / "any_model"
-    any_model = spacy.blank("en")
-    ruler = any_model.add_pipe("entity_ruler")
+def test_french_workflow_with_spacy_model_override_runs_configured_model(pii_classification, column, monkeypatch):
+    samples = ["TARIN VOSSON", "SEREL MERROW"]
+    custom_model = spacy.blank("en")
+    ruler = custom_model.add_pipe("entity_ruler")
     ruler.add_patterns([{"label": "PERSON", "pattern": sample} for sample in samples])
-    any_model.to_disk(any_model_path)
-    en_model_path = tmp_path / "en_model"
-    spacy.blank("en").to_disk(en_model_path)
-    monkeypatch.setenv("OM_PII_SPACY_MODEL_ANY", str(any_model_path))
-    monkeypatch.setenv("OM_PII_SPACY_MODEL_EN", str(en_model_path))
+    monkeypatch.setattr(presidio_utils.spacy.util, "get_installed_models", lambda: ["en_core_web_trf"])
+    monkeypatch.setattr(presidio_utils.spacy, "load", lambda _: custom_model)
     download = MagicMock(side_effect=AssertionError("Configured models must be loaded locally"))
     monkeypatch.setattr(presidio_utils, "download", download)
     monkeypatch.setattr(spacy.cli, "download", download)
+    presidio_utils.load_nlp_engine.cache_clear()
 
     tag = TagFactory.create(
         tag_name="Person",
@@ -518,37 +509,38 @@ def test_any_language_recognition_uses_the_matching_local_model(
                 name="SpacyRecognizer",
                 recognizerConfig=PredefinedRecognizerFactory.create(
                     name=Name.SpacyRecognizer,
-                    supportedLanguage=recognizer_language,
+                    supportedLanguage=ClassificationLanguage.fr,
                 ),
                 target=recognizer.Target.content,
             )
         ],
     )
-    analyzer = TagAnalyzer(
-        tag=tag,
-        column=column,
-        nlp_engine=presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any),
-        language=ClassificationLanguage.any,
-    )
+    try:
+        nlp_engine = presidio_utils.load_nlp_engine_for_language(
+            ClassificationLanguage.fr, model_name="en_core_web_trf"
+        )
+        scored = ScoreTagsForColumnService(
+            nlp_engine=nlp_engine,
+            language=ClassificationLanguage.fr,
+            spacy_model="en_core_web_trf",
+        )(column, samples, [tag])
+    finally:
+        presidio_utils.load_nlp_engine.cache_clear()
 
-    assert (analyzer.analyze(str_values=samples).score > 0) is expected_match
+    assert [result.tag.name.root for result in scored] == ["Person"]
     download.assert_not_called()
 
 
-@pytest.mark.parametrize("any_first", [False, True])
-def test_any_language_memo_isolates_distinct_any_and_en_models(
-    pii_classification, column, tmp_path, monkeypatch, any_first
-):
+def test_any_language_with_spacy_model_override_reuses_single_engine_and_memo(pii_classification, column, monkeypatch):
     samples = ["Tarin Vosson", "Serel Merrow"]
-    any_model_path = tmp_path / "any_model"
-    any_model = spacy.blank("en")
-    ruler = any_model.add_pipe("entity_ruler")
+    custom_model = spacy.blank("en")
+    ruler = custom_model.add_pipe("entity_ruler")
     ruler.add_patterns([{"label": "PERSON", "pattern": sample} for sample in samples])
-    any_model.to_disk(any_model_path)
-    en_model_path = tmp_path / "en_model"
-    spacy.blank("en").to_disk(en_model_path)
-    monkeypatch.setenv("OM_PII_SPACY_MODEL_ANY", str(any_model_path))
-    monkeypatch.setenv("OM_PII_SPACY_MODEL_EN", str(en_model_path))
+    monkeypatch.setattr(presidio_utils.spacy.util, "get_installed_models", lambda: ["en_core_web_trf"])
+    monkeypatch.setattr(presidio_utils.spacy, "load", lambda _: custom_model)
+    download = MagicMock(side_effect=AssertionError("Configured models must be loaded locally"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
     presidio_utils.load_nlp_engine.cache_clear()
 
     def _spacy_person_tag(tag_name: str, recognizer_language: ClassificationLanguage):
@@ -568,45 +560,42 @@ def test_any_language_memo_isolates_distinct_any_and_en_models(
             ],
         )
 
-    any_tag = _spacy_person_tag("AnyPerson", ClassificationLanguage.any)
-    en_tag = _spacy_person_tag("EnPerson", ClassificationLanguage.en)
-    tags = [any_tag, en_tag] if any_first else [en_tag, any_tag]
+    tags = [
+        _spacy_person_tag("FrPerson", ClassificationLanguage.fr),
+        _spacy_person_tag("EnPerson", ClassificationLanguage.en),
+        _spacy_person_tag("AnyPerson", ClassificationLanguage.any),
+    ]
 
     try:
+        nlp_engine = presidio_utils.load_nlp_engine_for_language(
+            ClassificationLanguage.any, model_name="en_core_web_trf"
+        )
+        process_calls = 0
+        original_process = nlp_engine.process_text
+
+        def counting_process(text: str, language: str):
+            nonlocal process_calls
+            process_calls += 1
+            return original_process(text, language)
+
+        monkeypatch.setattr(nlp_engine, "process_text", counting_process)
+        # Fail if TagAnalyzer tries to load separate per-language models while spacy_model is configured.
+        monkeypatch.setattr(
+            "metadata.pii.tag_analyzer.load_nlp_engine_for_language",
+            MagicMock(side_effect=AssertionError("must reuse workflow override engine")),
+        )
+
         scored = ScoreTagsForColumnService(
-            nlp_engine=presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any),
+            nlp_engine=nlp_engine,
             language=ClassificationLanguage.any,
+            spacy_model="en_core_web_trf",
         )(column, samples, tags)
     finally:
         presidio_utils.load_nlp_engine.cache_clear()
 
-    assert {result.tag.name.root for result in scored} == {"AnyPerson"}
-
-
-def test_nlp_artifacts_memo_handles_unhashable_equal_engines(pii_classification, column):
-    class _UnhashableEqualEngine:
-        __hash__ = None  # type: ignore[assignment]
-
-        def __init__(self, marker: object):
-            self.marker = marker
-            self.calls = 0
-
-        def __eq__(self, other: object) -> bool:
-            return isinstance(other, _UnhashableEqualEngine)
-
-        def process_text(self, text: str, language: str) -> object:
-            self.calls += 1
-            return (self.marker, language, text)
-
-    engine_a = _UnhashableEqualEngine("a")
-    engine_b = _UnhashableEqualEngine("b")
-    analyzer = TagAnalyzer(tag=_make_en_tag(pii_classification), column=column, nlp_engine=engine_a)  # type: ignore[arg-type]
-
-    assert analyzer._nlp_artifacts("sample", "en", engine_a) == ("a", "en", "sample")  # type: ignore[arg-type]
-    assert analyzer._nlp_artifacts("sample", "en", engine_a) == ("a", "en", "sample")  # type: ignore[arg-type]
-    assert analyzer._nlp_artifacts("sample", "en", engine_b) == ("b", "en", "sample")  # type: ignore[arg-type]
-    assert engine_a.calls == 1
-    assert engine_b.calls == 1
+    assert {result.tag.name.root for result in scored} == {"FrPerson", "EnPerson", "AnyPerson"}
+    assert process_calls == len(samples)
+    download.assert_not_called()
 
 
 def test_secondary_language_model_failure_propagates_after_healthy_language(

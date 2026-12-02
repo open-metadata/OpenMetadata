@@ -63,6 +63,13 @@
       "description": "Language used for classification. Supported languages include: en (English).",
       "$ref": "../type/classificationLanguages.json",
       "default": "en"
+    },
+    "spacyModel": {
+      "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+      "maxLength": 128,
+      "title": "spaCy Model"
     }
   },
   "additionalProperties": false

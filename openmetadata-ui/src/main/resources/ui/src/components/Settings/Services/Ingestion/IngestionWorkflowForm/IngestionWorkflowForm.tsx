@@ -48,7 +48,7 @@ import ProfilerConfigurationClassBase from '../../../../../pages/ProfilerConfigu
 import { transformErrors } from '../../../../../utils/formPureUtils';
 import {
   getSchemaByWorkflowType,
-  validateOwnerConfigMaps,
+  validateIngestionWorkflowData,
 } from '../../../../../utils/IngestionWorkflowUtils';
 import { formatAdditionalProperties } from '../../../../../utils/JSONSchemaFormUtils';
 import { getFieldSchemaForId } from '../../../../../utils/ServiceConnectionUtils';
@@ -261,6 +261,9 @@ const IngestionWorkflowForm = forwardRef<
         classificationLanguage: {
           'ui:enumNames': classificationLanguageEnumNames,
         },
+        spacyModel: {
+          'ui:placeholder': 'en_core_web_trf',
+        },
       };
     }
 
@@ -434,7 +437,7 @@ const IngestionWorkflowForm = forwardRef<
       <Form
         noHtml5Validate
         className={classNames('rjsf no-header', className)}
-        customValidate={validateOwnerConfigMaps}
+        customValidate={validateIngestionWorkflowData}
         fields={customFields}
         formContext={{
           failedSubmitCount: failedSubmit.count,

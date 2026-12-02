@@ -64,6 +64,7 @@ from presidio_analyzer.predefined_recognizers import (
     UrlRecognizer as PresidioUrlRecognizer,
 )
 from spacy.cli.download import download  # pyright: ignore[reportUnknownVariableType]
+from spacy.language import Language
 
 from metadata.generated.schema.type.classificationLanguages import (
     ClassificationLanguage,
@@ -78,7 +79,6 @@ from metadata.pii.model_loading import ClassificationModelLoadError
 from metadata.pii.model_registry import (
     example_language_for_model,
     get_model_for_language,
-    get_model_override_for_language,
 )
 from metadata.utils.dispatch import class_register
 from metadata.utils.logger import pii_logger
@@ -136,12 +136,27 @@ def context_matches(recognizer_context: Iterable[str], context: list[str]) -> bo
     return False
 
 
-class _LocalSpacyNlpEngine(SpacyNlpEngine):
-    """SpacyNlpEngine that loads configured local overrides without invoking Presidio's downloader."""
+_SPACY_PACKAGE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_MAX_SPACY_MODEL_NAME_LENGTH = 128
 
-    @staticmethod
-    def _download_spacy_model_if_needed(model_name: str) -> None:
+
+def normalize_spacy_model_name(model_name: str | None) -> str | None:
+    """Return a trimmed spaCy model override name, or None when unset/blank."""
+    if model_name is None:
         return None
+    normalized = model_name.strip()
+    return normalized or None
+
+
+class _PreloadedSpacyNlpEngine(SpacyNlpEngine):
+    """SpacyNlpEngine backed by an already-loaded local spaCy model without auto-downloading."""
+
+    def __init__(self, lang_code: str, model_name: str, nlp: Language) -> None:
+        super().__init__(models=[{"lang_code": lang_code, "model_name": model_name}])
+        self._preloaded_nlp = nlp
+
+    def load(self) -> None:
+        self.nlp = {self.models[0]["lang_code"]: self._preloaded_nlp}
 
 
 @lru_cache(maxsize=32)
@@ -152,26 +167,27 @@ def load_nlp_engine(
     allow_model_download: bool = True,
 ) -> SpacyNlpEngine:
     if classification_language:
-        if model_name is None:
-            override = get_model_override_for_language(classification_language)
-            model_name = override or get_model_for_language(classification_language)
-            allow_model_download = allow_model_download and override is None
+        model_name = model_name or get_model_for_language(classification_language)
         supported_language = supported_language or classification_language.value
     else:
         model_name = model_name or SPACY_EN_MODEL
         supported_language = supported_language or SUPPORTED_LANG
 
-    if allow_model_download:
-        _load_spacy_model(model_name, classification_language)
+    if not allow_model_download:
+        requested_language = classification_language.value if classification_language else None
+        nlp = _load_configured_spacy_model(model_name, requested_language, supported_language)
+        nlp_engine: SpacyNlpEngine = _PreloadedSpacyNlpEngine(
+            lang_code=supported_language,
+            model_name=model_name,
+            nlp=nlp,
+        )
     else:
-        _load_spacy_model(model_name, classification_language, allow_model_download=False)
-    model = {
-        "lang_code": supported_language,
-        "model_name": model_name,
-    }
-    nlp_engine: SpacyNlpEngine = (
-        SpacyNlpEngine(models=[model]) if allow_model_download else _LocalSpacyNlpEngine(models=[model])
-    )
+        _load_spacy_model(model_name, classification_language)
+        model = {
+            "lang_code": supported_language,
+            "model_name": model_name,
+        }
+        nlp_engine = SpacyNlpEngine(models=[model])
     try:
         nlp_engine.load()
     except MemoryError:
@@ -188,13 +204,14 @@ def load_nlp_engine(
 
 def build_analyzer_engine(
     language: ClassificationLanguage = ClassificationLanguage.en,
+    model_name: str | None = None,
 ) -> AnalyzerEngine:
     """
     Build a Presidio analyzer engine for the language and tailored to our use case.
 
-    Release-pinned models are downloaded when absent. Configured overrides must already be local.
+    Release-pinned models are downloaded when absent. Configured overrides must already be installed.
     """
-    nlp_engine = load_nlp_engine_for_language(language)
+    nlp_engine = load_nlp_engine_for_language(language, model_name=model_name)
     supported_languages = nlp_engine.get_supported_languages()
     recognizer_registry = RecognizerRegistry(
         recognizers=list(_get_all_pattern_recognizers()),
@@ -207,19 +224,27 @@ def build_analyzer_engine(
     )
 
 
-def load_nlp_engine_for_language(language: ClassificationLanguage) -> SpacyNlpEngine:
-    """Load a language model while keeping local overrides out of provisioning and download paths."""
+def load_nlp_engine_for_language(
+    language: ClassificationLanguage,
+    model_name: str | None = None,
+) -> SpacyNlpEngine:
+    """Load a language model while keeping configured overrides out of provisioning and download paths."""
     # Presidio needs a concrete language code even for language-independent recognizers.
     supported_language = ClassificationLanguage.en if language is ClassificationLanguage.any else language
-    override = get_model_override_for_language(language)
-    if override is None and language is ClassificationLanguage.any:
-        language = supported_language
-        override = get_model_override_for_language(language)
+    override = normalize_spacy_model_name(model_name)
+    if override is not None:
+        return load_nlp_engine(
+            model_name=override,
+            supported_language=supported_language.value,
+            classification_language=language,
+            allow_model_download=False,
+        )
+    target_language = supported_language if language is ClassificationLanguage.any else language
     return load_nlp_engine(
-        model_name=override or get_model_for_language(language),
+        model_name=get_model_for_language(target_language),
         supported_language=supported_language.value,
-        classification_language=language,
-        allow_model_download=override is None,
+        classification_language=target_language,
+        allow_model_download=True,
     )
 
 
@@ -230,15 +255,46 @@ def set_presidio_logger_level(log_level: int | str = logging.ERROR) -> None:
     logging.getLogger(PRESIDIO_LOGGER).setLevel(log_level)
 
 
+def _load_configured_spacy_model(
+    model_name: str,
+    requested_language: str | None,
+    effective_language: str,
+) -> Language:
+    """Validate and load an installed spaCy model package for a workflow-configured override."""
+    if len(model_name) > _MAX_SPACY_MODEL_NAME_LENGTH or _SPACY_PACKAGE_NAME_RE.fullmatch(model_name) is None:
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+        )
+    if model_name not in spacy.util.get_installed_models():
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+        )
+    try:
+        return spacy.load(model_name)
+    except MemoryError:
+        raise
+    except Exception as exc:
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+        ) from exc
+
+
 def _load_spacy_model(
     model_name: str,
     classification_language: ClassificationLanguage | None = None,
-    allow_model_download: bool = True,
 ) -> None:
     """
     Load the spaCy model for the given language.
-    If a release-pinned model is not found locally, it will be downloaded.
-    Configured runtime overrides must already be installed or available by local path.
+    If the model is not found locally, it will be downloaded.
     """
 
     requested_language = classification_language.value if classification_language else None
@@ -247,22 +303,10 @@ def _load_spacy_model(
         _ = spacy.load(model_name)
     except MemoryError:
         raise
-    except OSError as exc:
-        if not allow_model_download:
-            raise ClassificationModelLoadError(
-                model_name,
-                requested_language,
-                language,
-                "configured_model_load",
-            ) from exc
+    except OSError:
         _download_spacy_model(model_name, requested_language, language)
     except Exception as exc:
-        raise ClassificationModelLoadError(
-            model_name,
-            requested_language,
-            language,
-            "local_load" if allow_model_download else "configured_model_load",
-        ) from exc
+        raise ClassificationModelLoadError(model_name, requested_language, language, "local_load") from exc
     else:
         return
 

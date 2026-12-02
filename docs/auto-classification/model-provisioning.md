@@ -68,14 +68,14 @@ At runtime, OpenMetadata still attempts spaCy's download when a model is missing
 
 The status file and pipeline state report failure even when the CLI's explicit `workflowConfig.raiseOnError: false` setting suppresses the final exception.
 
-## Use a preinstalled custom NER model
+## Use a preinstalled custom spaCy model for a workflow
 
-To use a custom spaCy NER model for one classification language, set `OM_PII_SPACY_MODEL_<LANG>` in the environment of the ingestion runner. `<LANG>` is the uppercase workflow language identifier. For example:
+To override the default spaCy NER model for a specific Auto Classification pipeline without changing other workflows, set the optional **spaCy Model** (`spacyModel`) field alongside **Classification Language** (`classificationLanguage`) in the Auto Classification UI or pipeline YAML. For example, a French workflow handling uppercase names can set `classificationLanguage: fr` and `spacyModel: en_core_web_trf`.
 
-```bash
-export OM_PII_SPACY_MODEL_EN=/opt/models/company_en_ner
-```
+Leave `spacyModel` blank to keep the release-pinned default model for the selected language.
 
-The value can be the name of an installed spaCy package or a local spaCy model path. For a workflow set to `any`, recognizers configured for `any` use `OM_PII_SPACY_MODEL_ANY` if set and otherwise follow English model selection. Recognizers configured for a specific language use their own language override, such as `OM_PII_SPACY_MODEL_ES`.
+Overrides affect runtime loading for that workflow only:
 
-Overrides affect runtime loading only. `metadata install-classification-models` and `AUTO_CLASSIFICATION_LANGUAGES` continue to provision the release-pinned OpenMetadata models, not arbitrary override values. OpenMetadata never downloads an override at runtime: install or mount the selected model in the same Python environment and as the same user that runs ingestion, then restart the runner after changing the environment. If the override cannot load, classification follows the normal failure behavior and reports that the configured local model must be installed.
+- The value must be the package name of a spaCy model already installed in the same Python environment and as the same user that runs ingestion (for example, installed with `pip install` or packaged with `spacy package`). Filesystem paths and `blank:` shortcuts are not accepted.
+- `metadata install-classification-models` and `AUTO_CLASSIFICATION_LANGUAGES` continue to provision the release-pinned OpenMetadata models, not custom overrides.
+- OpenMetadata never downloads a configured `spacyModel` override at runtime. If the package is missing or cannot load, classification follows the normal failure behavior (`configured_model_load`) after sampling completes and instructs operators to install the package in the ingestion runner environment.

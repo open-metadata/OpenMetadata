@@ -28,8 +28,9 @@ class ClassificationModelLoadError(Exception):
         language = requested_language or effective_language
         if phase == "configured_model_load":
             guidance = (
-                "Install the configured local model in the ingestion runner's Python environment, then rerun "
-                "the workflow. Configured model overrides are not downloaded automatically."
+                "Install the configured spaCy model package in the ingestion runner's Python environment, "
+                "then rerun the workflow. Configured model overrides must be installed spaCy model packages "
+                "and are not downloaded automatically."
             )
         else:
             guidance = (

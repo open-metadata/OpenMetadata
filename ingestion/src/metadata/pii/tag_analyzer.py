@@ -37,6 +37,7 @@ from metadata.pii.algorithms.presidio_recognizer_factory import (
 from metadata.pii.algorithms.presidio_utils import (
     explain_recognition_results,
     load_nlp_engine_for_language,
+    normalize_spacy_model_name,
 )
 from metadata.utils.fqn import FQN_SEPARATOR
 
@@ -49,7 +50,6 @@ _NAMED_ENTITY_TYPES = frozenset({"PERSON", "LOCATION", "NRP"})
 _MIN_DISTINCT_UNCONTEXTUALIZED_NER_MATCHES = 2
 # Keeps the first N parses and evicts none: ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
 NLP_ARTIFACTS_MEMO_MAX_SIZE = 500
-NlpArtifactsMemo = dict[tuple[int, str, str], tuple[NlpEngine, NlpArtifacts]]
 
 
 def _column_fqn_named_by(entity_link: str) -> str | None:
@@ -148,26 +148,27 @@ class TagAnalyzer:
         column: Column,
         nlp_engine: NlpEngine,
         language: ClassificationLanguage = ClassificationLanguage.en,
-        nlp_artifacts_memo: NlpArtifactsMemo | None = None,
+        nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] | None = None,
+        spacy_model: str | None = None,
     ):
         self.tag = tag
         self._column = column
         self._nlp_engine = nlp_engine
         self._language = language
+        self._spacy_model = normalize_spacy_model_name(spacy_model)
         # spaCy parsing dominates classification CPU and does not depend on the tag, so the
         # analyzers of one column share a memo instead of re-parsing every sample value per tag.
-        self._nlp_artifacts_memo: NlpArtifactsMemo = {} if nlp_artifacts_memo is None else nlp_artifacts_memo
+        self._nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] = (
+            {} if nlp_artifacts_memo is None else nlp_artifacts_memo
+        )
 
     def _nlp_artifacts(self, value: str, language: str, nlp_engine: NlpEngine) -> NlpArtifacts:
-        key = (id(nlp_engine), language, value)
-        cached = self._nlp_artifacts_memo.get(key)
-        if cached is not None:
-            return cached[1]
-        artifacts = nlp_engine.process_text(value, language)
-        if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
-            # Retain the engine reference alongside its artifacts so Python cannot reuse id(nlp_engine)
-            # while the column-scoped memo is alive.
-            self._nlp_artifacts_memo[key] = (nlp_engine, artifacts)
+        key = (language, value)
+        artifacts = self._nlp_artifacts_memo.get(key)
+        if artifacts is None:
+            artifacts = nlp_engine.process_text(value, language)
+            if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
+                self._nlp_artifacts_memo[key] = artifacts
         return artifacts
 
     def should_skip_recognizer(self, exception_list: list[RecognizerException]):
@@ -215,15 +216,17 @@ class TagAnalyzer:
         return self._column.name.root
 
     def _normalize_recognizer_language(
-        self, recognizer_obj: EntityRecognizer, effective_language: str
+        self, recognizer_obj: EntityRecognizer, effective_language: str, *, force: bool = False
     ) -> EntityRecognizer:
-        """Normalize recognizer with 'any' language replaced by effective_language.
+        """Normalize recognizer language to effective_language for Presidio registry lookup.
 
         Presidio's RecognizerRegistry uses strict equality on supported_language,
-        so 'any' will not match specific language codes like 'en'. This method
-        translates 'any' to a concrete language for Presidio's filter to work.
+        so 'any' will not match specific language codes like 'en'. When a workflow configures
+        one spaCy model override for an 'any' workflow, all recognizers share that loaded engine.
         """
-        if recognizer_obj.supported_language != ClassificationLanguage.any.value:
+        if not force and recognizer_obj.supported_language != ClassificationLanguage.any.value:
+            return recognizer_obj
+        if recognizer_obj.supported_language == effective_language:
             return recognizer_obj
         recognizer_copy = copy.copy(recognizer_obj)
         recognizer_copy.supported_language = effective_language
@@ -234,6 +237,8 @@ class TagAnalyzer:
         recognizers: list[EntityRecognizer],
         nlp_engine: NlpEngine | None = None,
         effective_language: str | None = None,
+        *,
+        normalize_all_languages: bool = False,
     ) -> AnalyzerEngine:
         effective_lang = effective_language or self._language.value
         if effective_lang == ClassificationLanguage.any.value:
@@ -241,8 +246,11 @@ class TagAnalyzer:
                 "build_analyzer_with requires a concrete language when the analyzer language is 'any'. "
                 "Pass effective_language explicitly."
             )
-        normalized_recs = [self._normalize_recognizer_language(rec, effective_lang) for rec in recognizers]
-        supported_languages = [rec.supported_language for rec in normalized_recs]
+        normalized_recs = [
+            self._normalize_recognizer_language(rec, effective_lang, force=normalize_all_languages)
+            for rec in recognizers
+        ]
+        supported_languages = list(dict.fromkeys(rec.supported_language for rec in normalized_recs))
         recognizer_registry = RecognizerRegistry(recognizers=normalized_recs, supported_languages=supported_languages)
         effective_nlp = nlp_engine if nlp_engine is not None else self._nlp_engine
         return AnalyzerEngine(
@@ -270,6 +278,29 @@ class TagAnalyzer:
                     context=context,
                     return_decision_process=True,
                     nlp_artifacts=self._nlp_artifacts(value, self._language.value, self._nlp_engine),
+                )
+                patched_results = result_patcher(value_results, value) if result_patcher else value_results
+                evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
+            return evidence
+
+        if self._spacy_model is not None:
+            if not recognizers:
+                return evidence
+            effective_nlp = self._nlp_engine
+            effective_lang = effective_nlp.get_supported_languages()[0]
+            analyzer = self.build_analyzer_with(
+                recognizers,
+                nlp_engine=effective_nlp,
+                effective_language=effective_lang,
+                normalize_all_languages=True,
+            )
+            for value in values:
+                value_results = analyzer.analyze(
+                    value,
+                    language=effective_lang,
+                    context=context,
+                    return_decision_process=True,
+                    nlp_artifacts=self._nlp_artifacts(value, effective_lang, effective_nlp),
                 )
                 patched_results = result_patcher(value_results, value) if result_patcher else value_results
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)

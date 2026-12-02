@@ -1,10 +1,10 @@
 # Auto Classification memoizes the first 500 spaCy parses of a column and evicts none
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial) · v2 2026-11-30 (key memo on engine identity, language, and value)
+- **Revisions:** v1 2026-11-26 (initial)
 - **Deciders:** ingestion maintainers
-- **Guard:** `TestTagScorer::test_sample_values_are_parsed_once_across_tags`, `TestTagScorer::test_values_beyond_the_memo_cap_are_parsed_per_tag` in `ingestion/tests/unit/metadata/pii/test_tag_scoring.py`; `test_any_language_memo_isolates_distinct_any_and_en_models` in `ingestion/tests/unit/metadata/pii/test_tag_analyzer_any_language.py`
-- **Related:** #38791, #38795, #32073, #38551, ADR:2026-11-24-ingestion-loads-spacy-model-overrides-locally
+- **Guard:** `TestTagScorer::test_sample_values_are_parsed_once_across_tags`, `TestTagScorer::test_values_beyond_the_memo_cap_are_parsed_per_tag` in `ingestion/tests/unit/metadata/pii/test_tag_scoring.py`
+- **Related:** #38791, #38795
 
 ## Context
 Each candidate tag re-ran the full spaCy pipeline on every sample value. With the 22 default tags, a
@@ -14,20 +14,12 @@ memo. Holding the parses costs memory: measured at +0.7 MB for 50 short values, 
 values of about 2,000 words each. Every cache in this repository must have a size limit.
 
 ## Decision
-`ScoreTagsForColumnService` creates one memo per column, keyed on `(id(nlp_engine), language, value)`
-while retaining the engine reference alongside each cached `NlpArtifacts` entry for the memo's
-lifetime, and drops it once the column is done. The memo holds at most `NLP_ARTIFACTS_MEMO_MAX_SIZE = 500` entries
+`ScoreTagsForColumnService` creates one memo per column, keyed on `(language, value)`, and drops it
+once the column is done. The memo holds at most `NLP_ARTIFACTS_MEMO_MAX_SIZE = 500` entries
 (`ingestion/src/metadata/pii/tag_analyzer.py`). It keeps the first 500 parses and never evicts.
 Values that arrive after it is full are parsed once per tag, which is the behavior before the memo.
 LRU eviction was rejected: every tag walks the values in the same order, so an LRU smaller than the
 value count evicts each entry before the next tag reuses it and never hits.
-
-## Amendment
-v2: Included engine identity in the memo key because per-language spaCy overrides
-(ADR:2026-11-24-ingestion-loads-spacy-model-overrides-locally) can load distinct models for
-`OM_PII_SPACY_MODEL_ANY` and `OM_PII_SPACY_MODEL_EN` that both execute under Presidio language code
-`"en"`. Keying by identity and retaining the engine prevents collisions, handles custom unhashable
-or equal-comparing engines, and keeps a single 500-entry cap per column.
 
 ## Consequences
 At the default `sampleDataCount` of 50, a column fits well under the cap, so each distinct value is

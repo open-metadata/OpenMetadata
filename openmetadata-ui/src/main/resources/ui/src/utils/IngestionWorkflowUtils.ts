@@ -204,6 +204,18 @@ export const cleanWorkFlowData = (workFlowData: Pipeline): Pipeline => {
     }
   });
 
+  if (
+    'spacyModel' in cleanedWorkFlowData &&
+    typeof cleanedWorkFlowData.spacyModel === 'string'
+  ) {
+    const trimmedSpacyModel = cleanedWorkFlowData.spacyModel.trim();
+    if (trimmedSpacyModel === '') {
+      delete cleanedWorkFlowData.spacyModel;
+    } else {
+      cleanedWorkFlowData.spacyModel = trimmedSpacyModel;
+    }
+  }
+
   return cleanedWorkFlowData;
 };
 
@@ -212,6 +224,37 @@ const OWNER_CONFIG_MAP_FIELDS = [
   'databaseSchema',
   'table',
 ] as const;
+
+const SPACY_MODEL_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
+const MAX_SPACY_MODEL_LENGTH = 128;
+
+/**
+ * Flags invalid spaCy model package names on auto-classification workflows. The shared
+ * transformErrors filters out Ajv `pattern` and `maxLength` errors, so without this a
+ * user would not see inline feedback when entering an invalid model identifier.
+ */
+export const validateSpacyModel = (
+  formData: Pipeline | undefined,
+  errors: FormValidation<Pipeline>
+): FormValidation<Pipeline> => {
+  const spacyModel =
+    formData && 'spacyModel' in formData ? formData.spacyModel : undefined;
+
+  if (
+    typeof spacyModel === 'string' &&
+    (spacyModel.length > MAX_SPACY_MODEL_LENGTH ||
+      !SPACY_MODEL_PATTERN.test(spacyModel))
+  ) {
+    (errors as FormValidation<{ spacyModel?: string }>).spacyModel?.addError(
+      t('message.field-text-is-invalid', {
+        fieldText:
+          databaseAutoClassificationPipeline.properties.spacyModel.title,
+      })
+    );
+  }
+
+  return errors;
+};
 
 /**
  * Flags ownerConfig map rows that were given a name but no owner. RJSF seeds such a row's value
@@ -247,6 +290,16 @@ export const validateOwnerConfigMaps = (
       emptyRows.forEach(([name]) => mapErrors[name]?.addError(message));
     }
   });
+
+  return errors;
+};
+
+export const validateIngestionWorkflowData = (
+  formData: Pipeline | undefined,
+  errors: FormValidation<Pipeline>
+): FormValidation<Pipeline> => {
+  validateOwnerConfigMaps(formData, errors);
+  validateSpacyModel(formData, errors);
 
   return errors;
 };

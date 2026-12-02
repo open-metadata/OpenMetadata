@@ -38,6 +38,12 @@ export interface MessagingServiceAutoClassificationPipeline {
      */
     sampleDataCount?: number;
     /**
+     * Optional installed spaCy model package name to use instead of the default model for the
+     * selected classification language (for example, en_core_web_trf). Leave blank to use the
+     * language default. The model must already be installed in the ingestion environment.
+     */
+    spacyModel?: string;
+    /**
      * Option to turn on/off storing sample data. If enabled, we will ingest sample data for
      * each topic.
      */
