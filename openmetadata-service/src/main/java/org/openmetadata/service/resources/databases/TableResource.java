@@ -936,7 +936,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.addJoins(id, joins);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @PUT
@@ -965,7 +965,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_SAMPLE_DATA);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.addSampleData(id, tableData);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @GET
@@ -996,7 +996,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     boolean authorizePII = authorizer.authorizePII(securityContext, resourceContext.getOwners());
 
     Table table = repository.getSampleData(id, authorizePII);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @DELETE
@@ -1024,7 +1024,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_SAMPLE_DATA);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.deleteSampleData(id);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @PUT
@@ -1061,7 +1061,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.addPipelineObservability(id, pipelineObservability);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @GET
@@ -1146,7 +1146,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.deletePipelineObservability(id);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @PUT
@@ -1185,7 +1185,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.addSinglePipelineObservability(id, pipelineObservability);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @DELETE
@@ -1215,7 +1215,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.deleteSinglePipelineObservability(id, pipelineFqn);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @PUT
@@ -1244,7 +1244,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.addTableProfilerConfig(id, tableProfilerConfig);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @GET
@@ -1272,8 +1272,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.VIEW_DATA_PROFILE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.find(id, Include.NON_DELETED);
-    return addHref(
-        uriInfo, table.withTableProfilerConfig(repository.getTableProfilerConfig(table)));
+    return shownToCaller(
+        securityContext,
+        addHref(uriInfo, table.withTableProfilerConfig(repository.getTableProfilerConfig(table))));
   }
 
   @DELETE
@@ -1301,7 +1302,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.deleteTableProfilerConfig(id);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @GET
@@ -1338,8 +1339,10 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     return Response.status(Response.Status.OK)
         .entity(
             JsonUtils.pojoToJson(
-                repository.getLatestTableProfile(
-                    fqn, includeColumnProfile, authorizer, securityContext)))
+                shownToCaller(
+                    securityContext,
+                    repository.getLatestTableProfile(
+                        fqn, includeColumnProfile, authorizer, securityContext))))
         .build();
   }
 
@@ -1498,7 +1501,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.addTableProfileData(id, createTableProfile);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @DELETE
@@ -1565,7 +1568,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table =
         repository.addDataModel(id, dataModel, securityContext.getUserPrincipal().getName());
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @PUT
@@ -1596,7 +1599,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         mapper.createCustomMetricToEntity(
             createCustomMetric, securityContext.getUserPrincipal().getName());
     Table table = repository.addCustomMetric(id, customMetric);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @PUT
@@ -1651,7 +1654,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_TESTS);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.deleteCustomMetric(id, null, customMetricName);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @DELETE
@@ -1684,7 +1687,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         new OperationContext(entityType, MetadataOperation.EDIT_TESTS);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     Table table = repository.deleteCustomMetric(id, columnName, customMetricName);
-    return addHref(uriInfo, table);
+    return shownToCaller(securityContext, addHref(uriInfo, table));
   }
 
   @DELETE

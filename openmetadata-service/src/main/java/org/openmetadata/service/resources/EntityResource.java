@@ -21,7 +21,6 @@ import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.createOrUpdateOperation;
 
-import com.google.common.base.Suppliers;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -66,7 +65,6 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.csv.CsvImportProgressCallback;
@@ -77,11 +75,9 @@ import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.type.AIContext;
 import org.openmetadata.schema.type.ApiStatus;
-import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Paging;
@@ -119,6 +115,7 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.EntityFieldAccess;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PagePermissionsResolver;
 import org.openmetadata.service.security.PatchRequester;
@@ -163,11 +160,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected final Limits limits;
   protected final Map<String, MetadataOperation> fieldsToViewOperations = new HashMap<>();
   protected final ViewPermissionFilter viewPermissionFilter;
+  private final EntityFieldAccess fieldAccess;
 
   private static final List<MetadataOperation> VIEW_BASIC_ONLY = List.of(VIEW_BASIC);
-  private static final List<MetadataOperation> CUSTOM_PROPERTY_VALUES =
-      List.of(MetadataOperation.VIEW_CUSTOM_FIELDS);
-  private static final String EXTENSION_PATH = "/" + Entity.FIELD_EXTENSION;
 
   /** Pages a filtered listing reads to fill one page, the first included. */
   private static final int MAX_FILTERED_PAGE_READS = 5;
@@ -182,6 +177,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     allowedFields = repository.getAllowedFields();
     this.authorizer = authorizer;
     this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
+    this.fieldAccess = new EntityFieldAccess(viewPermissionFilter);
     this.limits = limits;
     addViewOperation(
         "owners,followers,votes,tags,extension,domains,dataProducts,experts,reviewers", VIEW_BASIC);
@@ -221,9 +217,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       SecurityContext securityContext, UUID entityId, UUID userId) {
     authorizeFollowerMutation(securityContext, userId);
     authorizeView(securityContext, entityId);
-    return repository
-        .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return shownResponse(
+        securityContext,
+        repository
+            .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   protected Response deleteFollowerInternal(
@@ -231,18 +229,34 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizeFollowerMutation(securityContext, userId);
     // The response carries the entity, so a follower who has since lost access must not read it.
     authorizeView(securityContext, entityId);
-    return repository
-        .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return shownResponse(
+        securityContext,
+        repository
+            .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   /** The vote response carries the whole entity, so voting takes the same view as reading it. */
   protected Response updateVoteInternal(
       SecurityContext securityContext, UUID entityId, VoteRequest request) {
     authorizeView(securityContext, entityId);
-    return repository
-        .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
-        .toResponse();
+    return shownResponse(
+        securityContext,
+        repository
+            .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
+            .toResponse());
+  }
+
+  /** A full update that carries a field the caller may not view would overwrite what it cannot see. */
+  private void authorizeRestrictedFieldWrites(
+      SecurityContext securityContext, T entity, ResourceContextInterface resourceContext) {
+    Set<MetadataOperation> operations = EntityFieldAccess.updateOperations(entity);
+    if (!operations.isEmpty()) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, operations.toArray(MetadataOperation[]::new)),
+          resourceContext);
+    }
   }
 
   private void authorizeView(SecurityContext securityContext, UUID entityId) {
@@ -302,8 +316,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         rowsMayDiffer(securityContext, page.fields())
             ? readableRowsPage(uriInfo, securityContext, page)
             : readPage(uriInfo, page, page.before(), page.after());
-    retainViewableReferences(securityContext, page.fields(), resultList.getData());
-    hideCustomPropertyValues(securityContext, resultList.getData());
+    shownToCaller(securityContext, page.fields(), resultList.getData());
     return addPermissions(uriInfo, securityContext, addHref(uriInfo, resultList));
   }
 
@@ -322,15 +335,32 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     return List.of();
   }
 
-  protected final T retainViewableReferences(
-      SecurityContext securityContext, Fields fields, T entity) {
+  /** {@code entity} as this caller is shown it; see {@link #shownToCaller(SecurityContext, Fields, List)}. */
+  protected final T shownToCaller(SecurityContext securityContext, Fields fields, T entity) {
     if (entity != null) {
-      retainViewableReferences(securityContext, fields, List.of(entity));
+      shownToCaller(securityContext, fields, List.of(entity));
     }
     return entity;
   }
 
-  protected final void retainViewableReferences(
+  /**
+   * Trims {@code entities} to what this caller is shown: reference lists name only entities the
+   * caller may view, and fields the caller may not view are left out. Every read returns its
+   * entities through here.
+   */
+  protected final void shownToCaller(
+      SecurityContext securityContext, Fields fields, List<T> entities) {
+    retainViewableReferences(securityContext, fields, entities);
+    fieldAccess.leaveOut(securityContext, entityType, repository, entities);
+  }
+
+  /** {@code entity} as this caller is shown it, on a copy when anything is left out. */
+  protected final T shownToCaller(SecurityContext securityContext, T entity) {
+    Response shown = shownResponse(securityContext, Response.ok(entity).build());
+    return entityClass.cast(shown.getEntity());
+  }
+
+  private void retainViewableReferences(
       SecurityContext securityContext, Fields fields, List<T> entities) {
     List<ReferenceListField<T>> requested =
         viewFilteredReferenceFields().stream()
@@ -343,124 +373,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     if (!hidden.isEmpty()) {
       entities.forEach(entity -> ShownReferenceLists.removeHidden(entity, requested, hidden));
     }
-  }
-
-  private static <E extends EntityInterface<?>> E withoutValuesIf(boolean hideValues, E entity) {
-    if (hideValues && entity != null) {
-      removeCustomPropertyValues(entity);
-    }
-    return entity;
-  }
-
-  /**
-   * A caller not shown the custom property values may not write them either, so a write never
-   * replaces or removes values it could not see.
-   */
-  private void requireShownValues(SecurityContext securityContext, boolean writesHiddenValues) {
-    if (writesHiddenValues) {
-      throw new AuthorizationException(
-          CatalogExceptionMessage.permissionNotAllowed(
-              securityContext.getUserPrincipal().getName(), CUSTOM_PROPERTY_VALUES));
-    }
-  }
-
-  /**
-   * Whether an operation reads or writes the extension: its path or from is at or under it, or is
-   * the document root, which holds it (e.g. a copy out of {@code /extension/p}, a root replace).
-   */
-  private static boolean touchesCustomPropertyValues(JsonPatch patch) {
-    return JsonPatchUtils.touchedLocations(patch).stream()
-        .anyMatch(location -> JsonPatchUtils.isAtOrUnder(location, EXTENSION_PATH));
-  }
-
-  /** The write response as a GET shows it; the written entity itself is left as it is. */
-  private Response withShownValues(boolean hideValues, Response response) {
-    return withShownValues(() -> hideValues, response);
-  }
-
-  /** Decides only for a response that carries values, so most writes never ask. */
-  private Response withShownValues(Supplier<Boolean> hideValues, Response response) {
-    if (!(response.getEntity() instanceof EntityInterface<?> written)
-        || !entityClass.isInstance(written)
-        || !showsCustomPropertyValues(written)
-        || !hideValues.get()) {
-      return response;
-    }
-    T shown = JsonUtils.deepCopy(entityClass.cast(written), entityClass);
-    removeCustomPropertyValues(shown);
-    return Response.fromResponse(response).entity(shown).build();
-  }
-
-  /**
-   * The custom property value decision of a write, made at most once and only when the write or
-   * its response carries values.
-   */
-  private Supplier<Boolean> valuesHiddenOnDemand(
-      SecurityContext securityContext, ResourceContextInterface resourceContext) {
-    return Suppliers.memoize(() -> customPropertyValuesHidden(securityContext, resourceContext));
-  }
-
-  /**
-   * Leaves custom property values, and the change entries that carry them, out of the entities whose
-   * ViewCustomFields the caller lacks; the entity itself stays readable
-   * (ADR:2026-11-17-custom-property-values-need-view-custom-fields).
-   */
-  private void hideCustomPropertyValues(SecurityContext securityContext, List<T> entities) {
-    List<T> showing =
-        entities == null
-            ? List.of()
-            : entities.stream().filter(EntityResource::showsCustomPropertyValues).toList();
-    if (showing.isEmpty()
-        || !RowDecisionGate.mayDiffer(
-            getSubjectContext(securityContext), entityType, CUSTOM_PROPERTY_VALUES)) {
-      return;
-    }
-    Set<UUID> viewable =
-        readableRows(securityContext, showing, CUSTOM_PROPERTY_VALUES).stream()
-            .map(EntityInterface::getId)
-            .collect(Collectors.toSet());
-    showing.stream()
-        .filter(entity -> !viewable.contains(entity.getId()))
-        .forEach(EntityResource::removeCustomPropertyValues);
-  }
-
-  private static boolean showsCustomPropertyValues(EntityInterface<?> entity) {
-    return entity.getExtension() != null
-        || carriesCustomPropertyChange(entity.getChangeDescription())
-        || carriesCustomPropertyChange(entity.getIncrementalChangeDescription());
-  }
-
-  private static void removeCustomPropertyValues(EntityInterface<?> entity) {
-    entity.setExtension(null);
-    removeCustomPropertyChanges(entity.getChangeDescription());
-    removeCustomPropertyChanges(entity.getIncrementalChangeDescription());
-  }
-
-  private static boolean carriesCustomPropertyChange(ChangeDescription change) {
-    return change != null
-        && Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
-            .flatMap(fieldChanges -> listOrEmpty(fieldChanges).stream())
-            .anyMatch(EntityResource::isCustomPropertyChange);
-  }
-
-  private static void removeCustomPropertyChanges(ChangeDescription change) {
-    if (change != null) {
-      change.setFieldsAdded(withoutCustomPropertyChanges(change.getFieldsAdded()));
-      change.setFieldsUpdated(withoutCustomPropertyChanges(change.getFieldsUpdated()));
-      change.setFieldsDeleted(withoutCustomPropertyChanges(change.getFieldsDeleted()));
-    }
-  }
-
-  private static List<FieldChange> withoutCustomPropertyChanges(List<FieldChange> fieldChanges) {
-    return listOrEmpty(fieldChanges).stream()
-        .filter(fieldChange -> !isCustomPropertyChange(fieldChange))
-        .collect(Collectors.toCollection(ArrayList::new));
-  }
-
-  private static boolean isCustomPropertyChange(FieldChange fieldChange) {
-    String name = fieldChange.getName();
-    return Entity.FIELD_EXTENSION.equals(name)
-        || (name != null && name.startsWith(Entity.FIELD_EXTENSION + "."));
   }
 
   /**
@@ -497,24 +409,39 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
-   * The write response with its reference lists filtered as a GET filters them. The entity is the
-   * one the repository wrote, which handlers that run after the write may still read, so the
-   * response carries a filtered copy instead.
+   * The write response as this caller is shown it, the entity bare or inside a change event; see
+   * {@link #shownToCaller(SecurityContext, Fields, List)}. The entity is the one the repository
+   * wrote, which handlers that run after the write may still read, so the response carries a
+   * trimmed copy instead.
    */
-  @SuppressWarnings("unchecked")
-  private Response withViewableReferences(SecurityContext securityContext, Response response) {
+  private Response shownResponse(SecurityContext securityContext, Response response) {
+    ChangeEvent event = response.getEntity() instanceof ChangeEvent e ? e : null;
+    Object written = event != null ? event.getEntity() : response.getEntity();
+    if (!entityClass.isInstance(written)) {
+      return response;
+    }
+    T entity = entityClass.cast(written);
     List<ReferenceListField<T>> lists = viewFilteredReferenceFields();
-    if (lists.isEmpty() || !entityClass.isInstance(response.getEntity())) {
+    Set<UUID> hiddenReferences =
+        lists.isEmpty() ? Set.of() : hiddenReferences(securityContext, lists, List.of(entity));
+    Set<String> hiddenFields =
+        fieldAccess
+            .hiddenFields(securityContext, entityType, repository, List.of(entity))
+            .getOrDefault(entity, Set.of());
+    if (hiddenReferences.isEmpty() && hiddenFields.isEmpty()) {
       return response;
     }
-    T entity = (T) response.getEntity();
-    Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(entity));
-    if (hidden.isEmpty()) {
-      return response;
-    }
-    T viewable = JsonUtils.deepCopy(entity, entityClass);
-    ShownReferenceLists.removeHidden(viewable, lists, hidden);
-    return Response.fromResponse(response).entity(viewable).build();
+    T shown = JsonUtils.deepCopy(entity, entityClass);
+    ShownReferenceLists.removeHidden(shown, lists, hiddenReferences);
+    EntityFieldAccess.leaveOut(shown, hiddenFields);
+    Object body = event == null ? shown : shownEvent(event, shown, hiddenFields);
+    return Response.fromResponse(response).entity(body).build();
+  }
+
+  private static ChangeEvent shownEvent(ChangeEvent event, Object shown, Set<String> hiddenFields) {
+    ChangeEvent copy = JsonUtils.deepCopy(event, ChangeEvent.class).withEntity(shown);
+    EntityFieldAccess.leaveOut(copy.getChangeDescription(), hiddenFields);
+    return copy;
   }
 
   /** The reference lists whose targets are filtered among those a write of {@code fields} stores. */
@@ -978,7 +905,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     ResultList<T> resultList =
         repository.listAfterWithOffset(uriInfo, fields, filter, limit, offset);
     retainReadableRows(securityContext, fields, resultList);
-    hideCustomPropertyValues(securityContext, resultList.getData());
+    shownToCaller(securityContext, fields, resultList.getData());
     return addPermissions(uriInfo, securityContext, addHref(uriInfo, resultList));
   }
 
@@ -1022,7 +949,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             queryString,
             securityContext);
     retainReadableRows(securityContext, fields, resultList);
-    hideCustomPropertyValues(securityContext, resultList.getData());
+    shownToCaller(securityContext, fields, resultList.getData());
     return addPermissions(uriInfo, securityContext, resultList);
   }
 
@@ -1083,15 +1010,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       OperationContext operationContext,
       ResourceContextInterface resourceContext) {
     authorizer.authorize(securityContext, operationContext, resourceContext);
-    // Decided before the reuse below trims the entity the rules read (e.g. its owners).
-    boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
     T authorized = reuseAuthorizedEntity(uriInfo, resourceContext, fields);
-    T entity =
-        authorized != null
-            ? authorized
-            : repository.get(uriInfo, id, fields, relationIncludes, isDistributedCacheEnabled());
-    return withoutValuesIf(
-        hideValues, retainViewableReferences(securityContext, fields, addHref(uriInfo, entity)));
+    return shownToCaller(
+        securityContext,
+        fields,
+        addHref(
+            uriInfo,
+            authorized != null
+                ? authorized
+                : repository.get(
+                    uriInfo, id, fields, relationIncludes, isDistributedCacheEnabled())));
   }
 
   /**
@@ -1159,9 +1087,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       ResourceContextInterface resourceContext) {
     authorizer.authorize(securityContext, operationContext, resourceContext);
     T stored = repository.getVersion(id, version);
-    if (customPropertyValuesHidden(securityContext, resourceContext)) {
-      removeCustomPropertyValues(stored);
-    }
+    EntityFieldAccess.leaveOut(
+        stored, fieldAccess.hiddenFields(securityContext, entityType, repository, resourceContext));
     return snapshotRedaction(securityContext)
         .map(redaction -> redaction.apply(stored))
         .orElse(stored);
@@ -1202,40 +1129,24 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       ResourceContextInterface resourceContext) {
     authorizer.authorize(securityContext, operationContext, resourceContext);
     EntityHistory history = repository.listVersions(id);
-    boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
+    // A version is decided as the entity is now, like the version itself.
+    Set<String> hiddenFields =
+        fieldAccess.hiddenFields(securityContext, entityType, repository, resourceContext);
     Optional<UnaryOperator<T>> redaction = snapshotRedaction(securityContext);
-    if (hideValues || redaction.isPresent()) {
-      UnaryOperator<T> redact = redaction.orElse(UnaryOperator.identity());
+    if (!hiddenFields.isEmpty() || redaction.isPresent()) {
       history.setVersions(
           history.getVersions().stream()
-              .map(version -> (Object) redactedVersion((String) version, hideValues, redact))
+              .map(version -> (Object) shownVersion((String) version, hiddenFields, redaction))
               .collect(Collectors.toList()));
     }
     return history;
   }
 
-  private String redactedVersion(String version, boolean hideValues, UnaryOperator<T> redact) {
+  private String shownVersion(
+      String version, Set<String> hiddenFields, Optional<UnaryOperator<T>> redaction) {
     T snapshot = JsonUtils.readValue(version, entityClass);
-    if (hideValues) {
-      removeCustomPropertyValues(snapshot);
-    }
-    return JsonUtils.pojoToJson(redact.apply(snapshot));
-  }
-
-  /** Whether the caller, already allowed to read this entity, may not see its custom values. */
-  private boolean customPropertyValuesHidden(
-      SecurityContext securityContext, ResourceContextInterface resourceContext) {
-    return supportsCustomProperties()
-        && RowDecisionGate.mayDiffer(
-            getSubjectContext(securityContext), entityType, CUSTOM_PROPERTY_VALUES)
-        && !viewPermissionFilter.isPermitted(
-            securityContext, entityType, CUSTOM_PROPERTY_VALUES, resourceContext);
-  }
-
-  /** An entity type without an extension field has no custom property values to hide. */
-  private boolean supportsCustomProperties() {
-    Set<String> allowedFields = repository.getAllowedFields();
-    return allowedFields != null && allowedFields.contains(Entity.FIELD_EXTENSION);
+    EntityFieldAccess.leaveOut(snapshot, hiddenFields);
+    return JsonUtils.pojoToJson(redaction.map(redact -> redact.apply(snapshot)).orElse(snapshot));
   }
 
   protected ResultList<T> listEntityHistoryByTimestampInternal(
@@ -1253,7 +1164,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         repository.listEntityHistoryByTimestamp(startTs, endTs, after, before, limit);
     history.setData(
         retainReadableHistory(securityContext, readableSnapshots(securityContext, history)));
-    hideCustomPropertyValues(securityContext, history.getData());
+    fieldAccess.leaveOut(securityContext, entityType, repository, history.getData());
     snapshotRedaction(securityContext)
         .ifPresent(
             redaction ->
@@ -1339,16 +1250,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       OperationContext operationContext,
       ResourceContextInterface resourceContext) {
     authorizer.authorize(securityContext, operationContext, resourceContext);
-    // Decided before the reuse below trims the entity the rules read (e.g. its owners).
-    boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
     T authorized = reuseAuthorizedEntity(uriInfo, resourceContext, fields);
-    T entity =
-        authorized != null
-            ? authorized
-            : repository.getByName(
-                uriInfo, name, fields, relationIncludes, isDistributedCacheEnabled());
-    return withoutValuesIf(
-        hideValues, retainViewableReferences(securityContext, fields, addHref(uriInfo, entity)));
+    return shownToCaller(
+        securityContext,
+        fields,
+        addHref(
+            uriInfo,
+            authorized != null
+                ? authorized
+                : repository.getByName(
+                    uriInfo, name, fields, relationIncludes, isDistributedCacheEnabled())));
   }
 
   /**
@@ -1429,7 +1340,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
                 uriInfo,
                 repository.create(
                     uriInfo, entity, securityContext.getUserPrincipal().getName(), impersonatedBy));
-        return withViewableReferences(
+        return shownResponse(
             securityContext,
             new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED).toResponse());
       }
@@ -1440,14 +1351,12 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
               entity.getFullyQualifiedName(), ResourceContextInterface.Operation.PUT);
       authorizer.authorize(securityContext, operationContext, resourceContext);
       authorizeUpdate(securityContext, entity, stored);
-      Supplier<Boolean> hideValues = valuesHiddenOnDemand(securityContext, resourceContext);
-      requireShownValues(securityContext, entity.getExtension() != null && hideValues.get());
+      authorizeRestrictedFieldWrites(securityContext, entity, resourceContext);
       keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
-      return withShownValues(
-          hideValues, withViewableReferences(securityContext, response.toResponse()));
+      return shownResponse(securityContext, response.toResponse());
     }
   }
 
@@ -1475,21 +1384,19 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
                 uriInfo,
                 repository.create(
                     uriInfo, entity, securityContext.getUserPrincipal().getName(), impersonatedBy));
-        return withViewableReferences(
+        return shownResponse(
             securityContext,
             new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED).toResponse());
       }
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
       authorizeUpdate(securityContext, entity, stored);
-      Supplier<Boolean> hideValues = valuesHiddenOnDemand(securityContext, resourceContext);
-      requireShownValues(securityContext, entity.getExtension() != null && hideValues.get());
+      authorizeRestrictedFieldWrites(securityContext, entity, resourceContext);
       keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
-      return withShownValues(
-          hideValues, withViewableReferences(securityContext, response.toResponse()));
+      return shownResponse(securityContext, response.toResponse());
     }
   }
 
@@ -1525,11 +1432,10 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       ChangeSource changeSource,
       String ifMatchHeader) {
     OperationContext operationContext = new OperationContext(entityType, patch);
-    ResourceContextInterface resourceContext =
-        getResourceContextById(id, ResourceContextInterface.Operation.PATCH);
-    authorizer.authorize(securityContext, operationContext, resourceContext);
-    boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
-    requireShownValues(securityContext, hideValues && touchesCustomPropertyValues(patch));
+    authorizer.authorize(
+        securityContext,
+        operationContext,
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     PatchResponse<T> response =
         repository.patch(
@@ -1541,8 +1447,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             ifMatchHeader,
             impersonatedBy);
     addHref(uriInfo, response.entity());
-    return withShownValues(
-        hideValues, withViewableReferences(securityContext, response.toResponse()));
+    return shownResponse(securityContext, response.toResponse());
   }
 
   private T storedForPatch(UUID id) {
@@ -1563,10 +1468,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       UUID id,
       JsonPatch patch) {
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
-    boolean hideValues =
-        customPropertyValuesHidden(
-            securityContext, getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
-    requireShownValues(securityContext, hideValues && touchesCustomPropertyValues(patch));
     String ifMatchHeader =
         org.openmetadata.service.resources.filters.ETagRequestFilter.getIfMatchHeader();
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
@@ -1580,8 +1481,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             ifMatchHeader,
             impersonatedBy);
     addHref(uriInfo, response.entity());
-    return withShownValues(
-        hideValues, withViewableReferences(securityContext, response.toResponse()));
+    return shownResponse(securityContext, response.toResponse());
   }
 
   public Response patchInternal(
@@ -1609,11 +1509,10 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       ChangeSource changeSource,
       String ifMatchHeader) {
     OperationContext operationContext = new OperationContext(entityType, patch);
-    ResourceContextInterface resourceContext =
-        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH);
-    authorizer.authorize(securityContext, operationContext, resourceContext);
-    boolean hideValues = customPropertyValuesHidden(securityContext, resourceContext);
-    requireShownValues(securityContext, hideValues && touchesCustomPropertyValues(patch));
+    authorizer.authorize(
+        securityContext,
+        operationContext,
+        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     Supplier<T> stored =
         () ->
@@ -1629,8 +1528,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             ifMatchHeader,
             impersonatedBy);
     addHref(uriInfo, response.entity());
-    return withShownValues(
-        hideValues, withViewableReferences(securityContext, response.toResponse()));
+    return shownResponse(securityContext, response.toResponse());
   }
 
   public Response delete(
@@ -1650,7 +1548,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       limits.invalidateCache(entityType);
     }
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return shownResponse(securityContext, response.toResponse());
   }
 
   public Response deleteByIdAsync(
@@ -1743,7 +1641,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         repository.deleteByName(
             securityContext.getUserPrincipal().getName(), name, recursive, hardDelete);
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return shownResponse(securityContext, response.toResponse());
   }
 
   public Response restoreEntity(UriInfo uriInfo, SecurityContext securityContext, UUID id) {
@@ -1780,7 +1678,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         "Restored {}:{}",
         Entity.getEntityTypeFromObject(response.getEntity()),
         response.getEntity().getId());
-    return response.toResponse();
+    return shownResponse(securityContext, response.toResponse());
   }
 
   /**

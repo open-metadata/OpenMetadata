@@ -36,6 +36,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ResourceRegistry;
+import org.openmetadata.service.security.EntityFieldAccess;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 /**
@@ -87,6 +88,8 @@ public class JsonPatchUtils {
       // tags applies whatever else the patch touches.
       uniqueOperations.retainAll(Set.of(MetadataOperation.EDIT_ALL));
     }
+    // Added after the collapse above: a field the caller may not view is not theirs to write.
+    uniqueOperations.addAll(EntityFieldAccess.patchOperations(jsonPatch));
     if (tagsAffected && originalEntity == null) {
       // Without the entity there is no way to tell which labels change.
       uniqueOperations.addAll(Set.of(MetadataOperation.EDIT_ALL, MetadataOperation.EDIT_TAGS));

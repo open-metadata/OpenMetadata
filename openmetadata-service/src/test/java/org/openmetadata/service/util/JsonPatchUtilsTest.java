@@ -165,6 +165,26 @@ class JsonPatchUtilsTest {
   }
 
   @Test
+  void aPatchThatReadsOrWritesCustomPropertyValuesNeedsViewCustomFields() {
+    for (String operation :
+        List.of(
+            "{\"op\": \"add\", \"path\": \"/extension/costCenter\", \"value\": \"x\"}",
+            "{\"op\": \"remove\", \"path\": \"/extension\"}",
+            "{\"op\": \"copy\", \"from\": \"/extension/costCenter\", \"path\": \"/description\"}",
+            "{\"op\": \"replace\", \"path\": \"\", \"value\": {}}")) {
+      assertTrue(
+          JsonPatchUtils.getMetadataOperations(
+                  resourceContextMock, jsonPatch("[" + operation + "]"))
+              .contains(MetadataOperation.VIEW_CUSTOM_FIELDS),
+          operation);
+    }
+    String description = "[{\"op\": \"replace\", \"path\": \"/description\", \"value\": \"d\"}]";
+    assertFalse(
+        JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(description))
+            .contains(MetadataOperation.VIEW_CUSTOM_FIELDS));
+  }
+
+  @Test
   void testAddClassificationAndRemoveGlossaryTag() {
     // Create a patch to add a Classification tag and remove a Glossary tag
     String patchString =

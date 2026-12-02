@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.ApiAssertions.assertForbidden;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,6 +22,7 @@ import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -116,6 +121,35 @@ class CustomPropertyValueAccessIT {
     }
   }
 
+  /**
+   * Every GET route of the table API, read from its OpenAPI document so a route added later is
+   * checked too, and the write responses of following and voting.
+   */
+  @Test
+  void everyTableRouteLeavesTheValuesOut(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String property = registerProperty(admin);
+    try {
+      User deniedUser = user(ns, "routes", denyValues(null));
+      OpenMetadataClient denied = clientOf(deniedUser);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Table table =
+          table(admin, schema, "cpv_routes", Map.of(property, "FIN-042"), List.of(), null);
+      patch(admin, table, "replace", "/extension/" + property, "FIN-043");
+
+      List<String> routes = tableGetRoutes(table);
+      assertTrue(routes.size() > 10, "table GET routes: " + routes);
+      for (String route : routes) {
+        assertNoValue(readQuietly(denied, route), route);
+      }
+      assertNoValue(write(denied, byId(table, "/followers"), deniedUser.getId()), "follow");
+      VoteRequest vote = new VoteRequest().withUpdatedVoteType(VoteRequest.VoteType.VOTED_UP);
+      assertNoValue(write(denied, byId(table, "/vote"), vote), "vote");
+    } finally {
+      CustomPropertyTestSupport.removeProperty(admin, Entity.TABLE, property);
+    }
+  }
+
   /** A caller shown no values may edit the asset, but not the values it cannot see. */
   @Test
   void aCallerShownNoValuesCannotWriteThem(TestNamespace ns) throws Exception {
@@ -158,6 +192,46 @@ class CustomPropertyValueAccessIT {
         listOf(schema, ""),
         byId(table, "/versions"),
         byId(table, "/versions/0.1"));
+  }
+
+  /** The table API's GET routes whose path parameters name {@code table}, with a time window. */
+  private static List<String> tableGetRoutes(Table table) throws IOException {
+    JsonNode paths;
+    try (InputStream in =
+        CustomPropertyValueAccessIT.class
+            .getClassLoader()
+            .getResourceAsStream("assets/swagger.json")) {
+      assertTrue(in != null, "assets/swagger.json is not on the classpath");
+      paths = readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8)).path("paths");
+    }
+    String window = "?startTs=0&endTs=" + (System.currentTimeMillis() + 3_600_000L);
+    List<String> routes = new ArrayList<>();
+    paths
+        .fieldNames()
+        .forEachRemaining(
+            route -> {
+              String path =
+                  route
+                      .replace("{id}", table.getId().toString())
+                      .replace("{fqn}", table.getFullyQualifiedName())
+                      .replace("{name}", table.getFullyQualifiedName())
+                      .replace("{version}", "0.2");
+              if (route.startsWith("/v1/tables")
+                  && paths.path(route).has("get")
+                  && !path.contains("{")) {
+                routes.add(path + window);
+              }
+            });
+    return routes;
+  }
+
+  /** The body of a GET, or the error a refused or failed one returns. */
+  private static String readQuietly(OpenMetadataClient client, String path) {
+    try {
+      return get(client, path);
+    } catch (Exception e) {
+      return String.valueOf(e.getMessage());
+    }
   }
 
   private static String byId(Table table, String suffix) {
@@ -237,6 +311,10 @@ class CustomPropertyValueAccessIT {
   private static String send(OpenMetadataClient client, HttpMethod method, String path, String body)
       throws Exception {
     return client.getHttpClient().executeForString(method, path, body);
+  }
+
+  private static String write(OpenMetadataClient client, String path, Object body) {
+    return client.getHttpClient().executeForString(HttpMethod.PUT, path, body);
   }
 
   private static String get(OpenMetadataClient client, String path) throws Exception {
