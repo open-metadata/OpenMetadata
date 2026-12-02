@@ -105,6 +105,7 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Certification from '../../Certification/Certification.component';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import CertificationTag from '../../common/CertificationTag/CertificationTag';
+import { EntityWithExtension } from '../../common/CustomPropertyTable/useCustomPropertyValueSave.interface';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import ManageButton from '../../common/EntityPageInfos/ManageButton/ManageButton';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
@@ -125,7 +126,6 @@ import { TagChipTooltip } from '../../Tag/TagChipTooltip/TagChipTooltip';
 import { AssetsUnion } from '../AssetsSelectionModal/AssetSelectionModal.interface';
 import EntityHeaderProperties from '../EntityHeaderProperties/EntityHeaderProperties';
 import { HeaderProperty } from '../EntityHeaderProperties/EntityHeaderProperties.types';
-import { EntityWithExtension } from '../../common/CustomPropertyTable/useCustomPropertyValueSave.interface';
 import { useHeaderCustomProperties } from '../EntityHeaderProperties/useHeaderCustomProperties';
 import './data-asset-header.less';
 import {

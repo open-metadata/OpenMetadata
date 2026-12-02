@@ -43,9 +43,9 @@ import { useTranslation } from 'react-i18next';
 import {
   COLLAPSED_HEADER_PROPERTY_COUNT,
   ENUM_CUSTOM_PROPERTY_TYPE,
+  HeaderPropertyFilter,
   HEADER_CUSTOM_PROPERTY_TYPES,
   HEADER_PROPERTY_SEARCH_DEBOUNCE_MS,
-  HeaderPropertyFilter,
 } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityHeader } from '../../../generated/system/ui/page';
 import { useDebouncedValue } from '../../../hooks/common/useDebouncedValue';

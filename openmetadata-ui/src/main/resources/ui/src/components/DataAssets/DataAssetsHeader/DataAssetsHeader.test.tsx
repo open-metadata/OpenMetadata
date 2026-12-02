@@ -43,7 +43,10 @@ import { getActiveAnnouncements } from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
-import { ExtraInfoLink } from '../../../utils/DataAssetsHeader.utils';
+import {
+  ExtraInfoLink,
+  getDataAssetsHeaderInfo,
+} from '../../../utils/DataAssetsHeader.utils';
 import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
 import {
   DATE_TIME_12_HOUR_FORMAT,
@@ -51,7 +54,6 @@ import {
   formatDateTimeLong,
 } from '../../../utils/date-time/DateTimeUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
-import { getDataAssetsHeaderInfo } from '../../../utils/DataAssetsHeader.utils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';

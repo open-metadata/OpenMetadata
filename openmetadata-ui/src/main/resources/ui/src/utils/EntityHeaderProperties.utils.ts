@@ -17,8 +17,8 @@ import {
 } from '../components/DataAssets/EntityHeaderProperties/EntityHeaderProperties.types';
 import {
   CUSTOM_PROPERTY_HEADER_ID_PREFIX,
-  HEADER_CUSTOM_PROPERTY_TYPES,
   HeaderPropertyFilter,
+  HEADER_CUSTOM_PROPERTY_TYPES,
 } from '../constants/EntityHeaderProperties.constants';
 import { EntityHeader } from '../generated/system/ui/page';
 import { Config, CustomProperty } from '../generated/type/customProperty';
