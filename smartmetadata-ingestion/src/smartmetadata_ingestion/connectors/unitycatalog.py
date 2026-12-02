@@ -15,7 +15,7 @@ Separate from Databricks — not a subset.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors import databricks_common as dbx
@@ -39,6 +39,9 @@ from smartmetadata_ingestion.connectors.select import (
     is_selected_table,
 )
 from smartmetadata_ingestion.connectors.table_types import map_table_type
+from smartmetadata_ingestion.connectors.unitycatalog_incremental import (
+    UnityCatalogIncrementalTableProcessor,
+)
 from smartmetadata_ingestion.datatypes import check_col_length, map_databricks_type
 from smartmetadata_ingestion.fqn import build_fqn, quote_name
 from smartmetadata_ingestion.records import (
@@ -49,6 +52,9 @@ from smartmetadata_ingestion.records import (
     TableRecord,
     WorkflowRecord,
 )
+
+if TYPE_CHECKING:
+    from smartmetadata_ingestion.incremental import ResolvedIncremental
 
 
 @register_source("unitycatalog")
@@ -61,11 +67,15 @@ class UnityCatalogSource:
         *,
         reader: dbx.CatalogReader | None = None,
         connect=None,
+        incremental: ResolvedIncremental | None = None,
     ) -> None:
         self._config = config
         self._reader = reader or (
             dbx.CursorCatalogReader(connect) if connect is not None else None
         )
+        self._incremental = incremental
+        self._deleted_table_fqns: list[str] = []
+        self._processors: dict[str, UnityCatalogIncrementalTableProcessor] = {}
 
     def prepare(self) -> None:
         # Official UnityCatalogConnection requires hostPort + authType; httpPath optional.
@@ -73,6 +83,12 @@ class UnityCatalogSource:
 
     def close(self) -> None:
         return None
+
+    def deleted_table_fqns(self) -> list[str]:
+        """FQNs of tables the incremental detection reported as
+        dropped (and not re-created) during this run (empty on a
+        full run)."""
+        return list(self._deleted_table_fqns)
 
     @property
     def include_metric_views(self) -> bool:
@@ -91,16 +107,20 @@ class UnityCatalogSource:
         for database in self._selected_databases(reader):
             yield DatabaseRecord(name=database.name, service=self._config.service_name)
             database_fqn = build_fqn(self._config.service_name, database.name)
+            self._build_incremental_processor(reader, database.name)
             for schema in self._selected_schemas(reader, database.name):
                 yield SchemaRecord(name=schema.name, database=database_fqn)
                 schema_fqn = build_fqn(self._config.service_name, database.name, schema.name)
+                self._record_deleted_tables(database.name, schema.name)
                 constraints = schema_constraints_for_database_schema(
                     reader,
                     database.name,
                     service_name=self._config.service_name,
                     schema_name=schema.name,
                 )
-                for table in reader.list_tables(database.name, schema.name):
+                for table in self._tables_for_schema(
+                    reader, database.name, schema.name
+                ):
                     table_type = map_table_type(table.table_type)
                     if (
                         not self.include_metric_views
@@ -155,6 +175,52 @@ class UnityCatalogSource:
                         owner_names=owner_names,
                         schema_definition=ddl,
                     )
+
+    def _build_incremental_processor(
+        self, reader: dbx.CatalogReader, catalog: str
+    ) -> None:
+        """Build the change/delete detector for one catalog.
+
+        On an incremental run the ``information_schema`` + audit
+        detection replaces the full table listing: only changed
+        tables are produced, and tables deleted without being
+        re-created are recorded for the workflow's delete step
+        instead (official ``UnityCatalogIncrementalTableProcessor``).
+        """
+        if self._incremental is None or not self._incremental.enabled:
+            return
+        start_ms = self._incremental.start_timestamp_ms
+        if start_ms is None:
+            return
+        processor = UnityCatalogIncrementalTableProcessor(
+            query_changed=reader.list_changed_tables,
+            query_deleted=reader.list_deleted_tables,
+        )
+        processor.set_table_map(catalog, start_ms)
+        self._processors[catalog] = processor
+
+    def _record_deleted_tables(self, catalog: str, schema: str) -> None:
+        """Record dropped-not-recreated tables for one schema."""
+        processor = self._processors.get(catalog)
+        if processor is None:
+            return
+        deleted = processor.get_deleted(schema) - processor.get_changed(schema)
+        for table_name in sorted(deleted):
+            self._deleted_table_fqns.append(
+                build_fqn(
+                    self._config.service_name, catalog, schema, table_name
+                )
+            )
+
+    def _tables_for_schema(
+        self, reader: dbx.CatalogReader, catalog: str, schema: str
+    ) -> list[dbx.TableRow]:
+        tables = list(reader.list_tables(catalog, schema))
+        processor = self._processors.get(catalog)
+        if processor is None:
+            return tables
+        changed = processor.get_changed(schema)
+        return [table for table in tables if table.name in changed]
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = dbx.build_service_connection_config(

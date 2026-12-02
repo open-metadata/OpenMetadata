@@ -806,6 +806,31 @@ class RestClient:
         )
         return self.request("GET", path)
 
+    def get_pipeline_statuses_between(
+        self, fqn: str, start_ms: int, end_ms: int
+    ) -> list[dict[str, Any]] | None:
+        """GET /v1/services/ingestionPipelines/{fqn}/pipelineStatus?startTs&endTs.
+
+        The incremental window resolver reads the pipeline's run
+        history through this (official
+        ``get_pipeline_status_between_ts``). The server answers with a
+        ``{"data": [...]}`` envelope; an empty envelope means no runs
+        in the window.
+        """
+        if not fqn or not str(fqn).strip():
+            raise WorkflowError("ingestion pipeline fqn is required for pipelineStatus")
+        path = (
+            f"{INGESTION_PIPELINES_PATH}/"
+            f"{encode_path_segment(str(fqn).strip())}/pipelineStatus"
+        )
+        payload = self.request(
+            "GET", path, params={"startTs": start_ms, "endTs": end_ms}
+        )
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            return list(data) if isinstance(data, list) else None
+        return None
+
     # --- Automation workflows (test connection) ---------------------------
     # The test-connection runner fetches its definition and patches the
     # workflow with the result (ADR:2026-11-11-test-connection-failed-steps-are-results).

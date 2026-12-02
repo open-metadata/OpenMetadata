@@ -550,7 +550,11 @@ class _StubSink:
         pass
 
 
-def test_incremental_enabled_fails_metadata_workflow_construction(workflow_config) -> None:
+def test_incremental_enabled_runs_full_on_unsupported_engine(workflow_config) -> None:
+    # L4: incremental is a no-op on engines without an incremental
+    # reader — the run is a full extraction, never a failure. The
+    # old fail-loud gate this test used to assert was the wrong
+    # implementation and was removed with the L4 fix.
     config = workflow_config.model_copy(
         update={
             "source": workflow_config.source.model_copy(
@@ -558,8 +562,11 @@ def test_incremental_enabled_fails_metadata_workflow_construction(workflow_confi
             )
         }
     )
-    with pytest.raises(WorkflowError, match="incremental"):
-        MetadataWorkflow(config, client=_StubClient(), source=_StubSource(), sink=_StubSink())
+    workflow = MetadataWorkflow(
+        config, client=_StubClient(), source=_StubSource(), sink=_StubSink()
+    )
+    assert workflow._prepared is True
+    assert workflow._incremental.enabled is False
 
 
 def test_incremental_disabled_and_non_metadata_types_construct(workflow_config) -> None:

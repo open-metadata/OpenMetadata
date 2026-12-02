@@ -69,6 +69,11 @@ from smartmetadata_ingestion.errors import (
     WorkflowTeardownError,
 )
 from smartmetadata_ingestion.fqn import build_fqn
+from smartmetadata_ingestion.incremental import (
+    INCREMENTAL_ENGINES,
+    ResolvedIncremental,
+    resolve_incremental,
+)
 from smartmetadata_ingestion.pipeline_status import (
     PipelineState,
     build_pipeline_status,
@@ -121,6 +126,7 @@ from smartmetadata_ingestion.sinks.metadata_rest import (
     FlushResult,
     Sink,
     build_sink,
+    delete_tables_by_name,
     patch_deferred_table_constraints,
 )
 from smartmetadata_ingestion.topology import SeenSet, order_records
@@ -153,6 +159,7 @@ class MetadataWorkflow:
         # already recorded for this run. Unset, execute() mints a UUID.
         self._requested_run_id = run_id
         self._source: Source | None = None
+        self._incremental = ResolvedIncremental(enabled=False)
         self._sink: Sink | None = None
         self._processors: list[Processor] = []
         self._prepared = False
@@ -185,23 +192,8 @@ class MetadataWorkflow:
     def prepare(self) -> None:
         if self._prepared:
             return
-        # ADR:2026-11-14-agent-capability-batch1
-        # Incremental metadata ingestion has no audit-table reader in
-        # this runner: enabling it must fail loudly, never run a full
-        # ingestion while reporting incremental semantics. The gate is
-        # metadata-only; lineage/usage incremental knobs are separate.
-        incremental = self.config.source.incremental
-        if (
-            self.config.workflow.type == "metadata"
-            and incremental is not None
-            and incremental.enabled
-        ):
-            raise WorkflowError(
-                "incremental metadata ingestion is not supported: "
-                "source.incremental.enabled=true needs an audit-table "
-                "incremental reader; disable incremental for a full run"
-            )
         try:
+            self._incremental = self._resolve_incremental()
             self._source = build_source(
                 self.config,
                 self._provided_source,
@@ -211,6 +203,7 @@ class MetadataWorkflow:
                 profiler_settings_reader=getattr(
                     self._client, "get_profiler_config_settings", None
                 ),
+                incremental=self._incremental,
             )
             self._processors = (
                 self._provided_processors
@@ -225,6 +218,47 @@ class MetadataWorkflow:
             raise WorkflowInitializationError(
                 f"could not prepare metadata workflow: {exc}"
             ) from exc
+
+    def _resolve_incremental(self) -> ResolvedIncremental:
+        """Resolve the incremental window for this metadata run.
+
+        Official scope: incremental extraction exists only on
+        Snowflake, Redshift and UnityCatalog (plus BigQuery, which
+        the product has no source for). On every other engine the
+        flag is a no-op and the run is a full extraction — never a
+        failure. The gate is metadata-only; lineage/usage
+        incremental knobs are separate. A client without the
+        pipeline-status reader (or any resolution failure) likewise
+        resolves to a full run.
+        """
+        if self.config.workflow.type != "metadata":
+            return ResolvedIncremental(enabled=False)
+        engine = str(self.config.source.type or "").strip().lower()
+        if engine not in INCREMENTAL_ENGINES:
+            incremental = self.config.source.incremental
+            if incremental is not None and incremental.enabled:
+                logger.info(
+                    "incremental metadata ingestion is not supported for "
+                    "engine %s; running a full extraction",
+                    engine,
+                )
+            return ResolvedIncremental(enabled=False)
+        schema = self.config.source.incremental
+        if schema is None or not schema.enabled:
+            return ResolvedIncremental(enabled=False)
+        reader = getattr(self._client, "get_pipeline_statuses_between", None)
+        if not callable(reader):
+            logger.info(
+                "catalog client has no pipeline-status reader; running a "
+                "full extraction for %s",
+                self.config.source.service_name,
+            )
+            return ResolvedIncremental(enabled=False)
+        return resolve_incremental(
+            schema,
+            pipeline_fqn=self.config.workflow.ingestion_pipeline_fqn,
+            status_reader=reader,
+        )
 
     def _success_threshold(self) -> int:
         """The end-of-run success threshold for this workflow type.
@@ -270,6 +304,19 @@ class MetadataWorkflow:
             # verdict decides the run.
             try:
                 self._patch_deferred_table_constraints()
+            except Exception as exc:
+                failure = self._record_failure(self.sink_status, "Sink", "sink", exc)
+                self.report.failures.append(failure)
+                pending = exc
+        if pending is None:
+            # Tables the incremental change feed reported as dropped
+            # land now, after the record run: the source recorded
+            # their FQNs during the listing, and the delete runs only
+            # when the record run completed. A delete failure is a
+            # recorded sink-step failure (D-S1), never a raise: the
+            # threshold verdict decides the run.
+            try:
+                self._delete_incremental_tables()
             except Exception as exc:
                 failure = self._record_failure(self.sink_status, "Sink", "sink", exc)
                 self.report.failures.append(failure)
@@ -436,6 +483,49 @@ class MetadataWorkflow:
             len(outcome.failures),
         )
 
+    def _delete_incremental_tables(self) -> None:
+        """Soft-delete tables the incremental run reported as dropped.
+
+        Metadata runs only, incremental runs only, and only when
+        ``markDeletedTables`` is on (official
+        ``mark_tables_as_deleted``). Sources without dropped tables
+        expose no ``deleted_table_fqns`` and are skipped by the
+        getattr guard — the same optional-capability pattern as the
+        profiler settings reader in prepare(). Delete failures are
+        values in the sink step (D-S1): each failed table becomes
+        its own failure in the report, and the threshold verdict
+        decides the run.
+        """
+        if self.config.workflow.type != "metadata":
+            return
+        if not self._incremental.enabled:
+            return
+        if not self.config.source.mark_deleted_tables:
+            return
+        deleted = getattr(self._source, "deleted_table_fqns", None)
+        if not callable(deleted):
+            return
+        fqns = deleted()
+        if not fqns:
+            return
+        outcome = delete_tables_by_name(self._client, fqns)
+        for failure in outcome.failures:
+            record_failure = RecordFailure(
+                label=failure.label,
+                kind=failure.kind,
+                message=failure.error,
+                stack_trace=failure.stack_trace,
+            )
+            self.sink_status.failures.append(record_failure)
+            self.report.failures.append(record_failure)
+        logger.info(
+            "incremental table delete: %d table(s) deleted, %d already "
+            "gone, %d table(s) failed",
+            outcome.deleted,
+            outcome.already_gone,
+            len(outcome.failures),
+        )
+
     def _reconcile_if_configured(self) -> None:
         if not self.config.workflow.reconcile_stale:
             return
@@ -464,6 +554,18 @@ class MetadataWorkflow:
                     self.seen.by_kind.setdefault(kind, set()).add(fqn)
         gate_skipped: list[str] = []
         enabled = enabled_reconcile_kinds(self.config.source, skipped=gate_skipped)
+        # An incremental run's table seen set is partial by design —
+        # only changed tables were listed — so it must never
+        # reconcile tables: reconciling would delete every live table
+        # the window did not touch. Schema, database and stored
+        # procedure listings stay complete on an incremental run, so
+        # their kinds reconcile unchanged.
+        if self._incremental.enabled and "table" in enabled:
+            enabled = enabled - {"table"}
+            logger.info(
+                "incremental run: skipping table reconcile; the table "
+                "seen set is partial by design"
+            )
         # Gate-excluded kinds count even when the reconcile itself
         # then fails: the skips already happened.
         self.sink_status.warn(len(gate_skipped))

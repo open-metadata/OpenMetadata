@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors import snowflake_common
@@ -55,6 +55,9 @@ from smartmetadata_ingestion.records import (
     WorkflowRecord,
 )
 
+if TYPE_CHECKING:
+    from smartmetadata_ingestion.incremental import ResolvedIncremental
+
 _SYSTEM_DATABASES = frozenset({"snowflake", "snowflake_sample_data"})
 _SYSTEM_SCHEMAS = frozenset({"information_schema"})
 _UNSAFE_IDENT = re.compile(r'["\\;\n\r\x00]')
@@ -78,6 +81,53 @@ class TableRow:
     name: str
     table_type: str
     comment: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IncrementalTableRow:
+    """One row of the incremental table listing: a table changed
+    since the watermark, or dropped since it (``deleted``)."""
+
+    name: str
+    table_type: str
+    deleted: bool = False
+
+
+# Incremental table listing (official
+# ``SNOWFLAKE_INCREMENTAL_GET_TABLE_NAMES``): rank every row of a
+# name with the alive one first, so the dropped twin left by CREATE
+# OR REPLACE (whose LAST_DDL is later) never wins. Alive rows bypass
+# the window filter so a replace straddling the cutoff still finds
+# its live row; the window is applied to the name's latest DDL
+# instead. ``{account_usage}``, ``{include_transient_tables}`` and
+# ``{include_views}`` are interpolated; database, schema and the
+# watermark (twice) are ``%s`` binds.
+SNOWFLAKE_INCREMENTAL_GET_TABLE_NAMES = """
+select TABLE_NAME, DELETED, COMPUTED_TABLE_TYPE as TABLE_TYPE
+from (
+    select
+        TABLE_NAME,
+        DELETED,
+        CASE
+            WHEN IS_TRANSIENT = 'YES' THEN 'TRANSIENT TABLE'
+            WHEN IS_DYNAMIC = 'YES' THEN 'DYNAMIC TABLE'
+            WHEN IS_ICEBERG = 'YES' THEN 'ICEBERG TABLE'
+            ELSE TABLE_TYPE
+        END as COMPUTED_TABLE_TYPE,
+        ROW_NUMBER() over (
+            partition by TABLE_NAME order by DELETED desc nulls first, LAST_DDL desc
+        ) as ROW_NUMBER,
+        max(DATE_PART(epoch_millisecond, LAST_DDL)) over (partition by TABLE_NAME) as NAME_LAST_DDL
+    from {account_usage}.tables
+    where TABLE_CATALOG = %s
+    and TABLE_SCHEMA = %s
+    and {include_transient_tables}
+    and (DELETED is null or DATE_PART(epoch_millisecond, LAST_DDL) >= %s)
+    and {include_views}
+)
+where ROW_NUMBER = 1
+and NAME_LAST_DDL >= %s
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +162,16 @@ class CatalogReader(Protocol):
 
     def list_views(self, database: str) -> Sequence[ViewRow]: ...
 
+    def list_incremental_tables(
+        self,
+        database: str,
+        schema: str,
+        *,
+        start_timestamp_ms: int,
+        include_transient: bool = True,
+        include_views: bool = True,
+    ) -> Sequence[IncrementalTableRow]: ...
+
 
 class SequenceCatalogReader:
     def __init__(
@@ -126,6 +186,7 @@ class SequenceCatalogReader:
         constraints: Sequence[ConstraintRow] = (),
         ddls: Mapping[tuple[str, str, str], str] | None = None,
         samples: Mapping[tuple[str, str, str], list[Any]] | None = None,
+        incremental_tables: Mapping[tuple[str, str], Sequence[IncrementalTableRow]] | None = None,
     ) -> None:
         self._databases = list(databases)
         self._schemas = list(schemas)
@@ -136,6 +197,7 @@ class SequenceCatalogReader:
         self._constraints = list(constraints)
         self._ddls = dict(ddls or {})
         self._samples = dict(samples or {})
+        self._incremental_tables = dict(incremental_tables or {})
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         return self._databases
@@ -149,6 +211,17 @@ class SequenceCatalogReader:
             for row in self._tables
             if row.database_name == database and row.schema_name == schema
         ]
+
+    def list_incremental_tables(
+        self,
+        database: str,
+        schema: str,
+        *,
+        start_timestamp_ms: int,
+        include_transient: bool = True,
+        include_views: bool = True,
+    ) -> Sequence[IncrementalTableRow]:
+        return list(self._incremental_tables.get((database, schema), ()))
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]:
         return [
@@ -188,8 +261,11 @@ class SequenceCatalogReader:
 class CursorCatalogReader:
     """Reads Snowflake INFORMATION_SCHEMA through a DB-API cursor factory."""
 
-    def __init__(self, connect):
+    def __init__(self, connect, account_usage_schema: str | None = None):
         self._connect = connect
+        self._account_usage_schema = (
+            account_usage_schema or "SNOWFLAKE.ACCOUNT_USAGE"
+        )
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         rows = self._fetch(
@@ -223,6 +299,49 @@ class CursorCatalogReader:
                 name=row[2],
                 table_type=row[3],
                 comment=_blank_to_none(row[4]),
+            )
+            for row in rows
+        ]
+
+    def list_incremental_tables(
+        self,
+        database: str,
+        schema: str,
+        *,
+        start_timestamp_ms: int,
+        include_transient: bool = True,
+        include_views: bool = True,
+    ) -> Sequence[IncrementalTableRow]:
+        """Tables changed or dropped since ``start_timestamp_ms``.
+
+        Reads the account-usage tables view (official
+        ``SNOWFLAKE_INCREMENTAL_GET_TABLE_NAMES``). The account-usage
+        schema is quoted per segment; the transient/views filters
+        follow the connection and source flags, with the official
+        defaults (transient included, views included).
+        """
+        account_usage = ".".join(
+            quote_snowflake_ident(part)
+            for part in self._account_usage_schema.split(".")
+        )
+        sql = SNOWFLAKE_INCREMENTAL_GET_TABLE_NAMES.format(
+            account_usage=account_usage,
+            include_transient_tables=(
+                "TRUE"
+                if include_transient
+                else "COALESCE(IS_TRANSIENT, 'NO') != 'YES'"
+            ),
+            include_views="TRUE" if include_views else "TABLE_TYPE != 'VIEW'",
+        )
+        rows = self._fetch(
+            sql,
+            (database, schema, start_timestamp_ms, start_timestamp_ms),
+        )
+        return [
+            IncrementalTableRow(
+                name=row[0],
+                table_type=row[2] or "BASE TABLE",
+                deleted=row[1] is not None,
             )
             for row in rows
         ]
@@ -378,15 +497,23 @@ class SnowflakeSource:
         *,
         reader: CatalogReader | None = None,
         connect=None,
+        incremental: ResolvedIncremental | None = None,
     ) -> None:
         self._config = config
         self._reader = reader or (CursorCatalogReader(connect) if connect is not None else None)
+        self._incremental = incremental
+        self._deleted_table_fqns: list[str] = []
 
     def prepare(self) -> None:
         return None
 
     def close(self) -> None:
         return None
+
+    def deleted_table_fqns(self) -> list[str]:
+        """FQNs of tables the incremental listing reported as dropped
+        during this run (empty on a full run)."""
+        return list(self._deleted_table_fqns)
 
     def produce(self) -> Iterable[WorkflowRecord]:
         yield self._service_record()
@@ -405,7 +532,9 @@ class SnowflakeSource:
                     service_name=self._config.service_name,
                     schema_name=schema.name,
                 )
-                for table in reader.list_tables(database.name, schema.name):
+                for table in self._tables_for_schema(
+                    reader, database.name, schema.name, schema_fqn
+                ):
                     table_type = map_table_type(table.table_type)
                     if not is_selected_table(
                         table.name,
@@ -488,7 +617,63 @@ class SnowflakeSource:
     def _require_reader(self) -> CatalogReader:
         if self._reader is not None:
             return self._reader
-        return CursorCatalogReader(_snowflake_connect(self._config.connection))
+        return CursorCatalogReader(
+            _snowflake_connect(self._config.connection),
+            account_usage_schema=(self._config.connection or {}).get(
+                "accountUsageSchema"
+            ),
+        )
+
+    def _tables_for_schema(
+        self,
+        reader: CatalogReader,
+        database: str,
+        schema: str,
+        schema_fqn: str,
+    ) -> list[TableRow]:
+        """Tables to ingest for one schema.
+
+        On an incremental run the account-usage listing replaces the
+        full listing: only changed tables are produced, and dropped
+        tables are recorded for the workflow's delete step instead
+        (official ``SnowflakeTableList.get_deleted``). The incremental
+        listing carries no comment, so changed tables ingest without
+        a description — as in official.
+        """
+        if self._incremental is not None and self._incremental.enabled:
+            start_ms = self._incremental.start_timestamp_ms
+            if start_ms is None:
+                return []
+            rows = reader.list_incremental_tables(
+                database,
+                schema,
+                start_timestamp_ms=start_ms,
+                include_transient=bool(
+                    (self._config.connection or {}).get(
+                        "includeTransientTables", True
+                    )
+                ),
+                include_views=self._config.include_views,
+            )
+            tables: list[TableRow] = []
+            for row in rows:
+                if row.deleted:
+                    self._deleted_table_fqns.append(
+                        build_fqn(
+                            self._config.service_name, database, schema, row.name
+                        )
+                    )
+                    continue
+                tables.append(
+                    TableRow(
+                        database_name=database,
+                        schema_name=schema,
+                        name=row.name,
+                        table_type=row.table_type,
+                    )
+                )
+            return tables
+        return list(reader.list_tables(database, schema))
 
     def _include_databases(self) -> list[str]:
         if self._config.include_databases:

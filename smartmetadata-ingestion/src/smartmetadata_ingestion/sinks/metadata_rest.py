@@ -23,38 +23,38 @@ from smartmetadata_ingestion.config import WorkflowConfig
 from smartmetadata_ingestion.connectors.constraints import DeferredTableConstraints
 from smartmetadata_ingestion.errors import RestError, WorkflowError
 from smartmetadata_ingestion.fqn import parent_fqn
-from smartmetadata_ingestion.topology import SeenSet
 from smartmetadata_ingestion.records import (
+    AppRecord,
     ChartRecord,
+    ClassificationRecord,
+    ColumnRecord,
+    ContainerRecord,
     DashboardRecord,
     DashboardServiceRecord,
-    StorageServiceRecord,
-    ContainerRecord,
-    PipelineServiceRecord,
-    PipelineRecord,
     DatabaseRecord,
     DatabaseServiceRecord,
+    EntityRef,
     LifeCycleRecord,
     LineageRecord,
-    EntityRef,
     MessagingServiceRecord,
+    PipelineRecord,
+    PipelineServiceRecord,
+    ProfileRecord,
+    QueryRecord,
     SchemaRecord,
-    ColumnRecord,
+    StorageServiceRecord,
     StoredProcedureRecord,
     TableConstraintRecord,
     TablePartitionRecord,
     TableRecord,
     TagLabelRecord,
+    TagRecord,
+    TestCaseResultRecord,
     TopicRecord,
     UsageRecord,
-    QueryRecord,
-    ProfileRecord,
-    TestCaseResultRecord,
-    ClassificationRecord,
-    TagRecord,
-    AppRecord,
     WorkflowRecord,
 )
+from smartmetadata_ingestion.topology import SeenSet
 
 logger = logging.getLogger(__name__)
 
@@ -1168,6 +1168,22 @@ def _table_payload(
 
 
 @dataclass
+class TableDeleteOutcome:
+    """The outcome of deleting tables detected as dropped.
+
+    ``deleted`` counts tables whose DELETE landed; ``already_gone``
+    counts tables the catalog no longer holds (their GET 404s — the
+    drop already took effect, or the table was never cataloged);
+    ``failures`` carries one entry per table whose delete did not
+    land.
+    """
+
+    deleted: int = 0
+    already_gone: int = 0
+    failures: list[FlushFailure] = field(default_factory=list)
+
+
+@dataclass
 class TableConstraintPatchOutcome:
     """The outcome of the post-scan foreign-key patch.
 
@@ -1249,6 +1265,76 @@ def patch_deferred_table_constraints(
                 )
             )
     return outcome
+
+
+def delete_tables_by_name(
+    client: Any,
+    fqns: list[str],
+) -> TableDeleteOutcome:
+    """Soft-delete the tables in ``fqns`` by name.
+
+    Behavior spec (pin ``delete_entity_by_name``): each table is
+    resolved by name first and then deleted by id
+    (``DELETE /v1/tables/{id}?recursive=true&hardDelete=false``). A
+    table the catalog no longer holds (GET 404) counts as already
+    gone, never a failure; any other error is recorded per table and
+    never raised, so one table's delete cannot stop the rest.
+    """
+    outcome = TableDeleteOutcome()
+    for fqn in fqns:
+        try:
+            _delete_one_table_by_name(client, fqn, outcome)
+        except Exception as exc:
+            logger.error(
+                "incremental table delete failed for %s: %s",
+                fqn,
+                exc,
+            )
+            logger.debug(
+                "incremental table delete failure traceback for %s: %s",
+                fqn,
+                traceback.format_exc(),
+            )
+            outcome.failures.append(
+                FlushFailure(
+                    kind="table",
+                    payload={"fullyQualifiedName": fqn},
+                    error=str(exc),
+                    stack_trace=traceback.format_exc(),
+                    label=f"table:{fqn}",
+                )
+            )
+    return outcome
+
+
+def _delete_one_table_by_name(
+    client: Any, fqn: str, outcome: TableDeleteOutcome
+) -> None:
+    """Resolve one table by name and soft-delete it by id."""
+    try:
+        table = client.get_table_by_name(fqn)
+    except RestError as exc:
+        if exc.status_code == 404:
+            logger.info(
+                "skipping incremental delete for %s: table is not cataloged",
+                fqn,
+            )
+            outcome.already_gone += 1
+            return
+        raise
+    if not isinstance(table, dict) or not table.get("id"):
+        logger.warning(
+            "skipping incremental delete for %s: table lookup returned no id",
+            fqn,
+        )
+        outcome.already_gone += 1
+        return
+    client.request(
+        "DELETE",
+        f"{TABLES_PATH}/{encode_path_segment(str(table['id']))}",
+        params={"recursive": "true", "hardDelete": "false"},
+    )
+    outcome.deleted += 1
 
 
 def _patch_one_table_constraints(

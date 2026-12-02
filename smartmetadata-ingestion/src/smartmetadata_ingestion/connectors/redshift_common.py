@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import Any, Protocol
 
@@ -132,6 +133,8 @@ class CatalogReader(Protocol):
     def list_tables(self, database: str, schema: str) -> Sequence[TableRow]: ...
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]: ...
     def list_views(self, database: str) -> Sequence[ViewRow]: ...
+    def list_table_changes(self, database: str, start_date: datetime) -> Sequence[str]: ...
+    def current_schema(self) -> str: ...
 
 
 class ProfileReader(Protocol):
@@ -160,12 +163,16 @@ class SequenceCatalogReader:
         tables: Sequence[TableRow] = (),
         columns: Sequence[ColumnRow] = (),
         views: Sequence[ViewRow] = (),
+        table_changes: Sequence[str] = (),
+        default_schema: str = "public",
     ) -> None:
         self._databases = list(databases)
         self._schemas = list(schemas)
         self._tables = list(tables)
         self._columns = list(columns)
         self._views = list(views)
+        self._table_changes = list(table_changes)
+        self._default_schema = default_schema
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         return self._databases
@@ -191,6 +198,12 @@ class SequenceCatalogReader:
 
     def list_views(self, database: str) -> Sequence[ViewRow]:
         return [row for row in self._views if row.database_name == database]
+
+    def list_table_changes(self, database: str, start_date: datetime) -> Sequence[str]:
+        return list(self._table_changes)
+
+    def current_schema(self) -> str:
+        return self._default_schema
 
 
 class SequenceProfileReader:
@@ -543,6 +556,30 @@ class CursorCatalogReader:
             )
             for row in rows
         ]
+
+    def list_table_changes(self, database: str, start_date: datetime) -> Sequence[str]:
+        """DDL statements for one database since ``start_date``.
+
+        The incremental change feed (official
+        ``REDSHIFT_TABLE_CHANGES_QUERY``): successful DDL from
+        ``SYS_QUERY_HISTORY``, latest first.
+        """
+        from smartmetadata_ingestion.connectors.redshift_incremental import (
+            REDSHIFT_TABLE_CHANGES_QUERY,
+        )
+
+        rows = self._fetch(
+            REDSHIFT_TABLE_CHANGES_QUERY, (database, start_date)
+        )
+        return [row[0] for row in rows]
+
+    def current_schema(self) -> str:
+        """The connection's default schema (official inspector
+        ``default_schema_name``)."""
+        rows = self._fetch("SELECT current_schema()")
+        if not rows or not rows[0][0]:
+            return "public"
+        return str(rows[0][0])
 
     def _fetch(self, sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
         with self._connect() as connection:
