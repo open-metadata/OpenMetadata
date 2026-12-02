@@ -122,11 +122,15 @@ export const ContractTab = () => {
   // contract, a delete) updates the permissions in place: swapping the tab for
   // the loader then would close a menu the user has already opened.
   const fetchPermissions = async (contractId?: string) => {
+    // A new contract must not borrow the previous one's grants while its own
+    // read is in flight: the controls fail closed until it returns.
+    if (permissionRequest.current !== (contractId ?? '')) {
+      setContractPermissions(undefined);
+    }
     permissionRequest.current = contractId ?? '';
     if (contractId) {
       await fetchContractPermissions(contractId);
     } else {
-      setContractPermissions(undefined);
       await fetchDataContractResourcePermissions();
     }
     setIsPermissionLoading(false);

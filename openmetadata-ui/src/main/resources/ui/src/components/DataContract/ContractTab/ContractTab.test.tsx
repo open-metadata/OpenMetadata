@@ -620,6 +620,48 @@ describe('ContractTab', () => {
     });
   });
 
+  describe('When the contract changes', () => {
+    it("does not keep the previous contract's edit permission while the new one loads", async () => {
+      (getContractByEntityId as jest.Mock)
+        .mockResolvedValueOnce(mockContract)
+        .mockResolvedValue({ ...mockContract, id: 'contract-2' });
+      const getEntityPermission = jest.fn((_resource: string, id: string) =>
+        id === 'contract-1'
+          ? Promise.resolve({ EditAll: true })
+          : new Promise<Record<string, boolean>>(() => undefined)
+      );
+      jest
+        .requireMock('../../../context/PermissionProvider/PermissionProvider')
+        .usePermissionProvider.mockReturnValue({
+          getEntityPermission,
+          getResourcePermission: jest.fn().mockResolvedValue({}),
+        });
+      renderWithQueryClient(<ContractTab />);
+      await waitFor(() =>
+        expect(screen.getByTestId('has-edit-permission')).toHaveTextContent(
+          'true'
+        )
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('edit-contract'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('save-contract'));
+      });
+      await waitFor(() =>
+        expect(getEntityPermission).toHaveBeenCalledWith(
+          'dataContract',
+          'contract-2'
+        )
+      );
+
+      expect(screen.getByTestId('has-edit-permission')).toHaveTextContent(
+        'false'
+      );
+    });
+  });
+
   describe('Component Integration', () => {
     it('should pass contract data to ContractDetail component', async () => {
       renderWithQueryClient(<ContractTab />);
